@@ -214,6 +214,128 @@ pub fn exact_huggingface_revision_supersession(
     })
 }
 
+/// A RETIRED repository's exact tier snapshot that a tier of a DIFFERENT, current repository
+/// supersedes (SW-7285) — the cross-repository sibling of [`HuggingFaceRevisionSupersession`].
+///
+/// Wan 2.2's off-Mac q4/q8 tiers moved from the MLX-affine `SceneWorks/wan2.2-*-candle` re-hosts
+/// (repacked at load) to their Candle-native GGML successors `SceneWorks/wan2.2-*-candle-ggml`.
+/// The weights differ, so nothing is carried forward; what the declaration buys is RECLAMATION:
+/// once the superseding tier is installed, the legacy tier is dead bytes no row of the catalog
+/// installs any more, and Model Manager removes it — never any other revision, tier or repository,
+/// and never while any catalog row still names the legacy repository.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct HuggingFaceRepoRetirement {
+    pub legacy_repo: &'static str,
+    /// The legacy row's exact pinned revision; no other snapshot of the repository is reclaimed.
+    pub legacy_revision: &'static str,
+    pub current_repo: &'static str,
+    pub current_revision: &'static str,
+    /// The tier's `files` filter, identical on both rows (a whole tier subdir).
+    pub files: &'static [&'static str],
+}
+
+macro_rules! wan_retirement {
+    ($route:literal, $legacy:expr, $current:literal, $tier:literal) => {
+        HuggingFaceRepoRetirement {
+            legacy_repo: concat!("SceneWorks/wan2.2-", $route, "-candle"),
+            legacy_revision: $legacy,
+            current_repo: concat!("SceneWorks/wan2.2-", $route, "-candle-ggml"),
+            current_revision: $current,
+            files: &[concat!($tier, "/*")],
+        }
+    };
+}
+
+const WAN22_TI2V_5B_LEGACY: &str = "9b173dc8660334a87a11e67de58939afe68f8cb2";
+const WAN22_T2V_A14B_LEGACY: &str = "da1909b66b360e1ea8cdeb3e39e40dca172cfa32";
+const WAN22_I2V_A14B_LEGACY: &str = "d01bf1ea995c01a5bc545cefb977a320c9cb9fd0";
+
+const RETIREMENTS: &[HuggingFaceRepoRetirement] = &[
+    wan_retirement!(
+        "ti2v-5b",
+        WAN22_TI2V_5B_LEGACY,
+        "45cd1dabd86292ae99101302c561205718cbdfc4",
+        "q4"
+    ),
+    wan_retirement!(
+        "ti2v-5b",
+        WAN22_TI2V_5B_LEGACY,
+        "45cd1dabd86292ae99101302c561205718cbdfc4",
+        "q8"
+    ),
+    wan_retirement!(
+        "t2v-a14b",
+        WAN22_T2V_A14B_LEGACY,
+        "4593ce24df61a6232754725187f2a4087ba3e43d",
+        "q4"
+    ),
+    wan_retirement!(
+        "t2v-a14b",
+        WAN22_T2V_A14B_LEGACY,
+        "4593ce24df61a6232754725187f2a4087ba3e43d",
+        "q8"
+    ),
+    wan_retirement!(
+        "i2v-a14b",
+        WAN22_I2V_A14B_LEGACY,
+        "9333bd5da34230b050b0efbfa9e497939c3eda72",
+        "q4"
+    ),
+    wan_retirement!(
+        "i2v-a14b",
+        WAN22_I2V_A14B_LEGACY,
+        "9333bd5da34230b050b0efbfa9e497939c3eda72",
+        "q8"
+    ),
+];
+
+/// Every declared repository retirement.
+pub fn huggingface_repo_retirements() -> &'static [HuggingFaceRepoRetirement] {
+    RETIREMENTS
+}
+
+/// The retirement a manifest row SUPERSEDES: its repository, CURRENT revision and `files` filter
+/// all match exactly; `None` for every other row.
+pub fn exact_huggingface_repo_retirement(
+    current_repo: &str,
+    current_revision: &str,
+    files: &[String],
+) -> Option<&'static HuggingFaceRepoRetirement> {
+    RETIREMENTS.iter().find(|retirement| {
+        retirement.current_repo == current_repo
+            && retirement.current_revision == current_revision
+            && files.len() == retirement.files.len()
+            && files
+                .iter()
+                .zip(retirement.files)
+                .all(|(actual, expected)| actual == expected)
+    })
+}
+
+/// The tier subdirectory a retirement covers (`["q4/*"]` → `q4`).
+pub fn retirement_tier(retirement: &HuggingFaceRepoRetirement) -> Option<&'static str> {
+    match retirement.files {
+        [pattern] => pattern.strip_suffix("/*"),
+        _ => None,
+    }
+}
+
+/// Whether any download row of `models` still names `repo` — a retired repository a row binds is
+/// never reclaimed (a user manifest, or a future catalog revision, may reinstate it).
+pub fn repository_bound_by_any_row<'a>(
+    models: impl IntoIterator<Item = &'a serde_json::Value>,
+    repo: &str,
+) -> bool {
+    models.into_iter().any(|model| {
+        model
+            .get("downloads")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|row| row.get("repo").and_then(serde_json::Value::as_str) == Some(repo))
+    })
+}
+
 /// The tier subdirectory a supersession covers (`["q8/*"]` → `q8`).
 pub fn supersession_tier(supersession: &HuggingFaceRevisionSupersession) -> Option<&'static str> {
     match supersession.files {
@@ -311,6 +433,117 @@ mod tests {
             supersession_tier(&QWEN_IMAGE_2_1_Q4_NOTICE_SUPERSESSION),
             Some("q4")
         );
+    }
+
+    #[test]
+    fn retirement_lookup_requires_the_exact_current_repo_revision_and_tier_filter() {
+        let q4 = vec!["q4/*".to_owned()];
+        let found = exact_huggingface_repo_retirement(
+            "SceneWorks/wan2.2-t2v-a14b-candle-ggml",
+            "4593ce24df61a6232754725187f2a4087ba3e43d",
+            &q4,
+        )
+        .expect("t2v q4 retires the MLX-affine re-host");
+        assert_eq!(found.legacy_repo, "SceneWorks/wan2.2-t2v-a14b-candle");
+        assert_eq!(found.legacy_revision, WAN22_T2V_A14B_LEGACY);
+        assert_eq!(retirement_tier(found), Some("q4"));
+        // The legacy identity, another revision, another tier filter and an unrelated repo: none.
+        for (repo, revision, files) in [
+            (
+                "SceneWorks/wan2.2-t2v-a14b-candle",
+                WAN22_T2V_A14B_LEGACY,
+                q4.clone(),
+            ),
+            (
+                "SceneWorks/wan2.2-t2v-a14b-candle-ggml",
+                WAN22_T2V_A14B_LEGACY,
+                q4.clone(),
+            ),
+            (
+                "SceneWorks/wan2.2-t2v-a14b-candle-ggml",
+                "4593ce24df61a6232754725187f2a4087ba3e43d",
+                vec!["q4/transformer/*".to_owned()],
+            ),
+            (
+                "SceneWorks/qwen-image-candle",
+                "4593ce24df61a6232754725187f2a4087ba3e43d",
+                q4.clone(),
+            ),
+        ] {
+            assert!(
+                exact_huggingface_repo_retirement(repo, revision, &files).is_none(),
+                "{repo}"
+            );
+        }
+        let legacy: std::collections::BTreeSet<_> = RETIREMENTS
+            .iter()
+            .map(|retirement| (retirement.legacy_repo, retirement.legacy_revision))
+            .collect();
+        assert_eq!(
+            legacy,
+            [
+                ("SceneWorks/wan2.2-i2v-a14b-candle", WAN22_I2V_A14B_LEGACY),
+                ("SceneWorks/wan2.2-t2v-a14b-candle", WAN22_T2V_A14B_LEGACY),
+                ("SceneWorks/wan2.2-ti2v-5b-candle", WAN22_TI2V_5B_LEGACY),
+            ]
+            .into_iter()
+            .collect(),
+            "exactly the three retired Wan re-hosts at their last pinned revisions"
+        );
+    }
+
+    /// Each retirement is pinned to what ships: exactly one shipped row installs the superseding
+    /// tier at `current_revision` (off-Mac, the row that replaced the legacy one), its download
+    /// evidence lists files under that tier, and NO shipped row names the legacy repository any
+    /// more — the precondition for ever reclaiming it.
+    #[test]
+    fn retirements_match_the_shipped_rows_and_no_row_binds_a_legacy_repo() {
+        use serde_json::Value;
+        let manifest = crate::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("valid embedded model catalog");
+        let models = manifest["models"].as_array().unwrap();
+        let evidence: Value = serde_json::from_str(include_str!(
+            "../../../config/download-pattern-evidence.json"
+        ))
+        .expect("download evidence parses");
+        for retirement in RETIREMENTS {
+            let tier = retirement_tier(retirement).expect("whole-tier filter");
+            let rows = models
+                .iter()
+                .flat_map(|model| model["downloads"].as_array().cloned().unwrap_or_default())
+                .filter(|row| {
+                    row["repo"] == retirement.current_repo
+                        && row["files"] == serde_json::json!(retirement.files)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(rows.len(), 1, "{} {tier}", retirement.current_repo);
+            assert_eq!(rows[0]["revision"], retirement.current_revision);
+            assert_eq!(
+                rows[0]["platforms"],
+                serde_json::json!(["windows", "linux"])
+            );
+            assert!(
+                !repository_bound_by_any_row(models, retirement.legacy_repo),
+                "{} is still installed by a shipped row",
+                retirement.legacy_repo
+            );
+            let key = format!(
+                "{}@{}",
+                retirement.current_repo, retirement.current_revision
+            );
+            let listed = evidence["repos"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["key"] == key.as_str())
+                .unwrap_or_else(|| panic!("no download evidence for {key}"));
+            assert!(listed["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|path| path.starts_with(&format!("{tier}/"))));
+        }
     }
 
     /// The embedded NOTICE is byte-identical to the published `q8/NOTICE` / `q4/NOTICE` at the

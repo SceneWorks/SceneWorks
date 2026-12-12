@@ -52,6 +52,9 @@ function render(ui, contextValue) {
   });
   return {
     container,
+    rerender(nextUi) {
+      act(() => root.render(<AppContext.Provider value={contextValue}>{nextUi}</AppContext.Provider>));
+    },
     cleanup() {
       act(() => root.unmount());
       container.remove();
@@ -64,9 +67,21 @@ describe("deriveJobTitle", () => {
     expect(deriveJobTitle({ title: "Override", type: "image_generate" })).toBe("Override");
   });
 
-  it("formats lora_train jobs with the LoRA name", () => {
-    const job = { type: "lora_train", payload: { loraName: "kelsie-v3" } };
-    expect(deriveJobTitle(job)).toBe("Training Run — kelsie-v3");
+  it("formats saved lora_train jobs with the LoRA and catalog model names", () => {
+    const job = { type: "lora_train", title: "Training Run — kelsie-v3",
+      payload: { loraName: "kelsie-v3", plan: { target: { baseModel: "sdxl" } } } };
+    const models = [{ id: "sdxl", name: "SDXL" }];
+    expect(deriveJobTitle(job, models)).toBe("Training Run - kelsie-v3 - SDXL");
+    expect(deriveFullJobTitle(job, models)).toBe("Training Run - kelsie-v3 - SDXL");
+  });
+
+  it.each([
+    { plan: { target: { baseModel: "sdxl" } } },
+    { baseModel: "sdxl" },
+    { model: "sdxl" },
+  ])("keeps the saved model identity when the catalog is unavailable: %j", (payload) => {
+    expect(deriveJobTitle({ type: "lora_train", payload: { outputName: "Saved LoRA", ...payload } }))
+      .toBe("Training Run - Saved LoRA - sdxl");
   });
 
   it("formats captioning jobs with the dataset name", () => {
@@ -108,7 +123,7 @@ describe("deriveJobTitle", () => {
 
   it("falls back to (unnamed) when no subject is present", () => {
     const job = { type: "lora_train", payload: {} };
-    expect(deriveJobTitle(job)).toBe("Training Run — (unnamed LoRA)");
+    expect(deriveJobTitle(job)).toBe("Training Run - (unnamed LoRA) - (unknown model)");
   });
 });
 
@@ -1098,6 +1113,56 @@ describe("live denoise preview", () => {
     expect(img.getAttribute("src")).toBe(DATA_URL);
   });
 
+  it("keeps each batch slot visible between previews and replaces them with committed assets", () => {
+    const onThumbnailClick = vi.fn();
+    const card = (job, assets = []) => <WorkerProgressCard job={job} thumbnailsVariant="image-grid"
+      expectedThumbnailCount={4} thumbnailAssets={assets} onThumbnailClick={onThumbnailClick} />;
+    const base = { ...previewJob("running"), type: "image_edit" };
+    api = render(card(base), makeContext([]));
+    const sources = () => [...api.container.querySelectorAll(".worker-progress-card__thumb-cell img")].map((img) => img.getAttribute("src"));
+    for (let index = 0; index < 4; index += 1) {
+      const dataUrl = `${DATA_URL}${index}`;
+      api.rerender(card({ ...base, result: { previewFrame: { imageIndex: index, current: 1, total: 1, dataUrl } } }));
+      api.rerender(card({ ...base, result: { expectedCount: 4 } }));
+      expect(sources()).toEqual(Array.from({ length: index + 1 }, (_, slot) => `${DATA_URL}${slot}`));
+      expect(api.container.querySelectorAll(".worker-progress-card__thumb-cell")).toHaveLength(4);
+    }
+    expect(api.container.querySelector("button.worker-progress-card__thumb-cell.interim")).toBeNull();
+    const finals = Array.from({ length: 4 }, (_, index) => ({ id: `asset-${index}`, type: "image", url: `/final-${index}.png` }));
+    api.rerender(card({ ...base, status: "completed", result: {} }, finals));
+    expect(api.container.querySelectorAll(".worker-progress-card__thumb-cell.interim")).toHaveLength(0);
+    expect(api.container.querySelectorAll(".worker-progress-card__thumb-cell")).toHaveLength(4);
+  });
+
+  it("does not carry cached previews into a retry, another job, or cancellation", () => {
+    const card = (job) => <WorkerProgressCard job={job} thumbnailsVariant="image-grid" />;
+    const base = previewJob("running");
+    api = render(card(base), makeContext([]));
+    api.rerender(card({ ...base, attempts: 2, result: {} }));
+    expect(api.container.querySelector(".worker-progress-card__thumb-cell.interim")).toBeNull();
+    api.rerender(card(base));
+    api.rerender(card({ ...base, id: "other-job", result: {} }));
+    expect(api.container.querySelector(".worker-progress-card__thumb-cell.interim")).toBeNull();
+    api.rerender(card(base));
+    api.rerender(card({ ...base, status: "canceled" }));
+    expect(api.container.querySelector(".worker-progress-card__thumb-cell.interim")).toBeNull();
+    api.rerender(card({ ...base, result: {} }));
+    expect(api.container.querySelector(".worker-progress-card__thumb-cell.interim")).toBeNull();
+  });
+
+  it("updates the current slot and lets a published asset replace its retained preview", () => {
+    const base = previewJob("running");
+    const card = (job, assets = []) => <WorkerProgressCard job={job} thumbnailsVariant="image-grid" thumbnailAssets={assets} />;
+    api = render(card(base), makeContext([]));
+    const updatedUrl = `${DATA_URL}new`;
+    api.rerender(card({ ...base, result: { previewFrame: { ...base.result.previewFrame, dataUrl: updatedUrl } } }));
+    expect(api.container.querySelectorAll(".worker-progress-card__thumb-cell.interim")).toHaveLength(1);
+    expect(api.container.querySelector(".worker-progress-card__thumb-cell img").getAttribute("src")).toBe(updatedUrl);
+    api.rerender(card({ ...base, result: {} }, [{ id: "asset-0", type: "image", batchIndex: 0, url: "/final.png" }]));
+    expect(api.container.querySelectorAll(".worker-progress-card__thumb-cell")).toHaveLength(1);
+    expect(api.container.querySelector(".worker-progress-card__thumb-cell.interim")).toBeNull();
+  });
+
   it("never shows a frame on a terminal job, even when one survived in the record", () => {
     api = render(
       <WorkerProgressCard job={previewJob("canceled")} thumbnailsVariant="image-grid" />,
@@ -1459,5 +1524,57 @@ describe("Veda job result observations", () => {
     const later = render(<WorkerProgressCard job={{ ...job, id: "later-job", result: {} }} />, makeContext([]));
     expect(later.container.textContent).not.toContain("Observed attention");
     later.cleanup();
+  });
+});
+
+describe("WorkerProgressCard memory warnings (SW-7417 / AC2)", () => {
+  it("renders a below-minimum memory warning on minimax_h3_image job cards and omits when absent", () => {
+    const warning = {
+      minimumBytes: 2_289_879_834,
+      basis: "measured",
+      budgetBytes: 1_073_741_824,
+      domain: "unified_memory",
+      phase: "claim",
+      backend: "mlx",
+      model: "minimax_h3_image",
+      tier: "q4",
+      message: "minimax_h3_image (q4) needs at least 2.1 GiB (measured), above this Mac's available memory of 1.0 GiB. It may run out of memory and slow the machine before the memory guard stops it.",
+    };
+    const warned = render(
+      <WorkerProgressCard
+        job={{
+          id: "h3-warn-1",
+          type: "image_generate",
+          status: "running",
+          stage: "preparing",
+          progress: 0.1,
+          payload: { model: "minimax_h3_image", width: 1024, height: 1024 },
+          memoryWarning: warning,
+        }}
+      />,
+      makeContext([]),
+    );
+    const node = warned.container.querySelector(".worker-progress-card__message.warning");
+    expect(node).not.toBeNull();
+    expect(node.getAttribute("data-memory-warning-phase")).toBe("claim");
+    expect(node.textContent).toContain("run out of memory");
+    expect(node.textContent).toContain("slow the machine");
+    warned.cleanup();
+
+    const clean = render(
+      <WorkerProgressCard
+        job={{
+          id: "h3-clean-1",
+          type: "image_generate",
+          status: "running",
+          stage: "preparing",
+          progress: 0.1,
+          payload: { model: "minimax_h3_image", width: 1024, height: 1024 },
+        }}
+      />,
+      makeContext([]),
+    );
+    expect(clean.container.querySelector(".worker-progress-card__message.warning")).toBeNull();
+    clean.cleanup();
   });
 });

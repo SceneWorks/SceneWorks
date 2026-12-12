@@ -10,10 +10,11 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import {
-  ANCHOR_PLAN_SCHEMA, ANCHOR_STRATEGY, HARNESS_VERSION, LTX25_CAPTURE_REPOSITORY,
-  LTX25_CAPTURE_REVISION, SCHEMA_VERSION, atomicWrite, canonicalJson, captureAnchor,
+  ANCHOR_PLAN_SCHEMA, ANCHOR_STRATEGY, HARNESS_VERSION, LTX25_CANDLE_TWIN_REPOSITORY,
+  LTX25_CANDLE_TWIN_REVISION, LTX25_CAPTURE_REPOSITORY, LTX25_CAPTURE_REVISION, SCHEMA_VERSION, atomicWrite, canonicalJson, captureAnchor,
   projectPhaseMetricsToSchemaV5,
   evidenceSemantics, logicalCaseId, parseAnchorKey, planAnchor, planAnchors, recordId,
+  ANCHOR_REGIMES, baseAnchorKey, ENGINES_THAT_ALWAYS_STAGE,
   ltx25ProviderEnvironment, parsePhysicalMlxAvContent, physicalMlxSessionId,
   prepareLtx25CaptureArtifacts, validateBundle, validateRecord, validatePlan,
   validatePhysicalMlxAvContentsAgainstRecord,
@@ -76,10 +77,10 @@ async function cleanFixtureRepo(t, files = {}) {
     await mkdir(path.dirname(path.join(root, relative)), { recursive: true });
     await writeFile(path.join(root, relative), bytes);
   }
-  await mkdir(path.join(root, "docs/generated"), { recursive: true });
+  await mkdir(path.join(root, "config/manifests/registry"), { recursive: true });
   await writeFile(
-    path.join(root, "docs/generated/memory-matrix.json"),
-    JSON.stringify({ generatedFrom: { sceneWorksRevision: `source-tree:${"1".repeat(64)}` } }),
+    path.join(root, "config/manifests/registry/specs.json"),
+    JSON.stringify({ fixture_model: { id: "fixture_model" } }),
   );
   await execFileAsync("git", ["init", root]);
   await execFileAsync("git", ["-C", root, "config", "user.email", "fixture@example.invalid"]);
@@ -618,15 +619,7 @@ test("complete final-output quality may attest identical inputs without claiming
   assert.throws(() => validateRecord(record), /identical latents or identical inputs/);
 });
 
-test("the Krea adapter's complete fragment shape passes the real harness with singleton axes", async () => {
-  const { source: kreaArm } = await rustFacadeFunction(
-    fileURLToPath(new URL("../crates/sceneworks-memory-adapter/src/bin/mlx.rs", import.meta.url)),
-    "run_krea_base",
-  );
-  assert.match(kreaArm, /"status": "complete"/);
-  assert.match(kreaArm, /"sweep": krea_base_complete_sweep\(request\)\?/);
-  assert.match(kreaArm, /"negativeMutation": \{/);
-
+test("the Krea complete fragment shape passes the real harness with singleton axes", () => {
   const record = qwenPositiveComplete();
   record.target = {
     modelId: "krea_2_turbo", provider: "krea_2_turbo", tier: "q4",
@@ -670,20 +663,7 @@ test("the Krea adapter's complete fragment shape passes the real harness with si
   );
 });
 
-test("the SDXL adapter's runtime-complete fragment passes the real harness without inventing lifecycle coverage", async () => {
-  const { source: sdxlArm } = await rustFacadeFunction(
-    fileURLToPath(new URL("../crates/sceneworks-memory-adapter/src/bin/mlx.rs", import.meta.url)),
-    "run_sdxl",
-  );
-  assert.match(sdxlArm, /"status": "runtime_complete"/);
-  assert.match(sdxlArm, /"sweep": sdxl_runtime_complete_sweep\(request\)\?/);
-  assert.match(sdxlArm, /"warm_repeat", "result": "not_run"/);
-  assert.match(sdxlArm, /"cancel", "result": "not_run"/);
-  assert.match(sdxlArm, /"error", "result": "not_run"/);
-  assert.match(sdxlArm, /"negativeMutation": null/);
-  assert.match(sdxlArm, /"rootMeanSquareError": rms_error/);
-  assert.match(sdxlArm, /negativeMutationRootMeanSquareErrorPer255/);
-
+test("the SDXL runtime-complete fragment passes the real harness without inventing lifecycle coverage", () => {
   const record = runtimeComplete();
   record.backend = "mlx";
   record.loadShape = "deferred_materialization";
@@ -1230,14 +1210,21 @@ test("the anchor plan schema cannot express a duplicate cell or any sweep", asyn
   // 1. ONE anchor per (model, tier, lane), enforced by the anchor set being a JSON OBJECT keyed on
   //    that triple. A duplicate key is not a rejected document; it is not a document at all.
   assert.equal(ANCHOR_PLAN_SCHEMA.properties.anchors.type, "object");
-  assert.equal(
-    ANCHOR_PLAN_SCHEMA.properties.anchors.propertyNames.pattern,
-    "^[a-z][a-z0-9_]*:(q4|q8|bf16|fp8r|nvfp4):(mlx|candle)$",
-  );
+  // SW-F363: the optional fourth segment is a CLOSED regime enum — the cell's resident, fully
+  // optimized and LoRA anchors, plus the second resident size — never a free name.
+  const pattern = new RegExp(ANCHOR_PLAN_SCHEMA.properties.anchors.propertyNames.pattern);
+  assert.match("flux_dev:q8:candle:resident_large", pattern);
+  assert.doesNotMatch("flux_dev:q8:candle:arbitrary", pattern);
+  for (const tier of ["fp8", "nf4", "int8-convrot"]) {
+    assert.match(`ideogram_4_6_dev:${tier}:candle`, pattern);
+    assert.match(`ideogram_4_6_dev:${tier}:candle:optimized`, pattern);
+    assert.doesNotMatch(`ideogram_4_6_dev:${tier}:mlx`, pattern);
+    assert.doesNotMatch(`ideogram_4:${tier}:candle`, pattern);
+  }
   const keys = Object.keys(plan.anchors);
   assert.equal(new Set(keys).size, keys.length);
   for (const key of keys) {
-    assert.match(key, new RegExp(ANCHOR_PLAN_SCHEMA.properties.anchors.propertyNames.pattern));
+    assert.match(key, pattern);
   }
   assert.deepEqual(planAnchors(plan).map((planned) => planned.logicalCaseId).sort(),
     [...new Set(planAnchors(plan).map((planned) => planned.logicalCaseId))].sort(),
@@ -1245,44 +1232,30 @@ test("the anchor plan schema cannot express a duplicate cell or any sweep", asyn
 
   // 2. A key outside the (model, tier, lane) vocabulary — the only way to write a second entry for
   //    one cell — is rejected.
-  for (const key of ["krea_2_turbo:q4:mlx:second", "krea_2_turbo:q4", "krea_2_turbo:q4:cuda", "krea_2_turbo:fp8:mlx"]) {
+  for (const key of ["krea_2_turbo:q4:mlx:second", "krea_2_turbo:q4:mlx:staged", "krea_2_turbo:q4:mlx:optimized:2", "krea_2_turbo:q4", "krea_2_turbo:q4:cuda", "krea_2_turbo:fp8:mlx"]) {
     const duplicate = structuredClone(plan);
     duplicate.anchors[key] = structuredClone(plan.anchors["krea_2_turbo:q4:mlx"]);
     assert.throws(() => validatePlan(duplicate), /anchor plan is invalid/, key);
   }
 
-  // 2b. The key PATTERN only constrains the SHAPE of a model id, so a well-shaped INVENTED id was
-  //     the remaining escape hatch: `krea_2_turbo_b:q4:mlx`, a byte-for-byte copy of
-  //     `krea_2_turbo:q4:mlx`, is schema-valid and is a second measurement of one physical cell
-  //     wearing a new name. validatePlan closes it by requiring the model id to be a
-  //     docs/generated/memory-matrix.json `models[].id` or one of that file's own
-  //     `summary.outOfMatrixEntries` — a coherence check between two artifacts that are both
-  //     PRESENT in the tree, which never asks whether a cell has been measured.
+  // 2b. The key PATTERN only constrains the SHAPE of a model id, so validatePlan requires every
+  //     non-fixture model id to exist in the typed catalog registry (`specs.json` / `evidence.json`).
   for (const invented of ["krea_2_turbo_b:q4:mlx", "krea_2_turbo_2:q4:mlx", "not_a_model:q4:candle"]) {
     const renamed = structuredClone(plan);
     renamed.anchors[invented] = structuredClone(plan.anchors["krea_2_turbo:q4:mlx"]);
     assert.throws(
       () => validatePlan(renamed),
-      /is not a docs\/generated\/memory-matrix\.json model/,
+      /is not a typed catalog model in config\/manifests\/registry\/\{specs,evidence\}\.json/,
       invented,
     );
   }
-  // The allowlist half: an out-of-matrix model the matrix itself names is accepted, and today that
-  // is exactly the MiniMax-H3 pair — which is why the shipped plan's three `minimax_h3` anchors
-  // validate above even though `minimax_h3` is in no `models[]` row.
-  const matrix = JSON.parse(
-    await readFile(new URL("../docs/generated/memory-matrix.json", import.meta.url)),
+  const specs = JSON.parse(
+    await readFile(new URL("../config/manifests/registry/specs.json", import.meta.url)),
   );
-  const outOfMatrix = matrix.summary.outOfMatrixEntries.map((entry) => entry.id);
-  assert.ok(outOfMatrix.includes("minimax_h3"), "minimax_h3 is the out-of-matrix allowlist entry");
+  assert.ok(Object.hasOwn(specs, "minimax_h3"), "minimax_h3 is declared in typed registry specs.json");
   assert.ok(
     Object.keys(plan.anchors).some((key) => key.startsWith("minimax_h3:")),
-    "the shipped plan exercises the out-of-matrix allowlist",
-  );
-  assert.equal(
-    matrix.models.some((model) => model.id === "minimax_h3"),
-    false,
-    "…and does so because minimax_h3 is genuinely absent from models[]",
+    "the shipped plan includes minimax_h3 anchors",
   );
 
   // 3. Every sweep axis the grid plan used to carry is now unwritable.
@@ -1312,6 +1285,106 @@ test("the anchor plan schema cannot express a duplicate cell or any sweep", asyn
   const batched = structuredClone(plan);
   batched.anchors["krea_2_turbo:q4:mlx"].geometry.batch = 2;
   assert.throws(() => validatePlan(batched), /anchor plan is invalid/);
+});
+
+// SW-F363. A regime row is the SAME cell's request rendered at a different composition: it needs
+// its base row, shares its request, and is held to its regime. Mutations this kills: a regime row
+// without its base row; a regime row that moves the geometry, mode or provider; a `:resident` row
+// on a lane whose base row is already resident; an `:optimized` row that engages nothing more than
+// its base row, selects a shallower rung than it engages, or omits/adds a bounded rung's parameter;
+// a `:lora` row without the overlay or at another composition; `planAnchor` dropping the regime
+// from the target or the parameters from the strategy.
+test("a regime row is held to its base row and to its regime", () => {
+  const base = "fixture_model:q4:candle";
+  const ALL = ["resident", "staged_residency", "bounded_decode", "bounded_attention", "bounded_transformer_residency"];
+  const parameters = { stageResidency: true, decodeTileEdge: 256, decodeOverlap: 64, attentionChunkSize: 8388608, transformerWindowSize: 1, transformerWindowComponent: "both" };
+  const optimized = { rung: "bounded_transformer_residency", engagedRungs: ALL, parameters };
+  const plan = (rows) => {
+    const fixture = anchorPlanFixture(base);
+    for (const [suffix, overrides] of Object.entries(rows)) {
+      fixture.anchors[`${base}:${suffix}`] = { ...structuredClone(fixture.anchors[base]), ...overrides };
+    }
+    return fixture;
+  };
+  assert.deepEqual(ANCHOR_REGIMES, ["resident", "optimized", "lora", "resident_large"]);
+  assert.equal(baseAnchorKey(`${base}:lora`), base);
+  assert.deepEqual(parseAnchorKey(`${base}:optimized`), { modelId: "fixture_model", tier: "q4", backend: "candle", regime: "optimized" });
+  assert.equal(parseAnchorKey(base).regime, null);
+
+  const good = plan({
+    resident: { strategy: { rung: "resident", engagedRungs: ["resident"] } },
+    optimized: { strategy: optimized, loadShape: "deferred_materialization" },
+    lora: { overlay: "lora" },
+    resident_large: {
+      strategy: { rung: "resident", engagedRungs: ["resident"] },
+      geometry: { width: 2048, height: 2048, batch: 1, frames: 1 },
+    },
+  });
+  assert.equal(validatePlan(good), good);
+  // The one regime whose request differs from its cell's: a larger still, rendered resident.
+  const large = planAnchor(good, `${base}:resident_large`);
+  assert.equal(large.target.anchorRegime, "resident_large");
+  assert.deepEqual(large.target.geometry, { width: 2048, height: 2048, batch: 1, frames: 1 });
+  assert.deepEqual(large.strategy, { rung: "resident", engagedRungs: ["resident"], parameters: {} });
+  const planned = planAnchor(good, `${base}:optimized`);
+  assert.equal(planned.target.anchorRegime, "optimized");
+  assert.deepEqual(planned.strategy, optimized);
+  assert.equal(planAnchor(good, `${base}:lora`).target.overlay, "lora");
+  assert.deepEqual(planAnchor(good, `${base}:lora`).strategy, planAnchor(good, base).strategy);
+  // A base row's case identity is untouched by the axis: no `anchorRegime` key at all.
+  assert.equal(Object.hasOwn(planAnchor(good, base).target, "anchorRegime"), false);
+  assert.equal(new Set(planAnchors(good).map((row) => row.logicalCaseId)).size, 5);
+
+  const refusals = [
+    [{ optimized: { strategy: optimized } }, null, "needs its base row", (fixture) => delete fixture.anchors[base]],
+    [{ optimized: { strategy: optimized, geometry: { width: 512, height: 512, batch: 1, frames: 1 } } }, null, "geometry must equal"],
+    [{ resident: { strategy: { rung: "resident", engagedRungs: ["resident"] } } }, "fixture_model:q4:mlx", "already plans the resident composition"],
+    [{ resident: {} }, null, "states its strategy"],
+    [{ resident: { strategy: { rung: "staged_residency", engagedRungs: ["resident", "staged_residency"] } } }, null, "resident rung alone"],
+    [{ optimized: { strategy: { rung: "staged_residency", engagedRungs: ["resident", "staged_residency"] } } }, null, "strictly more"],
+    [{ optimized: { strategy: { ...optimized, rung: "bounded_decode" } } }, null, "deepest engaged rung"],
+    [{ optimized: { strategy: { ...optimized, parameters: { ...parameters, attentionChunkSize: undefined } } } }, null, "parameters.attentionChunkSize"],
+    [{ optimized: { strategy: { rung: "bounded_decode", engagedRungs: ["resident", "staged_residency", "bounded_decode"], parameters: { stageResidency: true, decodeTileEdge: 256, decodeOverlap: 64, transformerWindowSize: 1 } } } }, null, "belongs to no rung"],
+    [{ optimized: { strategy: { ...optimized, parameters: { ...parameters, stageResidency: undefined } } } }, null, "stageResidency"],
+    [{ lora: {} }, null, "overlay \"lora\""],
+    [{ lora: { overlay: "lora", strategy: { rung: "resident", engagedRungs: ["resident"] } } }, null, "base row"],
+    // resident_large: strictly more pixels, same batch, still, resident alone; nothing else may move.
+    [{ resident_large: { strategy: { rung: "resident", engagedRungs: ["resident"] } } }, null, "strictly more pixels"],
+    [{ resident_large: { strategy: { rung: "resident", engagedRungs: ["resident"] }, geometry: { width: 512, height: 512, batch: 1, frames: 1 } } }, null, "strictly more pixels"],
+    [{ resident_large: { strategy: { rung: "resident", engagedRungs: ["resident"] }, geometry: { width: 2048, height: 2048, batch: 2, frames: 1 } } }, null, "geometry.batch"],
+    [{ resident_large: { strategy: { rung: "staged_residency", engagedRungs: ["resident", "staged_residency"] }, geometry: { width: 2048, height: 2048, batch: 1, frames: 1 } } }, null, "resident rung alone"],
+    [{ resident_large: { strategy: { rung: "resident", engagedRungs: ["resident"] }, geometry: { width: 2048, height: 2048, batch: 1, frames: 1 }, mode: "edit_image" } }, null, "mode must equal"],
+  ];
+  for (const [rows, rekey, needle, mutate] of refusals) {
+    let fixture = plan(JSON.parse(JSON.stringify(rows)));
+    if (rekey) {
+      fixture = { schemaVersion: 1, anchors: Object.fromEntries(
+        Object.entries(fixture.anchors).map(([key, row]) => [key.replace(base, rekey), row]),
+      ) };
+    }
+    mutate?.(fixture);
+    assert.throws(() => validatePlan(fixture), (error) => error.message.includes(needle), `${JSON.stringify(rows)} -> ${needle}`);
+  }
+});
+
+// SW-F363. An engine that stages every request (MiniMax-H3-Image on MLX) has no resident render
+// to capture: its rows must engage staging, and a `:resident` regime row is refused. On Candle the
+// same model keeps its components warm when they fit, so it is not listed there.
+// Mutations this kills: dropping either `ENGINES_THAT_ALWAYS_STAGE` rule from `validatePlan`.
+test("an always-staging engine plans staged rows and no resident regime row", () => {
+  assert.ok(ENGINES_THAT_ALWAYS_STAGE.mlx.has("minimax_h3_image"));
+  assert.ok(!ENGINES_THAT_ALWAYS_STAGE.candle.has("minimax_h3_image"));
+  const mlx = "minimax_h3_image:q4:mlx";
+  assert.throws(() => validatePlan(anchorPlanFixture(mlx)), /must engage staged_residency/);
+  const staging = { strategy: { rung: "staged_residency", engagedRungs: ["resident", "staged_residency"] } };
+  const mlxStaged = anchorPlanFixture(mlx, staging);
+  assert.equal(validatePlan(mlxStaged), mlxStaged);
+  const withResident = anchorPlanFixture(mlx, staging);
+  withResident.anchors[`${mlx}:resident`] = {
+    ...structuredClone(withResident.anchors[mlx]),
+    strategy: { rung: "resident", engagedRungs: ["resident"] },
+  };
+  assert.throws(() => validatePlan(withResident), /stages every request/);
 });
 
 // sc-22736: the three Candle SCAIL-2 rows ride sc-22734's single-composition `strategy` override —
@@ -1355,35 +1428,37 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
   // publish `StagedResidency` as `Missing` — and `readDeclaredStrategySupport` reads exactly that off
   // the pinned checkout. This was invisible until sc-22737 taught the parser Bernini's declaration
   // shape: before that the rule died on the unreadable shape instead of judging these eight rows.
+  // SW-7440/SW-7441 (OPT-13/14): candle-gen-ltx (LTX-2.3 & LTX-2.5), candle-gen-scail2, and
+  // candle-gen-supra2 now implement `staged_residency`, so their bare Candle rows inherit the lane
+  // default alongside MiniMax-H3. Bernini still declares `staged_residency: Missing`.
   const plan = JSON.parse(await readFile(new URL("../config/memory-calibration-plan.json", import.meta.url)));
   for (const key of [
     ...["bf16", "q4", "q8"].flatMap((tier) => [
-      `scail2_14b:${tier}:candle`,
-      `ltx_2_5:${tier}:candle`,
       `bernini:${tier}:candle`,
       `bernini_image:${tier}:candle`,
     ]),
-    // LTX-2.3 ships only the two quantized tiers on candle.
-    "ltx_2_3:q4:candle",
-    "ltx_2_3:q8:candle",
   ]) {
     assert.deepEqual(plan.anchors[key].strategy, { rung: "resident", engagedRungs: ["resident"] }, key);
     assert.deepEqual(planAnchor(plan, key).strategy, { rung: "resident", engagedRungs: ["resident"], parameters: {} }, key);
   }
-  for (const model of ["minimax_h3", "minimax_h3_ref"]) {
-    for (const tier of ["bf16", "q4", "q8"]) {
-      const key = `${model}:${tier}:candle`;
-      assert.equal(plan.anchors[key].strategy, undefined, `${key}: no obsolete Resident-only override`);
-      assert.deepEqual(planAnchor(plan, key).strategy, {
-        rung: ANCHOR_STRATEGY.candle.rung,
-        engagedRungs: [...ANCHOR_STRATEGY.candle.engagedRungs],
-        parameters: {},
-      }, key);
-    }
+  for (const key of [
+    ...["minimax_h3", "minimax_h3_ref", "scail2_14b", "ltx_2_5"].flatMap((model) =>
+      ["bf16", "q4", "q8"].map((tier) => `${model}:${tier}:candle`),
+    ),
+    // LTX-2.3 ships only the two quantized tiers on candle; Supra2-IMG ships bf16.
+    "ltx_2_3:q4:candle",
+    "ltx_2_3:q8:candle",
+    "supra2_img:bf16:candle",
+  ]) {
+    assert.equal(plan.anchors[key].strategy, undefined, `${key}: no obsolete Resident-only override`);
+    assert.deepEqual(planAnchor(plan, key).strategy, {
+      rung: ANCHOR_STRATEGY.candle.rung,
+      engagedRungs: [...ANCHOR_STRATEGY.candle.engagedRungs],
+      parameters: {},
+    }, key);
   }
-  // …and no other candle row overrides on contract grounds today: SenseNova's six ride the manifest
-  // exemption, and so do the two Iris-3B task routes (sc-25690: depth and restoration load no text
-  // encoder, so their manifest candle blocks declare staged residency structurally not applicable).
+  // The Ideogram 4.6 Dev cells use a resident base paired with their explicit optimized row.
+  // SenseNova and the two Iris-3B task routes use their manifest exemptions.
   const residentCandle = Object.keys(plan.anchors).filter((key) => key.endsWith(":candle") && plan.anchors[key].strategy?.rung === "resident").sort();
   const ridesManifestExemption = (key) =>
     key.startsWith("sensenova_u1_8b") || key.startsWith("iris_3b_depth:") || key.startsWith("iris_3b_restore:");
@@ -1393,12 +1468,8 @@ test("the candle SCAIL-2 rows plan the resident composition through the strategy
   assert.deepEqual(residentCandle.filter((key) => !ridesManifestExemption(key)), [
     "bernini:bf16:candle", "bernini:q4:candle", "bernini:q8:candle",
     "bernini_image:bf16:candle", "bernini_image:q4:candle", "bernini_image:q8:candle",
-    "ltx_2_3:q4:candle", "ltx_2_3:q8:candle",
-    "ltx_2_5:bf16:candle", "ltx_2_5:q4:candle", "ltx_2_5:q8:candle",
-    "scail2_14b:bf16:candle", "scail2_14b:q4:candle", "scail2_14b:q8:candle",
-    // sc-24217: Candle Supra2-IMG's contract is gen-core's compatibility default — Resident alone
-    // (staged residency `Missing`, not structurally inapplicable, so no manifest exemption).
-    "supra2_img:bf16:candle",
+    ...["bf16", "fp8", "int8-convrot", "nf4", "q4", "q8"]
+      .map(tier => `ideogram_4_6_dev:${tier}:candle`),
   ]);
 });
 
@@ -2348,10 +2419,10 @@ test("actual selected repository mutations trigger the source stability guard", 
                 await execFileAsync("git", ["-C", root, "commit", "--allow-empty", "-m", "moved HEAD"]);
               } else {
                 const relative = mutation === "tracked"
-                  ? "docs/generated/memory-matrix.json"
+                  ? "config/manifests/registry/specs.json"
                   : "untracked-source.txt";
                 await writeFile(path.join(root, relative), mutation === "tracked"
-                  ? JSON.stringify({ generatedFrom: { sceneWorksRevision: `source-tree:${"1".repeat(64)}` }, changed: true })
+                  ? JSON.stringify({ fixture_model: { id: "fixture_model" }, changed: true })
                   : "actual untracked source mutation");
               }
             },
@@ -2364,7 +2435,7 @@ test("actual selected repository mutations trigger the source stability guard", 
             assert.equal(status, "", "HEAD movement is tested independently of dirty state");
           } else {
             assert.equal(after, before, "dirty movement is tested independently of HEAD");
-            assert.match(status, mutation === "tracked" ? / M docs\/generated\/memory-matrix.json/ : /\?\? untracked-source.txt/);
+            assert.match(status, mutation === "tracked" ? / M config\/manifests\/registry\/specs.json/ : /\?\? untracked-source.txt/);
           }
         });
       }
@@ -2500,6 +2571,55 @@ async function runLaneCapture({ plan, key, closureDigestFor, onProviderInvocatio
     onProviderInvocation,
   });
 }
+
+// SW-7285: a Candle q4/q8 LTX-2.5 capture binds its tier tree in the Candle-native GGML twin and the
+// enhancer / refinement LoRA in the MLX bundle; the provider is handed the twin's identity.
+test("an LTX-2.5 Candle q4/q8 capture binds its tier root in the Candle twin snapshot", async () => {
+  const plan = JSON.parse(
+    await readFile(new URL("../config/memory-calibration-plan.json", import.meta.url)),
+  );
+  const candleKeys = Object.keys(plan.anchors)
+    .filter((key) => key.startsWith("ltx_2_5:") && key.endsWith(":candle"));
+  const packedKeys = candleKeys.filter((key) => /:q[48]:/.test(key));
+  assert.ok(packedKeys.length > 0, "the plan declares LTX-2.5 Candle packed anchors");
+  const bundle = await ltx25FixtureSnapshot();
+  const cache = await mkdtemp(path.join(tmpdir(), "memory-ltx25-twin-"));
+  const twin = path.join(cache, "models--SceneWorks--ltx-2.5-candle", "snapshots", LTX25_CANDLE_TWIN_REVISION);
+  for (const variant of ["distilled", "dev"]) {
+    for (const tier of ["q4", "q8"]) {
+      const root = path.join(twin, variant, tier);
+      await mkdir(root, { recursive: true });
+      await writeFile(path.join(root, "split_model.json"), JSON.stringify({ variant, tier, storage: "ggml" }));
+      await writeFile(path.join(root, "transformer.safetensors"), `${variant}:${tier}:ggml`);
+      await writeFile(path.join(root, "vae_decoder.safetensors"), `${variant}:${tier}:conv`);
+      await writeFile(path.join(root, "vae_diffusion_decoder.safetensors"), `${variant}:${tier}:diffvae`);
+    }
+  }
+  const twinRoot = await realpath(twin);
+  for (const key of packedKeys) {
+    const planned = planAnchor(plan, key);
+    const prepared = await prepareLtx25CaptureArtifacts(bundle, [planned], undefined, twinRoot);
+    assert.equal(prepared.repository, LTX25_CANDLE_TWIN_REPOSITORY);
+    assert.equal(prepared.revision, LTX25_CANDLE_TWIN_REVISION);
+    assert.equal(prepared.enhancer.root, path.join(bundle, "enhancer"), "the enhancer stays in the MLX bundle");
+    const artifactKey = `${planned.target.transformerVariant}/${planned.target.tier}`;
+    const artifact = prepared.artifacts.get(artifactKey);
+    assert.equal(artifact.root, path.join(twinRoot, artifactKey));
+    const environment = ltx25ProviderEnvironment(prepared, planned, {});
+    assert.equal(environment.SCENEWORKS_LTX25_REPOSITORY, LTX25_CANDLE_TWIN_REPOSITORY);
+    assert.equal(environment.SCENEWORKS_LTX25_ROOT, artifact.root);
+  }
+  // The twin root is refused for an MLX capture, and a root that is not the pinned twin is refused.
+  const mlxKey = Object.keys(plan.anchors).find((key) => key.startsWith("ltx_2_5:q4") && key.endsWith(":mlx"));
+  await assert.rejects(
+    prepareLtx25CaptureArtifacts(bundle, [planAnchor(plan, mlxKey)], undefined, twinRoot),
+    /binds only a Candle q4\/q8/,
+  );
+  await assert.rejects(
+    prepareLtx25CaptureArtifacts(bundle, [planAnchor(plan, packedKeys[0])], undefined, bundle),
+    /ltx-2\.5-candle\/snapshots/,
+  );
+});
 
 test("the LTX-2.5 snapshot driver binds the anchor's nested root to an exact inventory", async () => {
   const downloadEvidence = JSON.parse(
@@ -3031,85 +3151,28 @@ test("the real validator refuses a record that carries an output descriptor", ()
  * the idiom excludes them. The signature filter below is the belt to that suspenders: a fragment
  * is only judged against the record schema if it carries the four keys every capture record has.
  */
-async function adapterRecordFragments() {
-  const bins = ["mlx.rs", "mlx_ltx25.rs", "mlx_wan_scail2.rs", "candle.rs", "candle_wan_scail2.rs"];
-  const fragments = new Map();
-  for (const bin of bins) {
-    const owners = await rustFacadeSources(
-      fileURLToPath(new URL(`../crates/sceneworks-memory-adapter/src/bin/${bin}`, import.meta.url)),
-    );
-    for (const owner of owners) {
-      const actualBin = path.basename(owner.path);
-      const lines = owner.source.split("\n");
-    let fn = null;
-    for (let i = 0; i < lines.length; i += 1) {
-      const declaration = /^(?:pub(?:\([a-z]+\))? )?fn ([a-z0-9_]+)/.exec(lines[i]);
-      if (declaration) fn = declaration[1];
-      if (!/^ {4}let (?:mut )?fragment = json!\(\{$/.test(lines[i])) continue;
-      const keys = [];
-      for (let j = i + 1; j < lines.length; j += 1) {
-        if (/^ {4}\}\);$/.test(lines[j])) break;
-        const key = /^ {8}"([A-Za-z_]+)":/.exec(lines[j]);
-        if (key) keys.push(key[1]);
-      }
-      fragments.set(`${actualBin}:${fn}`, keys);
-    }
-  }
-    }
-  return fragments;
-}
-
-// The second claim: no shipped arm emits such a property today, MiniMax-H3 and the four other video
-// arms included. Universally quantified over the arms the sources actually contain — a new arm is
-// covered with no edit here — with the five video arms named so the check cannot go quietly vacuous.
-test("every adapter calibration record fragment carries only properties the record schema allows", async () => {
+// SW-7069: the generic registered-route adapter (`generic_runner.rs` + `lib.rs`) is the sole
+// producer of calibration record fragments; verify its fragment builder emits only properties
+// permitted by `packages/schemas/memory-calibration.schema.json`.
+test("generic adapter calibration record fragments carry only properties the record schema allows", async () => {
   const schema = JSON.parse(await readFile(
     fileURLToPath(new URL("../packages/schemas/memory-calibration.schema.json", import.meta.url)),
     "utf8",
   ));
   const record = schema.$defs.record;
   assert.equal(record.additionalProperties, false, "an open record would make this test prove nothing");
-  // `sourceCapture` is the one fragment key that is NOT a record property by design: the harness
-  // lifts it into `sourceSessions` and deletes it before the record is assembled.
   const allowed = new Set([...Object.keys(record.properties), "sourceCapture"]);
-  // The keys every capture record carries. A `fragment` without all four is a different payload
-  // (the InstantID arms' legacy `memory` shape), and judging it against this schema would be wrong.
-  const signature = ["status", "artifact", "observedMemory", "scenarios"];
-
-  const fragments = await adapterRecordFragments();
-  const judged = [];
-  for (const [arm, keys] of fragments) {
-    if (!signature.every((key) => keys.includes(key))) continue;
-    judged.push(arm);
-    const forbidden = keys.filter((key) => !allowed.has(key));
-    assert.deepEqual(forbidden, [], `${arm} emits record properties the schema rejects: ${forbidden}`);
-    assert.equal(new Set(keys).size, keys.length, `${arm} repeats a record property`);
-  }
-
-  for (const arm of [
-    "mlx_minimax_family.rs:run_minimax_h3",
-    "mlx_bernini_family.rs:run_bernini",
-    "mlx_krea_realtime_family.rs:run_krea_realtime",
-    "mlx_ltx_family.rs:run_ltx_with_admission",
-    "mlx_wan_scail2.rs:run",
-    "mlx_ltx25.rs:run",
-  ]) {
-    assert.ok(judged.includes(arm), `${arm} is a video record arm this check must cover`);
-  }
-  assert.ok(judged.length >= 18, `too few record arms recognized (${judged.length}) — the idiom moved`);
-
-  // The other half of the same decision: the LTX CAMPAIGN carriers keep their `output` descriptor,
-  // because `validate_ltx_campaign_entry_fragment` cross-checks `/output/*` against the diagnostics
-  // of the same run. It is published for the campaign admissions and for nothing else.
-  const { source: mlx } = await rustFacadeFunction(
-    fileURLToPath(new URL("../crates/sceneworks-memory-adapter/src/bin/mlx.rs", import.meta.url)),
-    "run_ltx_with_admission",
+  const genericRunner = await readFile(
+    fileURLToPath(new URL("../crates/sceneworks-memory-adapter/src/generic_runner.rs", import.meta.url)),
+    "utf8",
   );
-  assert.match(
-    mlx,
-    /if !matches!\(admission, LtxRunAdmission::Ordinary\) \{\n\s+fragment\["output"\] = json!\(\{/,
-    "the LTX campaign carrier must still publish the output descriptor its own validator reads",
-  );
+  const blockMatch = /fn assemble_runtime_complete_fragment\b[\s\S]*?let mut fragment = json!\(\{([\s\S]*?)\n    \}\);/.exec(genericRunner);
+  assert.ok(blockMatch, "generic_runner.rs must define assemble_runtime_complete_fragment");
+  const keys = [...blockMatch[1].matchAll(/^ {8}"([A-Za-z_]+)":/gm)].map((match) => match[1]);
+  assert.ok(keys.length >= 8, `expected full record fragment keys, found ${keys.length}`);
+  const forbidden = keys.filter((key) => !allowed.has(key));
+  assert.deepEqual(forbidden, [], `generic_runner emits record properties the schema rejects: ${forbidden}`);
+  assert.equal(new Set(keys).size, keys.length, "generic_runner repeats a record property");
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -3495,4 +3558,37 @@ test("a failing guarded capture completes the guard's handshake and exits with i
   assert.equal(status, 1, stderr);
   assert.match(stderr, /memory-strategy calibration:/);
   assert.deepEqual(await readdir(path.dirname(output)), [], "the private completion evidence is removed");
+});
+
+// SW-F363, campaign run 43794810762: a `:lora` capture writes `artifact.overlay` (the LoRA's
+// repository, revision and file) into its RECORD. The property must be admitted by the record
+// schema the bundle validator runs — it had landed on the exceededBound def instead, and every
+// `:lora` capture died on `$.records[0].artifact.overlay: unexpected property`.
+test("a :lora regime record carrying artifact.overlay passes the real bundle schema", () => {
+  const record = complete({
+    status: "gated",
+    artifact: {
+      repository: "SceneWorks/minimax-h3-image-mlx", resolvedRevision: "c".repeat(40), variant: "q4",
+      overlay: {
+        repository: "syntaxdiffusion/tanaami-style-h3-image-lora",
+        resolvedRevision: "3804b381526a3e537c7961942ba4861a831b2d39",
+        file: "tanaami_h3_image_lora_2000.safetensors",
+      },
+    },
+    target: {
+      modelId: "minimax_h3_image", provider: "minimax_h3_image", tier: "q4",
+      mode: "text_to_image", overlay: "lora", anchorRegime: "lora",
+      geometry: { width: 1024, height: 1024, batch: 1, frames: 1 },
+    },
+  });
+  const bundle = { schemaVersion: SCHEMA_VERSION, harnessVersion: HARNESS_VERSION, records: [record] };
+  validateBundle(bundle);
+  // An undeclared field inside the overlay object is still refused.
+  const stray = structuredClone(record);
+  stray.artifact.overlay.extra = 1;
+  stray.id = recordId(stray);
+  assert.throws(
+    () => validateBundle({ ...bundle, records: [stray] }),
+    /artifact\.overlay\.extra: unexpected property/,
+  );
 });

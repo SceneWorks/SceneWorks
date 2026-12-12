@@ -32,6 +32,9 @@ use sceneworks_core::memory_calibration::StrategyRung;
 
 use crate::ladder_margin_policy::{admission_allowance, AdmissionSubject};
 
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) mod ideogram46;
+
 /// Provider-owned reference demand, resolved BEFORE derive/fit and recomputed on warm cache hits.
 /// No-reference callers preserve the legacy zero surcharge without probing a provider or its files.
 #[cfg(any(test, native_lane))]
@@ -64,9 +67,9 @@ pub(crate) fn reference_workspace_bytes_using(
     };
     registry
         .reference_workspace_bytes(provider_id, spec, Some(resources))
-        .map_err(|error| crate::WorkerError::InvalidPayload(format!(
+        .map_err(|error| crate::provider_error(error, |error| crate::WorkerError::InvalidPayload(format!(
             "{provider_id}: cannot price the owned reference workload before admission: {error}"
-        )))?
+        ))))?
         .ok_or_else(|| crate::WorkerError::InvalidPayload(format!(
             "{provider_id}: this native provider has no reference-workspace pricer. Upgrade the worker or choose a model with reference-memory pricing; unpriced references cannot be admitted."
         )))
@@ -241,15 +244,27 @@ pub fn generate_with_scope(
         generator,
         request,
         context,
+        None,
         on_progress,
-        |generator, request, on_progress| generator.generate(request, on_progress),
+        |generator, request, execution, on_progress| match execution {
+            Some(execution) => generator
+                .generate_with_memory_execution(request, Some(execution), None, on_progress)?
+                .generation
+                .output
+                .ok_or_else(|| {
+                    gen_core::Error::Unsupported(format!(
+                        "{}: generation produced no output",
+                        generator.descriptor().id
+                    ))
+                }),
+            None => generator.generate(request, on_progress),
+        },
     )
 }
 
-/// [`generate_with_scope`] through [`gen_core::Generator::generate_with_report`] (sc-25681): the
-/// same scope lifecycle, returning the render's non-fatal warnings with its output. The trait's
-/// default `generate_with_report` is exactly `generate`, so a provider that reports nothing renders
-/// byte-for-byte as it does through [`generate_with_scope`].
+/// [`generate_with_scope`] through [`gen_core::Generator::generate_with_memory_execution`]
+/// (`generate_with_report` when unconstrained) (sc-25681): the same handle lifecycle, returning the
+/// render's non-fatal warnings with its output.
 pub fn generate_with_scope_report(
     generator: &dyn gen_core::Generator,
     request: &mut gen_core::GenerationRequest,
@@ -260,8 +275,117 @@ pub fn generate_with_scope_report(
         generator,
         request,
         context,
+        None,
         on_progress,
-        |generator, request, on_progress| generator.generate_with_report(request, on_progress),
+        |generator, request, execution, on_progress| match execution {
+            Some(execution) => Ok(generator
+                .generate_with_memory_execution(request, Some(execution), None, on_progress)?
+                .generation),
+            None => generator.generate_with_report(request, on_progress),
+        },
+    )
+}
+
+/// Drive a pre-load FLUX.1 plan through the same admitted execution handle as ordinary generation.
+/// The runner receives the immutable [`gen_core::PreparedMemoryExecution`], so its phase observer
+/// stays bound to the real request lifecycle; this worker remains the single owner of
+/// `apply_to_request` and terminal `finish`.
+pub fn generate_with_scope_report_planned(
+    generator: &dyn gen_core::Generator,
+    request: &mut gen_core::GenerationRequest,
+    plan: &gen_core::RenderPlan,
+    context: Option<&gen_core::MemoryRunContext>,
+    on_progress: &mut dyn FnMut(gen_core::Progress),
+) -> gen_core::Result<gen_core::GenerationReport> {
+    run_with_scope(
+        generator,
+        request,
+        context,
+        Some(plan),
+        on_progress,
+        |generator, request, execution, on_progress| {
+            generator.generate_planned_with_memory_execution(
+                request,
+                plan,
+                execution,
+                None,
+                on_progress,
+            )
+        },
+    )
+}
+
+/// [`generate_with_scope_report_planned`] through
+/// [`gen_core::Generator::generate_planned_with_execution`]: the same pre-load plan and admitted
+/// execution handle, returning the provider's completed execution identity for this same attempt.
+pub fn generate_with_scope_execution_report_planned(
+    generator: &dyn gen_core::Generator,
+    request: &mut gen_core::GenerationRequest,
+    plan: &gen_core::RenderPlan,
+    context: Option<&gen_core::MemoryRunContext>,
+    on_progress: &mut dyn FnMut(gen_core::Progress),
+) -> gen_core::Result<gen_core::generator::CompletedGeneration> {
+    run_with_scope(
+        generator,
+        request,
+        context,
+        Some(plan),
+        on_progress,
+        |generator, request, execution, on_progress| {
+            generator.generate_planned_with_execution(request, plan, execution, None, on_progress)
+        },
+    )
+}
+
+/// Preserve the admitted execution handle while returning the provider's completed
+/// execution identity with its generated output.
+pub fn generate_with_scope_execution_report(
+    generator: &dyn gen_core::Generator,
+    request: &mut gen_core::GenerationRequest,
+    context: Option<&gen_core::MemoryRunContext>,
+    on_progress: &mut dyn FnMut(gen_core::Progress),
+) -> gen_core::Result<gen_core::generator::CompletedGeneration> {
+    run_with_scope(
+        generator,
+        request,
+        context,
+        None,
+        on_progress,
+        |generator, request, execution, on_progress| match execution {
+            Some(execution) => generator.generate_with_memory_execution(
+                request,
+                Some(execution),
+                None,
+                on_progress,
+            ),
+            None => generator.generate_with_execution_report(request, on_progress),
+        },
+    )
+}
+
+/// Bind the loaded policy and the memory controls applied by the provider's single execution
+/// handle to the plan that supplied the admission geometry. Keep finish and poison handling
+/// under the same owner as ordinary generation.
+#[cfg(native_lane)]
+pub(crate) fn generate_video_with_scope_execution_report(
+    generator: &dyn gen_core::Generator,
+    request: &mut gen_core::GenerationRequest,
+    context: Option<&gen_core::MemoryRunContext>,
+    plan: &gen_core::VideoRenderPlan,
+    spec: &gen_core::LoadSpec,
+    on_progress: &mut dyn FnMut(gen_core::Progress),
+) -> gen_core::Result<gen_core::generator::CompletedGeneration> {
+    run_with_scope(
+        generator,
+        request,
+        context,
+        None,
+        on_progress,
+        |generator, request, execution, progress| {
+            let bound = plan.bind_admission(spec, context, request)?;
+            generator
+                .generate_video_planned_with_execution(request, &bound, execution, None, progress)
+        },
     )
 }
 
@@ -269,16 +393,22 @@ fn run_with_scope<T>(
     generator: &dyn gen_core::Generator,
     request: &mut gen_core::GenerationRequest,
     context: Option<&gen_core::MemoryRunContext>,
+    plan: Option<&gen_core::RenderPlan>,
     on_progress: &mut dyn FnMut(gen_core::Progress),
     run: impl FnOnce(
         &dyn gen_core::Generator,
         &gen_core::GenerationRequest,
+        Option<&gen_core::PreparedMemoryExecution>,
         &mut dyn FnMut(gen_core::Progress),
     ) -> gen_core::Result<T>,
 ) -> gen_core::Result<T> {
     // A reference render may never take the legacy no-context shortcut: that would erase the
     // provider's pre-load bound and bypass its safety check and request lifecycle.
-    let has_flux3_references = request.flux3_reference_output.is_some()
+    let has_flux3_references = request
+        .extensions
+        .flux3
+        .as_ref()
+        .is_some_and(|ext| ext.reference_output.is_some())
         || (sceneworks_core::image_request::flux3::is_model(generator.descriptor().id)
             && !request.conditioning.is_empty());
     if has_flux3_references
@@ -311,33 +441,38 @@ fn run_with_scope<T>(
         );
     }
     let Some(context) = context else {
-        return run(generator, request, on_progress);
+        return run(generator, request, None, on_progress);
     };
-    if let gen_core::MemorySafetyDecision::Reject { reason } =
-        generator.memory_strategy_safety_check(context)
-    {
-        return Err(gen_core::Error::Unsupported(reason));
+    if plan.is_none() {
+        if let gen_core::MemorySafetyDecision::Reject { reason } =
+            generator.memory_strategy_safety_check(context)
+        {
+            return Err(gen_core::Error::Unsupported(reason));
+        }
     }
-    let mut scope = generator.begin_memory_strategy_request(context)?;
-    if context.selection.strategy.is_optimized() && scope.is_none() {
+    let mut handle = generator.prepare_memory_execution(request, context, plan)?;
+    if context.selection.strategy.is_optimized() && handle.is_none() {
         return Err(gen_core::Error::Unsupported(format!(
-            "{} accepted an optimized memory-strategy selection without opening a request scope",
+            "{} accepted an optimized memory-strategy selection without preparing a memory execution handle",
             generator.descriptor().id
         )));
     }
-    if let Some(scope) = scope.as_mut() {
-        if let Err(error) = scope.configure_request(request) {
+    if let Some(handle_ref) = handle.as_mut() {
+        if let Err(error) = handle_ref.apply_to_request(request) {
+            let handle = handle.take().expect("handle present");
+            if matches!(error, gen_core::Error::ProcessPoisoned(_)) {
+                // The provider has declared this process unsafe. Even Drop may submit backend
+                // work, so leave the handle to OS process retirement and keep its first error.
+                std::mem::forget(handle);
+                return Err(error);
+            }
             let message = error.to_string();
-            let _ = scope.finish(gen_core::MemoryRunOutcome::Error {
-                message: message.clone(),
+            let finished = crate::finish_scope(handle, |handle| {
+                handle.finish(gen_core::MemoryRunOutcome::Error { message })
             });
-            return Err(error);
+            // A poisoned finish outranks the configuration error it was cleaning up after.
+            return crate::combine_provider_outcomes(Err(error), finished);
         }
-        // `configure_request` REPLACED `request.memory` (with `None` on a Resident selection), so
-        // every execution domain planned above is gone — the admitted prefix-KV-cache selection
-        // included, which would otherwise run prefill in silence. Restore them now, after the
-        // scope and before the provider reads the request (epic 25899).
-        execution_domains.reapply_after_request_scope(request);
     }
     let applied = request.memory.unwrap_or_default();
     let component = if applied.stream_transformer_blocks {
@@ -353,17 +488,28 @@ fn run_with_scope<T>(
         event = "generation_memory_policy_applied",
         engine = generator.descriptor().id,
         strategy = ?context.selection.strategy,
-        scope_configured = scope.is_some(),
+        scope_configured = handle.is_some(),
         stage_residency = applied.stage_residency,
         stream_transformer_blocks = applied.stream_transformer_blocks,
         tile_vae_decode = applied.tile_vae_decode,
         chunk_attention = applied.chunk_attention,
         window_size = applied.transformer_window_size,
         window_component = component,
-        "Provider scope configuration completed; fields describe the actual request handed to generate, not a requested scenario label"
+        "Provider execution configuration completed; fields describe the actual request handed to generate, not a requested scenario label"
     );
-    let result = run(generator, request, on_progress);
-    if let Some(scope) = scope.as_mut() {
+    let result = run(
+        generator,
+        request,
+        handle.as_ref().map(gen_core::MemoryRunHandle::execution),
+        on_progress,
+    );
+    if matches!(result, Err(gen_core::Error::ProcessPoisoned(_))) {
+        // No finish, teardown or backend destructor after the provider reports a fatal process
+        // state. The worker records this exact failure and the supervisor replaces the process.
+        std::mem::forget(handle.take());
+        return result;
+    }
+    if let Some(handle) = handle.take() {
         let outcome = match &result {
             Ok(_) => gen_core::MemoryRunOutcome::Complete,
             Err(gen_core::Error::Canceled) => gen_core::MemoryRunOutcome::Canceled,
@@ -371,11 +517,10 @@ fn run_with_scope<T>(
                 message: error.to_string(),
             },
         };
-        if let Err(finish_error) = scope.finish(outcome) {
-            if result.is_ok() {
-                return Err(finish_error);
-            }
-        }
+        // A poisoned finish outranks every earlier outcome (a completed or canceled run included)
+        // and its handle is forgotten, never dropped.
+        let finished = crate::finish_scope(handle, |handle| handle.finish(outcome));
+        return crate::combine_provider_outcomes(result, finished);
     }
     result
 }
@@ -566,6 +711,45 @@ pub(crate) fn floor_admitted_peak_bytes(
         },
         peak_bytes,
     )
+}
+
+/// Whether `candidate` passes structural and evidence eligibility for `request` under `contract`
+/// — the exact eligibility predicate used by [`select_strategy_with_allowance_credit`].
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn candidate_is_eligible(
+    request: RequestScope<'_>,
+    contract: &MemoryProviderContract,
+    candidate: &Candidate<'_>,
+) -> bool {
+    candidate_exclusion(request, contract, candidate).is_ok()
+}
+
+/// Compute the exact allowance-charged peak bytes for `candidate` using the same per-term
+/// allowance and optional resident-credit rule [`select_strategy_with_allowance_credit`] grades
+/// every candidate against (including any `extra_bytes` surcharge such as prefix KV cache).
+pub(crate) fn candidate_admitted_peak_bytes(
+    backend_kind: MemoryBackend,
+    candidate: &Candidate<'_>,
+    resident_allowance_credit_bytes: u64,
+    extra_bytes: u64,
+) -> u64 {
+    let subject = candidate.admission_subject(backend_kind);
+    let allowance = crate::ladder_margin_policy::admission_allowance(subject);
+    let peak = candidate
+        .evidence
+        .predicted_peak_bytes
+        .saturating_add(extra_bytes);
+    let allowance_peak = if candidate.selection.strategy == MemoryStrategy::Resident
+        && candidate.basis.is_estimate()
+    {
+        peak.saturating_sub(resident_allowance_credit_bytes)
+    } else {
+        peak
+    };
+    peak.saturating_add(allowance.bytes(
+        allowance_peak,
+        subject.unmodeled_activation_bytes.unwrap_or(0),
+    ))
 }
 
 /// Worker-owned live budget. Headroom is removed once from the live/reclaimable pool and once from
@@ -915,18 +1099,12 @@ fn select_strategy_with_allowance_credit(
                     // basis, charged against the term that carries the uncertainty.
                     let subject = candidate.admission_subject(backend_kind);
                     let allowance = crate::ladder_margin_policy::admission_allowance(subject);
-                    let peak = candidate.evidence.predicted_peak_bytes;
-                    let allowance_peak = if strategy == MemoryStrategy::Resident
-                        && grade == CandidateGrade::Estimate
-                    {
-                        peak.saturating_sub(resident_allowance_credit_bytes)
-                    } else {
-                        peak
-                    };
-                    let admitted_peak_bytes = peak.saturating_add(allowance.bytes(
-                        allowance_peak,
-                        subject.unmodeled_activation_bytes.unwrap_or(0),
-                    ));
+                    let admitted_peak_bytes = candidate_admitted_peak_bytes(
+                        backend_kind,
+                        candidate,
+                        resident_allowance_credit_bytes,
+                        0,
+                    );
                     if grade == CandidateGrade::Estimate {
                         // sc-18096: record the estimate admission, which basis produced it, and
                         // both the raw and widened peaks, so a later OOM under this selection is
@@ -1074,9 +1252,9 @@ mod tests {
         MemoryCalibrationIdentity, MemoryConformanceState, MemoryEvidenceDimensions,
         MemoryEvidenceKey, MemoryFormulaKind, MemoryLifecycleCapabilities, MemoryMode,
         MemoryParameterRanges, MemoryParityContract, MemoryParityResult, MemoryPhase,
-        MemoryPrerequisiteScope, MemoryReferenceShape, MemoryRequestScope, MemoryRunContext,
-        MemoryRunOutcome, MemoryStrategyCapability, MemoryStrategyParameters,
-        MemoryStrategyPrerequisite, MemoryWindowMaterialization, Precision, Quant,
+        MemoryPrerequisiteScope, MemoryReferenceShape, MemoryRunContext, MemoryRunOutcome,
+        MemoryStrategyCapability, MemoryStrategyParameters, MemoryStrategyPrerequisite,
+        MemoryWindowMaterialization, Precision, Quant,
     };
     use std::sync::{Arc, Mutex};
 
@@ -2265,64 +2443,22 @@ mod tests {
         Complete,
         Canceled,
         Error,
+        ProcessPoisoned,
     }
 
     #[derive(Default)]
     struct LifecycleRecord {
         configure_calls: usize,
         finish_calls: Vec<MemoryRunOutcome>,
+        drop_calls: usize,
+        phase_events: Vec<(bool, MemoryPhase)>,
     }
 
-    struct MockScope {
-        record: Arc<Mutex<LifecycleRecord>>,
-        configure_fails: bool,
-    }
+    struct DropCounter(Arc<Mutex<LifecycleRecord>>);
 
-    impl MemoryRequestScope for MockScope {
-        fn configure_request(
-            &mut self,
-            _request: &mut gen_core::GenerationRequest,
-        ) -> gen_core::Result<()> {
-            self.record.lock().unwrap().configure_calls += 1;
-            if self.configure_fails {
-                Err(gen_core::Error::Unsupported("configure failed".into()))
-            } else {
-                Ok(())
-            }
-        }
-
-        fn enter_phase(&mut self, _phase: MemoryPhase) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn leave_phase(&mut self, _phase: MemoryPhase) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn configure_decode(
-            &mut self,
-            _tile_edge: u32,
-            _overlap: u32,
-            _geometry: MemoryGeometry,
-        ) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn configure_attention(&mut self, _chunk_size: u32) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn materialize_transformer_window(
-            &mut self,
-            _first_block: u32,
-            _block_count: u32,
-        ) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn finish(&mut self, outcome: MemoryRunOutcome) -> gen_core::Result<()> {
-            self.record.lock().unwrap().finish_calls.push(outcome);
-            Ok(())
+    impl Drop for DropCounter {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().drop_calls += 1;
         }
     }
 
@@ -2332,6 +2468,7 @@ mod tests {
         record: Arc<Mutex<LifecycleRecord>>,
         generate: MockGenerate,
         configure_fails: bool,
+        finish_poisons: bool,
     }
 
     impl MockGenerator {
@@ -2352,6 +2489,7 @@ mod tests {
                 record: Default::default(),
                 generate,
                 configure_fails,
+                finish_poisons: false,
             }
         }
     }
@@ -2365,14 +2503,41 @@ mod tests {
             Some(&self.contract)
         }
 
-        fn begin_memory_strategy_request(
+        fn prepare_memory_execution(
             &self,
-            _context: &MemoryRunContext,
-        ) -> gen_core::Result<Option<Box<dyn MemoryRequestScope + '_>>> {
-            Ok(Some(Box::new(MockScope {
-                record: Arc::clone(&self.record),
-                configure_fails: self.configure_fails,
-            })))
+            _request: &gen_core::GenerationRequest,
+            context: &MemoryRunContext,
+            _plan: Option<&gen_core::RenderPlan>,
+        ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
+            let execution =
+                gen_core::PreparedMemoryExecution::from_contract(&self.contract, context)?;
+            let drop_counter = DropCounter(Arc::clone(&self.record));
+            let apply_record = Arc::clone(&self.record);
+            let finish_record = Arc::clone(&self.record);
+            let configure_fails = self.configure_fails;
+            let finish_poisons = self.finish_poisons;
+            let guard = gen_core::FnExecutionGuard::with_hooks(
+                "lifecycle_mock",
+                move |_execution, _request| {
+                    apply_record.lock().unwrap().configure_calls += 1;
+                    if configure_fails {
+                        Err(gen_core::Error::Unsupported("configure failed".into()))
+                    } else {
+                        Ok(())
+                    }
+                },
+                move |outcome| {
+                    let _keep = &drop_counter;
+                    finish_record.lock().unwrap().finish_calls.push(outcome);
+                    if finish_poisons {
+                        return Err(gen_core::Error::ProcessPoisoned(
+                            "finish device fault".into(),
+                        ));
+                    }
+                    Ok(())
+                },
+            );
+            Ok(Some(gen_core::MemoryRunHandle::new(execution, guard)))
         }
 
         fn validate(&self, _request: &gen_core::GenerationRequest) -> gen_core::Result<()> {
@@ -2390,7 +2555,48 @@ mod tests {
                 }
                 MockGenerate::Canceled => Err(gen_core::Error::Canceled),
                 MockGenerate::Error => Err(gen_core::Error::Unsupported("render failed".into())),
+                MockGenerate::ProcessPoisoned => Err(gen_core::Error::ProcessPoisoned(
+                    "first device fault".into(),
+                )),
             }
+        }
+
+        fn generate_planned_with_memory_execution(
+            &self,
+            request: &gen_core::GenerationRequest,
+            _plan: &gen_core::RenderPlan,
+            execution: Option<&gen_core::PreparedMemoryExecution>,
+            observer: Option<&mut dyn gen_core::PhaseObserver>,
+            on_progress: &mut dyn FnMut(gen_core::Progress),
+        ) -> gen_core::Result<gen_core::GenerationReport> {
+            let execution = execution.expect("planned path receives the admitted execution plan");
+            let mut default_observer;
+            let phase_observer: &mut dyn gen_core::PhaseObserver = match observer {
+                Some(observer) => observer,
+                None => {
+                    default_observer = execution.observer();
+                    &mut default_observer
+                }
+            };
+            let identity = gen_core::render::RenderPhaseIdentity {
+                pass: 0,
+                phase: 0,
+                geometry: execution.geometry,
+            };
+            phase_observer.on_enter_phase(MemoryPhase::Denoise, &identity)?;
+            self.record
+                .lock()
+                .unwrap()
+                .phase_events
+                .push((true, MemoryPhase::Denoise));
+            let output = self.generate(request, on_progress)?;
+            phase_observer.on_leave_phase(MemoryPhase::Denoise)?;
+            self.record
+                .lock()
+                .unwrap()
+                .phase_events
+                .push((false, MemoryPhase::Denoise));
+            Ok(gen_core::GenerationReport::from_output(output))
         }
     }
 
@@ -2430,6 +2636,23 @@ mod tests {
             predicted_peak_bytes: 8,
             cache_state: MemoryCacheState::Cold,
             evidence_revision: "test".into(),
+            low_res_start: None,
+        }
+    }
+
+    fn run_context_with_size(width: u32, height: u32) -> MemoryRunContext {
+        let mut context = run_context();
+        context.geometry.width = width;
+        context.geometry.height = height;
+        context
+    }
+
+    fn default_request_for_context(context: &MemoryRunContext) -> gen_core::GenerationRequest {
+        gen_core::GenerationRequest {
+            width: context.geometry.width,
+            height: context.geometry.height,
+            count: context.geometry.batch,
+            ..Default::default()
         }
     }
 
@@ -2439,14 +2662,10 @@ mod tests {
         expected: MemoryRunOutcome,
     ) {
         let generator = MockGenerator::new(generate, configure_fails);
-        let mut request = gen_core::GenerationRequest::default();
+        let context = run_context();
+        let mut request = default_request_for_context(&context);
         let mut progress = |_| {};
-        let result = generate_with_scope(
-            &generator,
-            &mut request,
-            Some(&run_context()),
-            &mut progress,
-        );
+        let result = generate_with_scope(&generator, &mut request, Some(&context), &mut progress);
         if matches!(expected, MemoryRunOutcome::Complete) {
             assert!(result.is_ok());
         } else {
@@ -2455,54 +2674,142 @@ mod tests {
         let record = generator.record.lock().unwrap();
         assert_eq!(record.configure_calls, 1);
         assert_eq!(record.finish_calls, vec![expected]);
+        assert_eq!(
+            record.drop_calls, 1,
+            "healthy and ordinary failure handles are dropped"
+        );
     }
 
-    /// A request scope that does what every shipped scope does (`candle-gen`/`mlx-gen`
-    /// `request_scope`): `configure_request` REPLACES the request's memory block with the admitted
-    /// selection's — `None` for a Resident one.
-    struct ReplacingScope;
+    #[test]
+    fn planned_generation_borrows_the_real_scope_and_finishes_it_once() {
+        let generator = MockGenerator::new(MockGenerate::Complete, false);
+        let mut request = gen_core::GenerationRequest {
+            prompt: "a fox".into(),
+            width: 64,
+            height: 64,
+            count: 1,
+            seed: Some(7),
+            steps: Some(1),
+            ..Default::default()
+        };
+        let plan = gen_core::RenderPlan::base_image(
+            gen_core::Generator::descriptor(&generator),
+            &request,
+            gen_core::render::PackedImagePass {
+                pixel_stride: 16,
+                token_width: 64,
+                sampler: "euler",
+                guidance: 3.5,
+                sigmas: vec![1.0, 0.0],
+                executed_steps: 1,
+                capture_sigma: 0.0,
+            },
+        )
+        .expect("weights-free plan");
+        let report = generate_with_scope_report_planned(
+            &generator,
+            &mut request,
+            &plan,
+            Some(&run_context_with_size(64, 64)),
+            &mut |_| {},
+        )
+        .expect("planned render completes");
+        assert!(report.output.is_some());
+        let record = generator.record.lock().unwrap();
+        assert_eq!(record.configure_calls, 1);
+        assert_eq!(
+            record.phase_events,
+            vec![(true, MemoryPhase::Denoise), (false, MemoryPhase::Denoise)]
+        );
+        assert_eq!(record.finish_calls, vec![MemoryRunOutcome::Complete]);
+    }
 
-    impl MemoryRequestScope for ReplacingScope {
-        fn configure_request(
-            &mut self,
-            request: &mut gen_core::GenerationRequest,
-        ) -> gen_core::Result<()> {
-            request.memory = None;
-            Ok(())
+    /// Codex P1 (round 5) on PR #3434: a poisoned `finish` outranks every earlier outcome — a
+    /// completed, canceled or ordinarily failed run, or a configuration failure — and the handle is
+    /// forgotten, never dropped (its destructor may submit more device work).
+    #[test]
+    fn a_poisoned_finish_outranks_every_outcome_and_forgets_the_scope() {
+        for (generate, configure_fails, expected_finish) in [
+            (MockGenerate::Complete, false, MemoryRunOutcome::Complete),
+            (MockGenerate::Canceled, false, MemoryRunOutcome::Canceled),
+            (
+                MockGenerate::Error,
+                false,
+                MemoryRunOutcome::Error {
+                    message: "unsupported: render failed".into(),
+                },
+            ),
+            (
+                MockGenerate::Complete,
+                true,
+                MemoryRunOutcome::Error {
+                    message: "unsupported: configure failed".into(),
+                },
+            ),
+        ] {
+            let mut generator = MockGenerator::new(generate, configure_fails);
+            generator.finish_poisons = true;
+            let context = run_context();
+            let mut request = default_request_for_context(&context);
+            let error = generate_with_scope(&generator, &mut request, Some(&context), &mut |_| {})
+                .expect_err("a poisoned finish fails the run");
+            assert!(
+                matches!(error, gen_core::Error::ProcessPoisoned(ref detail) if detail == "finish device fault"),
+                "{error:?}"
+            );
+            let record = generator.record.lock().unwrap();
+            assert_eq!(record.finish_calls, vec![expected_finish]);
+            assert_eq!(record.drop_calls, 0, "a poisoned handle is forgotten");
         }
+    }
 
-        fn enter_phase(&mut self, _phase: MemoryPhase) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn leave_phase(&mut self, _phase: MemoryPhase) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn configure_decode(
-            &mut self,
-            _tile_edge: u32,
-            _overlap: u32,
-            _geometry: MemoryGeometry,
-        ) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn configure_attention(&mut self, _chunk_size: u32) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn materialize_transformer_window(
-            &mut self,
-            _first_block: u32,
-            _block_count: u32,
-        ) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn finish(&mut self, _outcome: MemoryRunOutcome) -> gen_core::Result<()> {
-            Ok(())
-        }
+    #[test]
+    fn typed_provider_poison_abandons_scope_without_finish_or_backend_drop() {
+        let generator = MockGenerator::new(MockGenerate::ProcessPoisoned, false);
+        let mut request = gen_core::GenerationRequest {
+            prompt: "a fox".into(),
+            width: 64,
+            height: 64,
+            count: 1,
+            seed: Some(7),
+            steps: Some(1),
+            ..Default::default()
+        };
+        let plan = gen_core::RenderPlan::base_image(
+            gen_core::Generator::descriptor(&generator),
+            &request,
+            gen_core::render::PackedImagePass {
+                pixel_stride: 16,
+                token_width: 64,
+                sampler: "euler",
+                guidance: 3.5,
+                sigmas: vec![1.0, 0.0],
+                executed_steps: 1,
+                capture_sigma: 0.0,
+            },
+        )
+        .expect("weights-free plan");
+        let error = generate_with_scope_report_planned(
+            &generator,
+            &mut request,
+            &plan,
+            Some(&run_context_with_size(64, 64)),
+            &mut |_| {},
+        )
+        .expect_err("fatal provider fault");
+        assert!(
+            matches!(error, gen_core::Error::ProcessPoisoned(ref detail) if detail == "first device fault")
+        );
+        let record = generator.record.lock().unwrap();
+        assert_eq!(record.configure_calls, 1);
+        assert!(
+            record.finish_calls.is_empty(),
+            "no post-fault finish may run"
+        );
+        assert_eq!(
+            record.drop_calls, 0,
+            "handle destructor may touch the device"
+        );
     }
 
     /// A prefix-KV-cache provider that records what the ENGINE was handed and reports the path it
@@ -2544,11 +2851,16 @@ mod tests {
             Some(&self.contract)
         }
 
-        fn begin_memory_strategy_request(
+        fn prepare_memory_execution(
             &self,
-            _context: &MemoryRunContext,
-        ) -> gen_core::Result<Option<Box<dyn MemoryRequestScope + '_>>> {
-            Ok(Some(Box::new(ReplacingScope)))
+            _request: &gen_core::GenerationRequest,
+            context: &MemoryRunContext,
+            _plan: Option<&gen_core::RenderPlan>,
+        ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
+            let mut execution =
+                gen_core::PreparedMemoryExecution::from_contract(&self.contract, context)?;
+            execution.memory = None;
+            Ok(Some(gen_core::MemoryRunHandle::noop(execution)))
         }
 
         fn validate(&self, _request: &gen_core::GenerationRequest) -> gen_core::Result<()> {
@@ -2580,20 +2892,21 @@ mod tests {
                     cache_bytes: if path.is_cached() { 4096 } else { 0 },
                     overflow: None,
                 }),
+                pag: None,
+                nag: None,
+                low_res_start: None,
+                chained_denoise: None,
+                step_cache: None,
+                adapter_apply_reports: Vec::new(),
+                family_report: None,
             })
         }
     }
 
-    /// Epic 25899 — the ordering trap, pinned through the one seam every image generation passes:
-    /// the request scope's `configure_request` replaces `request.memory` (with `None` here, as on a
-    /// Resident selection), so an admitted `Cached` selection survives only because
-    /// `run_with_scope` re-applies it AFTER the scope. Asserted on what the ENGINE was handed and
-    /// on what the job record then says ran, not on a helper.
-    ///
-    /// *Mutations that red this:* deleting the `reapply_after_request_scope` call in
-    /// `run_with_scope` (the engine sees `None` and the record says `prefill`); making
-    /// `plan_request_execution_domains` drop the admitted mode (same); forwarding a mode the
-    /// provider does not declare (the undeclared arm sees `Some`).
+    /// Epic 25899 / ENG-13: `PreparedMemoryExecution::apply_to_request` merges ladder settings
+    /// non-destructively (here with `execution.memory = None`, matching a Resident selection), so an
+    /// admitted `Cached` selection survives and reaches the engine while unsupported modes are still
+    /// dropped before execution.
     #[test]
     fn an_admitted_prefix_kv_cache_selection_survives_the_request_scope_and_is_recorded() {
         let cached_memory = Some(gen_core::GenerationMemory {
@@ -2604,8 +2917,11 @@ mod tests {
             mode: gen_core::PrefixKvCacheMode::Cached,
             priced_bytes: 4096,
         };
+        let mut resident_context = run_context();
+        resident_context.selection.strategy = MemoryStrategy::Resident;
+        resident_context.selection.parameters = Default::default();
 
-        // A provider that declares the cache: the engine is handed `Cached` after the scope.
+        // A provider that declares the cache: the engine is handed `Cached` after apply_to_request.
         let generator =
             PrefixCacheRecordingGenerator::new(gen_core::PrefixKvCacheDomain::Modes(vec![
                 gen_core::PrefixKvCacheMode::Cached,
@@ -2613,15 +2929,19 @@ mod tests {
             ]));
         let mut request = gen_core::GenerationRequest {
             memory: cached_memory,
-            ..Default::default()
+            ..default_request_for_context(&resident_context)
         };
-        let report =
-            generate_with_scope_report(&generator, &mut request, Some(&run_context()), &mut |_| {})
-                .expect("the render completes");
+        let report = generate_with_scope_report(
+            &generator,
+            &mut request,
+            Some(&resident_context),
+            &mut |_| {},
+        )
+        .expect("the render completes");
         assert_eq!(
             *generator.seen.lock().unwrap(),
             Some(Some(gen_core::PrefixKvCacheMode::Cached)),
-            "the engine must be handed the admitted selection after configure_request"
+            "the engine must be handed the admitted selection after apply_to_request"
         );
         let record = crate::execution_planner::prefix_kv_cache_record(
             Some(plan),
@@ -2635,10 +2955,14 @@ mod tests {
         assert!(record["overflow"].is_null());
 
         // A shed (prefill) admission writes nothing, and the engine runs its unset default.
-        let mut request = gen_core::GenerationRequest::default();
-        let report =
-            generate_with_scope_report(&generator, &mut request, Some(&run_context()), &mut |_| {})
-                .expect("the render completes");
+        let mut request = default_request_for_context(&resident_context);
+        let report = generate_with_scope_report(
+            &generator,
+            &mut request,
+            Some(&resident_context),
+            &mut |_| {},
+        )
+        .expect("the render completes");
         assert_eq!(*generator.seen.lock().unwrap(), Some(None));
         let record = crate::execution_planner::prefix_kv_cache_record(
             Some(crate::execution_planner::PrefixKvCachePlan {
@@ -2657,10 +2981,15 @@ mod tests {
             PrefixCacheRecordingGenerator::new(gen_core::PrefixKvCacheDomain::Unsupported);
         let mut request = gen_core::GenerationRequest {
             memory: cached_memory,
-            ..Default::default()
+            ..default_request_for_context(&resident_context)
         };
-        generate_with_scope_report(&undeclared, &mut request, Some(&run_context()), &mut |_| {})
-            .expect("the render completes");
+        generate_with_scope_report(
+            &undeclared,
+            &mut request,
+            Some(&resident_context),
+            &mut |_| {},
+        )
+        .expect("the render completes");
         assert_eq!(*undeclared.seen.lock().unwrap(), Some(None));
     }
 

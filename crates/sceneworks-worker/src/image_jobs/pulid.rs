@@ -1,4 +1,5 @@
 use super::artifact_resolution::resolved_mlx_artifact_tier;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::conditioning::load_reference_image;
 use super::conditioning::non_empty;
 use super::conditioning::stage_likeness;
@@ -14,15 +15,14 @@ use super::quantization::resolve_quant;
 use super::resolve_seed;
 use super::sampling::curated_image_menu;
 use super::sampling::normalize_sampling_knob;
-use super::sampling::read_advanced_sampling_knobs;
-use super::sampling::resolve_advanced_or_manifest_f32;
-use super::sampling::resolve_advanced_or_manifest_u32;
-use super::standard_tier_subdir;
+use super::sampling::read_resolved_image_sampling_knobs;
+use super::sampling::resolved_option_or_manifest_f32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items_scored;
-use super::stream::start_cached_gen_stream_with_request_state;
+use super::stream::start_cached_gen_stream_with_request_state_using_prepared;
 use super::uses_standard_tier_layout;
+use super::CancelFlag;
 use super::Conditioning;
-use super::GenerationOutput;
 use super::GenerationRequest;
 use super::IdentityWeights;
 use super::Image;
@@ -30,7 +30,6 @@ use super::ImagePlan;
 use super::ImageRequest;
 use super::LoadSpec;
 use super::WeightsSource;
-use crate::advanced;
 use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
 use crate::ApiClient;
@@ -125,13 +124,7 @@ fn resolve_pulid_flux_base(
     request: &ImageRequest,
     settings: &Settings,
 ) -> WorkerResult<Option<PathBuf>> {
-    if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
-        .map(str::to_owned)
-    {
+    if let Some(path) = super::artifact_resolution::model_path_override(request) {
         return resolve_app_managed_model_dir(settings, &path, "PuLID-FLUX modelPath").map(Some);
     }
     let repo = crate::payload::trimmed_string(request.model_manifest_entry.get("repo"))
@@ -139,13 +132,11 @@ fn resolve_pulid_flux_base(
     let root = huggingface_snapshot_dir(&settings.data_dir, repo);
     // Quant-matrix turnkey (sc-9947): descend into the selected q4/q8/bf16 tier subdir. A non-turnkey
     // `repo`/root (no tier subdirs) falls through to the root untouched inside `standard_tier_subdir`.
-    Ok(root.map(|root| {
-        if uses_standard_tier_layout(request) {
-            standard_tier_subdir(&root, request)
-        } else {
-            root
-        }
-    }))
+    Ok(if uses_standard_tier_layout(request) {
+        standard_tier_dir_for_repo(settings, request, repo, root)
+    } else {
+        root
+    })
 }
 
 /// True when this is a native-MLX-eligible PuLID-FLUX job: the production model in
@@ -161,24 +152,19 @@ pub(super) fn pulid_flux_available(request: &ImageRequest, settings: &Settings) 
 
 /// Resolve PuLID denoise steps: `advanced.steps` (clamped 1..=80) → manifest `steps` → 30.
 fn pulid_steps(request: &ImageRequest) -> u32 {
-    resolve_advanced_or_manifest_u32(request, "steps", PULID_DEFAULT_STEPS, 1..=80)
+    resolved_option_or_manifest_u32(request, "steps", PULID_DEFAULT_STEPS, 1..=80)
 }
 
 /// Resolve PuLID guidance: `advanced.guidanceScale` → manifest `guidanceScale` → 4.0 (the FLUX.1-dev
 /// guidance-distilled CFG; the engine's fake-CFG single forward consumes it).
 fn pulid_guidance(request: &ImageRequest) -> f32 {
-    resolve_advanced_or_manifest_f32(request, "guidanceScale", PULID_DEFAULT_GUIDANCE, 0.0..=30.0)
+    resolved_option_or_manifest_f32(request, "guidanceScale", PULID_DEFAULT_GUIDANCE, 0.0..=30.0)
 }
 
 /// The PuLID identity-strength knob → the reference conditioning's `strength` (the engine reads
 /// it as `id_weight`). Torch clamp band 0.0–3.0 (the upstream gradio slider), default 1.0.
 fn pulid_id_weight(request: &ImageRequest) -> f32 {
-    advanced::f32_clamped(
-        &request.advanced,
-        "idWeight",
-        PULID_DEFAULT_ID_WEIGHT,
-        0.0..=3.0,
-    )
+    super::sampling::resolved_f32_clamped(request, "idWeight", PULID_DEFAULT_ID_WEIGHT, 0.0..=3.0)
 }
 
 /// `timestep_to_start_cfg` (higher = identity injected later = more editable / weaker identity).
@@ -187,8 +173,8 @@ fn pulid_id_weight(request: &ImageRequest) -> f32 {
 /// no-op on output — but it is forwarded + recorded for parity and forward-compat with the
 /// real-CFG path (sc-3075).
 fn pulid_timestep_to_start_cfg(request: &ImageRequest) -> u32 {
-    advanced::u32_clamped(
-        &request.advanced,
+    super::sampling::resolved_u32_clamped(
+        request,
         "timestepToStartCfg",
         PULID_DEFAULT_TIMESTEP_TO_START_CFG,
         0..=20,
@@ -297,7 +283,7 @@ fn pulid_raw_settings(
     id_weight: f32,
     timestep_to_start_cfg: u32,
 ) -> JsonObject {
-    let mut raw = request.advanced.clone();
+    let mut raw = request.effective_advanced_wire();
     raw.insert("realModelInference".to_owned(), Value::Bool(true));
     raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
     raw.insert("pulidFlux".to_owned(), Value::Bool(true));
@@ -332,7 +318,16 @@ fn pulid_memory_route_context() -> crate::memory_route_registry::MemoryRouteRequ
     }
 }
 
+#[cfg(test)]
 fn pulid_memory_inputs(width: u32, height: u32) -> crate::mlx_fit_gate::MlxRequestInputs {
+    pulid_memory_inputs_with_pag(width, height, 0)
+}
+
+fn pulid_memory_inputs_with_pag(
+    width: u32,
+    height: u32,
+    pag_workspace_bytes: u64,
+) -> crate::mlx_fit_gate::MlxRequestInputs {
     crate::mlx_fit_gate::MlxRequestInputs {
         native_batch: 1,
         width,
@@ -342,7 +337,6 @@ fn pulid_memory_inputs(width: u32, height: u32) -> crate::mlx_fit_gate::MlxReque
         count: 1,
         mode: "character_image".to_owned(),
         overlay: Some("identity".to_owned()),
-        adapter_count: 0,
         has_reference: true,
         reference_count: 1,
         use_pid: false,
@@ -351,6 +345,7 @@ fn pulid_memory_inputs(width: u32, height: u32) -> crate::mlx_fit_gate::MlxReque
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes,
     }
 }
 
@@ -387,6 +382,13 @@ pub(super) async fn generate_pulid_flux_stream(
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
+    request
+        .reject_low_res_start("PuLID-FLUX")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_chained_denoise_passes("PuLID-FLUX")
+        .map_err(WorkerError::InvalidPayload)?;
+    let pag = super::sampling::resolve_bespoke_pag(request)?;
     let flux_base = resolve_pulid_flux_base(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("PuLID-FLUX base (FLUX.1-dev) not found".to_owned())
     })?;
@@ -405,7 +407,19 @@ pub(super) async fn generate_pulid_flux_stream(
         project_path,
     )?;
 
-    let weights = ensure_pulid_weights(api, settings, job).await?;
+    let mut _portable_face_lease = None;
+    let weights = if request.portable_aux.has_paths() {
+        let (adapter, eva, face_dir, lease) =
+            crate::portable_aux_sources::bound_pulid_weights_typed(&request.portable_aux)?;
+        _portable_face_lease = Some(lease);
+        PulidWeights {
+            adapter,
+            eva,
+            face_dir,
+        }
+    } else {
+        ensure_pulid_weights(api, settings, job).await?
+    };
     // Feed the engine's weight seam from the resolved cache paths on the `LoadSpec` (the `pulid_flux`
     // loader resolves the PuLID adapter + EVA + face stack from `LoadSpec::identity`, sc-8827). The
     // paths ride the spec into the spawned load task — no process-global env mutation (the old
@@ -436,7 +450,7 @@ pub(super) async fn generate_pulid_flux_stream(
     // N3-normalize against the shared curated menu (an unknown name drops to the engine default + emits
     // an event). N1: unset ⇒ `None` ⇒ the native flow-match default loop runs byte-exact.
     let (curated_samplers, curated_schedulers) = curated_image_menu();
-    let (sampler, scheduler, scheduler_shift) = read_advanced_sampling_knobs(&request.advanced);
+    let (sampler, scheduler, scheduler_shift) = read_resolved_image_sampling_knobs(request);
     let sampler = normalize_sampling_knob(
         sampler,
         &curated_samplers,
@@ -487,6 +501,7 @@ pub(super) async fn generate_pulid_flux_stream(
         api,
         settings,
         job,
+        &request.portable_aux,
         true,
         "PuLID-FLUX face-stack staging failed; likeness scores omitted",
     )
@@ -531,7 +546,9 @@ pub(super) async fn generate_pulid_flux_stream(
         Some(tier) => memory_plan.with_resolved_artifact_tier(Some(tier))?,
         None => memory_plan,
     };
-    let memory_inputs = pulid_memory_inputs(width, height);
+    let pag_workspace_bytes =
+        crate::execution_planner::pag_workspace_bytes(width, height, 1, steps, None, pag.as_ref());
+    let memory_inputs = pulid_memory_inputs_with_pag(width, height, pag_workspace_bytes);
     let (spec, memory_plan) = release_declared_sequential_for_request(
         PULID_ENGINE_ID,
         PULID_MODEL,
@@ -554,24 +571,107 @@ pub(super) async fn generate_pulid_flux_stream(
         },
     )
     .await?;
-    let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
+    // One reference face per image (the engine consumes it into the id-embedding + CA injector).
+    // idWeight → strength; timestepToStartCfg → timestep_to_start_cfg. The pre-load planner and the
+    // render build each output's request here, so a plan is compiled from the request it runs.
+    let pulid_request = move |seed: i64,
+                              memory: Option<gen_core::GenerationMemory>,
+                              preview: gen_core::PreviewSink,
+                              cancel: &CancelFlag| {
+        let mut req = GenerationRequest {
+            prompt: prompt.clone(),
+            negative_prompt: None,
+            width,
+            height,
+            count: 1,
+            seed: Some(seed as u64),
+            steps: Some(steps),
+            guidance: Some(guidance),
+            true_cfg: None,
+            sampler: sampler.clone().map(Into::into),
+            scheduler: scheduler.clone().map(Into::into),
+            scheduler_shift,
+            conditioning: vec![Conditioning::Reference {
+                image: reference.clone(),
+                strength: Some(id_weight),
+            }],
+            memory,
+            preview,
+            cancel: cancel.clone(),
+            ..Default::default()
+        };
+        req.extensions.pulid_mut().timestep_to_start_cfg = Some(start_cfg);
+        req.features.pag = pag.clone();
+        req
+    };
+    let planning_request = pulid_request.clone();
+    let planning_seeds = seeds.clone();
+    let planning_spec = spec.clone();
+    // Every output's plan binds the reference face, identity stack and request before the cache loads
+    // any weights (SW-6936), compiled on the generator's own owner command; a refusal fails pre-load.
+    let prepare_plans = move |planning_cancel: &CancelFlag| {
+        planning_seeds
+            .iter()
+            .map(|seed| {
+                // Preview never shapes the trajectory; the live sink is bound at generation time.
+                let candidate = planning_request(
+                    *seed,
+                    None,
+                    gen_core::PreviewSink::default(),
+                    planning_cancel,
+                );
+                super::render::compile_required_render_plan(
+                    crate::inference_runtime::media(),
+                    PULID_ENGINE_ID,
+                    &planning_spec,
+                    &candidate,
+                )
+            })
+            .collect::<WorkerResult<Vec<_>>>()
+    };
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let tier_label = memory_plan.tier_label();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        tier_label,
+        width,
+        height,
+        1,
+        1,
+        overlay_bytes,
+        "character_image",
+        exact_replay_pin.is_some(),
+    );
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
+    let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state_using_prepared(
         job.id.clone(),
         PULID_ENGINE_ID,
         0,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         format!("{PULID_ENGINE_ID} load failed"),
+        prepare_plans,
+        crate::inference_runtime::load,
         move |generator,
               cache_state,
               loaded_policy,
               warm_policy,
               external_committed_bytes,
+              _provider_resident_bytes,
+              render_plans,
               tx,
               cancel| {
             // Per-job identity-likeness scorer built ONCE on the generator-worker thread (the `!Send`
             // face stack lives here); source embedded once, reused across every output (sc-4411).
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some(source)) => {
-                    crate::face_likeness::build_face_likeness_scorer(dir, source)
+                    crate::face_likeness::build_face_likeness_scorer(dir, source)?
                 }
                 _ => None,
             };
@@ -580,72 +680,77 @@ pub(super) async fn generate_pulid_flux_stream(
             // item. Hand the real proposal to the first evaluation and an inert one to the rest, so a
             // multi-image job settles exactly one decision and emits exactly one event.
             let mut warm_policy = crate::execution_planner::WarmPolicyOnce::new(warm_policy);
-            drive_gen_items_scored(tx, seeds, move |_index, seed, preview, on_progress| {
-                if cancel.is_cancelled() {
-                    return Ok(None);
-                }
-                let memory_evaluation = crate::mlx_fit_gate::evaluate_request(
-                    generator,
-                    &memory_plan,
-                    &memory_inputs,
-                    request_cache_state,
-                    loaded_policy.offload_policy,
-                    warm_policy.take(),
-                    external_committed_bytes,
-                )?;
-                request_cache_state = gen_core::MemoryCacheState::Warm;
-                let _request_memory_limit = memory_evaluation
-                    .process_limit_bytes
-                    .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
-                // One reference face per image (the engine consumes it into the id-embedding +
-                // CA injector). idWeight → strength; timestepToStartCfg → timestep_to_start_cfg.
-                let mut req = GenerationRequest {
-                    prompt: prompt.clone(),
-                    negative_prompt: None,
-                    width,
-                    height,
-                    count: 1,
-                    seed: Some(seed as u64),
-                    steps: Some(steps),
-                    guidance: Some(guidance),
-                    true_cfg: None,
-                    timestep_to_start_cfg: Some(start_cfg),
-                    sampler: sampler.clone(),
-                    scheduler: scheduler.clone(),
-                    scheduler_shift,
-                    conditioning: vec![Conditioning::Reference {
-                        image: reference.clone(),
-                        strength: Some(id_weight),
-                    }],
-                    memory: Some(memory_evaluation.memory),
-                    preview,
-                    cancel: cancel.clone(),
-                    ..Default::default()
-                };
-                let output = match crate::memory_strategy::generate_with_scope(
-                    generator,
-                    &mut req,
-                    Some(&memory_evaluation.context),
-                    on_progress,
-                ) {
-                    Ok(output) => output,
-                    Err(_) if cancel.is_cancelled() => return Ok(None),
-                    Err(error) => {
-                        return Err(WorkerError::Engine(format!(
-                            "PuLID-FLUX generation failed: {error}"
-                        )))
+            let planned = seeds.into_iter().zip(render_plans);
+            let report_tx = tx.clone();
+            drive_gen_items_scored(
+                tx,
+                planned,
+                move |index, (seed, render_plan), preview, on_progress| {
+                    if cancel.is_cancelled() {
+                        return Ok(None);
                     }
-                };
-                match output {
-                    GenerationOutput::Images(mut images) => {
-                        let image = images.pop().ok_or_else(|| {
-                            WorkerError::Engine("PuLID-FLUX produced no image".to_owned())
-                        })?;
-                        // Score this finished image against the cached source embedding (sc-4411). The
-                        // Image build + pixel clone is paid ONLY when a scorer exists; a non-frontal /
-                        // no-face result records an honest detected:false N/A, `None` scorer ⇒ field
-                        // omitted.
-                        let face_likeness = scorer.as_ref().and_then(|scorer| {
+                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
+                        generator,
+                        &memory_plan,
+                        &memory_inputs,
+                        request_cache_state,
+                        loaded_policy.offload_policy,
+                        warm_policy.take(),
+                        external_committed_bytes,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )?;
+                    if let Some(warning) =
+                        crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                            &memory_evaluation,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
+                        )
+                    {
+                        crate::progress::spawn_report_memory_warning(
+                            &run_warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
+                    request_cache_state = gen_core::MemoryCacheState::Warm;
+                    let _request_memory_limit = memory_evaluation
+                        .process_limit_bytes
+                        .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
+                    let mut req =
+                        pulid_request(seed, Some(memory_evaluation.memory), preview, &cancel);
+                    let (image, execution, pag_report) =
+                        match super::render::generate_planned_single_image_with_pag(
+                            generator,
+                            &mut req,
+                            &render_plan,
+                            Some(&memory_evaluation.context),
+                            "PuLID-FLUX",
+                            on_progress,
+                        ) {
+                            Ok(completed) => completed,
+                            // A poisoned process keeps its fatal class even when cancellation raced it.
+                            Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
+                            Err(_) if cancel.is_cancelled() => return Ok(None),
+                            Err(error) => return Err(error),
+                        };
+                    if !super::render::send_execution_and_pag_report(
+                        &report_tx,
+                        index,
+                        execution,
+                        pag_report.as_ref(),
+                    )? {
+                        return Ok(None);
+                    }
+                    // Score this finished image against the cached source embedding (sc-4411). The
+                    // Image build + pixel clone is paid ONLY when a scorer exists; a non-frontal /
+                    // no-face result records an honest detected:false N/A, `None` scorer ⇒ field
+                    // omitted.
+                    let face_likeness = scorer
+                        .as_ref()
+                        .map(|scorer| {
                             crate::face_likeness::score_generated_image(
                                 Some(scorer),
                                 &Image {
@@ -655,20 +760,18 @@ pub(super) async fn generate_pulid_flux_stream(
                                 },
                                 Some(likeness_source_ref.as_str()),
                             )
-                        });
-                        Ok(Some((
-                            seed,
-                            image.width,
-                            image.height,
-                            image.pixels,
-                            face_likeness,
-                        )))
-                    }
-                    _ => Err(WorkerError::Engine(
-                        "PuLID-FLUX returned non-image output".to_owned(),
-                    )),
-                }
-            })
+                        })
+                        .transpose()?
+                        .flatten();
+                    Ok(Some((
+                        seed,
+                        image.width,
+                        image.height,
+                        image.pixels,
+                        face_likeness,
+                    )))
+                },
+            )
         },
     );
 
@@ -695,6 +798,19 @@ mod pulid_tests {
     use super::*;
 
     #[test]
+    fn conditional_base_prefers_external_model_path_then_the_selected_tier() {
+        super::super::render::flux1_conditional_route_tests::assert_conditional_base_resolution(
+            "PuLID-FLUX (MLX)",
+            serde_json::json!({
+                "projectId": "p", "model": "pulid_flux_dev", "prompt": "a portrait", "count": 1,
+                "mode": "character_image", "referenceAssetId": "asset_1"
+            }),
+            PULID_FLUX_REPO,
+            resolve_pulid_flux_base,
+        );
+    }
+
+    #[test]
     fn pulid_memory_identity_is_exact_character_to_provider_image_to_image() {
         let context = pulid_memory_route_context();
         assert_eq!(
@@ -714,18 +830,12 @@ mod pulid_tests {
             inputs.count, 1,
             "PuLID scopes each queued output independently"
         );
-        assert_eq!(inputs.adapter_count, 0);
         assert!(!inputs.use_pid);
         assert!(!inputs.has_phases);
 
-        let raw = include_str!("../../../../config/manifests/builtin.models.jsonc");
-        let manifest: Value =
-            serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-                .expect("builtin manifest parses");
-        let manifest = manifest["models"]
-            .as_array()
-            .and_then(|models| models.iter().find(|model| model["id"] == PULID_MODEL))
-            .and_then(Value::as_object)
+        // The production accessor: the shipped row with its typed memory evidence projected in,
+        // which is the `modelManifestEntry` the API attaches to a PuLID job (SW-7031).
+        let manifest = sceneworks_core::builtin_manifests::builtin_model_entry(PULID_MODEL)
             .expect("shipped PuLID manifest");
         let identity_spec = || {
             let mut spec = LoadSpec::new(WeightsSource::Dir("pulid-q4".into()))
@@ -748,6 +858,7 @@ mod pulid_tests {
             applied.load_shape_declaration_result,
             gen_core::LoadShapeDeclarationResult::Applied
         );
+        assert!(applied.adapters.is_empty());
         assert_eq!(applied.offload_policy, gen_core::OffloadPolicy::Sequential);
         assert_eq!(
             applied.load_shape,

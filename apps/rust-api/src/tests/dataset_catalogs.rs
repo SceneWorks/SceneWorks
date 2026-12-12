@@ -9,12 +9,12 @@ use parquet::data_type::{ByteArray, ByteArrayType, Int32Type};
 use parquet::file::properties::WriterProperties;
 use parquet::file::writer::SerializedFileWriter;
 use parquet::schema::parser::parse_message_type;
+use sceneworks_core::catalog_parquet_scanner::MAX_PARQUET_SHARDS;
 use sceneworks_core::catalog_store::{
     catalog_timestamp_now, CatalogProcessingLease, CatalogProcessingProgress,
     CatalogProcessingState, CatalogRecordFilter, CatalogRegistry, CatalogSearchRequest,
     CatalogSourceConfig, NewCatalogRecord,
 };
-use sceneworks_worker::catalog_parquet_scanner::MAX_PARQUET_SHARDS;
 use tower::ServiceExt as _;
 
 use super::support::*;
@@ -23,6 +23,84 @@ use super::support::*;
 // use request_with_peer_headers instead of this local UI fixture.
 async fn request(app: axum::Router, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
     request_with_peer(app, method, uri, body, "127.0.0.1:50000").await
+}
+
+#[tokio::test]
+async fn real_loopback_catalog_scan_indexes_the_authored_motion_clip() {
+    if !super::film_harness::ffmpeg_reachable() {
+        return;
+    }
+    let temporary = tempfile::tempdir().unwrap();
+    let source = temporary.path().join("source-video");
+    std::fs::create_dir(&source).unwrap();
+    let clip = source.join("sequence.mp4");
+    encode_motion_catalog_fixture(&clip).await.unwrap();
+    let original = std::fs::read(&clip).unwrap();
+    let (app, state) = create_app_with_state(test_settings(&temporary)).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+    });
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    let created = client
+        .post(format!("{origin}/api/v1/catalogs"))
+        .json(&json!({
+            "name":"Motion caption fixture", "path":temporary.path().join("catalog"),
+            "sourceConfig":{"kind":"local_videos", "paths":[source], "options":{}},
+        }))
+        .send()
+        .await
+        .unwrap();
+    let create_status = created.status();
+    let catalog = created.json::<Value>().await.unwrap();
+    assert_eq!(create_status, StatusCode::CREATED, "{catalog}");
+    let catalog_route = format!(
+        "{origin}/api/v1/catalogs/{}",
+        catalog["id"].as_str().unwrap()
+    );
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 1).await;
+    let status = client
+        .get(format!("{catalog_route}/status"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    require_local_scan_success(&status, 1).unwrap();
+    let page = client
+        .post(format!("{catalog_route}/curation/query"))
+        .json(&json!({"limit":10}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let records = page["items"].as_array().unwrap();
+    assert_eq!(records.len(), 1, "{page}");
+    let metadata = &records[0]["metadata"];
+    assert_eq!(metadata["acquisition"]["availability"], "available");
+    assert_eq!(metadata["localSource"]["relativePath"], "sequence.mp4");
+    assert_eq!(metadata["videoShot"]["startFrame"], 0);
+    assert_eq!(metadata["videoShot"]["endFrame"], 24);
+    assert_eq!(metadata["videoShot"]["endUs"], 2_000_000);
+    assert_eq!(std::fs::read(clip).unwrap(), original);
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
 }
 
 fn catalog_scan_hook_test_lock() -> &'static TestSerializationLock {
@@ -279,7 +357,7 @@ async fn materialization_replaces_invalid_cache_deterministically_and_survives_c
     let catalog_id = catalog.descriptor().id.clone();
     drop(catalog);
 
-    let app = create_app(settings).expect("app creates");
+    let (app, state) = create_app_with_state(settings).expect("app creates");
     let (_, project) = crate::tests::support::create_project_with_request(
         app.clone(),
         &"Catalog materialization",
@@ -306,13 +384,17 @@ async fn materialization_replaces_invalid_cache_deterministically_and_survives_c
         "includeGeneratedTags": true,
         "idempotencyKey": "materialization-retry-1"
     });
-    let (status, created) = request(
-        app.clone(),
-        "POST",
-        &format!("/api/v1/catalogs/{catalog_id}/materialize"),
+    let materialize_path = format!("/api/v1/catalogs/{catalog_id}/materialize");
+    assert_promotion_preserves_another_catalog_source(
+        &app,
+        &state,
+        &temporary,
+        &materialize_path,
         body.clone(),
+        ProtectedPromotionDestination::Workspace,
     )
     .await;
+    let (status, created) = request(app.clone(), "POST", &materialize_path, body.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["requestedCount"], 2);
     assert_eq!(created["materializedCount"], 2);
@@ -1477,8 +1559,51 @@ async fn analyzer_configuration_is_typed_validated_revisioned_and_persistent() {
 
 #[tokio::test]
 async fn catalog_analysis_uses_typed_revisioned_route_and_never_accepts_catalog_paths() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("pinned metadata listener");
+    let address = listener.local_addr().expect("listener address");
+    let metadata = axum::Router::new().fallback(|uri: axum::http::Uri| async move {
+        let path = uri.path();
+        let files: &[&str] = if path.contains("SceneWorks/yolo11m-person-detect-mlx/") {
+            &["yolo11m_fused_mlx.safetensors"]
+        } else if path.contains("SceneWorks/yolo11m-person-detect-onnx/") {
+            &["yolo11m.onnx"]
+        } else if path.contains("SceneWorks/dwpose-onnx/") {
+            &[
+                "yolox_m_8xb8-300e_humanart-c2c7a14a.onnx",
+                "rtmw-dw-x-l_simcc-cocktail14_270e-384x288_20231122.onnx",
+            ]
+        } else if path.contains("SceneWorks/instantid-mlx/") {
+            &["scrfd_10g.safetensors", "arcface_iresnet100.safetensors"]
+        } else {
+            &[]
+        };
+        axum::Json(Value::Array(
+            files
+                .iter()
+                .map(|file| {
+                    json!({
+                        "type": "file",
+                        "path": file,
+                        "size": 1,
+                        "lfs": { "oid": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881" }
+                    })
+                })
+                .collect(),
+        ))
+    });
+    let metadata_server = tokio::spawn(async move {
+        axum::serve(listener, metadata)
+            .await
+            .expect("metadata server");
+    });
+    let endpoint = format!("http://{address}");
+    let _env = HfCacheEnvGuard::set(&[("SCENEWORKS_HUGGINGFACE_BASE_URL", &endpoint)]);
     let temporary = tempfile::tempdir().expect("temp directory");
-    let app = create_app(test_settings(&temporary)).expect("app creates");
+    let settings = test_settings(&temporary);
+    let (app, state) = crate::create_app_with_state(settings.clone()).expect("app creates");
+    *state.test_hooks.huggingface_base_url.lock() = Some(endpoint.clone());
     let (status, created) = request(
         app.clone(),
         "POST",
@@ -1509,6 +1634,35 @@ async fn catalog_analysis_uses_typed_revisioned_route_and_never_accepts_catalog_
     assert_eq!(job["payload"]["catalogId"], id);
     assert_eq!(job["payload"]["analyzerConfigRevision"], 0);
     assert_eq!(job["payload"]["batchSize"], 8);
+    let connection = rusqlite::Connection::open(&settings.jobs_db_path).expect("jobs db opens");
+    let binding_json: String = connection
+        .query_row(
+            "SELECT portable_model_binding_json FROM jobs WHERE id = ?1",
+            [job["id"].as_str().expect("analysis job id")],
+            |row| row.get(0),
+        )
+        .expect("analysis job exists");
+    let binding: Value = serde_json::from_str(&binding_json).expect("catalog binding JSON");
+    let routes = binding["routes"].as_object().expect("frozen worker routes");
+    assert!(!routes.is_empty());
+    for route in routes.values() {
+        let model_ids = route["models"]
+            .as_array()
+            .expect("bound catalog components")
+            .iter()
+            .map(|model| model["modelId"].as_str().expect("bound model id"))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            model_ids,
+            [
+                "person_detector",
+                "dwpose_pose_detector",
+                "instantid_face_stack"
+            ]
+            .into()
+        );
+    }
+    metadata_server.abort();
     assert!(
         job["payload"].get("catalogRoot").is_none() && job["payload"].get("path").is_none(),
         "the worker must resolve catalog identity only through the attached registry"
@@ -1541,6 +1695,56 @@ async fn catalog_analysis_uses_typed_revisioned_route_and_never_accepts_catalog_
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{raw}");
+}
+
+#[tokio::test]
+async fn metadata_only_catalog_analysis_queues_without_model_binding() {
+    let temporary = tempfile::tempdir().expect("temp directory");
+    let settings = test_settings(&temporary);
+    let app = create_app(settings.clone()).expect("app creates");
+    let (status, created) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/catalogs",
+        json!({"name":"Metadata only","path":temporary.path().join("catalog")}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().expect("catalog id");
+    let mut analyzer = created["analyzerConfig"]["settings"].clone();
+    for key in [
+        "structuredAnalysisEnabled",
+        "visionAnalysisEnabled",
+        "semanticEmbeddingsEnabled",
+    ] {
+        analyzer[key] = json!(false);
+    }
+    let (status, updated) = request(
+        app.clone(),
+        "PUT",
+        &format!("/api/v1/catalogs/{id}/analyzer-config"),
+        json!({"expectedRevision":0,"settings":analyzer}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let (status, job) = request(
+        app,
+        "POST",
+        &format!("/api/v1/catalogs/{id}/analyze"),
+        json!({"expectedAnalyzerConfigRevision":1,"requestedGpu":"auto"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["type"], "catalog_analysis");
+    let connection = rusqlite::Connection::open(&settings.jobs_db_path).expect("jobs db opens");
+    let binding: Option<String> = connection
+        .query_row(
+            "SELECT portable_model_binding_json FROM jobs WHERE id = ?1",
+            [job["id"].as_str().expect("job id")],
+            |row| row.get(0),
+        )
+        .expect("analysis job exists");
+    assert!(binding.is_none());
 }
 
 #[tokio::test]
@@ -3667,4 +3871,2096 @@ async fn timed_out_preflight_cancels_remaining_validation_work() {
         "timeout cancellation must stop further validation work"
     );
     assert_eq!(state.catalog_scan_preflight_slots.available_permits(), 2);
+}
+
+#[tokio::test]
+async fn local_image_folder_review_rescan_and_undo_survive_restart() {
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let source = temporary.path().join("local-images");
+    std::fs::create_dir_all(source.join("nested")).unwrap();
+    let first = source.join("nested/portrait.png");
+    let second = source.join("wide.png");
+    let third = source.join("square.png");
+    let caption = source.join("nested/portrait.txt");
+    let write = |path: &std::path::Path, value| {
+        image::RgbImage::from_pixel(8, 6, image::Rgb([value, 50, 80]))
+            .save(path)
+            .unwrap()
+    };
+    write(&first, 10);
+    write(&second, 20);
+    write(&third, 30);
+    let original = std::fs::read(&first).unwrap();
+    std::fs::write(&caption, b"Original caption").unwrap();
+    std::fs::write(source.join("broken.jpg"), b"corrupt").unwrap();
+    #[cfg(unix)]
+    {
+        let external = temporary.path().join("external.png");
+        write(&external, 40);
+        std::os::unix::fs::symlink(external, source.join("outside.png")).unwrap();
+    }
+    let (app, state) = create_app_with_state(settings.clone()).unwrap();
+    let catalog_dir = temporary.path().join("local-catalog");
+    let (status, refused) = request(
+        app.clone(), "POST", "/api/v1/catalogs",
+        json!({"name":"Unsafe", "path":source.join("catalog/not-created"), "sourceConfig":{"kind":"local_images", "paths":[source], "options":{}}}),
+    ).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(!source.join("catalog").exists());
+    assert_eq!(refused["code"], "catalog_source_overlap");
+    let (status, created) = request(
+        app.clone(), "POST", "/api/v1/catalogs",
+        json!({"name":"Local images", "path":catalog_dir, "sourceConfig":{"kind":"local_images", "paths":[source], "options":{}}}),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let prefix = format!("/api/v1/catalogs/{id}");
+    let query = format!("{prefix}/curation/query");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (_, page) = request(app.clone(), "POST", &query, json!({"limit":20})).await;
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4, "{page}");
+    let find = |path: &str| {
+        items
+            .iter()
+            .find(|item| item["metadata"]["localSource"]["relativePath"] == path)
+            .unwrap()
+    };
+    let record = find("nested/portrait.png");
+    let a = record["id"].as_str().unwrap();
+    let b = find("wide.png")["id"].as_str().unwrap();
+    let c = find("square.png")["id"].as_str().unwrap();
+    let hash = |path| find(path)["metadata"]["acquisition"]["contentHash"].clone();
+    let a_hash = hash("nested/portrait.png");
+    let b_hash = hash("wide.png");
+    let c_hash = hash("square.png");
+    assert_eq!(
+        find("broken.jpg")["metadata"]["acquisition"]["availability"],
+        "unreadable"
+    );
+    let image_response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("{prefix}/records/{a}/thumbnail"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(image_response.status(), StatusCode::OK);
+    assert_eq!(
+        image_response.headers()[axum::http::header::CONTENT_TYPE],
+        "image/jpeg"
+    );
+    assert_eq!(std::fs::read(&first).unwrap(), original);
+    assert_eq!(std::fs::read(&caption).unwrap(), b"Original caption");
+
+    let decide = |record_id, decision: &str, content_hash: &Value| {
+        let uri = format!("{prefix}/records/{record_id}/review");
+        let body = json!({ "decision":decision, "expectedContentHash":content_hash });
+        let app = app.clone();
+        async move { request(app, "PUT", &uri, body).await }
+    };
+    assert_eq!(decide(a, "include", &a_hash).await.0, StatusCode::OK);
+    assert_eq!(decide(c, "include", &c_hash).await.0, StatusCode::OK);
+    let (status, bulk) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/bulk"),
+        json!({"decision":"exclude", "records":[
+            {"recordId":a, "expectedContentHash":a_hash},
+            {"recordId":b, "expectedContentHash":b_hash}
+        ]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{bulk}");
+    assert_eq!(decide(a, "default", &a_hash).await.0, StatusCode::OK);
+
+    let old_token = bulk["undoToken"].as_str().unwrap();
+    state.catalog_scan_supervisor.shutdown().await;
+    drop(app);
+    let (app, state) = create_app_with_state(settings).unwrap();
+    let (_, undone) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/undo"),
+        json!({"expectedToken":old_token}),
+    )
+    .await;
+    assert_eq!(undone["recordIds"], json!([b]));
+    assert_eq!(undone["reviews"], json!([]));
+
+    let (_, newer_bulk) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/bulk"),
+        json!({"decision":"include", "records":[{"recordId":b, "expectedContentHash":b_hash}]}),
+    )
+    .await;
+    let newer_token = newer_bulk["undoToken"].as_str().unwrap();
+    assert_ne!(old_token, newer_token);
+    let (status, stale) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/undo"),
+        json!({"expectedToken":old_token}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+    assert_eq!(stale["code"], "catalog_review_out_of_date");
+    let (_, page) = request(app.clone(), "POST", &query, json!({"limit":20})).await;
+    assert_eq!(page["undoReviewToken"], newer_token);
+    assert!(page["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|review| review["recordId"] == b && review["decision"] == "include"));
+    let (status, undone) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/undo"),
+        json!({"expectedToken":newer_token}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{undone}");
+    assert_eq!(undone["recordIds"], json!([b]));
+
+    assert_eq!(
+        request(
+            app.clone(),
+            "PUT",
+            &format!("{prefix}/records/{a}/review"),
+            json!({"decision":"include", "expectedContentHash":a_hash}),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    write(&first, 60);
+    std::fs::remove_file(&second).unwrap();
+    let (status, rescan) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/resume"),
+        json!({"expectedRevision":0}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{rescan}");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (_, kept) = request(
+        app.clone(),
+        "POST",
+        &query,
+        json!({
+            "limit":20, "filters":[{"field":"reviewDecision","values":["include"]}]
+        }),
+    )
+    .await;
+    assert_eq!(kept["reviews"].as_array().unwrap().len(), 1, "{kept}");
+    assert_eq!(kept["reviews"][0]["recordId"], c);
+    let (_, missing) = request(
+        app.clone(),
+        "POST",
+        &query,
+        json!({
+            "limit":20, "filters":[{"field":"availability","values":["missing"]}]
+        }),
+    )
+    .await;
+    assert_eq!(missing["items"][0]["id"], b);
+    assert_eq!(
+        request(
+            app.clone(),
+            "PUT",
+            &format!("{prefix}/records/{a}/review"),
+            json!({"decision":"include", "expectedContentHash":a_hash}),
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+
+    let unplugged = temporary.path().join("removed-source");
+    std::fs::rename(&source, &unplugged).unwrap();
+    assert_eq!(
+        request(
+            app.clone(),
+            "POST",
+            &format!("{prefix}/resume"),
+            json!({"expectedRevision":1}),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (_, page) = request(
+        app.clone(),
+        "POST",
+        &query,
+        json!({
+            "limit":20, "filters":[{"field":"availability","values":["missing"]}]
+        }),
+    )
+    .await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 4, "{page}");
+    assert_eq!(
+        request(
+            app.clone(),
+            "DELETE",
+            &format!("{prefix}/on-disk"),
+            Value::Null,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert!(unplugged.join("nested/portrait.png").is_file());
+    assert_eq!(
+        std::fs::read(unplugged.join("nested/portrait.txt")).unwrap(),
+        b"Original caption"
+    );
+}
+
+#[tokio::test]
+async fn attaching_a_catalog_moved_into_its_read_only_source_performs_no_writes() {
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let source = temporary.path().join("pictures");
+    let initial = temporary.path().join("catalog");
+    let conflicting = source.join("catalog");
+    std::fs::create_dir(&source).unwrap();
+    let catalog = sceneworks_core::catalog_store::Catalog::create(&initial, "Photos").unwrap();
+    let mut contract = catalog.contract_state().unwrap();
+    contract.source_config = Some(CatalogSourceConfig {
+        kind: "local_images".to_owned(),
+        paths: vec![source],
+        options: json!({}),
+    });
+    catalog.set_contract_state(&contract).unwrap();
+    catalog.close();
+    std::fs::rename(&initial, &conflicting).unwrap();
+
+    let snapshot = || {
+        std::fs::read_dir(&conflicting)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let bytes = if entry.file_type().unwrap().is_file() {
+                    std::fs::read(entry.path()).unwrap()
+                } else {
+                    Vec::new()
+                };
+                (entry.file_name(), bytes)
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let before = snapshot();
+    let app = create_app(settings).unwrap();
+    let (status, refused) = request(
+        app,
+        "POST",
+        "/api/v1/catalogs/attach",
+        json!({"path":conflicting}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["code"], "catalog_source_overlap");
+    assert_eq!(snapshot(), before);
+}
+
+#[derive(Clone, Copy)]
+enum ProtectedPromotionDestination {
+    Workspace,
+    Datasets,
+    NestedSource,
+}
+
+async fn assert_promotion_preserves_another_catalog_source(
+    app: &axum::Router,
+    state: &crate::AppState,
+    temporary: &tempfile::TempDir,
+    promotion: &str,
+    mut request_body: Value,
+    destination: ProtectedPromotionDestination,
+) {
+    let (status, alternate) =
+        create_project_with_request(app.clone(), &"Protected destination", request).await;
+    assert_eq!(status, StatusCode::CREATED, "{alternate}");
+    let alternate_id = alternate["id"].as_str().unwrap();
+    let workspace = state.project_store.get_project(alternate_id).unwrap();
+    let workspace = std::path::Path::new(&workspace.path);
+    let datasets = workspace.join("training/datasets");
+    let source = match destination {
+        ProtectedPromotionDestination::Workspace => workspace.to_owned(),
+        ProtectedPromotionDestination::Datasets => datasets.clone(),
+        ProtectedPromotionDestination::NestedSource => datasets.join("originals"),
+    };
+    let originals = source.join("original-set");
+    std::fs::create_dir_all(&originals).unwrap();
+    let photo = originals.join("reference.png");
+    image::RgbImage::from_pixel(32, 24, image::Rgb([10_u8, 50, 80]))
+        .save(&photo)
+        .unwrap();
+    let caption = originals.join("reference.txt");
+    std::fs::write(&caption, b"Original caption").unwrap();
+    let catalog_path = temporary.path().join("protected-destination-catalog");
+    let (status, other_catalog) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/catalogs",
+        json!({"name":"Unrelated read-only source", "path":catalog_path,
+            "sourceConfig":{"kind":"local_images", "paths":[source], "options":{}}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{other_catalog}");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 1).await;
+    let _active_wal = if matches!(destination, ProtectedPromotionDestination::NestedSource) {
+        let id = other_catalog["id"].as_str().unwrap();
+        let catalog = CatalogRegistry::new(&state.settings.config_dir)
+            .open_attached(id)
+            .unwrap();
+        let mut contract = catalog.contract_state().unwrap();
+        contract
+            .analyzer_versions
+            .insert("fixture".into(), "active WAL".into());
+        catalog.set_contract_state(&contract).unwrap();
+        let mut wal = catalog.database_path().into_os_string();
+        wal.push("-wal");
+        assert!(std::fs::metadata(wal).unwrap().len() > 0);
+        Some(catalog)
+    } else {
+        None
+    };
+    let snapshot_root = if matches!(destination, ProtectedPromotionDestination::Workspace) {
+        workspace
+    } else {
+        &datasets
+    };
+    let snapshot = || {
+        let mut entries = BTreeMap::new();
+        let mut pending = vec![snapshot_root.to_owned()];
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                let bytes = if entry.file_type().unwrap().is_dir() {
+                    pending.push(path.clone());
+                    None
+                } else {
+                    Some(std::fs::read(&path).unwrap())
+                };
+                entries.insert(path.strip_prefix(snapshot_root).unwrap().to_owned(), bytes);
+            }
+        }
+        entries
+    };
+    let before = snapshot();
+    assert!(before.values().any(Option::is_some));
+    request_body["projectId"] = json!(alternate_id);
+    let (status, refused) = request(app.clone(), "POST", promotion, request_body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(
+        refused["detail"]
+            .as_str()
+            .unwrap()
+            .contains("read-only catalog source"),
+        "{refused}"
+    );
+    assert_eq!(
+        snapshot(),
+        before,
+        "the protected entries and original file bytes must stay identical"
+    );
+    if matches!(destination, ProtectedPromotionDestination::Workspace) {
+        assert!(before.contains_key(std::path::Path::new("project.db")));
+        // Present another valid catalog database under the original manifest.
+        // Trusting only the manifest could miss this workspace's source root.
+        let donor_path = temporary.path().join("different-catalog-database");
+        let donor =
+            sceneworks_core::catalog_store::Catalog::create(&donor_path, "Different catalog")
+                .unwrap();
+        let donor_database = donor.database_path();
+        donor.close();
+        let catalog_database =
+            catalog_path.join(sceneworks_core::catalog_store::CATALOG_DATABASE_FILE);
+        let original_database = temporary.path().join("protected-catalog-backup.sqlite");
+        std::fs::rename(&catalog_database, &original_database).unwrap();
+        std::fs::copy(&donor_database, &catalog_database).unwrap();
+        let before_catalog_entries = std::fs::read_dir(&catalog_path)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<std::collections::BTreeSet<_>>();
+        let (status, swapped) = request(app.clone(), "POST", promotion, request_body.clone()).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{swapped}");
+        assert!(
+            swapped["detail"]
+                .as_str()
+                .unwrap()
+                .contains("Restore the catalog folder"),
+            "{swapped}"
+        );
+        assert_eq!(
+            snapshot(),
+            before,
+            "a swapped index must not permit any workspace write"
+        );
+        assert_eq!(
+            std::fs::read(&catalog_database).unwrap(),
+            std::fs::read(&donor_database).unwrap()
+        );
+        assert_eq!(
+            std::fs::read_dir(&catalog_path)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<std::collections::BTreeSet<_>>(),
+            before_catalog_entries,
+            "strict metadata verification must not create catalog sidecars"
+        );
+        std::fs::remove_file(&catalog_database).unwrap();
+        std::fs::rename(original_database, &catalog_database).unwrap();
+
+        // Lose the only registered metadata while keeping the protected source
+        // and attachment. An unknown source must stop publication before the
+        // project index can be opened for migration.
+        let offline = temporary.path().join("unavailable-catalog-metadata");
+        std::fs::rename(&catalog_path, &offline).unwrap();
+        let (status, missing) = request(app.clone(), "POST", promotion, request_body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{missing}");
+        assert!(
+            missing["detail"]
+                .as_str()
+                .unwrap()
+                .contains("Restore the catalog folder"),
+            "{missing}"
+        );
+        assert_eq!(
+            snapshot(),
+            before,
+            "the project database and siblings must remain unchanged"
+        );
+        std::fs::rename(offline, catalog_path).unwrap();
+        return;
+    }
+    let (status, indexed) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/projects/{alternate_id}/training/datasets"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{indexed}");
+    assert!(indexed.as_array().unwrap().is_empty(), "{indexed}");
+}
+
+#[tokio::test]
+async fn kept_local_image_shortlist_is_confirmed_and_survives_offline_source() {
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let source = temporary.path().join("shortlist-source");
+    let write = |name: &str, color: u8| {
+        let path = source.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        image::RgbImage::from_pixel(32, 24, image::Rgb([color, 50, 80]))
+            .save(path)
+            .unwrap();
+    };
+    for (name, color) in [
+        ("a/same.png", 10),
+        ("b/same.png", 20),
+        ("duplicate.png", 20),
+        ("missing.png", 30),
+        ("changed.png", 40),
+        ("invalid.png", 50),
+        ("rejected.png", 60),
+    ] {
+        write(name, color);
+    }
+    std::fs::write(source.join("a/SAME.TXT"), b" TXT has priority \n").unwrap();
+    std::fs::write(
+        source.join("a/same.json"),
+        br#"{"caption":"loses to TXT","creative":"A named caption"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        source.join("b/Same.JSON"),
+        br#"{"text":"JSON fallback","instruction":"A second named caption"}"#,
+    )
+    .unwrap();
+    std::fs::write(source.join("invalid.json"), br#"{"caption":99}"#).unwrap();
+
+    let catalog_root = temporary.path().join("shortlist-catalog");
+    let (app, state) = create_app_with_state(settings).unwrap();
+    let (status, catalog) = request(
+        app.clone(), "POST", "/api/v1/catalogs",
+        json!({"name":"Shortlist", "path":catalog_root, "sourceConfig":{"kind":"local_images", "paths":[source], "options":{}}}),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{catalog}");
+    let catalog_id = catalog["id"].as_str().unwrap();
+    let prefix = format!("/api/v1/catalogs/{catalog_id}");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 7).await;
+    let (_, page) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/curation/query"),
+        json!({"limit":20}),
+    )
+    .await;
+    for item in page["items"].as_array().unwrap() {
+        let relative = item["metadata"]["localSource"]["relativePath"]
+            .as_str()
+            .unwrap();
+        let id = item["id"].as_str().unwrap();
+        let decision = if relative == "rejected.png" {
+            "exclude"
+        } else {
+            "include"
+        };
+        let (status, value) = request(
+            app.clone(), "PUT", &format!("{prefix}/records/{id}/review"),
+            json!({"decision":decision, "expectedContentHash":item["metadata"]["acquisition"]["contentHash"]}),
+        ).await;
+        assert_eq!(status, StatusCode::OK, "{value}");
+    }
+    let (_, project) =
+        create_project_with_request(app.clone(), &"Shortlist project", request).await;
+    let project_id = project["id"].as_str().unwrap();
+    let preview_path = format!("{prefix}/image-shortlist/preview");
+    let materialize_path = format!("{prefix}/image-shortlist/materialize");
+    let (status, preview) = request(app.clone(), "POST", &preview_path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["rows"].as_array().unwrap().len(), 6);
+
+    let mut body = json!({
+        "projectId": project_id, "name": "Kept photos", "fingerprint": preview["fingerprint"],
+        "acknowledgeOmissions": true, "idempotencyKey": "kept-photos-retry"
+    });
+    std::fs::write(source.join("a/SAME.TXT"), b"Updated TXT takes priority").unwrap();
+    let (status, stale_caption) =
+        request(app.clone(), "POST", &materialize_path, body.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale_caption}");
+    assert_eq!(stale_caption["code"], "catalog_image_shortlist_changed");
+    let (status, updated_preview) = request(app.clone(), "POST", &preview_path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{updated_preview}");
+    body["fingerprint"] = updated_preview["fingerprint"].clone();
+    std::fs::remove_file(source.join("missing.png")).unwrap();
+    write("changed.png", 41);
+    let (status, stale) = request(app.clone(), "POST", &materialize_path, body.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+    assert_eq!(stale["code"], "catalog_image_shortlist_changed");
+
+    let (status, preview) = request(app.clone(), "POST", &preview_path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let row = |path: &str| {
+        preview["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["relativePath"] == path)
+            .unwrap()
+    };
+    assert_eq!(row("missing.png")["omission"], "missing");
+    assert_eq!(row("changed.png")["omission"], "changed");
+    assert_eq!(row("duplicate.png")["omission"], "duplicate_content");
+    assert_eq!(row("invalid.png")["invalidSidecars"], json!(["json"]));
+    assert_eq!(row("invalid.png")["hasCaption"], false);
+    assert_eq!(row("a/same.png")["hasCaption"], true);
+    assert_eq!(row("a/same.png")["namedCaptionCount"], 1);
+    assert_eq!(row("b/same.png")["hasCaption"], true);
+    assert_eq!(row("b/same.png")["namedCaptionCount"], 2);
+    body["fingerprint"] = preview["fingerprint"].clone();
+    body["acknowledgeOmissions"] = json!(false);
+    let (status, unconfirmed) = request(app.clone(), "POST", &materialize_path, body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{unconfirmed}");
+
+    body["acknowledgeOmissions"] = json!(true);
+    assert_promotion_preserves_another_catalog_source(
+        &app,
+        &state,
+        &temporary,
+        &materialize_path,
+        body.clone(),
+        ProtectedPromotionDestination::Datasets,
+    )
+    .await;
+
+    #[cfg(unix)]
+    {
+        let (_, alternate) =
+            create_project_with_request(app.clone(), &"Overlapping destination", request).await;
+        let alternate_id = alternate["id"].as_str().unwrap();
+        let workspace = state.project_store.get_project(alternate_id).unwrap();
+        let training = std::path::Path::new(&workspace.path).join("training");
+        std::fs::create_dir_all(&training).unwrap();
+        let datasets = training.join("datasets");
+        // The project initializer creates this empty directory. The fixture
+        // deliberately redirects only that nested destination.
+        std::fs::remove_dir(&datasets).unwrap();
+        std::os::unix::fs::symlink(&source, &datasets).unwrap();
+        let snapshot = || {
+            let mut entries = BTreeMap::new();
+            let mut pending = vec![source.clone()];
+            while let Some(directory) = pending.pop() {
+                for entry in std::fs::read_dir(directory).unwrap() {
+                    let entry = entry.unwrap();
+                    let path = entry.path();
+                    let bytes = if entry.file_type().unwrap().is_dir() {
+                        pending.push(path.clone());
+                        None
+                    } else {
+                        Some(std::fs::read(&path).unwrap())
+                    };
+                    entries.insert(path.strip_prefix(&source).unwrap().to_owned(), bytes);
+                }
+            }
+            entries
+        };
+        let before = snapshot();
+        let mut overlap_body = body.clone();
+        overlap_body["projectId"] = json!(alternate_id);
+        let (status, refused) = request(app.clone(), "POST", &materialize_path, overlap_body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert_eq!(
+            snapshot(),
+            before,
+            "the complete source tree must remain unchanged"
+        );
+        let (status, alternate_datasets) = request(
+            app.clone(),
+            "GET",
+            &format!("/api/v1/projects/{alternate_id}/training/datasets"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{alternate_datasets}");
+        assert!(alternate_datasets.as_array().unwrap().is_empty());
+    }
+    let (status, created) = request(app.clone(), "POST", &materialize_path, body.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["requestedCount"], 6);
+    assert_eq!(created["materializedCount"], 3);
+    assert_eq!(created["skipped"].as_array().unwrap().len(), 3);
+    let dataset_id = created["dataset"]["id"].as_str().unwrap();
+    let original_hashes: BTreeMap<_, _> = ["a/same.png", "b/same.png", "invalid.png"]
+        .into_iter()
+        .map(|relative| {
+            (
+                relative,
+                sceneworks_core::hashing::sha256_bytes(
+                    &std::fs::read(source.join(relative)).unwrap(),
+                ),
+            )
+        })
+        .collect();
+    std::fs::rename(&source, temporary.path().join("shortlist-offline")).unwrap();
+
+    let (status, dataset) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{dataset}");
+    let items = dataset["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    let workspace = state.project_store.get_project(project_id).unwrap();
+    let dataset_root = std::path::Path::new(&workspace.path)
+        .join("training")
+        .join("datasets")
+        .join(dataset_id);
+    for item in items {
+        let relative = item["catalogSource"]["relativePath"].as_str().unwrap();
+        assert_eq!(item["contentHash"], original_hashes[relative]);
+        let persisted = dataset_root.join(item["path"].as_str().unwrap());
+        let copied_hash =
+            sceneworks_core::hashing::sha256_bytes(&std::fs::read(persisted).unwrap());
+        assert_eq!(copied_hash, original_hashes[relative]);
+    }
+    let saved = |path: &str| {
+        items
+            .iter()
+            .find(|item| item["catalogSource"]["relativePath"] == path)
+            .unwrap()
+    };
+    assert_eq!(
+        saved("a/same.png")["caption"]["text"],
+        "Updated TXT takes priority"
+    );
+    assert_eq!(
+        saved("a/same.png")["captions"]["creative"],
+        "A named caption"
+    );
+    assert_eq!(saved("b/same.png")["caption"]["text"], "JSON fallback");
+    assert_eq!(
+        saved("b/same.png")["captions"]["instruction"],
+        "A second named caption"
+    );
+    assert_eq!(saved("b/same.png")["captions"]["text"], "JSON fallback");
+    let (status, readiness) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}/readiness"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{readiness}");
+    assert_eq!(readiness["itemCount"], 3);
+    assert_eq!(readiness["items"].as_array().unwrap().len(), 3);
+    let (status, retried) = request(app.clone(), "POST", &materialize_path, body).await;
+    assert_eq!(status, StatusCode::OK, "{retried}");
+    assert_eq!(retried["reusedExisting"], true);
+    assert_eq!(retried["dataset"]["id"], dataset_id);
+    let (status, list) = request(
+        app,
+        "GET",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn local_video_catalog_uses_source_clock_and_preserves_shot_edits() {
+    if !super::film_harness::ffmpeg_reachable() {
+        return;
+    }
+
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let source = temporary.path().join("local-videos");
+    std::fs::create_dir_all(source.join("nested")).unwrap();
+    let cuts = source.join("nested/three-shots.mp4");
+    let variable = source.join("variable.mp4");
+    let uncut = source.join("stable.mp4");
+    let ffmpeg = sceneworks_core::media_process::ffmpeg_program("ffmpeg");
+    let make_fixture = |path: &std::path::Path, arguments: &[&str]| {
+        let output = std::process::Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-y",
+                "-filter_complex_threads",
+                "1",
+            ])
+            .args(arguments)
+            .args(["-c:v", "mpeg4", "-g", "1", "-threads", "1", "-q:v", "2"])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "Fixture encoding failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    make_fixture(
+        &cuts,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=96x64:r=12:d=0.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=white:s=96x64:r=12:d=0.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=blue:s=96x64:r=12:d=0.5",
+            "-filter_complex",
+            "[0:v][1:v][2:v]concat=n=3:v=1:a=0[out]",
+            "-map",
+            "[out]",
+        ],
+    );
+    make_fixture(
+        &variable,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=green:s=96x64:r=10:d=0.6",
+            "-vf",
+            "select=not(eq(n\\,1)+eq(n\\,3))",
+            "-fps_mode",
+            "vfr",
+        ],
+    );
+    make_fixture(
+        &uncut,
+        &["-f", "lavfi", "-i", "color=gray:s=96x64:r=12:d=10"],
+    );
+    let original = std::fs::read(&cuts).unwrap();
+    std::fs::write(source.join("corrupt.mp4"), b"not a video").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&cuts, source.join("not-another-video.mp4")).unwrap();
+
+    let (app, state) = create_app_with_state(settings.clone()).unwrap();
+    let (status, catalog) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/catalogs",
+        json!({"name":"Local video", "path":temporary.path().join("catalog"),
+            "sourceConfig":{"kind":"local_videos", "paths":[source], "options":{}}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{catalog}");
+    let id = catalog["id"].as_str().unwrap();
+    let prefix = format!("/api/v1/catalogs/{id}");
+    let query = format!("{prefix}/curation/query");
+    let edit_uri = format!("{prefix}/video-shots");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (_, page) = request(app.clone(), "POST", &query, json!({"limit":40})).await;
+    let items = page["items"].as_array().unwrap();
+    let source_path = |record: &Value| {
+        record["metadata"]["localSource"]["relativePath"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let shot = |record: &Value| record["metadata"]["videoShot"].clone();
+    let selector = |name| {
+        items
+            .iter()
+            .find(|record| source_path(record) == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(items.len(), 6, "{page}");
+    assert_eq!(
+        selector("corrupt.mp4")["metadata"]["acquisition"]["availability"],
+        "unreadable"
+    );
+    assert_eq!(shot(&selector("stable.mp4"))["endUs"], 10_000_000);
+    let mut detected = items
+        .iter()
+        .filter(|record| source_path(record) == "nested/three-shots.mp4")
+        .cloned()
+        .collect::<Vec<_>>();
+    detected.sort_by_key(|record| shot(record)["startUs"].as_u64().unwrap());
+    assert_eq!(
+        detected
+            .iter()
+            .map(|record| shot(record)["startUs"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [0, 500_000, 1_000_000]
+    );
+    let first = &detected[0];
+    let first_id = first["id"].as_str().unwrap();
+    let hash = |record: &Value| record["metadata"]["acquisition"]["contentHash"].clone();
+    let preview = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("{prefix}/records/{first_id}/video"))
+                .header(axum::http::header::RANGE, "bytes=0-41")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        preview.headers()[axum::http::header::CONTENT_RANGE]
+            .to_str()
+            .unwrap(),
+        format!("bytes 0-41/{}", original.len())
+    );
+    let response_bytes = axum::body::to_bytes(preview.into_body(), 42).await.unwrap();
+    assert_eq!(&response_bytes[..], &original[..42]);
+    let preview = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("{prefix}/records/{first_id}/thumbnail"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview.status(), StatusCode::OK);
+    assert_eq!(
+        preview.headers()[axum::http::header::CONTENT_TYPE],
+        "image/jpeg"
+    );
+
+    // A local edit may attest existing bytes without a workspace clone when
+    // the preview is already cached. A new thumbnail must refuse source-side
+    // staging even when the app config was redirected into the source.
+    let unchanged = selector("stable.mp4");
+    let config_root = settings.config_dir.clone();
+    let test_catalog_id = id.to_owned();
+    let source_for_edit = source.clone();
+    let stable_original = std::fs::read(&uncut).unwrap();
+    let stable_path = uncut.clone();
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let records_before = std::fs::read_dir(&source_for_edit).unwrap().count();
+        let mut attached = CatalogRegistry::new(config_root)
+            .open_attached(&test_catalog_id)
+            .unwrap();
+        let direct_edit =
+            |catalog: &mut sceneworks_core::catalog_store::Catalog, record: &Value, start, end| {
+                crate::catalogs::local_videos::edit_shot(
+                    &runtime,
+                    catalog,
+                    &source_for_edit,
+                    serde_json::from_value(json!({
+                        "recordId": record["id"],
+                        "expectedContentHash": record["metadata"]["acquisition"]["contentHash"],
+                        "operation":"trim","start":{"frame":start},"end":{"frame":end}
+                    }))
+                    .unwrap(),
+                    &tokio_util::sync::CancellationToken::new(),
+                )
+            };
+        assert!(matches!(
+            direct_edit(&mut attached, &unchanged, 1, 119),
+            Err(sceneworks_core::catalog_store::CatalogError::SourceOverlap)
+        ));
+        let cached = direct_edit(&mut attached, &unchanged, 0, 119).unwrap();
+        let cached = serde_json::to_value(attached.record_by_id(&cached).unwrap()).unwrap();
+        assert_eq!(cached["metadata"]["videoShot"]["endFrame"], 119);
+        let mut modified = stable_original.clone();
+        modified[20] ^= 1;
+        std::fs::write(&stable_path, modified).unwrap();
+        assert!(matches!(
+            direct_edit(&mut attached, &cached, 0, 118),
+            Err(sceneworks_core::catalog_store::CatalogError::ReviewOutOfDate)
+        ));
+        std::fs::write(&stable_path, stable_original).unwrap();
+        assert_eq!(
+            std::fs::read_dir(&source_for_edit).unwrap().count(),
+            records_before
+        );
+    })
+    .await
+    .unwrap();
+
+    let (status, split) = request(
+        app.clone(),
+        "POST",
+        &edit_uri,
+        json!({
+            "recordId":first_id,"expectedContentHash":hash(first),"operation":"split","atUs":125_000
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{split}");
+    assert_eq!(shot(&split["item"])["endUs"], 83_333);
+    let (status, stale) = request(
+        app.clone(),
+        "POST",
+        &edit_uri,
+        json!({
+            "recordId":first_id,"expectedContentHash":hash(first),"operation":"split","atUs":200_000
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+
+    let variable_shot = selector("variable.mp4");
+    let (status, trimmed) = request(
+        app.clone(),
+        "POST",
+        &edit_uri,
+        json!({
+            "recordId":variable_shot["id"],"expectedContentHash":hash(&variable_shot),
+            "operation":"trim","start":{"frame":1},"end":{"atUs":500_000}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{trimmed}");
+    assert_eq!(shot(&trimmed["item"])["startUs"], 200_000);
+    assert_eq!(shot(&trimmed["item"])["endUs"], 500_000);
+
+    let (status, added) = request(
+        app.clone(),
+        "POST",
+        &edit_uri,
+        json!({
+            "recordId":first_id,"expectedContentHash":hash(&split["item"]),
+            "operation":"add","start":{"frame":6},"end":{"frame":9}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    assert_eq!(shot(&added["item"])["startUs"], 500_000);
+    assert_eq!(shot(&added["item"])["endUs"], 750_000);
+    let added_id = added["item"]["id"].as_str().unwrap().to_owned();
+    let (status, kept) = request(
+        app.clone(),
+        "PUT",
+        &format!("{prefix}/records/{added_id}/review"),
+        json!({"decision":"include","expectedContentHash":hash(&added["item"])}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(std::fs::read(&cuts).unwrap(), original);
+
+    let quality_uri = format!("{prefix}/video-quality");
+    let (_, before_cancel) = request(app.clone(), "POST", &query, json!({"limit":40})).await;
+    let decoded = crate::catalogs::local_videos::cancel_after_video_quality_decode(
+        state.settings.config_dir.clone(),
+    );
+    let (status, started) = request(app.clone(), "POST", &quality_uri, Value::Null).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    let decoded_shots = tokio::time::timeout(Duration::from_secs(15), decoded)
+        .await
+        .expect("quality reached aggregation after bundled FFmpeg decode")
+        .unwrap();
+    assert!(
+        decoded_shots >= 3,
+        "the decoded source includes overlapping edits"
+    );
+    assert_eq!(
+        request(app.clone(), "DELETE", &quality_uri, Value::Null)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (status, cancelled) = request(app.clone(), "GET", &quality_uri, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cancelled["state"], "interrupted", "{cancelled}");
+    let (_, after_cancel) = request(app.clone(), "POST", &query, json!({"limit":40})).await;
+    assert_eq!(after_cancel["items"], before_cancel["items"]);
+    assert_eq!(after_cancel["reviews"], before_cancel["reviews"]);
+    assert_eq!(std::fs::read(&cuts).unwrap(), original);
+
+    let (status, started) = request(app.clone(), "POST", &quality_uri, Value::Null).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{started}");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (status, finished) = request(app.clone(), "GET", &quality_uri, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(finished["state"], "completed", "{finished}");
+    assert!(finished["unavailable"].as_u64().unwrap() > 0, "{finished}");
+
+    let black_query = json!({
+        "limit":1,"includeTotal":true,
+        "filters":[{"field":"videoQuality.black","values":["true"]}]
+    });
+    let (status, findings) = request(app.clone(), "POST", &query, black_query).await;
+    assert_eq!(status, StatusCode::OK, "{findings}");
+    assert_eq!(findings["totalCount"], 2, "{findings}");
+    let match_record = &findings["items"][0];
+    assert_eq!(
+        match_record["metadata"]["videoQuality"]["audio"]["state"],
+        "noTrack"
+    );
+    let (status, marked) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/bulk"),
+        json!({"decision":"exclude","records":[{"recordId":match_record["id"],"expectedContentHash":hash(match_record)}]}),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{marked}");
+    let (status, undone) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/reviews/undo"),
+        json!({"expectedToken":marked["undoToken"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{undone}");
+    let (_, kept_after_quality) = request(
+        app.clone(),
+        "POST",
+        &query,
+        json!({"limit":20,"filters":[{"field":"reviewDecision","values":["include"]}]}),
+    )
+    .await;
+    assert_eq!(
+        kept_after_quality["items"][0]["id"], added_id,
+        "{kept_after_quality}"
+    );
+    assert_eq!(std::fs::read(&cuts).unwrap(), original);
+
+    drop(app);
+    drop(state);
+    let (app, state) = create_app_with_state(settings).unwrap();
+    assert_eq!(
+        request(
+            app.clone(),
+            "POST",
+            &format!("{prefix}/resume"),
+            json!({"expectedRevision":0})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let (_, kept) = request(
+        app.clone(),
+        "POST",
+        &query,
+        json!({
+            "limit":20,"filters":[{"field":"reviewDecision","values":["include"]}]
+        }),
+    )
+    .await;
+    assert_eq!(kept["items"][0]["id"], added_id, "{kept}");
+    assert_eq!(shot(&kept["items"][0])["endUs"], 750_000);
+
+    // A different source occupying the same relative path can have fewer shots.
+    // Restoring the first bytes must build all of its current shot rows, without
+    // reviving manual edits belonging to the earlier inventory generation.
+    std::fs::copy(&uncut, &cuts).unwrap();
+    assert_eq!(
+        request(
+            app.clone(),
+            "POST",
+            &format!("{prefix}/resume"),
+            json!({"expectedRevision":1})
+        )
+        .await
+        .0,
+        StatusCode::OK,
+    );
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+    let active_for_cut_source = |page: &Value| {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|record| {
+                source_path(record) == "nested/three-shots.mp4"
+                    && record["metadata"]["acquisition"]["availability"] == "available"
+            })
+            .map(|record| shot(record)["startUs"].as_u64().unwrap())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let (_, interim) = request(app.clone(), "POST", &query, json!({"limit":40})).await;
+    assert_eq!(active_for_cut_source(&interim), [0].into_iter().collect());
+    std::fs::write(&cuts, &original).unwrap();
+    for revision in [2, 3] {
+        assert_eq!(
+            request(
+                app.clone(),
+                "POST",
+                &format!("{prefix}/resume"),
+                json!({"expectedRevision":revision})
+            )
+            .await
+            .0,
+            StatusCode::OK,
+        );
+        wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 4).await;
+        let (_, returned) = request(app.clone(), "POST", &query, json!({"limit":40})).await;
+        assert_eq!(
+            active_for_cut_source(&returned),
+            [0, 500_000, 1_000_000].into_iter().collect()
+        );
+        assert!(!returned["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|record| record["id"] == added_id
+                && record["metadata"]["acquisition"]["availability"] == "available"));
+    }
+
+    std::fs::copy(&uncut, &variable).unwrap();
+    std::fs::remove_file(&cuts).unwrap();
+    assert_eq!(
+        request(
+            app.clone(),
+            "POST",
+            &format!("{prefix}/resume"),
+            json!({"expectedRevision":4})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 3).await;
+    let (_, updated) = request(app.clone(), "GET", &format!("{prefix}/status"), Value::Null).await;
+    let message = updated["processing"]["message"].as_str().unwrap();
+    assert!(message.contains("1 changed, 1 missing"), "{message}");
+    let (_, removed) = request(
+        app.clone(),
+        "POST",
+        &query,
+        json!({
+            "limit":40,"filters":[{"field":"availability","values":["missing"]}]
+        }),
+    )
+    .await;
+    assert!(removed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|record| record["id"] == added_id));
+    let preview = app
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("{prefix}/records/{added_id}/video"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview.status(), StatusCode::NOT_FOUND);
+}
+
+async fn create_video_catalog_fixture(
+    app: &axum::Router,
+    state: &crate::AppState,
+    temporary: &tempfile::TempDir,
+    audio_variants: bool,
+) -> (String, std::path::PathBuf, Vec<Value>) {
+    let source = temporary.path().join("owned-video-source");
+    std::fs::create_dir_all(&source).unwrap();
+    let ffmpeg = sceneworks_core::media_process::ffmpeg_program("ffmpeg");
+    let fixtures: &[(&str, &str, Option<&str>)] = if audio_variants {
+        &[
+            (
+                "adjacent.mp4",
+                "segments",
+                Some("sine=frequency=740:sample_rate=16000:duration=1"),
+            ),
+            (
+                "silent.mp4",
+                "0.5",
+                Some("anullsrc=r=16000:cl=stereo:d=0.5"),
+            ),
+            ("no-audio.mp4", "0.5", None),
+            ("short.mp4", "0.167", None),
+            (
+                "rejected.mp4",
+                "0.5",
+                Some("sine=frequency=220:sample_rate=16000:duration=0.5"),
+            ),
+        ]
+    } else {
+        &[("motion.mp4", "1", None)]
+    };
+    for &(name, duration, audio) in fixtures {
+        let mut command = std::process::Command::new(&ffmpeg);
+        command.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-y",
+            "-filter_complex_threads",
+            "1",
+        ]);
+        if duration == "segments" {
+            command.args([
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=96x64:r=24:d=0.5",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=white:s=96x64:r=24:d=0.5",
+            ]);
+        } else {
+            command.args([
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color=green:s=96x64:r=24:d={duration}"),
+            ]);
+        }
+        if let Some(audio) = audio {
+            command.args(["-f", "lavfi", "-i", audio]);
+        }
+        if duration == "segments" {
+            command.args([
+                "-filter_complex",
+                "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+                "-map",
+                "[v]",
+                "-map",
+                "2:a",
+            ]);
+        }
+        if name == "silent.mp4" {
+            command.args(["-vf", "select=not(eq(n\\,3)+eq(n\\,6))", "-fps_mode", "vfr"]);
+        }
+        let output = command
+            .args([
+                "-c:v", "mpeg4", "-g", "1", "-threads", "1", "-c:a", "aac", "-ac", "2",
+            ])
+            .arg(source.join(name))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let (status, catalog) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/catalogs",
+        json!({
+            "name": "Video clips", "path": temporary.path().join("video-catalog"),
+            "sourceConfig": {"kind":"local_videos", "paths":[source], "options":{}},
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{catalog}");
+    let prefix = format!("/api/v1/catalogs/{}", catalog["id"].as_str().unwrap());
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, fixtures.len() as u64).await;
+    let (_, page) = request(
+        app.clone(),
+        "POST",
+        &format!("{prefix}/curation/query"),
+        json!({"limit":20}),
+    )
+    .await;
+    (prefix, source, page["items"].as_array().unwrap().clone())
+}
+
+const VIDEO_EXPORT_FIXTURE_ROOT: &str = "SW_7456_VIDEO_EXPORT_FIXTURE_ROOT";
+
+#[cfg(unix)]
+#[test]
+fn local_video_export_keeps_an_attached_ambient_temp_folder_read_only() {
+    let fixture = tempfile::tempdir().unwrap();
+    let ambient = fixture.path().join("protected-temp");
+    std::fs::create_dir(&ambient).unwrap();
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "tests::dataset_catalogs::local_video_dataset_build_checks_kept_ranges_exports_and_replays_offline", "--nocapture"])
+        .env(VIDEO_EXPORT_FIXTURE_ROOT, fixture.path())
+        .env("TMPDIR", &ambient)
+        .env("TMP", &ambient)
+        .env("TEMP", &ambient)
+        .output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}
+{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[tokio::test]
+async fn local_video_dataset_build_checks_kept_ranges_exports_and_replays_offline() {
+    if !super::film_harness::ffmpeg_reachable() {
+        return;
+    }
+    let temporary = match std::env::var_os(VIDEO_EXPORT_FIXTURE_ROOT) {
+        Some(base) => tempfile::tempdir_in(base).unwrap(),
+        None => tempfile::tempdir().unwrap(),
+    };
+    let settings = test_settings(&temporary);
+    #[cfg(unix)]
+    let settings = {
+        let mut settings = settings;
+        let actual = temporary.path().join("workspace-storage");
+        std::fs::create_dir(&actual).unwrap();
+        std::os::unix::fs::symlink(actual, &settings.data_dir).unwrap();
+        settings.data_dir = settings.data_dir.join("aliased-data");
+        settings
+    };
+    let (app, state) = create_app_with_state(settings).unwrap();
+    let (prefix, source, records) =
+        create_video_catalog_fixture(&app, &state, &temporary, true).await;
+    let mut captioned_record = None;
+    for record in &records {
+        let record_id = record["id"].as_str().unwrap();
+        let relative = &record["metadata"]["localSource"]["relativePath"];
+        let hash = &record["metadata"]["acquisition"]["contentHash"];
+        let decision = if relative == "rejected.mp4" {
+            "exclude"
+        } else {
+            "include"
+        };
+        let (status, result) = request(
+            app.clone(),
+            "PUT",
+            &format!("{prefix}/records/{record_id}/review"),
+            json!({"decision":decision, "expectedContentHash": hash}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        if relative == "adjacent.mp4" && record["metadata"]["videoShot"]["startFrame"] == 0 {
+            let (status, result) = request(
+                app.clone(),
+                "PUT",
+                &format!("{prefix}/records/{record_id}/video-caption"),
+                json!({"text":"First shot in black", "expectedContentHash":hash}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{result}");
+            captioned_record = Some(record_id);
+        }
+    }
+    let captioned_record = captioned_record.unwrap();
+    let preview_path = format!("{prefix}/video-dataset/preview");
+    let mut profile = json!({"target":"ltx25", "geometry":{"width":512,"height":512,"frames":9,"fps":24},
+        "trimEnd":false,"perSourceCap":1});
+    let (status, preview) = request(app.clone(), "POST", &preview_path, profile.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert!(
+        preview["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["omission"] == "end_trim_required"),
+        "{preview}"
+    );
+    profile["trimEnd"] = json!(true);
+    let (status, preview) = request(app.clone(), "POST", &preview_path, profile.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let rows = preview["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 5, "{preview}");
+    assert!(
+        rows.iter()
+            .any(|row| row["relativePath"] == "short.mp4" && row["omission"] == "too_short"),
+        "{preview}"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row["relativePath"] == "no-audio.mp4" && row["omission"] == "missing_audio"),
+        "{preview}"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row["relativePath"] == "adjacent.mp4" && row["omission"] == "source_cap"),
+        "{preview}"
+    );
+    assert!(
+        rows.iter().any(|row| row["relativePath"] == "silent.mp4"
+            && row["hasAudio"] == true
+            && row["omission"].is_null()),
+        "{preview}"
+    );
+    let chosen = rows
+        .iter()
+        .find(|row| row["recordId"] == captioned_record)
+        .unwrap();
+    assert_eq!(chosen["outputRange"]["endFrame"], 9);
+    assert_eq!(chosen["outputRange"]["endUs"], 375_000);
+    assert_eq!(chosen["outputRange"]["frameCount"], 9);
+    assert_eq!(chosen["outputRange"]["durationUs"], 375_000);
+    assert_eq!(chosen["caption"], "First shot in black");
+
+    let mut portable = profile.clone();
+    portable["target"] = json!("portable_mp4");
+    let (status, portable_preview) =
+        request(app.clone(), "POST", &preview_path, portable.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{portable_preview}");
+    assert!(
+        portable_preview["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["relativePath"] == "no-audio.mp4" && row["omission"].is_null()),
+        "{portable_preview}"
+    );
+
+    let (_, project) = create_project_with_request(app.clone(), &"Video workspace", request).await;
+    let project_id = project["id"].as_str().unwrap();
+    let build_path = format!("{prefix}/video-dataset/build");
+    let mut body = json!({"projectId": project_id, "name":"Verified clips", "profile":profile,
+        "fingerprint":preview["fingerprint"], "acknowledgeOmissions":true, "acknowledgeUncaptioned":false,
+        "idempotencyKey":"verified-video-retry"});
+    let (status, refused) = request(app.clone(), "POST", &build_path, body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    body["acknowledgeUncaptioned"] = json!(true);
+    assert_promotion_preserves_another_catalog_source(
+        &app,
+        &state,
+        &temporary,
+        &build_path,
+        body.clone(),
+        ProtectedPromotionDestination::NestedSource,
+    )
+    .await;
+
+    let changed = source.join("silent.mp4");
+    let moved = source.join("silent.offline");
+    std::fs::rename(&changed, &moved).unwrap();
+    let (status, unavailable) = request(app.clone(), "POST", &preview_path, profile.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{unavailable}");
+    assert!(
+        unavailable["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["relativePath"] == "silent.mp4" && row["omission"] == "unavailable"),
+        "{unavailable}"
+    );
+    let (status, refusal) = request(app.clone(), "POST", &build_path, body.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refusal}");
+    std::fs::rename(&moved, &changed).unwrap();
+    let (status, built) = request(app.clone(), "POST", &build_path, body.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{built}");
+    assert_eq!(built["materializedCount"], 2);
+    let dataset = &built["dataset"];
+    assert_eq!(dataset["modality"], "video");
+    let first = &dataset["items"][0];
+    assert_eq!(first["id"], captioned_record);
+    assert_eq!(first["videoSource"]["selectedRange"]["endUs"], 375_000);
+    assert_eq!(first["videoSource"]["selectedRange"], chosen["outputRange"]);
+    assert_eq!(first["videoSource"]["profile"]["geometry"]["frames"], 9);
+    assert_eq!(first["videoSource"]["contentHash"], chosen["sourceHash"]);
+    let item_path = first["path"].as_str().unwrap();
+    assert!(item_path.starts_with("videos/") && item_path.ends_with(".mp4"));
+
+    let (status, exported_profile) = request(
+        app.clone(),
+        "POST",
+        &build_path,
+        json!({
+            "projectId": project_id, "name": "Portable clips", "profile": portable,
+            "fingerprint": portable_preview["fingerprint"], "acknowledgeOmissions": true,
+            "acknowledgeUncaptioned": true, "idempotencyKey": "portable-video-retry",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{exported_profile}");
+    assert!(exported_profile["dataset"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["videoSource"]["relativePath"] == "no-audio.mp4"
+            && item["videoSource"]["hasAudio"] == false));
+    std::fs::rename(&source, temporary.path().join("source-offline")).unwrap();
+    let (status, replay) = request(app.clone(), "POST", &build_path, body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{replay}");
+    assert_eq!(replay["dataset"]["id"], dataset["id"]);
+    body["name"] = json!("Different request");
+    let (status, refused) = request(app.clone(), "POST", &build_path, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+
+    let dataset_id = dataset["id"].as_str().unwrap();
+    let dataset_path = format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}");
+    let (_, reopened) = request(app.clone(), "GET", &dataset_path, Value::Null).await;
+    assert_eq!(reopened["items"], dataset["items"]);
+    let edited = json!({"name":"Edited video", "modality":"video",
+        "items": dataset["items"].as_array().unwrap().iter().enumerate().map(|(index, item)| json!({
+            "id": item["id"], "path": format!("training/datasets/{dataset_id}/{}", item["path"].as_str().unwrap()),
+            "caption": {"text": if index == 0 {"Edited black shot"} else {""}, "source":"manual"},
+        })).collect::<Vec<_>>()
+    });
+    let (status, updated) = request(app.clone(), "PATCH", &dataset_path, edited).await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["modality"], "video");
+    assert_eq!(updated["items"][0]["videoSource"], first["videoSource"]);
+
+    #[cfg(unix)]
+    let protected =
+        if std::env::var_os(VIDEO_EXPORT_FIXTURE_ROOT).is_some() {
+            use std::os::unix::fs::PermissionsExt;
+            let ambient = std::env::temp_dir();
+            let sentinel = ambient.join("existing-source.txt");
+            std::fs::write(&sentinel, b"protected source").unwrap();
+            let (status, registered) = request(app.clone(), "POST", "/api/v1/catalogs", json!({
+            "name":"Unrelated read-only source", "path":temporary.path().join("other-catalog"),
+            "sourceConfig":{"kind":"local_images","paths":[ambient],"options":{}},
+        })).await;
+            assert_eq!(status, StatusCode::CREATED, "{registered}");
+            wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 1).await;
+            let directory = File::open(&ambient).unwrap();
+            directory
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(86_400))
+                .unwrap();
+            let before = directory.metadata().unwrap();
+            std::fs::set_permissions(&ambient, std::fs::Permissions::from_mode(0o555)).unwrap();
+            Some((ambient, directory, before, sentinel))
+        } else {
+            None
+        };
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("{dataset_path}/video-export"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 8 * 1024 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    assert_eq!(archive.len(), 4);
+    {
+        let mut clip = archive.by_name(&format!("{captioned_record}.mp4")).unwrap();
+        let export = temporary.path().join("black-from-archive.mp4");
+        std::io::copy(&mut clip, &mut std::fs::File::create(&export).unwrap()).unwrap();
+        let ffmpeg = sceneworks_core::media_process::ffmpeg_program("ffmpeg");
+        let decode = |arguments: &[&str]| {
+            let output = std::process::Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i"])
+                .arg(&export)
+                .args(arguments)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.stdout
+        };
+        let rgb = decode(&[
+            "-an",
+            "-vf",
+            "scale=1:1",
+            "-pix_fmt",
+            "rgb24",
+            "-threads",
+            "1",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ]);
+        assert_eq!(rgb.len(), 9 * 3, "The clip must contain nine RGB frames.");
+        // FFmpeg builds can round YUV black a few levels above RGB zero.
+        assert!(
+            rgb.iter().all(|&component| component <= 4),
+            "A neighboring white shot must not enter the clip: {rgb:?}"
+        );
+        let pcm = decode(&["-vn", "-f", "s16le", "pipe:1"]);
+        assert!(
+            pcm.iter().any(|&byte| byte != 0),
+            "The source tone must survive export."
+        );
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name(&format!("{captioned_record}.txt")).unwrap(),
+        &mut text,
+    )
+    .unwrap();
+    assert_eq!(text, "Edited black shot\n");
+    assert_eq!(archive.by_index(3).unwrap().size(), 0);
+    #[cfg(unix)]
+    if let Some((ambient, directory, before, sentinel)) = protected {
+        let after = directory.metadata().unwrap();
+        assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+        assert_eq!(std::fs::read_dir(&ambient).unwrap().count(), 1);
+        assert_eq!(std::fs::read(sentinel).unwrap(), b"protected source");
+        std::fs::set_permissions(ambient, before.permissions()).unwrap();
+    }
+
+    let (_, root, _) = state
+        .project_store
+        .training_dataset_for_plan(project_id, dataset_id)
+        .unwrap();
+    let kept = root.join(updated["items"][0]["path"].as_str().unwrap());
+    let omitted = root.join(updated["items"][1]["path"].as_str().unwrap());
+    let original = temporary.path().join("source-offline").join(
+        updated["items"][1]["videoSource"]["relativePath"]
+            .as_str()
+            .unwrap(),
+    );
+    let kept_bytes = std::fs::read(&kept).unwrap();
+    let source_bytes = std::fs::read(&original).unwrap();
+    assert!(omitted.is_file());
+    let remove = json!({"name":"One clip", "items":[{"id":updated["items"][0]["id"]}]});
+
+    let (_, registry) = request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
+    let target = &registry["targets"][0];
+    let (status, job) = request(app.clone(), "POST", "/api/v1/jobs", json!({
+        "type":"lora_train", "projectId":project_id, "requestedGpu":"auto",
+        "payload":{"dryRun":true, "baseModel":target["baseModel"], "plan":{
+            "target":{"targetId":target["id"],"kernel":target["kernel"],"baseModel":target["baseModel"]},
+            "config":target["defaults"], "dataset":{"datasetId":dataset_id,"items":[]},
+        }},
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let (status, blocked) = request(app.clone(), "PATCH", &dataset_path, remove.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{blocked}");
+    assert!(omitted.is_file());
+    let job_id = job["id"].as_str().unwrap();
+    let (status, canceled) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/cancel"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{canceled}");
+
+    let (status, attached) = request(app.clone(), "POST", "/api/v1/catalogs", json!({
+        "name":"Promoted videos as a read-only source", "path":temporary.path().join("promoted-source-catalog"),
+        "sourceConfig":{"kind":"local_videos", "paths":[root.join("videos")], "options":{}},
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{attached}");
+    wait_for_catalog_scan_idle(&state.catalog_scan_supervisor, 2).await;
+    let omitted_bytes = std::fs::read(&omitted).unwrap();
+    let (status, blocked) = request(app.clone(), "PATCH", &dataset_path, remove.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{blocked}");
+    let (_, unchanged) = request(app.clone(), "GET", &dataset_path, Value::Null).await;
+    assert_eq!(unchanged, updated);
+    assert_eq!(std::fs::read(&kept).unwrap(), kept_bytes);
+    assert_eq!(std::fs::read(&omitted).unwrap(), omitted_bytes);
+    let catalog_id = attached["id"].as_str().unwrap();
+    let (status, detached) = request(
+        app.clone(),
+        "DELETE",
+        &format!("/api/v1/catalogs/{catalog_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detached}");
+
+    let (status, saved) = request(app.clone(), "PATCH", &dataset_path, remove).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["name"], "One clip");
+    assert_eq!(saved["items"], json!([updated["items"][0]]));
+    assert_eq!(std::fs::read(&kept).unwrap(), kept_bytes);
+    assert_eq!(std::fs::read(&original).unwrap(), source_bytes);
+    assert!(!omitted.exists());
+    let (status, reopened) = request(app, "GET", &dataset_path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{reopened}");
+    assert_eq!(reopened, saved);
+}
+
+#[tokio::test]
+async fn local_video_motion_caption_jobs_keep_manual_edits_and_refuse_stale_ranges() {
+    if !super::film_harness::ffmpeg_reachable() {
+        return;
+    }
+    use sceneworks_core::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER_REPO;
+    let temporary = tempfile::tempdir().unwrap();
+    let mut settings = test_settings(&temporary);
+    settings.host_os = std::env::consts::OS.to_owned();
+    seed_acceptance_manifests(&settings).unwrap();
+    let (_hub_guard, hub) = fresh_qwen4_hub(&settings);
+    seed_q4_describer_without_weights(&settings, &hub);
+    let (mut app, mut state) = create_app_with_state(settings.clone()).unwrap();
+    let (prefix, _, records) = create_video_catalog_fixture(&app, &state, &temporary, false).await;
+    let record = &records[0];
+    let record_id = record["id"].as_str().unwrap();
+    let hash = &record["metadata"]["acquisition"]["contentHash"];
+    let caption_path = format!("{prefix}/records/{record_id}/video-caption");
+    let queue =
+        json!({"expectedContentHash":hash, "model":QWEN4_35B_A3B_DESCRIBER_REPO, "variant":"q4"});
+    let (route, native_capability) = if cfg!(target_os = "macos") {
+        (TestPortableRoute::MlxMacos, "mlx")
+    } else if cfg!(windows) {
+        (TestPortableRoute::CandleWindows, "candle")
+    } else {
+        (TestPortableRoute::CandleLinux, "candle")
+    };
+    let capabilities = ["gpu", "prompt_refine", native_capability];
+    let sample_dir = |state: &crate::AppState, job_id: &str| {
+        let job = state.jobs_store.get_job(job_id).unwrap();
+        std::path::Path::new(job.payload["imagePaths"][0].as_str().unwrap())
+            .parent()
+            .unwrap()
+            .to_path_buf()
+    };
+    let cache = state.settings.data_dir.join("cache").join(
+        sceneworks_core::request_validation::utility_validation::VIDEO_MOTION_FRAME_CACHE_DIR,
+    );
+    let db = rusqlite::Connection::open(&settings.jobs_db_path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_caption_enqueue BEFORE INSERT ON jobs
+        WHEN json_extract(NEW.payload_json, '$.task') = 'video_motion_describe'
+        BEGIN SELECT RAISE(ABORT, 'Test rejects durable motion enqueue'); END;",
+    )
+    .unwrap();
+    let (status, rejected) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{rejected}");
+    assert_eq!(
+        std::fs::read_dir(&cache).unwrap().count(),
+        0,
+        "Failed enqueue leaked samples"
+    );
+    db.execute_batch("DROP TRIGGER reject_caption_enqueue")
+        .unwrap();
+    drop(db);
+
+    let (status, failing) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{failing}");
+    let failed_id = failing["id"].as_str().unwrap();
+    let failed_frames = sample_dir(&state, failed_id);
+    assert!(failed_frames.is_dir());
+    let worker = "failing-motion-worker";
+    let claim = claim_job_as_worker_on_route(&app, failed_id, worker, &capabilities, route).await;
+    let (status, failed) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{failed_id}/progress"),
+        with_attempt_claim(
+            json!({"status":"failed","stage":"failed","progress":0.2,"message":"Caption failed.",
+            "workerId":worker,"error":"Test failure"}),
+            &claim,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{failed}");
+    assert!(!failed_frames.exists(), "Failed job leaked samples");
+    for action in ["duplicate", "retry"] {
+        for changes in [
+            json!({}),
+            json!({"task":"refine","prompt":"Convert to normal prompt"}),
+        ] {
+            let (status, denied) = request(
+                app.clone(),
+                "POST",
+                &format!("/api/v1/jobs/{failed_id}/{action}"),
+                json!({"payloadChanges":changes}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{denied}");
+            assert_eq!(denied["code"], "catalog_video_caption_required");
+        }
+    }
+
+    let (status, queued) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{queued}");
+    let canceled_id = queued["id"].as_str().unwrap();
+    let canceled_frames = sample_dir(&state, canceled_id);
+    assert!(canceled_frames.is_dir());
+    let (status, canceled) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{canceled_id}/cancel"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{canceled}");
+    assert_eq!(canceled["status"], "canceled");
+    assert!(!canceled_frames.exists(), "Canceled job leaked samples");
+
+    // Simulate process loss after terminal commit and before the API cleanup. The durable row
+    // is the only evidence that startup may reclaim this folder.
+    let (status, queued) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{queued}");
+    let terminal_id = queued["id"].as_str().unwrap();
+    let terminal_frames = sample_dir(&state, terminal_id);
+    state.jobs_store.cancel_job(terminal_id).unwrap();
+    assert!(terminal_frames.is_dir());
+    let displaced = temporary.path().join("temporarily-unavailable-frames");
+    std::fs::rename(&terminal_frames, &displaced).unwrap();
+    std::fs::write(&terminal_frames, b"replacement at cache path").unwrap();
+    let (status, ordinary) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/prompts/refine",
+        json!({
+            "task":"refine", "prompt":"An unrelated queue row."
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{ordinary}");
+    let ordinary_id = ordinary["id"].as_str().unwrap();
+    state.jobs_store.cancel_job(ordinary_id).unwrap();
+
+    let (status, stranded) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{stranded}");
+    let stranded_id = stranded["id"].as_str().unwrap();
+    let stranded_frames = sample_dir(&state, stranded_id);
+    let stranded_worker = "motion-worker-stranded";
+    claim_job_as_worker_on_route(&app, stranded_id, stranded_worker, &capabilities, route).await;
+    let db = rusqlite::Connection::open(&settings.jobs_db_path).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE jobs SET completed_at = '2000-01-01T00:00:00Z' WHERE id IN (?1, ?2)",
+            rusqlite::params![terminal_id, ordinary_id],
+        )
+        .unwrap(),
+        2
+    );
+    assert_eq!(
+        db.execute(
+            "UPDATE workers SET status = 'offline', current_job_id = NULL WHERE id = ?1",
+            rusqlite::params![stranded_worker],
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    let unknown_folder = cache.join("shot-X0Y1Z2");
+    std::fs::create_dir(&unknown_folder).unwrap();
+    std::fs::write(unknown_folder.join("00.jpg"), b"unknown owner").unwrap();
+    (app, state) = create_app_with_state(settings.clone()).unwrap();
+    assert!(matches!(
+        state.jobs_store.get_job(ordinary_id),
+        Err(sceneworks_core::jobs_store::JobsStoreError::NotFound(_))
+    ));
+    assert_eq!(
+        state
+            .jobs_store
+            .get_job(terminal_id)
+            .unwrap()
+            .status
+            .as_str(),
+        "canceled"
+    );
+    assert_eq!(
+        std::fs::read(&terminal_frames).unwrap(),
+        b"replacement at cache path"
+    );
+    assert_eq!(
+        state
+            .jobs_store
+            .get_job(stranded_id)
+            .unwrap()
+            .status
+            .as_str(),
+        "interrupted"
+    );
+    assert!(!stranded_frames.exists());
+    std::fs::remove_file(&terminal_frames).unwrap();
+    std::fs::rename(&displaced, &terminal_frames).unwrap();
+
+    for (index, generated) in [
+        "The subject moves right.",
+        "The camera pans left.",
+        "This is a stale result.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (status, queued) = request(app.clone(), "POST", &caption_path, queue.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{queued}");
+        let job_id = queued["id"].as_str().unwrap();
+        assert_ne!(job_id, failed_id);
+        let (_, current) = request(app.clone(), "GET", &caption_path, Value::Null).await;
+        assert_eq!(current["jobId"], job_id);
+        let job = state.jobs_store.get_job(job_id).unwrap();
+        let samples = job.payload["imagePaths"].as_array().unwrap();
+        assert_eq!(samples.len(), 6);
+        assert_eq!(
+            job.payload["sampleFrameIndices"],
+            json!([0, 4, 9, 13, 18, 23])
+        );
+        assert!(job.payload["sampleTimestampsUs"]
+            .as_array()
+            .unwrap()
+            .windows(2)
+            .all(|times| times[0].as_u64().unwrap() < times[1].as_u64().unwrap()));
+        assert!(samples
+            .windows(2)
+            .all(|pair| pair[0].as_str().unwrap() < pair[1].as_str().unwrap()));
+        assert!(samples
+            .iter()
+            .all(|sample| std::path::Path::new(sample.as_str().unwrap()).is_file()));
+        let job_frames = sample_dir(&state, job_id);
+        if index == 0 {
+            (app, state) = create_app_with_state(settings.clone()).unwrap();
+            assert_eq!(
+                state.jobs_store.get_job(job_id).unwrap().status.as_str(),
+                "queued"
+            );
+            assert!(
+                job_frames.join("00.jpg").is_file(),
+                "Startup removed queued samples"
+            );
+            assert!(
+                !terminal_frames.exists(),
+                "Startup left known terminal samples"
+            );
+            assert!(
+                matches!(
+                    state.jobs_store.get_job(terminal_id),
+                    Err(sceneworks_core::jobs_store::JobsStoreError::NotFound(_))
+                ),
+                "Verified cleanup must release expired ownership"
+            );
+            assert_eq!(
+                std::fs::read(unknown_folder.join("00.jpg")).unwrap(),
+                b"unknown owner"
+            );
+        }
+        if index == 1 {
+            let (status, saved) = request(
+                app.clone(),
+                "PUT",
+                &caption_path,
+                json!({"expectedContentHash":hash,"text":"Manual description"}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+            assert_eq!(saved["jobId"], job_id);
+        }
+        if index == 2 {
+            let (status, updated) = request(
+                app.clone(),
+                "POST",
+                &format!("{prefix}/video-shots"),
+                json!({"operation":"trim","recordId":record_id,"expectedContentHash":hash,
+                    "start":{"frame":0}, "end":{"frame":12}}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{updated}");
+        }
+        let worker = format!("motion-worker-{index}");
+        let claim = claim_job_as_worker_on_route(&app, job_id, &worker, &capabilities, route).await;
+        if index == 0 {
+            (app, state) = create_app_with_state(settings.clone()).unwrap();
+            let active = state.jobs_store.get_job(job_id).unwrap();
+            assert!(
+                sceneworks_core::contracts::JobStatus::active_statuses()
+                    .contains(&active.status.as_str()),
+                "{:?}",
+                active.status
+            );
+            assert!(
+                job_frames.join("00.jpg").is_file(),
+                "Startup removed in-use samples"
+            );
+        }
+        let (status, completed) = request(app.clone(), "POST", &format!("/api/v1/jobs/{job_id}/progress"),
+            with_attempt_claim(json!({"status":"completed","stage":"completed","progress":1,"message":"Caption ready.",
+                "workerId":worker,"result":{"refinedPrompt":generated}}), &claim)).await;
+        assert_eq!(status, StatusCode::OK, "{completed}");
+        assert!(!job_frames.exists(), "Completed job leaked samples");
+        let (status, view) = request(app.clone(), "GET", &caption_path, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        if index < 2 {
+            assert_eq!(view["generated"], generated);
+            assert!(view["jobId"].is_null());
+        } else {
+            assert!(view["generated"].is_null(), "{view}");
+            assert_ne!(view["contentHash"], *hash);
+        }
+        if index == 1 {
+            assert_eq!(view["manual"], "Manual description");
+        }
+    }
+
+    let (status, normal) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/prompts/refine",
+        json!({
+            "task":"refine", "prompt":"A short description of a tree."
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{normal}");
+    for action in ["duplicate", "retry"] {
+        let (status, denied) = request(app.clone(), "POST",
+            &format!("/api/v1/jobs/{}/{action}", normal["id"].as_str().unwrap()),
+            json!({"payloadChanges":{"task":" VIDEO_MOTION_DESCRIBE ", "imagePaths":["/untrusted/local/frame.jpg"]}}),
+        ).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{denied}");
+        assert_eq!(denied["code"], "catalog_video_caption_required");
+    }
+    assert_eq!(
+        std::fs::read(unknown_folder.join("00.jpg")).unwrap(),
+        b"unknown owner"
+    );
 }

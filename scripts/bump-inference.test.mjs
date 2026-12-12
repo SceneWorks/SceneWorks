@@ -5,18 +5,97 @@
 // 2026-09-16. These drive the real helper with a fake fetch, so they need no network and no
 // inference clone.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { directInferenceCrates, parseCliArgs, prepareInferencePatches, withInferenceCheckout } from "./bump-inference.mjs";
+import {
+  directInferenceCrates,
+  parseCliArgs,
+  prepareCandleNnPatch,
+  prepareInferencePatches,
+  reconcileCargoLock,
+  SGA_CAPABILITY_EXPORTS,
+  stageVerifiedSgaCapabilityArtifacts,
+  discardStagedSgaExports,
+  verifyCandleNnResolution,
+  withInferenceCheckout,
+  withRevisionWorktree,
+} from "./bump-inference.mjs";
 import { SECURITY_BACKPORT } from "./ci/zip9-source-overrides.mjs";
 
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), "bump-inference.mjs");
 const SHA = "a".repeat(40);
+
+function capabilityArtifacts(t) {
+  const root = mkdtempSync(join(tmpdir(), "pin-capability-artifacts-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = join(root, "inference");
+  mkdirSync(repo);
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+  git("init", "-q");
+  writeFileSync(join(repo, "source.txt"), "exact source");
+  git("add", "source.txt");
+  git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture");
+  const sha = git("rev-parse", "HEAD");
+  const tree = git("rev-parse", "HEAD^{tree}");
+  for (const backend of ["candle", "mlx"]) {
+    const dir = join(root, backend);
+    mkdirSync(dir);
+    const hashes = {};
+    for (const entry of SGA_CAPABILITY_EXPORTS.filter((entry) => entry.backend === backend)) {
+      const raw = JSON.stringify({ schema_version: "sga.capabilities/2", feature_set: entry.featureSet,
+        backend: entry.backend, platform: entry.platform, routes: { x: { id: "x" } }, trainers: {}, audio_routes: {} });
+      writeFileSync(join(dir, entry.file), raw);
+      hashes[entry.file] = createHash("sha256").update(raw).digest("hex");
+    }
+    writeFileSync(join(dir, "provenance.json"), JSON.stringify({ commit: sha, tree, rustc: "rustc fixture", cargo: "cargo fixture", sha256: hashes }));
+  }
+  return { root, repo, sha };
+}
+
+test("native CI exports stage all profiles only for the exact source commit, tree and bytes", (t) => {
+  const fixture = capabilityArtifacts(t);
+  const staged = stageVerifiedSgaCapabilityArtifacts(fixture.repo, fixture.sha, fixture.root);
+  try {
+    assert.deepEqual(staged.files.map((file) => file.file), SGA_CAPABILITY_EXPORTS.map((entry) => entry.file));
+    for (const entry of SGA_CAPABILITY_EXPORTS) {
+      assert.equal(staged.files.find((file) => file.file === entry.file).doc.feature_set, entry.featureSet);
+    }
+  } finally {
+    discardStagedSgaExports(staged);
+  }
+});
+
+for (const mutation of ["commit", "tree", "hash", "missing", "profile", "incomplete", "compiler"]) {
+  test(`native CI capability staging refuses ${mutation} mismatch before applying facts`, (t) => {
+    const fixture = capabilityArtifacts(t);
+    const dir = join(fixture.root, "mlx");
+    const file = join(dir, "macos-mlx.json");
+    const provenanceFile = join(dir, "provenance.json");
+    const provenance = JSON.parse(readFileSync(provenanceFile, "utf8"));
+    if (mutation === "commit") provenance.commit = "b".repeat(40);
+    if (mutation === "tree") provenance.tree = "b".repeat(40);
+    if (mutation === "hash") writeFileSync(file, `${readFileSync(file, "utf8")} `);
+    if (mutation === "missing") rmSync(file);
+    if (mutation === "incomplete") delete provenance.sha256["ios-media.json"];
+    if (mutation === "compiler") delete provenance.rustc;
+    if (mutation === "profile") {
+      const doc = JSON.parse(readFileSync(file, "utf8"));
+      doc.feature_set = "ios-media";
+      const raw = JSON.stringify(doc);
+      writeFileSync(file, raw);
+      provenance.sha256["macos-mlx.json"] = createHash("sha256").update(raw).digest("hex");
+    }
+    writeFileSync(provenanceFile, JSON.stringify(provenance));
+    assert.throws(() => stageVerifiedSgaCapabilityArtifacts(fixture.repo, fixture.sha, fixture.root));
+    assert.equal(existsSync(join(fixture.repo, "config")), false);
+  });
+}
 
 test("a newer inference pin retires only the exact old engine security overrides", () => {
   const manifest = '[patch."https://github.com/huggingface/candle"]\n'
@@ -36,6 +115,59 @@ test("a newer inference pin retires only the exact old engine security overrides
   assert.throws(() => prepareInferencePatches(manifest.replace(
     'mlx-gen = { path = "vendor/zip9-mlx-gen" }', 'mlx-gen = { path = "vendor/unreviewed" }'), SHA),
   /review changed inference security overrides/);
+});
+
+test("the bump mirrors the target Candle NN fork only in the Candle git patch table", () => {
+  const header = '[patch."https://github.com/huggingface/candle"]';
+  const registry = '[patch.crates-io]\nregex = { path = "vendor/clip-regex/regex" }';
+  const older = `${header}\ncandle-core = { path = "vendor/candle-core" }\n${registry}\n`;
+  const vendor = 'candle-nn = { path = "crates/media/candle-gen/vendor/candle-nn" }';
+  const newer = older.replace(header, `${header}\n${vendor}`);
+  const git = `{ git = "https://github.com/SceneWorks/inference", rev = "${SHA}" }`;
+  const app = `${header}\ncandle-core = ${git}\n[workspace.dependencies]\ncandle-nn = "0.10"\n`;
+  const required = app.replace(header, `${header}\ncandle-nn = ${git}`);
+  for (const invalid of [
+    'candle-nn = { git = "https://example.org/candle-nn", rev = "other" }',
+    'candle-nn = { path = "unrelated/candle-nn" }',
+    `${vendor}\n${vendor}`,
+  ]) {
+    assert.throws(() => prepareCandleNnPatch(required, newer.replace(vendor, invalid), SHA),
+      /unrecognized inference candle-nn patch/);
+  }
+  assert.equal(prepareCandleNnPatch(app, older, SHA), app);
+  assert.equal(prepareCandleNnPatch(app, newer, SHA), required);
+  assert.equal(prepareCandleNnPatch(required, newer, SHA), required);
+  assert.equal(prepareCandleNnPatch(required, older, SHA), app);
+  const lock = `[[package]]\nname = "candle-nn"\nversion = "0.10.2"\nsource = "git+https://github.com/SceneWorks/inference?rev=${SHA}#${SHA}"\n`;
+  const foreign = lock.replace("SceneWorks/inference", "huggingface/candle");
+  verifyCandleNnResolution(required, lock, SHA);
+  verifyCandleNnResolution(app, foreign, SHA);
+  for (const broken of [foreign, lock + foreign, foreign + lock.replace("[[package]]", "[[patch.unused]]")]) {
+    assert.throws(() => verifyCandleNnResolution(required, broken, SHA), /one resolved candle-nn/);
+  }
+  assert.throws(() => prepareCandleNnPatch(required.replace(git, '{ path = "foreign" }'), newer, SHA),
+    /root Candle .*candle-nn/);
+});
+
+test("an interrupted same-pin Candle NN transition repairs the lock once", () => {
+  const repo = "https://github.com/SceneWorks/inference";
+  const target = `git+${repo}?rev=${SHA}#${SHA}`;
+  const manifest = `[patch."https://github.com/huggingface/candle"]\ncandle-nn = { git = "${repo}", rev = "${SHA}" }\n`;
+  const core = `[[package]]\nname = "sceneworks-gen-core"\nversion = "0.1.0"\nsource = "${target}"\n`;
+  const nn = `[[package]]\nname = "candle-nn"\nversion = "0.10.2"\nsource = "${target}"\n`;
+  for (const interrupted of [core, core + nn.replace(target, "git+https://github.com/huggingface/candle#old")]) {
+    let lock = interrupted;
+    const calls = [];
+    const retry = () => reconcileCargoLock(SHA, true, {
+      rootManifest: manifest,
+      readLock: () => lock,
+      update: () => { calls.push("update"); lock = core + nn; },
+      verify: () => calls.push("verify"),
+    });
+    assert.equal(retry(), "updated");
+    assert.equal(retry(), "verified");
+    assert.deepEqual(calls, ["update", "verify"]);
+  }
 });
 
 // Stands in for the shallow fetch: records where it was asked to clone and leaves clone-shaped
@@ -219,6 +351,7 @@ test("the flags the bump really takes still parse", () => {
   ]) {
     assert.deepEqual(parseCliArgs(argv), { help: false }, argv.join(" "));
   }
+  assert.deepEqual(parseCliArgs(["--sha", SHA, "--capability-artifacts", "native-ci"]), { help: false });
   // A value that looks like a flag is still a value, never an unknown argument.
   assert.deepEqual(parseCliArgs(["--repo", "--dry-run"]), { help: false });
 });
@@ -246,4 +379,51 @@ test("directInferenceCrates discovers every direct inference dependency, not the
     "sceneworks-gen-core-checkpoint",
     "sceneworks-gen-core-iris",
   ]);
+});
+
+// The capability exports BUILD the checkout, so they must see the pinned revision and nothing else.
+test("a --repo on another commit or with local edits is exported from a worktree of the pin", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "caller-inference-git-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args],
+      { encoding: "utf8" },
+    ).trim();
+  const commit = (text) => {
+    writeFileSync(join(repo, "engine.txt"), text);
+    git("add", "engine.txt");
+    git("commit", "-q", "--no-verify", "-m", text);
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q");
+  const pinned = commit("pinned");
+  const read = (checkout) => ({ checkout, text: readFileSync(join(checkout, "engine.txt"), "utf8") });
+
+  // Exactly the pin: no second checkout is made.
+  assert.deepEqual(withRevisionWorktree(repo, pinned, read), { checkout: repo, text: "pinned" });
+
+  // Local edits at the pin, then a newer HEAD: both read the pinned text and leave the repo alone.
+  writeFileSync(join(repo, "engine.txt"), "edited");
+  const edited = withRevisionWorktree(repo, pinned, read);
+  assert.equal(edited.text, "pinned");
+  assert.equal(readFileSync(join(repo, "engine.txt"), "utf8"), "edited");
+  const newer = commit("newer");
+  const moved = withRevisionWorktree(repo, pinned, read);
+  assert.equal(moved.text, "pinned");
+  assert.equal(git("rev-parse", "HEAD"), newer);
+
+  // The worktree is removed, also when the step throws.
+  let used = null;
+  assert.throws(
+    () =>
+      withRevisionWorktree(repo, pinned, (checkout) => {
+        used = checkout;
+        throw new Error("no export binary");
+      }),
+    /no export binary/,
+  );
+  for (const checkout of [edited.checkout, moved.checkout, used]) assert.equal(existsSync(checkout), false);
+  assert.equal(git("worktree", "list", "--porcelain").match(/^worktree /gm).length, 1);
 });

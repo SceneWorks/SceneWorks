@@ -1,7 +1,10 @@
 use super::adapters::resolve_adapters;
+use super::artifact_resolution::standard_tier_dir_for_repo;
+use super::candle_strict_control::{
+    completed_control_image, start_admitted_strict_control_stream, AdmittedCandleStrictControl,
+    StrictControlStreamContext,
+};
 use super::conditioning::pose_entries;
-#[cfg(target_os = "macos")]
-use super::kolors::kolors_control_raw_settings;
 use super::load_spec::candle_artifact_path_matches;
 use super::load_spec::candle_certified_hf_artifact_path;
 use super::memory::candle_resolved_tier_key;
@@ -11,10 +14,9 @@ use super::pid::resolve_pid_weights;
 use super::run_candle_strict_control;
 use super::sampling::curated_image_menu;
 use super::sampling::normalize_sampling_knob;
-use super::sampling::read_advanced_sampling_knobs;
-use super::sampling::resolve_advanced_or_manifest_f32;
-use super::sampling::resolve_advanced_or_manifest_u32;
-use super::standard_tier_subdir;
+use super::sampling::read_resolved_image_sampling_knobs;
+use super::sampling::resolved_option_or_manifest_f32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::strict_control::trusted_control_weight_revision;
 use super::CancelFlag;
 use super::CandleStrictControl;
@@ -25,7 +27,6 @@ use super::KolorsControl;
 use super::KolorsControlPaths;
 use super::KolorsControlRequest;
 use super::Progress;
-use crate::advanced;
 use crate::conditioning_fit::{ConditioningAdmission, ConditioningFootprint};
 use crate::ensure_hf_cached_file;
 use crate::resolve_app_managed_model_dir;
@@ -33,7 +34,6 @@ use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -101,42 +101,55 @@ fn resolve_kolors_control_base(
     request: &ImageRequest,
     settings: &Settings,
 ) -> WorkerResult<Option<PathBuf>> {
-    if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
-        .map(str::to_owned)
-    {
+    if let Some(path) = super::artifact_resolution::model_path_override(request) {
         return resolve_app_managed_model_dir(settings, &path, "Kolors control modelPath")
             .map(Some);
     }
-    Ok(crate::model_jobs::huggingface_pinned_snapshot_dir(
-        &settings.data_dir,
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
         KOLORS_BASE_REPO,
-        KOLORS_BASE_REVISION,
-    )
-    .map(|root| standard_tier_subdir(&root, request)))
+        crate::model_jobs::huggingface_pinned_snapshot_dir(
+            &settings.data_dir,
+            KOLORS_BASE_REPO,
+            KOLORS_BASE_REVISION,
+        ),
+    ))
 }
 
 /// True when this is a candle-eligible Kolors strict-pose job: `kolors` with a non-empty
 /// `advanced.poses`, not edit mode, whose base resolves locally. Mirrors
 /// `jobs_store::kolors_control_candle_eligible` so the worker and router agree.
 pub(super) fn kolors_control_available(request: &ImageRequest, settings: &Settings) -> bool {
+    kolors_control_available_with_pose_count(request, settings, pose_entries(request).len())
+}
+
+pub(super) fn kolors_control_available_resolved(
+    execution: &super::conditioning::ResolvedImageExecution,
+    settings: &Settings,
+) -> bool {
+    kolors_control_available_with_pose_count(execution, settings, execution.pose_source_count())
+}
+
+fn kolors_control_available_with_pose_count(
+    request: &ImageRequest,
+    settings: &Settings,
+    pose_count: usize,
+) -> bool {
     is_kolors_control_model(&request.model)
         && request.mode != "edit_image"
-        && !pose_entries(request).is_empty()
+        && pose_count > 0
         && matches!(resolve_kolors_control_base(request, settings), Ok(Some(_)))
 }
 
 /// Resolve denoise steps: `advanced.steps` (clamped 1..=80) → manifest `steps` → default (50).
 fn kolors_control_steps(request: &ImageRequest) -> u32 {
-    resolve_advanced_or_manifest_u32(request, "steps", KOLORS_CONTROL_DEFAULT_STEPS, 1..=80)
+    resolved_option_or_manifest_u32(request, "steps", KOLORS_CONTROL_DEFAULT_STEPS, 1..=80)
 }
 
 /// Resolve guidance: `advanced.guidanceScale` → manifest `guidanceScale` → default (5.0), clamped.
 fn kolors_control_guidance(request: &ImageRequest) -> f32 {
-    resolve_advanced_or_manifest_f32(
+    resolved_option_or_manifest_f32(
         request,
         "guidanceScale",
         KOLORS_CONTROL_DEFAULT_GUIDANCE,
@@ -148,15 +161,15 @@ fn kolors_control_guidance(request: &ImageRequest) -> f32 {
 /// else the Kolors-ControlNet-Pose default (parity with the MLX `resolve_control_weights_for`).
 /// The payload filename must be a plain component (sc-8821 / F-019).
 pub(super) fn kolors_control_repo_file(request: &ImageRequest) -> WorkerResult<(String, String)> {
-    let cw = request
-        .advanced
-        .get("controlWeights")
-        .and_then(Value::as_object);
+    let cw = super::strict_control::resolved_control_weights(request);
     let pick = |key: &str, default: &str| {
-        cw.and_then(|m| m.get(key))
-            .and_then(crate::payload::trimmed_value_str)
-            .unwrap_or(default)
-            .to_owned()
+        cw.and_then(|fields| match key {
+            "repo" => fields.repo.valid_trimmed(),
+            "filename" => fields.filename.valid_trimmed(),
+            _ => None,
+        })
+        .unwrap_or(default)
+        .to_owned()
     };
     let repo = pick("repo", KOLORS_CONTROL_REPO);
     let file = safe_weight_filename(
@@ -179,6 +192,15 @@ async fn ensure_kolors_control_weights(
     let (repo, file) = kolors_control_repo_file(request)?;
     let revision =
         trusted_control_weight_revision(request, KOLORS_CONTROL_ENGINE_ID, &repo, &file)?;
+    if request.portable_aux.has_paths() {
+        return request
+            .portable_aux
+            .path("strict_control")
+            .map(std::path::Path::to_path_buf)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload("missing bound Kolors ControlNet source".to_owned())
+            });
+    }
     if let Some(snapshot) =
         crate::model_jobs::huggingface_pinned_snapshot_dir(&settings.data_dir, &repo, &revision)
     {
@@ -206,29 +228,6 @@ async fn ensure_kolors_control_weights(
     // ControlNet checkpoint (sc-9879). Registered overlays carry their own immutable pin.
     ensure_hf_cached_file(&context, &repo, &revision, &file, &dst).await?;
     Ok(dst)
-}
-
-/// Flat telemetry recorded on candle Kolors control assets.
-fn kolors_control_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    control_scale: f32,
-    pose_count: usize,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("controlScale".to_owned(), json!(control_scale));
-    raw.insert("poseCount".to_owned(), json!(pose_count));
-    raw.insert(
-        "controlEngine".to_owned(),
-        Value::String(KOLORS_CONTROL_ENGINE.to_owned()),
-    );
-    raw
 }
 
 /// The [`STRICT_CONTROL_ENGINES`] catalog id this candle lane validates `advanced.controlMode` against —
@@ -317,13 +316,12 @@ pub(super) fn kolors_strict_control_test_fixture(path: PathBuf) -> KolorsStrictC
             predicted_peak_bytes: 1,
             cache_state: gen_core::MemoryCacheState::Cold,
             evidence_revision: "test-fixture".to_owned(),
+            low_res_start: None,
         },
     }
 }
 
 impl CandleStrictControl for KolorsStrictControl {
-    type Model = KolorsControl;
-
     fn engine_id(&self) -> &'static str {
         KOLORS_CONTROL_ENGINE_ID
     }
@@ -358,6 +356,23 @@ impl CandleStrictControl for KolorsStrictControl {
         ))
     }
 
+    fn start_stream(
+        self,
+        ctx: StrictControlStreamContext,
+    ) -> (
+        CancelFlag,
+        tokio::sync::mpsc::Receiver<super::stream::GenEvent>,
+        tokio::task::JoinHandle<WorkerResult<()>>,
+    ) {
+        start_admitted_strict_control_stream(self, ctx)
+    }
+}
+
+// Admitted `LaneHooks` compatibility bridge pending `inference` adding `memory_strategy_contract()`
+// / admitted `load_with_memory_context` to `KolorsControlGenerator` (`SW-7058`).
+impl AdmittedCandleStrictControl for KolorsStrictControl {
+    type Model = KolorsControl;
+
     fn load(&self) -> WorkerResult<Self::Model> {
         let paths = KolorsControlPaths {
             kolors_base: self.kolors_base.clone(),
@@ -369,15 +384,15 @@ impl CandleStrictControl for KolorsStrictControl {
             self.pid.as_ref(),
             self.memory_context.clone(),
         )
-        .map_err(|error| {
-            WorkerError::Engine(format!("Kolors strict-pose control load failed: {error}"))
-        })
+        .map_err(|error| crate::generation_error("Kolors strict-pose control load failed", error))
     }
 
     fn generate_one(
         &self,
         model: &Self::Model,
         control: &Image,
+        // This lane renders without a pre-load plan (`requires_preload_plan` is false).
+        _plan: Option<&gen_core::RenderPlan>,
         seed: u64,
         cancel: &CancelFlag,
         // `KolorsControlRequest` has no `preview` field yet — candle Kolors is not preview-wired
@@ -385,7 +400,7 @@ impl CandleStrictControl for KolorsStrictControl {
         // sweeps this file, so the guard fails the moment the field appears without being fed.
         preview: &gen_core::PreviewSink,
         on_progress: &mut dyn FnMut(Progress),
-    ) -> WorkerResult<Image> {
+    ) -> WorkerResult<super::candle_strict_control::CompletedControlImage> {
         let req = KolorsControlRequest {
             prompt: self.prompt.clone(),
             negative: self.negative.clone(),
@@ -402,11 +417,17 @@ impl CandleStrictControl for KolorsStrictControl {
             preview: preview.clone(),
             cancel: cancel.clone(),
         };
-        model
-            .generate_with_memory_context(&self.memory_context, &req, control, on_progress)
+        let completed = model
+            .generate_with_memory_context_with_execution_report(
+                &self.memory_context,
+                &req,
+                control,
+                on_progress,
+            )
             .map_err(|error| {
-                WorkerError::Engine(format!("Kolors strict-pose generation failed: {error}"))
-            })
+                super::render::generation_error("Kolors strict-pose generation failed", error)
+            })?;
+        completed_control_image(completed)
     }
 }
 
@@ -416,16 +437,27 @@ impl CandleStrictControl for KolorsStrictControl {
 /// `supported_kinds`, per-pose preprocessing, identity-likeness scoring, streaming). A `controlMode =
 /// canny | depth` request is REJECTED by the driver (Kolors is pose-only) instead of silently rendering a
 /// pose skeleton (sc-8823). The pose path is byte-preserved.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn generate_candle_kolors_control_stream(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     plan: &ImagePlan,
+    execution: &super::conditioning::ResolvedImageExecution,
     project_path: &Path,
     backend: &str,
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
+    request
+        .reject_active_pag("Kolors pose control")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_active_nag("Kolors pose control")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_chained_denoise_passes("Kolors pose control")
+        .map_err(WorkerError::InvalidPayload)?;
     let kolors_base = resolve_kolors_control_base(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("Kolors base (Kolors-diffusers) weights not found".to_owned())
     })?;
@@ -433,8 +465,8 @@ pub(super) async fn generate_candle_kolors_control_stream(
 
     let steps = kolors_control_steps(request);
     let guidance = kolors_control_guidance(request);
-    let control_scale = advanced::f32_clamped(
-        &request.advanced,
+    let control_scale = super::sampling::resolved_f32_clamped(
+        request,
         "controlScale",
         KOLORS_CONTROL_DEFAULT_SCALE,
         0.0..=2.0,
@@ -444,7 +476,7 @@ pub(super) async fn generate_candle_kolors_control_stream(
     // against the shared curated menu (an unknown name drops to the engine default + emits an event).
     // N1: unset ⇒ `None` ⇒ the native leading-Euler default loop runs byte-exact.
     let (curated_samplers, curated_schedulers) = curated_image_menu();
-    let (sampler, scheduler, _shift) = read_advanced_sampling_knobs(&request.advanced);
+    let (sampler, scheduler, _shift) = read_resolved_image_sampling_knobs(request);
     let sampler = normalize_sampling_knob(
         sampler,
         &curated_samplers,
@@ -481,8 +513,16 @@ pub(super) async fn generate_candle_kolors_control_stream(
         use_pid,
         pid_output_tier(request),
     );
-    let mut raw_settings =
-        kolors_control_raw_settings(request, &repo, steps, guidance, control_scale, pose_count);
+    let mut raw_settings = super::tier_resolver::control_raw_settings(
+        request,
+        &repo,
+        steps,
+        control_scale,
+        pose_count,
+        super::tier_resolver::ControlBackend::Candle,
+        Some(guidance),
+        Some(KOLORS_CONTROL_ENGINE),
+    );
     // Mark PiD output on the sidecar (NSCLv1 NC flows to PiD output); record whether PiD actually ran.
     raw_settings.insert("usePid".to_owned(), Value::Bool(use_pid));
 
@@ -493,13 +533,12 @@ pub(super) async fn generate_candle_kolors_control_stream(
         adapters: adapters.clone(),
     };
     let tier = candle_resolved_tier_key(request, &kolors_base, false);
-    let contract = runtime_cuda::providers::kolors::memory_strategy::provider_contract_for_control(
-        &contract_paths,
-        pid_weights.as_ref(),
-    )
-    .map_err(|error| {
-        WorkerError::Engine(format!("Kolors control memory contract failed: {error}"))
-    })?;
+    let contract =
+        crate::inference_runtime::cuda::memory_helpers::kolors::memory_strategy::provider_contract_for_control(
+            &contract_paths,
+            pid_weights.as_ref(),
+        )
+        .map_err(|error| crate::generation_error("Kolors control memory contract failed", error))?;
     let overlay_receipt = crate::candle_memory_strategy::kolors_overlay_receipt_identity(
         KOLORS_CONTROL_ENGINE,
         &contract,
@@ -517,7 +556,9 @@ pub(super) async fn generate_candle_kolors_control_stream(
     if let Some(pid) = pid_weights.as_ref() {
         strategy_spec = strategy_spec.with_pid(pid.checkpoint.clone(), pid.gemma.clone());
     }
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let predicted_peak = crate::vram_gate::predicted_peak_gb(&request.model_manifest_entry, tier);
     let (control_repo, control_file) = kolors_control_repo_file(request)?;
     let control_revision = trusted_control_weight_revision(
@@ -547,45 +588,88 @@ pub(super) async fn generate_candle_kolors_control_stream(
         &kolors_base,
     ) && (pinned_control
         || candle_artifact_path_matches(&controlnet, &revision_cache));
-    let memory_evaluation = crate::candle_memory_strategy::evaluate_shared_bespoke_image(
-        KOLORS_CONTROL_ENGINE,
-        "kolors",
-        &strategy_spec,
-        artifact_is_certified,
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes = crate::admission::image::request_overlay_bytes_for_minimum(
+        &request.loras,
+        Some(&strategy_spec),
+    );
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
         &request.model_manifest_entry,
+        "candle",
         tier,
-        &request.mode,
-        Some("control"),
-        gen_core::MemoryGeometry {
-            width,
-            height,
-            batch: 1,
-            frames: 1,
-            reference_count: 0,
-        },
-        false,
-        use_pid,
-        false,
-        raw_budget,
-        raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
-        predicted_peak,
+        width,
+        height,
+        1,
         0,
-        gen_core::MemoryCacheState::Cold,
-        contract,
-        crate::candle_memory_strategy::KOLORS_REQUEST_EVIDENCE_REVISION,
-    )?
-    .ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "Kolors control request has no exact authoritative memory candidate; refusing before load"
-                .into(),
-        )
-    })?;
-    raw_settings.insert(
-        "memoryStrategy".to_owned(),
-        Value::String(format!(
-            "{:?}",
-            memory_evaluation.context.selection.strategy
-        )),
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+    let live_budget_bytes = raw_budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
+    let memory_evaluation =
+        crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_minimum(
+            KOLORS_CONTROL_ENGINE,
+            "kolors",
+            &strategy_spec,
+            artifact_is_certified,
+            &request.model_manifest_entry,
+            tier,
+            &request.mode,
+            Some("control"),
+            gen_core::MemoryGeometry {
+                width,
+                height,
+                batch: 1,
+                frames: 1,
+                reference_count: 0,
+            },
+            false,
+            use_pid,
+            false,
+            raw_budget,
+            reserve_gb,
+            predicted_peak,
+            0,
+            gen_core::MemoryCacheState::Cold,
+            contract,
+            crate::candle_memory_strategy::KOLORS_REQUEST_EVIDENCE_REVISION,
+            cell_minimum.as_ref(),
+        )?
+        .ok_or_else(|| {
+            crate::admission::refusal_to_worker_error(
+                sceneworks_core::admission::AdmissionRefusal::unpriced_recipe(
+                    sceneworks_core::admission::AdmissionPhase::Plan,
+                    "kolors_control",
+                    sceneworks_core::admission::BudgetDomain::DeviceVram,
+                    vec![tier.to_owned()],
+                    Vec::new(),
+                    "Kolors control request has no exact authoritative memory candidate; refusing before load",
+                ),
+            )
+        })?;
+    if let Some(warning) = crate::admission::image::below_minimum_warning_for_candle_budget(
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+        sceneworks_core::admission::MemoryWarningPhase::Claim,
+    ) {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
+    sceneworks_core::admission::stamp_memory_strategy_rung(
+        &mut raw_settings,
+        memory_evaluation.context.selection.strategy,
+        "candle",
+        Some(tier),
+        Some(memory_evaluation.context.predicted_peak_bytes),
     );
     raw_settings.insert(
         "memoryEvidenceRevision".to_owned(),
@@ -647,6 +731,7 @@ pub(super) async fn generate_candle_kolors_control_stream(
         backend,
         provider,
         raw_settings,
+        execution,
         asset_writes,
     )
     .await

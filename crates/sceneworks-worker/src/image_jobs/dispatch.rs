@@ -1,5 +1,6 @@
 //! Execution of the one prepared image route; heartbeat and job lifecycle stay in the parent.
-use super::{ImagePlan, ImageRequest};
+use super::conditioning::ResolvedImageExecution;
+use super::{ImageOutputTarget, ImagePlan};
 use crate::{ApiClient, JobSnapshot, Settings, WorkerError, WorkerResult};
 use serde_json::Value;
 use std::path::Path;
@@ -7,6 +8,30 @@ use std::path::Path;
 pub(super) enum ImageRouteOutcome {
     Handled,
     Unavailable,
+}
+
+fn flux_ip_adapter_pose_reject_message() -> String {
+    "FLUX.1 IP-Adapter reference conditioning cannot be combined with strict pose control; \
+     this backend has separate IP-Adapter and ControlNet providers, so refusing rather \
+     than silently dropping either requested conditioning"
+        .to_owned()
+}
+
+fn pose_control_base_missing_message(model: &str, backend_qualifier: &str) -> String {
+    format!(
+        "strict pose (advanced.poses) requested for model '{model}'{backend_qualifier}, but its \
+         control base snapshot is not installed — refusing rather than silently generating an \
+         unconditioned image; install the control base model to enable strict-pose generation"
+    )
+}
+
+fn pose_unsupported_message(model: &str, backend_label: &str, backend_key: &str) -> String {
+    format!(
+        "control intent (advanced.poses/controlMode/controlImage/controlWeights) is not supported \
+         for model '{model}' on the {backend_label} backend — refusing rather than silently \
+         generating an unconditioned image (wired {backend_label} control families: {})",
+        wired_pose_families(backend_key).join(", ")
+    )
 }
 #[cfg(target_os = "macos")]
 use super::bernini::generate_bernini_image_stream;
@@ -50,7 +75,6 @@ use super::krea_imported::generate_krea_imported_control_stream;
 use super::krea_imported::generate_krea_imported_stream;
 use super::krea_multiphase::generate_krea_multiphase_stream;
 use super::krea_turbo_raw::generate_krea_turbo_on_raw_stream;
-use super::mage_finetuned::generate_mage_finetuned_stream;
 #[cfg(target_os = "macos")]
 use super::mlx::generate_stream;
 #[cfg(target_os = "macos")]
@@ -67,6 +91,7 @@ use super::qwen_comfyui_candle::generate_candle_qwen_comfyui_stream;
 use super::qwen_control::generate_candle_qwen_control_stream;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::qwen_edit_candle::generate_candle_qwen_edit_stream;
+use super::routing::wired_pose_families;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::routing::CandleImageRoute;
 #[cfg(target_os = "macos")]
@@ -76,10 +101,6 @@ use super::routing::PreparedCandleImageRoute;
 use super::routing::PreparedFileDispatch;
 #[cfg(target_os = "macos")]
 use super::routing::PreparedImageRoute;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::routing::WIRED_CANDLE_POSE_FAMILIES;
-#[cfg(target_os = "macos")]
-use super::routing::WIRED_MLX_POSE_FAMILIES;
 #[cfg(target_os = "macos")]
 use super::sdxl::generate_sdxl_advanced_stream;
 use super::sdxl_control::generate_sdxl_control_stream;
@@ -106,13 +127,28 @@ pub(super) async fn execute_mlx_image_route(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
-    request: &ImageRequest,
+    request: &ResolvedImageExecution,
     plan: &ImagePlan,
     project_path: &Path,
     backend: &str,
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<ImageRouteOutcome> {
+    let target = ImageOutputTarget {
+        project_path,
+        backend,
+    };
     Ok(if let Some(route) = route {
+        if !matches!(
+            route.kind(),
+            ImageRoute::Mlx
+                | ImageRoute::FluxIpAdapterPoseReject
+                | ImageRoute::PoseControlBaseMissing
+                | ImageRoute::PoseReject
+        ) {
+            plan.request
+                .reject_chained_denoise_passes(&format!("{:?}", route.kind()))
+                .map_err(WorkerError::InvalidPayload)?;
+        }
         match route.kind() {
             ImageRoute::ZImageControl => {
                 // Z-Image strict-pose (advanced.poses) → Fun-Controlnet-Union, one image per pose.
@@ -121,8 +157,8 @@ pub(super) async fn execute_mlx_image_route(
                     settings,
                     job,
                     plan,
-                    project_path,
-                    backend,
+                    request,
+                    target,
                     asset_writes,
                 )
                 .await?;
@@ -135,8 +171,8 @@ pub(super) async fn execute_mlx_image_route(
                     settings,
                     job,
                     plan,
-                    project_path,
-                    backend,
+                    request,
+                    target,
                     asset_writes,
                 )
                 .await?;
@@ -148,8 +184,8 @@ pub(super) async fn execute_mlx_image_route(
                     settings,
                     job,
                     plan,
-                    project_path,
-                    backend,
+                    request,
+                    target,
                     asset_writes,
                 )
                 .await?;
@@ -162,8 +198,8 @@ pub(super) async fn execute_mlx_image_route(
                     settings,
                     job,
                     plan,
-                    project_path,
-                    backend,
+                    request,
+                    target,
                     asset_writes,
                 )
                 .await?;
@@ -177,8 +213,8 @@ pub(super) async fn execute_mlx_image_route(
                     settings,
                     job,
                     plan,
-                    project_path,
-                    backend,
+                    request,
+                    target,
                     asset_writes,
                 )
                 .await?;
@@ -191,8 +227,8 @@ pub(super) async fn execute_mlx_image_route(
                     settings,
                     job,
                     plan,
-                    project_path,
-                    backend,
+                    request,
+                    target,
                     asset_writes,
                 )
                 .await?;
@@ -204,38 +240,22 @@ pub(super) async fn execute_mlx_image_route(
                     settings,
                     job,
                     plan,
-                    project_path,
-                    backend,
+                    request,
+                    target,
                     asset_writes,
                 )
                 .await?;
             }
             ImageRoute::Flux2Edit => {
                 // FLUX.2-klein edit/reference (mode edit_image or a reference) → edit variant.
-                generate_flux2_edit_stream(
-                    api,
-                    settings,
-                    job,
-                    plan,
-                    project_path,
-                    backend,
-                    asset_writes,
-                )
-                .await?;
+                generate_flux2_edit_stream(api, settings, job, plan, request, target, asset_writes)
+                    .await?;
             }
             ImageRoute::QwenEdit => {
                 // Qwen-Image-Edit (mode edit_image / Character-Studio reference / best-effort
                 // pose / angle set) → the engine's `qwen_image_edit` model (sc-3397).
-                generate_qwen_edit_stream(
-                    api,
-                    settings,
-                    job,
-                    plan,
-                    project_path,
-                    backend,
-                    asset_writes,
-                )
-                .await?;
+                generate_qwen_edit_stream(api, settings, job, plan, request, target, asset_writes)
+                    .await?;
             }
             ImageRoute::KreaEdit => {
                 // Krea 2 Raw Kontext-style edit (mode edit_image + a source) → the `krea_2_edit`
@@ -278,8 +298,8 @@ pub(super) async fn execute_mlx_image_route(
                     settings,
                     job,
                     plan,
-                    project_path,
-                    backend,
+                    request,
+                    target,
                     asset_writes,
                 )
                 .await?;
@@ -318,8 +338,8 @@ pub(super) async fn execute_mlx_image_route(
                         plan,
                         sources: *sources,
                     },
-                    project_path,
-                    backend,
+                    request,
+                    target,
                     asset_writes,
                 )
                 .await?;
@@ -339,27 +359,8 @@ pub(super) async fn execute_mlx_image_route(
                         plan,
                         sources: *sources,
                     },
-                    project_path,
-                    backend,
-                    asset_writes,
-                )
-                .await?;
-            }
-            ImageRoute::MageFinetuned => {
-                // A full base fine-tune's own checkpoint (sc-15036): pair the trained transformer
-                // with the installed Mage-Flow base's shared text encoder + VAE and render through
-                // `load_finetuned`. txt2img, `count` renders each its own seed.
-                let PreparedImageRoute::MageFinetuned(transformer) = route else {
-                    unreachable!("Mage fine-tuned route missing its prepared transformer")
-                };
-                generate_mage_finetuned_stream(
-                    api,
-                    settings,
-                    job,
-                    *transformer,
-                    plan,
-                    project_path,
-                    backend,
+                    request,
+                    target,
                     asset_writes,
                 )
                 .await?;
@@ -385,16 +386,8 @@ pub(super) async fn execute_mlx_image_route(
             ImageRoute::InstantId => {
                 // InstantID identity-preserving character image (sc-3345): single identity or
                 // grouped angle/pose sets, on RealVisXL + IdentityNet + the native face stack.
-                generate_instantid_stream(
-                    api,
-                    settings,
-                    job,
-                    plan,
-                    project_path,
-                    backend,
-                    asset_writes,
-                )
-                .await?;
+                generate_instantid_stream(api, settings, job, plan, request, target, asset_writes)
+                    .await?;
             }
             ImageRoute::SdxlControl => {
                 generate_sdxl_control_stream(
@@ -402,6 +395,7 @@ pub(super) async fn execute_mlx_image_route(
                     settings,
                     job,
                     plan,
+                    request,
                     project_path,
                     backend,
                     asset_writes,
@@ -444,8 +438,8 @@ pub(super) async fn execute_mlx_image_route(
                     settings,
                     job,
                     plan,
-                    project_path,
-                    backend,
+                    request,
+                    target,
                     asset_writes,
                 )
                 .await?;
@@ -466,34 +460,23 @@ pub(super) async fn execute_mlx_image_route(
             }
             ImageRoute::FluxIpAdapterPoseReject => {
                 return Err(WorkerError::InvalidPayload(
-                    "FLUX.1 IP-Adapter reference conditioning cannot be combined with strict pose control; \
-                     this backend has separate IP-Adapter and ControlNet providers, so refusing rather \
-                     than silently dropping either requested conditioning".to_owned(),
+                    flux_ip_adapter_pose_reject_message(),
                 ));
             }
             ImageRoute::PoseControlBaseMissing => {
-                // A strict-pose job on a WIRED MLX pose family (`WIRED_MLX_POSE_FAMILIES`) whose control
-                // base/overlay snapshot is NOT installed (its `…_control_available` weight-gate failed, so
-                // it fell through). Refuse loudly rather than silently rendering an unconditioned image via
-                // the plain MLX lane and dropping the poses (sc-11796 for krea, generalized to every wired
-                // family in sc-11814) — the MLX twin of the candle `PoseControlBaseMissing` reject.
-                return Err(WorkerError::InvalidPayload(format!(
-                    "strict pose (advanced.poses) requested for model '{}', but its control base snapshot \
-                     is not installed — refusing rather than silently generating an unconditioned image; \
-                     install the control base model to enable strict-pose generation",
-                    request.model
-                )));
+                // A strict-pose job on a WIRED MLX pose family whose control base/overlay snapshot
+                // is NOT installed (sc-11796 / sc-11814). Refuse loudly rather than silently
+                // rendering plain txt2img and dropping the poses.
+                return Err(WorkerError::InvalidPayload(
+                    pose_control_base_missing_message(&request.model, ""),
+                ));
             }
             ImageRoute::PoseReject => {
-                // No-silent-T2I (sc-5968): control intent on an MLX model with NO pose-control lane
-                // that `mlx_available` would otherwise render as plain txt2img, dropping the intent.
-                // Refuse loudly — the MLX twin of the candle `PoseReject` reject.
-                return Err(WorkerError::InvalidPayload(format!(
-                    "control intent (advanced.poses/controlMode/controlImage/controlWeights) is not supported for model '{}' on the MLX backend — \
-                     refusing rather than silently generating an unconditioned image (wired MLX control \
-                     families: {})",
-                    request.model,
-                    WIRED_MLX_POSE_FAMILIES.join(", ")
+                // No-silent-T2I (sc-5968): control intent on an MLX model with NO pose-control lane.
+                return Err(WorkerError::InvalidPayload(pose_unsupported_message(
+                    &request.model,
+                    "MLX",
+                    "mlx",
                 )));
             }
             ImageRoute::Mlx => {
@@ -523,14 +506,38 @@ pub(super) async fn execute_candle_image_route(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
-    request: &ImageRequest,
+    request: &ResolvedImageExecution,
     plan: &ImagePlan,
     project_path: &Path,
     backend: &str,
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<ImageRouteOutcome> {
+    let target = ImageOutputTarget {
+        project_path,
+        backend,
+    };
     Ok(match route {
         Some(route) => {
+            if !matches!(
+                route.kind(),
+                CandleImageRoute::ZimageEdit
+                    | CandleImageRoute::MossImageEdit
+                    | CandleImageRoute::QwenImage21Edit
+                    | CandleImageRoute::Ideogram46Reference
+                    | CandleImageRoute::MinimaxH3ImageEdit
+                    | CandleImageRoute::Flux3Reference
+                    | CandleImageRoute::SenseNovaEdit
+                    | CandleImageRoute::KolorsEdit
+                    | CandleImageRoute::CandleTxt2Img
+                    | CandleImageRoute::KolorsCompositeReject
+                    | CandleImageRoute::PoseReject
+                    | CandleImageRoute::FluxIpAdapterPoseReject
+                    | CandleImageRoute::PoseControlBaseMissing
+            ) {
+                plan.request
+                    .reject_chained_denoise_passes(&format!("{:?}", route.kind()))
+                    .map_err(WorkerError::InvalidPayload)?;
+            }
             match route.kind() {
                 // InstantID (sc-5491, epic 5480): the candle InstantID provider's bespoke path (the
                 // off-Mac sibling of the macOS `ImageRoute::InstantId` arm).
@@ -540,8 +547,8 @@ pub(super) async fn execute_candle_image_route(
                         settings,
                         job,
                         plan,
-                        project_path,
-                        backend,
+                        request,
+                        target,
                         asset_writes,
                     )
                     .await?;
@@ -552,6 +559,7 @@ pub(super) async fn execute_candle_image_route(
                         settings,
                         job,
                         plan,
+                        request,
                         project_path,
                         backend,
                         asset_writes,
@@ -596,6 +604,7 @@ pub(super) async fn execute_candle_image_route(
                         settings,
                         job,
                         plan,
+                        request,
                         project_path,
                         backend,
                         asset_writes,
@@ -758,6 +767,7 @@ pub(super) async fn execute_candle_image_route(
                         settings,
                         job,
                         plan,
+                        request,
                         project_path,
                         backend,
                         asset_writes,
@@ -771,6 +781,7 @@ pub(super) async fn execute_candle_image_route(
                         settings,
                         job,
                         plan,
+                        request,
                         project_path,
                         backend,
                         asset_writes,
@@ -789,6 +800,7 @@ pub(super) async fn execute_candle_image_route(
                         settings,
                         job,
                         plan,
+                        request,
                         project_path,
                         backend,
                         asset_writes,
@@ -803,6 +815,7 @@ pub(super) async fn execute_candle_image_route(
                         settings,
                         job,
                         plan,
+                        request,
                         project_path,
                         backend,
                         asset_writes,
@@ -817,6 +830,7 @@ pub(super) async fn execute_candle_image_route(
                         settings,
                         job,
                         plan,
+                        request,
                         project_path,
                         backend,
                         asset_writes,
@@ -832,6 +846,7 @@ pub(super) async fn execute_candle_image_route(
                         settings,
                         job,
                         plan,
+                        request,
                         project_path,
                         backend,
                         asset_writes,
@@ -866,8 +881,8 @@ pub(super) async fn execute_candle_image_route(
                         settings,
                         job,
                         plan,
-                        project_path,
-                        backend,
+                        request,
+                        target,
                         asset_writes,
                     )
                     .await?;
@@ -906,8 +921,8 @@ pub(super) async fn execute_candle_image_route(
                             plan,
                             sources: *sources,
                         },
-                        project_path,
-                        backend,
+                        request,
+                        target,
                         asset_writes,
                     )
                     .await?;
@@ -918,8 +933,8 @@ pub(super) async fn execute_candle_image_route(
                         settings,
                         job,
                         plan,
-                        project_path,
-                        backend,
+                        request,
+                        target,
                         asset_writes,
                     )
                     .await?;
@@ -933,22 +948,6 @@ pub(super) async fn execute_candle_image_route(
                         settings,
                         job,
                         *sources,
-                        plan,
-                        project_path,
-                        backend,
-                        asset_writes,
-                    )
-                    .await?;
-                }
-                CandleImageRoute::MageFinetuned => {
-                    let PreparedCandleImageRoute::MageFinetuned(transformer) = route else {
-                        unreachable!("Mage fine-tuned route missing its prepared transformer")
-                    };
-                    generate_mage_finetuned_stream(
-                        api,
-                        settings,
-                        job,
-                        *transformer,
                         plan,
                         project_path,
                         backend,
@@ -975,45 +974,30 @@ pub(super) async fn execute_candle_image_route(
                     .await?;
                 }
                 // No-silent-T2I (sc-5968): a strict-pose job on a candle model with NO pose lane must be
-                // REJECTED with a clear error, not silently rendered as plain txt2img (poses dropped) and
-                // not rerouted. The candle worker CLAIMS these (jobs_store `image_job_candle_pose_reject`)
-                // precisely to fail them loudly here.
+                // REJECTED with a clear error, not silently rendered as plain txt2img (poses dropped).
                 CandleImageRoute::PoseReject => {
-                    return Err(WorkerError::InvalidPayload(format!(
-                        "control intent (advanced.poses/controlMode/controlImage/controlWeights) is not supported for model '{}' on the candle backend — \
-                         refusing rather than silently generating an unconditioned image (wired candle control \
-                         families: {})",
-                        request.model,
-                        WIRED_CANDLE_POSE_FAMILIES.join(", ")
+                    return Err(WorkerError::InvalidPayload(pose_unsupported_message(
+                        &request.model,
+                        "candle",
+                        "candle",
                     )));
                 }
                 CandleImageRoute::FluxIpAdapterPoseReject => {
                     return Err(WorkerError::InvalidPayload(
-                        "FLUX.1 IP-Adapter reference conditioning cannot be combined with strict pose control; \
-                         this backend has separate IP-Adapter and ControlNet providers, so refusing rather \
-                         than silently dropping either requested conditioning".to_owned(),
+                        flux_ip_adapter_pose_reject_message(),
                     ));
                 }
                 // No-silent-T2I (sc-11171, F-008): a strict-pose job on a WIRED candle pose family whose
-                // control base snapshot is NOT installed (the family's `…_control_available` weight-gate
-                // failed, so it fell through to here). The scheduler routed it to candle weight-blind
-                // (`zimage_control_candle_eligible` & siblings check only the payload), so REFUSE loudly
-                // rather than silently rendering plain txt2img and dropping the poses.
+                // control base snapshot is NOT installed.
                 CandleImageRoute::PoseControlBaseMissing => {
-                    return Err(WorkerError::InvalidPayload(format!(
-                        "strict pose (advanced.poses) requested for model '{}' on the candle backend, but \
-                         its control base snapshot is not installed — refusing rather than silently \
-                         generating an unconditioned image; install the control base model to enable \
-                         strict-pose generation",
-                        request.model
-                    )));
+                    return Err(WorkerError::InvalidPayload(
+                        pose_control_base_missing_message(&request.model, " on the candle backend"),
+                    ));
                 }
-                // Registry-driven candle generation. Mage Edit is named separately by the resolver so
-                // an edit without its required source can never fall through as plain T2I; both variants
-                // use the same generic stream once their request shapes are resolved.
-                CandleImageRoute::MageEdit
-                | CandleImageRoute::MossImageEdit
+                CandleImageRoute::MossImageEdit
                 | CandleImageRoute::QwenImage21Edit
+                | CandleImageRoute::Ideogram46Reference
+                | CandleImageRoute::MinimaxH3ImageEdit
                 | CandleImageRoute::Flux3Reference
                 | CandleImageRoute::SenseNovaEdit
                 | CandleImageRoute::KolorsEdit

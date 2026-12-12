@@ -7,8 +7,9 @@ import test, { before } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { stripJsoncComments } from "./lib/jsonc.mjs";
+import { projectBuiltinMemoryEvidence, readBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
 import { declaredSyntheticOwnedAccounting } from "./lib/flux3-owned-accounting-fixture.mjs";
-import { buildMatrix } from "./generate-memory-matrix.mjs";
+import { loadMemoryCatalog } from "./lib/memory-catalog.mjs";
 import {
   ANALYTIC_BASES,
   CONTRACT_LADDER_BACKENDS,
@@ -18,6 +19,8 @@ import {
   PACKAGED_SOURCES_PATH,
   STORE_PATH,
   anchorCandidate,
+  isCurrentAtPin,
+  isIncumbent,
   observedOperatingEnvelope,
   assertEveryDerivableCorpusIsPackaged,
   assertPackagedSources,
@@ -52,7 +55,29 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-// `buildMatrix` resolves the whole catalog; resolve it once and share it. Every build below uses
+test("only the exact Ideogram 4.6 Dev Candle still cell keeps its resident anchor", () => {
+  const candidate = {
+    backend: "candle", modelId: "ideogram_4_6_dev", provider: "ideogram_4_6_dev",
+    route: "ideogram_4_6_dev", geometry: { frames: 1 }, overlay: null,
+    measuredRegime: {
+      staged: false, decodeTiled: false, transformerWindowed: false, attentionChunked: false,
+    },
+  };
+  assert.equal(isDerivable(candidate), true);
+  assert.equal(isDerivable({ ...candidate, modelId: "ideogram_4" }), false);
+  assert.equal(isDerivable({ ...candidate, route: "ideogram_4" }), false);
+  assert.equal(isDerivable({ ...candidate, measuredRegime: undefined }), false);
+  assert.equal(isDerivable({ ...candidate, overlay: "lora" }), false);
+});
+
+async function effectiveManifest() {
+  return projectBuiltinMemoryEvidence(
+    JSON.parse(stripJsoncComments(await readFile(path.join(ROOT, MANIFEST_PATH), "utf8"))),
+    await readBuiltinMemoryEvidence(ROOT),
+  );
+}
+
+// `loadMemoryCatalog` resolves the whole typed catalog; resolve it once and share it. Every build below uses
 // the DEFAULT resolution — the same one `main()` and `npm run check:memory-anchors` use — so these
 // assertions cover the shipped code path and are a property of the repo rather than of this host.
 let matrix;
@@ -60,7 +85,7 @@ let store;
 let cells;
 
 before(async () => {
-  matrix = await buildMatrix();
+  matrix = await loadMemoryCatalog();
   store = await buildAnchorStore({ matrix });
   cells = await catalogCells(matrix);
 });
@@ -714,6 +739,92 @@ test("the representative is the largest envelope, tie-broken by path then record
   );
 });
 
+// SW-6138: a render measured under the loader the pin ships outranks a larger one measured under a
+// loader that has since moved. The fused kernels LOWERED krea_2_turbo, z_image_turbo and
+// flux2_klein_9b, and envelope-first kept the stale, larger record forever.
+test("a LOWER render current at the pin outranks a HIGHER stale one; with none current, size decides as before", () => {
+  const make = (id, envelope, current) => ({
+    overallAllocatorEnvelopeBytes: envelope,
+    recordId: id,
+    sourcePath: `${id}.json`,
+    current,
+  });
+  const stale = make("stale", 53_280_000_000, false);
+  const fresh = make("fresh", 48_070_000_000, true);
+  assert.equal(selectRepresentative([stale, fresh]).recordId, "fresh");
+  assert.equal(selectRepresentative([fresh, stale]).recordId, "fresh");
+  // Among current renders the largest still wins.
+  assert.equal(selectRepresentative([fresh, make("fresh-big", 49e9, true)]).recordId, "fresh-big");
+  // No current render: the unchanged rule, the largest stale one represents the cell.
+  assert.equal(selectRepresentative([stale, make("older", 40e9, false)]).recordId, "stale");
+  assert.equal(selectRepresentative([make("legacy", 60e9, undefined), make("older", 40e9, false)]).recordId, "legacy");
+  // Derivability still comes first: a current render the law cannot price never wins.
+  const still = (staged) => ({ backend: "candle", modelId: "krea_2_turbo", transformerVariant: null, decoder: null, geometry: { frames: 1 },
+    measuredRegime: { staged, decodeTiled: false, attentionChunked: false, transformerWindowed: false } });
+  const underivable = { ...make("fresh-raw", 30e9, true), ...still(false) };
+  const derivable = { ...make("stale-staged", 50e9, false), ...still(true) };
+  assert.equal(selectRepresentative([underivable, derivable]).recordId, "stale-staged");
+});
+
+test("with no render current at the pin, the render the store already anchors keeps its cell", () => {
+  // SW-7285: a pin bump that moves the lane's loader closure turns the render that won BY
+  // currency stale again. Size must not then hand the cell back to an older, larger render: that
+  // would be a runtime change made by staleness alone (sc-22738), and the older render — never
+  // anchored — carries no currency key to extract with.
+  const make = (id, envelope, current, incumbent) => ({
+    overallAllocatorEnvelopeBytes: envelope,
+    recordId: id,
+    sourcePath: `${id}.json`,
+    current,
+    incumbent,
+  });
+  const incumbent = make("recaptured", 48_070_000_000, false, true);
+  const older = make("older-larger", 53_280_000_000, false, false);
+  assert.equal(selectRepresentative([older, incumbent]).recordId, "recaptured");
+  assert.equal(selectRepresentative([incumbent, older]).recordId, "recaptured");
+  // A render current at the pin still replaces the incumbent, whatever its size.
+  const fresh = make("fresh", 40e9, true, false);
+  assert.equal(selectRepresentative([incumbent, fresh, older]).recordId, "fresh");
+  // With no incumbent the unchanged rule: the largest stale render represents the cell.
+  assert.equal(selectRepresentative([make("a", 40e9, false, false), make("b", 41e9, false, false)]).recordId, "b");
+  // Between two CURRENT renders the incumbent preference does not apply: the largest envelope
+  // wins, so a fresh capture measuring more corrects an underestimated anchor (PR #3542 review).
+  const currentIncumbent = make("current-incumbent", 40e9, true, true);
+  const largerCurrent = make("larger-current", 50e9, true, false);
+  assert.equal(selectRepresentative([currentIncumbent, largerCurrent]).recordId, "larger-current");
+  assert.equal(selectRepresentative([largerCurrent, currentIncumbent]).recordId, "larger-current");
+  // ...and a smaller current capture does not displace a larger current incumbent.
+  const smallerCurrent = make("smaller-current", 30e9, true, false);
+  assert.equal(selectRepresentative([smallerCurrent, currentIncumbent]).recordId, "current-incumbent");
+  // The incumbent is read from the store's anchor ids, regime anchors included.
+  const candidate = {
+    modelId: "krea_2_turbo", backend: "candle", tier: "bf16", transformerVariant: null, decoder: null,
+    regime: null, calibrationFingerprint: "fp", recordId: "imc-1",
+  };
+  const id = "krea_2_turbo:candle:bf16:base:base:fp:imc-1";
+  assert.equal(isIncumbent(candidate, { anchors: [{ id }] }), true);
+  assert.equal(isIncumbent(candidate, { anchors: [], regimeAnchors: [{ id }] }), true);
+  assert.equal(isIncumbent(candidate, { anchors: [{ id: `${id}0` }] }), false);
+  assert.equal(isIncumbent(candidate, null), false);
+});
+
+test("currency at the pin: captured AT the declared revision, or carrying the declared digest", () => {
+  const closures = { inferenceRevision: "a".repeat(40), models: { "krea_2_turbo:candle": { digest: "d".repeat(64) } } };
+  const candidate = (overrides) => ({
+    modelId: "krea_2_turbo", backend: "candle", tier: "bf16", transformerVariant: null, decoder: null,
+    regime: null, calibrationFingerprint: "fp", recordId: "imc-1", inferenceRevision: "b".repeat(40), ...overrides,
+  });
+  const store = (digest) => ({ anchors: [{ id: "krea_2_turbo:candle:bf16:base:base:fp:imc-1", source: { loaderClosureDigest: digest } }] });
+  // A freshly ingested record at the pin has no stamped key yet and is current by construction.
+  assert.equal(isCurrentAtPin(candidate({ inferenceRevision: "a".repeat(40) }), { closures, previousStore: { anchors: [] } }), true);
+  // An older record is current exactly when its carried key equals the declaration.
+  assert.equal(isCurrentAtPin(candidate({}), { closures, previousStore: store("d".repeat(64)) }), true);
+  assert.equal(isCurrentAtPin(candidate({}), { closures, previousStore: store("e".repeat(64)) }), false);
+  assert.equal(isCurrentAtPin(candidate({}), { closures, previousStore: { anchors: [] } }), false);
+  // A lane with no declaration is never current.
+  assert.equal(isCurrentAtPin(candidate({ modelId: "unknown", inferenceRevision: "a".repeat(40) }), { closures, previousStore: null }), false);
+});
+
 test("an MLX window opened above its resident set outranks a cold-request render of the same cell", () => {
   // sc-22667 (epic 22657 D3). The retained z_image_turbo q4 MLX corpus shape: the cold-request
   // record's overall envelope (19.14 GB) is within allocator jitter of a warm re-capture's, so
@@ -904,9 +1015,7 @@ test("a candle lane whose engine has no staged composition is anchored by its re
   );
 
   // The real manifest declares the exemption for all six SenseNova ids on both lanes.
-  const realManifest = JSON.parse(
-    stripJsoncComments(await readFile(path.join(ROOT, MANIFEST_PATH), "utf8")),
-  );
+  const realManifest = await effectiveManifest();
   const realLanes = stagedResidencyExemptLanes(realManifest);
   for (const modelId of realManifest.models
     .filter((model) => model.id.startsWith("sensenova_u1_8b"))
@@ -958,16 +1067,10 @@ test("a candle lane whose engine has no staged composition is anchored by its re
   assert.equal(onExemptLane.length, 36, "three tiers on each of those twelve lanes");
 });
 
-// sc-22734 review. The `regime?.staged === !stagedExempt` inversion in `isDerivable` is NOT a
-// SenseNova rule: it governs every candle lane whose manifest declares a `staged_residency`
-// structural exemption, and the shipped manifest declares six such lanes that have nothing to do
-// with SenseNova (the Boogu trio and the Anima trio). The case above only ever drove SenseNova ids,
-// so a change that scoped the inversion to the SenseNova family — or an exemption silently
-// appearing on, or vanishing from, one of these six — stayed green. This one names them.
+// The staged-residency inversion in isDerivable applies to every structurally exempt Candle
+// lane. This test covers the retained Anima and Iris lanes alongside the SenseNova-only test.
 test("the staged-residency inversion governs every exempt candle lane, not only the SenseNova family", async () => {
-  const realManifest = JSON.parse(
-    stripJsoncComments(await readFile(path.join(ROOT, MANIFEST_PATH), "utf8")),
-  );
+  const realManifest = await effectiveManifest();
   const lanes = stagedResidencyExemptLanes(realManifest);
 
   // The expected set is DERIVED from the manifest — no frozen count, no hand-kept list — so a
@@ -983,12 +1086,8 @@ test("the staged-residency inversion governs every exempt candle lane, not only 
     expectedCandle,
   );
 
-  // The six lanes the review named: they carry the exemption today and are the ones the
-  // SenseNova-only coverage left unspoken.
+  // These shipped non-SenseNova lanes pin the exemption coverage to actual providers.
   const NON_SENSENOVA_EXEMPT = [
-    "boogu_image",
-    "boogu_image_turbo",
-    "boogu_image_edit",
     "anima_base",
     "anima_aesthetic",
     "anima_turbo",
@@ -1028,7 +1127,7 @@ test("the staged-residency inversion governs every exempt candle lane, not only 
     sourcePath: "docs/generated/example.json",
   });
 
-  // The inversion, on each of the six: the RESIDENT render is the admissible anchor, and a staged
+  // For each exempt lane, a resident render is the admissible anchor, and a staged
   // corpus on a lane that declares staging structurally impossible is refused rather than
   // preferred — which is the same claim the SenseNova case makes, on lanes it never drove.
   for (const modelId of NON_SENSENOVA_EXEMPT) {
@@ -1105,9 +1204,7 @@ test("a candle VIDEO record is derivable under the video law, not the still imag
 });
 
 test("every emitted anchor cites a compiled-in corpus, and every retained corpus is compiled in", async () => {
-  const manifest = JSON.parse(
-    stripJsoncComments(await readFile(path.join(ROOT, MANIFEST_PATH), "utf8")),
-  );
+  const manifest = await effectiveManifest();
   const exemptLanes = stagedResidencyExemptLanes(manifest);
   const store = await buildAnchorStore({ matrix });
   const packaged = packagedAnchorSources(
@@ -1195,9 +1292,7 @@ test("a newly packaged candle corpus anchors its own cells rather than bounding 
 
 test("a published memoryStrategyContract outranks a bare manifest tier declaration", async () => {
   const store = await buildAnchorStore({ matrix });
-  const manifest = JSON.parse(
-    stripJsoncComments(await readFile(path.join(ROOT, MANIFEST_PATH), "utf8")),
-  );
+  const manifest = await effectiveManifest();
   const publishesContract = (row) =>
     Boolean(
       manifest.models?.find((model) => model.id === row.modelId)?.[row.backend]
@@ -1356,9 +1451,7 @@ test("RECEIPT_PRICED_ROUTES mirrors the worker's is_receipt_priced, read from it
 
 test("contract_estimate is keyed on the ladder's inputs: a sequential row on a non-receipt-priced route", async () => {
   const store = await buildAnchorStore({ matrix });
-  const manifest = JSON.parse(
-    stripJsoncComments(await readFile(path.join(ROOT, MANIFEST_PATH), "utf8")),
-  );
+  const manifest = await effectiveManifest();
   const publishesContract = (row) =>
     Boolean(
       manifest.models?.find((model) => model.id === row.modelId)?.[row.backend]
@@ -1520,7 +1613,7 @@ test("manifest tier provenance survives unrelated manifest drift but not a measu
   const previousEvidence = {
     repo: null,
     revision: null,
-    path: "manifest.jsonc#models/example/candle",
+    path: "manifest.jsonc#example/candle",
     sha256: "a".repeat(64),
     recordId: null,
     envelopeBytes: null,
@@ -1841,6 +1934,28 @@ test("an underived reason names the measured REGIME, never a missing geometry sp
     ),
     null,
   );
+  // SW-F363: on an always-staging MLX engine the STAGED eager unbounded render is the widest one,
+  // so it derives and the resident one (a render that cannot happen) does not; on any other
+  // provider the staged render stays underived.
+  const alwaysStaging = new Set(["always_stager"]);
+  const staged = (provider) =>
+    candidate({
+      provider,
+      measuredRegime: {
+        staged: true,
+        decodeTiled: false,
+        attentionChunked: false,
+        transformerWindowed: false,
+      },
+    });
+  assert.equal(underivedReasonFor(staged("always_stager"), alwaysStaging), null);
+  assert.match(underivedReasonFor(staged("other"), alwaysStaging), /bounded rungs/);
+  assert.match(
+    underivedReasonFor(candidate({ provider: "always_stager" }), alwaysStaging),
+    /bounded rungs/,
+  );
+  // The default reads the shipped declaration, which names minimax_h3_image on MLX.
+  assert.equal(underivedReasonFor(staged("minimax_h3_image")), null);
 });
 
 test("the LTX-2.5 component deltas are priced from the committed weights inventory, per tier and axis", async () => {
@@ -1958,4 +2073,86 @@ test("a video record with quality not_run, warmPasses 0 and no lifecycleWarm*/li
   const priced = ({ phaseActivePeakBytes, phaseAllocatorEnvelopeBytes, overallAllocatorEnvelopeBytes }) =>
     ({ phaseActivePeakBytes, phaseAllocatorEnvelopeBytes, overallAllocatorEnvelopeBytes });
   assert.deepEqual(priced(single), priced(threeRender), "the extractor reads no warm-pass figure");
+});
+
+test("every evidence pointer in the anchor store resolves inside the file it names", async () => {
+  const store = JSON.parse(await readFile(path.join(ROOT, STORE_PATH), "utf8"));
+  const documents = new Map();
+  const pointers = [];
+  const visit = (value) => {
+    if (Array.isArray(value)) return value.forEach(visit);
+    if (value === null || typeof value !== "object") return;
+    if (typeof value.path === "string" && value.path.includes("#")) pointers.push(value.path);
+    Object.values(value).forEach(visit);
+  };
+  visit(store);
+  assert.ok(pointers.length > 0, "the store carries fragment evidence pointers");
+  for (const pointer of pointers) {
+    const [file, fragment] = pointer.split("#");
+    if (!documents.has(file)) {
+      documents.set(file, JSON.parse(await readFile(path.join(ROOT, file), "utf8")));
+    }
+    let node = documents.get(file);
+    for (const segment of fragment.split("/")) {
+      assert.ok(
+        node !== null && typeof node === "object" && segment in node,
+        `${pointer}: segment ${JSON.stringify(segment)} does not resolve`,
+      );
+      node = node[segment];
+    }
+  }
+});
+
+// SW-F363. A stop on a REGIME row is retained (tagged with its regime) and is retired only by a
+// completed render of the SAME regime: an optimized render completing says nothing about whether
+// the cell's own composition completes, and a base render says nothing about the LoRA row.
+test("a regime row's stop is retired only by a completion of the same regime", () => {
+  const regimeTarget = (anchorRegime) => ({
+    modelId: "bernini", tier: "bf16", mode: "text_to_video", provider: "bernini", overlay: "none",
+    geometry: { width: 848, height: 480, frames: 49 }, ...(anchorRegime ? { anchorRegime } : {}),
+  });
+  const bound = stop("exc-1", "2026-09-06T10:00:00.000Z", { target: regimeTarget("optimized") });
+  const later = "2026-09-07T10:00:00.000Z";
+  assert.deepEqual(retainExceededBounds([bound], [completion(later)]), [bound], "a base render keeps a regime stop");
+  assert.deepEqual(
+    retainExceededBounds([bound], [completion(later, { target: regimeTarget("optimized") })]),
+    [],
+    "a later completion of the same regime retires it",
+  );
+  const base = stop("exc-2", "2026-09-06T10:00:00.000Z");
+  assert.deepEqual(
+    retainExceededBounds([base], [completion(later, { target: regimeTarget("optimized") })]),
+    [base],
+    "a regime render never retires the cell's own stop",
+  );
+});
+
+// SW-7418 (MMA-2): shape and invariant checks on the two-anchor schema fields (zero pinned counts).
+test("every packaged image and video anchor carries model-quant identity, role, component bytes, and architecture facts", () => {
+  const validRoles = new Set(["resident", "optimized", "resident_and_optimized", "interim"]);
+  const allRows = [...store.anchors, ...(store.regimeAnchors ?? [])];
+  assert.ok(allRows.length > 0, "store carries anchor rows");
+  for (const row of allRows) {
+    assert.equal(typeof row.modelQuantId, "string", `${row.id}: modelQuantId`);
+    assert.ok(row.modelQuantId.startsWith(`${row.modelId}:${row.backend}:${row.tier}`), `${row.id}: modelQuantId prefix`);
+    assert.ok(validRoles.has(row.anchorRole), `${row.id}: invalid anchorRole ${row.anchorRole}`);
+    assert.equal(typeof row.implementedMeasures, "object", `${row.id}: implementedMeasures`);
+    for (const flag of ["decodeTiled", "transformerWindowed", "staged", "attentionChunked"]) {
+      assert.equal(typeof row.implementedMeasures[flag], "boolean", `${row.id}: implementedMeasures.${flag}`);
+    }
+    assert.equal(typeof row.componentBytes, "object", `${row.id}: componentBytes`);
+    const total =
+      row.componentBytes.conditioning +
+      row.componentBytes.transformer +
+      row.componentBytes.decoder;
+    assert.ok(Number.isInteger(total) && total > 0, `${row.id}: positive componentBytes sum`);
+    assert.equal(typeof row.architectureFacts, "object", `${row.id}: architectureFacts`);
+    assert.ok(Object.keys(row.architectureFacts).length > 0, `${row.id}: non-empty architectureFacts`);
+    if (row.modeComponentBytes !== undefined) {
+      assert.equal(typeof row.modeComponentBytes, "object", `${row.id}: modeComponentBytes`);
+      for (const [mode, bytes] of Object.entries(row.modeComponentBytes)) {
+        assert.ok(mode.length > 0 && Number.isInteger(bytes) && bytes > 0, `${row.id}: modeComponentBytes.${mode}`);
+      }
+    }
+  }
 });

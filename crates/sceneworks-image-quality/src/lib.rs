@@ -12,8 +12,11 @@
 //! soft, which is the correct signal). The perceptual hash is taken on the full image — it
 //! self-normalizes by downscaling internally. See `docs/sc-6530/dataset-doctor-metrics.md`.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use image::{imageops::FilterType, DynamicImage, GrayImage, Luma, RgbImage};
 use image_hasher::{HashAlg, Hasher, HasherConfig};
@@ -23,6 +26,9 @@ use sceneworks_core::dataset_quality::{
     DuplicateRemovalPlan, IdentityEvaluation, ItemQualityInput, MetricDistribution, QualityCheck,
     QualityFlag, ReadinessDistributions, Severity, Tier0Scalars, Tier0Thresholds, Tier1Evaluation,
 };
+
+/// Original-raster decode and detector-independent forensic diagnostics.
+pub mod forensics;
 
 /// One-tap pixel-rewriting fixes (sc-6539 smart-crop + EXIF-strip).
 pub mod transform;
@@ -79,9 +85,18 @@ pub(crate) use sceneworks_core::image_decode::decode_image_with as decode_transc
 /// target square resolution (the size blur + exposure are measured at).
 pub fn extract_tier0_scalars(path: &Path, bucket_edge: u32) -> image::ImageResult<Tier0Scalars> {
     Ok(scalars_from_image(
-        &decode_transcoding(path, |p: &Path| image::open(p))?,
+        &decode_transcoding(path, open_without_holding)?,
         bucket_edge,
     ))
+}
+
+/// `image::open`, but the file is closed before the slow decode starts. Windows will not let a dataset
+/// save replace the image folder while a file in it is open, and a check of a large dataset decodes for
+/// minutes.
+fn open_without_holding(path: &Path) -> image::ImageResult<DynamicImage> {
+    let format = image::ImageFormat::from_path(path)?;
+    let bytes = std::fs::read(path)?;
+    image::ImageReader::with_format(std::io::Cursor::new(bytes), format).decode()
 }
 
 /// Extract Tier-0 scalars from an already-decoded image — the testable core, no IO.
@@ -111,9 +126,10 @@ pub fn scalars_from_image(image: &DynamicImage, bucket_edge: u32) -> Tier0Scalar
     }
 }
 
-/// One item's inputs for [`compute_readiness`]. `cached_scalars` is the validated cache the caller
-/// chose to reuse (via `CachedTier0Scalars::valid_for`); when it is `None`, the image at
-/// `image_path` is decoded.
+/// One item's inputs for [`compute_readiness`]. `cached_scalars` starts as the validated cache the
+/// caller chose to reuse (via `CachedTier0Scalars::valid_for`); when it is `None`,
+/// [`measure_readiness_items`] decodes the image at `image_path` and fills it.
+#[derive(Debug, Clone)]
 pub struct ReadinessItem {
     pub item_id: String,
     pub width: Option<u32>,
@@ -138,15 +154,153 @@ fn path_can_carry_metadata(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
 }
 
-/// Compute the dataset readiness report (sc-6533), decoding Tier-0 scalars for any item without a
-/// reusable cached value. Returns the report plus the freshly-extracted `(item_id, scalars)` pairs
-/// so the caller can persist them as the content-hash + bucket-keyed cache. An item whose image
-/// fails to decode gets a `Decode` warning, so it can never pass as "technically fine".
+/// Shared between a measuring pass and whoever is waiting on it: how far it has got, and whether it
+/// should stop.
+#[derive(Debug, Default)]
+pub struct MeasureProgress {
+    checked: AtomicUsize,
+    total: AtomicUsize,
+    cancelled: AtomicBool,
+}
+
+impl MeasureProgress {
+    /// `(images checked, images to check)`. The total counts only images this pass has to decode.
+    pub fn counts(&self) -> (usize, usize) {
+        (
+            self.checked.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Stop the pass after the images already being decoded.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
+/// The shortest time between saves. Only a pass that is killed outright loses the work since the last.
+const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(5);
+
+/// A save rewrites the whole dataset manifest, so its cost grows with the dataset. Waiting this many
+/// times as long as the last save took keeps saving to about 2% of a pass of any size.
+const CHECKPOINT_COST_RATIO: u32 = 50;
+
+/// Decoding threads for one pass. Half the cores leaves the API responsive, and the ceiling bounds
+/// memory: a 45-megapixel photo is about 135 MB once decoded.
+fn measure_workers() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, |cores| cores.get() / 2)
+        .clamp(1, 8)
+}
+
+/// Decode and measure every item that has an image but no reusable scalars, several at a time.
+/// Results land in `cached_scalars` and reach `persist` every few seconds, so a pass that is stopped
+/// or fails keeps the work it finished. Returns the ids whose image could not be decoded.
+///
+/// A cancelled pass returns early with the remaining items unmeasured; the caller checks
+/// [`MeasureProgress::is_cancelled`] before using them.
+pub fn measure_readiness_items<E>(
+    items: &mut [ReadinessItem],
+    bucket_edge: u32,
+    progress: &MeasureProgress,
+    persist: impl FnMut(&[(String, Tier0Scalars)]) -> Result<(), E>,
+) -> Result<HashSet<String>, E> {
+    measure_with_checkpoints(items, bucket_edge, progress, CHECKPOINT_INTERVAL, persist)
+}
+
+fn measure_with_checkpoints<E>(
+    items: &mut [ReadinessItem],
+    bucket_edge: u32,
+    progress: &MeasureProgress,
+    min_interval: Duration,
+    mut persist: impl FnMut(&[(String, Tier0Scalars)]) -> Result<(), E>,
+) -> Result<HashSet<String>, E> {
+    let pending: Vec<(usize, PathBuf)> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.cached_scalars.is_none())
+        .filter_map(|(index, item)| Some((index, item.image_path.clone()?)))
+        .collect();
+    progress.total.store(pending.len(), Ordering::Relaxed);
+
+    let next = AtomicUsize::new(0);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let mut decode_failed = HashSet::new();
+    std::thread::scope(|scope| {
+        for _ in 0..measure_workers().min(pending.len()) {
+            let sender = sender.clone();
+            let (next, pending) = (&next, &pending);
+            scope.spawn(move || {
+                while !progress.is_cancelled() {
+                    let Some((index, path)) = pending.get(next.fetch_add(1, Ordering::Relaxed))
+                    else {
+                        break;
+                    };
+                    let result = extract_tier0_scalars(path, bucket_edge);
+                    progress.checked.fetch_add(1, Ordering::Relaxed);
+                    if sender.send((*index, result)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(sender);
+
+        let mut batch = Vec::new();
+        let mut last_save = Instant::now();
+        let mut interval = min_interval;
+        let mut save = |batch: &mut Vec<(String, Tier0Scalars)>| {
+            let saved = if batch.is_empty() {
+                Ok(())
+            } else {
+                persist(batch)
+            };
+            batch.clear();
+            saved.inspect_err(|_| progress.cancel())
+        };
+        for (index, result) in receiver {
+            let item = &mut items[index];
+            match result {
+                Ok(scalars) => {
+                    batch.push((item.item_id.clone(), scalars.clone()));
+                    item.cached_scalars = Some(scalars);
+                    if last_save.elapsed() >= interval {
+                        let started = Instant::now();
+                        save(&mut batch)?;
+                        last_save = Instant::now();
+                        interval = min_interval.max((last_save - started) * CHECKPOINT_COST_RATIO);
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        event = "dataset_quality_image_decode_failed",
+                        itemId = %item.item_id,
+                        path = %item.image_path.as_deref().unwrap_or(Path::new("")).display(),
+                        error = %error,
+                        "Dataset Doctor could not decode an image"
+                    );
+                    decode_failed.insert(item.item_id.clone());
+                }
+            }
+        }
+        save(&mut batch)
+    })?;
+    Ok(decode_failed)
+}
+
+/// Compute the dataset readiness report (sc-6533) from items already measured by
+/// [`measure_readiness_items`]. An item in `decode_failed` gets a `Decode` warning, so it can never
+/// pass as "technically fine".
 // Each optional eval (`tier1`/`alignment`/`aesthetic`/`identity`) is a distinct, independently-present
 // fold input the caller assembles from separate sidecars — a struct would only relocate the arity.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_readiness(
     items: &[ReadinessItem],
+    decode_failed: &HashSet<String>,
     bucket_edge: u32,
     min_items: u32,
     thresholds: &Tier0Thresholds,
@@ -154,44 +308,18 @@ pub fn compute_readiness(
     alignment: Option<&CaptionAlignmentEvaluation>,
     aesthetic: Option<&AestheticEvaluation>,
     identity: Option<&IdentityEvaluation>,
-) -> (DatasetReadinessReport, Vec<(String, Tier0Scalars)>) {
-    let mut inputs = Vec::with_capacity(items.len());
-    let mut extracted = Vec::new();
-    let mut decode_failed = HashSet::new();
-
-    for item in items {
-        let scalars = if let Some(cached) = &item.cached_scalars {
-            Some(cached.clone())
-        } else if let Some(path) = &item.image_path {
-            match extract_tier0_scalars(path, bucket_edge) {
-                Ok(scalars) => {
-                    extracted.push((item.item_id.clone(), scalars.clone()));
-                    Some(scalars)
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        event = "dataset_quality_image_decode_failed",
-                        itemId = %item.item_id,
-                        path = %path.display(),
-                        error = %error,
-                        "Dataset Doctor could not decode an image"
-                    );
-                    decode_failed.insert(item.item_id.clone());
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        inputs.push(ItemQualityInput {
+) -> DatasetReadinessReport {
+    let inputs: Vec<ItemQualityInput> = items
+        .iter()
+        .map(|item| ItemQualityInput {
             item_id: item.item_id.clone(),
             width: item.width,
             height: item.height,
             content_hash: item.content_hash.clone(),
-            scalars,
+            scalars: item.cached_scalars.clone(),
             acknowledged: item.acknowledged.clone(),
-        });
-    }
+        })
+        .collect();
 
     let mut evaluation = evaluate_tier0(&inputs, bucket_edge, min_items, thresholds);
     for entry in &mut evaluation.items {
@@ -232,7 +360,7 @@ pub fn compute_readiness(
     for entry in &mut report.items {
         entry.metadata_strippable = strippable.contains(entry.item_id.as_str());
     }
-    (report, extracted)
+    report
 }
 
 /// One-tap "drop duplicates" plan (sc-6539), built from the report's exact/near-duplicate flags and
@@ -331,11 +459,15 @@ fn build_distributions(
 /// Center-crop to a square and resize to `edge`×`edge` (Lanczos3), then grayscale — mirroring the
 /// trainer's `load_image_tensor` kernel so the scalars describe what training sees.
 fn trainer_grayscale(image: &DynamicImage, edge: u32) -> GrayImage {
-    let rgb: RgbImage = image.to_rgb8();
+    // Photos decode straight to RGB8; borrow those rather than copying a full-resolution buffer.
+    let rgb: Cow<'_, RgbImage> = match image.as_rgb8() {
+        Some(rgb) => Cow::Borrowed(rgb),
+        None => Cow::Owned(image.to_rgb8()),
+    };
     let side = rgb.width().min(rgb.height()).max(1);
     let x0 = (rgb.width() - side) / 2;
     let y0 = (rgb.height() - side) / 2;
-    let cropped = image::imageops::crop_imm(&rgb, x0, y0, side, side).to_image();
+    let cropped = image::imageops::crop_imm(rgb.as_ref(), x0, y0, side, side).to_image();
     let resized = image::imageops::resize(&cropped, edge, edge, FilterType::Lanczos3);
     DynamicImage::ImageRgb8(resized).into_luma8()
 }
@@ -449,6 +581,170 @@ mod tests {
 
     fn solid(width: u32, height: u32, color: [u8; 3]) -> DynamicImage {
         DynamicImage::ImageRgb8(RgbImage::from_pixel(width, height, Rgb(color)))
+    }
+
+    /// Measure then evaluate, returning the freshly measured scalars beside the report.
+    #[allow(clippy::too_many_arguments)]
+    fn compute_readiness(
+        items: &[ReadinessItem],
+        bucket_edge: u32,
+        min_items: u32,
+        thresholds: &Tier0Thresholds,
+        tier1: Option<&Tier1Evaluation>,
+        alignment: Option<&CaptionAlignmentEvaluation>,
+        aesthetic: Option<&AestheticEvaluation>,
+        identity: Option<&IdentityEvaluation>,
+    ) -> (DatasetReadinessReport, Vec<(String, Tier0Scalars)>) {
+        let mut items = items.to_vec();
+        let mut extracted = Vec::new();
+        let decode_failed = measure_readiness_items(
+            &mut items,
+            bucket_edge,
+            &MeasureProgress::default(),
+            |batch| {
+                extracted.extend_from_slice(batch);
+                Ok::<_, ()>(())
+            },
+        )
+        .expect("the test sink never fails");
+        let report = super::compute_readiness(
+            &items,
+            &decode_failed,
+            bucket_edge,
+            min_items,
+            thresholds,
+            tier1,
+            alignment,
+            aesthetic,
+            identity,
+        );
+        (report, extracted)
+    }
+
+    fn unmeasured(dir: &Path, count: usize) -> Vec<ReadinessItem> {
+        (0..count)
+            .map(|index| {
+                let path = dir.join(format!("{index}.png"));
+                // A distinct shade per image, so a result stored on the wrong item is visible.
+                solid(16, 16, [index as u8, 0, 0])
+                    .save(&path)
+                    .expect("write image");
+                ReadinessItem {
+                    item_id: index.to_string(),
+                    width: Some(16),
+                    height: Some(16),
+                    content_hash: Some(index.to_string()),
+                    image_path: Some(path),
+                    cached_scalars: None,
+                    acknowledged: Vec::new(),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn measuring_keeps_each_result_with_its_item_and_saves_once_when_quick() {
+        let dir = tempfile::tempdir().unwrap();
+        let count = 69;
+        let mut items = unmeasured(dir.path(), count);
+        std::fs::remove_file(dir.path().join("3.png")).unwrap();
+        let known = scalars_from_image(&solid(16, 16, [200, 200, 200]), 16);
+        items[4].cached_scalars = Some(known.clone());
+
+        let progress = MeasureProgress::default();
+        let mut batches = Vec::new();
+        let failed = measure_with_checkpoints(&mut items, 16, &progress, Duration::MAX, |batch| {
+            batches.push(batch.len());
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+
+        assert_eq!(failed, HashSet::from(["3".to_owned()]));
+        assert_eq!(batches, [count - 2]);
+        assert_eq!(progress.counts(), (count - 1, count - 1));
+        assert_eq!(items[4].cached_scalars.as_ref(), Some(&known));
+        for (index, item) in items
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| ![3, 4].contains(i))
+        {
+            let expected = scalars_from_image(&solid(16, 16, [index as u8, 0, 0]), 16);
+            assert_eq!(
+                item.cached_scalars.as_ref(),
+                Some(&expected),
+                "item {index}"
+            );
+        }
+    }
+
+    /// Every save rewrites the whole manifest, so the number of saves must follow how long a pass
+    /// takes, not how many images it has.
+    #[test]
+    fn slow_saves_are_spaced_out_however_many_images_there_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let count = 1000;
+        let mut items = unmeasured(dir.path(), count);
+        let save_time = Duration::from_millis(20);
+        let (mut saves, mut saved) = (0, 0);
+        let started = Instant::now();
+        measure_with_checkpoints(
+            &mut items,
+            16,
+            &MeasureProgress::default(),
+            Duration::ZERO,
+            |batch| {
+                saves += 1;
+                saved += batch.len();
+                std::thread::sleep(save_time);
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+        // The first save, one per elapsed interval after it, and the final one.
+        let intervals =
+            started.elapsed().as_millis() / (save_time * CHECKPOINT_COST_RATIO).as_millis();
+        assert!(
+            saves <= 2 + intervals,
+            "{saves} saves in {intervals} intervals"
+        );
+        assert_eq!(saved, count, "each measurement is written exactly once");
+    }
+
+    #[test]
+    fn a_stopped_pass_saves_what_it_finished_and_leaves_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let count = 256;
+        let mut items = unmeasured(dir.path(), count);
+        let progress = MeasureProgress::default();
+        let mut saved = 0;
+        measure_with_checkpoints(&mut items, 16, &progress, Duration::ZERO, |batch| {
+            saved += batch.len();
+            progress.cancel();
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+        let measured = items.iter().filter(|i| i.cached_scalars.is_some()).count();
+        assert_eq!(
+            saved, measured,
+            "every finished measurement was handed over"
+        );
+        assert!(saved >= 1);
+
+        // The next pass only has the remainder to do.
+        let resumed = MeasureProgress::default();
+        measure_readiness_items(&mut items, 16, &resumed, |_| Ok::<_, ()>(())).unwrap();
+        assert_eq!(resumed.counts().1, count - saved);
+        assert!(items.iter().all(|i| i.cached_scalars.is_some()));
+    }
+
+    #[test]
+    fn a_failed_save_stops_the_pass_and_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut items = unmeasured(dir.path(), 8);
+        let result = measure_readiness_items(&mut items, 16, &MeasureProgress::default(), |_| {
+            Err("disk full")
+        });
+        assert_eq!(result, Err("disk full"));
     }
 
     #[test]

@@ -25,7 +25,7 @@ mod imp {
     use super::super::*;
 
     use gen_core::ControlKind;
-    use sceneworks_core::training::{TrainingPlan, TrainingPlanItem};
+    use sceneworks_core::training::TrainingPlanItem;
 
     use crate::control_dataset_prep::{
         prepare_control_dataset, ControlPrepConfig, ControlPrepInput, PersonFilter,
@@ -34,13 +34,9 @@ mod imp {
     use crate::control_preprocess::{control_kind_label, PreprocessResources};
     use crate::paths::resolve_dataset_item_path;
     use crate::training_jobs::{
-        parse_plan, run_training_execution, training_progress, validate_training_plan,
+        parse_plan, run_training_execution_with_admission, training_progress,
+        validate_training_plan,
     };
-
-    /// The only kernel the studio job trains today — the Krea 2 pose-ControlNet branch. The API stamps
-    /// it into the plan (`krea_control` target); a plan with any other kernel is rejected here rather
-    /// than mis-dispatched (the executor maps `krea_control` → the `krea_2_control` engine trainer).
-    const CONTROL_KERNEL: &str = "krea_control";
 
     /// YOLO person-gate confidence floor when `advanced.personGate` is on — drop a target with no
     /// detected person so a pose branch isn't trained on empty skeletons. Deliberately permissive
@@ -93,6 +89,7 @@ mod imp {
         api: &ApiClient,
         settings: &Settings,
         job: &JobSnapshot,
+        admission: crate::admission::training::TrainingExecutionAdmission,
     ) -> WorkerResult<()> {
         let backend = backend_label(&settings.gpu_id);
         let mut plan = parse_plan(&job.payload)?;
@@ -100,12 +97,18 @@ mod imp {
         // detector setup, or GPU rendering. The rewritten rendered-dataset plan is validated again by
         // `run_training_execution` after preparation.
         validate_training_plan(settings, &plan)?;
-        if plan.target.kernel != CONTROL_KERNEL {
-            return Err(WorkerError::InvalidPayload(format!(
-                "control_training expects a '{CONTROL_KERNEL}' plan, got kernel '{}'.",
-                plan.target.kernel
-            )));
-        }
+        let facts = sceneworks_core::request_validation::facts_for_job(&job.job_type, &job.payload);
+        let resolved = sceneworks_core::request_validation::resolve_request(
+            "control_training",
+            &job.payload,
+            &facts,
+        )
+        .map_err(WorkerError::Validation)?;
+        let options = sceneworks_core::resolved_options::TrainingExecutionOptions::bind(
+            &job.payload,
+            &resolved,
+        )
+        .map_err(WorkerError::InvalidPayload)?;
         if plan.dataset.items.is_empty() {
             return Err(WorkerError::InvalidPayload(
                 "control_training plan has no dataset items to render conditions from.".to_owned(),
@@ -133,7 +136,14 @@ mod imp {
         )
         .await?;
 
-        let kind = control_kind_from_plan(&plan);
+        let kind = control_kind_from_label(
+            options
+                .iris
+                .control_type
+                .as_ref()
+                .map(|field| field.value.trim())
+                .unwrap_or("pose"),
+        );
         let label = control_kind_label(&kind);
 
         // Resolve the preprocessor resources this control type needs (pose → DWPose weights; canny is
@@ -156,7 +166,12 @@ mod imp {
 
         // Optional person-presence gate (pose/people corpora), resolved through the shared YOLO11
         // detector the person-detect job uses.
-        let person_filter = if plan_advanced_bool(&plan, "personGate") {
+        let person_filter = if options
+            .iris
+            .person_gate
+            .as_ref()
+            .is_some_and(|field| field.value)
+        {
             let weights_path = person_jobs::require_detector_weights(settings)?;
             Some(PersonFilter {
                 weights_path,
@@ -283,6 +298,9 @@ mod imp {
         .await;
         let (canceled, result) = supervisor.finish_stream(handling, &mut rx).await?;
         let result = result.map_err(|error| task_join_error("control prep task", error))?;
+        if let Some(fatal) = crate::process_fault(&result) {
+            return Err(fatal);
+        }
         if canceled {
             mark_job_canceled(api, &job.id, PREP_CANCEL_MESSAGE).await?;
             return Err(WorkerError::Canceled(PREP_CANCEL_MESSAGE.to_owned()));
@@ -366,20 +384,7 @@ mod imp {
 
         // Hand off to the shared native-training executor (progress streaming, cancellation, overlay
         // write + result post-back). It maps `krea_control` → the `krea_2_control` engine trainer.
-        run_training_execution(api, settings, job, &plan).await
-    }
-
-    /// The control type to render, from the plan config's `advanced.controlType` (default pose — the
-    /// only type the `krea_control` target advertises today).
-    fn control_kind_from_plan(plan: &TrainingPlan) -> ControlKind {
-        control_kind_from_label(
-            plan.config
-                .advanced
-                .get("controlType")
-                .and_then(|value| value.as_str())
-                .map(str::trim)
-                .unwrap_or("pose"),
-        )
+        run_training_execution_with_admission(api, settings, job, &plan, admission).await
     }
 
     /// Map a `controlType` label onto a [`ControlKind`]. Absent/blank defaults to pose (the studio
@@ -392,15 +397,6 @@ mod imp {
             "depth" => ControlKind::Depth,
             other => ControlKind::Other(other.to_owned()),
         }
-    }
-
-    /// Read a boolean flag from the plan config's `advanced` bag (absent/non-bool ⇒ false).
-    fn plan_advanced_bool(plan: &TrainingPlan, key: &str) -> bool {
-        plan.config
-            .advanced
-            .get(key)
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false)
     }
 
     #[cfg(test)]
@@ -498,11 +494,11 @@ mod imp {
                 "planVersion": 1,
                 "jobId": "job-control",
                 "target": {
-                    "targetId": "krea_control_target",
+                    "targetId": "krea_2_control",
                     "kernel": "krea_control",
-                    "family": "krea",
+                    "family": "krea_2",
                     "modality": "image",
-                    "outputKind": "controlnet",
+                    "outputKind": "control_branch",
                     "baseModel": "krea_2_raw",
                     "baseModelPath": data_dir.join("models/krea").display().to_string()
                 },
@@ -519,7 +515,7 @@ mod imp {
                     "rank": 16,
                     "alpha": 16,
                     "learningRate": 0.0001,
-                    "steps": 10,
+                    "steps": 200,
                     "batchSize": 1,
                     "gradientAccumulation": 1,
                     "resolution": 512,
@@ -538,7 +534,7 @@ mod imp {
                 "provenance": {
                     "datasetId": "ds-1",
                     "datasetVersion": 1,
-                    "targetId": "krea_control_target",
+                    "targetId": "krea_2_control",
                     "baseModel": "krea_2_raw",
                     "configSnapshot": {},
                     "outputLoraId": "control-1",
@@ -577,9 +573,14 @@ mod imp {
             .expect("job snapshot");
             let api = ApiClient::new(&settings);
 
-            let error = run_control_training_job(&api, &settings, &job)
-                .await
-                .expect_err("out-of-root output is rejected");
+            let error = run_control_training_job(
+                &api,
+                &settings,
+                &job,
+                crate::admission::training::TrainingExecutionAdmission::default(),
+            )
+            .await
+            .expect_err("out-of-root output is rejected");
             assert!(
                 error.to_string().contains("Training outputDir"),
                 "confinement validation must win before network/GPU setup: {error:?}"
@@ -599,6 +600,7 @@ pub(crate) async fn run_control_training_job(
     _api: &crate::ApiClient,
     _settings: &crate::Settings,
     job: &sceneworks_core::contracts::JobSnapshot,
+    _admission: crate::admission::training::TrainingExecutionAdmission,
 ) -> crate::WorkerResult<()> {
     Err(crate::WorkerError::InvalidPayload(format!(
         "control_training job {} requires a native control trainer (macOS mlx or off-Mac \

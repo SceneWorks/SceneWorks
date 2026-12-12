@@ -9,8 +9,8 @@ pub(crate) use crate::events::{EventHub, EventMessage};
 
 pub(crate) use crate::training::{
     insufficient_disk_space, resolve_base_model_path, training_base_model_installed,
-    training_base_model_label, training_base_model_status, training_base_unavailable_message,
-    training_is_full_finetune, TrainingBaseStatus, LTX_GEMMA_CO_REQUISITE,
+    training_base_model_status, training_base_unavailable_message, TrainingBaseStatus,
+    LTX_GEMMA_CO_REQUISITE,
 };
 
 pub(crate) use crate::workers::person_readiness_from_workers;
@@ -41,6 +41,127 @@ pub(crate) use tokio_stream::StreamExt;
 pub(crate) use tower::ServiceExt;
 
 pub(crate) const PNG_32X32: &[u8] = include_bytes!("../../../desktop/icons/32x32.png");
+
+/// Author the same tiny, moving source for the normal catalog CPU test and the dedicated caption proof.
+pub(crate) async fn encode_motion_catalog_fixture(clip: &std::path::Path) -> Result<(), String> {
+    let ffmpeg = sceneworks_core::media_process::ffmpeg_program("ffmpeg");
+    let encoded = tokio::process::Command::new(&ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-filter_complex_threads",
+            "1",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x181b23:s=320x192:r=12:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0xf22331:s=64x64:r=12:d=2",
+            "-filter_complex",
+            "[0:v][1:v]overlay=x='24+96*t':y=64:eval=frame:shortest=1[out]",
+            "-map",
+            "[out]",
+            "-an",
+            "-c:v",
+            "mpeg4",
+            "-g",
+            "1",
+            "-threads",
+            "1",
+            "-q:v",
+            "2",
+        ])
+        .arg(clip)
+        .output()
+        .await
+        .map_err(|error| format!("Could not start fixture FFmpeg {ffmpeg}: {error}"))?;
+    if !encoded.status.success() {
+        return Err(format!(
+            "Fixture FFmpeg {ffmpeg} could not encode the clip: {}",
+            String::from_utf8_lossy(&encoded.stderr)
+        ));
+    }
+    Ok(())
+}
+
+/// Scanner idleness ends the supervisor task even when indexing failed. Check the durable result.
+pub(crate) fn require_local_scan_success(
+    status: &Value,
+    expected_files: u64,
+) -> Result<(), String> {
+    let progress = &status["processing"];
+    if progress["state"] != "completed"
+        || progress["candidateCount"] != expected_files
+        || progress["acceptedCount"] != expected_files
+        || progress["errorCount"] != 0
+    {
+        return Err(format!(
+            "Expected {expected_files} indexed source files. Catalog scan reported {progress}."
+        ));
+    }
+    Ok(())
+}
+
+/// Match production startup in the owned temporary config before building the API.
+pub(crate) fn seed_acceptance_manifests(settings: &Settings) -> Result<(), String> {
+    sceneworks_core::builtin_manifests::seed_builtin_manifests(
+        &settings.config_dir,
+        sceneworks_core::builtin_manifests::SeedMode::Overwrite,
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// The run-owned empty hub the install writes into. Hold the guard for the whole run.
+pub(crate) fn fresh_qwen4_hub(
+    settings: &Settings,
+) -> (
+    sceneworks_core::hf_home::test_support::CacheRootGuard,
+    std::path::PathBuf,
+) {
+    let hub = settings.data_dir.join("qwen4-fresh-hub");
+    assert!(!hub.exists(), "fresh hub required");
+    std::fs::create_dir_all(&hub).expect("owned hub");
+    let guard = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+        settings.data_dir.clone(),
+        hub.clone(),
+    );
+    (guard, hub)
+}
+
+pub(crate) fn seed_q4_describer_without_weights(settings: &Settings, hub: &std::path::Path) {
+    // Stage q4 exactly where its download leaves it: one file per selector.
+    use sceneworks_core::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER;
+    use sceneworks_core::model_artifacts::platform_tiers::tier_download_for_os;
+    let spec =
+        sceneworks_core::registry::builtin_model_spec(QWEN4_35B_A3B_DESCRIBER.model_id).unwrap();
+    let entry = json!({ "downloads":spec.product.fields["downloads"] });
+    let row = tier_download_for_os(&entry, "q4", std::env::consts::OS).unwrap();
+    let cache =
+        huggingface_repo_cache_path(&settings.data_dir, row["repo"].as_str().unwrap()).unwrap();
+    assert!(cache.starts_with(hub));
+    let revision = row["revision"].as_str().unwrap();
+    std::fs::create_dir_all(cache.join("refs")).unwrap();
+    std::fs::write(cache.join("refs/main"), revision).unwrap();
+    for selector in row["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+    {
+        let file = selector.replace('*', "fixture");
+        let path = cache.join("snapshots").join(revision).join(&file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let body = if file.ends_with(".safetensors.index.json") {
+            json!({ "weight_map": { "w": "model-fixture.safetensors" } }).to_string()
+        } else {
+            "fixture".to_owned()
+        };
+        std::fs::write(path, body).unwrap();
+    }
+}
 
 /// Persist the same immutable plan/inventory pair admission resolves in production.
 pub(crate) fn persist_checkpoint_plan_fixture(
@@ -108,6 +229,48 @@ pub(crate) fn assert_h3_component_authority_required(
 
 pub(crate) use sceneworks_core::test_env::{isolate_hf_cache, EnvVars as HfCacheEnvGuard};
 
+const MLX_MEMORY_CAP_ENV: &str = "SCENEWORKS_MLX_MEMORY_CAP_GB";
+
+/// Full-fine-tune test environment: HF-cache isolation PLUS a deterministic
+/// `SCENEWORKS_MLX_MEMORY_CAP_GB` budget.
+///
+/// The fixture's `transformer/` bytes are real files (the frozen source closure needs the exact
+/// staged fixture bytes), so `full_finetune_memory_error` has a signal where the pre-portable
+/// marker-only seed had none — and its live `sysctl hw.memsize` probe then refuses the submission
+/// on a ~7 GB hosted macOS runner ("needs ~9 GB … but this machine has ~7 GB") while a big dev
+/// Mac admits it, making the fixture a property of the host. The cap REPLACES the probed total
+/// (`resolve_budget` in the worker crate), so pinning it makes the gate judge a deterministic
+/// budget on every host.
+///
+/// Mirrors `iris_env` (crates/.../iris_training.rs): the cap is set directly rather than through
+/// a second [`HfCacheEnvGuard`], because [`EnvVars::set`] holds the ONE shared env lock and is
+/// NOT reentrant — a nested guard here would self-deadlock (the lock is already held by this
+/// guard's own `isolate_hf_cache`). Restored on drop, after the cap is put back and before the
+/// HF-cache guard releases the lock.
+pub(crate) struct TrainingEnv {
+    previous_cap: Option<String>,
+    _hf: HfCacheEnvGuard,
+}
+
+pub(crate) fn training_env(cap_gb: &str) -> TrainingEnv {
+    let hf = isolate_hf_cache();
+    let previous_cap = std::env::var(MLX_MEMORY_CAP_ENV).ok();
+    std::env::set_var(MLX_MEMORY_CAP_ENV, cap_gb);
+    TrainingEnv {
+        previous_cap,
+        _hf: hf,
+    }
+}
+
+impl Drop for TrainingEnv {
+    fn drop(&mut self) {
+        match &self.previous_cap {
+            Some(previous) => std::env::set_var(MLX_MEMORY_CAP_ENV, previous),
+            None => std::env::remove_var(MLX_MEMORY_CAP_ENV),
+        }
+    }
+}
+
 /// Pin the source cache under the shared test lock, clearing lower-priority overrides.
 pub(crate) fn pin_hf_hub_cache(hub: &std::path::Path) -> HfCacheEnvGuard {
     sceneworks_core::test_env::EnvVars::set_os(&[
@@ -125,6 +288,7 @@ pub(crate) fn readiness_worker(
     WorkerSnapshot {
         id: id.to_owned(),
         gpu_id: "0".to_owned(),
+        platform: None,
         gpu_name: None,
         status,
         current_job_id: None,
@@ -136,6 +300,66 @@ pub(crate) fn readiness_worker(
         last_seen_at: "2026-05-21T00:00:00Z".to_owned(),
         extra: Default::default(),
     }
+}
+
+/// The OS the production catalog, download and import paths filter a registered row's
+/// per-platform downloads by. Those paths read `std::env::consts::OS`, not the pinned
+/// [`Settings::host_os`] below, so a test that asserts a registered row's platform-dependent
+/// layout reads it through [`registered_entry_for_api_host`] rather than naming a platform.
+pub(crate) const API_HOST_OS: &str = std::env::consts::OS;
+
+/// A REGISTERED builtin row exactly as this host's catalog serves it: the compiled registry
+/// projection with its downloads retained for [`API_HOST_OS`].
+pub(crate) fn registered_entry_for_api_host(model_id: &str) -> Value {
+    let mut entry = Value::Object(
+        sceneworks_core::builtin_manifests::builtin_model_entry(model_id)
+            .unwrap_or_else(|| panic!("{model_id} is a registered builtin"))
+            .clone(),
+    );
+    sceneworks_core::model_artifacts::artifact_selection::retain_downloads_for_os(
+        &mut entry,
+        API_HOST_OS,
+    );
+    entry
+}
+
+#[cfg(feature = "worker")]
+pub(crate) type TestWorkerSettings = sceneworks_worker::Settings;
+
+/// Settings for a real worker embedded in a test against the API built from `api_settings`.
+/// Built without reading the environment, so the worker never falls back to the developer's OS
+/// app-config directory: it shares the API's data dir, config dir and credential store, and the
+/// worker-proof key it presents is derived from the master that API created.
+#[cfg(feature = "worker")]
+pub(crate) fn test_worker_settings(api_url: String, api_settings: &Settings) -> TestWorkerSettings {
+    sceneworks_worker::Settings::hermetic_for_test(
+        api_url,
+        api_settings.data_dir.clone(),
+        api_settings.config_dir.clone(),
+        api_settings.credentials_dir.clone(),
+    )
+}
+
+/// The worker-proof key an embedded test worker presents (derived exactly as the worker derives
+/// it, from the API's credential store). A raw claim made on behalf of that worker must carry it,
+/// because the API requires the proof from every worker that registered with one.
+pub(crate) fn test_worker_proof_key(api_settings: &Settings, worker_id: &str) -> String {
+    sceneworks_core::worker_proof::worker_key_from_env_or_file(
+        &api_settings.credentials_dir,
+        worker_id,
+    )
+    .expect("worker proof key reads")
+    .expect("the API under test created its worker-proof master")
+}
+
+/// `body` with the embedded test worker's proof key added (see [`test_worker_proof_key`]).
+pub(crate) fn with_test_worker_proof(
+    mut body: Value,
+    api_settings: &Settings,
+    worker_id: &str,
+) -> Value {
+    body["portableProofKey"] = Value::String(test_worker_proof_key(api_settings, worker_id));
+    body
 }
 
 pub(crate) fn test_settings(temp_dir: &tempfile::TempDir) -> Settings {
@@ -191,6 +415,96 @@ pub(crate) fn test_settings(temp_dir: &tempfile::TempDir) -> Settings {
     }
 }
 
+/// Test-only publisher metadata for staged pinned snapshots. These route tests use small files
+/// instead of real model weights; their metadata must describe those exact fixture bytes.
+pub(crate) fn create_training_fixture_app(
+    settings: Settings,
+) -> Result<axum::Router, sceneworks_core::jobs_store::JobsStoreError> {
+    Ok(create_training_fixture_app_with_state(settings)?.0)
+}
+
+pub(crate) fn create_training_fixture_app_with_state(
+    settings: Settings,
+) -> Result<(axum::Router, crate::AppState), sceneworks_core::jobs_store::JobsStoreError> {
+    use sceneworks_core::model_artifacts::artifact_selection::pattern_matches;
+    use sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile;
+
+    let data_dir = settings.data_dir.clone();
+    let pinned = std::sync::Mutex::new(std::collections::BTreeMap::<
+        String,
+        Vec<PortableArtifactFile>,
+    >::new());
+    let (app, state) = create_app_with_state(settings)?;
+    *state.test_hooks.pinned_metadata_override.lock() = Some(std::sync::Arc::new(
+        move |repo: &str, revision: &str, selectors: &[String]| {
+            let key = format!("{repo}\0{revision}\0{}", selectors.join("\0"));
+            if let Some(files) = pinned.lock().expect("fixture metadata lock").get(&key) {
+                return files.clone();
+            }
+            let Some(cache) = huggingface_repo_cache_path(&data_dir, repo) else {
+                return Vec::new();
+            };
+            let snapshot = cache.join("snapshots").join(revision);
+            fn walk(
+                root: &std::path::Path,
+                dir: &std::path::Path,
+                found: &mut Vec<std::path::PathBuf>,
+            ) {
+                let Ok(entries) = std::fs::read_dir(dir) else {
+                    return;
+                };
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        walk(root, &path, found);
+                    } else if path.is_file() {
+                        found.push(
+                            path.strip_prefix(root)
+                                .expect("snapshot relative path")
+                                .to_path_buf(),
+                        );
+                    }
+                }
+            }
+            let mut paths = Vec::new();
+            walk(&snapshot, &snapshot, &mut paths);
+            let mut selected = std::collections::BTreeSet::new();
+            for selector in selectors {
+                let matches = paths
+                    .iter()
+                    .filter(|path| pattern_matches(selector, &path.to_string_lossy()))
+                    .collect::<Vec<_>>();
+                if matches.is_empty() {
+                    return Vec::new();
+                }
+                selected.extend(matches.into_iter().cloned());
+            }
+            let files = selected
+                .into_iter()
+                .map(|relative_path| {
+                    let path = snapshot.join(&relative_path);
+                    PortableArtifactFile {
+                        relative_path,
+                        size_bytes: std::fs::metadata(&path).expect("fixture metadata").len(),
+                        sha256: format!(
+                            "sha256:{}",
+                            sceneworks_core::hashing::sha256_file(&path).expect("fixture hash")
+                        ),
+                    }
+                })
+                .collect::<Vec<_>>();
+            if !files.is_empty() {
+                pinned
+                    .lock()
+                    .expect("fixture metadata lock")
+                    .insert(key, files.clone());
+            }
+            files
+        },
+    ));
+    Ok((app, state))
+}
+
 pub(crate) fn write_test_safetensors(path: &std::path::Path) {
     std::fs::write(path, test_safetensors_bytes()).expect("test safetensors writes");
 }
@@ -234,23 +548,47 @@ pub(crate) fn test_safetensors_bytes_with_keys(tensor_keys: &[String]) -> Vec<u8
 /// `(krea_2, Transformer, Bf16)` (importable) while an F8_E4M3 qwen DiT lands as a refused quant. Same
 /// header + padded-data completeness posture as [`test_safetensors_bytes_with_keys`].
 pub(crate) fn test_safetensors_bytes_with_typed_keys(entries: &[(&str, &str)]) -> Vec<u8> {
-    const TENSOR_DATA_END: u64 = 32768;
-    let mut object = serde_json::Map::new();
-    object.insert("__metadata__".to_owned(), json!({"format": "pt"}));
-    let mut data_end = 0_u64;
-    for (key, dtype) in entries {
-        object.insert(
-            (*key).to_owned(),
-            json!({"dtype": dtype, "shape": [16, 1024], "data_offsets": [0, TENSOR_DATA_END]}),
+    let mut header = serde_json::Map::new();
+    header.insert("__metadata__".to_owned(), json!({"format": "pt"}));
+    let mut payload = Vec::new();
+    for &(key, dtype) in entries {
+        let start = payload.len();
+        let shape = if let Some(base) = key.strip_suffix(".comfy_quant") {
+            let weight = format!("{base}.weight");
+            let descriptor = match entries
+                .iter()
+                .find(|(name, _)| *name == weight)
+                .map(|row| row.1)
+            {
+                Some("I8") => json!({"format": "int8_tensorwise", "per_row": true}),
+                Some("F8_E4M3") => json!({"format": "float8_e4m3fn"}),
+                Some("F8_E5M2") => json!({"format": "float8_e5m2"}),
+                _ => json!({"format": "mxfp4"}),
+            };
+            payload.extend(serde_json::to_vec(&descriptor).unwrap());
+            vec![payload.len() - start]
+        } else {
+            match dtype {
+                "F8_E4M3" | "F8_E5M2" | "U8" | "I8" => payload.push(1),
+                "F16" | "BF16" => payload.extend([0; 2]),
+                "F32" => payload.extend(1.0_f32.to_le_bytes()),
+                other => panic!("unknown fixture dtype {other}"),
+            }
+            if key.ends_with(".weight") {
+                vec![1, 1]
+            } else {
+                vec![1]
+            }
+        };
+        header.insert(
+            key.to_owned(),
+            json!({"dtype": dtype, "shape": shape, "data_offsets": [start, payload.len()]}),
         );
-        data_end = data_end.max(TENSOR_DATA_END);
     }
-    let header = serde_json::to_vec(&Value::Object(object)).expect("header serializes");
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&(header.len() as u64).to_le_bytes());
-    bytes.extend_from_slice(&header);
-    let data_len = usize::try_from(data_end.max(12)).expect("data length fits usize");
-    bytes.resize(bytes.len() + data_len, 0);
+    let json = serde_json::to_vec(&header).unwrap();
+    let mut bytes = (json.len() as u64).to_le_bytes().to_vec();
+    bytes.extend(json);
+    bytes.extend(payload);
     bytes
 }
 
@@ -549,12 +887,7 @@ pub(crate) fn seed_installed_base_model(data_dir: &std::path::Path) {
     // regardless of `base_model_repo`. Keying on the stable base_model (not the repo slug) keeps this
     // helper from breaking whenever a target's `base_model_repo` is re-homed — as it just was when
     // z_image_turbo moved off the flat `Tongyi-MAI/Z-Image-Turbo` upstream to its turnkey (sc-13860).
-    let model_dir = data_dir
-        .join("models")
-        .join(safe_download_dir("z_image_turbo"));
-    std::fs::create_dir_all(&model_dir).expect("model dir creates");
-    std::fs::write(model_dir.join(".sceneworks-download-complete.json"), "{}")
-        .expect("model marker writes");
+    seed_pinned_training_base_fixture(data_dir, "z_image_turbo");
 }
 
 /// Seed the installed-base marker for an arbitrary training base model id (sc-15036) — the
@@ -567,100 +900,105 @@ pub(crate) fn seed_installed_training_base(data_dir: &std::path::Path, base_mode
         .expect("model marker writes");
 }
 
-/// Submit a real **FULL base fine-tune** (sc-15036, epic 14034 F6) against the Mage-Flow Base
-/// target — the only target that offers `networkType: "full"` — and return
-/// `(job_id, output_dir)`.
-///
-/// Distinct from [`submit_real_training_job`] in exactly the way that matters: the SAME target
-/// with `advanced.networkType = "full"` must resolve its output into the model tree
-/// (`<data>/models/finetunes/<id>`) rather than the LoRA tree, so the returned `output_dir` is
-/// itself part of what the caller asserts.
-pub(crate) async fn submit_full_finetune_job(
-    app: axum::Router,
-    project_id: &str,
-    data_dir: &std::path::Path,
-) -> (String, std::path::PathBuf) {
-    seed_installed_training_base(data_dir, "mage_flow_base");
-    let (_, asset) = request_multipart_upload(
-        app.clone(),
-        &format!("/api/v1/projects/{project_id}/assets"),
-        "Portrait.PNG",
-        "image/png",
-        b"png-bytes",
-    )
-    .await;
-    let asset_id = asset["id"].as_str().expect("asset id").to_owned();
-    let (_, dataset) = request(
-        app.clone(),
-        "POST",
-        &format!("/api/v1/projects/{project_id}/training/datasets"),
-        json!({
-            "name": "Aurora set",
-            "items": [{ "assetId": asset_id, "caption": { "text": "auroraStyle portrait" } }]
-        }),
-    )
-    .await;
-    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
-
-    let (_, registry) = request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
-    let target = registry["targets"]
-        .as_array()
-        .expect("targets")
-        .iter()
-        .find(|target| target["baseModel"] == "mage_flow_base")
-        .expect("the Mage-Flow Base training target is registered")
-        .clone();
-    let mut config = target["defaults"].clone();
-    config["triggerWord"] = json!("auroraStyle");
-    config["advanced"]["networkType"] = json!("full");
-    if let Some(full_config) = target["defaults"]["advanced"]["fullFinetuneConfig"].as_object() {
-        config["advanced"]["mixedPrecision"] = full_config["mixedPrecision"].clone();
-        config["advanced"]["gradientCheckpointing"] = full_config["gradientCheckpointing"].clone();
+/// Stage tiny files under the catalog's pinned training tier. The route tests exercise the API
+/// contract, while the per-app metadata hook above makes their exact fixture bytes authoritative.
+pub(crate) fn seed_pinned_training_base_fixture(data_dir: &std::path::Path, base_model: &str) {
+    seed_installed_training_base(data_dir, base_model);
+    let entry = crate::models::embedded_builtin_catalog_entry(|entry| {
+        entry.get("id").and_then(Value::as_str) == Some(base_model)
+    })
+    .expect("builtin catalog")
+    .expect("training base catalog entry");
+    let selected_tier = if base_model == "ltx_2_5" {
+        "q4"
+    } else {
+        "bf16"
+    };
+    for download in entry["downloads"].as_array().expect("catalog downloads") {
+        if download
+            .get("platforms")
+            .and_then(Value::as_array)
+            .is_some_and(|platforms| !platforms.iter().any(|platform| platform == "macos"))
+            || download
+                .get("variant")
+                .and_then(Value::as_str)
+                .is_some_and(|variant| variant != selected_tier)
+        {
+            continue;
+        }
+        let (Some(repo), Some(revision)) = (
+            download.get("repo").and_then(Value::as_str),
+            download.get("revision").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let Some(cache) = huggingface_repo_cache_path(data_dir, repo) else {
+            continue;
+        };
+        std::fs::create_dir_all(cache.join("refs")).expect("snapshot refs dir");
+        std::fs::write(cache.join("refs/main"), revision).expect("pinned snapshot ref");
+        let selectors = download["files"]
+            .as_array()
+            .expect("catalog file selectors");
+        let files = if selectors.is_empty() {
+            vec!["model.safetensors".to_owned()]
+        } else {
+            selectors
+                .iter()
+                .map(|selector| {
+                    selector
+                        .as_str()
+                        .expect("file selector")
+                        .replace('*', "fixture.safetensors")
+                })
+                .collect::<Vec<_>>()
+        };
+        for file in files {
+            let path = cache.join("snapshots").join(revision).join(file);
+            std::fs::create_dir_all(path.parent().expect("fixture parent")).expect("snapshot dir");
+            std::fs::write(path, b"fixture").expect("pinned training fixture file");
+        }
+        if download.get("coRequisite").and_then(Value::as_bool) != Some(true)
+            && selectors.iter().any(|file| file == "bf16/*")
+        {
+            let bf16 = cache.join("snapshots").join(revision).join("bf16");
+            let components = ["transformer", "text_encoder", "vae"];
+            let mut index = serde_json::Map::new();
+            for component in components {
+                let dir = bf16.join(component);
+                std::fs::create_dir_all(&dir).expect("training tier component dir");
+                std::fs::write(dir.join("fixture.safetensors"), b"fixture")
+                    .expect("training tier component file");
+                index.insert(component.to_owned(), json!(["fixture", "Fixture"]));
+            }
+            std::fs::write(
+                bf16.join("model_index.json"),
+                Value::Object(index).to_string(),
+            )
+            .expect("training tier index");
+        }
     }
-    // The full-tune memory envelope scales with the training resolution. Use the target's
-    // smallest advertised resolution so this test remains about registration while still
-    // exercising a request the shared target-limit boundary accepts.
-    config["resolution"] = target["limits"]["resolutions"]
-        .as_array()
-        .and_then(|resolutions| resolutions.first())
-        .cloned()
-        .expect("Mage-Flow advertises at least one training resolution");
-
-    let (status, job) = request(
-        app.clone(),
-        "POST",
-        &format!("/api/v1/projects/{project_id}/training/jobs"),
-        json!({
-            "targetId": target["id"],
-            "datasetId": dataset_id,
-            "config": config,
-            "outputName": "Aurora Base",
-            "dryRun": false
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "submit failed: {job}");
-    let job_id = job["id"].as_str().expect("job id").to_owned();
-    let output_dir = std::path::PathBuf::from(
-        job["payload"]["plan"]["output"]["outputDir"]
-            .as_str()
-            .expect("output dir"),
-    );
-    (job_id, output_dir)
 }
 
-/// Write the two files a full base fine-tune emits into its output dir — the diffusers transformer
-/// component pair `mlx_gen_mage::load_finetuned` reads.
-pub(crate) fn stage_trained_base_checkpoint(output_dir: &std::path::Path) {
-    std::fs::create_dir_all(output_dir).expect("output dir creates");
-    std::fs::write(
-        output_dir.join(sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_CONFIG_FILE),
-        br#"{"_class_name":"MageFlow"}"#,
+/// Read the worker-owned payload for assertions about paths hidden from public job responses.
+pub(crate) fn private_training_payload(data_dir: &std::path::Path, job_id: &str) -> Value {
+    let db = data_dir.parent().expect("test data parent").join("jobs.db");
+    let job = sceneworks_core::jobs_store::JobsStore::new(db)
+        .get_job(job_id)
+        .expect("stored training job");
+    Value::Object(job.payload)
+}
+
+pub(crate) fn private_training_output_dir(
+    data_dir: &std::path::Path,
+    job_id: &str,
+) -> std::path::PathBuf {
+    let payload = private_training_payload(data_dir, job_id);
+    std::path::PathBuf::from(
+        payload["plan"]["output"]["outputDir"]
+            .as_str()
+            .expect("stored training output directory"),
     )
-    .expect("config writes");
-    write_test_safetensors(
-        &output_dir.join(sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_WEIGHTS_FILE),
-    );
 }
 
 /// Drives a project-scoped training job from submission to a completed result
@@ -716,14 +1054,12 @@ pub(crate) async fn submit_real_training_job(
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(status, StatusCode::CREATED, "{job}");
     let job_id = job["id"].as_str().expect("job id").to_owned();
-    let output_dir = std::path::PathBuf::from(
-        job["payload"]["plan"]["output"]["outputDir"]
-            .as_str()
-            .unwrap(),
-    );
-    let file_name = job["payload"]["plan"]["output"]["fileName"]
+    let payload = private_training_payload(data_dir, &job_id);
+    let output_dir =
+        std::path::PathBuf::from(payload["plan"]["output"]["outputDir"].as_str().unwrap());
+    let file_name = payload["plan"]["output"]["fileName"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -767,25 +1103,130 @@ pub(crate) async fn wait_for_prompt_refine_job(app: &axum::Router) -> String {
     wait_for_prompt_refine_job_excluding(app, None).await
 }
 
-/// Register a production-shaped worker, claim the next compatible job, and
-/// assert that it is the target the test intends to drive.
-pub(crate) async fn claim_job_as_worker(
+/// The portable route a fake worker advertises in both registration and claim.
+#[derive(Clone, Copy)]
+pub(crate) enum TestPortableRoute {
+    MlxMacos,
+    CandleLinux,
+    CandleWindows,
+}
+
+impl TestPortableRoute {
+    fn parts(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::MlxMacos => ("mlx", "macos", "mlx"),
+            Self::CandleLinux => ("candle", "linux", "0"),
+            Self::CandleWindows => ("candle", "windows", "0"),
+        }
+    }
+}
+
+pub(crate) fn portable_test_worker_registration(
+    worker_id: &str,
+    capabilities: &[&str],
+    route: TestPortableRoute,
+) -> Value {
+    let (_, platform, gpu_id) = route.parts();
+    json!({
+        "workerId": worker_id, "gpuId": gpu_id, "platform": platform,
+        "gpuName": "Test worker", "capabilities": capabilities, "loadedModels": []
+    })
+}
+
+pub(crate) fn portable_test_worker_claim(worker_id: &str, route: TestPortableRoute) -> Value {
+    let (backend, platform, _) = route.parts();
+    json!({
+        "workerId": worker_id,
+        "portableModelBindingVersion": sceneworks_core::model_artifacts::portable_binding::PORTABLE_MODEL_BINDING_VERSION,
+        "portableBackend": backend,
+        "portablePlatform": platform,
+    })
+}
+
+fn test_attempt_claims() -> &'static std::sync::Mutex<
+    std::collections::HashMap<String, sceneworks_core::attempt_staging::AttemptClaim>,
+> {
+    static CLAIMS: std::sync::OnceLock<
+        std::sync::Mutex<
+            std::collections::HashMap<String, sceneworks_core::attempt_staging::AttemptClaim>,
+        >,
+    > = std::sync::OnceLock::new();
+    CLAIMS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub(crate) fn remember_attempt_claim(
+    job_id: &str,
+    claim: &sceneworks_core::attempt_staging::AttemptClaim,
+) {
+    test_attempt_claims()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .insert(job_id.to_owned(), claim.clone());
+}
+
+pub(crate) fn attempt_claim_for(
+    job_id: &str,
+) -> Option<sceneworks_core::attempt_staging::AttemptClaim> {
+    test_attempt_claims()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(job_id)
+        .cloned()
+}
+
+pub(crate) fn extract_attempt_claim(
+    claimed: &Value,
+) -> sceneworks_core::attempt_staging::AttemptClaim {
+    let claim = sceneworks_core::attempt_staging::AttemptClaim {
+        attempt_id: claimed["attemptId"]
+            .as_str()
+            .expect("claim response includes attemptId")
+            .to_owned(),
+        attempt_token: claimed["attemptToken"]
+            .as_str()
+            .expect("claim response includes attemptToken")
+            .to_owned(),
+    };
+    if let Some(job_id) = claimed["job"]["id"].as_str() {
+        remember_attempt_claim(job_id, &claim);
+    }
+    claim
+}
+
+pub(crate) fn with_attempt_claim(
+    mut body: Value,
+    claim: &sceneworks_core::attempt_staging::AttemptClaim,
+) -> Value {
+    if let Some(obj) = body.as_object_mut() {
+        obj.entry("attemptId")
+            .or_insert_with(|| json!(claim.attempt_id));
+        obj.entry("attemptToken")
+            .or_insert_with(|| json!(claim.attempt_token));
+    }
+    body
+}
+
+pub(crate) fn with_remembered_attempt_claim(body: Value, job_id: &str) -> Value {
+    if let Some(claim) = attempt_claim_for(job_id) {
+        with_attempt_claim(body, &claim)
+    } else {
+        body
+    }
+}
+
+/// Register a production-shaped worker and claim the expected portable job.
+pub(crate) async fn claim_job_as_worker_on_route(
     app: &axum::Router,
     job_id: &str,
     worker_id: &str,
     capabilities: &[&str],
-) {
+    route: TestPortableRoute,
+) -> sceneworks_core::attempt_staging::AttemptClaim {
     let (status, _) = request(
         app.clone(),
         "POST",
         "/api/v1/workers/register",
-        json!({
-            "workerId": worker_id,
-            "gpuId": "test-gpu",
-            "gpuName": "Test GPU",
-            "capabilities": capabilities,
-            "loadedModels": []
-        }),
+        portable_test_worker_registration(worker_id, capabilities, route),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -793,41 +1234,129 @@ pub(crate) async fn claim_job_as_worker(
         app.clone(),
         "POST",
         "/api/v1/jobs/claim",
-        json!({ "workerId": worker_id }),
+        portable_test_worker_claim(worker_id, route),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(claimed["job"]["id"], job_id);
+    assert_eq!(claimed["job"]["id"], job_id, "{claimed}");
+    extract_attempt_claim(&claimed)
+}
+
+/// For tests that insert a job directly into JobsStore (a legacy unbound carrier): install a
+/// pinned-revision portable binding through the store's production historical-upgrade seam
+/// (`bind_historical_queued_job`), then claim it with the shipped worker's portable protocol on
+/// this host's native route. An unbound model job is unclaimable for every protocol version, so a
+/// versionless claim can no longer reach it.
+pub(crate) async fn claim_job_as_worker(
+    app: &axum::Router,
+    state: &crate::AppState,
+    job_id: &str,
+    worker_id: &str,
+    capabilities: &[&str],
+) -> sceneworks_core::attempt_staging::AttemptClaim {
+    let route = if cfg!(target_os = "macos") {
+        TestPortableRoute::MlxMacos
+    } else {
+        TestPortableRoute::CandleLinux
+    };
+    bind_inserted_test_job(state, job_id, route);
+    claim_job_as_worker_on_route(app, job_id, worker_id, capabilities, route).await
+}
+
+/// Install a pinned-revision portable binding for one directly inserted (unbound) job on `route`
+/// through the store's production historical-upgrade seam (`bind_historical_queued_job`).
+pub(crate) fn bind_inserted_test_job(
+    state: &crate::AppState,
+    job_id: &str,
+    route: TestPortableRoute,
+) {
+    use sceneworks_core::model_artifacts::portable_binding::{
+        canonical_authored_options_sha256, PortableArtifactFile, PortableArtifactMember,
+        PortableJobBinding, PortableModelBinding, PortableRouteBinding, PortableSourceIdentity,
+    };
+    use sceneworks_core::model_artifacts::{ArtifactIdentity, ArtifactMemberRole};
+    let (backend, platform, _) = route.parts();
+    let job = state.jobs_store.get_job(job_id).expect("fixture job loads");
+    let model_id = job
+        .payload
+        .get("model")
+        .and_then(Value::as_str)
+        .expect("fixture job names its model")
+        .to_owned();
+    let authored = json!({ "model": model_id });
+    let member = PortableArtifactMember {
+        role: ArtifactMemberRole::Primary,
+        component_id: None,
+        source: PortableSourceIdentity::Revision {
+            identity: ArtifactIdentity::pinned("fixture/model", "1".repeat(40), "default")
+                .expect("pinned fixture identity"),
+        },
+        tier: None,
+        files: vec![PortableArtifactFile {
+            relative_path: "weights.safetensors".into(),
+            size_bytes: 1,
+            sha256: format!("sha256:{}", "a".repeat(64)),
+        }],
+    };
+    let model = PortableModelBinding::new(
+        "modelManifestEntry",
+        model_id,
+        backend,
+        "default",
+        None,
+        canonical_authored_options_sha256(&authored).expect("authored digest"),
+        vec![member],
+    )
+    .expect("fixture model binding");
+    let route_binding =
+        PortableRouteBinding::new(backend, platform, vec![model]).expect("fixture route");
+    let binding = serde_json::to_value(
+        PortableJobBinding::new(
+            authored,
+            std::collections::BTreeMap::from([(route_binding.key(), route_binding)]),
+        )
+        .expect("fixture binding"),
+    )
+    .expect("fixture binding serializes");
+    assert!(state
+        .jobs_store
+        .bind_historical_queued_job(&job, &job.payload, &binding)
+        .expect("fixture binding installs"));
 }
 
 pub(crate) const TEST_TRAINING_WORKER_ID: &str = "test-training-worker";
 
-pub(crate) async fn claim_training_job(app: &axum::Router, job_id: &str) {
-    claim_job_as_worker(
+pub(crate) async fn claim_training_job(
+    app: &axum::Router,
+    job_id: &str,
+) -> sceneworks_core::attempt_staging::AttemptClaim {
+    claim_job_as_worker_on_route(
         app,
         job_id,
         TEST_TRAINING_WORKER_ID,
         &["gpu", "lora_train", "lora_train_execute"],
+        TestPortableRoute::MlxMacos,
     )
-    .await;
+    .await
 }
 
 /// Claim a training job as the **mlx** worker (sc-15036). A Mage training kernel is MLX-only and
 /// MLX-routed, so a generic `test-gpu` worker correctly defers it — the gpu id is what marks the
 /// worker as the MLX lane, exactly as `register_gpu_worker(&store, "worker-mlx", "mlx", …)` does in
 /// the jobs-store suite.
-pub(crate) async fn claim_training_job_as_mlx_worker(app: &axum::Router, job_id: &str) {
+pub(crate) async fn claim_training_job_as_mlx_worker(
+    app: &axum::Router,
+    job_id: &str,
+) -> sceneworks_core::attempt_staging::AttemptClaim {
     let (status, _) = request(
         app.clone(),
         "POST",
         "/api/v1/workers/register",
-        json!({
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "gpuId": "mlx",
-            "gpuName": "Apple Silicon",
-            "capabilities": ["gpu", "lora_train", "lora_train_execute"],
-            "loadedModels": []
-        }),
+        portable_test_worker_registration(
+            TEST_TRAINING_WORKER_ID,
+            &["gpu", "mlx", "lora_train", "lora_train_execute"],
+            TestPortableRoute::MlxMacos,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -835,30 +1364,41 @@ pub(crate) async fn claim_training_job_as_mlx_worker(app: &axum::Router, job_id:
         app.clone(),
         "POST",
         "/api/v1/jobs/claim",
-        json!({ "workerId": TEST_TRAINING_WORKER_ID }),
+        portable_test_worker_claim(TEST_TRAINING_WORKER_ID, TestPortableRoute::MlxMacos),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(claimed["job"]["id"], job_id);
+    extract_attempt_claim(&claimed)
 }
 
 /// Complete a magic-prompt job through the same claim + worker-owned progress
 /// shape production uses; `result` carries the model reply.
 pub(crate) async fn complete_prompt_refine_job(app: &axum::Router, job_id: &str, result: Value) {
     const WORKER_ID: &str = "test-prompt-refine-worker";
-    claim_job_as_worker(app, job_id, WORKER_ID, &["gpu", "prompt_refine"]).await;
+    let claim = claim_job_as_worker_on_route(
+        app,
+        job_id,
+        WORKER_ID,
+        &["gpu", "prompt_refine"],
+        TestPortableRoute::MlxMacos,
+    )
+    .await;
     let (status, _) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Caption ready.",
-            "workerId": WORKER_ID,
-            "result": result
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Caption ready.",
+                "workerId": WORKER_ID,
+                "result": result
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);

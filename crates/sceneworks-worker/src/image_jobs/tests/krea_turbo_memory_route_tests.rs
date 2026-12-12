@@ -8,10 +8,11 @@ use super::super::memory::{
 use serde_json::{Map, Value};
 
 fn historical_builtin_krea_turbo_manifest() -> Map<String, Value> {
-    let jsonc = include_str!("../../../../../config/manifests/builtin.models.jsonc");
+    // The production projection: product rows with their typed memory evidence (SW-7031).
     let mut parsed: Value =
-        serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(jsonc))
-            .expect("builtin model manifest parses");
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let model = parsed["models"]
         .as_array_mut()
         .expect("models array")
@@ -106,6 +107,14 @@ fn adapter_bytes_disable_krea_streaming_and_missing_bytes_fail_closed() {
     for model in ["sd3_5_large", "sd3_5_large_turbo", "sd3_5_medium"] {
         assert_eq!(candle_adapter_resident_bytes(model, "bf16", 321), 321);
     }
+    // SW-7101: MiniMax-H3-Image keeps every adapter as a residual, so admission counts it on the
+    // dense tier as well as the packed ones.
+    for tier in ["bf16", "q8", "q4"] {
+        assert_eq!(
+            candle_adapter_resident_bytes("minimax_h3_image", tier, 321),
+            321
+        );
+    }
 
     let missing = vec![gen_core::AdapterSpec::new(
         root.join("missing.safetensors"),
@@ -172,16 +181,16 @@ fn historical_constrained_q8_reject_never_capability_downtiers_to_q4() {
     };
 
     let manifest = historical_builtin_krea_turbo_manifest();
-    // sc-17097 re-measurement moved both streamed floors (q4 6.32 GiB, q8 7.01 GiB including the
-    // 2 GiB reserve). This budget still sits in the only window that makes the test meaningful:
-    // Q8 cannot fit at any rung while Q4 can, so a downtier is available and must NOT be taken.
+    // This budget fits the native q4 streamed rung while every native q8 rung is too large.
     let available_gb = 7.00;
     let budget = Some(VramBudget {
         free_gb: available_gb,
         total_gb: available_gb,
     });
     let fit = |tier| {
-        let runtime = crate::vram_gate::KreaRuntimeEvidenceContext::verified_for_test(tier);
+        let runtime = crate::vram_gate::KreaRuntimeEvidenceContext::verified_for_manifest_test(
+            &manifest, tier,
+        );
         // The legacy 2 GB reserve these historical thresholds were calibrated against, which
         // `ladder_reserve_gb` reproduces for a card with >= 1.75 GB idle residency (sc-22667).
         match krea_turbo_fit(
@@ -238,7 +247,9 @@ fn historical_constrained_bf16_reject_never_capability_downtiers_to_q8_or_q4() {
         total_gb: available_gb,
     });
     let fit = |tier| {
-        let runtime = crate::vram_gate::KreaRuntimeEvidenceContext::verified_for_test(tier);
+        let runtime = crate::vram_gate::KreaRuntimeEvidenceContext::verified_for_manifest_test(
+            &manifest, tier,
+        );
         // The legacy 2 GB reserve these historical thresholds were calibrated against, which
         // `ladder_reserve_gb` reproduces for a card with >= 1.75 GB idle residency (sc-22667).
         match krea_turbo_fit(

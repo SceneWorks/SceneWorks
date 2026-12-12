@@ -19,6 +19,7 @@ function fixture(t) {
     writeFileSync(target, "fixture");
   };
   put("usr/bin/sceneworks-api");
+  put("usr/bin/sceneworks-api-candle");
   return { root, put };
 }
 
@@ -62,6 +63,12 @@ test("a dangling driver symlink fails without following it", { skip: process.pla
   symlinkSync("/missing/host/libcuda.so.1", join(root, "usr/lib/libcuda.so.1"));
   symlinkSync("../lib", join(root, "usr/lib/loop"));
   assert.deepEqual(inspectAppDir(root), { passed: false, forbidden: ["usr/lib/libcuda.so.1"] });
+});
+
+test("a bundle missing its CUDA worker fails the artifact check", (t) => {
+  const { root } = fixture(t);
+  rmSync(join(root, "usr/bin/sceneworks-api-candle"));
+  assert.throws(() => inspectAppDir(root), /AppDir must contain usr\/bin\/sceneworks-api-candle/);
 });
 
 test("missing AppDir and invalid CLI arguments fail instead of passing an empty scan", (t) => {

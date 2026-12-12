@@ -44,11 +44,13 @@ const REQUIRED_TEXT_BASENAMES = [
 ];
 
 const DECLARED_BINARY_EXTENSIONS = [
+  ".avif",
   ".bin",
   ".ckpt",
   ".gguf",
   ".gif",
   ".gz",
+  ".heic",
   ".icns",
   ".ico",
   ".jpeg",

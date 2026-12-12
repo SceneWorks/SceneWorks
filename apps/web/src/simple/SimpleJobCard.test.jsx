@@ -51,4 +51,35 @@ describe("Simple job progress messages", () => {
     await render({ status: "failed", message: "Model files are missing." });
     expect(container.querySelector(".su-job-error")?.textContent).toBe("Model files are missing.");
   });
+
+  it("shows a below-minimum memory warning on minimax_h3_image jobs and hides it when absent (SW-7417 / AC2)", async () => {
+    await render({
+      status: "queued",
+      stage: "queued",
+      payload: { model: "minimax_h3_image", width: 1024, height: 1024 },
+      memoryWarning: {
+        minimumBytes: 2_289_879_834,
+        basis: "measured",
+        budgetBytes: 1_073_741_824,
+        domain: "unified_memory",
+        phase: "submit",
+        backend: "mlx",
+        model: "minimax_h3_image",
+        tier: "q4",
+        message: "minimax_h3_image (q4) needs at least 2.1 GiB (measured), above this Mac's capacity of 1.0 GiB. It may run out of memory and slow the machine before the memory guard stops it.",
+      },
+    });
+    const warning = container.querySelector(".su-job-warning");
+    expect(warning).not.toBeNull();
+    expect(warning.getAttribute("data-memory-warning-phase")).toBe("submit");
+    expect(warning.textContent).toContain("run out of memory");
+    expect(warning.textContent).toContain("slow the machine");
+
+    await render({
+      status: "running",
+      payload: { model: "minimax_h3_image", width: 1024, height: 1024 },
+      memoryWarning: null,
+    });
+    expect(container.querySelector(".su-job-warning")).toBeNull();
+  });
 });

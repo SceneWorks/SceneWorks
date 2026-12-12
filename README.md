@@ -111,12 +111,10 @@ starter set of models.
 ## Models
 
 SceneWorks ships a built-in catalog of models it can download and run natively;
-weights are pulled on first use, not bundled. The catalog currently spans **53
-image models, 9 video models, 8 audio models, and 15 utility models**, including:
+weights are downloaded on first use. The catalog includes these models and utilities.
 
-- **Image** — Z-Image / Z-Image-Edit, Qwen-Image (+ Edit), Mage-Flow
-  (Base/RL/Turbo, + Edit), FLUX.1 [schnell/dev], FLUX.2 [klein 9B / dev], Krea 2
-  (Raw/Turbo), Ideogram 4, Lens, SenseNova-U1, Boogu, Anima 2B, Chroma1, Kolors,
+- **Image** — Z-Image / Z-Image-Edit, Qwen-Image (+ Edit), FLUX.1 [schnell/dev],
+  FLUX.2 [klein 9B / dev], Krea 2 (Raw/Turbo), Ideogram 4, SenseNova-U1, Anima 2B, Chroma1, Kolors,
   Stable Diffusion 3.5 (Large/Medium), SANA / SANA-Sprint, SDXL / RealVisXL /
   Illustrious-XL, Bernini, plus identity models InstantID and PuLID-FLUX.
 - **Video** — LTX-2.3 (and 10Eros), Wan 2.2 (TI2V-5B, T2V/I2V-14B, VACE-Fun
@@ -135,6 +133,15 @@ reason rather than hanging. You can set a global **default generation quality**,
 each screen remembers the last tier you picked per model, and a model can declare
 a minimum quality floor so it never quietly renders below it. Model licenses vary
 — see [Licensing](#licensing).
+
+Image and video prompts, including batch prompts, can add installed LoRAs with
+`<lora:DirectFlash:2>` (`<lora:name:strength>`). Names and catalog IDs match without
+case sensitivity against adapters compatible with the current model. Directives
+are removed from the generated prompt text. LoRAs selected in the UI take
+precedence, including their strength; repeated directives never load an adapter
+twice. Missing, unavailable, incompatible, or malformed directives are skipped
+with a server log warning only. Native single-pass prompt batches share their
+combined adapter set; ordinary batch processing resolves each job separately.
 
 ## Reuse an existing ComfyUI library
 
@@ -208,7 +215,7 @@ video adapters in Video Studio. API clients can validate a plan with `dryRun: tr
 before submitting a real run.
 
 - **Image LoRAs** — Z-Image-Turbo, SDXL (the generic SDXL-UNet kernel that
-  SDXL-family models such as Kolors extend), Lens, Krea 2, and Stable Diffusion
+  SDXL-family models such as Kolors extend), Krea 2, and Stable Diffusion
   3.5 (Large/Medium).
 - **MOSS-Image LoRA / LoKr** — explicit Base and SFT targets on Apple Silicon
   (MLX) and CUDA (candle). Base weights, text encoder and VAE stay frozen.
@@ -232,6 +239,14 @@ public images, and resumes from its job staging directory after interruption.
 The final images and imported captions become an ordinary SceneWorks dataset, so
 Dataset Doctor and ControlNet condition preparation work without a separate
 dataset format.
+
+**MiniMax-H3 RefMods** are saved reference latents, not trained adapters: Training
+Studio → **RefMod** encodes ordered stills, videos, GIFs, datasets or folders once with
+the H3 video VAE, and Video Studio reuses them on both MiniMax-H3 entries with
+strength, copies, A/B axes, scrambling and frame/step curves. Portable files move to
+and from the upstream ComfyUI node pack. See the [RefMod guide](docs/refmods.md) for
+creation settings, extraction tradeoffs, import/export, batching and recovery; the
+same guide opens in the app from each RefMod control's **Guide** link.
 
 Some targets are Apple-Silicon/MLX-only and some run on both backends; see
 [documents/TRAINING_QUICKSTART.md](documents/TRAINING_QUICKSTART.md) for the
@@ -336,6 +351,21 @@ The API image is built from `docker/rust.Dockerfile` (target `rust-api`) and the
 GPU inference worker from target `rust-worker-candle`. The API sets
 `SCENEWORKS_CANDLE_REQUIRED=1`, so a job candle can't serve fails with a precise
 error instead of waiting forever.
+
+The API and both Compose workers share the credentials bind. A one-shot Compose
+service prepares a newly created, empty root-owned directory as `0700` for the
+configured host UID/GID before the non-root API starts. It refuses any other
+owner or a nonempty root-owned directory. At first startup, the API creates a `0600`
+worker-source proof master there; workers derive keys
+for their own IDs from that file. To provision an existing master, pass a
+64-hex `SCENEWORKS_WORKER_PROOF_MASTER` to the API through the host environment.
+Keep that value outside the repository. A standalone worker on another host
+needs its derived `SCENEWORKS_WORKER_PROOF_KEY` because it cannot read the shared
+credentials mount. A dynamic local model path without authenticated worker
+proof is refused before enqueue.
+If you change `SCENEWORKS_UID` or `SCENEWORKS_GID` after first startup, transfer
+ownership of existing credential files to that identity; the initializer only
+prepares the directory and never changes ownership of stored secrets.
 
 To build a production API image that serves the React SPA, static assets, and
 `/api/v1/*` from the same process and origin, use the opt-in `rust-api-embed`

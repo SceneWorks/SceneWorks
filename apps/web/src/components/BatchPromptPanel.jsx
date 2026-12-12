@@ -9,9 +9,10 @@ import {
   parsePromptResolution,
   splitPromptLines,
 } from "../promptBatch.js";
-import { fromPromptBatchImport, serializePromptBatchExport } from "../promptBatchIO.js";
-import { saveExportFile } from "../saveExportFile.js";
 import { Icon } from "./Icons.jsx";
+import { trackedLazyImport } from "./LazyScreen.jsx";
+import { trackLazyWork } from "../lazyWork.js";
+import { parseAssetTags } from "../assetTags.js";
 
 // Batch authoring panel (sc-9955, epic 9952). Rendered in place of the single-prompt
 // area when Image Studio's Batch mode is on. Owns the prompt-list textarea, the
@@ -81,7 +82,11 @@ function VariableChips({ label, values, onChange }) {
 
 export default function BatchPromptPanel({
   promptsText,
+  tagsText = "",
+  onTagsTextChange,
   resolutionOptions,
+  // Image Studio's size envelope: `[W:H]` previews the size the run will use (promptBatch.js).
+  sizeEnvelope = null,
   onPromptsTextChange,
   variableValues,
   onVariableValuesChange,
@@ -115,8 +120,8 @@ export default function BatchPromptPanel({
   // whole expansion, which inline alternation can make enormous. Strip any leading [WxH]
   // directive for display and surface the size as a badge (sc-10063).
   const preview = useMemo(
-    () => parsePromptResolution(firstResolvedPrompt(prompts, variables), resolutionOptions),
-    [prompts, variables, resolutionOptions],
+    () => parsePromptResolution(firstResolvedPrompt(prompts, variables), resolutionOptions, sizeEnvelope),
+    [prompts, variables, resolutionOptions, sizeEnvelope],
   );
   const previewPrompt = preview.prompt;
   const previewResolution = preview.resolution;
@@ -130,35 +135,43 @@ export default function BatchPromptPanel({
   const currentExport = () => ({
     name,
     prompts,
+    tags: parseAssetTags(tagsText, { quoted: true }),
     variables,
     lastValues: Object.fromEntries(variables.map((variable) => [variable.key, variable.values])),
   });
 
-  const handleExport = async () => {
+  // Export and Import load the file layer on first use, so it stays off Image Studio's route
+  // (SW-F404 bundle budget). Both are tracked (lazyWork.js), so test teardown waits for them.
+  const handleExport = () => trackLazyWork("promptBatch.export", (async () => {
     setIoError("");
     const slug = (name || "prompt-batch").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-    const file = new File([serializePromptBatchExport(currentExport())], `${slug || "prompt-batch"}.json`, {
-      type: "application/json",
-    });
     try {
+      const [{ serializePromptBatchExport }, { saveExportFile }] = await Promise.all([
+        trackedLazyImport(() => import("../promptBatchIO.js")),
+        trackedLazyImport(() => import("../saveExportFile.js")),
+      ]);
+      const file = new File([serializePromptBatchExport(currentExport())], `${slug || "prompt-batch"}.json`, {
+        type: "application/json",
+      });
       await saveExportFile(file);
     } catch (error) {
       setIoError(`Export failed: ${error?.message ?? String(error)}`);
     }
-  };
+  })());
 
-  const handleImportFile = async (event) => {
+  const handleImportFile = (event) => trackLazyWork("promptBatch.import", (async () => {
     setIoError("");
     const file = event.target.files?.[0];
     event.target.value = ""; // allow re-importing the same file
     if (!file) return;
     try {
+      const { fromPromptBatchImport } = await trackedLazyImport(() => import("../promptBatchIO.js"));
       const payload = fromPromptBatchImport(await file.text());
       onImport(payload);
     } catch (importError) {
       setIoError(importError.message);
     }
-  };
+  })());
 
   const promptCount = prompts.length;
   const saveDisabled = busy || !name.trim() || promptCount === 0;
@@ -166,6 +179,17 @@ export default function BatchPromptPanel({
   return (
     <div className="batch-panel">
       <div className="batch-panel-main">
+        <label className="batch-field">
+          <span className="batch-field-label">Tags for generated images</span>
+          <input
+            aria-label="Batch image tags"
+            className="batch-tags"
+            onChange={(event) => onTagsTextChange?.(event.target.value)}
+            placeholder="portrait, character study"
+            value={tagsText}
+          />
+          <span className="field-hint">Separate tags with commas; quote a tag containing commas. Added to every image when it is generated.</span>
+        </label>
         <label className="batch-field">
           <span className="batch-field-label">Prompts — one per line</span>
           <textarea

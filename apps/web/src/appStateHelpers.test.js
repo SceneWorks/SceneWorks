@@ -85,7 +85,7 @@ describe("isCurrentProjectRequest", () => {
     const delegate = appSource.slice(appSource.indexOf("const refreshAssets = useProjectScopedList("),
       appSource.indexOf("const hydrationRefreshers"));
     expect(delegate).toContain("token, activeProject, activeProjectRef");
-    expect(delegate).toContain("load: assetsApi.listIncludingHidden");
+    expect(delegate).toContain("loadCatalogAssets(projectId, token, options)");
     expect(delegate).not.toContain("admitFromRef: true");
     const refreshStart = scopedListSource.slice(scopedListSource.indexOf("const admissionProjectId"),
       scopedListSource.indexOf("const items = await config.load"));
@@ -159,6 +159,7 @@ describe("selectEditorMediaAssets", () => {
     const vector = { id: "logo", type: "vector" };
     const unrelated = { id: "model", type: "model" };
 
-    expect(selectEditorMediaAssets([audio, video, vector, unrelated])).toEqual([audio, video, vector]);
+    const discarded = { id: "discarded", type: "image", status: { trashed: true } };
+    expect(selectEditorMediaAssets([audio, video, vector, unrelated, discarded])).toEqual([audio, video, vector, discarded]);
   });
 });

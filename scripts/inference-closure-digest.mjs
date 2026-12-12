@@ -601,12 +601,26 @@ export function digestsAtRevision({ repo, revision, providers, readBodies, runGi
   const blobs = treeBlobs(repo, revision, { runGit });
   const lock = parseCargoLock(readFileAt(repo, revision, "Cargo.lock", runGit));
   const rootManifest = readFileAt(repo, revision, "Cargo.toml", runGit);
+  // The dependency walk revisits manifests across providers and patch fixpoint passes. Cache
+  // successful reads only at an immutable revision and only for this derivation.
+  const immutableRevision = /^[0-9a-f]{40}$/.test(revision);
+  const objectPrefix = `${revision}:`;
+  const sourceReads = new Map();
+  const runProviderGit = (target, args, ...options) => {
+    const [command, source] = args;
+    if (!immutableRevision || target !== repo || options.length || args.length !== 2
+      || command !== "show" || !source.startsWith(objectPrefix)) {
+      return runGit(target, args, ...options);
+    }
+    if (!sourceReads.has(source)) sourceReads.set(source, runGit(target, args));
+    return sourceReads.get(source);
+  };
   const out = new Map();
   for (const [provider, crateDir] of Object.entries(providers)) {
     out.set(
       provider,
       providerClosureDigest({
-        repo, revision, provider, crateDir, blobs, lock, rootManifest, readBodies, runGit,
+        repo, revision, provider, crateDir, blobs, lock, rootManifest, readBodies, runGit: runProviderGit,
       }),
     );
   }
@@ -655,6 +669,13 @@ export function resolveRevision(repo, revision, { runGit = git } = {}) {
  * `crates/contracts/gen-core-<suffix>/src/<family>.rs`. Still checked, not trusted: the crate's
  * own source must spell the constant path, and the named contracts crate's `src/<family>.rs` must
  * declare that constant as exactly this provider id at the same revision.
+ *
+ * SW-F363 (inference 4effdfb5): a family module may RE-EXPORT the constant from a policy crate —
+ * `gen-core-checkpoint/src/supra2.rs` now reads `pub use gen_core_supra2_policy::PROVIDER_ID;`
+ * and the literal lives in `crates/contracts/gen-core-supra2-policy/src/lib.rs`. One hop of exactly
+ * that `pub use gen_core_<crate>::PROVIDER_ID;` spelling is followed, to that crate's own
+ * `src/lib.rs`, which must declare the constant as exactly this provider id. Still checked, not
+ * trusted: any other re-export shape, a second hop, or a different value still refuses.
  */
 export function providerNamedThroughGenCore({ repo, revision, provider, crateDir, runGit = git }) {
   let named = "";
@@ -663,7 +684,7 @@ export function providerNamedThroughGenCore({ repo, revision, provider, crateDir
       "grep", "-h", "-o", "-E", "gen_core(_[a-z0-9_]+)?::[a-z0-9_]+::PROVIDER_ID", revision, "--", `${crateDir}/src/`,
     ]);
   } catch {
-    return false;
+    named = "";
   }
   const references = new Set(
     named
@@ -672,6 +693,39 @@ export function providerNamedThroughGenCore({ repo, revision, provider, crateDir
       .filter(Boolean)
       .map((match) => `${match[1]}:${match[2]}`),
   );
+  // SW-6985: rustfmt groups `use gen_core_checkpoint::{ supra2::{ ..., PROVIDER_ID, ... } };`
+  // across multiple lines. When no single-line path matched, inspect files in `${crateDir}/src/`
+  // that import `PROVIDER_ID` from a `gen_core*` crate via a grouped `use` statement.
+  if (references.size === 0) {
+    let candidateFiles = "";
+    try {
+      candidateFiles = runGit(repo, [
+        "grep", "-l", "-E", "gen_core(_[a-z0-9_]+)?::", revision, "--", `${crateDir}/src/`,
+      ]);
+    } catch {
+      candidateFiles = "";
+    }
+    for (const rawFile of candidateFiles.split("\n")) {
+      const file = rawFile.trim().replace(/^[^:]+:/, "");
+      if (!file.endsWith(".rs")) continue;
+      let src = "";
+      try {
+        src = runGit(repo, ["show", `${revision}:${file}`]);
+      } catch {
+        continue;
+      }
+      for (const useMatch of src.matchAll(/\buse\s+(?:[a-z0-9_]+::)*gen_core((?:_[a-z0-9_]+)?)::([^;]+);/gs)) {
+        const suffix = useMatch[1];
+        const tail = useMatch[2];
+        for (const famMatch of tail.matchAll(/\b([a-z0-9_]+)::\{([^{}]*)\}/gs)) {
+          if (/\bPROVIDER_ID\b/.test(famMatch[2])) {
+            references.add(`${suffix}:${famMatch[1]}`);
+          }
+        }
+      }
+    }
+  }
+  if (references.size === 0) return false;
   const declaration = `pub const PROVIDER_ID: &str = "${provider}";`;
   for (const reference of references) {
     const [suffix, family] = reference.split(":");
@@ -683,6 +737,20 @@ export function providerNamedThroughGenCore({ repo, revision, provider, crateDir
       continue;
     }
     if (body.split("\n").some((line) => line.trim() === declaration)) return true;
+    // A native family may re-export its single portable policy owner. Follow only that
+    // exact public constant spelling, one hop, at the same revision.
+    for (const line of body.split("\n")) {
+      const reexport = /^pub use (gen_core_[a-z0-9_]+)::PROVIDER_ID;$/.exec(line.trim());
+      if (!reexport) continue;
+      const owner = reexport[1].replaceAll("_", "-");
+      let policy = "";
+      try {
+        policy = runGit(repo, ["show", `${revision}:crates/contracts/${owner}/src/lib.rs`]);
+      } catch {
+        continue;
+      }
+      if (policy.split("\n").some((entry) => entry.trim() === declaration)) return true;
+    }
   }
   return false;
 }

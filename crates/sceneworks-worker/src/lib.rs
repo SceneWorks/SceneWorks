@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+#[cfg(test)]
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -22,6 +23,9 @@ use sceneworks_core::lora_family::{
     first_safetensors_path, inspect_adapter_in_dir, reconcile_detected_family,
     validate_minimax_h3_trainer_header, FamilyMismatch, SafetensorsHeaderError,
 };
+use sceneworks_core::model_artifacts::portable_binding::{
+    PortableRouteBinding, PORTABLE_MODEL_BINDING_VERSION,
+};
 // Only the cfg-gated adapter resolvers (image `resolve_adapters` / `classify_adapter`, video
 // `resolve_lora_file`) use these, so gate the import identically or the parity
 // build (no `backend-candle`) trips `-D unused-imports` (sc-10221).
@@ -33,7 +37,6 @@ use sceneworks_core::lora_family::{
 use sceneworks_core::lora_family::read_safetensors_header;
 use sceneworks_core::lora_url::{
     lora_source_url_file_name, lora_source_url_file_stem, parse_lora_source_url_with_private,
-    validate_lora_url_host, validate_public_ip,
 };
 use sceneworks_core::project_store::{ProjectStore, ProjectStoreError};
 use sceneworks_core::slug::slugify;
@@ -46,167 +49,84 @@ use tokio::time::MissedTickBehavior;
 use tracing::Level;
 use uuid::Uuid;
 
-/// Resolve the same trusted receipt-backed immutable snapshot used by native generation.
-/// May baseline an unstamped, fully identified v2 source receipt; never mints a download receipt
-/// from an arbitrary cache directory, and never repairs an existing corrupt tree stamp.
-pub fn flux3_receipted_snapshot(
-    data_dir: &Path,
-    repo: &str,
-    revision: &str,
-    model: &str,
-) -> Option<PathBuf> {
-    // All these catalog rows download the SAME original whole repository. Derived q4/q8
-    // receipts never authorize an original, and the generic resolver's exact identity policy
-    // stays unchanged (including its legacy `None` => `default` interpretation).
-    ["bf16", "default", "fp8r", "nvfp4"]
-        .into_iter()
-        .find_map(|variant| {
-            model_jobs::huggingface_receipt_weights_dir_at_revision(
-                data_dir,
-                repo,
-                revision,
-                Some(model),
-                Some(variant),
-            )
-        })
-}
-
-/// Validate the canonical FLUX 3 runtime payload independently of download selectors.
-/// This is filesystem/index integrity, not whole-repository download completion or a weights
-/// rehash. It stays backend-neutral so the catalog and neither-backend API can use the exact
-/// pinned inference contract without linking MLX or CUDA. Indexed paths retain the inference
-/// resolver's containment rules and allowance for this HF repository's own blob symlinks.
-pub fn flux3_runtime_bundle_check(
-    package_dir: &Path,
-    model_id: &str,
-) -> std::result::Result<(), String> {
-    let resources = gen_core_flux3::GenerationResources {
-        package_dir: package_dir.to_path_buf(),
-        text_encoder_dir: package_dir.join(gen_core_flux3::TEXT_ENCODER_COMPONENT),
-        autoencoder_file: package_dir.join("ae.safetensors"),
-    };
-    resources
-        .check(model_id)
-        .map_err(|error| error.to_string())?;
-    let roots = gen_core::safetensors_shards::snapshot_shard_roots(&resources.text_encoder_dir)
-        .map_err(|error| error.to_string())?;
-    gen_core::safetensors_shards::resolve_safetensors_shards(
-        &resources.text_encoder_dir,
-        "model",
-        &roots,
+fn portable_challenge_capability(settings: &Settings) -> Option<String> {
+    sceneworks_core::worker_proof::worker_key_from_env_or_file(
+        &settings.credentials_dir,
+        &settings.worker_id,
     )
-    .map_err(|error| error.to_string())?;
-    Ok(())
+    .ok()
+    .flatten()
 }
 
-/// Check one snapshot member by its canonical path. File symlinks may target this HF repository's
-/// own blob store; directory links must stay inside the snapshot. Nothing from a sibling repo or
-/// arbitrary caller path may certify a bundled component.
-pub(crate) fn flux3_snapshot_member(
-    root: &Path,
-    path: &Path,
-    directory: bool,
-) -> Result<(), String> {
-    let canonical_root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
-    let target = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let allowed = if directory {
-        target.starts_with(&canonical_root)
-    } else {
-        gen_core::safetensors_shards::snapshot_shard_roots(root)
-            .map_err(|e| e.to_string())?
-            .iter()
-            .any(|allowed| target.starts_with(allowed))
+fn portable_worker_proof_extra(settings: &Settings) -> BTreeMap<String, Value> {
+    let mut extra = BTreeMap::new();
+    if let Some(proof) = &settings.api_local_proof {
+        extra.insert("apiLocalProof".to_owned(), Value::String(proof.clone()));
+    }
+    if let Some(key) = portable_challenge_capability(settings) {
+        extra.insert("portableProofKey".to_owned(), Value::String(key));
+    }
+    extra
+}
+
+async fn poll_portable_source_challenges(api: &ApiClient, settings: &Settings) {
+    let Some(capability) = portable_challenge_capability(settings) else {
+        return;
     };
-    if allowed {
-        Ok(())
-    } else {
-        Err(format!(
-            "{} resolves outside the pinned snapshot (or its own blob store): {}",
-            path.display(),
-            target.display()
-        ))
-    }
-}
-
-/// Validate the runtime resources for a publisher FLUX 3 tier contained in a whole snapshot.
-/// Whole-repository download completion is separate: a dense bundle alone cannot certify FP8R or
-/// NVFP4. No tensors or accelerator are loaded.
-pub fn flux3_runtime_tier_bundle_check(root: &Path, tier: &str, model: &str) -> Result<(), String> {
-    if !matches!(tier, "fp8r" | "nvfp4") {
-        return flux3_runtime_bundle_check(root, model);
-    }
-    let package = root.join("variants").join(tier);
-    flux3_snapshot_member(root, &package, true)?;
-    for name in ["config.json", "model.safetensors"] {
-        flux3_snapshot_member(root, &package.join(name), false)?;
-    }
-    // Header-authoritative checkpoint boundary: flow map from the selected native header.
-    let config = gen_core_flux3::resolve_checkpoint(&package).map_err(|e| e.to_string())?;
-    let storage = gen_core_flux3::artifacts::NativeDitStorage::from_package(&package)
-        .map_err(|e| e.to_string())?;
-    if storage.key().map_err(|e| e.to_string())? != tier {
-        return Err(format!(
-            "{} is not the selected {tier} package",
-            package.display()
-        ));
-    }
-    let te = root.join(&config.text_encoder.path);
-    let ae = root.join(&config.vae.path);
-    flux3_snapshot_member(root, &te, true)?;
-    flux3_snapshot_member(root, &ae, false)?;
-    let spec = gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(package))
-        .with_component(
-            gen_core_flux3::TEXT_ENCODER_COMPONENT,
-            gen_core::WeightsSource::Dir(te),
+    let outcome: WorkerResult<Vec<portable_source_claims::PortableSourceChallenge>> = api
+        .post_json(
+            &format!(
+                "/api/v1/workers/{}/portable-source-challenges",
+                settings.worker_id
+            ),
+            &json!({"capability": capability}),
         )
-        .with_component(
-            gen_core_flux3::AUTOENCODER_COMPONENT,
-            gen_core::WeightsSource::File(ae),
+        .await;
+    if let Ok(challenges) = outcome {
+        portable_source_claims::start_app_managed_challenges(
+            api.clone(),
+            settings.clone(),
+            challenges,
+            capability,
         );
-    gen_core_flux3::GenerationResources::from_spec(&spec, &config, model)
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    }
 }
 
-/// Check the complete inventory of a locally converted FLUX 3 package: owned outputs and external
-/// encoder/autoencoder files by their conversion receipt, plus the encoder shard set. This is an
-/// integrity check, not a GPU load or memory measurement.
-pub fn flux3_converted_bundle_check(root: &Path, package: &Path) -> Result<(), String> {
-    use gen_core_flux3::conversion::ComponentRole;
-    // Header-authoritative checkpoint boundary for the converted native package.
-    let config = gen_core_flux3::resolve_checkpoint(package).map_err(|e| e.to_string())?;
-    let receipt =
-        gen_core_flux3::conversion::open_conversion(package).map_err(|e| e.to_string())?;
-    let te = root.join(&config.text_encoder.path);
-    let ae = root.join(&config.vae.path);
-    flux3_snapshot_member(root, &te, true)?;
-    flux3_snapshot_member(root, &ae, false)?;
-    let prefix = format!("{}/", config.text_encoder.path);
-    receipt
-        .verify_external_with(|role, path| match role {
-            ComponentRole::TextEncoder => path
-                .strip_prefix(&prefix)
-                .map(|rest| te.join(rest))
-                .ok_or_else(|| {
-                    gen_core::Error::Unsupported(format!("unrecognized encoder path {path}"))
-                }),
-            ComponentRole::Autoencoder if path == config.vae.path => Ok(ae.clone()),
-            other => Err(gen_core::Error::Unsupported(format!(
-                "unexpected external {other:?}: {path}"
-            ))),
-        })
-        .map_err(|e| e.to_string())?;
-    let roots =
-        gen_core::safetensors_shards::snapshot_shard_roots(&te).map_err(|e| e.to_string())?;
-    gen_core::safetensors_shards::resolve_safetensors_shards(&te, "model", &roots)
-        .map_err(|e| e.to_string())?;
-    Ok(())
+pub use sceneworks_core::minimax_h3_image::{
+    minimax_h3_image_installed_render_tier, minimax_h3_image_render_tier_dir,
+    minimax_h3_image_training_base, minimax_h3_image_training_install_refusal,
+};
+#[cfg(any(test, native_lane))]
+pub(crate) use sceneworks_core::produced_artifacts::flux3_snapshot_member;
+pub use sceneworks_core::produced_artifacts::{
+    flux3_converted_bundle_check, flux3_receipted_snapshot, flux3_runtime_bundle_check,
+    flux3_runtime_tier_bundle_check,
+};
+
+/// The tier the worker's portable guard verifies model carrier `slot` against before any loader
+/// runs: the job's admitted selection, else (for an unselected image request of a standard-tier
+/// model) the tier the binding froze. The guard rebuilds the artifact closure from this tier and
+/// refuses a binding that names another, so the API's tests use it to prove that what admission
+/// froze is what the worker accepts.
+pub fn portable_guard_runtime_variant(
+    job_type: &JobType,
+    payload: &JsonObject,
+    slot: &str,
+    entry: &Value,
+    binding: Option<&sceneworks_core::model_artifacts::portable_binding::PortableModelBinding>,
+) -> Result<Option<String>, String> {
+    external_library_runtime::bound_runtime_variant_from_payload(
+        job_type, payload, slot, entry, binding,
+    )
+    .map_err(|error| error.to_string())
 }
 
 /// Request-geometry admission against a model's declared `admissionGeometry` envelope (sc-24112).
 /// Backend-neutral: the envelope is a property of the engine's attention layout, which both lanes
 /// share, so a per-lane copy would be two declarations of one fact.
+#[cfg(test)]
 pub(crate) use sceneworks_core::admission_geometry;
+pub use sceneworks_core::produced_artifacts::flux3_training_derived_tier_dir;
 // Shared `advanced` knob accessors (sc-4281). The MLX image/video job paths are macOS-gated; the
 // candle InstantID lane (sc-5491) is the first off-Mac caller, so the module also compiles on the
 // Windows candle build. The candle lane calls only a subset (`flag`/`str`/`f32_clamped`), so allow
@@ -214,6 +134,7 @@ pub(crate) use sceneworks_core::admission_geometry;
 // Windows/Linux build it stays excluded, so its accessors are never uncalled-dead there.
 #[cfg(native_lane)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(test)]
 mod advanced;
 mod api_client;
 #[cfg(native_lane)]
@@ -246,7 +167,8 @@ mod external_library_runtime;
 mod inference_runtime;
 mod text_encoder_selection;
 pub use text_encoder_selection::{
-    image_text_encoder_options, resolve_image_text_encoder_selection, ImageTextEncoderOption,
+    image_text_encoder_options, image_text_encoder_options_for_catalog,
+    resolve_image_text_encoder_selection, ImageTextEncoderOption,
 };
 // Promotion activation (sc-19706): the idle-time producer that turns a successful source-tier load
 // into an app-owned resolved bundle. The guard above records an I/O-free hint; this drains it.
@@ -258,6 +180,7 @@ mod resolved_cache_promotion;
 // the production caller is cfg'd out, so allow dead_code there (the engines.rs precedent).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod generator_cache;
+mod generator_panic;
 // Resident-model cache for image→image `gen_core::Transform`s (the Iris-3B restorer, sc-25683): the
 // third thin wrapper over `cache_thread`, sharing one resident engine with the generator cache.
 #[cfg_attr(not(native_lane), allow(dead_code))]
@@ -270,6 +193,7 @@ pub mod iris_restore;
 // watchdog timeout there poisons this process's command queue, so record the first timeout, refuse
 // the next claim, and clean-exit exactly once for the existing auto-worker supervisor to replace.
 // All-targets so the lifecycle and ordering regressions run weights-free on neither/Candle lanes.
+mod memory_guard;
 mod mlx_worker_recovery;
 // Request-scoped execution planning (sc-18317, epic 18304 P2): the warm-hit execution-policy
 // decision the `LoadIdentity`/`ExecutionPolicy` split (sc-18305) left owing, plus selection of
@@ -277,6 +201,9 @@ mod mlx_worker_recovery;
 // provider declares. Backend-neutral and typed entirely against `gen_core::*`, so it links on all
 // targets exactly like `generator_cache`; off macOS its production callers are cfg'd out.
 mod execution_planner;
+// A request's saved RefMods as engine conditioning, shared by the H3 video and image lanes.
+#[cfg(native_lane)]
+mod ref_mod_conditioning;
 // Resident-model cache for the native prompt-refine / caption / describe LLM (sc-8840, F-038): the
 // text-LLM sibling of `generator_cache`. Typed entirely against the tensor-free
 // `gen_core::core_llm::*` contract, so it links on ALL targets — the production seam
@@ -316,7 +243,9 @@ mod gpu;
 // is the answer for macOS/MLX, CPU and the non-candle builds — a fact set that only existed where
 // the candle lane is linked would leave exactly the hosts that take the dense fallback unable to
 // say so.
+pub mod admission;
 mod checkpoint_weight_facts_host;
+pub(crate) mod generation_lane;
 pub mod memory_route_registry;
 use gpu::*;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -341,17 +270,13 @@ mod mlx_fit_gate;
 mod mlx_phase_estimate;
 #[cfg_attr(not(native_lane), allow(dead_code))]
 mod video_admission;
-// The full base fine-tune memory-envelope gate (sc-14056) lives beside the generation MLX fit gate
-// (it reuses that module's byte-summing + unified-memory budget probe). Re-exported for the rust-api
-// training submit gate, which calls it alongside `training_base_model_status`/`training_disk_space_error`.
-pub use mlx_fit_gate::full_finetune_memory_error;
 // Iris-3B generation training seams (sc-25685/sc-25686): the trainer's data-walk report the API
-// surfaces before launch, and the declared memory-floor gate (the macOS submit-time twin is public).
+// surfaces before launch, and the checkpoint directories. Memory-floor admission runs through
+// `admission::training::{admit_iris_training_api, admit_iris_training_worker}` (`SW-7054`).
 #[cfg_attr(not(native_lane), allow(dead_code))]
 mod iris_training;
 pub use iris_training::{
-    iris_checkpoint_root, iris_data_walk_report, iris_plan_memory_error, iris_run_checkpoint_dirs,
-    iris_training_memory_error, IrisDataWalkReport,
+    iris_checkpoint_root, iris_data_walk_report, iris_run_checkpoint_dirs, IrisDataWalkReport,
 };
 // Iris-3B depth (sc-25687) / restoration (sc-25688) training seams: task items + load inputs for the
 // executor, and the pre-launch checks the API serves (install availability, sidecar format/alignment,
@@ -378,11 +303,15 @@ pub use iris_curricula::{resolve_iris_config, resolve_iris_plan};
 mod iris_dist;
 pub use iris_dist::iris_rank_entry;
 // The auxiliary-training-model install check (sc-25213), shared with the rust-api submit gate.
+pub use training_jobs::engine_trainer_id_for as portable_trainer_engine_id_for;
 pub use training_jobs::{flux3_training_config_witness, installed_aux_training_model_dir};
 // CUDA/candle VRAM fit-gate + small-card emulation (epic 10765 Phase 0, sc-10766). Pure helpers wired
 // into `generate_candle_stream`; gated to the same candle lane as that consumer so the pub(crate)
 // helpers aren't dead code (→ `-D warnings`) in the non-candle / macOS builds.
 mod job_metrics;
+// Per-job shared FlashAttention-2 toggle + `attention_path` counters for candle jobs (SW-7276).
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+mod attention_path;
 mod supervisor;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 mod vram_gate;
@@ -407,12 +336,23 @@ mod worker_loop;
 pub use worker_loop::run_worker_loop;
 mod converted_install;
 mod model_jobs;
+// SW-7285: per-tier snapshot roots for catalog-declared platform-split (MLX / Candle-twin) tiers.
+#[cfg(native_lane)]
+mod platform_tier_roots;
+mod portable_aux_sources;
+mod portable_source_claims;
 pub use model_jobs::recover_stranded_model_conversions;
+pub use model_jobs::{
+    verify_produced_artifact_receipt, write_produced_artifact_receipt, ProducedArtifactReceipt,
+};
 // The convert pre-flight the rust-api calls before queueing a `model_convert` job, so a convert
 // requested against a still-downloading source is refused at the request boundary instead of failing
 // in the worker (see `convert_source_state`).
 use model_jobs::*;
-pub use model_jobs::{convert_source_state, ConvertSourceState};
+pub use model_jobs::{
+    convert_source_state, huggingface_pinned_tier_snapshot_dir, ConvertSourceState,
+};
+pub use video_jobs::ltx::ltx_catalog_gemma_dir;
 mod media_jobs;
 use media_jobs::*;
 // Image-decode backstop (sc-6143): transcodes a valid-but-unsupported image (AVIF/HEIC/HEIF/TIFF/
@@ -420,13 +360,13 @@ use media_jobs::*;
 // `sceneworks_core::media_convert` routine (sips on macOS, ffmpeg elsewhere).
 mod image_decode;
 mod image_jobs;
-mod parquet_row;
 use image_jobs::*;
+pub(crate) use sceneworks_core::parquet_row;
 
 /// Model-scoped enhancement TOKEN ceiling shared by API enqueue and worker/native parsing.
 /// This is independent of effective-caption Unicode-character admission after enhancement.
 pub fn prompt_enhancement_max_tokens(model_id: &str) -> u64 {
-    u64::from(gen_core::generator::max_enhance_tokens_for_model(model_id))
+    sceneworks_core::request_validation::prompt_enhancement::max_tokens(model_id)
 }
 mod vector_jobs;
 #[doc(hidden)]
@@ -488,11 +428,17 @@ pub mod voice_register;
 // resample / stored-seg-mask load, so the mask-port-vs-Python parity test runs on the
 // Linux CI lane. Its masks are consumed only by the macOS Wan-VACE path in `video_jobs`,
 // so off macOS the items are otherwise unused (the parity tests still build + run).
+#[cfg(native_lane)]
+mod loop_utility;
+#[cfg(native_lane)]
+mod ltx_clip_preparation;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod person_replace;
 #[cfg(all(feature = "test-support", native_lane))]
 pub mod test_support;
+mod training_continuation;
 mod training_jobs;
+pub use training_continuation::fork_completed_training_checkpoint;
 use training_jobs::*;
 mod caption_jobs;
 use caption_jobs::*;
@@ -503,7 +449,7 @@ mod dataset_parquet_jobs;
 use dataset_parquet_jobs::*;
 pub mod catalog_analysis;
 pub mod catalog_image_fetch;
-pub mod catalog_parquet_scanner;
+pub use sceneworks_core::catalog_parquet_scanner;
 // Dataset item parsing is shared by the native analysis, caption and upscale jobs.
 #[cfg(native_lane)]
 mod analysis_jobs_common;
@@ -527,9 +473,36 @@ mod face_likeness;
 // against a SOURCE identity reference asset through the shared `face_likeness` scorer. Lives in
 // Character Studio Assets; routed as the `face_likeness_compare` job type.
 mod face_likeness_compare_jobs;
+mod image_ai_analysis;
 use face_likeness_compare_jobs::*;
+// SW-6056 — MiniMax-H3 RefMod creation (`ref_mod_create`): fingerprint ordered project images,
+// extract through the linked RefMod engine and publish the artifact atomically.
+mod refmod_jobs;
+use refmod_jobs::run_ref_mod_create_job;
+// SW-6061 — batch RefMod creation (`ref_mod_batch_create`): one RefMod per training dataset, with
+// per-item outcomes, recovery of finished items on retry and one extractor for compatible items.
+mod refmod_batch_jobs;
+use refmod_batch_jobs::run_ref_mod_batch_job;
+// SW-6058 — portable RefMod download import (`ref_mod_import`): fetch explicit HF files or a URL,
+// validate each with the inference reader and publish it into the job's library.
+mod refmod_import_jobs;
+use refmod_import_jobs::run_ref_mod_import_job;
+// SW-6057 — decode RefMod sources (stills, GIF frames, ffmpeg video frames) and masks to the
+// planned frames and sizes before extraction.
+mod refmod_media;
+// SW-6056 B2: the worker's RefMod engine — the shared inference validator plus the VAE-only
+// extractor provider loaded from this lane's catalog. Its pure helpers compile everywhere; only the
+// extraction and admission need a tensor backend.
+#[cfg(any(test, native_lane))]
+mod prompt_content_guard;
 mod prompt_refine_jobs;
+#[cfg_attr(not(native_lane), allow(dead_code))]
+mod refmod_engine;
 use prompt_refine_jobs::*;
+// SW-7082 — the dataset prompt-batch describe job: a vision-language describer over a training
+// dataset's images, seven description fields + pixel size per image, for Training Studio's prompt batch.
+mod batch_describe_jobs;
+use batch_describe_jobs::run_dataset_batch_describe_job;
 // Qwen-Image 2.1 (sc-24113, epic 24107). Two small, pure adapters kept OUT of the 4k-line
 // `image_jobs` / `prompt_refine_jobs` bodies on purpose:
 //
@@ -545,6 +518,15 @@ mod qwen_alpha;
 // a no-backend build keeps the module for its pure-function tests.
 #[cfg_attr(not(native_lane), allow(dead_code))]
 mod qwen_prompt_rewrite;
+// MiniMax-H3-Image's prompt expander (SW-7102): where its tier weights and its upstream `prompt/`
+// files are on disk, and the job-result shape. The request and reply contract are the engine's
+// (`core_llm::minimax_h3_image_pe`); `prompt_refine_jobs` drives it on the same TextLlm lane.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+mod minimax_h3_image_prompt_expand;
+// SW-7204 — the block drafters (DFlash2 / DSpine) of the tiered describers and the H3 prompt
+// expander: which installed draft a load names, the request's proposer, and the job's decode record.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+mod block_draft;
 // sc-6541 closed-loop study: test-only LoRA output-quality eval harness (research instrument) —
 // see the module doc + docs/sc-6541/closed-loop-protocol.md.
 #[cfg(all(test, target_os = "macos"))]
@@ -603,6 +585,18 @@ mod flux2_dev_gpu_smoke;
 // the resulting asset carries the engine's measured mixed/native checkpointWeightFacts receipt.
 #[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
 mod imported_nvfp4_gpu_smoke;
+
+// Real-weight validation of the Qwen3.8 27B describer: CUDA (SW-7120, candle builds) and MLX
+// (SW-7202, macOS). Test-only and ignored, like the other worker GPU smokes; only the dispatch-only
+// `qwen38-describer-validation.yml` (CUDA) and `qwen38-describer-mlx-validation.yml` (nax-macos-2)
+// workflows run them.
+#[cfg(all(test, native_lane))]
+mod qwen38_describer_gpu_smoke;
+// Real-weight validation of the MiniMax-H3-Image prompt expander's q4/q8 tiers (SW-7202): one
+// production `prompt_refine` expand job on CUDA (candle builds) or MLX (macOS). Test-only and
+// ignored; only `qwen38-describer-validation.yml` with `job=expander` runs it.
+#[cfg(all(test, native_lane))]
+mod h3_prompt_expander_gpu_smoke;
 // Real-weight end-to-end worker smoke for a LINKED imported Krea 2 checkpoint stored in a ComfyUI
 // descriptor-gated quant — scalar-scaled fp8 (E4M3FN) or Kitchen MXFP8 (sc-27092). Same shape as the
 // NVFP4 smoke: model_import + image_generate through the checkpoint-plan route, asserting the
@@ -725,33 +719,11 @@ mod sdxl_base_q8_mlx_smoke;
 // asserts no `mid_block` factors were emitted (sc-2640: the SDXL LoKr surface is down/up attention only).
 #[cfg(all(test, target_os = "macos"))]
 mod illustrious_train_apply_mlx_smoke;
-// Real-weight MLX smoke for the Lens-Turbo Q4 worker lane (sc-8763, epic 8506 Group-B). Test-only +
-// macOS-only; drives `crate::inference_runtime::load("lens_turbo")` with a Q4 LoadSpec against the packed `q4/` turnkey
-// subdir. On-device evidence that the SceneWorks/lens-turbo-mlx pre-quantized q4 tier loads through the
-// worker packed path (`mlx.standardTierLayout` → `standard_tier_subdir` resolves `q4/`) and renders
-// non-degenerate (both transformer + gpt-oss MoE TE are packed per-tier; NOT a dense-TE model).
-#[cfg(all(test, target_os = "macos"))]
-mod lens_turbo_q4_mlx_smoke;
-
-// Real-weight MLX smoke for the Mage-Flow q4 worker lane (sc-14980 / sc-14979). Mage is the first
-// family whose tier subdir is NOT engine-complete — `<snapshot>/q4/` is DiT-only, and the shared text
-// encoder + VAE arrive as per-tier co-requisites — so this is the on-device proof that the manifest's
-// per-tier downloads and the pinned engine agree. It fails loudly against an engine pinned before the
-// sc-14979 split, which is exactly the ordering hazard the pin bump closes.
-#[cfg(all(test, target_os = "macos"))]
-mod mage_flow_q8_mlx_smoke;
 // Real-weight MLX smoke for an imported bare-keyed Krea 2 Turbo transformer such as lodestones/Kroma
 // (sc-25855): the load the imported-Krea lane builds, against a checkpoint with no
 // `model.diffusion_model.` key prefix.
 #[cfg(all(test, target_os = "macos"))]
 mod krea_imported_bare_keys_mlx_smoke;
-// Real-weight MLX smoke for the recovered base Lens Q4 worker lane (sc-8767, epic 8506 Group-B).
-// Test-only + macOS-only; drives `crate::inference_runtime::load("lens")` with a Q4 LoadSpec against the packed `q4/`
-// turnkey subdir. On-device evidence that the SceneWorks/lens-mlx pre-quantized q4 tier loads through the
-// worker packed path (`mlx.standardTierLayout` → `standard_tier_subdir` resolves `q4/`) and renders
-// non-degenerate (both transformer + gpt-oss MoE TE are packed per-tier; NOT a dense-TE model).
-#[cfg(all(test, target_os = "macos"))]
-mod lens_base_q4_mlx_smoke;
 // Real-weight MLX smoke for the Chroma1-Base Q4 worker lane (sc-8777, epic 8506 Group-B). Test-only +
 // macOS-only; drives `crate::inference_runtime::load("chroma1_base")` with a Q4 LoadSpec against the packed `q4/` turnkey
 // subdir. On-device evidence that the SceneWorks/chroma1-base-mlx pre-quantized q4 tier loads through the
@@ -801,8 +773,8 @@ mod voiceclone_smoke;
 // #[ignore]d real-weight smokes that drive `crate::inference_runtime::load(id)` + ONE generation while sampling the MLX
 // process-global memory counters (mlx_rs::memory::{reset_peak_memory, get_active_memory, get_peak_memory})
 // generator_cache.rs already publishes — producing measured resident + peak footprint per (model, tier)
-// to calibrate the sc-8509 RAM→tier suggestion (apps/web/src/tierSuggestion.js) and backfill the sc-8508
-// manifest footprint fields.
+// to calibrate the sc-8509 RAM→tier suggestion (computed by `sceneworks_core::memory_guidance` and served
+// as the catalog's `memoryGuidance`) and backfill the sc-8508 per-download footprint fields it reads.
 #[cfg(all(test, target_os = "macos"))]
 mod footprint_measure;
 // FLUX 3 Image Klein on the Candle/CUDA lane (sc-26243): the off-macOS half of the footprint campaign.
@@ -966,6 +938,10 @@ mod segment_jobs;
 // derived preview, served by the native MLX worker on macOS and the Candle worker off-Mac.
 #[cfg(native_lane)]
 mod depth_jobs;
+// DLSS 5 (SW-F396): the `image_dlss5` job behind the Image Editor tool, run as the user's own external
+// program. Windows/NVIDIA only; the setup comes from the desktop shell's spawn environment.
+#[cfg(native_lane)]
+mod dlss5_jobs;
 // Reading a saved depth asset as a consumer (sc-25682): the depth-control adapter. Compiled on every
 // build; its only caller (strict depth control) is gated behind a native lane.
 #[cfg_attr(not(native_lane), allow(dead_code))]
@@ -1014,8 +990,8 @@ pub use settings::*;
 
 mod imports;
 pub use imports::*;
+pub mod image_analysis_model;
 mod load_progress;
-#[cfg(any(test, native_lane))]
 mod model_io;
 mod stream_supervision;
 #[cfg(any(test, native_lane))]
@@ -1028,7 +1004,7 @@ pub use util::*;
 mod preflight;
 pub use preflight::*;
 
-const INSTALL_MARKER: &str = ".sceneworks-download-complete.json";
+use sceneworks_core::produced_artifacts::INSTALL_MARKER;
 const DEFAULT_API_URL: &str = "http://localhost:8000";
 const DEFAULT_HUGGINGFACE_BASE_URL: &str = "https://huggingface.co";
 const DEFAULT_MAX_LORA_URL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
@@ -1082,7 +1058,54 @@ fn latch_shutdown(latch: &tokio::sync::watch::Sender<bool>) {
 /// its whole shutdown grace for loops that were never told to stop. The embedding process calls
 /// this the moment its own shutdown begins. Idempotent.
 pub fn request_shutdown() {
-    latch_shutdown(shutdown_latch());
+    record_shutdown_source(shutdown_latch(), ShutdownSource::InProcessRequest);
+}
+
+/// What asked this process's worker loops to stop. Logged once, at info level, before the loops
+/// wind down and send their `offline` heartbeat — a worker that stopped on, say, an unexpected
+/// stdin EOF used to exit 0 with no line saying why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShutdownSource {
+    /// Ctrl-C (SIGINT on unix, the console control handler on Windows).
+    CtrlC,
+    /// SIGTERM (unix).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    Terminate,
+    /// A supervised Windows child's stdin reached EOF: its parent closed (or never held) the pipe.
+    #[cfg_attr(unix, allow(dead_code))]
+    ParentStdinClosed,
+    /// The embedding process called [`request_shutdown`].
+    InProcessRequest,
+}
+
+impl ShutdownSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::CtrlC => "ctrl_c",
+            Self::Terminate => "sigterm",
+            Self::ParentStdinClosed => "parent_stdin_closed",
+            Self::InProcessRequest => "in_process_request",
+        }
+    }
+}
+
+/// Latch shutdown on behalf of `source`, logging the source the first time the latch is set.
+/// Returns whether this call was the one that latched it.
+fn record_shutdown_source(
+    latch: &tokio::sync::watch::Sender<bool>,
+    source: ShutdownSource,
+) -> bool {
+    let first = !*latch.borrow();
+    if first {
+        tracing::info!(
+            event = "worker_shutdown_requested",
+            source = source.as_str(),
+            "SceneWorks worker: shutdown requested ({}); stopping worker loops",
+            source.as_str()
+        );
+    }
+    latch_shutdown(latch);
+    first
 }
 
 /// Whether [`request_shutdown`] (or a process shutdown signal) has latched shutdown.
@@ -1095,8 +1118,8 @@ async fn shutdown_signal() {
     WATCHER.get_or_init(|| {
         let latch = shutdown_latch().clone();
         crate::load_progress::spawn(async move {
-            wait_for_process_shutdown_source().await;
-            latch_shutdown(&latch);
+            let source = wait_for_process_shutdown_source().await;
+            record_shutdown_source(&latch, source);
         });
     });
     let mut receiver = shutdown_latch().subscribe();
@@ -1114,18 +1137,19 @@ async fn wait_for_shutdown_latch(receiver: &mut tokio::sync::watch::Receiver<boo
     }
 }
 
-async fn wait_for_process_shutdown_source() {
+async fn wait_for_process_shutdown_source() -> ShutdownSource {
     #[cfg(unix)]
     {
         match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
             Ok(mut term) => {
                 tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = term.recv() => {}
+                    _ = tokio::signal::ctrl_c() => ShutdownSource::CtrlC,
+                    _ = term.recv() => ShutdownSource::Terminate,
                 }
             }
             Err(_) => {
                 let _ = tokio::signal::ctrl_c().await;
+                ShutdownSource::CtrlC
             }
         }
     }
@@ -1142,11 +1166,12 @@ async fn wait_for_process_shutdown_source() {
         // workers via the `SCENEWORKS_WORKER_CHILD` marker the supervisor sets.
         if sceneworks_core::env_util::env_flag("SCENEWORKS_WORKER_CHILD", false) {
             tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = wait_for_parent_stdin_close() => {}
+                _ = tokio::signal::ctrl_c() => ShutdownSource::CtrlC,
+                _ = wait_for_parent_stdin_close() => ShutdownSource::ParentStdinClosed,
             }
         } else {
             let _ = tokio::signal::ctrl_c().await;
+            ShutdownSource::CtrlC
         }
     }
 }
@@ -1237,15 +1262,10 @@ fn emit_event(event: &str, payload: Value) {
     emit_event_value(Level::INFO, value);
 }
 
-/// Stack reserved for the outermost worker future.
-///
-/// The worker dispatch future contains every platform-compiled job handler. Windows executable
-/// main threads have a smaller default stack than macOS/Linux, so polling that future directly
-/// from `#[tokio::main]` can overflow before a claimed job reaches its first network transfer.
-/// Keep this explicit rather than relying on a linker-specific `/STACK` flag or Tokio's runtime
-/// worker-thread setting, neither of which changes the stack used by `Runtime::block_on`.
 pub const WORKER_ENTRY_STACK_BYTES: usize = 8 * 1024 * 1024;
-pub const WORKER_ENTRY_THREAD_NAME: &str = "sceneworks-worker-entry";
+const _: () =
+    assert!(WORKER_ENTRY_STACK_BYTES == sceneworks_core::worker_scope::WORKER_ENTRY_STACK_BYTES);
+pub use sceneworks_core::worker_scope::WORKER_ENTRY_THREAD_NAME;
 
 /// Construct the Tokio runtime and the complete worker future on a named, explicitly sized thread.
 ///
@@ -1295,6 +1315,14 @@ pub async fn run() -> WorkerResult<()> {
         &settings,
         utility_job_scope(std::env::var("SCENEWORKS_UTILITY_JOBS").ok().as_deref()),
     )?;
+    // REG-3: the linked engine is authoritative at runtime — fail closed on startup if the
+    // embedded sga.capabilities/2 export disagrees with this build's linked registry.
+    #[cfg(native_lane)]
+    engine_capability_facts::verify_linked_runtime_against_embedded_export().map_err(|error| {
+        WorkerError::Engine(format!(
+            "REG-3 runtime capability authority check failed: {error}"
+        ))
+    })?;
     // Only the top-level worker process performs conversion recovery. It runs before any utility
     // children are spawned, and the lifecycle lock excludes independently running finalizers.
     // Child restarts must never sweep while sibling utility workers may be converting.
@@ -1730,6 +1758,29 @@ enum JobOutcome {
     ShutdownDuringJob,
 }
 
+/// A private claim receipt. The portable binding is deliberately separate from the public job
+/// snapshot and its payload; it must not be persisted in a share or emitted in a job event.
+struct ClaimedJob {
+    job: JobSnapshot,
+    portable_model_binding: Option<PortableRouteBinding>,
+    execution_claim_capability: Option<String>,
+    attempt_id: Option<String>,
+    attempt_token: Option<String>,
+    exact_replay_expected: Option<sceneworks_core::execution_receipt::TrustedExecutionReceipt>,
+}
+
+/// Runtime backend advertised to the private portable-source claim. The worker repeats this
+/// check at its pre-loader guard; the server cannot select a different backend's artifact closure.
+fn portable_runtime_backend(settings: &Settings) -> &'static str {
+    if settings.gpu_id == "mlx" {
+        "mlx"
+    } else if cfg!(feature = "backend-candle") && !is_cpu_worker(&settings.gpu_id) {
+        "candle"
+    } else {
+        "cpu"
+    }
+}
+
 /// Run one claimed job while keeping shutdown observable WITHOUT dropping the in-flight future
 /// (sc-8845, F-043).
 ///
@@ -1754,11 +1805,59 @@ async fn run_job_with_shutdown(
     api: &ApiClient,
     settings: &Settings,
     http_client: &reqwest::Client,
-    job: JobSnapshot,
+    claimed: ClaimedJob,
 ) -> JobOutcome {
-    let job_id = job.id.clone();
+    let capability = claimed.execution_claim_capability.clone();
+    let attempt = crate::generation_lane::staging::AttemptContext::from_claim(
+        claimed.attempt_id.clone(),
+        claimed.attempt_token.clone(),
+    );
+    progress::with_active_attempt(
+        Some(attempt),
+        with_execution_claim_capability(
+            capability,
+            progress::with_job_settings(
+                settings.clone(),
+                run_job_with_shutdown_scoped(api, settings, http_client, claimed),
+            ),
+        ),
+    )
+    .await
+}
+
+async fn run_job_with_shutdown_scoped(
+    api: &ApiClient,
+    settings: &Settings,
+    http_client: &reqwest::Client,
+    claimed: ClaimedJob,
+) -> JobOutcome {
+    let job_id = claimed.job.id.clone();
     let shutdown = gen_core::CancelFlag::new();
-    let job_future = run_utility_job(api, settings, http_client, job, shutdown.clone());
+    let project_id = claimed
+        .job
+        .project_id
+        .as_deref()
+        .or_else(|| claimed.job.payload.get("projectId").and_then(Value::as_str));
+    let project_root = project_id.and_then(|project_id| {
+        ProjectStore::new(settings.data_dir.clone(), "worker")
+            .get_project(project_id)
+            .ok()
+            .map(|project| PathBuf::from(project.path))
+    });
+    let job_future = with_execution_project_root(
+        project_root,
+        with_exact_replay_expected(
+            claimed.exact_replay_expected,
+            run_utility_job(
+                api,
+                settings,
+                http_client,
+                claimed.job,
+                claimed.portable_model_binding,
+                shutdown.clone(),
+            ),
+        ),
+    );
     tokio::pin!(job_future);
 
     tokio::select! {
@@ -1806,7 +1905,10 @@ async fn register_worker_with_retry(
     let mut attempt = 0_u32;
     loop {
         match register_worker(api, settings, gpu).await {
-            Ok(_) => return Ok(()),
+            Ok(_) => {
+                portable_source_claims::start_background_inventory(settings.clone());
+                return Ok(());
+            }
             Err(error) => {
                 attempt = attempt.saturating_add(1);
                 let delay = retry_delay(settings.poll_seconds, attempt);
@@ -1839,13 +1941,17 @@ async fn poll_once(
     settings: &Settings,
     idle_heartbeat: &mut IdleHeartbeat,
     health: &GpuHealth,
-) -> WorkerResult<Option<JobSnapshot>> {
+) -> WorkerResult<Option<ClaimedJob>> {
     // sc-7824 (epic 7819): pick up a live GPU-memory-limit change here, before claiming the next
     // job, so a Settings slider move applies between jobs (not mid-flight) with no worker restart.
     // No-op unless this is the MLX worker and the desktop has written the live-handoff file.
     if settings.gpu_id == "mlx" {
         generator_cache::sync_gpu_memory_limit(&settings.config_dir);
     }
+    // A local utility selection can be outside every registered catalog. Only the API knows
+    // which exact closure a pending request needs, so prove private path-free challenges before
+    // the next claim. Hashing runs off the poller's async executor.
+    poll_portable_source_challenges(api, settings).await;
     if idle_heartbeat.should_send() {
         // sc-16260: an unusable GPU reports `unhealthy` + the host-side remedy here instead of
         // `idle`. It keeps heartbeating on the same cadence — the process IS alive, it must stay
@@ -1877,7 +1983,10 @@ async fn poll_once(
             "/api/v1/jobs/claim",
             &ClaimRequest {
                 worker_id: settings.worker_id.clone(),
-                extra: BTreeMap::new(),
+                portable_model_binding_version: Some(PORTABLE_MODEL_BINDING_VERSION),
+                portable_backend: Some(portable_runtime_backend(settings).to_owned()),
+                portable_platform: Some(std::env::consts::OS.to_owned()),
+                extra: portable_worker_proof_extra(settings),
             },
         )
         .await?;
@@ -1885,7 +1994,14 @@ async fn poll_once(
         tokio::time::sleep(Duration::from_secs(settings.poll_seconds)).await;
         return Ok(None);
     };
-    Ok(Some(job))
+    Ok(Some(ClaimedJob {
+        job,
+        portable_model_binding: claim.portable_model_binding,
+        execution_claim_capability: claim.execution_claim_capability,
+        attempt_id: claim.attempt_id,
+        attempt_token: claim.attempt_token,
+        exact_replay_expected: claim.exact_replay_expected,
+    }))
 }
 
 struct IdleHeartbeat {
@@ -1910,21 +2026,32 @@ impl IdleHeartbeat {
     }
 }
 
+pub use sceneworks_core::worker_scope::api_utility_supports_image_analysis;
+
 async fn register_worker(
     api: &ApiClient,
     settings: &Settings,
     gpu: &DiscoveredGpu,
 ) -> WorkerResult<WorkerSnapshot> {
+    let mut capabilities = worker_capabilities(gpu);
+    if settings.api_local_proof.is_some()
+        && gpu.id == "cpu"
+        && capabilities.contains(&WorkerCapability::FrameExtract)
+    {
+        capabilities.push(WorkerCapability::ImageAiAnalysis);
+    }
     api.post_json(
         "/api/v1/workers/register",
         &WorkerRegisterRequest {
             worker_id: settings.worker_id.clone(),
             gpu_id: gpu.id.clone(),
+            platform: Some(std::env::consts::OS.to_owned()),
+            portable_source_claims: Some(Vec::new()),
             gpu_name: Some(gpu.name.clone()),
-            capabilities: worker_capabilities(gpu),
-            loaded_models: Vec::new(),
+            capabilities,
+            loaded_models: crate::refine_model_cache::loaded_models(),
             utilization: gpu.utilization.clone(),
-            extra: BTreeMap::new(),
+            extra: portable_worker_proof_extra(settings),
         },
     )
     .await
@@ -1949,6 +2076,34 @@ pub(crate) async fn heartbeat(
     heartbeat_with_reason(api, settings, status, current_job_id, None).await
 }
 
+/// When this process last sent a heartbeat for each worker id. Keepalive wrappers schedule against
+/// it so a run of short wrapped tasks keeps the worker's real cadence: before this, every
+/// [`progress::heartbeat_while_blocking`] call started a fresh interval and skipped its immediate
+/// tick, so a loop of sub-interval hashes (verifying a resumed Wan2.2 14B download's shards, ~3s
+/// each) never heartbeated at all and was swept exactly 90s after its claim.
+static LAST_HEARTBEAT_SENT: std::sync::OnceLock<
+    std::sync::Mutex<HashMap<String, tokio::time::Instant>>,
+> = std::sync::OnceLock::new();
+
+fn last_heartbeat_sent_map() -> &'static std::sync::Mutex<HashMap<String, tokio::time::Instant>> {
+    LAST_HEARTBEAT_SENT.get_or_init(Default::default)
+}
+
+pub(crate) fn note_heartbeat_sent(worker_id: &str) {
+    last_heartbeat_sent_map()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(worker_id.to_owned(), tokio::time::Instant::now());
+}
+
+pub(crate) fn last_heartbeat_sent(worker_id: &str) -> Option<tokio::time::Instant> {
+    last_heartbeat_sent_map()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(worker_id)
+        .copied()
+}
+
 /// [`heartbeat`] plus the `status_reason` a [`WorkerStatus::Unhealthy`] worker carries
 /// (sc-16260) — the host-side remedy, so the Queue screen can explain a stalled queue.
 ///
@@ -1962,24 +2117,48 @@ pub(crate) async fn heartbeat_with_reason(
     current_job_id: Option<&str>,
     status_reason: Option<String>,
 ) -> WorkerResult<()> {
+    // Busy workers keep heartbeating while a job runs; probe in the background so their local
+    // app-managed bytes can authorize a new queued request without waiting for that job to end.
+    poll_portable_source_challenges(api, settings).await;
     // Capture the label before `status` is moved into the request, for the log line.
     let status_label = status.as_str().to_owned();
-    let outcome: WorkerResult<WorkerSnapshot> = api
-        .post_json(
-            &format!("/api/v1/workers/{}/heartbeat", settings.worker_id),
-            &WorkerHeartbeatRequest {
-                status,
-                current_job_id: current_job_id.map(str::to_owned),
-                loaded_models: Vec::new(),
-                utilization: gpu_utilization(&settings.gpu_id).await,
-                status_reason,
-                extra: BTreeMap::new(),
-            },
-        )
-        .await;
+    portable_source_claims::refresh_background_inventory(settings.clone());
+    let mut portable_claims = portable_source_claims::pending_inventory_claims(&settings.worker_id);
+    let mut request = WorkerHeartbeatRequest {
+        status,
+        current_job_id: current_job_id.map(str::to_owned),
+        loaded_models: crate::refine_model_cache::loaded_models(),
+        utilization: gpu_utilization(&settings.gpu_id).await,
+        status_reason,
+        portable_source_claims: portable_claims.as_ref().map(|(_, claims)| claims.clone()),
+        extra: portable_worker_proof_extra(settings),
+    };
+    let path = format!("/api/v1/workers/{}/heartbeat", settings.worker_id);
+    let mut outcome: WorkerResult<WorkerSnapshot> = api.post_json(&path, &request).await;
+    // A restarted API holds no claims proven under this worker's key: republish the whole
+    // inventory once, in this same heartbeat, instead of waiting for it to change.
+    if matches!(
+        &outcome,
+        Err(WorkerError::Api { code: Some(code), .. })
+            if code == sceneworks_core::model_artifacts::portable_binding::PORTABLE_SOURCE_CLAIMS_REQUIRED_CODE
+    ) {
+        let (generation, claims) =
+            portable_source_claims::inventory_claims_for_republication(&settings.worker_id);
+        request.portable_source_claims = Some(claims.clone());
+        portable_claims = Some((generation, claims));
+        outcome = api.post_json(&path, &request).await;
+    }
     match outcome {
-        Ok(_) => Ok(()),
+        Ok(_) => {
+            note_heartbeat_sent(&settings.worker_id);
+            if let Some((generation, _)) = portable_claims {
+                portable_source_claims::mark_inventory_published(&settings.worker_id, generation);
+            }
+            Ok(())
+        }
         Err(WorkerError::Http(error)) => {
+            // Attempted on schedule: the cadence continues from here and the next tick retries.
+            note_heartbeat_sent(&settings.worker_id);
             emit_event_value(
                 Level::ERROR,
                 json!({
@@ -2035,13 +2214,14 @@ async fn run_placeholder_job(
         // instead of being dropped `running`. Checked before the user-cancel GET so a graceful quit
         // is honored even if the snapshot fetch is momentarily failing.
         let shutting_down = shutdown.is_cancelled();
-        let snapshot_cancel = if shutting_down {
+        let oom_cancel = crate::memory_guard::oom_cancel_requested();
+        let snapshot_cancel = if shutting_down || oom_cancel {
             false
         } else {
             let snapshot: JobSnapshot = api.get_json(&format!("/api/v1/jobs/{}", job.id)).await?;
             snapshot.cancel_requested
         };
-        if shutting_down || snapshot_cancel {
+        if shutting_down || oom_cancel || snapshot_cancel {
             let message = if shutting_down {
                 "Worker shut down before the job completed."
             } else {
@@ -2071,7 +2251,16 @@ async fn run_placeholder_job(
             progress_payload(status, stage, progress, message, None, None, None),
         )
         .await?;
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        #[cfg(test)]
+        let step_delay = job
+            .payload
+            .get("testStepDelayMs")
+            .and_then(Value::as_u64)
+            .map(Duration::from_millis)
+            .unwrap_or_else(|| Duration::from_millis(1500));
+        #[cfg(not(test))]
+        let step_delay = Duration::from_millis(1500);
+        tokio::time::sleep(step_delay).await;
     }
 
     let mut result = JsonObject::new();
@@ -2128,13 +2317,6 @@ mod manifest_pins;
 
 #[cfg(test)]
 mod architecture_tests;
-
-// Source-level drift guard for the bespoke candle preview wiring (epic 16948, sc-16962). Deliberately
-// NOT cfg-gated to `backend-candle`: the lanes it guards are, and both candle CI lanes are
-// dispatch-only, so a compiled test over them would never run on an ordinary PR — exactly when the
-// "make it compile with `preview: Default::default()`" regression lands.
-#[cfg(test)]
-mod candle_preview_wiring_tests;
 
 // The epic-17625 regression gate (sc-17637, AC9): no new job-time download, no new
 // `<data_dir>/cache` weight destination. Deliberately NOT cfg-gated for the same reason as the guard

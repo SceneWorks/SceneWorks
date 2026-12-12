@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { buildImageJobRequest, imageJobReferences } from "./imageJobRequest.js";
+import { buildImageJobRequest, imageJobReferences, imageRewriteReferenceIds } from "./imageJobRequest.js";
 import { serializeCaption } from "./ideogramCaption.js";
+import { createImageRequestBuilder, createPromptComposer } from "./screens/imageStudio/imageRequestPlan.js";
 
 // sc-11219 (F-031): the batch job-request builder used to be a hand-copied twin of the single
 // Generate payload that had DRIFTED — the batch copy dropped the top-level `referenceAssetId`
@@ -37,7 +38,6 @@ function img2imgPidState(overrides = {}) {
     characterId: null,
     characterLookId: null,
     multiReference: false,
-    sourceWithMultiReference: false,
     editSecondPair: null,
     sourceAssetId: null,
     controlPreprocessSourceId: null,
@@ -69,8 +69,8 @@ function img2imgPidState(overrides = {}) {
     flashAttn: true,
     promptEnhance: false,
     enhancePrompt: false,
-    precisionToggle: false,
-    bf16Precision: false,
+
+
     showTierPicker: false,
     quantTier: "default",
     showPidToggle: true,
@@ -96,11 +96,49 @@ function img2imgPidState(overrides = {}) {
   };
 }
 
+it.each([
+  ["krea_2", false], ["flux2_dev", true], ["flux3", true], ["moss_image_base", true],
+])("dataset edits replace all old reference slots and native prompt batches for %s", (model, multiReference) => {
+  const settings = img2imgPidState({
+    mode: "edit_image", model, selectedModel: { id: model, family: model === "moss_image_base" ? "moss_image" : model }, multiReference,
+    count: 4, sourceAssetId: "old", editSecondPair: ["old", "second"],
+    referenceAssetIds: ["old", "second"], referenceAssetId: "old", mossImageEdit: {},
+    flux3ReferenceIds: ["old", "second"],
+  });
+  const mossEdit = model === "moss_image_base";
+  const builder = createImageRequestBuilder({
+    settings, mossEdit, mossPromptBatch: ["old prompt", "other old prompt"], promptCharLimit: 4000,
+    composeJobPrompt: createPromptComposer({ generalStack: [], selectedModel: settings.selectedModel }),
+  });
+  const request = builder.buildBatchJobRequest("Keep {{red|blue}}", { editSourceAssetId: "dataset-source" });
+  expect(request).toMatchObject({ prompt: "Keep {{red|blue}}", count: 1 });
+  expect(request.prompts).toBeUndefined();
+  expect(request.sourceAssetId || request.referenceAssetIds[0]).toBe("dataset-source");
+  expect(JSON.stringify(request)).not.toContain('"old"');
+  expect(JSON.stringify(request)).not.toContain('"second"');
+  expect(request.referenceAssetId).toBeFalsy();
+});
+
+it.each(["crop", "pad"])("preserves %s for Edit, ordered Character and dataset requests", (fitMode) => {
+  for (const model of ["minimax_h3_image", "qwen_image_2_1", "flux3_klein", "moss_image_sft", "krea_2"]) {
+    const settings = img2imgPidState({ mode: "edit_image", model, selectedModel: { id: model },
+      sourceAssetId: "source", referenceAssetIds: ["source"], multiReference: true,
+      fitMode, mossImageEdit: {}, supportsImg2img: false });
+    expect(buildImageJobRequest(settings).fitMode).toBe(fitMode);
+    const builder = createImageRequestBuilder({ settings, mossEdit: model === "moss_image_sft",
+      composeJobPrompt: (prompt) => prompt });
+    expect(builder.buildBatchJobRequest("edit", { editSourceAssetId: "dataset-image" }).fitMode).toBe(fitMode);
+  }
+  expect(buildImageJobRequest(img2imgPidState({ mode: "character_image", model: "flux3_klein",
+    selectedModel: { id: "flux3_klein" }, orderedCharacterReferences: true,
+    referenceAssetIds: ["character"], fitMode })).fitMode).toBe(fitMode);
+});
+
 describe("buildImageJobRequest", () => {
   it("sends original layout and attachment ids identically for single and batch overrides", () => {
     const flux3Layout = { version: 1, boxes: [{ id: "remove", desc: "vase", from: "ref_image_0",
       reference_id: "instance-b", src_bbox: [0, -0.123456789012345, 1, 1], tgt_bbox: null }] };
-    const state = img2imgPidState({ model: "flux3_klein", mode: "edit_image", multiReference: true,
+    const state = img2imgPidState({ model: "flux3_klein", selectedModel: { id: "flux3_klein", family: "flux3", type: "image" }, mode: "edit_image", multiReference: true,
       supportsImg2img: false, referenceAssetIds: ["same", "same"], flux3Layout,
       flux3ReferenceIds: ["instance-a", "instance-b"] });
     const single = buildImageJobRequest(state);
@@ -109,7 +147,8 @@ describe("buildImageJobRequest", () => {
     expect(batch.advanced.flux3_layout).toEqual(single.advanced.flux3_layout);
     expect(batch.advanced.flux3_reference_ids).toEqual(["instance-a", "instance-b"]);
     expect(batch.referenceAssetIds).toEqual(["same", "same"]);
-    const unrelated = buildImageJobRequest({ ...state, model: "flux2_dev" });
+    const unrelated = buildImageJobRequest({ ...state, model: "flux2_dev",
+      selectedModel: { id: "flux2_dev", family: "flux2", type: "image" } });
     expect(unrelated.advanced).not.toHaveProperty("flux3_layout");
     expect(unrelated.advanced).not.toHaveProperty("flux3_reference_ids");
   });
@@ -124,8 +163,6 @@ describe("buildImageJobRequest", () => {
       { sourceAssetId: null, referenceAssetIds: ["source", "second"], referenceAssetId: null }],
     ["multi-reference edit", { mode: "edit_image", multiReference: true, sourceAssetId: "hidden", referenceAssetIds: ["first", "second"] },
       { sourceAssetId: null, referenceAssetIds: ["first", "second"], referenceAssetId: null }],
-    ["source plus references", { mode: "edit_image", sourceWithMultiReference: true, sourceAssetId: "source", referenceAssetIds: ["reference"] },
-      { sourceAssetId: "source", referenceAssetIds: ["reference"], referenceAssetId: null }],
     ["character over img2img", { mode: "character_image", referenceAssetId: "character", supportsImg2img: true },
       { sourceAssetId: null, referenceAssetIds: undefined, referenceAssetId: "character" }],
     ["img2img over hidden character", { referenceAssetId: "hidden-character", supportsImg2img: true },
@@ -134,6 +171,19 @@ describe("buildImageJobRequest", () => {
     const state = img2imgPidState({ supportsImg2img: false, ...overrides });
     expect(imageJobReferences(state)).toEqual(expected);
     expect(buildImageJobRequest(state)).toMatchObject(expected);
+  });
+  it.each([
+    ["retained reference, model without img2img (H3-Image t2i)",
+      { referenceAssetId: "retained", supportsImg2img: false }, []],
+    ["retained reference, control source, t2i without img2img",
+      { referenceAssetId: "retained", controlPreprocessSourceId: "control" }, []],
+    ["img2img start image", { supportsImg2img: true }, ["start-image-asset"]],
+    ["single edit source", { mode: "edit_image", sourceAssetId: "source" }, ["source"]],
+    ["edit with ordered references",
+      { mode: "edit_image", multiReference: true, referenceAssetIds: ["first", "second"] }, ["first", "second"]],
+  ])("grounds the prompt expander in the sent references only: %s", (_label, overrides, expected) => {
+    const state = img2imgPidState({ supportsImg2img: false, ...overrides });
+    expect(imageRewriteReferenceIds(imageJobReferences(state), state.mode)).toEqual(expected);
   });
   it("emits Hires.fix only when enabled and preserves inherit semantics", () => {
     const enabled = buildImageJobRequest(
@@ -193,24 +243,19 @@ describe("buildImageJobRequest", () => {
     expect(esrgan.upscale).toEqual({ enabled: true, factor: 4, engine: "real-esrgan" });
   });
 
-  it("keeps Mage Edit's required source separate from its ordered optional references", () => {
-    const request = buildImageJobRequest(
-      img2imgPidState({
-        mode: "edit_image",
-        model: "mage_flow_edit",
-        sourceWithMultiReference: true,
-        sourceAssetId: "source",
-        referenceAssetIds: ["reference-b", "reference-a"],
-      }),
-    );
-    expect(request.sourceAssetId).toBe("source");
-    expect(request.referenceAssetIds).toEqual(["reference-b", "reference-a"]);
-  });
-
   it("routes the img2img reference to the top-level referenceAssetId on an img2img model", () => {
     // The branch the drifted batch copy dropped (it hardcoded character-only referenceAssetId).
     const request = buildImageJobRequest(img2imgPidState());
     expect(request.referenceAssetId).toBe("start-image-asset");
+  });
+
+  it("captures the reference name for queued-job errors only when it belongs to the emitted img2img input", () => {
+    const details = { assetId: "start-image-asset", name: "Portrait reference", filePath: "assets/uploads/portrait.jpg" };
+    const state = img2imgPidState({ imageReferenceDetails: details });
+    expect(buildImageJobRequest(state).advanced.imageReference).toEqual(details);
+    for (const overrides of [{ supportsImg2img: false }, { mode: "character_image" }, { img2imgReferenceAssetId: "other" }]) {
+      expect(buildImageJobRequest({ ...state, ...overrides }).advanced.imageReference).toBeUndefined();
+    }
   });
 
   it("emits advanced.strength for the img2img trio (dropped by the drifted batch copy)", () => {

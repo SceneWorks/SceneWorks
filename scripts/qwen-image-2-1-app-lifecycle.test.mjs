@@ -146,9 +146,11 @@ test("reusable app workflow selects one exact app runner while preserving immuta
 
 function assertDispatcherIsolation(workflow) {
   assert.match(workflow, /profile:[\s\S]*?default: catalog/);
+  assert.match(workflow, /profile:[\s\S]*?- flux1-owner-worker-proof[\s\S]*?default: catalog/);
   assert.match(workflow, /uses: \.\/\.github\/workflows\/qwen-image-2-1-app-lifecycle.yml\n    with:\n      source_sha: \$\{\{ inputs.ref \}\}/);
   assert.match(workflow, /uses: \.\/\.github\/workflows\/iris-mlx-real-weights.yml\n    with:\n      source_sha: \$\{\{ inputs.ref \}\}/);
   assert.match(workflow, /uses: \.\/\.github\/workflows\/flux3-image-klein-app-lifecycle\.yml\n    with:\n      source_sha: \$\{\{ inputs\.ref \}\}/);
+  assert.match(workflow, /uses: \.\/\.github\/workflows\/flux1-owner-worker-proof\.yml\n    with:\n      source_sha: \$\{\{ inputs\.ref \}\}/);
   assert.match(workflow, /uses: \.\/\.github\/workflows\/supra2-mlx-real-weights\.yml\n    with:\n      source_sha: \$\{\{ inputs\.ref \}\}/);
   assert.match(workflow, /inference_sha: \$\{\{ inputs\.inference_sha \}\}/);
   assert.match(workflow, /qwen_app_runner_target:[\s\S]*?options:\s*\n\s*- primary\s*\n\s*- secondary[\s\S]*?default: primary/);
@@ -156,32 +158,41 @@ function assertDispatcherIsolation(workflow) {
   const jobsText = workflow.slice(workflow.indexOf("\njobs:\n"));
   const headers = [...jobsText.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)];
   const jobs = headers.map((match) => match[1]);
-  assert.deepEqual(jobs, ["moss-selector-preflight", "moss-training-acceptance", "flux3-app-lifecycle", "flux3-terminal-host", "flux3-terminal-queue", "load-progress-selector", "load-progress-acceptance", "qwen-app-lifecycle", "iris-mlx-real-weights", "supra2-mlx-real-weights", "mlx", "candle"], "all dispatcher jobs must have an explicit profile gate");
+  assert.deepEqual(jobs, ["moss-selector-preflight", "moss-training-acceptance", "flux3-app-lifecycle", "flux1-owner-worker-proof", "flux3-terminal-host", "flux3-terminal-queue", "load-progress-selector", "load-progress-acceptance", "tier2-ab-selector", "tier2-ab", "pag-acceptance", "qwen-app-lifecycle", "iris-mlx-real-weights", "supra2-mlx-real-weights", "prompt-builder-tiles", "mlx", "candle"], "all dispatcher jobs must have an explicit profile gate");
   const jobBlock = (name) => {
     const index = jobs.indexOf(name), header = headers[index];
     return header && jobsText.slice(header.index + header[0].length, headers[index + 1]?.index);
   };
-  const runs = (profile, backend, runMoss = false) => jobs.filter((job) => {
+  const runs = (profile, backend, runMoss = false, tier2Suite = "tier2-ab") => jobs.filter((job) => {
     const expression = /^    if: (.+)$/m.exec(jobBlock(job))?.[1];
     assert.ok(expression, `missing ${job} dispatch predicate`);
     // GitHub permits both a bare job expression and its explicit ${{ ... }} form.
     const predicate = expression.match(/^\$\{\{ (.+) \}\}$/)?.[1] ?? expression;
     const inputs = { profile, backend, run_moss_training_acceptance: runMoss };
-    const condition = predicate.replaceAll("needs.moss-selector-preflight.outputs.enabled", "moss_enabled");
+    const condition = predicate
+      .replaceAll("needs.moss-selector-preflight.outputs.enabled", "moss_enabled")
+      .replaceAll("needs.tier2-ab-selector.outputs.suite", "tier2_suite");
     // Evaluate only the tiny predicate grammar, never a workflow step or command.
     assert.match(condition, /^[a-z0-9_. '=()&|!-]+$/);
-    return Function("inputs", "moss_enabled", "github", `return (${condition})`)(inputs, String(runMoss), {event_name:"workflow_dispatch"});
+    return Function("inputs", "moss_enabled", "tier2_suite", "github", `return (${condition})`)(inputs, String(runMoss), tier2Suite, {event_name:"workflow_dispatch"});
   });
   assert.doesNotMatch(workflow, /moss-reference-maintenance:|moss-upstream-reference:|moss-dispatch:|moss-edit-terminal:/);
   for (const backend of ["mlx", "candle"]) {
       assert.deepEqual(runs("catalog", backend, true), ["moss-selector-preflight", "moss-training-acceptance"], "training must skip all other device and publication jobs");
       assert.deepEqual(runs("qwen-image-2-1-app-lifecycle", backend), ["moss-selector-preflight", "qwen-app-lifecycle"], "app proof must skip all catalog mutation steps");
       assert.deepEqual(runs("flux3-image-klein-app-lifecycle", backend), ["moss-selector-preflight", "flux3-app-lifecycle"], "FLUX3 proof must skip all catalog mutation steps");
+      assert.deepEqual(runs("flux1-owner-worker-proof", backend), ["moss-selector-preflight", "flux1-owner-worker-proof"], "FLUX.1 owner proof must skip all catalog mutation steps");
       assert.deepEqual(runs("iris-mlx-real-weights", backend), ["moss-selector-preflight", "iris-mlx-real-weights"], "Iris evidence must skip all catalog mutation steps");
       assert.deepEqual(runs("supra2-mlx-real-weights", backend), ["moss-selector-preflight", "supra2-mlx-real-weights"], "Supra2 evidence must skip all catalog mutation steps");
+      assert.deepEqual(runs("prompt-builder-tiles", backend), ["moss-selector-preflight", "prompt-builder-tiles"], "SW-7481 tile rendering must skip all catalog mutation steps");
       assert.deepEqual(runs("flux3-image-klein-terminal-host", backend), ["moss-selector-preflight", "flux3-terminal-host"], "FLUX3 terminal host step must skip all catalog mutation steps");
       assert.deepEqual(runs("flux3-image-klein-terminal-queue", backend), ["moss-selector-preflight", "flux3-terminal-queue"], "FLUX3 queue must skip all catalog mutation steps");
       assert.deepEqual(runs("load-progress-acceptance", backend), ["moss-selector-preflight", "load-progress-selector", "load-progress-acceptance"], "load progress must skip catalog walks, campaigns and publication");
+      assert.deepEqual(runs("tier2-ab", backend), ["moss-selector-preflight", "tier2-ab-selector", "tier2-ab"], "SW-7033 A/B must skip catalog walks, campaigns and publication");
+      for (const suite of ["pag-acceptance", "nag-acceptance"]) {
+        assert.deepEqual(runs("tier2-ab", backend, false, suite), ["moss-selector-preflight", "tier2-ab-selector", "tier2-ab", "pag-acceptance"], `${suite} must skip catalog walks, campaigns and publication`);
+        assert.deepEqual(runs("catalog", backend, false, suite), ["moss-selector-preflight", backend], `${suite} cannot override the catalog profile`);
+      }
       assert.deepEqual(runs("catalog", backend), ["moss-selector-preflight", backend], "default catalog contract must remain unchanged");
       assert.deepEqual(runs("", backend), ["moss-selector-preflight", backend], "omitted profile preserves catalog behavior");
       // Preserve bounded SDXL profile isolation.
@@ -197,6 +208,9 @@ test("registered dispatcher isolates app proof from both catalog lanes and their
   assertDispatcherIsolation(workflow);
   const guard = "(inputs.profile == '' || inputs.profile == 'catalog') && ";
   const mutants = [workflow.replace(guard, ""), workflow.replaceAll(guard, ""), workflow.replace("inputs.profile == 'qwen-image-2-1-app-lifecycle'", "inputs.backend == 'mlx'"), workflow.replace("default: catalog", "default: qwen-image-2-1-app-lifecycle"), workflow.replaceAll("needs.moss-selector-preflight.outputs.enabled != 'true' && ", ""), workflow.replace("source_sha: ${{ inputs.ref }}", "source_sha: ${{ github.ref }}"), workflow.replace("runner_target: ${{ inputs.qwen_app_runner_target }}", "runner_target: primary"), workflow + "\n  publish:\n    if: ${{ inputs.backend == 'mlx' }}\n    runs-on: ubuntu-latest\n", workflow + "\n  unguarded-publish:\n    runs-on: ubuntu-latest\n"];
+  const pag = "needs.tier2-ab-selector.outputs.suite == 'pag-acceptance'";
+  const nag = "needs.tier2-ab-selector.outputs.suite == 'nag-acceptance'";
+  mutants.push(workflow.replace(nag, pag), workflow.replace(`(${pag} || ${nag})`, `${pag} || ${nag}`));
   for (const [index, mutant] of mutants.entries()) {
     assert.notEqual(mutant, workflow, "each mutation must change the dispatcher");
     assert.throws(() => assertDispatcherIsolation(mutant), `dispatcher mutant ${index} must fail`);

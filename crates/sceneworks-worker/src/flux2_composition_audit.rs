@@ -72,16 +72,18 @@ fn memory_strategy<'a>(registry: &'a ProviderRegistry, id: &str) -> Option<&'a M
 /// `flux2_dev` is this one" is decided by identity, not by a transcribed copy of the descriptor
 /// that would go stale the first time an unrelated field moved.
 fn provider_only_registry() -> ProviderRegistry {
-    runtime_cuda::providers::flux2::register_providers(ProviderRegistryBuilder::new())
-        .build()
-        .expect("candle-gen-flux2's own registrations must form a valid registry")
+    crate::inference_runtime::cuda::calibration::flux2::register_providers(
+        ProviderRegistryBuilder::new(),
+    )
+    .build()
+    .expect("candle-gen-flux2's own registrations must form a valid registry")
 }
 
 /// Where the `register_providers` above is actually DEFINED, re-exports notwithstanding.
 ///
 /// The one hole an identity comparison alone leaves open, and it is not a small one: the control is
-/// reached through `runtime_cuda::providers::flux2`, which is `candle-gen-catalog`'s own
-/// `pub use candle_gen_flux2 as flux2` — the crate this module exists to police owns the alias on
+/// reached through `runtime_cuda::calibration::flux2`, which re-exports `candle-gen-catalog`'s
+/// `candle_gen_flux2` — the crate this module exists to police owns the alias on
 /// BOTH sides of every comparison. Re-point it at a wrapper that registers `flux2_dev` and the two
 /// sides move together and stay green.
 ///
@@ -91,7 +93,9 @@ fn provider_only_registry() -> ProviderRegistry {
 /// cannot rewrite it (verified: a `pub use inner as aliased` renders `krate::inner::f` through
 /// both spellings). So this names the crate the control genuinely came from.
 fn control_registrar_definition() -> &'static str {
-    std::any::type_name_of_val(&runtime_cuda::providers::flux2::register_providers)
+    std::any::type_name_of_val(
+        &crate::inference_runtime::cuda::calibration::flux2::register_providers,
+    )
 }
 
 /// The shipped CUDA bundle still routes `flux2_dev` to `candle-gen-flux2`, unwrapped.
@@ -197,17 +201,17 @@ fn the_bundle_keeps_flux2_devs_memory_strategy_route_intact() {
         "'{FLUX2_DEV}' admits loads through a safety check the calibration never measured"
     );
 
-    // The behaviour fixture rides the same route and is how conformance replays it weights-free.
+    // The execution fixture rides the same route and is how conformance replays it weights-free.
     // `build()` already rejects a duplicate provider id, so the count is 0 or 1 and pinning it at 1
     // is the whole assertion — a pairwise comparison against `provider_only` could not fail
     // independently of it.
     assert_eq!(
         bundle
-            .memory_behavior_registrations()
+            .memory_execution_registrations()
             .filter(|registration| registration.provider_id == FLUX2_DEV)
             .count(),
         1,
-        "flux2_dev's memory-behavior fixture is what replays the measured route without weights"
+        "flux2_dev's memory-execution fixture is what replays the measured route without weights"
     );
 }
 
@@ -226,8 +230,8 @@ fn the_bundle_keeps_flux2_devs_memory_strategy_route_intact() {
 /// one.)
 #[test]
 fn the_audited_composition_is_the_full_cuda_bundle() {
-    assert_eq!(runtime_cuda::PLATFORM, "cuda");
-    assert_eq!(runtime_cuda::BACKEND, "candle");
+    assert_eq!(crate::inference_runtime::cuda::PLATFORM, "cuda");
+    assert_eq!(crate::inference_runtime::cuda::BACKEND, "candle");
     // ...and the control really is candle-gen-flux2's registrar. Both sides of the identity
     // assertions reach it through `candle-gen-catalog`'s own alias, so without this a catalog that
     // re-pointed that alias at a wrapper would move them together and stay green.

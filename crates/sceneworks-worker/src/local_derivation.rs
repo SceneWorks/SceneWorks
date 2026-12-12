@@ -21,7 +21,9 @@ use super::*;
 
 use gen_core::core_llm::{PrepareReport, PrepareSpec, Quantize};
 use sceneworks_core::model_artifacts::artifact_selection::{
-    derived_snapshot_state, local_derivation, local_derivation_snapshot_dir, DerivedSnapshotState,
+    derived_snapshot_state, ideogram46_catalog_pack, local_derivation,
+    local_derivation_snapshot_dir, prepare_ideogram46_affine_pack, DerivedSnapshotState,
+    LocalDerivation,
 };
 
 /// The payload key the API stamps on a derived-tier download.
@@ -48,12 +50,12 @@ fn working_dir(dir: &Path) -> PathBuf {
 
 /// Derive the tier a download job's payload names from the original at `source` (see the
 /// [module docs](self)). Returns the verified derived snapshot directory.
-pub(crate) async fn derive_local_tier(
+pub(crate) async fn derive_local_tier<R>(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     source: &Path,
-    prepare: impl FnOnce(&PrepareSpec) -> Result<PrepareReport, String> + Send + 'static,
+    prepare: impl FnOnce(&PrepareSpec) -> Result<R, String> + Send + 'static,
 ) -> WorkerResult<PathBuf> {
     let block = job
         .payload
@@ -83,7 +85,32 @@ pub(crate) async fn derive_local_tier(
                         .into(),
                 )
             })?;
-    match derived_snapshot_state(&out_dir, &derivation) {
+    let affine_tier =
+        sceneworks_core::image_request::ideogram46_affine_conversion(&derivation.conversion);
+    let lock = if affine_tier.is_some() {
+        std::fs::create_dir_all(out_dir.parent().expect("derived package has a parent"))?;
+        let lock_path = out_dir.with_extension("lock");
+        let task = crate::load_progress::spawn_blocking(move || {
+            sceneworks_core::file_lock::FileLock::open_exclusive(&lock_path)
+                .map(std::sync::Arc::new)
+                .map_err(WorkerError::from)
+        });
+        Some(heartbeat_while_blocking(api, settings, &job.id, "derived package lock", task).await?)
+    } else {
+        None
+    };
+    let existing = if affine_tier.is_some() {
+        let path = out_dir.clone();
+        let expected = derivation.clone();
+        let task = crate::load_progress::spawn_blocking(move || {
+            Ok(derived_snapshot_state(&path, &expected))
+        });
+        heartbeat_while_blocking(api, settings, &job.id, "derived package verification", task)
+            .await?
+    } else {
+        derived_snapshot_state(&out_dir, &derivation)
+    };
+    match existing {
         DerivedSnapshotState::Verified => {
             if !derivation.conversion.starts_with("flux3-")
                 || crate::flux3_converted_bundle_check(source, &out_dir).is_ok()
@@ -124,15 +151,24 @@ pub(crate) async fn derive_local_tier(
     };
     // One bounded, CPU-bound conversion with no step loop to interrupt: keep the heartbeat alive
     // while it runs (a multi-GB conversion outlasts the stale-worker timeout).
+    let conversion_lock = lock.clone();
     let task = crate::load_progress::spawn_blocking(move || {
-        prepare(&spec).map_err(|error| WorkerError::Engine(format!("tier derivation: {error}")))
+        let _lock = conversion_lock;
+        prepare(&spec)
+            .map(drop)
+            .map_err(|error| WorkerError::Engine(format!("tier derivation: {error}")))
     });
     let derived = heartbeat_while_blocking(api, settings, &job.id, "tier derivation", task).await;
     if let Err(error) = derived {
-        if out_dir.exists() {
+        if affine_tier.is_none() && out_dir.exists() {
             let _ = std::fs::remove_dir_all(&out_dir);
         }
         return Err(error);
+    }
+    if affine_tier.is_some() {
+        // The producer verified the staged inventory against both the native contract and
+        // the catalog before atomically publishing the same directory under this lock.
+        return Ok(out_dir);
     }
     match derived_snapshot_state(&out_dir, &derivation) {
         DerivedSnapshotState::Verified => {
@@ -150,6 +186,51 @@ pub(crate) async fn derive_local_tier(
             )))
         }
     }
+}
+
+/// A queue payload cannot supply its own output hash, conversion version or source identity.
+pub(crate) fn ideogram46_catalog_derivation(
+    job: &JobSnapshot,
+    repo: &str,
+    revision: &str,
+    tier: sceneworks_core::image_request::ideogram46_artifacts::AffineTier,
+) -> WorkerResult<LocalDerivation> {
+    use sceneworks_core::image_request::{ideogram46, ideogram46_artifacts as artifacts};
+    let supplied = local_derivation(&Value::Object(job.payload.clone()));
+    let declared = ideogram46_catalog_pack(tier);
+    if repo != artifacts::BF16_SOURCE_REPO
+        || revision != artifacts::BF16_SOURCE_REVISION
+        || job.payload.get("modelId").and_then(Value::as_str) != Some(ideogram46::ID)
+        || job
+            .payload
+            .get(PAYLOAD_KEY)
+            .and_then(|block| block.get("variant"))
+            .and_then(Value::as_str)
+            != Some(tier.label())
+        || supplied != declared
+    {
+        return Err(WorkerError::InvalidPayload(
+            "Ideogram 4.6 affine derivation differs from the pinned catalog".into(),
+        ));
+    }
+    declared.ok_or_else(|| {
+        WorkerError::InvalidPayload(format!(
+            "Ideogram 4.6 {} requires a qualified conversion manifest",
+            tier.label()
+        ))
+    })
+}
+
+/// Publish both components together after the native pack verifier and the catalog digest agree.
+pub(crate) fn prepare_ideogram46(
+    spec: &PrepareSpec,
+    tier: sceneworks_core::image_request::ideogram46_artifacts::AffineTier,
+    derivation: &LocalDerivation,
+) -> Result<(), String> {
+    if ideogram46_catalog_pack(tier).as_ref() != Some(derivation) {
+        return Err("Ideogram affine derivation differs from the pinned catalog".to_owned());
+    }
+    prepare_ideogram46_affine_pack(&spec.source, &spec.out_dir, tier)
 }
 
 /// One FLUX 3 Image Klein native conversion (sc-26241), named by its catalog
@@ -310,8 +391,7 @@ fn convert_flux3_ggml(
             return Err("an MLX affine conversion is not a GGML pack".to_owned())
         }
     };
-    runtime_cuda::providers::flux3::convert::convert_ggml(source, storage, out_dir, cancel)
-        .map_err(|error| error.to_string())
+    crate::inference_runtime::cuda::convert_flux3_ggml(source, storage, out_dir, cancel)
 }
 
 /// A build without the Candle bundle cannot produce Candle's GGML blocks; it refuses rather than
@@ -1025,10 +1105,10 @@ mod tests {
                 conversion,
                 Flux3Conversion::CandleGgmlQ4_1 | Flux3Conversion::CandleGgmlQ8_0
             ) {
-                use gen_core_flux3::artifacts::NativeDitStorage;
-                use runtime_cuda::providers::flux3::memory_strategy::{
+                use crate::inference_runtime::cuda::memory_helpers::flux3::memory_strategy::{
                     dit_bytes, native_dit_bytes,
                 };
+                use gen_core_flux3::artifacts::NativeDitStorage;
                 let config = gen_core_flux3::resolve_checkpoint(&dir).unwrap();
                 let storage = NativeDitStorage::from_package(&dir).unwrap();
                 let dense = dit_bytes(

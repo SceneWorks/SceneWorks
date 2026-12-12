@@ -1,5 +1,27 @@
 use super::*;
-use sceneworks_core::training::CaptionMode;
+use sceneworks_core::training::{CaptionMode, TrainingModality};
+mod continuation;
+pub(crate) use continuation::{
+    continue_training_job, list_saved_training_runs, remove_saved_training_run,
+};
+
+async fn portable_training_binding(
+    state: &AppState,
+    job_type: &JobType,
+    payload: &JsonObject,
+    requested_gpu: &str,
+) -> Result<Option<Value>, ApiError> {
+    crate::portable_admission::capture_portable_model_binding(
+        state,
+        job_type,
+        payload,
+        requested_gpu,
+    )
+    .await?
+    .map(serde_json::to_value)
+    .transpose()
+    .map_err(|error| ApiError::internal(format!("portable model binding serialize: {error}")))
+}
 
 pub(crate) async fn list_training_targets() -> Json<TrainingTargetRegistry> {
     Json(effective_training_targets())
@@ -66,7 +88,9 @@ pub(crate) async fn fresh_flux3_training_duplicate(
             .get("baseModel")
             .is_some_and(|base| Some(base) != job.payload.get("baseModel"))
     {
-        return Err(ApiError::bad_request("FLUX.3 duplicate copies the original training inputs with a fresh server-owned output identity. Use Training Studio to change model, options or dataset."));
+        return Err(ApiError::bad_request(
+            "FLUX.3 duplicate copies the original training inputs with a fresh server-owned output identity. Use Training Studio to change model, options or dataset.",
+        ));
     }
     let mut plan: sceneworks_core::training::TrainingPlan =
         serde_json::from_value(original.clone()).map_err(|error| {
@@ -105,7 +129,15 @@ pub(crate) async fn fresh_flux3_training_duplicate(
         .get("scope")
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::bad_request("FLUX.3 output scope is missing."))?;
-    if scope != training_output_scope(&plan.config.advanced)?.as_str()
+    let resolved_scope = sceneworks_core::resolved_options::TrainingExecutionOptions::for_config(
+        &plan.config,
+        &plan.target.kernel,
+        &plan.target.base_model,
+    )
+    .map_err(ApiError::bad_request)?
+    .common
+    .output_scope;
+    if scope != resolved_scope.as_str()
         || entry.get("id").and_then(Value::as_str) != Some(plan.output.lora_id.as_str())
     {
         return Err(ApiError::bad_request(
@@ -166,18 +198,12 @@ pub(crate) async fn fresh_flux3_training_duplicate(
 /// retains the established MLX defaults; on non-macOS hosts the API projects only the Candle
 /// limitations into the response the Studio seeds and later submits. That makes the visible form,
 /// submitted config, resolved plan, and provenance snapshot agree without a worker-side override.
-fn effective_training_targets() -> TrainingTargetRegistry {
+pub(crate) fn effective_training_targets() -> TrainingTargetRegistry {
     effective_training_targets_for_candle(!cfg!(target_os = "macos"))
 }
 
 pub(crate) fn effective_training_targets_for_candle(candle: bool) -> TrainingTargetRegistry {
-    let mut registry = builtin_training_targets();
-    if candle {
-        for target in &mut registry.targets {
-            apply_candle_training_defaults(&target.kernel, &mut target.defaults);
-        }
-    }
-    registry
+    sceneworks_core::training::effective_training_targets_for_candle(candle)
 }
 
 fn effective_training_presets() -> sceneworks_core::training::TrainingPresetRegistry {
@@ -196,48 +222,14 @@ pub(crate) fn effective_training_presets_for_candle(
                 .iter()
                 .find(|target| target.id == preset.target_id)
             {
-                apply_candle_training_defaults(&target.kernel, &mut preset.config);
+                sceneworks_core::training::apply_candle_training_defaults(
+                    &target.kernel,
+                    &mut preset.config,
+                );
             }
         }
     }
     presets
-}
-
-fn apply_candle_training_defaults(
-    kernel: &str,
-    config: &mut sceneworks_core::training::TrainingConfig,
-) {
-    match kernel {
-        // These Candle trainers are intentionally dense and do not render previews. MLX retains
-        // its established checkpointing/preview defaults in the core catalog and macOS response.
-        "kolors_lora" | "sd3_lora" | "mage_flow_lora" | "anima_lora" => {
-            config
-                .advanced
-                .insert("gradientCheckpointing".to_owned(), json!(false));
-            config.advanced.insert("sampleEvery".to_owned(), json!(0));
-            if kernel == "mage_flow_lora" {
-                config.advanced.insert(
-                    "fullFinetuneConfig".to_owned(),
-                    json!({
-                        "mixedPrecision": "f32",
-                        "gradientCheckpointing": false
-                    }),
-                );
-            }
-        }
-        // The Wan single-DiT and I2V trainers do not preview. Both A14B variants require
-        // checkpointing on Candle; TI2V-5B remains a negative and honors its existing value.
-        "wan_lora" => {
-            config.advanced.insert("sampleEvery".to_owned(), json!(0));
-        }
-        "wan_moe_lora" => {
-            config
-                .advanced
-                .insert("gradientCheckpointing".to_owned(), json!(true));
-            config.advanced.insert("sampleEvery".to_owned(), json!(0));
-        }
-        _ => {}
-    }
 }
 
 pub(crate) async fn list_training_datasets(
@@ -323,6 +315,19 @@ pub(crate) async fn upload_ltx_prepared_bundle(
     Err(ApiError::bad_request("Upload file field is required"))
 }
 
+/// Detach an item's LTX prepared bundle and delete the file the upload installed (SW-7468).
+pub(crate) async fn delete_ltx_prepared_bundle(
+    State(state): State<AppState>,
+    Path((project_id, dataset_id, item_id)): Path<(String, String, String)>,
+) -> Result<Json<TrainingDataset>, ApiError> {
+    Ok(Json(
+        project_call(state, move |store| {
+            store.remove_ltx_prepared_bundle(&project_id, &dataset_id, &item_id)
+        })
+        .await?,
+    ))
+}
+
 pub(crate) async fn get_training_dataset(
     State(state): State<AppState>,
     Path((project_id, dataset_id)): Path<(String, String)>,
@@ -335,6 +340,59 @@ pub(crate) async fn get_training_dataset(
     ))
 }
 
+/// Running readiness checks by `(project id, dataset id)`.
+pub(crate) type ReadinessPasses =
+    Arc<Mutex<HashMap<(String, String), Arc<sceneworks_image_quality::MeasureProgress>>>>;
+
+/// One running readiness check. It is owned by the request, so a client that navigates away, or asks
+/// again for a newer dataset version, drops it and stops the blocking decode pass it started.
+struct ReadinessPass {
+    passes: ReadinessPasses,
+    key: (String, String),
+    progress: Arc<sceneworks_image_quality::MeasureProgress>,
+}
+
+impl ReadinessPass {
+    fn begin(passes: &ReadinessPasses, project_id: &str, dataset_id: &str) -> Self {
+        let key = (project_id.to_owned(), dataset_id.to_owned());
+        let progress = Arc::<sceneworks_image_quality::MeasureProgress>::default();
+        passes.lock().insert(key.clone(), progress.clone());
+        Self {
+            passes: passes.clone(),
+            key,
+            progress,
+        }
+    }
+}
+
+impl Drop for ReadinessPass {
+    fn drop(&mut self) {
+        self.progress.cancel();
+        let mut passes = self.passes.lock();
+        // A newer check of the same dataset may already have taken the slot.
+        if passes
+            .get(&self.key)
+            .is_some_and(|current| Arc::ptr_eq(current, &self.progress))
+        {
+            passes.remove(&self.key);
+        }
+    }
+}
+
+/// How far the running readiness check of a dataset has got: `total` images need decoding and
+/// `checked` are done. Both are zero when no check is running.
+pub(crate) async fn get_training_dataset_readiness_progress(
+    State(state): State<AppState>,
+    Path(key): Path<(String, String)>,
+) -> Json<Value> {
+    let (checked, total) = state
+        .readiness_passes
+        .lock()
+        .get(&key)
+        .map_or((0, 0), |progress| progress.counts());
+    Json(json!({ "checked": checked, "total": total }))
+}
+
 /// Tier-0 readiness report for a dataset (sc-6533). Computed server-side and returned as one
 /// structured payload the training screens render; replaces the client-only `datasetHealth`.
 pub(crate) async fn get_training_dataset_readiness(
@@ -342,9 +400,11 @@ pub(crate) async fn get_training_dataset_readiness(
     Path((project_id, dataset_id)): Path<(String, String)>,
     Query(query): Query<ReadinessQuery>,
 ) -> Result<Json<sceneworks_core::dataset_quality::DatasetReadinessReport>, ApiError> {
+    let pass = ReadinessPass::begin(&state.readiness_passes, &project_id, &dataset_id);
+    let progress = pass.progress.clone();
     Ok(Json(
         project_call(state, move |store| {
-            dataset_readiness_report(&store, &project_id, &dataset_id, &query)
+            dataset_readiness_report(&store, &project_id, &dataset_id, &query, &progress)
         })
         .await?,
     ))
@@ -383,6 +443,7 @@ fn dataset_readiness_report(
     project_id: &str,
     dataset_id: &str,
     query: &ReadinessQuery,
+    progress: &sceneworks_image_quality::MeasureProgress,
 ) -> Result<sceneworks_core::dataset_quality::DatasetReadinessReport, ProjectStoreError> {
     use sceneworks_core::dataset_quality::{
         caption_hash, dataset_text_embedding_key, evaluate_aesthetic, evaluate_caption_alignment,
@@ -390,7 +451,9 @@ fn dataset_readiness_report(
         CachedTier0Scalars, CaptionAlignmentThresholds, DatasetKind, FaceItem, IdentityThresholds,
         ItemCaptionAlignment, ItemEmbedding, Tier1Thresholds,
     };
-    use sceneworks_image_quality::{aesthetic_predictor, compute_readiness, ReadinessItem};
+    use sceneworks_image_quality::{
+        aesthetic_predictor, compute_readiness, measure_readiness_items, ReadinessItem,
+    };
 
     let (dataset, root, _project_stem) = store.training_dataset_for_plan(project_id, dataset_id)?;
 
@@ -411,7 +474,7 @@ fn dataset_readiness_report(
         query.min_items,
     );
 
-    let items: Vec<ReadinessItem> = dataset
+    let mut items: Vec<ReadinessItem> = dataset
         .items
         .iter()
         .map(|item| {
@@ -444,6 +507,41 @@ fn dataset_readiness_report(
             }
         })
         .collect();
+
+    // Measure what the cache does not cover, saving as it goes: a check the user interrupts resumes
+    // where it stopped instead of decoding a large dataset from the start again.
+    let content_hashes: HashMap<&str, &str> = dataset
+        .items
+        .iter()
+        .filter_map(|item| Some((item.id.as_str(), item.content_hash.as_deref()?)))
+        .collect();
+    let decode_failed =
+        measure_readiness_items(&mut items, context.bucket_edge, progress, |measured| {
+            // Key the cache by the item's content hash; skip items without one (they can't be
+            // validated on reuse, so they're recomputed each time).
+            let updates: Vec<(String, CachedTier0Scalars)> = measured
+                .iter()
+                .filter_map(|(item_id, scalars)| {
+                    Some((
+                        item_id.clone(),
+                        CachedTier0Scalars {
+                            content_hash: (*content_hashes.get(item_id.as_str())?).to_owned(),
+                            bucket_edge: context.bucket_edge,
+                            metrics_version:
+                                sceneworks_core::dataset_quality::TIER0_METRICS_VERSION,
+                            scalars: scalars.clone(),
+                        },
+                    ))
+                })
+                .collect();
+            store.cache_dataset_tier0_scalars(project_id, dataset_id, &updates)
+        })?;
+    if progress.is_cancelled() {
+        // Nobody is waiting for this report any more.
+        return Err(ProjectStoreError::BadRequest(
+            "The dataset check was stopped".to_owned(),
+        ));
+    }
 
     // Tier-1 (sc-6535): if the analysis worker has persisted an embedding sidecar, fold its findings
     // (embedding near-duplicates + low set diversity) into the report. Each item's dismissed checks
@@ -578,8 +676,9 @@ fn dataset_readiness_report(
         None
     };
 
-    let (mut report, extracted) = compute_readiness(
+    let mut report = compute_readiness(
         &items,
+        &decode_failed,
         context.bucket_edge,
         context.min_items,
         &context.thresholds,
@@ -592,32 +691,6 @@ fn dataset_readiness_report(
     // source of truth that already shaped the gate/flags (sc-6540).
     report.kind = Some(context.kind.clone());
 
-    if !extracted.is_empty() {
-        let updates: Vec<(String, CachedTier0Scalars)> = extracted
-            .into_iter()
-            .filter_map(|(item_id, scalars)| {
-                // Key the cache by the item's current content hash; skip items without one (they
-                // can't be validated on reuse, so they're recomputed each time).
-                let content_hash = dataset
-                    .items
-                    .iter()
-                    .find(|item| item.id == item_id)?
-                    .content_hash
-                    .clone()?;
-                Some((
-                    item_id,
-                    CachedTier0Scalars {
-                        content_hash,
-                        bucket_edge: context.bucket_edge,
-                        metrics_version: sceneworks_core::dataset_quality::TIER0_METRICS_VERSION,
-                        scalars,
-                    },
-                ))
-            })
-            .collect();
-        store.cache_dataset_tier0_scalars(project_id, dataset_id, &updates)?;
-    }
-
     Ok(report)
 }
 
@@ -626,9 +699,80 @@ pub(crate) async fn update_training_dataset(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<TrainingDatasetUpdateInput>,
 ) -> Result<Json<TrainingDataset>, ApiError> {
+    use sceneworks_core::training_store::{
+        has_pending_catalog_video_removals, is_catalog_video_dataset,
+    };
+
+    let load_dataset = || {
+        let project_id = project_id.clone();
+        let dataset_id = dataset_id.clone();
+        project_call(state.clone(), move |store| {
+            store.get_training_dataset(&project_id, &dataset_id)
+        })
+    };
+    let catalog_video = is_catalog_video_dataset(&load_dataset().await?);
+    let submission_guard = if catalog_video {
+        let guard = crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
+        let current = load_dataset().await?;
+        let removes_clips = payload.items.as_ref().is_some_and(|items| {
+            let retained = items
+                .iter()
+                .filter_map(|item| item.id.as_deref())
+                .collect::<std::collections::HashSet<_>>();
+            current
+                .items
+                .iter()
+                .any(|item| !retained.contains(item.id.as_str()))
+        });
+        if (removes_clips || has_pending_catalog_video_removals(&current))
+            && crate::scope_transfers::dataset_has_unfinished_jobs(&state, &project_id, &dataset_id)
+                .await?
+        {
+            return Err(ApiError::conflict("Wait for this dataset's queued or running jobs to finish before removing video clips."));
+        }
+        Some(guard)
+    } else {
+        None
+    };
+    let config = state.settings.config_dir.clone();
+    #[cfg(test)]
+    let update_hook = state
+        .test_hooks
+        .catalog_video_before_dataset_update_once
+        .lock()
+        .take();
     Ok(Json(
         project_call(state, move |store| {
-            store.update_training_dataset(&project_id, &dataset_id, payload)
+            // The blocking mutation can outlive the request that started it.
+            let _submission_guard = submission_guard;
+            #[cfg(test)]
+            let _test_scope = update_hook.map(|hook| hook.pause());
+            if catalog_video {
+                crate::catalogs::update_catalog_video_dataset(
+                    &config,
+                    &store,
+                    &project_id,
+                    &dataset_id,
+                    payload,
+                )
+            } else {
+                store.update_training_dataset(&project_id, &dataset_id, payload)
+            }
+        })
+        .await?,
+    ))
+}
+
+/// Add library images after an image dataset's current items without re-sending them (the Asset
+/// Library's "add to dataset" action). Assets the dataset already holds are reported as skipped.
+pub(crate) async fn append_training_dataset_items(
+    State(state): State<AppState>,
+    Path((project_id, dataset_id)): Path<(String, String)>,
+    ApiJson(payload): ApiJson<TrainingDatasetAppendItemsInput>,
+) -> Result<Json<TrainingDatasetAppendItemsResult>, ApiError> {
+    Ok(Json(
+        project_call(state, move |store| {
+            store.append_training_dataset_items(&project_id, &dataset_id, payload)
         })
         .await?,
     ))
@@ -665,6 +809,8 @@ pub(crate) async fn create_training_dataset_caption_job(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<TrainingCaptionJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     validate_training_caption_job_request(&payload)?;
     let (dataset, dataset_root, project_name) = project_call(state.clone(), {
         let project_id = project_id.clone();
@@ -746,9 +892,10 @@ pub(crate) async fn create_training_dataset_caption_job(
     }
     let options = serde_json::to_value(payload.options)
         .map_err(|error| ApiError::internal(format!("caption options serialize: {error}")))?;
-    let captioner = payload.captioner;
-    let model_name_or_path = payload.model_name_or_path;
+    let captioner = payload.captioner.trim().to_owned();
+    let model_name_or_path = payload.model_name_or_path.trim().to_owned();
     let requested_gpu = payload.requested_gpu;
+    let variant = payload.variant;
     let mut job_payload = match json!({
         "provider": "training",
         "kind": "training_caption",
@@ -769,6 +916,12 @@ pub(crate) async fn create_training_dataset_caption_job(
     // A trigger-only job loads no captioner (sc-24829), so it carries no model source — the same
     // model-free exemption the worker's runtime-source guard applies to it.
     if !trigger_only {
+        if captioner == sceneworks_core::loop_utility::CAPTIONER {
+            let tier = sceneworks_core::loop_utility::tier(variant.as_deref())
+                .map_err(|message| training_field_error("variant", message))?;
+            crate::loop_utility::ensure_tier_installed(&state, tier).await?;
+            job_payload.insert("variant".to_owned(), json!(tier));
+        }
         crate::model_sources::ensure_runtime_model_sources(
             &state,
             &JobType::TrainingCaption,
@@ -776,22 +929,42 @@ pub(crate) async fn create_training_dataset_caption_job(
         )
         .await?;
     }
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::TrainingCaption,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
+    let portable_binding = portable_training_binding(
+        &state,
+        &JobType::TrainingCaption,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        store.create_job(CreateJob {
-            job_type: JobType::TrainingCaption,
-            project_id: Some(project_id),
-            project_name: Some(project_name),
-            payload: job_payload,
-            requested_gpu,
-            source_job_id: None,
-            duplicate_of_job_id: None,
-            attempts: 1,
-            initial_status: None,
-        })
+        store.create_job_with_portable_binding(
+            CreateJob {
+                job_type: JobType::TrainingCaption,
+                project_id: Some(project_id),
+                project_name: Some(project_name),
+                payload: job_payload,
+                requested_gpu,
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning,
+            },
+            None,
+            None,
+            portable_binding.as_ref(),
+        )
     })
     .await?;
     publish(&state, "job.updated", &job);
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
 }
 
@@ -905,6 +1078,8 @@ pub(crate) async fn create_training_dataset_parquet_import_job(
     ApiJson(payload): ApiJson<DatasetParquetImportJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     auth::local_only(connect_info.map(|axum::extract::ConnectInfo(addr)| addr))?;
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     let (payload, source_path) = tokio::task::spawn_blocking(move || {
         let source_path = validate_parquet_import_request(&payload)?;
         Ok::<_, ApiError>((payload, source_path))
@@ -950,7 +1125,7 @@ pub(crate) async fn create_training_dataset_parquet_import_job(
         _ => {
             return Err(ApiError::internal(
                 "Parquet import payload must be an object",
-            ))
+            ));
         }
     };
     crate::model_sources::ensure_runtime_model_sources(
@@ -959,22 +1134,31 @@ pub(crate) async fn create_training_dataset_parquet_import_job(
         &mut job_payload,
     )
     .await?;
+    let portable_binding =
+        portable_training_binding(&state, &JobType::DatasetParquetImport, &job_payload, "auto")
+            .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        store.create_job(CreateJob {
-            job_type: JobType::DatasetParquetImport,
-            project_id: Some(project_id),
-            project_name: Some(project_name),
-            payload: job_payload,
-            requested_gpu: "auto".to_owned(),
-            source_job_id: None,
-            duplicate_of_job_id: None,
-            attempts: 1,
-            initial_status: None,
-        })
+        store.create_job_with_portable_binding(
+            CreateJob {
+                job_type: JobType::DatasetParquetImport,
+                project_id: Some(project_id),
+                project_name: Some(project_name),
+                payload: job_payload,
+                requested_gpu: "auto".to_owned(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: None,
+            },
+            None,
+            None,
+            portable_binding.as_ref(),
+        )
     })
     .await?;
     publish(&state, "job.updated", &job);
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
 }
 
@@ -1087,6 +1271,8 @@ pub(crate) async fn create_training_dataset_analysis_job(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<DatasetAnalysisJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     validate_dataset_analysis_job_request(&payload)?;
     let (dataset, dataset_root, project_name) = project_call(state.clone(), {
         let project_id = project_id.clone();
@@ -1146,7 +1332,7 @@ pub(crate) async fn create_training_dataset_analysis_job(
         _ => {
             return Err(ApiError::internal(
                 "dataset analysis job payload must be an object",
-            ))
+            ));
         }
     };
     crate::model_sources::ensure_runtime_model_sources(
@@ -1155,22 +1341,35 @@ pub(crate) async fn create_training_dataset_analysis_job(
         &mut job_payload,
     )
     .await?;
+    let portable_binding = portable_training_binding(
+        &state,
+        &JobType::DatasetAnalysis,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        store.create_job(CreateJob {
-            job_type: JobType::DatasetAnalysis,
-            project_id: Some(project_id),
-            project_name: Some(project_name),
-            payload: job_payload,
-            requested_gpu,
-            source_job_id: None,
-            duplicate_of_job_id: None,
-            attempts: 1,
-            initial_status: None,
-        })
+        store.create_job_with_portable_binding(
+            CreateJob {
+                job_type: JobType::DatasetAnalysis,
+                project_id: Some(project_id),
+                project_name: Some(project_name),
+                payload: job_payload,
+                requested_gpu,
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: None,
+            },
+            None,
+            None,
+            portable_binding.as_ref(),
+        )
     })
     .await?;
     publish(&state, "job.updated", &job);
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
 }
 
@@ -1196,6 +1395,8 @@ pub(crate) async fn create_training_dataset_face_analysis_job(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<DatasetFaceAnalysisJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     let (dataset, dataset_root, project_name) = project_call(state.clone(), {
         let project_id = project_id.clone();
         let dataset_id = dataset_id.clone();
@@ -1246,7 +1447,7 @@ pub(crate) async fn create_training_dataset_face_analysis_job(
         _ => {
             return Err(ApiError::internal(
                 "dataset face analysis job payload must be an object",
-            ))
+            ));
         }
     };
     crate::model_sources::ensure_runtime_model_sources(
@@ -1255,22 +1456,35 @@ pub(crate) async fn create_training_dataset_face_analysis_job(
         &mut job_payload,
     )
     .await?;
+    let portable_binding = portable_training_binding(
+        &state,
+        &JobType::DatasetFaceAnalysis,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        store.create_job(CreateJob {
-            job_type: JobType::DatasetFaceAnalysis,
-            project_id: Some(project_id),
-            project_name: Some(project_name),
-            payload: job_payload,
-            requested_gpu,
-            source_job_id: None,
-            duplicate_of_job_id: None,
-            attempts: 1,
-            initial_status: None,
-        })
+        store.create_job_with_portable_binding(
+            CreateJob {
+                job_type: JobType::DatasetFaceAnalysis,
+                project_id: Some(project_id),
+                project_name: Some(project_name),
+                payload: job_payload,
+                requested_gpu,
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: None,
+            },
+            None,
+            None,
+            portable_binding.as_ref(),
+        )
     })
     .await?;
     publish(&state, "job.updated", &job);
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
 }
 
@@ -1387,6 +1601,8 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<DatasetSubjectMaskJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     let item_ids = payload.item_ids.clone();
     let (dataset, targets, dataset_root, project_name) = project_call(state.clone(), {
         let project_id = project_id.clone();
@@ -1432,7 +1648,7 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
         _ => {
             return Err(ApiError::internal(
                 "dataset subject mask job payload must be an object",
-            ))
+            ));
         }
     };
     crate::model_sources::ensure_runtime_model_sources(
@@ -1441,23 +1657,544 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
         &mut job_payload,
     )
     .await?;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::DatasetSubjectMask,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
+    let portable_binding = portable_training_binding(
+        &state,
+        &JobType::DatasetSubjectMask,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        store.create_job(CreateJob {
-            job_type: JobType::DatasetSubjectMask,
-            project_id: Some(project_id),
-            project_name: Some(project_name),
-            payload: job_payload,
-            requested_gpu,
-            source_job_id: None,
-            duplicate_of_job_id: None,
-            attempts: 1,
-            initial_status: None,
-        })
+        store.create_job_with_portable_binding(
+            CreateJob {
+                job_type: JobType::DatasetSubjectMask,
+                project_id: Some(project_id),
+                project_name: Some(project_name),
+                payload: job_payload,
+                requested_gpu,
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning,
+            },
+            None,
+            None,
+            portable_binding.as_ref(),
+        )
     })
     .await?;
     publish(&state, "job.updated", &job);
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
+}
+
+/// Enqueue a dataset prompt-batch describe (SW-7082): the Vision Captioner, JoyCaption (SW-7083) or
+/// a tiered describer at a tier describes each image of the dataset (or of `itemIds`, in
+/// dataset order) as seven JSON fields plus its pixel size; `fitTo` and `condenseRows` add or run
+/// only the condensing step. The job routes by the capability of its model (`prompt_refine` for
+/// the Vision Captioner-class describers, `training_caption` for JoyCaption). The worker
+/// appends the fixed JSON output contract to the describing instruction, so `prompt` carries only
+/// the user's instruction.
+pub(crate) async fn create_training_dataset_batch_describe_job(
+    State(state): State<AppState>,
+    Path((project_id, dataset_id)): Path<(String, String)>,
+    ApiJson(payload): ApiJson<DatasetBatchDescribeJobRequest>,
+) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
+    let (model, tier, prompt) = validate_batch_describe_request(&payload)?;
+    let fit_to = match payload
+        .fit_to
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        Some(id) => {
+            let entry = crate::models::resolve_model_manifest_entry(&state, id).await?;
+            Some((id.to_owned(), fit_to_target_entry(id, entry)?))
+        }
+        None => None,
+    };
+    let condense_rows = validate_condense_rows(&payload, fit_to.is_some())?;
+    let (dataset, dataset_root, project_name) = project_call(state.clone(), {
+        let project_id = project_id.clone();
+        let dataset_id = dataset_id.clone();
+        move |store| store.training_dataset_for_plan(&project_id, &dataset_id)
+    })
+    .await?;
+    let item_ids = condense_rows
+        .as_ref()
+        .map(|rows| rows.keys().cloned().collect::<Vec<_>>());
+    let mut items = batch_describe_items(
+        &dataset,
+        &dataset_root,
+        item_ids.as_deref().or(payload.item_ids.as_deref()),
+    )?;
+    if let Some(rows) = &condense_rows {
+        for item in &mut items {
+            let row = item
+                .get("itemId")
+                .and_then(Value::as_str)
+                .and_then(|id| rows.get(id));
+            if let (Some(object), Some(row)) = (item.as_object_mut(), row) {
+                object.insert("fields".to_owned(), json!(row.fields));
+                object.insert("width".to_owned(), json!(row.width));
+                object.insert("height".to_owned(), json!(row.height));
+                object.insert("notice".to_owned(), json!(row.notice));
+                if payload.measure_only {
+                    object.insert("condensedText".to_owned(), json!(row.condensed_text));
+                }
+            }
+        }
+    }
+    let mut job_payload = match json!({
+        "provider": "training",
+        "kind": "dataset_batch_describe",
+        "reviewMode": payload.review_mode,
+        "model": model,
+        "projectId": project_id.clone(),
+        "datasetId": dataset.id,
+        "datasetName": dataset.name,
+        "datasetVersion": dataset.version,
+        "datasetRoot": dataset_root.display().to_string(),
+        "items": items,
+    }) {
+        Value::Object(map) => map,
+        _ => {
+            return Err(ApiError::internal(
+                "dataset batch describe job payload must be an object",
+            ))
+        }
+    };
+    // A tiered describer carries its tier on every request mode: a condense-only job reloads the
+    // tier the row was described with, never the default.
+    if let Some(tier) = tier {
+        job_payload.insert("variant".to_owned(), json!(tier));
+    }
+    // A full describe starts a new table, even if it stops before its first result. Persist
+    // that boundary with the job so reopening cannot fill gaps from an earlier model/run.
+    // Subset retries, condensing and measuring keep the current table's other rows.
+    if payload.item_ids.is_none() && condense_rows.is_none() {
+        job_payload.insert("resetPreviousResults".to_owned(), json!(true));
+    }
+    if let Some(prompt) = prompt.filter(|_| condense_rows.is_none()) {
+        job_payload.insert("prompt".to_owned(), json!(prompt));
+    }
+    if !payload.prompt_exclusions.is_empty() {
+        job_payload.insert(
+            "promptExclusions".to_owned(),
+            json!(payload.prompt_exclusions),
+        );
+    }
+    if let Some((id, entry)) = fit_to {
+        // A projection of the target's own catalog entry, so the worker reads the limit (and
+        // finds the target's tokenizer) from the server's catalog, never from a client number.
+        // It is not a model the job loads, so it rides outside the model-source carriers.
+        job_payload.insert("fitTo".to_owned(), json!(id));
+        job_payload.insert("fitToManifestEntry".to_owned(), fit_to_projection(&entry));
+    }
+    if condense_rows.is_some() {
+        let mode = if payload.measure_only {
+            "measureOnly"
+        } else {
+            "condenseOnly"
+        };
+        job_payload.insert(mode.to_owned(), json!(true));
+    }
+    crate::model_sources::ensure_runtime_model_sources(
+        &state,
+        &JobType::DatasetBatchDescribe,
+        &mut job_payload,
+    )
+    .await?;
+    // Describe and condense-only jobs load the tier, so it must be installed. A model-free job
+    // (measure-only) loads no describer and carries no source, the same rule the source
+    // preparation above and the claim gate apply.
+    let model_free = sceneworks_core::model_artifacts::portable_binding::model_free_job(
+        &JobType::DatasetBatchDescribe,
+        &job_payload,
+    );
+    if let Some(tier) = tier.filter(|_| !model_free) {
+        if model == sceneworks_core::loop_utility::MODEL_REPO {
+            crate::loop_utility::ensure_tier_installed(&state, tier).await?;
+        } else if let Some(describer) =
+            sceneworks_core::dataset_batch_describe::tiered_describer(Some(model))
+        {
+            ensure_describe_tier_installed(
+                &state.settings.data_dir,
+                &job_payload,
+                describer,
+                tier,
+            )?;
+        }
+    }
+    let requested_gpu = payload.requested_gpu;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::DatasetBatchDescribe,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
+    // Freeze the exact source each worker route loads (for a tiered describer, that tier's row on
+    // that platform) now, like the other dataset jobs, so a claim runs only what was admitted.
+    let portable_binding = portable_training_binding(
+        &state,
+        &JobType::DatasetBatchDescribe,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
+    let job = store_call(state.clone(), move |store, _timeout| {
+        store.create_job_with_portable_binding(
+            CreateJob {
+                job_type: JobType::DatasetBatchDescribe,
+                project_id: Some(project_id),
+                project_name: Some(project_name),
+                payload: job_payload,
+                requested_gpu,
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning,
+            },
+            None,
+            None,
+            portable_binding.as_ref(),
+        )
+    })
+    .await?;
+    publish(&state, "job.updated", &job);
+    request_queue_publish(&state);
+    Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
+}
+
+/// The most describe jobs one page of a dataset's history lists. Each "Describe" click, re-run and
+/// "Describe remaining" is one job; the dialog pages further back while images remain uncovered.
+const MAX_LISTED_BATCH_DESCRIBE_JOBS: u32 = 200;
+
+/// A page of a dataset's batch describe jobs, newest first (`offset`, `limit`). The Create Prompt
+/// Batch dialog reads their stored result items to rebuild its table when it reopens, after a
+/// restart included.
+pub(crate) async fn list_training_dataset_batch_describe_jobs(
+    State(state): State<AppState>,
+    Path((project_id, dataset_id)): Path<(String, String)>,
+    Query(query): Query<crate::dto::BatchDescribeJobsQuery>,
+) -> Result<Json<Vec<JobSnapshot>>, ApiError> {
+    let unfinished = query.unfinished.unwrap_or(false);
+    let offset = query.offset.unwrap_or(0);
+    let limit = query
+        .limit
+        .unwrap_or(MAX_LISTED_BATCH_DESCRIBE_JOBS)
+        .clamp(1, MAX_LISTED_BATCH_DESCRIBE_JOBS);
+    let jobs = store_call(state, move |store, _timeout| {
+        store.list_dataset_batch_describe_jobs(&project_id, &dataset_id, unfinished, offset, limit)
+    })
+    .await?;
+    Ok(Json(public_job_snapshots(jobs)))
+}
+
+/// Validate a batch describe request: the model (absent means the Vision Captioner; JoyCaption is
+/// the other accepted describer) and the instruction length, which depends on the model (JoyCaption
+/// takes one prompt of at most 4,000 characters, so its instruction is capped lower). Returns the
+/// model repo and the trimmed instruction, `None` when the worker's default instruction applies.
+pub(crate) fn validate_batch_describe_request(
+    payload: &DatasetBatchDescribeJobRequest,
+) -> Result<(&'static str, Option<&'static str>, Option<String>), ApiError> {
+    use sceneworks_core::dataset_batch_describe::{
+        max_describe_prompt_chars, resolve_describe_tier,
+    };
+    let model = resolve_describe_model(payload.model.as_deref())?;
+    payload
+        .review_mode
+        .validate_for_model(model)
+        .map_err(|message| training_field_error("reviewMode", message))?;
+    let tier = resolve_describe_tier(Some(model), payload.variant.as_deref())
+        .map_err(|message| training_field_error("variant", message))?;
+    let prompt = payload
+        .prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|prompt| !prompt.is_empty());
+    let limit = max_describe_prompt_chars(Some(model));
+    if prompt.is_some_and(|prompt| prompt.chars().count() > limit) {
+        return Err(training_field_error(
+            "prompt",
+            format!("The describing prompt must be at most {limit} characters for this model."),
+        ));
+    }
+    Ok((model, tier, prompt.map(str::to_owned)))
+}
+
+/// Refuse a describe tier this host has not installed, before the job is queued. Each tier is its
+/// own download (the q4 and q8 tiers are separate folders of a re-host), so the model being
+/// installed in some tier says nothing about the tier the request names. Installed means the
+/// tier's pinned revision holds every file its row names, the snapshot the worker loads: another
+/// cached revision of the re-host does not count.
+fn ensure_describe_tier_installed(
+    data_dir: &std::path::Path,
+    job_payload: &JsonObject,
+    describer: &sceneworks_core::dataset_batch_describe::TieredDescriber,
+    tier: &str,
+) -> Result<(), ApiError> {
+    let Some(entry) = job_payload
+        .get("modelManifestEntries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(describer.model_id))
+    else {
+        return Err(ApiError::internal(format!(
+            "{} {} describe job carries no catalog entry",
+            describer.family, describer.size
+        )));
+    };
+    crate::models::ensure_pinned_variant_installed(entry, tier, data_dir, std::env::consts::OS)
+}
+
+/// The catalog entry of a "Fit to" target (SW-7163), as `resolve_model_manifest_entry` returned it
+/// for `id`: refused when the id is not in the catalog, or its entry declares no
+/// `image.maxPromptTokens` or one below `MIN_FIT_TO_PROMPT_TOKENS` (too small to hold every
+/// person's pose).
+pub(crate) fn fit_to_target_entry(id: &str, entry: Value) -> Result<Value, ApiError> {
+    use sceneworks_core::dataset_batch_describe::{prompt_token_limit, MIN_FIT_TO_PROMPT_TOKENS};
+    if entry.as_object().is_none_or(|object| object.is_empty()) {
+        return Err(training_field_error(
+            "fitTo",
+            format!("Unknown Fit to model {id:?}."),
+        ));
+    }
+    match prompt_token_limit(&entry) {
+        None => Err(training_field_error(
+            "fitTo",
+            format!("Fit to model {id:?} declares no prompt token limit."),
+        )),
+        Some(limit) if limit < MIN_FIT_TO_PROMPT_TOKENS => Err(training_field_error(
+            "fitTo",
+            format!(
+                "Fit to model {id:?} reads only {limit} prompt tokens; a Fit to target needs at \
+                 least {MIN_FIT_TO_PROMPT_TOKENS} to keep every person's pose."
+            ),
+        )),
+        Some(_) => Ok(entry),
+    }
+}
+
+/// The part of a target's catalog entry the worker reads: its id, name, adapter (which picks its
+/// exact counter), `image` prompt facts, and each download's repository, revision, files and
+/// co-requisite flag (where its tokenizer is installed). Job listings carry this, not the entry.
+pub(crate) fn fit_to_projection(entry: &Value) -> Value {
+    let downloads: Vec<Value> = entry
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|download| {
+            json!({
+                "repo": download.get("repo"),
+                "revision": download.get("revision"),
+                "files": download.get("files"),
+                "coRequisite": download.get("coRequisite"),
+            })
+        })
+        .collect();
+    json!({
+        "id": entry.get("id"),
+        "name": entry.get("name"),
+        "adapter": entry.get("adapter"),
+        "image": {
+            "maxPromptTokens": entry.get("image").and_then(|image| image.get("maxPromptTokens")),
+            "promptOverflow": entry.get("image").and_then(|image| image.get("promptOverflow")),
+        },
+        "downloads": downloads,
+    })
+}
+
+/// A condense-only or measure-only request's rows by item id (SW-7163), `None` for an ordinary
+/// describe request. Condensing needs a Fit to target and a describer that condenses (JoyCaption
+/// has no text step), takes its items from the rows (so `itemIds` is refused beside them), and
+/// accepts at most one row per item. Each field is one of the seven and no longer than a described
+/// field can be; a row holds at most `MAX_CONDENSE_ROW_CHARS` across its fields and is never all
+/// empty. A measure-only row must carry its edited `condensedText`.
+pub(crate) fn validate_condense_rows(
+    payload: &DatasetBatchDescribeJobRequest,
+    has_fit_to: bool,
+) -> Result<Option<std::collections::BTreeMap<String, crate::dto::CondenseRowRequest>>, ApiError> {
+    use sceneworks_core::dataset_batch_describe::{
+        describer_condenses, DESCRIBE_FIELDS, MAX_CONDENSE_ROW_CHARS, MAX_DESCRIBE_FIELD_CHARS,
+    };
+    if has_fit_to && !describer_condenses(payload.model.as_deref()) {
+        return Err(training_field_error(
+            "fitTo",
+            "Fit to needs a describer with a text step; JoyCaption rows are not condensed.",
+        ));
+    }
+    let Some(rows) = payload.condense_rows.as_ref() else {
+        if payload.measure_only {
+            return Err(training_field_error(
+                "condenseRows",
+                "measureOnly needs condenseRows.",
+            ));
+        }
+        return Ok(None);
+    };
+    let refuse = |detail: String| Err(training_field_error("condenseRows", detail));
+    if !has_fit_to {
+        return refuse("condenseRows needs a fitTo target.".to_owned());
+    }
+    if payload.item_ids.is_some() {
+        return refuse("Send condenseRows or itemIds, not both.".to_owned());
+    }
+    if rows.is_empty() {
+        return refuse("condenseRows must hold at least one row.".to_owned());
+    }
+    let mut by_id = std::collections::BTreeMap::new();
+    for row in rows {
+        let id = &row.item_id;
+        if let Some(name) = row
+            .fields
+            .keys()
+            .find(|name| !DESCRIBE_FIELDS.contains(&name.as_str()))
+        {
+            return refuse(format!("Row {id} has an unknown field {name:?}."));
+        }
+        if let Some((name, _)) = row
+            .fields
+            .iter()
+            .find(|(_, text)| text.chars().count() > MAX_DESCRIBE_FIELD_CHARS)
+        {
+            return refuse(format!(
+                "Row {id} field {name:?} is longer than {MAX_DESCRIBE_FIELD_CHARS} characters."
+            ));
+        }
+        let total: usize = row.fields.values().map(|text| text.chars().count()).sum();
+        if total > MAX_CONDENSE_ROW_CHARS {
+            return refuse(format!(
+                "Row {id} has {total} characters across its fields; at most \
+                 {MAX_CONDENSE_ROW_CHARS} can be condensed."
+            ));
+        }
+        if row.fields.values().all(|text| text.trim().is_empty()) {
+            return refuse(format!("Row {id} has no text in any field to condense."));
+        }
+        let text_len = |text: &Option<String>| text.as_deref().map_or(0, |t| t.chars().count());
+        if text_len(&row.notice) > MAX_DESCRIBE_FIELD_CHARS
+            || text_len(&row.condensed_text) > MAX_DESCRIBE_FIELD_CHARS
+        {
+            return refuse(format!(
+                "Row {id} notice or condensed prompt is longer than {MAX_DESCRIBE_FIELD_CHARS} \
+                 characters."
+            ));
+        }
+        if payload.measure_only
+            && row
+                .condensed_text
+                .as_deref()
+                .is_none_or(|text| text.trim().is_empty())
+        {
+            return refuse(format!("Row {id} has no condensed prompt to measure."));
+        }
+        if by_id.insert(id.clone(), row.clone()).is_some() {
+            return refuse(format!("Row {id} appears twice."));
+        }
+    }
+    Ok(Some(by_id))
+}
+
+/// The describe model a request names: absent or blank is the Vision Captioner; JoyCaption, the
+/// tiered describers and Loop are accepted, anything else is refused. Shared by the describe job
+/// and the default describing prompt route so both accept exactly the same `model` values.
+pub(crate) fn resolve_describe_model(model: Option<&str>) -> Result<&'static str, ApiError> {
+    use sceneworks_core::dataset_batch_describe::{
+        tiered_describer, tiered_describer_names, JOYCAPTION_REPO, VISION_CAPTIONER_REPO,
+    };
+    if let Some(describer) = tiered_describer(model) {
+        return Ok(describer.repo);
+    }
+    match model.map(str::trim) {
+        None | Some("") | Some(VISION_CAPTIONER_REPO) => Ok(VISION_CAPTIONER_REPO),
+        Some(JOYCAPTION_REPO) => Ok(JOYCAPTION_REPO),
+        Some(sceneworks_core::loop_utility::MODEL_REPO) => {
+            Ok(sceneworks_core::loop_utility::MODEL_REPO)
+        }
+        Some(other) => Err(training_field_error(
+            "model",
+            format!(
+                "Unsupported describe model {other:?}. Use the Vision Captioner \
+                 ({VISION_CAPTIONER_REPO}), JoyCaption ({JOYCAPTION_REPO}), {}, or \
+                 SenseNova-Loop-9B ({}).",
+                tiered_describer_names(),
+                sceneworks_core::loop_utility::MODEL_REPO
+            ),
+        )),
+    }
+}
+
+/// The worker items of a batch describe job, in dataset order: every item, or exactly the requested
+/// `item_ids` (an unknown id is refused rather than silently skipped).
+fn batch_describe_items(
+    dataset: &sceneworks_core::training::TrainingDataset,
+    dataset_root: &std::path::Path,
+    item_ids: Option<&[String]>,
+) -> Result<Vec<Value>, ApiError> {
+    if let Some(ids) = item_ids {
+        if ids.is_empty() {
+            return Err(training_field_error(
+                "itemIds",
+                "itemIds must name at least one dataset item.",
+            ));
+        }
+        let known: std::collections::HashSet<&str> =
+            dataset.items.iter().map(|item| item.id.as_str()).collect();
+        let unknown: Vec<&str> = ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !known.contains(id))
+            .collect();
+        if !unknown.is_empty() {
+            return Err(training_field_error(
+                "itemIds",
+                format!("Unknown dataset item id(s): {}.", unknown.join(", ")),
+            ));
+        }
+    }
+    let wanted: Option<std::collections::HashSet<&str>> =
+        item_ids.map(|ids| ids.iter().map(String::as_str).collect());
+    let items: Vec<Value> = dataset
+        .items
+        .iter()
+        .filter(|item| {
+            wanted
+                .as_ref()
+                .is_none_or(|ids| ids.contains(item.id.as_str()))
+        })
+        .map(|item| {
+            json!({
+                "itemId": item.id,
+                "imagePath": dataset_root.join(&item.path).display().to_string(),
+                "relativePath": item.path,
+                "assetId": item.asset_id,
+                // The image's identity when it was described, so a reopened dialog can tell a
+                // result for these pixels from one for an image cropped or repointed since.
+                "contentHash": item.content_hash,
+            })
+        })
+        .collect();
+    if items.is_empty() {
+        return Err(ApiError::bad_request(
+            "Training dataset has no images to describe.",
+        ));
+    }
+    Ok(items)
 }
 
 /// Persist the worker's generated subject masks (sc-2126). Each base64 PNG is validated and
@@ -1565,6 +2302,20 @@ pub(crate) async fn upload_training_dataset_subject_mask(
     ))
 }
 
+/// Remove one image's subject mask, generated or uploaded (SW-7468). Returns the updated coverage
+/// report, like the upload.
+pub(crate) async fn delete_training_dataset_subject_mask(
+    State(state): State<AppState>,
+    Path((project_id, dataset_id, item_id)): Path<(String, String, String)>,
+) -> Result<Json<sceneworks_core::training_subject_masks::SubjectMaskReport>, ApiError> {
+    Ok(Json(
+        project_call(state, move |store| {
+            store.remove_training_dataset_subject_mask(&project_id, &dataset_id, &item_id)
+        })
+        .await?,
+    ))
+}
+
 /// Enqueue a Real-ESRGAN upscale over the named (low-resolution-flagged) dataset items (sc-6539
 /// one-tap fix). The worker upscales each, writes a child asset, and re-points the item via
 /// `/repoint`. Mirrors `create_training_dataset_analysis_job`.
@@ -1573,6 +2324,8 @@ pub(crate) async fn create_training_dataset_upscale_job(
     Path((project_id, dataset_id)): Path<(String, String)>,
     ApiJson(payload): ApiJson<DatasetUpscaleJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let _dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     sceneworks_core::contracts::image_upscale_factor(u64::from(payload.factor))
         .map_err(|_| ApiError::bad_request("Upscale factor must be 2 or 4."))?;
     if payload.item_ids.is_empty() {
@@ -1620,7 +2373,7 @@ pub(crate) async fn create_training_dataset_upscale_job(
         _ => {
             return Err(ApiError::internal(
                 "dataset upscale job payload must be an object",
-            ))
+            ));
         }
     };
     crate::model_sources::ensure_runtime_model_sources(
@@ -1629,22 +2382,42 @@ pub(crate) async fn create_training_dataset_upscale_job(
         &mut job_payload,
     )
     .await?;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::DatasetUpscale,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
+    let portable_binding = portable_training_binding(
+        &state,
+        &JobType::DatasetUpscale,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        store.create_job(CreateJob {
-            job_type: JobType::DatasetUpscale,
-            project_id: Some(project_id),
-            project_name: Some(project_name),
-            payload: job_payload,
-            requested_gpu,
-            source_job_id: None,
-            duplicate_of_job_id: None,
-            attempts: 1,
-            initial_status: None,
-        })
+        store.create_job_with_portable_binding(
+            CreateJob {
+                job_type: JobType::DatasetUpscale,
+                project_id: Some(project_id),
+                project_name: Some(project_name),
+                payload: job_payload,
+                requested_gpu,
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning,
+            },
+            None,
+            None,
+            portable_binding.as_ref(),
+        )
     })
     .await?;
     publish(&state, "job.updated", &job);
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
 }
 
@@ -1827,10 +2600,34 @@ fn training_field_error(field: &str, detail: impl Into<String>) -> ApiError {
 pub(crate) fn validate_training_caption_job_request(
     payload: &TrainingCaptionJobRequest,
 ) -> Result<(), ApiError> {
-    if payload.captioner.trim() != "joy_caption" {
-        return Err(ApiError::bad_request(
-            "Unsupported training captioner. Use joy_caption.",
-        ));
+    use sceneworks_core::loop_utility;
+    match payload.captioner.trim() {
+        "joy_caption" if payload.model_name_or_path.trim() == loop_utility::MODEL_REPO => {
+            return Err(training_field_error(
+                "captioner",
+                "Select the SenseNova-Loop-9B captioner.",
+            ));
+        }
+        "joy_caption" if payload.variant.is_some() => {
+            return Err(training_field_error(
+                "variant",
+                "JoyCaption has no selectable tier.",
+            ));
+        }
+        "joy_caption" => {}
+        loop_utility::CAPTIONER
+            if payload.model_name_or_path.trim() == loop_utility::MODEL_REPO =>
+        {
+            if payload.mode != CaptionMode::TriggerOnly {
+                loop_utility::tier(payload.variant.as_deref())
+                    .map_err(|message| training_field_error("variant", message))?;
+            }
+        }
+        _ => {
+            return Err(ApiError::bad_request(
+                "Unsupported training captioner or model.",
+            ))
+        }
     }
     match &payload.mode {
         CaptionMode::Default | CaptionMode::TriggerOnly => {}
@@ -1940,17 +2737,68 @@ pub(crate) async fn create_training_job(
     Path(project_id): Path<String>,
     ApiJson(payload): ApiJson<LoraTrainingRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let dataset_guard =
+        crate::scope_transfers::lock_training_workspace(&state, &project_id).await?;
     let validated = validate_training_submission(&payload)?;
     let prepared =
         prepare_training_submission(state.clone(), project_id, payload, validated).await?;
-    enqueue_training_submission(state, prepared).await
+    enqueue_training_submission(state, prepared, Some(dataset_guard)).await
 }
 struct ValidatedTrainingSubmission {
     target: TrainingTarget,
+    controls: sceneworks_core::resolved_options::IrisTrainingOptions,
+    training_adapter: Option<&'static sceneworks_core::training::depth_anchoring::AuxTrainingModel>,
+    subject_mask_consumer: Option<&'static str>,
     is_control: bool,
     is_base_checkpoint: bool,
+    qlora_quantized_base: bool,
+    qlora_base_tier: Option<String>,
     preset_metadata: Option<TrainingPresetProvenance>,
     output_name: String,
+}
+
+/// Re-resolve a stored plan against the native catalog before an API admission check consumes
+/// training controls. The saved plan remains the authored provenance snapshot.
+fn bind_resolved_training_options(
+    kind: &str,
+    authored: &JsonObject,
+) -> Result<sceneworks_core::resolved_options::IrisTrainingOptions, ApiError> {
+    use sceneworks_core::resolved_options::{BindingInput, IrisTrainingOptions};
+
+    let facts =
+        serde_json::to_value(effective_training_targets()).expect("training catalog serializes");
+    let facts = facts.as_object().expect("training catalog object");
+    let resolved = sceneworks_core::request_validation::resolve_request(kind, authored, facts)
+        .map_err(ApiError::from)?;
+    IrisTrainingOptions::bind(&BindingInput::new(authored, resolved.as_payload()))
+        .map_err(|error| ApiError::bad_request(format!("Invalid training control: {error:?}")))
+}
+
+pub(crate) fn resolved_training_options_for_plan(
+    plan: &sceneworks_core::training::TrainingPlan,
+) -> Result<sceneworks_core::resolved_options::IrisTrainingOptions, ApiError> {
+    // A stored plan can contain paths that this API derived from an earlier run. The portable
+    // request validator rightly rejects those keys from clients, so remove them only from this
+    // binding view; the original plan still carries them to the trainer.
+    let authored = json!({ "plan": plan });
+    let authored = authored.as_object().expect("training plan wrapper");
+    let binding_view =
+        sceneworks_core::request_validation::trusted_training_plan_validation_view(authored);
+    let kind = if plan.target.kernel == "krea_control" {
+        "control_training"
+    } else {
+        "lora_train"
+    };
+    bind_resolved_training_options(kind, &binding_view)
+}
+
+pub(crate) fn resolved_training_options_for_config(
+    target: &TrainingTarget,
+    config: &sceneworks_core::training::TrainingConfig,
+) -> Result<sceneworks_core::resolved_options::IrisTrainingOptions, ApiError> {
+    let authored = json!({ "plan": { "target": target, "config": config } });
+    let authored = authored.as_object().expect("training config wrapper");
+    bind_resolved_training_options("lora_train", authored)
 }
 
 fn validate_training_submission(
@@ -1960,6 +2808,11 @@ fn validate_training_submission(
     // dry-run resolves and validates the plan without producing weights; a real
     // run hands the same plan to the worker's Z-Image LoRA kernel.
     //
+    sceneworks_core::request_validation::reject_retired_image_identity(
+        "targetId",
+        &payload.target_id,
+    )
+    .map_err(crate::jobs::retired_model_error)?;
     // Targets come from the Rust-owned registry; the request only names one.
     let registry = effective_training_targets();
     let target = registry
@@ -1977,18 +2830,34 @@ fn validate_training_submission(
     // directly to clients, so every advertised numeric bound is a submit-time
     // contract rather than an advisory UI hint. This also runs the shared MOSS field-shape
     // validator used by worker preflight, before malformed controls can enter the queue.
-    sceneworks_core::training::validate_training_config_for_target(target, &payload.config)
-        .map_err(training_plan_error_to_api_error)?;
-    if sceneworks_core::training::flux3::KERNELS.contains(&target.kernel.as_str())
-        && payload
-            .config
-            .advanced
-            .get("resume")
-            .and_then(Value::as_bool)
-            == Some(true)
-    {
-        return Err(ApiError::bad_request("Resume a stopped FLUX.3 run using its queue entry; a new submit cannot select a previous checkpoint identity."));
-    }
+    let submitted = serde_json::to_value(payload).expect("training request serializes");
+    let facts = serde_json::to_value(target).expect("training target serializes");
+    let authored = submitted.as_object().expect("request object");
+    let resolved = sceneworks_core::request_validation::resolve_request(
+        "training",
+        authored,
+        facts.as_object().expect("target object"),
+    )
+    .map_err(ApiError::from)?;
+    let execution = sceneworks_core::resolved_options::TrainingExecutionOptions::bind_for_target(
+        authored, &resolved, target,
+    )
+    .map_err(|error| match error {
+        sceneworks_core::resolved_options::TrainingExecutionError::Validation(error) => {
+            ApiError::from(error)
+        }
+        sceneworks_core::resolved_options::TrainingExecutionError::Technique(error) => {
+            training_plan_error_to_api_error(error)
+        }
+        sceneworks_core::resolved_options::TrainingExecutionError::Binding(error) => {
+            ApiError::bad_request(format!("Invalid training control: {error}"))
+        }
+    })?;
+    let controls = execution.iris;
+    let training_adapter = execution.training_adapter;
+    let subject_mask_consumer = execution.subject_mask_consumer;
+    let qlora_quantized_base = execution.common.qlora_quantized_base;
+    let qlora_base_tier = execution.common.qlora_base_tier;
     // ControlNet training (epic 10159) reuses this submit path — same target registry, dataset
     // resolution, plan build, and output/guardrail plumbing — but produces a control branch, not a
     // LoRA. A `ControlBranch` target enqueues the orchestrated `control_training` job (render the
@@ -2009,11 +2878,6 @@ fn validate_training_submission(
         output_kind,
         sceneworks_core::training::TrainingOutputKind::BaseCheckpoint
     );
-    if is_control && payload.dry_run {
-        return Err(ApiError::bad_request(
-            "ControlNet training runs the full render + train pipeline and does not support a dry run; submit with dryRun=false.",
-        ));
-    }
     let preset_metadata = match payload.preset_id.as_deref() {
         Some(preset_id) => {
             let preset_registry = effective_training_presets();
@@ -2024,20 +2888,14 @@ fn validate_training_submission(
                 .ok_or_else(|| {
                     ApiError::bad_request(format!("Unknown training preset: {preset_id}"))
                 })?;
-            if preset.target_id != target.id {
-                return Err(ApiError::bad_request(format!(
-                    "Training preset '{}' targets '{}', but the request targets '{}'.",
-                    preset.id, preset.target_id, target.id
-                )));
-            }
-            if let Some(requested_version) = payload.preset_version {
-                if requested_version != preset.version {
-                    return Err(ApiError::bad_request(format!(
-                        "Training preset '{}' is version {}, but the request pinned version {requested_version}.",
-                        preset.id, preset.version
-                    )));
-                }
-            }
+            sceneworks_core::training::validate_preset_binding(
+                &target.id,
+                &preset.id,
+                &preset.target_id,
+                preset.version,
+                payload.preset_version,
+            )
+            .map_err(ApiError::from)?;
             let preset_config_snapshot = serde_json::to_value(&preset.config)
                 .ok()
                 .and_then(|value| match value {
@@ -2052,25 +2910,20 @@ fn validate_training_submission(
                 preset_config_snapshot,
             })
         }
-        None => {
-            if payload.preset_version.is_some() {
-                return Err(ApiError::bad_request(
-                    "presetVersion requires a matching presetId.",
-                ));
-            }
-            None
-        }
+        None => None,
     };
 
     let output_name = payload.output_name.trim().to_owned();
-    if output_name.is_empty() {
-        return Err(ApiError::bad_request("Training output name is required."));
-    }
 
     Ok(ValidatedTrainingSubmission {
         target: target.clone(),
+        controls,
+        training_adapter,
+        subject_mask_consumer,
         is_control,
         is_base_checkpoint,
+        qlora_quantized_base,
+        qlora_base_tier,
         preset_metadata,
         output_name,
     })
@@ -2083,18 +2936,24 @@ struct PreparedTrainingSubmission {
     job_payload: JsonObject,
     requested_gpu: String,
     training_job_type: JobType,
+    source_job_id: Option<String>,
 }
 
 async fn prepare_training_submission(
     state: AppState,
     project_id: String,
-    payload: LoraTrainingRequest,
+    mut payload: LoraTrainingRequest,
     validated: ValidatedTrainingSubmission,
 ) -> Result<PreparedTrainingSubmission, ApiError> {
     let ValidatedTrainingSubmission {
         target,
+        controls,
+        training_adapter,
+        subject_mask_consumer,
         is_control,
         is_base_checkpoint,
+        qlora_quantized_base,
+        qlora_base_tier,
         preset_metadata,
         output_name,
     } = validated;
@@ -2124,7 +2983,7 @@ async fn prepare_training_submission(
     // first (idempotent; only bumps the version if it actually rewrote a file), then build the plan
     // from the normalized dataset. A dry run only resolves/validates the plan (no decode), so it stays
     // side-effect-free and skips this.
-    if !payload.dry_run {
+    if !payload.dry_run && dataset.modality == TrainingModality::Image {
         let dataset_id = payload.dataset_id.clone();
         dataset = project_call(state.clone(), {
             let project_id = project_id.clone();
@@ -2138,7 +2997,46 @@ async fn prepare_training_submission(
     // Resolve absolute on-host paths and ids the kernel will consume. The job id
     // is pre-allocated so the plan can embed its own `jobId`/`sourceJobId`.
     let data_dir = state.settings.data_dir.clone();
-    let base_model_path = resolve_base_model_path(target, &data_dir);
+    let mut base_model_path = resolve_base_model_path(target, &data_dir);
+    // Explicit user opt-in QLoRA (SW-7436 / OPT-9): when `qloraQuantizedBase = true` on a
+    // supported large DiT trainer, allow selecting an installed packed Q8/Q4 tier directory
+    // instead of requiring the dense `bf16/` tier. Freeze the resolved tier into
+    // `advanced.baseTier` (mirroring MiniMax-H3-Image below) so portable admission and the
+    // worker's source guard bind and verify the exact packed tier the trainer loads. Never runs
+    // when `qloraQuantizedBase = false`.
+    let qlora_supported = sceneworks_core::training::supports_qlora_quantized_base(
+        &target.kernel,
+        &target.base_model,
+    );
+    let qlora_packed_base = if qlora_quantized_base && qlora_supported {
+        resolve_qlora_packed_base_dir(&data_dir, target, qlora_base_tier.as_deref())
+    } else {
+        None
+    };
+    if let Some((tier, ref packed_dir)) = qlora_packed_base {
+        payload.config.advanced.insert(
+            sceneworks_core::training::MINIMAX_H3_IMAGE_BASE_TIER_KEY.to_owned(),
+            Value::String(tier.to_owned()),
+        );
+        base_model_path = packed_dir.display().to_string();
+    }
+    // MiniMax-H3-Image (SW-7103) trains over an installed tier, which may be a packed q8/q4
+    // directory of the re-host rather than the bf16 snapshot `resolve_base_model_path` names.
+    // Freeze the tier the trainer will load (`advanced.baseTier`) and its directory into the plan,
+    // so portable admission binds and verifies that tier's sources. With no installed tier the plan
+    // keeps the request's own choice; a real run is refused below with the install step.
+    if sceneworks_core::training::is_minimax_h3_image_training_kernel(&target.kernel) {
+        if let Ok((tier, dir)) = sceneworks_core::minimax_h3_image::minimax_h3_image_training_base(
+            &data_dir,
+            &payload.config,
+        ) {
+            payload.config.advanced.insert(
+                sceneworks_core::training::MINIMAX_H3_IMAGE_BASE_TIER_KEY.to_owned(),
+                Value::String(tier.to_owned()),
+            );
+            base_model_path = dir.display().to_string();
+        }
+    }
     // The output id is also the on-disk directory name AND — for a full fine-tune — the catalog
     // model id the user sees in the Studio picker, so it carries what the artifact IS rather than
     // labelling an 8 GB base checkpoint `lora_…`.
@@ -2149,16 +3047,20 @@ async fn prepare_training_submission(
     };
     let file_name = format!("{}.safetensors", slugify_lora_id(&output_name));
     let job_id = format!("job_{}", Uuid::new_v4().simple());
-    let requested_gpu = training_requested_gpu(&payload.config.advanced);
+    let requested_gpu = requested_gpu_or_auto(
+        controls
+            .requested_gpu
+            .as_ref()
+            .map(|value| value.value.clone())
+            .unwrap_or_default(),
+    );
     // The adapter's network parameterization (epic 2193). Recorded on the trained
     // LoRA so generation can route LoKr off the MLX backend (which is LoRA-only)
     // without opening the file — mirrors how `baseModel` gates Wan 5B/14B.
-    let network_type = payload
-        .config
-        .advanced
-        .get("networkType")
-        .and_then(Value::as_str)
-        .map(str::trim)
+    let network_type = controls
+        .network_type
+        .as_ref()
+        .map(|value| value.value.trim())
         .filter(|value| !value.is_empty())
         .map(str::to_ascii_lowercase)
         .unwrap_or_else(|| "lora".to_owned());
@@ -2170,7 +3072,11 @@ async fn prepare_training_submission(
     // resolves the installed path on either side. The matching manifest path is
     // recomputed from the same trusted inputs at registration time
     // (`register_trained_lora`), never read back from the job payload.
-    let output_scope = training_output_scope(&payload.config.advanced)?;
+    let output_scope = controls
+        .output_scope
+        .as_ref()
+        .map(|value| value.value.clone())
+        .unwrap_or_else(|| "project".to_owned());
     // A control overlay is a distinct artifact class (registered into its own store + manifest, applied at
     // inference on a frozen base via a strict-control lane, not a mergeable adapter), so its output +
     // source path go to `control-overlays/`, never the LoRA tree (sc-10165, epic 10159 B4).
@@ -2195,12 +3101,10 @@ async fn prepare_training_submission(
     };
     // Capture the control kind before `payload.config` is moved into `build_training_plan` below; used
     // only when shaping the control-overlay manifest entry (sc-10165, B4).
-    let control_type = payload
-        .config
-        .advanced
-        .get("controlType")
-        .and_then(Value::as_str)
-        .map(str::trim)
+    let control_type = controls
+        .control_type
+        .as_ref()
+        .map(|value| value.value.trim())
         .filter(|value| !value.is_empty())
         .unwrap_or("pose")
         .to_ascii_lowercase();
@@ -2240,7 +3144,8 @@ async fn prepare_training_submission(
     // Iris GENERATION is judged per task resource too (S7): the root backbone at the pinned
     // revision AND the Qwen3-VL text encoder — never the repo-wide marker, which any depth/ or
     // upscaler/ file satisfies. Every Iris refusal is typed (`iris_training_refused` + `kind`, S8).
-    let iris_task = sceneworks_worker::iris_task_objective(&target.kernel, &target.base_model);
+    let iris_task =
+        sceneworks_core::iris_task_training::task_objective(&target.kernel, &target.base_model);
     let iris_objective = sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel)
         .then(|| {
             sceneworks_core::training::iris::IrisObjective::from_base_model(&target.base_model)
@@ -2260,16 +3165,34 @@ async fn prepare_training_submission(
             return Err(ApiError::bad_request(message));
         }
         if let Some(objective) = iris_objective {
-            if let Some(refusal) = sceneworks_worker::iris_training_install_refusal(
-                &data_dir,
-                objective,
-                &payload.config,
-            ) {
+            if let Some(refusal) =
+                sceneworks_core::iris_task_training::iris_training_install_refusal(
+                    &data_dir,
+                    objective,
+                    &payload.config,
+                )
+            {
                 return Err(crate::iris_curricula::iris_install_refused(refusal));
             }
-        } else if let Some(message) = training_base_unavailable_message(
+        } else if sceneworks_core::training::is_minimax_h3_image_training_kernel(&target.kernel) {
+            // MiniMax-H3-Image (SW-7103) trains over whichever tier is installed (or the one
+            // `advanced.baseTier` names), with MiniMax-H3's text encoder at that tier — the worker's
+            // own resolution, so the gate and the trainer load agree on one tier.
+            if let Some(message) =
+                sceneworks_core::minimax_h3_image::minimax_h3_image_training_install_refusal(
+                    &data_dir,
+                    &payload.config,
+                )
+            {
+                return Err(ApiError::bad_request(message));
+            }
+        } else if qlora_packed_base.is_some() {
+            // Explicit user opt-in QLoRA resolved a complete packed Q4/Q8 tier on disk (SW-7436).
+        } else if let Some(message) = training_base_unavailable_message_with_qlora(
             training_base_model_status(&data_dir, target),
             &target.base_model,
+            qlora_quantized_base && qlora_supported,
+            qlora_base_tier.as_deref(),
         ) {
             return Err(ApiError::bad_request(message));
         }
@@ -2279,12 +3202,12 @@ async fn prepare_training_submission(
         // sc-25213: the de-distill training adapter the plan selects resolves from the installed
         // library only (the worker refuses a missing one too) — refuse it here as a field error on
         // the version the user picked, instead of queueing a job that fails at the worker.
-        if let Some(adapter) = sceneworks_core::training::training_adapter::training_adapter_model(
-            &payload.config.advanced,
-        )
-        .map_err(training_plan_error_to_api_error)?
-        {
-            if sceneworks_worker::installed_aux_training_model_dir(&data_dir, adapter).is_none() {
+        if let Some(adapter) = training_adapter {
+            if sceneworks_core::training_engine::installed_aux_training_model_dir(
+                &data_dir, adapter,
+            )
+            .is_none()
+            {
                 return Err(training_field_error(
                     sceneworks_core::training::training_adapter::TRAINING_ADAPTER_VERSION_KEY,
                     format!(
@@ -2295,39 +3218,21 @@ async fn prepare_training_submission(
                 ));
             }
         }
-        // A FULL base fine-tune (sc-14056) trains every DiT weight, so it holds the full-precision
-        // master weights + optimizer state + (without gradient checkpointing, sc-14989) the whole
-        // retained backward graph — an envelope far larger than a frozen-base LoRA run, and one that at
-        // production resolution exceeds any consumer Mac. Refuse a full-tune this machine can't hold,
-        // platform-aware, with an actionable message. Only the full path needs this; a LoRA/LoKr run
-        // rides the base-installed check above. Inert for non-full runs and for non-MLX platforms
-        // (the worker probe returns no budget), and a no-op when the base isn't installed.
-        // Iris-3B (sc-25685/sc-25686): a routed training lane is never admitted unbounded. On the
-        // co-located macOS API the declared unified-memory floor refuses an undersized Mac here,
-        // before a job exists; the worker repeats the gate on every lane (VRAM on Candle).
+        // Iris-3B (sc-25685/sc-25686, SW-7422 / E10): today's catalog-only Iris refusal rule
+        // (`IRIS_MEMORY_FLOORS_GIB`) refuses an undersized co-located Mac before a job exists, and
+        // the worker repeats the exact same rule before the source guard on every lane (VRAM on
+        // Candle). Measuring a model never changes what this rule refuses. Non-Iris LoRA, full
+        // fine-tune, and ControlNet runs are never refused here (`D8`); all training lanes receive
+        // their catalog-only submit capacity warning in `enqueue_training_submission` before
+        // binding capture (`E4`).
         if sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel) {
-            if let Some(message) =
-                sceneworks_worker::iris_plan_memory_error(&target.base_model, &payload.config)
+            if let Some(refusal) = sceneworks_core::iris_training::admit_iris_training_api(
+                &target.base_model,
+                &payload.config,
+            )
+            .refusal()
             {
-                return Err(ApiError::bad_request(message));
-            }
-        } else if training_is_full_finetune(&payload.config) {
-            let base_model_dir = resolve_base_model_path(target, &data_dir);
-            if let Some(message) = sceneworks_worker::full_finetune_memory_error(
-                FsPath::new(&base_model_dir),
-                // Epic 2123 E7 (sc-2127): with resolution buckets the run trains at every listed
-                // resolution, so the envelope is the LARGEST one, not `resolution`.
-                sceneworks_core::training::training_max_resolution(&payload.config),
-                // The accumulator buffer is a real term in the envelope, not a detail — see
-                // `FULL_FINETUNE_ACCUM_MULTIPLIER`. Passing the configured window is what keeps a
-                // 64–80 GB Mac out of an uncatchable SIGKILL.
-                payload.config.gradient_accumulation,
-                // The BASE MODEL's label, not the target's: a training target is named for what it
-                // normally produces ("Mage-Flow Base LoRA"), which reads as nonsense in a full-tune
-                // rejection ("A full base fine-tune of Mage-Flow Base LoRA at 1024px…").
-                &training_base_model_label(target),
-            ) {
-                return Err(ApiError::bad_request(message));
+                return Err(ApiError::from(refusal.clone()));
             }
         }
     }
@@ -2339,7 +3244,7 @@ async fn prepare_training_submission(
         &state,
         &project_id,
         &dataset,
-        &payload.config.advanced,
+        subject_mask_consumer,
         payload.dry_run,
     )
     .await?;
@@ -2359,6 +3264,9 @@ async fn prepare_training_submission(
         created_at: now_rfc3339(),
     })
     .map_err(training_plan_error_to_api_error)?;
+    let ltx_clip_preparation =
+        sceneworks_core::training::ltx_clip::for_saved_dataset(&dataset, &plan)
+            .map_err(ApiError::bad_request)?;
     // Iris resume / new phase / load-from: the client named a previous run; SceneWorks derives the
     // checkpoint/export path from that run's trusted ids and hands it to the trainer.
     crate::iris_training::resolve_iris_run_sources(&state, &project_id, &mut plan).await?;
@@ -2433,6 +3341,17 @@ async fn prepare_training_submission(
         // an edit adapter from a text-to-image one under the same `qwen-image-2-1` family.
         if sceneworks_core::training::training_target_trains_edit_pairs(target) {
             entry.insert("trainingMode".to_owned(), Value::String("edit".to_owned()));
+        } else if target.kernel == sceneworks_core::training::ideogram::CAPTIONED_KERNEL {
+            entry.insert(
+                "trainingMode".to_owned(),
+                Value::String("captioned".to_owned()),
+            );
+        }
+        if target.base_model == sceneworks_core::training::ideogram::BASE_ID {
+            entry.insert(
+                "baseRevision".to_owned(),
+                json!(sceneworks_core::training::ideogram::BASE_REVISION),
+            );
         }
     }
 
@@ -2442,37 +3361,11 @@ async fn prepare_training_submission(
     // generation (krea_2 trains against krea_2_raw but applies on krea_2_turbo). `register_completed_\
     // control_overlay` writes this into the control-overlay manifest; the security-sensitive id/scope/
     // source are recomputed from trusted inputs there, so this stays purely descriptive.
-    // A full base fine-tune registers as a MODEL, not an adapter (sc-15036, epic 14034 F6). Swap
-    // the LoRA-shaped descriptive fields for a model-catalog entry: `type`/`family` drive the
-    // Studio's per-family surface (`apply_model_manifest_defaults` fills `adapter`, `capabilities`,
-    // resolutions and defaults at registration time, exactly as the model-import job does), and
-    // `paths.model` is what `install_state_for` and the worker's render lane both resolve the
-    // checkpoint through. `networkType` is deliberately kept — it is the field that says this entry
-    // came from a `"full"` run, and the completion registrar keys the third arm off the plan's
-    // `outputKind` rather than off it. The security-sensitive id/source are recomputed from trusted
-    // inputs in `register_trained_base_checkpoint`, so this stays purely descriptive.
     if is_base_checkpoint {
         if let Some(entry) = manifest_entry.as_object_mut() {
             entry.remove("triggerWords");
             entry.insert("type".to_owned(), Value::String("image".to_owned()));
-            entry.insert(
-                "paths".to_owned(),
-                json!({ "model": output_dir.display().to_string() }),
-            );
-            entry.insert(
-                "importSourceShape".to_owned(),
-                Value::String("transformer_directory".to_owned()),
-            );
-            // The catalog has one global user manifest; record the effective scope honestly rather
-            // than echoing a "project" the model store cannot honour.
             entry.insert("scope".to_owned(), Value::String("global".to_owned()));
-            entry.insert(
-                "files".to_owned(),
-                json!([
-                    sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_CONFIG_FILE,
-                    sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_WEIGHTS_FILE,
-                ]),
-            );
         }
     }
 
@@ -2546,6 +3439,13 @@ async fn prepare_training_submission(
     job_payload.insert("outputName".to_owned(), Value::String(output_name));
     job_payload.insert("plan".to_owned(), plan_value);
     job_payload.insert("manifestEntry".to_owned(), manifest_entry);
+    if let Some(preparation) = ltx_clip_preparation {
+        job_payload.insert(
+            sceneworks_core::training::ltx_clip::PREPARATION_KEY.to_owned(),
+            serde_json::to_value(preparation)
+                .map_err(|error| ApiError::internal(error.to_string()))?,
+        );
+    }
     if let Some(receipts) = iris_receipts {
         job_payload.insert(
             crate::iris_curricula::IRIS_RECEIPTS_KEY.to_owned(),
@@ -2593,12 +3493,14 @@ async fn prepare_training_submission(
         job_payload,
         requested_gpu,
         training_job_type,
+        source_job_id: None,
     })
 }
 
 async fn enqueue_training_submission(
     state: AppState,
     prepared: PreparedTrainingSubmission,
+    dataset_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let PreparedTrainingSubmission {
         job_id,
@@ -2607,9 +3509,20 @@ async fn enqueue_training_submission(
         job_payload,
         requested_gpu,
         training_job_type,
+        source_job_id,
     } = prepared;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &training_job_type,
+        &job_payload,
+        &requested_gpu,
+    )
+    .await?;
+    let portable_binding =
+        portable_training_binding(&state, &training_job_type, &job_payload, &requested_gpu).await?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        store.create_job_with_id(
+        let _dataset_guard = dataset_guard;
+        store.create_job_with_id_and_portable_binding(
             job_id,
             CreateJob {
                 job_type: training_job_type,
@@ -2617,16 +3530,18 @@ async fn enqueue_training_submission(
                 project_name: Some(project_name),
                 payload: job_payload,
                 requested_gpu,
-                source_job_id: None,
+                source_job_id,
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning,
             },
+            portable_binding.as_ref(),
         )
     })
     .await?;
     publish(&state, "job.updated", &job);
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
 }
 
@@ -2648,12 +3563,10 @@ async fn training_subject_mask_prepass(
     state: &AppState,
     project_id: &str,
     dataset: &sceneworks_core::training::TrainingDataset,
-    advanced: &sceneworks_core::contracts::JsonObject,
+    subject_mask_consumer: Option<&'static str>,
     dry_run: bool,
 ) -> Result<Option<Value>, ApiError> {
-    let Some(field) = sceneworks_core::training::subject_mask_consumer(advanced)
-        .map_err(training_plan_error_to_api_error)?
-    else {
+    let Some(field) = subject_mask_consumer else {
         return Ok(None);
     };
     let report = project_call(state.clone(), {
@@ -2768,26 +3681,7 @@ pub(crate) const SUBJECT_SEGMENTER_MODEL_ID: &str = "sam3_person_segment";
 fn training_plan_error_to_api_error(
     error: sceneworks_core::training::TrainingPlanError,
 ) -> ApiError {
-    match error {
-        sceneworks_core::training::TrainingPlanError::TargetLimit(limit) => {
-            let detail = limit.to_string();
-            let context = serde_json::to_value(&limit).unwrap_or_else(|_| {
-                json!({
-                    "kind": "training_target_limit"
-                })
-            });
-            ApiError::typed(
-                StatusCode::BAD_REQUEST,
-                detail,
-                "training_target_limit",
-                context,
-            )
-        }
-        sceneworks_core::training::TrainingPlanError::InvalidField { field, message } => {
-            training_field_error(&field, message)
-        }
-        other => ApiError::bad_request(other.to_string()),
-    }
+    sceneworks_core::training::policy_refusal(error).into()
 }
 
 /// Final adapter files a trainer is required to produce. Wan A14B is a dual-expert model and its
@@ -2859,6 +3753,12 @@ pub(crate) async fn write_training_config_snapshot(output_dir: &std::path::Path,
 /// directory. The path need not exist yet — model installation is a separate job; the
 /// dry-run plan only records where the kernel will read from.
 pub(crate) fn resolve_base_model_path(target: &TrainingTarget, data_dir: &FsPath) -> String {
+    if target.base_model == sceneworks_core::training::ideogram::BASE_ID {
+        return sceneworks_core::training::ideogram::base_snapshot(data_dir)
+            .unwrap_or_else(|| data_dir.join("models").join(&target.base_model))
+            .display()
+            .to_string();
+    }
     if target.base_model == sceneworks_core::training::flux3::BASE_ID {
         return flux3_training_snapshot(data_dir).display().to_string();
     }
@@ -2876,6 +3776,9 @@ pub(crate) fn resolve_base_model_path(target: &TrainingTarget, data_dir: &FsPath
     // diffusers `base_model_repo` below (never installed on macOS) — sc-13878. Inert off-Mac / non-Wan.
     if let Some(path) = macos_wan_base_path(data_dir, target) {
         return path;
+    }
+    if let Some((tier, _)) = platform_ltx_training_tier(target, data_dir, std::env::consts::OS) {
+        return tier.display().to_string();
     }
     if let Some(repo) = target
         .base_model_repo
@@ -2902,6 +3805,18 @@ pub(crate) fn resolve_base_model_path(target: &TrainingTarget, data_dir: &FsPath
                 }
             }
             if let Some(snapshot) = snapshots.into_iter().next() {
+                // Iris depth and restoration are separate exports in one pinned repository.
+                // Bind only the task directory the trainer loads, even when both are installed.
+                if target.kernel == "iris_train" {
+                    let task_dir = match target.base_model.as_str() {
+                        "iris_3b_depth" => Some("depth"),
+                        "iris_3b_restore" => Some("upscaler"),
+                        _ => None,
+                    };
+                    if let Some(task_dir) = task_dir {
+                        return snapshot.join(task_dir).display().to_string();
+                    }
+                }
                 return tiered_turnkey_train_dir(snapshot, target)
                     .display()
                     .to_string();
@@ -2920,11 +3835,16 @@ pub(crate) fn resolve_base_model_path(target: &TrainingTarget, data_dir: &FsPath
 /// sorts first, a converted generation directory, or an unproven q4/q8 tier.
 fn flux3_training_snapshot(data_dir: &FsPath) -> PathBuf {
     use sceneworks_core::training::flux3::{BASE_ID, BASE_REPO, BASE_REVISION};
-    sceneworks_worker::flux3_receipted_snapshot(data_dir, BASE_REPO, BASE_REVISION, BASE_ID)
-        // The existing uninstalled app-managed location is only a weights-free plan placeholder.
-        // Neither training_base_model_status nor TrainerLoadInputs accepts it as installation
-        // authority: both independently require the exact receipt-backed publisher snapshot.
-        .unwrap_or_else(|| data_dir.join("models").join(BASE_ID))
+    sceneworks_core::produced_artifacts::flux3_receipted_snapshot(
+        data_dir,
+        BASE_REPO,
+        BASE_REVISION,
+        BASE_ID,
+    )
+    // The existing uninstalled app-managed location is only a weights-free plan placeholder.
+    // Neither training_base_model_status nor TrainerLoadInputs accepts it as installation
+    // authority: both independently require the exact receipt-backed publisher snapshot.
+    .unwrap_or_else(|| data_dir.join("models").join(BASE_ID))
 }
 
 /// Whether a diffusers component tree roots here, keyed on its denoiser dir. DiT models (Krea 2 Raw,
@@ -2980,10 +3900,11 @@ fn bf16_component_tree_present(bf16: &FsPath) -> bool {
 }
 
 /// LTX is the packed-training exception to the dense-tier rule: both native trainers run QLoRA
-/// directly against the SceneWorks turnkey's `q4/` tier and its sibling Gemma encoder. Pin the exact
-/// LTX files so a partial, generation-only download cannot pass the run gate.
-fn ltx_q4_tier_files_present(snapshot: &FsPath) -> bool {
-    let q4 = snapshot.join("q4");
+/// directly against the SceneWorks turnkey's packed tier (`q4/` by default, or `q8/` under
+/// explicit QLoRA opt-in) and its sibling Gemma encoder. Pin the exact LTX files so a partial,
+/// generation-only download cannot pass the run gate.
+fn ltx_packed_tier_files_present(snapshot: &FsPath, tier: &str) -> bool {
+    let dir = snapshot.join(tier);
     [
         "quantize_config.json",
         "transformer.safetensors",
@@ -2992,13 +3913,64 @@ fn ltx_q4_tier_files_present(snapshot: &FsPath) -> bool {
         "vae_encoder.safetensors",
     ]
     .iter()
-    .all(|file| q4.join(file).is_file())
+    .all(|file| dir.join(file).is_file())
+}
+
+fn ltx_q4_tier_files_present(snapshot: &FsPath) -> bool {
+    ltx_packed_tier_files_present(snapshot, "q4")
 }
 
 /// Whether this target runs QLoRA against the FLAT packed `q4/` LTX-2.3 turnkey tier — as opposed to
 /// LTX-2.5's nested `dev/q4/` identity, or the dense `bf16/` tier every other tiered turnkey trains on.
 fn is_ltx23_packed_training_target(target: &TrainingTarget) -> bool {
     target.kernel == "ltx_mlx_lora" && target.base_model != "ltx_2_5"
+}
+
+/// The installed platform-specific packed LTX training tier and its readiness. Both callers use
+/// the immutable row that Model Manager installs. A legacy install still uses its existing lookup
+/// when the platform tier is absent.
+pub(crate) fn platform_ltx_training_tier(
+    target: &TrainingTarget,
+    data_dir: &FsPath,
+    os: &str,
+) -> Option<(PathBuf, TrainingBaseStatus)> {
+    if target.kernel != "ltx_mlx_lora" {
+        return None;
+    }
+    let source = sceneworks_core::model_artifacts::platform_tiers::builtin_platform_tier_source(
+        &target.base_model,
+        "q4",
+        os,
+        target.base_model_repo.as_deref()?,
+    )?;
+    let snapshot = sceneworks_core::hf_snapshot::huggingface_pinned_tier_snapshot_dir(
+        data_dir,
+        &source.repo,
+        &source.revision,
+        &source.files,
+    )?;
+    let (path, status) = if target.base_model == "ltx_2_5" {
+        let status = if ltx25_q4_training_tier_present(&snapshot) {
+            TrainingBaseStatus::Ready
+        } else {
+            TrainingBaseStatus::TrainingTierMissing
+        };
+        (
+            snapshot.join(sceneworks_core::training_paths::ltx25_training_tier_subdirectory()),
+            status,
+        )
+    } else {
+        let status = if !ltx_q4_tier_files_present(&snapshot) {
+            TrainingBaseStatus::TrainingTierMissing
+        } else if sceneworks_core::text_encoder_selection::ltx_catalog_gemma_dir(data_dir).is_none()
+        {
+            TrainingBaseStatus::TrainingCoRequisiteMissing(LTX_GEMMA_CO_REQUISITE)
+        } else {
+            TrainingBaseStatus::Ready
+        };
+        (snapshot.join("q4"), status)
+    };
+    Some((path, status))
 }
 
 /// The LTX-2.3 turnkey snapshot whose packed `q4/` tier is complete, searched across EVERY
@@ -3063,11 +4035,17 @@ fn ltx23_packed_training_status(snapshots: &[PathBuf]) -> TrainingBaseStatus {
     }
 }
 
-/// LTX-2.5 is also packed-Q4 training, but its undistilled training identity is nested under
-/// `dev/q4/` and self-contains its Gemma-4 text encoder. Pin the same complete component set
-/// the generation worker requires so a partial nested install cannot pass the training gate.
-fn ltx25_q4_training_tier_present(snapshot: &FsPath) -> bool {
-    let q4 = snapshot.join("dev").join("q4");
+/// LTX-2.5 is also packed-tier training, but its undistilled training identity is nested under
+/// `dev/{tier}/` (`dev/q4/` by default, or `dev/q8/` under explicit QLoRA opt-in) and self-contains
+/// its Gemma-4 text encoder. Pin the same complete component set the generation worker requires so
+/// a partial nested install cannot pass the training gate.
+fn ltx25_packed_tier_files_present(snapshot: &FsPath, tier: &str) -> bool {
+    let Some(subdirectory) =
+        sceneworks_core::training_paths::ltx25_training_tier_subdirectory_for(tier)
+    else {
+        return false;
+    };
+    let dir = snapshot.join(subdirectory);
     [
         "split_model.json",
         "transformer.safetensors",
@@ -3084,15 +4062,17 @@ fn ltx25_q4_training_tier_present(snapshot: &FsPath) -> bool {
         "duration_head.safetensors",
     ]
     .iter()
-    .all(|file| q4.join(file).is_file())
+    .all(|file| dir.join(file).is_file())
+}
+
+fn ltx25_q4_training_tier_present(snapshot: &FsPath) -> bool {
+    ltx25_packed_tier_files_present(snapshot, "q4")
 }
 
 /// The tier subdirectory training reads, as path segments so the caller joins them with the
 /// platform separator (a `"dev/q4"` literal would embed a forward slash on Windows).
 fn training_tier_segments(target: &TrainingTarget) -> &'static [&'static str] {
-    if target.base_model == "ltx_2_5" {
-        &["dev", "q4"]
-    } else if target.kernel == "ltx_mlx_lora" {
+    if target.kernel == "ltx_mlx_lora" {
         &["q4"]
     } else {
         &["bf16"]
@@ -3124,9 +4104,10 @@ fn tiered_turnkey_train_dir(
     snapshot: std::path::PathBuf,
     target: &TrainingTarget,
 ) -> std::path::PathBuf {
-    // LTX-2.5 nests two transformer identities before the quant tier, so it does not match the
-    // root-level `bf16/q8/q4` turnkey shape tested below.
-    if target.base_model == "ltx_2_5" || snapshot_is_tiered_turnkey(&snapshot) {
+    if target.base_model == "ltx_2_5" {
+        return snapshot.join(sceneworks_core::training_paths::ltx25_training_tier_subdirectory());
+    }
+    if snapshot_is_tiered_turnkey(&snapshot) {
         return training_tier_segments(target)
             .iter()
             .fold(snapshot, |dir, segment| dir.join(segment));
@@ -3239,80 +4220,6 @@ fn macos_wan_base_path(data_dir: &FsPath, target: &TrainingTarget) -> Option<Str
         let _ = (data_dir, target);
     }
     None
-}
-
-/// Whether a training request selects the **full base fine-tune** path (sc-14056) — `advanced.
-/// networkType == "full"` — rather than a LoRA/LoKr adapter. Drives the full-tune memory-envelope
-/// submit gate ([`full_finetune_memory_error`](sceneworks_worker::full_finetune_memory_error)). A
-/// missing / other value (`"lora"`, `"lokr"`) is the adapter path, so this is additive: existing LoRA
-/// submissions are unaffected.
-/// The **base model's** display label for a training target, derived from the target's name by
-/// dropping the trailing output-kind word.
-///
-/// A training target is named for the artifact it normally produces — "Mage-Flow Base LoRA",
-/// "SDXL LoRA" — which is exactly wrong in a message about fine-tuning the base itself: the sc-14056
-/// full-tune rejection read "A full base fine-tune of Mage-Flow Base LoRA at 1024px…". The target
-/// carries no separate base-model display name (`base_model` is an id like `mage_flow_base`), so
-/// strip the suffix. Names without a recognized suffix are returned unchanged.
-pub(crate) fn training_base_model_label(
-    target: &sceneworks_core::training::TrainingTarget,
-) -> String {
-    const OUTPUT_KIND_SUFFIXES: [&str; 4] = ["lora", "lokr", "control", "controlnet"];
-    let name = target.name.trim();
-    let Some((head, last)) = name.rsplit_once(char::is_whitespace) else {
-        return name.to_owned();
-    };
-    if OUTPUT_KIND_SUFFIXES
-        .iter()
-        .any(|suffix| last.eq_ignore_ascii_case(suffix))
-    {
-        let head = head.trim_end();
-        if !head.is_empty() {
-            return head.to_owned();
-        }
-    }
-    name.to_owned()
-}
-
-pub(crate) fn training_is_full_finetune(
-    config: &sceneworks_core::training::TrainingConfig,
-) -> bool {
-    config
-        .advanced
-        .get("networkType")
-        .and_then(Value::as_str)
-        .map(|value| value.trim().eq_ignore_ascii_case("full"))
-        .unwrap_or(false)
-}
-
-/// GPU selection for a training job, read from the config's advanced bag (the
-/// request has no top-level field). Defaults to `auto`; `lora_train` is
-/// GPU-required, so a `cpu` value is rejected downstream when the job is created.
-pub(crate) fn training_requested_gpu(advanced: &JsonObject) -> String {
-    let raw = advanced
-        .get("requestedGpu")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    requested_gpu_or_auto(raw)
-}
-
-/// Resolves the output scope for a training run from the config's `advanced` bag.
-/// Defaults to `project` (the target default) and rejects anything other than the
-/// two scopes the LoRA registry understands.
-pub(crate) fn training_output_scope(advanced: &JsonObject) -> Result<String, ApiError> {
-    let scope = advanced
-        .get("outputScope")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("project");
-    match scope {
-        "project" | "global" => Ok(scope.to_owned()),
-        other => Err(ApiError::bad_request(format!(
-            "Unsupported training outputScope: {other}. Use project or global."
-        ))),
-    }
 }
 
 /// Single source of truth for where a training run's adapter is written and its
@@ -3428,28 +4335,6 @@ pub(crate) fn resolve_finetune_output_location(
     )
 }
 
-/// The directory-shaped sibling of [`trusted_adapter_files`] (sc-15036).
-///
-/// A full base fine-tune does not produce an adapter FILE; it produces a diffusers **transformer
-/// component directory** — `config.json` plus the diffusers weight file — which is what the model
-/// catalog entry's `paths.model` points at and what `mlx_gen_mage::load_finetuned` reads. So
-/// `trusted_adapter_files`, whose whole contract is `output_dir.join(name).is_file()` on a declared
-/// adapter name, can only ever return `None` here.
-///
-/// Same security posture as its sibling: nothing is read out of the mutable job payload. The
-/// component file names are recomputed from the shared
-/// [`sceneworks_core::base_weights`] constants — the same pair the worker's render lane and the
-/// import gate probe — so "registered" and "loadable" cannot drift, and a torn run (weights written,
-/// config missing, or vice versa) is refused rather than registered as a model that fails at load.
-pub(crate) fn trusted_base_checkpoint_files(output_dir: &FsPath) -> Option<Vec<String>> {
-    sceneworks_core::base_weights::is_mage_flow_transformer_dir(output_dir).then(|| {
-        vec![
-            sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_CONFIG_FILE.to_owned(),
-            sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_WEIGHTS_FILE.to_owned(),
-        ]
-    })
-}
-
 /// Maps a control training target's family to its inference-side control identity (sc-10165, B4): the
 /// [`STRICT_CONTROL_ENGINES`](../../../crates/sceneworks-worker) engine id + the frozen base model the
 /// trained overlay applies on at generation time. The inference base is DISTINCT from the training base —
@@ -3514,16 +4399,29 @@ pub(crate) fn training_base_model_status(
     data_dir: &FsPath,
     target: &TrainingTarget,
 ) -> TrainingBaseStatus {
+    if target.base_model == sceneworks_core::training::ideogram::BASE_ID {
+        use sceneworks_core::training::ideogram;
+        return match ideogram::base_snapshot(data_dir) {
+            Some(snapshot) if ideogram::snapshot_has_training_files(&snapshot) => {
+                TrainingBaseStatus::Ready
+            }
+            Some(_) => TrainingBaseStatus::TrainingTierMissing,
+            None => TrainingBaseStatus::Missing,
+        };
+    }
     if target.base_model == sceneworks_core::training::flux3::BASE_ID {
         use sceneworks_core::training::flux3::{BASE_ID, BASE_REPO, BASE_REVISION};
-        return match sceneworks_worker::flux3_receipted_snapshot(
+        return match sceneworks_core::produced_artifacts::flux3_receipted_snapshot(
             data_dir,
             BASE_REPO,
             BASE_REVISION,
             BASE_ID,
         ) {
             Some(snapshot)
-                if sceneworks_worker::flux3_runtime_bundle_check(&snapshot, BASE_ID).is_ok() =>
+                if sceneworks_core::produced_artifacts::flux3_runtime_bundle_check(
+                    &snapshot, BASE_ID,
+                )
+                .is_ok() =>
             {
                 TrainingBaseStatus::Ready
             }
@@ -3534,6 +4432,9 @@ pub(crate) fn training_base_model_status(
     // macOS Wan: certify the installed MLX turnkey the native trainer loads, NOT the Windows/Linux
     // diffusers `base_model_repo` below (never installed on macOS) — sc-13878. Inert off-Mac / non-Wan.
     if let Some(status) = macos_wan_base_status(data_dir, target) {
+        return status;
+    }
+    if let Some((_, status)) = platform_ltx_training_tier(target, data_dir, std::env::consts::OS) {
         return status;
     }
     if let Some(repo) = target
@@ -3599,12 +4500,196 @@ pub(crate) fn training_base_model_status(
 /// target's `base_model_repo`). Qwen Image 2.1 ships bf16 as the upstream `Qwen/Qwen-Image-2.1`
 /// snapshot and q8/q4 as the `SceneWorks/qwen-image-2-1-mlx` re-host (epic 24107 S5), and its
 /// trainer runs only on the dense base (sc-24159; QLoRA is an epic non-goal). Pinned to the
-/// manifest by `quantized_generation_repos_match_the_manifest_tiers`.
+/// manifest by `quantized_generation_repos_match_the_manifest_tiers`. SW-7285: off-Mac those tiers
+/// install from the Candle-native GGML twin `SceneWorks/qwen-image-2-1-candle`, so an install of
+/// either re-host is a generation-tier install the "training tier missing" message must recognise.
 pub(crate) fn quantized_generation_repos(base_model: &str) -> &'static [&'static str] {
     match base_model {
-        "qwen_image_2_1" => &["SceneWorks/qwen-image-2-1-mlx"],
+        "qwen_image_2_1" => &[
+            "SceneWorks/qwen-image-2-1-candle",
+            "SceneWorks/qwen-image-2-1-mlx",
+        ],
         _ => &[],
     }
+}
+
+/// Resolve an installed packed `q8`/`q4` base tier and directory for an explicitly opted-in QLoRA
+/// DiT training run (`SW-7436` / `OPT-9`).
+///
+/// Only called when the user explicitly set `qloraQuantizedBase = true` on a supported large DiT
+/// trainer (`qwen_image_2_1`, `wan`, `ltx`, `sd3_5`, `krea`, `z_image`, `flux3`). Never called
+/// when `qloraQuantizedBase = false` (the default), preserving exact dense `bf16` resolution and
+/// `TrainingTierMissing` behavior.
+pub(crate) fn resolve_qlora_packed_base_dir(
+    data_dir: &FsPath,
+    target: &TrainingTarget,
+    preferred_tier: Option<&str>,
+) -> Option<(&'static str, PathBuf)> {
+    resolve_qlora_packed_base_dir_for_os(data_dir, target, preferred_tier, std::env::consts::OS)
+}
+
+/// Platform-strict implementation of [`resolve_qlora_packed_base_dir`], parameterized by `os`
+/// (`"macos"`, `"windows"`, `"linux"`) so unit tests can prove both MLX and Candle GGML twin
+/// lookup on any host.
+///
+/// Resolves each candidate tier (`q8`/`q4`) strictly through the catalog's OS-visible source
+/// (`builtin_platform_tier_source` / `tier_download_for_os`) so Candle/CUDA on Windows/Linux
+/// matches `-candle` / `-candle-ggml` twin repos and macOS MLX matches `-mlx` repos only — never
+/// crossing `-mlx` <-> `-candle` — and verifies full family tier completeness before admitting.
+pub(crate) fn resolve_qlora_packed_base_dir_for_os(
+    data_dir: &FsPath,
+    target: &TrainingTarget,
+    preferred_tier: Option<&str>,
+    os: &str,
+) -> Option<(&'static str, PathBuf)> {
+    use sceneworks_core::model_artifacts::platform_tiers::{
+        builtin_platform_tier_source, tier_download_for_os,
+    };
+
+    if !sceneworks_core::training::supports_qlora_quantized_base(&target.kernel, &target.base_model)
+    {
+        return None;
+    }
+    if preferred_tier.is_some_and(|tier| tier.eq_ignore_ascii_case("bf16")) {
+        return None;
+    }
+    let candidates: &[&'static str] = match preferred_tier {
+        Some(tier) if tier.eq_ignore_ascii_case("q8") => &["q8"],
+        Some(tier) if tier.eq_ignore_ascii_case("q4") => &["q4"],
+        None => &["q8", "q4"],
+        Some(_) => return None,
+    };
+
+    // FLUX.3 (`flux3_klein_base`): packed `q8`/`q4` tiers are catalog-pinned local derivations
+    // paired with the verified pinned publisher snapshot's text encoder and autoencoder.
+    if target.base_model == sceneworks_core::training::flux3::BASE_ID {
+        for &tier in candidates {
+            if let Some(dir) = sceneworks_core::produced_artifacts::flux3_training_derived_tier_dir(
+                data_dir, tier, os,
+            ) {
+                return Some((tier, dir));
+            }
+        }
+        return None;
+    }
+
+    let base_repo = target
+        .base_model_repo
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default();
+
+    for &tier in candidates {
+        // Resolve the single platform-strict repo (plus optional pinned revision/files) for
+        // `(target.base_model, tier, os)`. Never cross `-mlx` <-> `-candle` repos.
+        let (repo, pinned): (String, Option<(String, Vec<String>)>) = if let Some(source) =
+            builtin_platform_tier_source(&target.base_model, tier, os, base_repo)
+        {
+            (source.repo, Some((source.revision, source.files)))
+        } else if let Some(spec) = sceneworks_core::registry::builtin_model_spec(&target.base_model)
+        {
+            let Some(downloads) = spec.product.fields.get("downloads") else {
+                continue;
+            };
+            let entry = serde_json::json!({ "downloads": downloads });
+            let Some(row) = tier_download_for_os(&entry, tier, os) else {
+                continue;
+            };
+            let Some(repo) = row
+                .get("repo")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|repo| !repo.is_empty())
+            else {
+                continue;
+            };
+            let revision = row
+                .get("revision")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|rev| !rev.is_empty())
+                .map(str::to_owned);
+            let files = row
+                .get("files")
+                .and_then(Value::as_array)
+                .map(|files| {
+                    files
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            (repo.to_owned(), revision.map(|rev| (rev, files)))
+        } else if !base_repo.is_empty() {
+            (base_repo.to_owned(), None)
+        } else {
+            continue;
+        };
+
+        let mut snapshots = Vec::new();
+        if let Some((ref revision, ref files)) = pinned {
+            if let Some(pinned_snapshot) =
+                sceneworks_core::hf_snapshot::huggingface_pinned_tier_snapshot_dir(
+                    data_dir, &repo, revision, files,
+                )
+            {
+                snapshots.push(pinned_snapshot);
+            }
+        }
+        if let Some(cache_path) = huggingface_repo_cache_path(data_dir, &repo) {
+            for snapshot in huggingface_snapshot_dirs(&cache_path) {
+                if !snapshots.contains(&snapshot) {
+                    snapshots.push(snapshot);
+                }
+            }
+        }
+
+        for snapshot in &snapshots {
+            if target.base_model == "ltx_2_5" {
+                if let Some(subdirectory) =
+                    sceneworks_core::training_paths::ltx25_training_tier_subdirectory_for(tier)
+                {
+                    if ltx25_packed_tier_files_present(snapshot, tier) {
+                        return Some((tier, snapshot.join(subdirectory)));
+                    }
+                }
+            } else if target.kernel == "ltx_mlx_lora" {
+                let gemma_ready = ltx_gemma_co_requisite_present(&snapshots, snapshot)
+                    || sceneworks_core::text_encoder_selection::ltx_catalog_gemma_dir(data_dir)
+                        .is_some();
+                if ltx_packed_tier_files_present(snapshot, tier) && gemma_ready {
+                    return Some((tier, snapshot.join(tier)));
+                }
+            } else if matches!(
+                target.base_model.as_str(),
+                "wan_2_2" | "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b"
+            ) {
+                let dir = snapshot.join(tier);
+                let complete = if os == "macos" {
+                    sceneworks_core::mlx_tier_completeness::wan_tier_complete(&dir)
+                } else {
+                    let is_a14b = matches!(
+                        target.base_model.as_str(),
+                        "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b"
+                    );
+                    bf16_component_tree_present(&dir)
+                        && dir.join("tokenizer").is_dir()
+                        && (!is_a14b || dir.join("transformer_2").is_dir())
+                };
+                if complete {
+                    return Some((tier, dir));
+                }
+            } else if snapshot_is_tiered_turnkey(snapshot) {
+                let dir = snapshot.join(tier);
+                if bf16_component_tree_present(&dir) {
+                    return Some((tier, dir));
+                }
+            }
+        }
+    }
+
+    None
 }
 
 /// Thin boolean wrapper over [`training_base_model_status`]: `true` only when the dense training
@@ -3711,6 +4796,18 @@ pub(crate) fn raw_training_payload_base_error(payload: &JsonObject) -> Option<Ap
         .and_then(|plan| plan.get("target"))
         .and_then(|target| target.get("baseModel"))
         .and_then(Value::as_str)?;
+    let kernel = payload
+        .get("plan")
+        .and_then(|plan| plan.pointer("/target/kernel"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    use sceneworks_core::training::ideogram;
+    if ideogram::KERNELS.contains(&kernel) != (base_model == ideogram::BASE_ID) {
+        return Some(ApiError::bad_request(
+            "Ideogram 4.6 LoRA training requires its matching Dev base and training target.",
+        ));
+    }
     sceneworks_core::training::untrainable_base_model_reason(base_model).map(ApiError::bad_request)
 }
 
@@ -3730,15 +4827,28 @@ pub(crate) fn raw_training_payload_edit_shape_error(payload: &JsonObject) -> Opt
         .get("dataset")
         .and_then(|dataset| dataset.get("items"))
         .and_then(Value::as_array)?;
-    sceneworks_core::training::edit_pair_kernel_shape_error(
+    let count_error = sceneworks_core::training::edit_pair_kernel_shape_error(
         kernel,
         items.iter().map(|item| {
             item.get("referenceImagePaths")
                 .and_then(Value::as_array)
                 .map_or(0, Vec::len)
         }),
-    )
-    .map(ApiError::bad_request)
+    );
+    let item_error = || {
+        items.iter().enumerate().find_map(|(index, item)| {
+            sceneworks_core::training::ideogram::item_caption_or_control_error(
+                kernel,
+                item.get("caption")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                item.get("controlImagePath")
+                    .is_some_and(|value| !value.is_null()),
+            )
+            .map(|reason| format!("Training plan item {index}: {reason}"))
+        })
+    };
+    count_error.or_else(item_error).map(ApiError::bad_request)
 }
 
 /// The refusal for a real run that no worker on this host can ever claim, or `None`. Off-Mac only
@@ -3781,15 +4891,44 @@ pub(crate) fn trained_adapter_license_fields(target: &TrainingTarget) -> JsonObj
 /// generally, packed q4 for LTX QLoRA; and `TrainingCoRequisiteMissing` says the tier is there and
 /// names the co-requisite that isn't, so the reader is not sent to re-install weights they already
 /// hold (#2953). Split out as a pure fn so the wording is unit-testable without the API.
+#[cfg(test)]
 pub(crate) fn training_base_unavailable_message(
     status: TrainingBaseStatus,
     base_model: &str,
 ) -> Option<String> {
+    training_base_unavailable_message_with_qlora(status, base_model, false, None)
+}
+
+/// QLoRA-aware sibling of [`training_base_unavailable_message`] (`SW-7436` / `OPT-9`):
+/// when `qlora_quantized_base = true` and `qlora_base_tier` explicitly names `"q4"` or `"q8"`
+/// (and that packed tier was not resolved on disk), refuse explicitly naming the missing packed
+/// tier — never silently falling back to dense `bf16` even if `bf16` is installed (`Ready`).
+pub(crate) fn training_base_unavailable_message_with_qlora(
+    status: TrainingBaseStatus,
+    base_model: &str,
+    qlora_quantized_base: bool,
+    qlora_base_tier: Option<&str>,
+) -> Option<String> {
+    if qlora_quantized_base {
+        if let Some(tier @ ("q4" | "q8")) = qlora_base_tier {
+            return Some(format!(
+                "The requested packed '{tier}' QLoRA tier for base model '{base_model}' is not \
+                 installed or is incomplete. Install the {tier} tier from the model catalog \
+                 before starting a real QLoRA training run (dry runs work without it)."
+            ));
+        }
+    }
     match status {
         TrainingBaseStatus::Ready => None,
         TrainingBaseStatus::TrainingTierMissing => {
             let tier = if matches!(base_model, "ltx_2_3" | "ltx_2_5") {
-                "packed q4"
+                if qlora_quantized_base {
+                    "packed q8 or q4"
+                } else {
+                    "packed q4"
+                }
+            } else if qlora_quantized_base {
+                "packed (q8/q4) or full-precision (bf16)"
             } else {
                 "full-precision (bf16)"
             };
@@ -3893,4 +5032,29 @@ pub(crate) fn trusted_adapter_files(
 pub(crate) fn is_plain_relative_file(name: &str) -> bool {
     // Export filenames originate on the native trainer, so keep Windows native separators.
     sceneworks_core::safe_path::path_normal_components(FsPath::new(name)).is_ok()
+}
+
+#[cfg(test)]
+mod readiness_pass_tests {
+    use super::*;
+
+    #[test]
+    fn dropping_a_check_stops_it_without_hiding_the_one_that_replaced_it() {
+        let passes = ReadinessPasses::default();
+        let key = ("project".to_owned(), "dataset".to_owned());
+        let first = ReadinessPass::begin(&passes, &key.0, &key.1);
+        let first_progress = first.progress.clone();
+        let second = ReadinessPass::begin(&passes, &key.0, &key.1);
+
+        drop(first);
+        assert!(first_progress.is_cancelled());
+        assert!(!second.progress.is_cancelled());
+        assert!(Arc::ptr_eq(
+            passes.lock().get(&key).expect("the newer check is listed"),
+            &second.progress
+        ));
+
+        drop(second);
+        assert!(passes.lock().is_empty());
+    }
 }

@@ -1,6 +1,8 @@
 use super::adapters::resolve_adapters;
 use super::admit_candle_base;
+use super::artifact_resolution::require_krea_w4a8;
 use super::artifact_resolution::resolve_weights_dir;
+use super::artifact_resolution::wants_krea_w4a8;
 use super::conditioning::load_reference_image;
 use super::conditioning::resolve_text_style_gain;
 use super::events::consume_gen_events;
@@ -9,6 +11,7 @@ use super::load_spec::attach_manifest_text_encoder;
 use super::load_spec::attach_required_components;
 use super::load_spec::attach_selected_decoder;
 use super::load_spec::candle_certified_load_spec;
+use super::load_spec::krea_w4a8_load_spec;
 use super::load_spec::load_spec;
 use super::memory::candle_resolved_tier_key;
 use super::memory::optimized_shared_memory_context;
@@ -17,8 +20,8 @@ use super::pid::pid_output_tier;
 use super::pid::resolve_pid_weights;
 use super::resolve_seed;
 use super::safetensors_tensor_bytes_with_prefixes;
-use super::sampling::resolve_advanced_or_manifest_f32;
-use super::sampling::resolve_advanced_or_manifest_u32;
+use super::sampling::resolved_option_or_manifest_f32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items;
 use super::stream::start_cached_gen_stream;
 use super::CandleBaseEvidence;
@@ -27,13 +30,11 @@ use super::ImagePlan;
 use super::ImageRequest;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 
 // Candle (Windows/CUDA) Krea 2 image-edit route (epic 10871) — the Kontext-style dual-conditioned edit
 // surface off-Mac through the registered `krea_2_edit` / `krea_2_turbo_edit` generators.
@@ -49,7 +50,7 @@ use serde_json::json;
 // candle build (the module declaration in image_jobs.rs carries the cfg). It is a child module of the `image_jobs`
 // module, so it shares that module's imports (ImageRequest/Settings/WorkerResult/WorkerError/
 // `load_reference_image`/`fit_engine_image`/`resolve_weights_dir`/`resolve_adapters`/`resolve_seed`/
-// `resolve_advanced_or_manifest_u32`/`start_gen_stream`/`drive_gen_items`/`consume_gen_events`/`non_empty`/
+// `resolved_option_or_manifest_u32`/`start_gen_stream`/`drive_gen_items`/`consume_gen_events`/`non_empty`/
 // `gen_core`/`AdapterSpec`/… all in scope).
 //
 // Both Krea image variants edit: **Raw** on the full-CFG loop (epic 10871) and **Turbo** on the CFG-free
@@ -143,7 +144,11 @@ fn krea_edit_candle_distilled(request: &ImageRequest) -> bool {
 /// `flux2_edit_candle_available` (Krea resolves through the shared `resolve_weights_dir` → the
 /// `krea_2_raw` tier subdir).
 pub(super) fn krea_edit_candle_available(request: &ImageRequest, settings: &Settings) -> bool {
-    krea_edit_candle_mode(request) && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
+    // SW-6135: a W4A8 edit is claimed whatever is installed, so the lane resolves the W4A8 pair (or
+    // refuses it by type) instead of the job falling to a route that would flatten the edit.
+    krea_edit_candle_mode(request)
+        && (wants_krea_w4a8(request)
+            || matches!(resolve_weights_dir(request, settings), Ok(Some(_))))
 }
 
 /// Resolve denoise steps: `advanced.steps` (clamped 1..=100) → manifest `steps` → the per-variant default
@@ -154,12 +159,12 @@ fn krea_edit_candle_steps(request: &ImageRequest) -> u32 {
     } else {
         KREA_EDIT_CANDLE_DEFAULT_STEPS
     };
-    resolve_advanced_or_manifest_u32(request, "steps", default, 1..=100)
+    resolved_option_or_manifest_u32(request, "steps", default, 1..=100)
 }
 
 /// Resolve guidance: `advanced.guidanceScale` → manifest `guidanceScale` → the Raw default (3.5).
 fn krea_edit_candle_guidance(request: &ImageRequest) -> f32 {
-    resolve_advanced_or_manifest_f32(
+    resolved_option_or_manifest_f32(
         request,
         "guidanceScale",
         KREA_EDIT_CANDLE_DEFAULT_GUIDANCE,
@@ -232,7 +237,7 @@ fn krea_edit_candle_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &gen_core::CancelFlag,
     on_progress: &mut dyn FnMut(gen_core::Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>)> {
+) -> WorkerResult<super::render::GuidedPixels> {
     let mut request = gen_core::GenerationRequest {
         prompt,
         negative_prompt,
@@ -242,56 +247,40 @@ fn krea_edit_candle_generate_one(
         seed: Some(seed as u64),
         steps: Some(steps),
         guidance: Some(guidance),
-        sampler: sampling.sampler.clone(),
-        scheduler: sampling.scheduler.clone(),
-        scheduler_shift: sampling.scheduler_shift,
         conditioning,
-        use_pid,
-        text_style_gain,
         memory,
         preview,
         cancel: cancel.clone(),
-        ..Default::default()
+        ..sampling.clone()
     };
-    let output = crate::memory_strategy::generate_with_scope(
+    if use_pid {
+        request.features.pid = Some(gen_core::PidParams::enabled());
+    }
+    if let Some(gain) = text_style_gain {
+        request.extensions.krea_mut().text_style_gain = Some(gain);
+    }
+    let report = crate::memory_strategy::generate_with_scope_report(
         generator,
         &mut request,
         memory_strategy_context,
         on_progress,
     )
-    .map_err(|error| WorkerError::Engine(format!("Krea edit generation failed: {error}")))?;
-    match output {
-        gen_core::GenerationOutput::Images(mut images) => {
+    .map_err(|error| crate::generation_error("Krea edit generation failed", error))?;
+    let reports = super::render::GuidanceReports {
+        pag: report.pag,
+        nag: report.nag,
+    };
+    match report.output {
+        Some(gen_core::GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("Krea edit generator produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels))
+            Ok((image.width, image.height, image.pixels, reports))
         }
         _ => Err(WorkerError::Engine(
             "Krea edit generator returned non-image output".to_owned(),
         )),
     }
-}
-
-/// Flat telemetry recorded on candle Krea edit assets (parity with the macOS `krea_edit_raw_settings`).
-fn krea_edit_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    reference_count: usize,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("referenceCount".to_owned(), json!(reference_count));
-    raw.insert(
-        "editEngine".to_owned(),
-        Value::String(KREA_EDIT_CANDLE_ENGINE.to_owned()),
-    );
-    raw
 }
 
 /// Real candle Krea 2 edit generation: resolve the Raw weights + source references on the async side,
@@ -311,6 +300,7 @@ pub(super) async fn generate_candle_krea_edit_stream(
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
+    let _ = super::sampling::resolve_bespoke_pag(request)?;
     if !krea_edit_candle_mode(request) {
         return Err(WorkerError::InvalidPayload(
             "Krea 2 edit requires edit_image mode + a source image".to_owned(),
@@ -319,8 +309,17 @@ pub(super) async fn generate_candle_krea_edit_stream(
     // Krea "text style" tap-reweight gain (sc-12009) — self-gates on `ui.textStyleGain` (Krea only),
     // applied to the edit lane's POSITIVE grounded context by the engine (inference sc-12009).
     let text_style_gain = resolve_text_style_gain(request);
-    let weights_dir = resolve_weights_dir(request, settings)?
-        .ok_or_else(|| WorkerError::InvalidPayload("Krea 2 Raw weights not found".to_owned()))?;
+    // SW-6135: an explicit W4A8 pick loads the W4A8 transformer over the dense bf16 base (the same
+    // shared resolution and spec substitution as the generic stream), or is refused — never the
+    // q8/q4/bf16 turnkey `resolve_weights_dir` would pick. A render fetches nothing (epic 17625):
+    // the portable admission froze the base as the tier's co-requisite, so both are installed.
+    let w4a8 = require_krea_w4a8(request, settings)?;
+    let weights_dir = match w4a8.as_ref() {
+        Some((base_dir, _)) => base_dir.clone(),
+        None => resolve_weights_dir(request, settings)?.ok_or_else(|| {
+            WorkerError::InvalidPayload("Krea 2 Raw weights not found".to_owned())
+        })?,
+    };
 
     // R5 (epic 10871): the base cannot edit without the edit LoRA — its in-context/grounded source
     // conditioning is inert without the trained weights (a VAE-only render is off-distribution, not
@@ -339,11 +338,7 @@ pub(super) async fn generate_candle_krea_edit_stream(
     // `turbo_schedule`; Raw honors the resolved guidance on the full-CFG loop (sc-11640).
     let distilled = krea_edit_candle_distilled(request);
     let guidance = if distilled {
-        sceneworks_core::image_sampling_controls::effective_guidance(
-            &request.advanced,
-            &JsonObject::new(),
-        )
-        .unwrap_or(0.0) as f32
+        request.advanced_f64("guidanceScale").unwrap_or(0.0) as f32
     } else {
         krea_edit_candle_guidance(request)
     };
@@ -356,11 +351,22 @@ pub(super) async fn generate_candle_krea_edit_stream(
     } else {
         "krea_2_edit"
     };
+    let mut sampling = super::sampling::explicit_sampling_request(request);
+    let descriptor = crate::inference_runtime::media().generator_descriptor(descriptor_id);
+    sampling.features.nag = request
+        .resolved_nag_with_capability(
+            descriptor.and_then(|d| d.capabilities.nag.as_ref()),
+            Some(guidance),
+        )
+        .map_err(WorkerError::InvalidPayload)?;
     let resolved_tier = candle_resolved_tier_key(request, &weights_dir, false);
     let pid_weights = resolve_pid_weights(request, &settings.data_dir, &request.model)?;
     let use_pid = pid_weights.is_some();
     let mut strategy_spec = load_spec(weights_dir.clone(), None, adapters.clone(), None)
         .with_resolved_route(request.model.clone());
+    if let Some((base_dir, w4a8_dit)) = w4a8.as_ref() {
+        strategy_spec = krea_w4a8_load_spec(strategy_spec, base_dir, w4a8_dit);
+    }
     if let Some(pid) = pid_weights.as_ref() {
         strategy_spec = strategy_spec.with_pid(pid.checkpoint.clone(), pid.gemma.clone());
     }
@@ -403,16 +409,28 @@ pub(super) async fn generate_candle_krea_edit_stream(
         // deliberately conservative (the bundled decoder is not subtracted) and preserves the
         // estimated fallback when no route-specific evidence exists.
         .saturating_add(selected_text_encoder_bytes);
-    let offload_policy = admit_candle_base(
+    let (width, height) = pid_effective_dims(
+        request.width,
+        request.height,
+        use_pid,
+        pid_output_tier(request),
+    );
+    let pag_workspace_bytes = crate::execution_planner::request_pag_workspace_bytes(
+        request, width, height, 1, steps, None,
+    );
+    let (offload_policy, warning) = admit_candle_base(
         request,
         settings,
         &weights_dir,
         "Krea edit",
         CandleBaseEvidence::Catalog,
-        adapter_resident_bytes,
+        adapter_resident_bytes.saturating_add(pag_workspace_bytes),
         true,
     )
     .await?;
+    if let Some(warning) = warning {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     strategy_spec = strategy_spec.with_offload_policy(offload_policy);
     // Telemetry `repo` — the manifest `repo` else the Krea 2 Raw default.
     let repo = crate::payload::trimmed_string(request.model_manifest_entry.get("repo"))
@@ -421,18 +439,24 @@ pub(super) async fn generate_candle_krea_edit_stream(
         })
         .to_owned();
 
-    let (width, height) = pid_effective_dims(
-        request.width,
-        request.height,
-        use_pid,
-        pid_output_tier(request),
-    );
     let references =
         load_krea_edit_candle_references(request, project_path, settings, width, height)?;
-    let raw_settings =
-        krea_edit_candle_raw_settings(request, &repo, steps, guidance, references.len());
+    let raw_settings = super::sampling::edit_raw_settings(
+        request,
+        &repo,
+        steps,
+        Some(guidance),
+        None,
+        KREA_EDIT_CANDLE_ENGINE,
+        Some(references.len()),
+    );
 
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    // Fresh post-evict VRAM probe (SW-7060): `admit_candle_base` above may have evicted the
+    // resident generator and cleared `reclaimable_pool_gb` to `0`, so bypass the 1s `nvidia-smi`
+    // heartbeat cache to observe the actual reclaimed free VRAM.
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget_fresh(&settings.gpu_id)
+        .await
+        .ok();
     let reclaimable_gb = crate::vram_gate::reclaimable_pool_gb(&settings.gpu_id);
     let budget =
         raw_budget.map(|budget| crate::vram_gate::with_reclaimable(budget, reclaimable_gb));
@@ -441,42 +465,63 @@ pub(super) async fn generate_candle_krea_edit_stream(
         resolved_tier,
         adapter_resident_bytes,
     );
-    let memory_evaluation = crate::candle_memory_strategy::evaluate_shared_image(
-        descriptor_id,
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
         &request.model,
-        &strategy_spec,
-        candle_certified_load_spec(
+        &request.model_manifest_entry,
+        "candle",
+        resolved_tier,
+        width,
+        height,
+        1,
+        references.len() as u32,
+        adapter_resident_bytes.saturating_add(pag_workspace_bytes),
+        "edit_image",
+        exact_replay_pin.is_some(),
+    );
+    let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+    let memory_evaluation =
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
             descriptor_id,
-            settings,
+            &request.model,
             &strategy_spec,
+            candle_certified_load_spec(
+                descriptor_id,
+                settings,
+                &strategy_spec,
+                &request.model_manifest_entry,
+                resolved_tier,
+            ),
             &request.model_manifest_entry,
             resolved_tier,
-        ),
-        &request.model_manifest_entry,
-        resolved_tier,
-        "edit_image",
-        Some("lora"),
-        gen_core::MemoryGeometry {
-            width,
-            height,
-            batch: 1,
-            frames: 1,
-            reference_count: references.len() as u32,
-        },
-        true,
-        use_pid,
-        false,
-        false,
-        budget,
-        raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
-        predicted_peak_gb,
-        adapter_resident_bytes,
-        if reclaimable_gb > 0.0 {
-            gen_core::MemoryCacheState::Warm
-        } else {
-            gen_core::MemoryCacheState::Cold
-        },
-    )?;
+            "edit_image",
+            Some("lora"),
+            gen_core::MemoryGeometry {
+                width,
+                height,
+                batch: 1,
+                frames: 1,
+                reference_count: references.len() as u32,
+            },
+            true,
+            use_pid,
+            false,
+            false,
+            budget,
+            reserve_gb,
+            predicted_peak_gb,
+            adapter_resident_bytes,
+            if reclaimable_gb > 0.0 {
+                gen_core::MemoryCacheState::Warm
+            } else {
+                gen_core::MemoryCacheState::Cold
+            },
+            None,
+            None,
+            pag_workspace_bytes,
+            None,
+            cell_minimum.as_ref(),
+        )?;
     let generation_memory = memory_evaluation
         .as_ref()
         .and_then(|evaluation| evaluation.memory);
@@ -489,7 +534,6 @@ pub(super) async fn generate_candle_krea_edit_stream(
         .collect();
     let total = work.len();
 
-    let sampling = super::sampling::explicit_sampling_request(request);
     let (cancel, rx, blocking) = start_cached_gen_stream(
         job.id.clone(),
         descriptor_id,
@@ -497,10 +541,11 @@ pub(super) async fn generate_candle_krea_edit_stream(
         strategy_spec,
         format!("{descriptor_id} load failed"),
         move |generator, tx, cancel| {
+            let facts_tx = tx.clone();
             drive_gen_items(
                 tx,
                 work,
-                move |_index, (seed, prompt), preview, on_progress| {
+                move |index, (seed, prompt), preview, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
@@ -524,6 +569,12 @@ pub(super) async fn generate_candle_krea_edit_stream(
                         &cancel,
                         on_progress,
                     )?;
+                    let mut facts = crate::JsonObject::new();
+                    image.3.record(&mut facts);
+                    if !facts.is_empty() {
+                        let _ = facts_tx
+                            .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
+                    }
                     Ok(Some((seed, image.0, image.1, image.2)))
                 },
             )

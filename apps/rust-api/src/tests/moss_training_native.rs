@@ -58,33 +58,37 @@ fn seed_catalog_namespace(temp: &tempfile::TempDir, model: &Value) -> (PathBuf, 
 }
 
 fn worker_settings(api_url: String, api_settings: &crate::Settings) -> sceneworks_worker::Settings {
-    sceneworks_worker::Settings {
-        api_url,
-        access_token: None,
-        data_dir: api_settings.data_dir.clone(),
-        resolved_cache: sceneworks_core::model_artifacts::resolved_cache::ResolvedCachePolicy::from_env_or_safe_default(),
-        config_dir: api_settings.config_dir.clone(),
-        worker_id: TEST_TRAINING_WORKER_ID.to_owned(),
-        gpu_id: if cfg!(target_os = "macos") { "mlx" } else { "test-gpu" }.to_owned(),
-        is_child_worker: false,
-        poll_seconds: 1,
-        heartbeat_seconds: 5,
-        shutdown_timeout_seconds: 10,
-        huggingface_base_url: "http://127.0.0.1:9".to_owned(),
-        huggingface_token: None,
-        credentials: Vec::new(),
-        max_lora_url_bytes: 1,
-        max_model_url_bytes: 1,
-        allow_private_lora_urls: false,
-        utility_workers: 1,
-        backend_mlx_enabled: cfg!(target_os = "macos"),
-        backend_candle_enabled: cfg!(all(not(target_os = "macos"), feature = "backend-candle")),
-        external_model_roots: Vec::new(),
-        gpu_memory_limit_bytes: 0,
+    let mut worker = crate::tests::support::test_worker_settings(api_url, api_settings);
+    worker.access_token = None;
+    worker.data_dir = api_settings.data_dir.clone();
+    worker.resolved_cache = sceneworks_core::model_artifacts::resolved_cache::ResolvedCachePolicy::from_env_or_safe_default();
+    worker.config_dir = api_settings.config_dir.clone();
+    worker.worker_id = TEST_TRAINING_WORKER_ID.to_owned();
+    worker.gpu_id = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "test-gpu"
     }
+    .to_owned();
+    worker.is_child_worker = false;
+    worker.poll_seconds = 1;
+    worker.heartbeat_seconds = 5;
+    worker.shutdown_timeout_seconds = 10;
+    worker.huggingface_base_url = "http://127.0.0.1:9".to_owned();
+    worker.huggingface_token = None;
+    worker.credentials = Vec::new();
+    worker.max_lora_url_bytes = 1;
+    worker.max_model_url_bytes = 1;
+    worker.allow_private_lora_urls = false;
+    worker.utility_workers = 1;
+    worker.backend_mlx_enabled = cfg!(target_os = "macos");
+    worker.backend_candle_enabled = cfg!(all(not(target_os = "macos"), feature = "backend-candle"));
+    worker.external_model_roots = Vec::new();
+    worker.gpu_memory_limit_bytes = 0;
+    worker
 }
 
-async fn claim_as_existing_worker(app: &axum::Router, job_id: &str) {
+async fn claim_as_existing_worker(app: &axum::Router, job_id: &str) -> Option<String> {
     let (status, claimed) = request(
         app.clone(),
         "POST",
@@ -94,6 +98,9 @@ async fn claim_as_existing_worker(app: &axum::Router, job_id: &str) {
     .await;
     assert_eq!(status, StatusCode::OK, "{claimed}");
     assert_eq!(claimed["job"]["id"], job_id);
+    claimed["executionClaimCapability"]
+        .as_str()
+        .map(str::to_owned)
 }
 
 struct FixtureSources {
@@ -222,6 +229,7 @@ fn fixture_bootstrap_rss_bytes() -> Result<u64, String> {
         .ok_or_else(|| "CPU API bootstrap RSS is zero or overflowed".to_owned())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn execute_fixture_training(
     app: &axum::Router,
     worker: &sceneworks_worker::Settings,
@@ -230,6 +238,7 @@ async fn execute_fixture_training(
     variant: MossImageVariant,
     base: &str,
     sources: FixtureSources,
+    execution_claim_capability: Option<String>,
 ) -> sceneworks_worker::WorkerResult<()> {
     let (_, claimed) = request(
         app.clone(),
@@ -340,6 +349,10 @@ async fn execute_fixture_training(
                 "the API bootstrap plus conservative native header demand does not fit the admitted 2 GiB CPU validation contract",
             );
         },
+    );
+    let execution = sceneworks_worker::test_support::with_acceptance_execution_claim(
+        execution_claim_capability,
+        execution,
     );
     tokio::pin!(execution);
     match tokio::time::timeout(Duration::from_secs(120), &mut execution).await {
@@ -642,7 +655,7 @@ async fn run_moss_case(base: &str, variant: MossImageVariant, method: &str) {
                 assert!(job["payload"].get("subjectMaskPrepass").is_none(), "uploaded masks must not schedule SAM3 or another model job");
                 let original_job_id = job["id"].as_str().unwrap().to_owned();
                 let mut job_id = original_job_id.clone();
-                claim_as_existing_worker(&app, &job_id).await;
+                let execution_claim_capability = claim_as_existing_worker(&app, &job_id).await;
                 if exercise_resume {
                     *cancel_once.lock().unwrap() = Some(job_id.clone());
                 }
@@ -652,6 +665,7 @@ async fn run_moss_case(base: &str, variant: MossImageVariant, method: &str) {
                             observed_cancel: Arc::clone(&observed_cancel),
                             probe: probe.clone(),
                         },
+                    execution_claim_capability,
                 ).await;
                 diagnostic["phase"] = json!("initial_training_returned");
                 if let Err(error) = capture_run_diagnostic(&app, &job_id, &mut diagnostic, probe.as_ref(), &run).await {
@@ -694,7 +708,7 @@ async fn run_moss_case(base: &str, variant: MossImageVariant, method: &str) {
                     expected_plan["config"]["advanced"]["resume"] = json!(true);
                     assert_eq!(resumed["payload"]["plan"], expected_plan, "retry must preserve the original horizon, seed, dataset and numerical controls");
                     job_id = resumed["id"].as_str().unwrap().to_owned();
-                    claim_as_existing_worker(&app, &job_id).await;
+                    let execution_claim_capability = claim_as_existing_worker(&app, &job_id).await;
                     // A fresh real trainer on the SAME worker restores the existing bundle;
                     // no worker process, model loop or mock output is substituted.
                     let resumed_run = execute_fixture_training(
@@ -703,6 +717,7 @@ async fn run_moss_case(base: &str, variant: MossImageVariant, method: &str) {
                             observed_cancel: Arc::clone(&observed_cancel),
                             probe: probe.clone(),
                         },
+                        execution_claim_capability,
                     ).await;
                     diagnostic["phase"] = json!("resumed_training_returned");
                     if let Err(error) = capture_run_diagnostic(&app, &job_id, &mut diagnostic, probe.as_ref(), &resumed_run).await {
@@ -853,17 +868,17 @@ async fn run_moss_case(base: &str, variant: MossImageVariant, method: &str) {
                 assert_eq!(zero_shape, before_shape);
                 assert_eq!(zero, before, "zero-strength negative control must reproduce the baseline");
                 let generator = fixture.generator(variant, vec![adapter]).unwrap();
-                let output = generator.generate(&generation, &mut |_| {}).unwrap();
-                match output {
-                    GenerationOutput::Images(images) => {
+                let report = generator.generate_with_report(&generation, &mut |_| {}).unwrap();
+                match &report.output {
+                    Some(GenerationOutput::Images(images)) => {
                         assert_eq!(images.len(), 1);
                         assert_eq!((images[0].width, images[0].height), (32, 32));
                         assert_eq!(images[0].pixels.len(), 32 * 32 * 3);
                     }
                     _ => panic!("actual MOSS Generator must return an image"),
                 }
-                assert_installed_adapter(&generator.adapter_apply_reports(), &saved_path);
-                assert!(generator.moss_image_execution_report().is_none(), "synthetic fixtures must not mint published-author provenance");
+                assert_installed_adapter(&report.adapter_apply_reports, &saved_path);
+                assert!(report.moss_image_report().is_none(), "synthetic fixtures must not mint published-author provenance");
                 prepared.ensure_unchanged().unwrap();
     }).catch_unwind().await;
     diagnostic["phase"] = json!("case_body_returned");

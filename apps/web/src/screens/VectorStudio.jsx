@@ -1,9 +1,15 @@
+import { usePageDraft, usePageDraftWriter } from "../hooks/usePageDraft.js";
 import { useMediaTicket } from "../hooks/useMediaTicket.js";
+import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { AssetPickerField } from "../components/AssetPicker.jsx";
+import { MediaSourcePickerField } from "../components/AssetPicker.jsx";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 import { ModeTabs } from "../components/generationStudio.jsx";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { vectorStudioHelp } from "./vectorStudio.help.js";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
 import {
   AssetMedia,
@@ -226,6 +232,7 @@ export function VectorStudio() {
     macCapabilities,
     macCapabilitiesAuthoritative,
     createVectorJob,
+    importAsset,
     createVectorPromptWorkflow,
     createModelDownloadJob,
     jobAction,
@@ -233,13 +240,14 @@ export function VectorStudio() {
     setSelectedAssetId,
     studioLaunch,
   } = useAppContext();
-  const [mode, setMode] = useState("convert_image");
-  const [sourceAssetId, setSourceAssetId] = useState("");
-  const [detail, setDetail] = useState("detailed");
+  const saved = usePageDraft("VectorStudio", activeProject?.id);
+  const [mode, setMode] = useState(saved.mode ?? "convert_image");
+  const [sourceAssetId, setSourceAssetId] = useState(saved.sourceAssetId ?? "");
+  const [detail, setDetail] = useState(saved.detail ?? "detailed");
   const [submissionError, setSubmissionError] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [negativePrompt, setNegativePrompt] = useState("");
-  const [modelIds, setModelIds] = useState({
+  const [prompt, setPrompt] = useState(saved.prompt ?? "");
+  const [negativePrompt, setNegativePrompt] = useState(saved.negativePrompt ?? "");
+  const [modelIds, setModelIds] = useState(saved.modelIds ?? {
     raster: "",
     vector: "",
     conversion: "",
@@ -261,7 +269,8 @@ export function VectorStudio() {
     (id) => setModelIds((current) => ({ ...current, conversion: id })),
     [],
   );
-  const [replay, setReplay] = useState(null);
+  const [replay, setReplay] = useState(saved.replay ?? null);
+  usePageDraftWriter("VectorStudio", activeProject?.id, { mode, sourceAssetId, detail, prompt, negativePrompt, modelIds, replay });
   const sources = useMemo(
     () => vectorSourceAssets(assets, activeProject?.id),
     [assets, activeProject?.id],
@@ -404,39 +413,50 @@ export function VectorStudio() {
       vectorWorkflowModel &&
       typeof createVectorPromptWorkflow === "function",
   );
+  const promptDraft = rasterWorkflowModel && vectorWorkflowModel ? {
+    prompt: prompt.trim(),
+    negativePrompt: negativePrompt.trim() || undefined,
+    rasterModel: rasterWorkflowModel.id,
+    vectorModel: vectorWorkflowModel.id,
+    detailBudget,
+    sampling: replay?.sampling,
+    seed: replay?.seed,
+    width: replay?.width,
+    height: replay?.height,
+    expectedRasterRevision: replay?.rasterRevision,
+    expectedVectorRevision: replay?.vectorRevision,
+  } : null;
+  const conversionDraft = conversionModel ? {
+    mode: "image_to_svg",
+    sourceAssetId,
+    model: conversionModel.id,
+    prompt: conversionModel.vector?.acceptsTextGuidance === true ? prompt.trim() : "",
+    detailBudget,
+    sampling: replay?.sampling,
+  } : null;
+  const promptEntry = useMemo(
+    () => rasterWorkflowModel && vectorWorkflowModel
+      ? { raster: rasterWorkflowModel, vector: vectorWorkflowModel } : null,
+    [rasterWorkflowModel, vectorWorkflowModel],
+  );
+  const portableFeedback = usePortableFeedback(
+    mode === "create_from_prompt" ? "vectorPrompt" : "vector",
+    mode === "create_from_prompt" ? promptDraft : conversionDraft,
+    mode === "create_from_prompt" ? promptEntry : conversionModel,
+    mode === "create_from_prompt" ? canCreateFromPrompt : canConvert,
+  );
+  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
   const submit = async (event) => {
     event.preventDefault();
     setSubmissionError("");
     try {
       if (mode === "create_from_prompt") {
         if (!canCreateFromPrompt) return;
-        await createVectorPromptWorkflow({
-          prompt: prompt.trim(),
-          negativePrompt: negativePrompt.trim() || undefined,
-          rasterModel: rasterWorkflowModel.id,
-          vectorModel: vectorWorkflowModel.id,
-          detailBudget,
-          sampling: replay?.sampling,
-          seed: replay?.seed,
-          width: replay?.width,
-          height: replay?.height,
-          expectedRasterRevision: replay?.rasterRevision,
-          expectedVectorRevision: replay?.vectorRevision,
-        });
+        await createVectorPromptWorkflow(promptDraft);
         return;
       }
       if (!canConvert) return;
-      await createVectorJob({
-        mode: "image_to_svg",
-        sourceAssetId,
-        model: conversionModel.id,
-        prompt:
-          conversionModel?.vector?.acceptsTextGuidance === true
-            ? prompt.trim()
-            : "",
-        detailBudget,
-        sampling: replay?.sampling,
-      });
+      await createVectorJob(conversionDraft);
     } catch (error) {
       setSubmissionError(
         error instanceof Error
@@ -450,7 +470,13 @@ export function VectorStudio() {
       ? "StarVector is installed, but this machine is waiting for the terminal inference pin. Conversion will become available automatically when it is claimable."
       : conversionAvailability.reason === "pending_terminal_candidate"
         ? "StarVector-8B is installed, but dispatch stays disabled until its permanent-pin terminal candidate is accepted."
-        : "Install a supported StarVector image-to-SVG checkpoint from Model Manager to convert project raster images.";
+        : "Install a supported StarVector image-to-SVG checkpoint from Models to convert project raster images.";
+  // Help sub-view (SW-7499): the workflow the page shows. Create from Prompt renders only with
+  // both of its models; otherwise the page shows Convert Image whatever `mode` holds.
+  const shownMode = mode === "create_from_prompt" && rasterWorkflowModel && vectorWorkflowModel
+    ? "create_from_prompt"
+    : "convert_image";
+  useHelpSubView(vectorStudioHelp, { mode: shownMode });
   const chooseRasterModel = (event) => {
     setRasterModelId(event.target.value);
     setReplay(
@@ -600,7 +626,9 @@ export function VectorStudio() {
             <p role="status">
               Selected vector budget: {selectedBudgetLabel(detailBudget)}
             </p>
-            <button disabled={!canCreateFromPrompt} type="submit">
+            {portableRefusal ? <p role="alert">{portableRefusal.detail}</p> : null}
+            {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
+            <button disabled={!canCreateFromPrompt || portableFeedbackBlocks(portableFeedback)} type="submit">
               Create SVG
             </button>
           </form>
@@ -609,7 +637,12 @@ export function VectorStudio() {
         <ModelAvailabilityGate
           ready={conversionAvailability.available}
           title="StarVector is unavailable"
-          description={unavailableCopy}
+          description={
+            <>
+              {unavailableCopy}{" "}
+              <HelpLink anchor="starvector-is-unavailable" topic="vector-studio" />
+            </>
+          }
           offers={offers}
           onDownload={createModelDownloadJob}
           onOpenModels={() => setActiveView("Models")}
@@ -634,10 +667,14 @@ export function VectorStudio() {
                   </select>
                 </label>
               ) : null}
-              <AssetPickerField
+              <MediaSourcePickerField
                 assets={sources}
+                eyebrow="Vector Studio"
+                importAsset={importAsset}
                 label="Project raster image"
                 onChange={setSourceAssetId}
+                projectId={activeProject?.id}
+                showCharacters={false}
                 value={sourceAssetId}
               />
               {conversionModel?.vector?.acceptsTextGuidance === true ? (
@@ -664,7 +701,9 @@ export function VectorStudio() {
               <p role="status">
                 Selected vector budget: {selectedBudgetLabel(detailBudget)}
               </p>
-              <button disabled={!canConvert} type="submit">
+              {portableRefusal ? <p role="alert">{portableRefusal.detail}</p> : null}
+              {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
+              <button disabled={!canConvert || portableFeedbackBlocks(portableFeedback)} type="submit">
                 Convert to SVG
               </button>
             </form>

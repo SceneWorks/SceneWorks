@@ -1,0 +1,252 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/flux2-dev-mlx",
+        "resolvedRevision": "2868b1461b2b6e6e05d84e52534df3632b4c7d5d",
+        "variant": "q4"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sc-18218-flux2-dev-t2i-resident-evidence-v1",
+      "capturedAt": "2026-12-08T09:16:34Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:flux2-dev-resident",
+        "blockers": [
+          "this FLUX.2 capture opens no memory-strategy request scope and has no calibration fault-injection site, so the scoped lifecycle scenario cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 33566355088
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 18493356716
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 21769331380
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 28799986348
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 28799986860
+          },
+          {
+            "name": "lifecycleCleanWarmPeak",
+            "unit": "bytes",
+            "value": 43904501420
+          },
+          {
+            "name": "lifecycleCleanPostCleanupActive",
+            "unit": "bytes",
+            "value": 33562746512
+          },
+          {
+            "name": "lifecycleCleanPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "lifecycleCleanupTolerance",
+            "unit": "bytes",
+            "value": 878090028
+          },
+          {
+            "name": "lifecycleWarmRepeatPeak",
+            "unit": "bytes",
+            "value": 43904499372
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupActive",
+            "unit": "bytes",
+            "value": 33562746512
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 192
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 86
+          },
+          {
+            "name": "loadShapeDeferred",
+            "unit": "count",
+            "value": 0
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "flux2-dev-mlx-q4-768-seed18218-step2-optimized",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-977bcb6a598a5554f4f7",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/flux2-dev-mlx@2868b1461b2b6e6e05d84e52534df3632b4c7d5d:q4",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-929914dc31c2546441c9",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 18493356716,
+          "allocatorBytes": 18493357228,
+          "reclaimableBytes": 512
+        },
+        "decode": {
+          "activeBytes": 28799986348,
+          "allocatorBytes": 28799986348,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 21769331380,
+          "allocatorBytes": 21769331380,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 28799986348,
+          "allocatorBytes": 28799986860,
+          "reclaimableBytes": 512
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 19461570560,
+        "decode": 30266097664,
+        "denoise": 22884122624,
+        "overall": 30266097664
+      },
+      "quality": {
+        "contract": "identical artifact, prompt, seed, geometry, steps, tier, and loaded provider; cold measured render versus warm unscoped repeats",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "951802f152b7f89dac634bc5191180b09ff5fbd604f662a1383b561045ea984c",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:34ed2ce576a3bd44244d80841933d02423db23a4301236c90612be3f1704271f",
+          "revision": "43d608e160661fa02ad30fb4d6c9bee5e9e6480d"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 30266097664,
+          "name": "exact_fit",
+          "predictedBytes": 30266097664,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the registered flux2_dev admission check rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the registered flux2_dev admission check rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "this FLUX.2 capture opens no memory-strategy request scope and has no calibration fault-injection site, so the scoped lifecycle scenario cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "this FLUX.2 capture opens no memory-strategy request scope and has no calibration fault-injection site, so the scoped lifecycle scenario cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "this FLUX.2 capture opens no memory-strategy request scope and has no calibration fault-injection site, so the scoped lifecycle scenario cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the MLX FLUX.2-dev base-only text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency"
+        ],
+        "parameters": {},
+        "rung": "staged_residency"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 768,
+          "width": 768
+        },
+        "mode": "text_to_image",
+        "modelId": "flux2_dev",
+        "overlay": "none",
+        "provider": "flux2_dev",
+        "tier": "q4"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

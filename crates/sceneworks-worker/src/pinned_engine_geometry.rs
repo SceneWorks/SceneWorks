@@ -32,19 +32,15 @@
 //! extending the pinned tie to them is tracked in **sc-12587**. Until then those strides stay
 //! guarded only by `ENGINE_GEOMETRY`'s literals in `sceneworks-core`.
 
-// The pinned inference bundle for this platform — the same cfg-selected alias
-// `inference_runtime.rs` uses as its composition root.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda as platform_runtime;
-#[cfg(target_os = "macos")]
-use runtime_macos as platform_runtime;
+// The pinned inference bundle for this platform, routed through `inference_runtime`.
+use crate::inference_runtime as platform_runtime;
 
 // `wan::config` re-exported off the platform bundle's `providers` (present under the default
 // `media` feature). candle-gen-bernini / mlx-gen-bernini and the scail2 engines import this same
 // `MAX_AREA_14B` rather than declaring their own, so it is authoritative for the whole 14B family.
 // `SIZE_MULTIPLE_14B` is the same `pub const ... = 16` on both backends.
-use platform_runtime::providers::ltx::SIZE_MULTIPLE as LTX_SIZE_MULTIPLE;
-use platform_runtime::providers::wan::config::{MAX_AREA_14B, MAX_AREA_5B, SIZE_MULTIPLE_14B};
+use platform_runtime::memory_helpers::ltx::SIZE_MULTIPLE as LTX_SIZE_MULTIPLE;
+use platform_runtime::memory_helpers::wan::config::{MAX_AREA_14B, MAX_AREA_5B, SIZE_MULTIPLE_14B};
 use serde_json::Value;
 
 // MiniMax-H3's enforced area budget, read off the pinned provider's own `pipeline.rs` (sc-19721).
@@ -62,29 +58,7 @@ use serde_json::Value;
 // path was a guess that was never compiled against the real provider. Both backends declare the
 // identical `pub const CANVAS_MAX_PIXELS: u32 = 768 * 1344`, so one mapping serves both lanes,
 // exactly like the wan consts above.
-use platform_runtime::providers::minimax_h3::pipeline::CANVAS_MAX_PIXELS;
-
-/// Every video model in the shipped `builtin.models.jsonc`. A model added or removed without
-/// updating this list trips the count guard in each test, so the check cannot silently stop
-/// covering a model — the same tripwire the sibling
-/// [`shipped_manifest_matches_each_engines_real_geometry`] uses (`models.len() == …`).
-const EXPECTED_VIDEO_IDS: &[&str] = &[
-    "ltx_2_5",
-    "ltx_2_3",
-    "ltx_2_3_eros",
-    "svd",
-    "wan_2_2",
-    "wan_2_2_t2v_14b",
-    "wan_2_2_i2v_14b",
-    "wan_2_2_vace_fun_14b",
-    "bernini",
-    "scail2_14b",
-    "krea_realtime_14b",
-    // MiniMax-H3, both partitions (epic 17137, sc-17158). Both are now tied to the pinned
-    // engine's own `CANVAS_MAX_PIXELS` (sc-19721).
-    "minimax_h3",
-    "minimax_h3_ref",
-];
+use platform_runtime::memory_helpers::minimax_h3::pipeline::CANVAS_MAX_PIXELS;
 
 /// What this guard can say about one model's `limits.maxPixels`.
 ///
@@ -211,29 +185,24 @@ fn shipped_video_models() -> Vec<Value> {
         .collect()
 }
 
-/// Assert the shipped video set is exactly [`EXPECTED_VIDEO_IDS`] and return each entry's `limits`
-/// object keyed by id. The count guard catches a model added or removed from the manifest so this
-/// test can't silently stop covering one; the per-id lookup catches a rename.
+/// Check every shipped video against its compiled product identity and return its limits.
+/// `expected_max_pixels` fails closed for a newly shipped model with no pinned engine mapping.
 fn shipped_video_limits() -> std::collections::HashMap<String, Value> {
     let models = shipped_video_models();
-    assert_eq!(
-        models.len(),
-        EXPECTED_VIDEO_IDS.len(),
-        "a video model was added/removed in builtin.models.jsonc — update EXPECTED_VIDEO_IDS and \
-         map its cap/stride to its engine const (sc-12409); do not let it go unchecked"
-    );
-    EXPECTED_VIDEO_IDS
+    models
         .iter()
-        .map(|id| {
-            let entry = models
-                .iter()
-                .find(|m| m.get("id").and_then(Value::as_str) == Some(*id))
-                .unwrap_or_else(|| panic!("{id} present in builtin.models.jsonc"));
-            let limits = entry
+        .map(|entry| {
+            let id = entry.get("id").and_then(Value::as_str).expect("video id");
+            let spec = sceneworks_core::registry::builtin_model_spec(id)
+                .unwrap_or_else(|| panic!("{id} has compiled ModelSpec"));
+            assert_eq!(spec.product.model_type, "video");
+            let limits = spec
+                .product
+                .fields
                 .get("limits")
                 .cloned()
                 .unwrap_or_else(|| panic!("{id} declares a limits object"));
-            ((*id).to_owned(), limits)
+            (id.to_owned(), limits)
         })
         .collect()
 }
@@ -305,7 +274,7 @@ fn advertised_minimax_h3_resolutions_fit_the_pinned_engine_edge_cap() {
     let max_edge = u64::from(descriptor.capabilities.max_size);
     assert_eq!(
         max_edge,
-        u64::from(platform_runtime::providers::minimax_h3::pipeline::MAX_CANVAS_EDGE),
+        u64::from(platform_runtime::memory_helpers::minimax_h3::pipeline::MAX_CANVAS_EDGE),
         "the descriptor's enforced max_size and the pipeline const have diverged; this guard must \
          follow the one the request validator reads"
     );
@@ -376,7 +345,7 @@ fn advertised_minimax_h3_resolutions_fit_the_pinned_engine_edge_cap() {
 /// where the pinned bundle is already in scope.
 #[test]
 fn minimax_h3_component_names_are_the_pinned_engines_own() {
-    use platform_runtime::providers::minimax_h3::model as engine;
+    use platform_runtime::memory_helpers::minimax_h3::model as engine;
     use sceneworks_core::mlx_tier_completeness::MINIMAX_H3_PARTITIONS;
     #[cfg(target_os = "macos")]
     use sceneworks_core::mlx_tier_completeness::MINIMAX_H3_TEXT_ENCODER_DIR;

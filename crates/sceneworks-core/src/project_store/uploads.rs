@@ -101,12 +101,8 @@ pub(super) fn normalize_image_upload(
         });
     }
     if kind.png_transcode_is_lossy() {
-        // Scene-linear HDR (sc-18790). Storing the PNG and discarding the source is right for every
-        // other transcoded format — their pixels survive the conversion — but here it would throw
-        // away the float latitude the file exists for, leaving a tone-mapped proxy and no way back.
-        // So the original bytes are stored; the browser-renderable PNG is produced on demand by the
-        // `?thumbnail=` derivative route, which already falls back to `transcode_to_png` when the
-        // `image` crate cannot decode a source. Download therefore serves the original.
+        // Scene-linear HDR (sc-18790) retains float latitude in the primary media file.
+        // The browser gets a PNG from the thumbnail route and Download serves the original.
         let (extension, mime) = kind.canonical();
         return Ok(NormalizedUpload {
             source_path: source_path.to_path_buf(),
@@ -304,28 +300,8 @@ pub(super) fn move_normalized_upload(
 }
 
 pub(super) fn normalize_asset_tags(tags: &[String]) -> ProjectStoreResult<Vec<String>> {
-    let mut seen = BTreeSet::new();
-    let mut normalized = Vec::new();
-    for tag in tags {
-        let value = tag.trim().to_ascii_lowercase();
-        if value.is_empty() {
-            continue;
-        }
-        if value.len() > 40 {
-            return Err(ProjectStoreError::BadRequest(
-                "Asset tags must be 40 characters or fewer".to_owned(),
-            ));
-        }
-        if seen.insert(value.clone()) {
-            normalized.push(value);
-        }
-    }
-    if normalized.len() > 24 {
-        return Err(ProjectStoreError::BadRequest(
-            "Assets can have at most 24 tags".to_owned(),
-        ));
-    }
-    Ok(normalized)
+    sceneworks_options::asset_tags::normalize_asset_tags(tags)
+        .map_err(ProjectStoreError::BadRequest)
 }
 
 pub(super) fn safe_filename(value: &str, fallback: &str) -> String {
@@ -468,7 +444,70 @@ pub(super) fn upload_extension(filename: &str, mime_type: &str) -> String {
     ".bin".to_owned()
 }
 
+/// Never use a caller-supplied path for an original. The public media route denies the
+/// reserved .sceneworks. name, and soft-deleting or moving a Library asset keeps its ID.
+pub(super) fn original_upload_path(project: &Path, asset_id: &str) -> ProjectStoreResult<PathBuf> {
+    if !is_safe_id(asset_id) {
+        return Err(ProjectStoreError::BadRequest(
+            "Invalid original image asset ID".into(),
+        ));
+    }
+    confined_deletion_target(
+        project,
+        &format!("assets/uploads/{asset_id}.sceneworks.original"),
+        "Original image",
+    )
+}
+
+fn retain_original(
+    project: &Path,
+    asset_id: &str,
+    source: &Path,
+) -> ProjectStoreResult<tempfile::TempPath> {
+    let path = original_upload_path(project, asset_id)?;
+    // Same-filesystem staging needs no second copy of a potentially large original. On a
+    // cross-volume upload use exclusive creation and remove partial writes on error.
+    if !crate::safe_path::is_link_or_reparse_point(&fs::symlink_metadata(source)?)
+        && fs::hard_link(source, &path).is_ok()
+    {
+        return Ok(tempfile::TempPath::try_from_path(path)?);
+    }
+    let mut target = fs::File::create_new(&path)?;
+    let owned = tempfile::TempPath::try_from_path(path)?;
+    std::io::copy(&mut fs::File::open(source)?, &mut target)?;
+    Ok(owned)
+}
+
 impl ProjectStore {
+    /// Use the selected asset, never its lineage parent, thumbnail or EXIF-oriented preview.
+    /// Old imports without a retained original can supply only their stored full-size raster.
+    pub fn analysis_original_path(
+        &self,
+        project_id: &str,
+        asset_id: &str,
+    ) -> ProjectStoreResult<PathBuf> {
+        let asset = self.get_asset(project_id, asset_id)?;
+        if asset
+            .pointer("/file/hasOriginalUpload")
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            let path = original_upload_path(&self.find_project_path(project_id)?, asset_id)?;
+            if !path.is_file() {
+                return Err(ProjectStoreError::NotFound(
+                    "Original image file not found".into(),
+                ));
+            }
+            return Ok(path);
+        }
+        let relative = asset
+            .pointer("/file/path")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ProjectStoreError::BadRequest("Asset has no file path".into()))?;
+        self.project_file(project_id, relative)
+            .map(|file| file.path)
+    }
+
     pub fn import_asset(&self, project_id: &str, upload: UploadAsset) -> ProjectStoreResult<Value> {
         if fs::metadata(&upload.source_path)?.len() == 0 {
             return Err(ProjectStoreError::BadRequest(
@@ -579,6 +618,19 @@ impl ProjectStore {
         );
         let media_path = upload_dir.join(filename);
         let index_mutation = AssetIndexMutation::begin(&project_path)?;
+        let original = if normalized.transcoded_temp.is_some()
+            && normalized.content_type.starts_with("image/")
+        {
+            match retain_original(&project_path, &asset_id, &upload.source_path) {
+                Ok(original) => Some(original),
+                Err(error) => {
+                    let _ = fs::remove_file(&normalized.source_path);
+                    return Err(error);
+                }
+            }
+        } else {
+            None
+        };
         move_normalized_upload(&normalized, &upload.source_path, &media_path)?;
         let media_rel = relative_string(&project_path, &media_path)?;
         let display_name = Path::new(&upload.filename)
@@ -602,6 +654,15 @@ impl ProjectStore {
             "duration": Value::Null,
             "fps": Value::Null
         });
+        // Dataset image edits choose their output ratio from this response. Measure the
+        // stored, normalized file with the same header-only reader used by datasets;
+        // client provenance and the original pre-transcode upload are not authoritative.
+        if media_type == "image" {
+            if let Some((width, height)) = crate::media_convert::image_dimensions(&media_path) {
+                file["width"] = json!(width);
+                file["height"] = json!(height);
+            }
+        }
         // An audio upload's `file` block additionally carries the clip facts the audio tile, the
         // transport and the waveform all read — the SAME three fields `build_audio_sidecar_parts`
         // writes for an Audio Studio render, so the two doors an audio asset can come through
@@ -610,6 +671,9 @@ impl ProjectStore {
         //
         // MEASURED off the stored WAV, never trusted from the upload: the transcode above is what
         // decided them. They are added only for audio, so no image/video sidecar grows a key.
+        if original.is_some() {
+            file["hasOriginalUpload"] = Value::Bool(true);
+        }
         if media_type == "audio" {
             if let Some(facts) = wav_facts(&media_path) {
                 file["duration"] = json!(facts.duration_secs);
@@ -707,9 +771,13 @@ impl ProjectStore {
                 object.insert("extra".to_owned(), Value::Object(extra));
             }
         }
-        self.inherit_model_provenance(&project_path, &mut asset)?;
+        self.inherit_model_provenance(project_id, &mut asset)?;
         let sidecar_path = media_path.with_extension("sceneworks.json");
         write_json(&sidecar_path, &asset)?;
+        // Once the sidecar is durable, index repair can recover it even when indexing fails.
+        if let Some(original) = original {
+            original.keep().map_err(|error| error.error)?;
+        }
         index_asset(project_id, &project_path, &asset, Some(&sidecar_path))?;
         index_mutation.commit();
         normalize_asset(project_id, &project_path, &sidecar_path)

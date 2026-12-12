@@ -5,11 +5,6 @@ pub(super) fn gib_to_bytes(gib: f64) -> u64 {
     sceneworks_core::memory_anchor::gib_to_bytes(gib)
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(super) fn decimal_gb_to_bytes(gb: f64) -> u64 {
-    (gb * 1_000_000_000.0).round().clamp(0.0, u64::MAX as f64) as u64
-}
-
 /// Whether `engine_id`'s provider drops components in phase order under [`OffloadPolicy::Sequential`]
 /// — derived at query time from the engine's REGISTERED descriptor
 /// [`Capabilities`](gen_core::Capabilities)`::supports_sequential_offload` bit, not a hand-maintained
@@ -93,7 +88,8 @@ pub(crate) fn engine_engages_staged_residency(engine_id: &str) -> bool {
 /// `SCENEWORKS_MLX_MEMORY_CAP_GB=16` to make the gate treat this machine as a 16 GB Mac, so a model
 /// that would OOM there is rejected (and, once Phase 1 lands, run under sequential residency) exactly
 /// as on real small hardware. Unset / non-positive ⇒ use the real `sysctl hw.memsize` total.
-pub(crate) const MLX_MEMORY_CAP_ENV: &str = "SCENEWORKS_MLX_MEMORY_CAP_GB";
+#[cfg_attr(not(all(target_os = "macos", test, native_lane)), allow(dead_code))]
+pub(crate) const MLX_MEMORY_CAP_ENV: &str = crate::admission::budget::MLX_MEMORY_CAP_ENV;
 
 /// Headroom (GiB) added on top of the summed on-disk component weights to cover the MLX Metal
 /// activation transient during denoise/decode plus the OS + other apps drawing from the same unified
@@ -151,10 +147,6 @@ pub(crate) const MLX_MEMORY_CAP_ENV: &str = "SCENEWORKS_MLX_MEMORY_CAP_GB";
 /// declaration.
 pub(super) const HEADROOM_GB: f64 = sceneworks_core::memory_anchor::MLX_GENERIC_HEADROOM_GB;
 
-/// Lens dense/bf16's measured 1024² activation transient. Its gpt-oss encoder is the only current
-/// MLX family whose architecture-bound transient exceeds the generic calibration (sc-11924).
-pub(super) const LENS_DENSE_HEADROOM_GB: f64 = 29.88;
-
 /// The macOS/app share inside [`HEADROOM_GB`] — the part of that flat allowance that covers the OS and
 /// other apps drawing from the same unified pool, as opposed to this request's activation transient.
 ///
@@ -165,18 +157,13 @@ pub(super) const LENS_DENSE_HEADROOM_GB: f64 = 29.88;
 ///
 /// It applies to [`HEADROOM_GB`] ONLY. See [`HeadroomAllowance`] for why that distinction is load
 /// bearing rather than pedantic.
-pub(crate) const OS_APP_RESERVE_GB: f64 = 4.0;
+pub(crate) const OS_APP_RESERVE_GB: f64 = sceneworks_core::memory_anchor::MLX_OS_APP_RESERVE_GB;
 
 impl HeadroomAllowance {
     /// The sc-10863 calibration: a 1024² transient plus a macOS/app reserve.
     pub(super) const GENERIC: Self = Self {
         total_gb: HEADROOM_GB,
         os_reserve_gb: OS_APP_RESERVE_GB,
-    };
-    /// sc-11924's lens-dense measurement: a bare activation transient, no reserve folded in.
-    pub(super) const LENS_DENSE: Self = Self {
-        total_gb: LENS_DENSE_HEADROOM_GB,
-        os_reserve_gb: 0.0,
     };
 }
 
@@ -204,21 +191,23 @@ pub(crate) fn spec_headroom_bytes(engine_id: &str, spec: &LoadSpec) -> u64 {
     gib_to_bytes(spec_component_bytes(engine_id, spec).2.total_gb)
 }
 
-/// Read the small-Mac cap from the environment. `Some(gb)` only for a positive number.
+/// Read the small-Mac cap from the environment via `admission::budget`.
+#[cfg(test)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn mlx_memory_cap_gb() -> Option<f64> {
-    parse_memory_cap(std::env::var(MLX_MEMORY_CAP_ENV).ok().as_deref())
+    crate::admission::budget::mlx_memory_cap_gb()
 }
 
 /// Parse the cap value: a positive, finite float (GB), else `None`.
+#[cfg(test)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn parse_memory_cap(raw: Option<&str>) -> Option<f64> {
-    let value = raw?.trim().parse::<f64>().ok()?;
-    (value.is_finite() && value > 0.0).then_some(value)
+    crate::admission::budget::parse_memory_cap(raw)
 }
 
 /// Resolve the budget: the emulation cap overrides the real probed total (emulating a smaller Mac);
 /// otherwise the real total. `None` from both ⇒ no budget ⇒ the gate no-ops (`Unknown`).
+#[cfg(test)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn resolve_budget(
     real_total_gb: Option<f64>,
@@ -242,7 +231,7 @@ pub(super) fn predicted_peak_gb_with_headroom(weight_bytes: u64, headroom_gb: f6
 
 /// Decide whether the predicted peak fits the budget. Missing either input ⇒ `Unknown` (never
 /// block), exactly like the flux2 guard and the candle gate.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn fit_decision(needed_gb: Option<f64>, budget: Option<MlxMemoryBudget>) -> FitDecision {
     crate::fit_gate::fit_decision(needed_gb, budget.map(|budget| budget.total_gb))
 }
@@ -280,7 +269,7 @@ pub(super) fn predicted_sequential_peak_gb_with_headroom(
 /// reactive Metal-OOM / SIGKILL. `None` (staged fits, or no budget) keeps the sequential run. Unlike
 /// the candle gate — where the sequential peak is only sometimes measured — the MLX staged peak is
 /// always derivable from the on-disk component split, so this check always applies.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn sequential_overflow_gb(
     sequential_needed_gb: Option<f64>,
     budget: Option<MlxMemoryBudget>,
@@ -569,25 +558,6 @@ pub(crate) fn sum_text_encoder_bytes(dir: &Path) -> u64 {
     total
 }
 
-/// Total unified memory (GiB) via the shared bounded physical-memory probe, cached process-wide (physical RAM
-/// never changes at runtime). The blocking sibling of `gpu::total_unified_memory_gb` — the gate runs
-/// on the generator-cache thread, which is already blocking on the weight load, so the bounded
-/// subprocess read does not require a Tokio runtime. `None` off macOS or on probe failure retains
-/// fail-open admission; failures are retried so a transient launch failure cannot disable the gate.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn probe_total_unified_memory_gib() -> Option<f64> {
-    probe_total_unified_memory_bytes().map(|bytes| bytes as f64 / BYTES_PER_GIB)
-}
-
-/// Total unified memory (bytes) — the raw probe [`probe_total_unified_memory_gib`] scales. Cached
-/// process-wide after a successful bounded read, so the `sysctl` subprocess is shared however many
-/// callers ask. Also read by [`crate::generator_cache::apply_gpu_memory_limit`] at worker startup,
-/// which needs the byte figure rather than the GiB one.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn probe_total_unified_memory_bytes() -> Option<u64> {
-    crate::gpu::total_unified_memory_bytes()
-}
-
 /// The pure residency decision: given the model's whole-model + text-encoder on-disk bytes, the
 /// (possibly emulated) budget, and whether the provider stages components, choose Resident /
 /// Sequential / Reject (sc-10839). No IO, no globals — the live [`apply_residency_policy`] resolves
@@ -607,6 +577,131 @@ pub(crate) fn decide_residency(
         sequential_capable,
         HEADROOM_GB,
     )
+}
+
+/// Result of minimum-aware MLX load-time residency admission (`SW-7419` / `MMA-3`, `D4`, `D8`,
+/// `E5`, `E6`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ResidencyDecision {
+    pub(crate) outcome: ResidencyOutcome,
+    pub(crate) warning: Option<crate::admission::MemoryWarning>,
+}
+
+/// Minimum-aware MLX load-time residency decision (`SW-7419` / `MMA-3`, `D4`, `D8`, `E5`, `E6`).
+///
+/// When `live_budget_bytes >= minimum.minimum_bytes` (`D4`), even a legacy weights-floor refusal
+/// (`weights_floor_load_admission` returning `None`) is overridden to admit the cell's optimized
+/// residency composition (`Sequential` when sequential-capable or optimized strategy stages, else
+/// `Resident`) with no warning. Below the minimum (`D8`), refuses only when the legacy rule
+/// refuses, and warns otherwise. Exact-replay pins keep today's behaviour unchanged.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn decide_residency_with_minimum(
+    total_bytes: u64,
+    te_bytes: u64,
+    budget: Option<MlxMemoryBudget>,
+    sequential_capable: bool,
+    headroom_gb: f64,
+    live_budget_bytes: Option<u64>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&crate::admission::ExactReplayPin>,
+) -> ResidencyDecision {
+    let legacy = decide_residency_with_headroom(
+        total_bytes,
+        te_bytes,
+        budget,
+        sequential_capable,
+        headroom_gb,
+    );
+    if exact_replay.is_some() {
+        return ResidencyDecision {
+            outcome: legacy,
+            warning: None,
+        };
+    }
+    let Some(min) = minimum else {
+        return ResidencyDecision {
+            outcome: legacy,
+            warning: None,
+        };
+    };
+    if min.exact_replay_pinned || min.domain != crate::admission::BudgetDomain::UnifiedMemory {
+        return ResidencyDecision {
+            outcome: legacy,
+            warning: None,
+        };
+    }
+    let effective_live_bytes = live_budget_bytes.or_else(|| {
+        budget.map(|b| {
+            let total = crate::admission::budget::gib_to_bytes_rounded(b.total_gb);
+            let default_reserve = crate::admission::budget::mlx_unified_reserve_bytes(b.total_gb);
+            let reserve = min.reserve_rule.resolve_reserve_bytes(default_reserve);
+            total.saturating_sub(reserve)
+        })
+    });
+    let Some(live_budget_bytes) = effective_live_bytes else {
+        return ResidencyDecision {
+            outcome: legacy,
+            warning: None,
+        };
+    };
+    if live_budget_bytes >= min.minimum_bytes {
+        match legacy {
+            ResidencyOutcome::Reject { .. } => {
+                let outcome =
+                    if sequential_capable || min.optimized_strategy != MemoryStrategy::Resident {
+                        ResidencyOutcome::Sequential
+                    } else {
+                        ResidencyOutcome::Resident
+                    };
+                tracing::info!(
+                    event = "mlx_residency_minimum_override_admitted",
+                    model = %min.model_id,
+                    tier = %min.tier,
+                    minimum_bytes = min.minimum_bytes,
+                    live_budget_bytes,
+                    basis = min.basis.as_key(),
+                    outcome = ?outcome,
+                    "live unified-memory budget covers cell minimum; admitting optimized residency instead of weights-floor refusal (D4)"
+                );
+                ResidencyDecision {
+                    outcome,
+                    warning: None,
+                }
+            }
+            admitted => ResidencyDecision {
+                outcome: admitted,
+                warning: None,
+            },
+        }
+    } else {
+        match legacy {
+            ResidencyOutcome::Reject { .. } => ResidencyDecision {
+                outcome: legacy,
+                warning: None,
+            },
+            admitted => {
+                let outcome = if sequential_capable && admitted == ResidencyOutcome::Resident {
+                    ResidencyOutcome::Sequential
+                } else {
+                    admitted
+                };
+                let warning = crate::admission::MemoryWarning::below_minimum(
+                    Some(min.model_id.clone()),
+                    Some(min.tier.clone()),
+                    Some(min.backend.clone()),
+                    min.domain,
+                    min.minimum_bytes,
+                    min.basis,
+                    live_budget_bytes,
+                    crate::admission::MemoryWarningPhase::Claim,
+                );
+                ResidencyDecision {
+                    outcome,
+                    warning: Some(warning),
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn decide_residency_with_headroom(
@@ -678,35 +773,27 @@ pub(super) fn decide_residency_by_peak_with_headroom(
         } | crate::memory_strategy::Selection::Reject { .. }
             | crate::memory_strategy::Selection::Unverified { .. }
     ));
-    let resident = fit_decision(
-        predicted_peak_gb_with_headroom(total_bytes, headroom_gb),
-        budget,
+    let resident_gb = predicted_peak_gb_with_headroom(total_bytes, headroom_gb);
+    let sequential_gb =
+        predicted_sequential_peak_gb_with_headroom(total_bytes, te_bytes, headroom_gb);
+    let decision = crate::admission::image::admit_mlx_residency_policy(
+        "mlx_residency_policy",
+        resident_gb,
+        sequential_gb,
+        sequential_capable,
+        budget.map(|b| b.total_gb),
     );
-    match resolve_offload(resident, sequential_capable) {
-        FitDecision::Fits | FitDecision::Unknown => ResidencyOutcome::Resident,
-        FitDecision::Offload {
-            needed_gb,
-            available_gb,
-        } => {
-            let staged =
-                predicted_sequential_peak_gb_with_headroom(total_bytes, te_bytes, headroom_gb);
-            match sequential_overflow_gb(staged, budget) {
-                Some(_) => ResidencyOutcome::Reject {
-                    needed_gb,
-                    available_gb,
-                    staged_gb: staged,
-                },
-                None => ResidencyOutcome::Sequential,
-            }
-        }
-        FitDecision::TooBig {
-            needed_gb,
-            available_gb,
-        } => ResidencyOutcome::Reject {
-            needed_gb,
-            available_gb,
-            staged_gb: None,
+    match decision {
+        crate::admission::AdmissionDecision::Admit(plan) => match plan.strategy {
+            gen_core::MemoryStrategy::StagedResidency => ResidencyOutcome::Sequential,
+            _ => ResidencyOutcome::Resident,
         },
+        crate::admission::AdmissionDecision::Refuse(_) => ResidencyOutcome::Reject {
+            needed_gb: resident_gb.unwrap_or(0.0),
+            available_gb: budget.map_or(0.0, |b| b.total_gb),
+            staged_gb: sequential_capable.then_some(sequential_gb).flatten(),
+        },
+        crate::admission::AdmissionDecision::NotRouted { .. } => ResidencyOutcome::Resident,
     }
 }
 
@@ -883,6 +970,33 @@ pub(super) fn with_selected_sequential_shape(engine_id: &str, spec: LoadSpec) ->
 /// rejection message.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn apply_residency_policy(spec: LoadSpec, engine_id: &str) -> WorkerResult<LoadSpec> {
+    apply_residency_policy_with_minimum(spec, engine_id, None)
+}
+
+/// Minimum-aware sibling of [`apply_residency_policy`] (`SW-7419` / `MMA-3`, `D4`, `D8`, `E5`).
+///
+/// When `minimum` is `Some` and the live unified-memory budget covers the cell minimum, a legacy
+/// weights-floor rejection on the cold-load seam is overridden to admit (`Sequential` when the
+/// provider supports staging, otherwise `Resident`). Exact replay pins and missing minimums
+/// preserve [`apply_residency_policy`] unchanged.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn apply_residency_policy_with_minimum(
+    spec: LoadSpec,
+    engine_id: &str,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> WorkerResult<LoadSpec> {
+    apply_residency_policy_with_minimum_decision(spec, engine_id, minimum).map(|(spec, _)| spec)
+}
+
+/// Minimum-aware sibling of [`apply_residency_policy`] returning both the adjusted [`LoadSpec`]
+/// and any below-minimum [`MemoryWarning`](crate::admission::MemoryWarning) (`SW-7419` / `MMA-3`,
+/// `D4`, `D8`, `E5`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn apply_residency_policy_with_minimum_decision(
+    spec: LoadSpec,
+    engine_id: &str,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> WorkerResult<(LoadSpec, Option<crate::admission::MemoryWarning>)> {
     if spec.prepared_file_pins().is_prepared() {
         spec.validate_prepared_file_pins().map_err(|error| {
             crate::classify_engine_error("MLX residency source validation failed", error)
@@ -892,20 +1006,21 @@ pub(crate) fn apply_residency_policy(spec: LoadSpec, engine_id: &str) -> WorkerR
     // workspace inside the cache transaction. The generic source sum includes the unselected SFT
     // transformer during full-FP32 acceleration and must not choose a different load policy.
     if sceneworks_core::moss_image::is_moss(engine_id) {
-        return Ok(spec);
+        return Ok((spec, None));
     }
     // Respect an offload policy already chosen upstream (defensive: the MLX cache seam normally sees
     // the default `Resident`, but never downgrade a `Sequential` set by another gate).
     if spec.offload_policy == OffloadPolicy::Sequential {
-        return Ok(spec);
+        return Ok((spec, None));
     }
-    let outcome = if spec.prepared_file_pins().is_prepared() {
-        try_decide_residency_for_spec(engine_id, &spec)?
+    let decision = if spec.prepared_file_pins().is_prepared() {
+        try_decide_residency_for_spec_with_minimum(engine_id, &spec, minimum)?
     } else {
-        decide_residency_for_spec(engine_id, &spec)
+        decide_residency_for_spec_with_minimum(engine_id, &spec, None, minimum, None)
     };
-    match outcome {
-        ResidencyOutcome::Resident => Ok(spec),
+    let warning = decision.warning;
+    match decision.outcome {
+        ResidencyOutcome::Resident => Ok((spec, warning)),
         ResidencyOutcome::Sequential => {
             let (total_bytes, te_bytes, _) = if spec.prepared_file_pins().is_prepared() {
                 spec_component_bytes_checked(engine_id, &spec)?
@@ -923,7 +1038,7 @@ pub(crate) fn apply_residency_policy(spec: LoadSpec, engine_id: &str) -> WorkerR
             // shape, while its lower rungs are eager. Production reaches both honestly by coupling
             // the deferred shape only to the cold-load branch that selected Sequential residency.
             // Resident hosts retain the eager shape and its four lower-rung bindings.
-            Ok(spec)
+            Ok((spec, warning))
         }
         ResidencyOutcome::Reject {
             needed_gb,
@@ -1010,39 +1125,31 @@ pub(super) fn spec_component_bytes_with_provider_footprint_and_sizes(
     // not a split of `spec.weights` alone. Treat it as authoritative so a `base_snapshot` supplying
     // tokenizer/config does not recursively re-price the snapshot transformer the primary File
     // replaces.
-    let provider_owned_file_footprint = matches!(&spec.weights, WeightsSource::File(_))
+    let replaces_component = gen_core::CHECKPOINT_ADAPTERS.iter().any(|adapter| {
+        adapter.loader_reuse.is_some_and(|reuse| {
+            reuse.provider_ids().any(|id| id == engine_id)
+                && spec.checkpoint_component(reuse.component_role).is_some()
+        })
+    });
+    let provider_owned_assembly_footprint = (matches!(&spec.weights, WeightsSource::File(_))
+        || replaces_component)
         .then_some(footprint)
         .flatten();
-    let mut headroom = HeadroomAllowance::GENERIC;
-    let (mut total_bytes, mut te_bytes) = match &spec.weights {
-        WeightsSource::Dir(dir) => {
-            let mut total = sum_safetensors_bytes(dir);
+    let headroom = HeadroomAllowance::GENERIC;
+    let (mut total_bytes, mut te_bytes) = match (&spec.weights, provider_owned_assembly_footprint) {
+        (_, Some(components)) => (
+            components
+                .text_encoder
+                .saturating_add(components.dit)
+                .saturating_add(components.vae),
+            components.text_encoder,
+        ),
+        (WeightsSource::Dir(dir), None) => {
+            let total = sum_safetensors_bytes(dir);
             let te = resolve_text_encoder_bytes(footprint_te, dir);
-            if matches!(engine_id, "lens" | "lens_turbo") {
-                let disk_te = sum_safetensors_bytes(&dir.join("text_encoder"));
-                let materialized_expansion = te.saturating_sub(disk_te);
-                total = total.saturating_add(materialized_expansion);
-                if spec.quantize.is_none() && packed_quant_bits(dir, "text_encoder").is_none() {
-                    headroom = HeadroomAllowance::LENS_DENSE;
-                }
-            }
             (total, te)
         }
-        // A single-file source has no component tree of its own. A File-aware provider footprint
-        // prices the complete consumed assembly; otherwise keep the primary file here and add only
-        // the well-known companion subtrees below.
-        WeightsSource::File(_) => provider_owned_file_footprint.map_or_else(
-            || (source_bytes(&spec.weights), footprint_te.unwrap_or(0)),
-            |components| {
-                (
-                    components
-                        .text_encoder
-                        .saturating_add(components.dit)
-                        .saturating_add(components.vae),
-                    components.text_encoder,
-                )
-            },
-        ),
+        (WeightsSource::File(_), None) => (source_bytes(&spec.weights), footprint_te.unwrap_or(0)),
     };
     // Every directory source in this set was priced recursively. A selected encoder at the same
     // path or below one is already covered; a selected encoder above one is not, because its exact
@@ -1076,7 +1183,7 @@ pub(super) fn spec_component_bytes_with_provider_footprint_and_sizes(
     // the legacy override admit tiers that do not fit. A component resolved to a path INSIDE the
     // weights dir is skipped, because the scan already counted it.
     for (component_id, source) in &spec.components {
-        if provider_owned_file_footprint.is_some() {
+        if provider_owned_assembly_footprint.is_some() {
             // The File-aware footprint already reflects every named source the provider consumes.
             continue;
         }
@@ -1161,7 +1268,7 @@ pub(super) fn spec_component_bytes_with_provider_footprint_and_sizes(
     // A selection-aware provider owns the staged/materialized TE footprint; exact direct-shard bytes
     // are the fallback only when that provider fact is absent or zero. Provider-owned File
     // footprints are complete assemblies and remain authoritative.
-    if provider_owned_file_footprint.is_none() {
+    if provider_owned_assembly_footprint.is_none() {
         if let Some(selected) = selected_text_encoder {
             let already_priced = recursively_priced_paths
                 .iter()
@@ -1266,7 +1373,9 @@ pub(super) fn packed_quant_bits(root: &std::path::Path, component: &str) -> Opti
 /// gate uses, so the seam's downtier choice and the cache's admission never disagree.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn decide_residency_for_spec(engine_id: &str, spec: &LoadSpec) -> ResidencyOutcome {
-    let budget = resolve_budget(probe_total_unified_memory_gib(), mlx_memory_cap_gb());
+    let budget = crate::admission::budget::probe_mlx_total_unified_gib()
+        .ok()
+        .map(|total_gb| MlxMemoryBudget { total_gb });
     let (total_bytes, te_bytes, headroom) = spec_component_bytes(engine_id, spec);
     // The LOAD-time gate is resolution-blind, so it budgets the family's whole flat allowance and
     // has no use for the reserve split (sc-16195 changes only the request-scoped estimator).
@@ -1279,18 +1388,49 @@ pub(crate) fn decide_residency_for_spec(engine_id: &str, spec: &LoadSpec) -> Res
     )
 }
 
-pub(super) fn try_decide_residency_for_spec(
+/// Minimum-aware sibling of [`decide_residency_for_spec`] (`SW-7419` / `MMA-3`, `D4`, `D8`, `E5`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn decide_residency_for_spec_with_minimum(
     engine_id: &str,
     spec: &LoadSpec,
-) -> WorkerResult<ResidencyOutcome> {
-    let budget = resolve_budget(probe_total_unified_memory_gib(), mlx_memory_cap_gb());
-    let (total_bytes, te_bytes, headroom) = spec_component_bytes_checked(engine_id, spec)?;
-    Ok(decide_residency_with_headroom(
+    live_budget_bytes: Option<u64>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&crate::admission::ExactReplayPin>,
+) -> ResidencyDecision {
+    let budget = crate::admission::budget::probe_mlx_total_unified_gib()
+        .ok()
+        .map(|total_gb| MlxMemoryBudget { total_gb });
+    let (total_bytes, te_bytes, headroom) = spec_component_bytes(engine_id, spec);
+    decide_residency_with_minimum(
         total_bytes,
         te_bytes,
         budget,
         engine_supports_sequential(engine_id),
         headroom.total_gb,
+        live_budget_bytes,
+        minimum,
+        exact_replay,
+    )
+}
+
+pub(super) fn try_decide_residency_for_spec_with_minimum(
+    engine_id: &str,
+    spec: &LoadSpec,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> WorkerResult<ResidencyDecision> {
+    let budget = crate::admission::budget::probe_mlx_total_unified_gib()
+        .ok()
+        .map(|total_gb| MlxMemoryBudget { total_gb });
+    let (total_bytes, te_bytes, headroom) = spec_component_bytes_checked(engine_id, spec)?;
+    Ok(decide_residency_with_minimum(
+        total_bytes,
+        te_bytes,
+        budget,
+        engine_supports_sequential(engine_id),
+        headroom.total_gb,
+        None,
+        minimum,
+        None,
     ))
 }
 
@@ -1327,11 +1467,17 @@ pub(super) fn too_big_error(
         ),
         None => String::new(),
     };
-    WorkerError::InvalidPayload(format!(
-        "{model_label} needs ~{needed} GB of unified memory{staged_note} (model weights plus \
+    crate::admission::memory_refusal_gb(
+        crate::admission::BudgetDomain::UnifiedMemory,
+        "weights_residency",
+        needed_gb,
+        available_gb,
+        format!(
+            "{model_label} needs ~{needed} GB of unified memory{staged_note} (model weights plus \
          headroom for activations and the OS) but this machine has ~{available} GB. Choose a \
          smaller quant tier, lower the output resolution, or run on a Mac with more memory.",
-        needed = needed_gb.round() as i64,
-        available = available_gb.round() as i64,
-    ))
+            needed = needed_gb.round() as i64,
+            available = available_gb.round() as i64,
+        ),
+    )
 }

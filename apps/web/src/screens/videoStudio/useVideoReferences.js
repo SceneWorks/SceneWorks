@@ -1,6 +1,7 @@
 import { VIDEO_PRESET_MODES } from "./videoTierHelpers.js";
 import { useEffect, useRef } from "react";
 import { pickClosestResolution } from "../../resolutionMatch.js";
+import { DEFAULT_REF_MOD_STRENGTH } from "../../videoModelLimits.js";
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoReferences({
@@ -17,11 +18,15 @@ export function useVideoReferences({
   setCharacterId,
   setCharacterLookId,
   assets,
+  // False while the shell still holds only the Library slice of the catalog (useShellHydration).
+  assetCatalogComplete = true,
   setLastFrameAssetId,
   setBridgeRightClipAssetId,
   setReferenceClipAssetId,
   setReferenceAssetIds,
   setSourceClipAssetIds,
+  setRefModSelections,
+  setSettingsTab,
   personTracks,
   setPersonTrackId,
   selectedModel,
@@ -106,6 +111,24 @@ export function useVideoReferences({
       setSelectedPresetId(launchRequest.presetId);
       return;
     }
+    // SW-6056: "Use in Video Studio" from a saved RefMod — Reference to Video on the model that
+    // consumes RefMods, with that RefMod preselected at full strength (kept beside any others the
+    // user already picked, never duplicated).
+    if (launchRequest.refModId) {
+      setMode(launchRequest.mode ?? "reference_to_video");
+      if (launchRequest.model) {
+        setModel(launchRequest.model);
+      }
+      // Always added, even past the model's cap: the studio then says how many to remove and the user
+      // chooses which.
+      setRefModSelections?.((current) =>
+        current.some((entry) => entry.id === launchRequest.refModId)
+          ? current
+          : [...current, { id: launchRequest.refModId, strength: DEFAULT_REF_MOD_STRENGTH }],
+      );
+      setSettingsTab?.("refmods");
+      return;
+    }
     if (launchRequest.characterId) {
       setMode(launchRequest.mode ?? "text_to_video");
       setCharacterId(launchRequest.characterId);
@@ -138,7 +161,9 @@ export function useVideoReferences({
   const restoredAssetsValidatedRef = useRef(false);
 
   useEffect(() => {
-    if (restoredAssetsValidatedRef.current || assets.length === 0) {
+    // A non-empty Library slice is not the whole catalog: wait until it has been widened, or a
+    // restored Character Studio reference would be dropped as missing.
+    if (restoredAssetsValidatedRef.current || assets.length === 0 || !assetCatalogComplete) {
       return;
     }
     restoredAssetsValidatedRef.current = true;
@@ -151,7 +176,7 @@ export function useVideoReferences({
     dropMissing(setReferenceClipAssetId);
     setReferenceAssetIds((current) => (current.some((id) => !assetExists(id)) ? current.filter(assetExists) : current));
     setSourceClipAssetIds((current) => (current.some((id) => !assetExists(id)) ? current.filter(assetExists) : current));
-  }, [assets, setBridgeRightClipAssetId, setLastFrameAssetId, setReferenceAssetIds, setReferenceClipAssetId, setSourceAssetId, setSourceClipAssetId, setSourceClipAssetIds]);
+  }, [assetCatalogComplete, assets, setBridgeRightClipAssetId, setLastFrameAssetId, setReferenceAssetIds, setReferenceClipAssetId, setSourceAssetId, setSourceClipAssetId, setSourceClipAssetIds]);
 
   // Same restore-time validation for the restored person-track selection (sc-11964): once the
   // person-track catalog first lands, drop personTrackId if it no longer resolves to a real track.

@@ -1,0 +1,211 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/qwen-image-candle",
+        "resolvedRevision": "574b223f0461219e347f399aa62cf9eec430fbfb",
+        "variant": "q8"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "qwen-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2",
+      "capturedAt": "2026-12-11T15:28:53Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [],
+        "freeBytes": 100675878912,
+        "gpu": "1",
+        "observedAt": "2026-12-11T15:26:36.957Z",
+        "requirementBytes": 62133370880,
+        "requirementSource": "packaged qwen_image:q8:candle:resident_large anchor envelope",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 1496317952,
+        "utilizationPercent": 2
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 51293192192
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 53476327424
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 61462282240
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 61462282240
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "qwen-image-candle-q8-seed15817-step2-resident_large",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "1",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-ffc4fb3b0ca9cb3ec107",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/qwen-image-candle@574b223f0461219e347f399aa62cf9eec430fbfb:q8",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-b5a968ef59d99782e060",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 51293192192,
+          "allocatorBytes": 51293192192,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 61462282240,
+          "allocatorBytes": 61462282240,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 53476327424,
+          "allocatorBytes": 53476327424,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 61462282240,
+          "allocatorBytes": 61462282240,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 53888417792,
+        "decode": 64558727168,
+        "denoise": 56170119168,
+        "overall": 64558727168
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "0ad2e083cae603ca59e94875423727db5cfd963a4a76ba284c1b1edfee5ba7c5",
+          "dirty": false,
+          "revision": "9736095c09553811aff6637d3b71a3f698510fc7"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:9750ba21892250aee0a1139ddeb5863041c14a4f",
+          "revision": "9f5df6729bf83b00cc7cc1e93ed6e8f2939e6a7b"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 64558727168,
+          "name": "exact_fit",
+          "predictedBytes": 64558727168,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route qwen_image (text_to_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "resident_large",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 2048,
+          "width": 2048
+        },
+        "mode": "text_to_image",
+        "modelId": "qwen_image",
+        "overlay": "none",
+        "provider": "qwen_image",
+        "tier": "q8"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

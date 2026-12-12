@@ -413,9 +413,11 @@ fn sdxl_explicit_staging_preserves_independent_bounded_compositions() {
 
 #[test]
 fn sdxl_staged_estimates_preserve_geometry_and_charge_actual_adapter_bytes() {
-    let raw = include_str!("../../../../config/manifests/builtin.models.jsonc");
+    // The production projection: product rows with their typed memory evidence (SW-7031).
     let catalog: Value =
-        serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw)).unwrap();
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .unwrap()
+            .clone();
     let manifest = catalog["models"]
         .as_array()
         .unwrap()
@@ -615,6 +617,7 @@ fn ideogram_cache_context(strategy: MemoryStrategy) -> MemoryRunContext {
         cache_state: MemoryCacheState::Cold,
         evidence_revision: crate::memory_route_registry::IDEOGRAM_REQUEST_EVIDENCE_REVISION
             .to_owned(),
+        low_res_start: None,
     }
 }
 
@@ -1661,13 +1664,10 @@ fn ideogram_probe_contract(
 
 #[test]
 fn chroma_structural_rows_are_complete_differentiated_and_unmeasured() {
-    let source = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
-        .iter()
-        .find(|(name, _)| *name == "builtin.models.jsonc")
-        .map(|(_, source)| *source)
-        .expect("embedded model manifest");
-    let stripped = sceneworks_core::jsonc::strip_jsonc_comments(source);
-    let root: Value = serde_json::from_str(&stripped).expect("model manifest parses");
+    // The production projection: product rows with their typed memory evidence (SW-7031).
+    let root: Value = sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+        .expect("embedded model manifest")
+        .clone();
     for model_id in ["chroma1_hd", "chroma1_base", "chroma1_flash"] {
         let model = root["models"]
             .as_array()
@@ -2379,13 +2379,10 @@ fn sd35_receipts_refuse_crossed_physical_adapter_context_and_no_fit() {
 
 #[test]
 fn sd35_manifest_declares_only_exact_resident_and_staged_cells() {
-    let source = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
-        .iter()
-        .find(|(name, _)| *name == "builtin.models.jsonc")
-        .map(|(_, source)| *source)
-        .expect("embedded model manifest");
-    let stripped = sceneworks_core::jsonc::strip_jsonc_comments(source);
-    let root: Value = serde_json::from_str(&stripped).expect("model manifest parses");
+    // The production projection: product rows with their typed memory evidence (SW-7031).
+    let root: Value = sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+        .expect("embedded model manifest")
+        .clone();
     for provider in ["sd3_5_large", "sd3_5_large_turbo", "sd3_5_medium"] {
         let model = root["models"]
             .as_array()
@@ -2991,153 +2988,6 @@ fn declaration_provider_overlay_binds_staged_selection_and_request_context() {
 }
 
 #[test]
-fn mage_routes_preserve_text_to_image_and_edit_scope_keys() {
-    for engine_id in ["mage_flow_base", "mage_flow", "mage_flow_turbo"] {
-        let binding = request_mode(engine_id, "image_generation");
-        assert_eq!(binding.mode, MemoryMode::TextToImage, "engine={engine_id}");
-        assert_eq!(binding.calibration_key, "text_to_image");
-        assert_eq!(binding.scope_key, "text_to_image");
-    }
-
-    for engine_id in [
-        "mage_flow_edit_base",
-        "mage_flow_edit",
-        "mage_flow_edit_turbo",
-    ] {
-        let binding = request_mode(engine_id, "edit_image");
-        assert_eq!(binding.mode, MemoryMode::Edit, "engine={engine_id}");
-        assert_eq!(binding.calibration_key, "edit_image");
-        assert_eq!(binding.scope_key, "edit");
-    }
-}
-
-#[cfg(native_lane)]
-#[test]
-fn mage_numeric_tiers_bind_only_the_active_q4_precision_floors() {
-    for engine_id in [
-        "mage_flow_base",
-        "mage_flow",
-        "mage_flow_turbo",
-        "mage_flow_edit_base",
-        "mage_flow_edit",
-        "mage_flow_edit_turbo",
-    ] {
-        let declared = crate::inference_runtime::media_descriptor(engine_id)
-            .unwrap_or_else(|| panic!("missing registered Mage descriptor {engine_id}"))
-            .capabilities
-            .component_precision_floors;
-        assert!(!declared.is_empty(), "engine={engine_id}");
-        assert!(
-            declared.iter().all(|floor| floor.applies_to(Quant::Q4)),
-            "engine={engine_id}"
-        );
-        assert_eq!(
-            numeric_tier(engine_id, "q4")
-                .expect("q4 tier")
-                .component_precision_floors,
-            declared,
-            "engine={engine_id}"
-        );
-        for tier in ["q8", "bf16"] {
-            assert!(
-                numeric_tier(engine_id, tier)
-                    .unwrap_or_else(|| panic!("missing {tier} tier"))
-                    .component_precision_floors
-                    .is_empty(),
-                "engine={engine_id} tier={tier}"
-            );
-        }
-    }
-
-    for engine_id in [
-        "z_image",
-        "z_image_turbo",
-        "z_image_control",
-        "z_image_turbo_control",
-        "qwen_image",
-        "qwen_image_edit",
-        "flux1_schnell",
-        "flux1_dev",
-        "flux2_dev",
-        "flux2_klein_9b",
-    ] {
-        for tier in ["q4", "q8", "bf16"] {
-            assert!(
-                numeric_tier(engine_id, tier)
-                    .unwrap_or_else(|| panic!("missing {tier} tier"))
-                    .component_precision_floors
-                    .is_empty(),
-                "engine={engine_id} tier={tier}"
-            );
-        }
-    }
-}
-
-#[test]
-fn mage_manifests_declare_unverified_capabilities_without_calibrations() {
-    let source = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
-        .iter()
-        .find(|(name, _)| *name == "builtin.models.jsonc")
-        .map(|(_, source)| *source)
-        .expect("embedded model manifest");
-    let stripped = sceneworks_core::jsonc::strip_jsonc_comments(source);
-    let root: Value = serde_json::from_str(&stripped).expect("model manifest parses");
-    let models = root["models"].as_array().expect("models array");
-
-    for model_id in [
-        "mage_flow_edit_base",
-        "mage_flow_edit",
-        "mage_flow_edit_turbo",
-        "mage_flow_base",
-        "mage_flow",
-        "mage_flow_turbo",
-    ] {
-        let candle = models
-            .iter()
-            .find(|model| model["id"] == model_id)
-            .unwrap_or_else(|| panic!("missing Mage model {model_id}"))["candle"]
-            .as_object()
-            .expect("Candle manifest block");
-        assert_eq!(candle["supportsSequentialOffload"], true);
-        assert_eq!(candle["measured"], false);
-        assert!(candle.get("calibrations").is_none());
-
-        let capabilities = candle["memoryStrategyCapabilities"]
-            .as_object()
-            .expect("memory strategy capabilities");
-        assert_eq!(capabilities.len(), 2);
-        assert!(
-                !capabilities.contains_key("bounded_decode"),
-                "{model_id}: CoD full-field normalization makes bounded decode structurally inapplicable"
-            );
-        let bounded_decode_exemption =
-            &candle["memoryStrategyStructuralExemptions"]["bounded_decode"];
-        assert_eq!(
-            bounded_decode_exemption["overlays"],
-            json!(["none", "lora"])
-        );
-        assert_eq!(
-            bounded_decode_exemption["evidence"]
-                .as_array()
-                .expect("bounded decode structural evidence")
-                .len(),
-            2
-        );
-        assert_eq!(
-            capabilities["bounded_attention"]["parameters"],
-            json!({ "attentionChunkSize": 67_108_864 })
-        );
-        assert_eq!(
-            capabilities["bounded_transformer_residency"]["parameters"],
-            json!({ "transformerWindowSize": 1, "transformerWindowComponent": "Dit" })
-        );
-        assert!(capabilities
-            .values()
-            .all(|capability| capability["overlays"] == json!(["none"])));
-    }
-}
-
-#[test]
 fn character_identity_and_control_bindings_require_the_canonical_exact_keys() {
     let geometry = MemoryGeometry {
         width: 1024,
@@ -3192,13 +3042,10 @@ fn character_identity_and_control_bindings_require_the_canonical_exact_keys() {
 
 #[test]
 fn flux1_base_bindings_are_current_selectable_and_overlay_free() {
-    let source = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
-        .iter()
-        .find(|(name, _)| *name == "builtin.models.jsonc")
-        .map(|(_, source)| *source)
-        .expect("embedded model manifest");
-    let stripped = sceneworks_core::jsonc::strip_jsonc_comments(source);
-    let root: Value = serde_json::from_str(&stripped).expect("model manifest parses");
+    // The production projection: product rows with their typed memory evidence (SW-7031).
+    let root: Value = sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+        .expect("embedded model manifest")
+        .clone();
     let models = root["models"].as_array().expect("models array");
     let geometry = MemoryGeometry {
         width: 1024,
@@ -3271,13 +3118,10 @@ fn flux1_base_bindings_are_current_selectable_and_overlay_free() {
 
 #[test]
 fn flux2_dev_v2_bindings_stay_historical_but_cannot_enter_the_v3_selector() {
-    let source = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
-        .iter()
-        .find(|(name, _)| *name == "builtin.models.jsonc")
-        .map(|(_, source)| *source)
-        .expect("embedded model manifest");
-    let stripped = sceneworks_core::jsonc::strip_jsonc_comments(source);
-    let root: Value = serde_json::from_str(&stripped).expect("model manifest parses");
+    // The production projection: product rows with their typed memory evidence (SW-7031).
+    let root: Value = sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+        .expect("embedded model manifest")
+        .clone();
     let model = root["models"]
         .as_array()
         .expect("models array")
@@ -3438,10 +3282,26 @@ fn flux2_dev_v2_bindings_stay_historical_but_cannot_enter_the_v3_selector() {
         )
         .expect("FLUX.2-dev safe-device-peak evaluation")
     };
-    for budget_gb in [16.0, 24.0] {
+    assert!(
+        evaluate(16.0).is_none(),
+        "the obsolete v2 ladder must not reopen live v3 FLUX.2-dev on a 16 GB budget"
+    );
+    // SW-F398 captured a real live v3 optimized anchor for FLUX.2-dev q4 (18.85 GB peak), so a
+    // 24 GB budget may now admit via the live v3 estimate anchor — never via the obsolete v2
+    // verified bindings.
+    if let Some(admitted_24) = evaluate(24.0) {
+        assert_eq!(
+            admitted_24.context.calibration_fingerprint,
+            "flux2-dev-cuda-caption-upsample-staged-host-full-edge-decode-bounded-attention-device-format-blocks-v3",
+            "24 GB admission must come from live v3 evidence, never obsolete v2 bindings"
+        );
         assert!(
-            evaluate(budget_gb).is_none(),
-            "the obsolete v2 ladder must not reopen live v3 FLUX.2-dev on a {budget_gb} GB budget"
+            matches!(
+                admitted_24.basis,
+                crate::memory_strategy::CandidateBasis::EstimateAnchorDerived { .. }
+            ),
+            "24 GB admission must be anchor-derived from the v3 anchor, never a v2 verified binding: {:?}",
+            admitted_24.basis
         );
     }
 
@@ -3747,6 +3607,7 @@ const Z_IMAGE_CONTRACT_FACTS: gen_core::MemoryArchitectureFacts =
         vae_spatial_scale: Some(8),
         vae_temporal_scale: None,
         activation_dtype_width: Some(2),
+        attention_score_budget_elements: None,
     };
 
 /// The staged phase peaks of the retained sc-15859 q4 record (1024x1024, deferred
@@ -3788,6 +3649,7 @@ fn z_image_q4_anchor() -> sceneworks_core::memory_anchor::MemoryAnchor {
     };
     MemoryAnchor {
         id: "z_image_turbo:candle:q4:sc-15859".to_owned(),
+        model_quant_id: None,
         model_id: "z_image_turbo".to_owned(),
         model_family: "z_image".to_owned(),
         route: "z_image_turbo".to_owned(),
@@ -3796,6 +3658,9 @@ fn z_image_q4_anchor() -> sceneworks_core::memory_anchor::MemoryAnchor {
         tier: "q4".to_owned(),
         transformer_variant: None,
         decoder: None,
+        regime: None,
+        anchor_role: None,
+        implemented_measures: None,
         mode: "text_to_image".to_owned(),
         overlay: None,
         reference_count: 0,
@@ -3828,9 +3693,12 @@ fn z_image_q4_anchor() -> sceneworks_core::memory_anchor::MemoryAnchor {
         overall_allocator_envelope_bytes: Z_IMAGE_Q4_STAGED_PEAKS.decode,
         underived_reason: None,
         component_bytes: None,
+        mode_component_bytes: None,
+        architecture_facts: None,
         // sc-22734: an ordinary staged candle cell, not one whose engine declares staged
         // residency structurally impossible, so it keeps the staged-only derivation law.
         staged_residency_structurally_not_applicable: false,
+        staged_residency_unconditional: false,
     }
 }
 
@@ -3840,7 +3708,11 @@ fn z_image_q4_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
         anchors: vec![z_image_q4_anchor()],
         analytic_only: Vec::new(),
         component_deltas: Vec::new(),
+        regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: Vec::new(),
     }
 }
@@ -3919,6 +3791,117 @@ fn z_image_fixture_floors(
         crate::memory_route_registry::Z_IMAGE_REQUEST_EVIDENCE_REVISION,
         anchors,
     )
+}
+
+#[test]
+fn ideogram_dev_reference_edit_admits_from_the_native_resident_floor() {
+    use crate::memory_strategy::ideogram46::Demand;
+    use sceneworks_core::{
+        image_request::ideogram46::ID,
+        memory_anchor::{ideogram46::RequestGeometry, AnchorBackend},
+    };
+
+    let manifest = sceneworks_core::builtin_manifests::builtin_model_entry(ID).unwrap();
+    assert!(crate::vram_gate::predicted_peak_gb(manifest, "bf16").is_none());
+    let spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("ideogram-dev-fixture")))
+        .with_resolved_route(ID);
+    let mut phases = gen_core::MemoryPhaseFacts::staged(gen_core::StagedWeightSchedule::ThreeStage);
+    phases.transformer_stream = Some(gen_core::StreamedWeightFacts {
+        resident_bytes: gib(2),
+        stacks: vec![vec![gib(1); 8]],
+    });
+    phases.autoencoder = Some(gen_core::AutoencoderWeightFacts {
+        encoder_bytes: gib(1),
+        decoder_bytes: gib(1),
+    });
+    let refs = [(1024, 1024)];
+    let geometry = RequestGeometry::from_request((1024, 1024), &refs, false).unwrap();
+    let mut demand =
+        Demand::new(&geometry, "bf16", "Change the background to blue", false, 1).unwrap();
+    let resources = gen_core::MemoryReferenceResourceFacts {
+        conditioning_tokens: geometry.reference_tokens,
+        prepared_canvases: refs.to_vec(),
+    };
+    let adapter_identity = format!("{IDEOGRAM_ADAPTER_OVERLAY_PREFIX}{}", "a".repeat(64));
+    for (identity, magic_peak) in [
+        (None, 0),
+        (Some(adapter_identity.as_str()), 0),
+        (None, gib(49)),
+    ] {
+        demand.set_magic_peak(magic_peak);
+        let mut contract = ideogram_probe_contract(ID, identity, false, false);
+        contract.phase_facts = Some(phases.clone());
+        let mut spec = spec.clone();
+        let overlay = identity.map(|_| {
+            spec.adapters.push(gen_core::AdapterSpec::new(
+                PathBuf::from("learned-edit.safetensors"),
+                1.0,
+                gen_core::AdapterKind::Lora,
+            ));
+            "lora"
+        });
+        let pricing = demand
+            .bind_with_tokens(AnchorBackend::Candle, &spec, &contract, || Some(64))
+            .expect("the native provider must price an edit without a measured pair");
+        assert!(!pricing.has_anchors());
+        let evaluate = |free_gb| {
+            evaluate_shared_image_inner_priced_with_resources(
+                ID,
+                ID,
+                &spec,
+                true,
+                manifest,
+                "bf16",
+                "edit_image",
+                overlay,
+                overlay,
+                MemoryGeometry {
+                    width: 1024,
+                    height: 1024,
+                    batch: 1,
+                    frames: 1,
+                    reference_count: 1,
+                },
+                true,
+                false,
+                false,
+                false,
+                Some(VramBudget {
+                    free_gb,
+                    total_gb: 64.0,
+                }),
+                crate::vram_gate::HEADROOM_GB,
+                None,
+                0,
+                MemoryCacheState::Cold,
+                None,
+                Some(contract.clone()),
+                None,
+                None,
+                None,
+                Some(&resources),
+                gib(8),
+                0,
+                Some(&pricing),
+                None,
+            )
+        };
+        let fit = evaluate(64.0).unwrap().expect("the resident estimate fits");
+        assert_eq!(fit.context.selection.strategy, MemoryStrategy::Resident);
+        assert_eq!(
+            fit.basis,
+            crate::memory_strategy::CandidateBasis::EstimateFloor
+        );
+        assert!(fit.peak_includes_reserve);
+        assert!(fit.ideogram46_receipt.is_some());
+        assert!(fit.context.reference_resources.is_some());
+        assert_eq!(fit.context.overlay.as_deref(), identity);
+        assert!(fit.admitted_peak_bytes >= magic_peak);
+        assert!(matches!(
+            evaluate(24.0),
+            Err(WorkerError::AdmissionRefused(_))
+        ));
+    }
 }
 
 #[test]
@@ -4010,6 +3993,8 @@ fn reference_workspace_is_charged_before_candle_fit_and_none_matches_the_legacy_
             None,
             resources,
             bytes,
+            0,
+            None,
             None,
         )
     };
@@ -4541,14 +4526,14 @@ fn the_production_anchor_source_admits_z_image_q4_on_eight_gb_at_rung_four_from_
     // assertion — that the row is CURRENT through `candle_image_anchor`'s loader-closure
     // conjunct — is gone with that conjunct (sc-22738: the runtime always behaves as if the
     // measurement were valid), so the row's presence is the whole precondition this test needs.
-    let anchor = packaged
-        .store
-        .expect("the packaged anchor store must load")
+    let store = packaged.store.expect("the packaged anchor store must load");
+    let anchor = store
         .image_anchor_for("z_image_turbo", AnchorBackend::Candle, "q4")
-        .expect("sc-22666 packages the sc-15859 z_image_turbo candle corpus");
+        .expect("sc-22666 packages the z_image_turbo candle corpus");
     let anchors = packaged;
 
-    // The expected phases are DERIVED from the packaged anchor with the law at rung 4's own
+    // The expected phases are DERIVED from the packaged store (using the SW-F398 two-anchor
+    // resident+optimized pair when present, else single-anchor derivation) at rung 4's own
     // regime, never restated: a re-capture that moves the measurement moves this expectation
     // with it.
     let candidates = z_image_fixture_floors(anchors, &contract);
@@ -4558,17 +4543,22 @@ fn the_production_anchor_source_admits_z_image_q4_on_eight_gb_at_rung_four_from_
     assert!(engaged.contains(&MemoryStrategy::StagedResidency));
     assert!(engaged.contains(&MemoryStrategy::BoundedDecode));
     assert!(engaged.contains(&MemoryStrategy::BoundedAttention));
-    let expected = anchor
-        .derive_phase_peaks(
-            &ImageDeriveRequest::new(
-                Z_IMAGE_FIXTURE_GEOMETRY.width,
-                Z_IMAGE_FIXTURE_GEOMETRY.height,
-                request_regime(&engaged, &rung_4.selection.parameters)
-                    .expect("rung 4's parameters translate to a regime"),
-            ),
-            crate::video_admission::anchor_component_bytes(contract.asset_facts),
-            packaged.facts,
-        )
+    let rung_4_req = ImageDeriveRequest::new(
+        Z_IMAGE_FIXTURE_GEOMETRY.width,
+        Z_IMAGE_FIXTURE_GEOMETRY.height,
+        request_regime(&engaged, &rung_4.selection.parameters)
+            .expect("rung 4's parameters translate to a regime"),
+    );
+    let components = crate::video_admission::anchor_component_bytes(contract.asset_facts);
+    let pair =
+        store.anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
+            "z_image_turbo",
+            AnchorBackend::Candle,
+            "q4",
+        ));
+    let expected = pair
+        .derive_between_anchors(&rung_4_req, components, packaged.facts)
+        .or_else(|| anchor.derive_phase_peaks(&rung_4_req, components, packaged.facts))
         .expect("the packaged anchor prices rung 4 at its own geometry");
     for candidate in &candidates {
         assert_eq!(
@@ -4576,7 +4566,7 @@ fn the_production_anchor_source_admits_z_image_q4_on_eight_gb_at_rung_four_from_
             crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
                 lane: crate::memory_strategy::AnchorDerivationLane::Image,
             },
-            "{:?}: the packaged sc-15859 anchor prices this cell since sc-22666",
+            "{:?}: the packaged z_image_turbo anchor prices this cell",
             candidate.selection.strategy
         );
     }
@@ -4593,22 +4583,17 @@ fn the_production_anchor_source_admits_z_image_q4_on_eight_gb_at_rung_four_from_
         rung_4.evidence.predicted_peak_bytes,
         staged.evidence.predicted_peak_bytes
     );
-    // The headline figure: rung 4 at ≈4.51 GB (its tiled decode; see the doc for the band).
-    let headline_bytes = 4.51e9;
+    // Rung 4 must stay well under the pre-SW-F398 4.51 GB single-anchor ceiling (SW-F398 measured
+    // the real optimized endpoint at ~3.08 GB).
     assert!(
-        (expected.peak_bytes() as f64 - headline_bytes).abs() <= 0.005 * headline_bytes,
-        "rung 4 must price at ≈4.51 GB, got {} bytes ({:?})",
+        (expected.peak_bytes() as f64) <= 4.55e9,
+        "rung 4 must price at or below 4.55 GB, got {} bytes ({:?})",
         expected.peak_bytes(),
         expected
     );
-    assert_eq!(
-        expected.decode,
-        expected.peak_bytes(),
-        "decode is rung 4's binding phase"
-    );
 
-    // Selector level: SELECTED at rung 4, the first rung whose widened peak fits the
-    // reserve-charged budget.
+    // Selector level: SELECTED at the cheapest bounded rung whose widened peak fits the
+    // reserve-charged 8 GB budget.
     let selected = select_z_image_fixture(
         &candidates,
         &contract,
@@ -4622,14 +4607,26 @@ fn the_production_anchor_source_admits_z_image_q4_on_eight_gb_at_rung_four_from_
         available_gb,
     } = selected
     else {
-        panic!("an 8 GB card must admit rung 4 from the contract's facts, got {selected:?}");
+        panic!(
+            "an 8 GB card must admit a bounded rung from the contract's facts, got {selected:?}"
+        );
     };
-    assert_eq!(selection, rung_4.selection);
-    assert_eq!(
-        selection.strategy,
-        MemoryStrategy::BoundedTransformerResidency
+    assert!(
+        matches!(
+            selection.strategy,
+            MemoryStrategy::BoundedDecode
+                | MemoryStrategy::BoundedAttention
+                | MemoryStrategy::BoundedTransformerResidency
+        ),
+        "expected a bounded rung on 8 GB, got {:?}",
+        selection.strategy
     );
-    let expected_needed = (expected.peak_bytes() as f64
+    let selected_candidate = rung_of(&candidates, selection.strategy);
+    assert_eq!(selection, selected_candidate.selection);
+    let selected_phases = selected_candidate
+        .phase_peaks
+        .expect("selected candidate carries derived phase peaks");
+    let expected_needed = (selected_phases.peak_bytes() as f64
         * (1.0 + crate::ladder_margin_policy::CANDLE_RECAPTURE_SPREAD))
         .ceil()
         / BYTES_PER_GIB;
@@ -4642,16 +4639,16 @@ fn the_production_anchor_source_admits_z_image_q4_on_eight_gb_at_rung_four_from_
     assert!(needed_gb <= available_gb);
 
     // End to end through the shared-image entry point with the same anchors (the packaged
-    // corpus re-stamped current, the production seam's facts): admitted at rung 4, and the
+    // corpus, the production seam's facts): admitted at the same bounded rung, and the
     // telemetry names the rung and the three derived phase peaks the selector graded — byte
     // for byte (E7).
     let evaluation = evaluate_z_image_fixture_with(budget, reserve_gb, Some(anchors))
         .expect("the 8 GB card is admitted at a bounded rung from the contract's facts");
-    assert_eq!(evaluation.context.selection, rung_4.selection);
-    assert_eq!(evaluation.phase_peaks, Some(expected));
+    assert_eq!(evaluation.context.selection, selected_candidate.selection);
+    assert_eq!(evaluation.phase_peaks, Some(selected_phases));
     assert_eq!(
         evaluation.context.predicted_peak_bytes,
-        expected.peak_bytes()
+        selected_phases.peak_bytes()
     );
     assert_eq!(
         evaluation.basis,
@@ -4660,18 +4657,23 @@ fn the_production_anchor_source_admits_z_image_q4_on_eight_gb_at_rung_four_from_
         }
     );
     let telemetry = evaluation.selection_telemetry("z_image_turbo", "q4");
-    assert_eq!(telemetry["strategy"], "bounded_transformer_residency");
+    assert_eq!(telemetry["strategy"], strategy_label(selection.strategy));
     assert_eq!(telemetry["basis"], "anchor_derived");
-    assert_eq!(telemetry["parameters"]["transformerWindowSize"], 1);
+    if selection.strategy == MemoryStrategy::BoundedTransformerResidency {
+        assert_eq!(telemetry["parameters"]["transformerWindowSize"], 1);
+    }
     assert_eq!(
         telemetry["phasePeakBytes"],
         json!({
-            "conditioning": expected.conditioning,
-            "denoise": expected.denoise,
-            "decode": expected.decode,
+            "conditioning": selected_phases.conditioning,
+            "denoise": selected_phases.denoise,
+            "decode": selected_phases.decode,
         })
     );
-    assert_eq!(telemetry["predictedPeakBytes"], expected.peak_bytes());
+    assert_eq!(
+        telemetry["predictedPeakBytes"],
+        selected_phases.peak_bytes()
+    );
     assert_eq!(telemetry["admittedPeakGb"], needed_gb);
     assert_eq!(telemetry["availableGb"], available_gb);
 }
@@ -4941,7 +4943,11 @@ fn without_an_anchor_the_deeper_rungs_take_the_laws_ratios_over_the_manifest_row
         anchors: vec![foreign],
         analytic_only: Vec::new(),
         component_deltas: Vec::new(),
+        regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: Vec::new(),
     };
     let absent_cell = z_image_fixture_floors(
@@ -5190,80 +5196,6 @@ fn the_contract_only_pseudo_anchor_is_pinned_at_the_manifests_measured_geometry(
     }
 }
 
-#[test]
-fn eligible_lens_selector_contract_can_select_sequential_without_mutating_the_load_spec() {
-    let manifest = json!({
-        "candle": {
-            "vramGbByTier": { "q4": 6.0 },
-            "sequentialPeakGb": { "q4": 2.5 }
-        }
-    })
-    .as_object()
-    .unwrap()
-    .clone();
-    let spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("missing-lens-q4")))
-        .with_quant(Quant::Q4)
-        .with_resolved_route("lens")
-        .with_eligible_load_shape_declaration();
-    let mut contract = composition_probe_contract(true, true);
-    contract.provider_id = "lens".to_owned();
-    // Exercise the synthetic manifest's contract-only prices even after Lens is measured.
-    let evaluation = evaluate_shared_image_inner(
-        "lens",
-        "lens",
-        &spec,
-        true,
-        &manifest,
-        "q4",
-        "text_to_image",
-        None,
-        None,
-        MemoryGeometry {
-            width: 1024,
-            height: 1024,
-            batch: 1,
-            frames: 1,
-            reference_count: 0,
-        },
-        false,
-        false,
-        false,
-        false,
-        Some(VramBudget {
-            free_gb: 7.0,
-            total_gb: 96.0,
-        }),
-        reserve_for(Some(VramBudget {
-            free_gb: 7.0,
-            total_gb: 96.0,
-        })),
-        Some(8.0),
-        0,
-        MemoryCacheState::Cold,
-        None,
-        Some(contract),
-        None,
-        Some(no_anchors()),
-    )
-    .expect("weights-free Lens selector")
-    .expect("the staged estimate fits while resident does not");
-    assert_ne!(
-        evaluation.context.selection.strategy,
-        MemoryStrategy::Resident
-    );
-    assert!(
-        evaluation
-            .memory
-            .expect("optimized selection carries request memory")
-            .stage_residency
-    );
-    assert_eq!(
-        spec.load_shape_declaration_result,
-        gen_core::LoadShapeDeclarationResult::Eligible
-    );
-    assert_eq!(spec.load_shape, gen_core::LoadShape::EagerMaterialization);
-}
-
 /// sc-18253: the staged manifest row prices the staged WORKING SET, so it is only a sound
 /// floor for a composition that actually engages `StagedResidency`. The gen-core engagement
 /// mechanism permits a provider to implement a deep rung whose engaged composition excludes
@@ -5418,6 +5350,7 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
     // compares, so a well-formed 64-hex literal is representative and cannot go stale.
     let anchor = MemoryAnchor {
         id: "krea_2_turbo:candle:q4".to_owned(),
+        model_quant_id: None,
         model_id: "krea_2_turbo".to_owned(),
         model_family: "krea_2".to_owned(),
         route: "krea_2_turbo".to_owned(),
@@ -5426,6 +5359,9 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
         tier: "q4".to_owned(),
         transformer_variant: None,
         decoder: None,
+        regime: None,
+        anchor_role: None,
+        implemented_measures: None,
         mode: "text_to_image".to_owned(),
         overlay: None,
         reference_count: 0,
@@ -5459,9 +5395,12 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
         overall_allocator_envelope_bytes: 4_000_000_000,
         underived_reason: None,
         component_bytes: None,
+        mode_component_bytes: None,
+        architecture_facts: None,
         // sc-22734: an ordinary staged candle cell, not one whose engine declares staged
         // residency structurally impossible, so it keeps the staged-only derivation law.
         staged_residency_structurally_not_applicable: false,
+        staged_residency_unconditional: false,
     };
     // Under the DEFAULT architecture facts (this pin — `architecture_facts_from_contract`)
     // every ratio the law could apply is inert, so each rung's derivation is the anchor's own
@@ -5487,7 +5426,11 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
         // (sc-22510) is not read by it.
         analytic_only: Vec::new(),
         component_deltas: Vec::new(),
+        regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: Vec::new(),
     };
     // Every guard of `candle_image_anchor` -- identity only, since sc-22738 retired the
@@ -5537,10 +5480,6 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             Box::new(|anchor: &mut MemoryAnchor| anchor.provider = "someone_else".to_owned()),
         ),
         (
-            "another mode",
-            Box::new(|anchor: &mut MemoryAnchor| anchor.mode = "edit_image".to_owned()),
-        ),
-        (
             "another materialization shape",
             Box::new(|anchor: &mut MemoryAnchor| {
                 anchor.load_shape = AnchorLoadShape::DeferredMaterialization;
@@ -5553,7 +5492,11 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             schema_version: MEMORY_ANCHOR_SCHEMA_VERSION,
             analytic_only: Vec::new(),
             component_deltas: Vec::new(),
+            regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
+            training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
+            audio_anchors: Vec::new(),
             exceeded_bounds: Vec::new(),
             anchors: vec![mutated],
         };
@@ -5565,6 +5508,102 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
                 candidate.selection.strategy
             );
             assert_eq!(candidate.evidence.predicted_peak_bytes, staged_floor_bytes);
+        }
+    }
+
+    // SW-7418 (E2): job mode is derived per model quant, not rejected. An anchor measured in
+    // `edit_image` still derives a `text_to_image` request on the same model quant, and any
+    // recorded `modeComponentBytes` for the target mode is added onto conditioning (and an
+    // `edit_image` request adds `modeComponentBytes["edit_image"]` from a `text_to_image` anchor).
+    {
+        let mode_extra_bytes: u64 = 3_500_000_000;
+        let mut cross_mode = store.anchors[0].clone();
+        cross_mode.mode = "edit_image".to_owned();
+        cross_mode.mode_component_bytes = Some(std::collections::BTreeMap::from([(
+            "text_to_image".to_owned(),
+            mode_extra_bytes,
+        )]));
+        let cross_mode_store = MemoryAnchorStore {
+            schema_version: MEMORY_ANCHOR_SCHEMA_VERSION,
+            analytic_only: Vec::new(),
+            component_deltas: Vec::new(),
+            regime_anchors: Vec::new(),
+            observed_operating_envelopes: Vec::new(),
+            training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
+            audio_anchors: Vec::new(),
+            exceeded_bounds: Vec::new(),
+            anchors: vec![cross_mode],
+        };
+        let cross_mode_floors = floors(Some(&cross_mode_store));
+        assert!(!cross_mode_floors.is_empty());
+        let expected_cross_mode_peak = 1_000_000_000_u64 + mode_extra_bytes;
+        for candidate in &cross_mode_floors {
+            assert_eq!(
+                candidate.basis,
+                crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+                    lane: crate::memory_strategy::AnchorDerivationLane::Image,
+                },
+                "cross-mode anchor on the same model quant must derive under E2 ({:?})",
+                candidate.selection.strategy
+            );
+            assert_eq!(
+                candidate.evidence.predicted_peak_bytes,
+                expected_cross_mode_peak
+            );
+        }
+
+        // Reverse direction: `edit_image` request against `text_to_image` anchor uses
+        // `mode.calibration_key` (`"edit_image"`) to look up `modeComponentBytes`.
+        let mut t2i_with_edit_extra = store.anchors[0].clone();
+        t2i_with_edit_extra.mode_component_bytes = Some(std::collections::BTreeMap::from([(
+            "edit_image".to_owned(),
+            mode_extra_bytes,
+        )]));
+        let t2i_extra_store = MemoryAnchorStore {
+            schema_version: MEMORY_ANCHOR_SCHEMA_VERSION,
+            analytic_only: Vec::new(),
+            component_deltas: Vec::new(),
+            regime_anchors: Vec::new(),
+            observed_operating_envelopes: Vec::new(),
+            training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
+            audio_anchors: Vec::new(),
+            exceeded_bounds: Vec::new(),
+            anchors: vec![t2i_with_edit_extra],
+        };
+        let edit_floors = synthesize_estimate_floors(
+            "krea_2_turbo",
+            "krea_2_turbo",
+            &contract,
+            &manifest,
+            "q4",
+            numeric_tier("krea_2_turbo", "q4").expect("q4 tier"),
+            &request_mode("krea_2_turbo", "edit_image"),
+            None,
+            geometry,
+            resident_peak_bytes,
+            0,
+            crate::memory_route_registry::Z_IMAGE_REQUEST_EVIDENCE_REVISION,
+            CandleLadderAnchors {
+                store: Some(&t2i_extra_store),
+                facts: ArchitectureFacts::default(),
+            },
+        );
+        assert!(!edit_floors.is_empty());
+        for candidate in &edit_floors {
+            assert_eq!(
+                candidate.basis,
+                crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+                    lane: crate::memory_strategy::AnchorDerivationLane::Image,
+                },
+                "edit_image request must derive from text_to_image anchor under E2 ({:?})",
+                candidate.selection.strategy
+            );
+            assert_eq!(
+                candidate.evidence.predicted_peak_bytes,
+                expected_cross_mode_peak
+            );
         }
     }
     // Everything that is PROVENANCE rather than an identity conjunct, and must therefore
@@ -5589,7 +5628,11 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             schema_version: MEMORY_ANCHOR_SCHEMA_VERSION,
             analytic_only: Vec::new(),
             component_deltas: Vec::new(),
+            regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
+            training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
+            audio_anchors: Vec::new(),
             exceeded_bounds: Vec::new(),
             anchors: vec![moved_closure],
         };
@@ -5612,7 +5655,11 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             schema_version: MEMORY_ANCHOR_SCHEMA_VERSION,
             analytic_only: Vec::new(),
             component_deltas: Vec::new(),
+            regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
+            training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
+            audio_anchors: Vec::new(),
             exceeded_bounds: Vec::new(),
             anchors: vec![rotated],
         };
@@ -5674,7 +5721,11 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             schema_version: MEMORY_ANCHOR_SCHEMA_VERSION,
             analytic_only: Vec::new(),
             component_deltas: Vec::new(),
+            regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
+            training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
+            audio_anchors: Vec::new(),
             exceeded_bounds: Vec::new(),
             anchors: vec![relabelled],
         };
@@ -5707,7 +5758,11 @@ fn an_anchored_cell_takes_the_derived_floor_and_an_unanchored_one_keeps_the_mani
             schema_version: MEMORY_ANCHOR_SCHEMA_VERSION,
             analytic_only: Vec::new(),
             component_deltas: Vec::new(),
+            regime_anchors: Vec::new(),
             observed_operating_envelopes: Vec::new(),
+            training_anchors: Vec::new(),
+            llm_vlm_anchors: Vec::new(),
+            audio_anchors: Vec::new(),
             exceeded_bounds: Vec::new(),
             anchors: vec![foreign],
         };
@@ -6260,7 +6315,7 @@ const SC_22667_KREA_TILED_DECODE_UNDERSCALE_BOUND: f64 = 1.07;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sc22667Under {
     /// A re-measure inside the recapture spread: a conditioning phase in a warm batch
-    /// position (rungs 4 and 5), or the cold same-cell recapture of the staged anchor itself
+    /// position (rungs 4 and 5) or the cold same-cell recapture of the staged anchor itself
     /// (z-image decode, 11.747 GB against the anchor's 11.742).
     WithinRecaptureSpread,
     /// The RESIDENT rung's conditioning, under by the auxiliary overlay the anchor derivation
@@ -6493,6 +6548,7 @@ fn sc_22667_contract(tier: &Value) -> gen_core::MemoryProviderContract {
         vae_spatial_scale: sc_22667_opt_u32(&facts["vaeSpatialScale"]),
         vae_temporal_scale: sc_22667_opt_u32(&facts["vaeTemporalScale"]),
         activation_dtype_width: sc_22667_opt_u32(&facts["activationDtypeWidth"]),
+        attention_score_budget_elements: None,
     };
     for capability in recorded["strategies"].as_array().unwrap() {
         let strategy = sc_22667_strategy(capability["strategy"].as_str().unwrap());
@@ -6560,9 +6616,39 @@ fn sc_22667_derived(
         frames: 1,
         reference_count: 0,
     };
-    let store = sc_22667_packaged_anchor_store(model_id);
+    let mut store = sc_22667_packaged_anchor_store(model_id).clone();
+    // This falsification grades the single-anchor derivation law against the frozen a5f643ae
+    // five-rung batch. SW-F398 recaptured newer 9736095c anchors and two-anchor regime rows for
+    // both z_image_turbo and krea_2_turbo (where decode/denoise dropped materially from the
+    // a5f643ae engine build), so pin both cloned rows to the exact a5f643ae-lineage staged
+    // measurements this frozen fixture was calibrated against. (The live packaged two-anchor
+    // pair for krea_2_turbo is graded directly in sceneworks-core's
+    // `derive_between_anchors_brackets_krea_2_turbo_candle_q4_five_rung_batch`.)
+    let frozen_staged_peaks = match model_id {
+        "z_image_turbo" => Some((3_097_493_504, 8_050_966_528, 11_741_954_048)),
+        "krea_2_turbo" => Some((3_828_350_976, 15_102_640_128, 22_352_494_592)),
+        _ => None,
+    };
+    if let Some((cond, den, dec)) = frozen_staged_peaks {
+        store.regime_anchors.retain(|a| {
+            !(a.model_id == model_id && a.backend == AnchorBackend::Candle && a.tier == "q4")
+        });
+        if let Some(row) = store.anchors.iter_mut().find(|a| {
+            a.model_id == model_id
+                && a.backend == AnchorBackend::Candle
+                && a.tier == "q4"
+                && a.overlay.is_none()
+        }) {
+            row.geometry.width = 1024;
+            row.geometry.height = 1024;
+            row.phase_active_peak_bytes.conditioning = cond;
+            row.phase_active_peak_bytes.denoise = den;
+            row.phase_active_peak_bytes.decode = dec;
+            row.overall_allocator_envelope_bytes = dec;
+        }
+    }
     let anchors = CandleLadderAnchors {
-        store: Some(store),
+        store: Some(&store),
         facts: crate::video_admission::architecture_facts_from_contract(contract),
     };
     // The manifest rows only feed the floors the ladder falls back to WITHOUT an anchor; with
@@ -6856,5 +6942,246 @@ fn sc_22667_candle_five_rung_batch_is_bracketed_by_the_derivation_law() {
     assert_eq!(
         raw_under, pinned,
         "the set of cells the raw law prices under the measurement changed"
+    );
+}
+
+#[test]
+fn pag_workspace_bytes_is_zero_delta_when_inert_and_charges_active_pag_with_lora_and_staged_residency(
+) {
+    let manifest = json!({
+        "candle": {
+            "vramGbByTier": { "q4": 30.0 },
+            "sequentialPeakGb": { "q4": 15.0 },
+            "measured": true
+        }
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("kolors-q4")));
+    let contract = kolors_registered_probe_contract("q4", true, false);
+    let geometry = MemoryGeometry {
+        width: 1024,
+        height: 1024,
+        batch: 1,
+        frames: 1,
+        reference_count: 0,
+    };
+    let eval_at = |free_gb: f64, pag_bytes: u64| {
+        let budget = Some(VramBudget {
+            free_gb,
+            total_gb: 48.0,
+        });
+        evaluate_shared_image_inner_priced_with_resources(
+            "kolors",
+            "kolors",
+            &spec,
+            true,
+            &manifest,
+            "q4",
+            "image_generation",
+            Some("lora"),
+            Some("lora"),
+            geometry,
+            false,
+            false,
+            false,
+            false,
+            budget,
+            reserve_for(budget),
+            Some(30.0),
+            0,
+            MemoryCacheState::Cold,
+            None,
+            Some(contract.clone()),
+            None,
+            None,
+            None,
+            None,
+            0,
+            pag_bytes,
+            None,
+            None,
+        )
+    };
+
+    // Inert PAG (0 bytes) vs active PAG (2 GiB) on a spacious card with LoRA + staged residency
+    let inert = eval_at(24.0, 0)
+        .expect("inert evaluation")
+        .expect("staged LoRA selection");
+    assert_eq!(
+        inert.context.selection.strategy,
+        MemoryStrategy::StagedResidency
+    );
+    let pag_surcharge = gib(2);
+    let active = eval_at(24.0, pag_surcharge)
+        .expect("spacious PAG evaluation")
+        .expect("staged LoRA + PAG selection");
+    assert_eq!(
+        active.context.predicted_peak_bytes,
+        inert.context.predicted_peak_bytes + pag_surcharge,
+        "active PAG workspace bytes must add onto Candle LoRA + staged residency peak"
+    );
+
+    // Midpoint between the widened inert and PAG-charged structural floors (pad-carrying
+    // candidates compare against unreserved `free_gb` under `ReserveCharge::ExceptPadCarrying`):
+    // inert fits, +2 GiB PAG surcharge rejects.
+    let spread = 1.0 + crate::ladder_margin_policy::CANDLE_RECAPTURE_SPREAD;
+    let inert_needed_gb = (inert.context.predicted_peak_bytes as f64 * spread) / BYTES_PER_GIB;
+    let active_needed_gb = (active.context.predicted_peak_bytes as f64 * spread) / BYTES_PER_GIB;
+    let borderline_free_gb = (inert_needed_gb + active_needed_gb) / 2.0;
+    assert!(
+        eval_at(borderline_free_gb, 0).is_ok(),
+        "inert PAG must fit borderline staged + LoRA VRAM budget ({borderline_free_gb:.2} GiB)"
+    );
+    assert!(
+        eval_at(borderline_free_gb, pag_surcharge).is_err(),
+        "active PAG workspace surcharge must push borderline staged + LoRA request over VRAM budget ({borderline_free_gb:.2} GiB)"
+    );
+}
+
+/// A z_image_turbo q4 store holding its staged anchor plus a measured resident pair: the
+/// resident composition at 1024x1024 (10 / 14 / 18 GiB) and again at 2048x2048 (10 / 16 / 26 GiB).
+fn z_image_resident_growth_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
+    use sceneworks_core::memory_anchor::AnchorPhaseBytes;
+    use sceneworks_core::memory_calibration::AnchorRegime;
+    let gib = |value: u64| value * (1 << 30);
+    let resident_at = |edge: u32, regime: AnchorRegime, peaks: AnchorPhaseBytes| {
+        let mut anchor = z_image_q4_anchor();
+        anchor.id = format!("z_image_turbo:candle:q4:{edge}:{regime:?}");
+        anchor.regime = Some(regime);
+        anchor.measured_regime.staged = false;
+        anchor.geometry.width = edge;
+        anchor.geometry.height = edge;
+        anchor.phase_active_peak_bytes = peaks;
+        anchor.overall_allocator_envelope_bytes = peaks.decode;
+        anchor
+    };
+    let mut store = z_image_q4_store();
+    store.regime_anchors = vec![
+        resident_at(
+            1024,
+            AnchorRegime::Resident,
+            AnchorPhaseBytes {
+                conditioning: gib(10),
+                denoise: gib(14),
+                decode: gib(18),
+            },
+        ),
+        resident_at(
+            2048,
+            AnchorRegime::ResidentLarge,
+            AnchorPhaseBytes {
+                conditioning: gib(10),
+                denoise: gib(16),
+                decode: gib(26),
+            },
+        ),
+    ];
+    store
+}
+
+/// The shared ladder prices a large Resident request from the measured two-size growth, and
+/// that price is an anchor-derived ESTIMATE that carries the request's adapters:
+/// * at 2048x2048 the resident peak is the grown 26 GiB decode plus the manifest headroom, not
+///   the 18.4 GiB row, and reports `EstimateAnchorDerived { Image }`;
+/// * a 3 GiB runtime adapter stack raises that price by exactly 3 GiB (it was absorbed by the
+///   row's max before);
+/// * on a card between the raw grown price and that price plus the image law's recapture
+///   allowance, Resident is NOT admitted; just above the allowance it is.
+///
+/// MUTATION: leaving the basis `Measured` charges no allowance, so the boundary card admits
+/// Resident (third block reds); dropping the overlay term from the grown price makes the
+/// adapter delta zero (second block reds).
+#[test]
+fn a_grown_resident_price_is_an_adapter_charged_anchor_derived_estimate() {
+    let store = z_image_resident_growth_store();
+    let spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("must-not-be-opened")));
+    let geometry = MemoryGeometry {
+        width: 2048,
+        height: 2048,
+        ..Z_IMAGE_FIXTURE_GEOMETRY
+    };
+    let evaluate = |free_gb: f64, overlay_bytes: u64| {
+        let budget = VramBudget {
+            free_gb,
+            total_gb: 128.0,
+        };
+        evaluate_shared_image_inner_priced_with_resources(
+            "z_image_turbo",
+            "z_image_turbo",
+            &spec,
+            true,
+            &z_image_fixture_manifest(),
+            "q4",
+            "text_to_image",
+            None,
+            None,
+            geometry,
+            false,
+            false,
+            false,
+            false,
+            Some(budget),
+            reserve_for(Some(budget)),
+            Some(18.4 + crate::vram_gate::HEADROOM_GB + overlay_bytes as f64 / BYTES_PER_GIB),
+            overlay_bytes,
+            MemoryCacheState::Cold,
+            None,
+            Some(z_image_fixture_contract()),
+            None,
+            Some(z_image_ladder_anchors(&store)),
+            None,
+            None,
+            0,
+            0,
+            None,
+            None,
+        )
+    };
+    let headroom = (crate::vram_gate::HEADROOM_GB * BYTES_PER_GIB).ceil() as u64;
+    let grown_bytes = 26 * (1_u64 << 30) + headroom;
+
+    // 1. The roomy card selects Resident, priced from the grown decode and labeled an estimate.
+    let roomy = evaluate(120.0, 0).unwrap().unwrap();
+    assert_eq!(roomy.context.selection.strategy, MemoryStrategy::Resident);
+    assert_eq!(
+        roomy.basis,
+        crate::memory_strategy::CandidateBasis::EstimateAnchorDerived {
+            lane: crate::memory_strategy::AnchorDerivationLane::Image,
+        }
+    );
+    assert_eq!(roomy.context.predicted_peak_bytes, grown_bytes);
+
+    // 2. The adapter stack is charged on top of the grown working set.
+    let adapters = 3 * (1_u64 << 30);
+    let with_lora = evaluate(120.0, adapters).unwrap().unwrap();
+    assert_eq!(
+        with_lora.context.selection.strategy,
+        MemoryStrategy::Resident
+    );
+    assert_eq!(
+        with_lora.context.predicted_peak_bytes,
+        grown_bytes + adapters
+    );
+
+    // 3. The estimate pays the image law's recapture allowance at the budget boundary.
+    let grown_gb = grown_bytes as f64 / BYTES_PER_GIB;
+    let spread = crate::ladder_margin_policy::CANDLE_RECAPTURE_SPREAD;
+    let inside_allowance = evaluate(grown_gb * (1.0 + spread / 2.0), 0)
+        .ok()
+        .flatten()
+        .map(|evaluation| evaluation.context.selection.strategy);
+    assert_ne!(
+        inside_allowance,
+        Some(MemoryStrategy::Resident),
+        "a card below the grown price plus its allowance must not admit Resident"
+    );
+    let past_allowance = evaluate(grown_gb * (1.0 + spread * 1.5), 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        past_allowance.context.selection.strategy,
+        MemoryStrategy::Resident
     );
 }

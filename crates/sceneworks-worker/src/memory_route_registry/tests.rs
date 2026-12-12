@@ -1,5 +1,138 @@
 use super::*;
 
+fn declared_rule(backend: MemoryRouteBackend, provider: &str) -> &'static MemoryRouteRule {
+    all_rules()
+        .find(|rule| rule.backend == backend && rule.provider == provider && !rule.legacy_shaping)
+        .unwrap_or_else(|| panic!("missing declared memory route {backend:?}/{provider}"))
+}
+
+/// Every worker memory-route witness (deferred + Candle request-strategy declarations) must
+/// target a real registered route in the corresponding canonical `sga.capabilities/2` export.
+#[test]
+fn memory_route_witnesses_resolve_in_sga_capabilities_exports_on_both_backends() {
+    let builtin_models = sceneworks_core::registry::builtin_model_specs()
+        .map(|spec| spec.project(None))
+        .collect::<Vec<_>>();
+    let request_strategy = declared_candle_request_strategy_route_witnesses(&builtin_models)
+        .expect("shipped Candle request strategy declarations");
+
+    for (backend, export) in [
+        (
+            MemoryRouteBackend::Mlx,
+            sceneworks_core::sga_capabilities::macos_mlx(),
+        ),
+        (
+            MemoryRouteBackend::Candle,
+            sceneworks_core::sga_capabilities::candle_cuda(),
+        ),
+    ] {
+        let mut actual = deferred_route_witnesses()
+            .into_iter()
+            .filter(|row| row.backend == backend)
+            .map(|row| row.provider.to_owned())
+            .collect::<std::collections::BTreeSet<_>>();
+        if backend == MemoryRouteBackend::Candle {
+            actual.extend(request_strategy.iter().map(|row| row.provider.clone()));
+        }
+        assert!(
+            !actual.is_empty(),
+            "{} memory-route witness set must be non-empty",
+            backend.as_str()
+        );
+        // Bespoke Candle Kolors overlays (`KolorsBespoke`) have explicit memory-route waivers
+        // rather than registered `Generator` entries in `sga.capabilities/2`.
+        const CANDLE_BESPOKE_WAIVED_PROVIDERS: &[&str] =
+            &["candle_kolors_control", "candle_kolors_ipadapter"];
+        let missing: Vec<_> = actual
+            .into_iter()
+            .filter(|provider| {
+                !export.routes.contains_key(provider)
+                    && !(backend == MemoryRouteBackend::Candle
+                        && CANDLE_BESPOKE_WAIVED_PROVIDERS.contains(&provider.as_str()))
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{} memory-route witnesses name providers absent from sga.capabilities/2 ({}): {missing:?}",
+            backend.as_str(),
+            export.feature_set,
+        );
+    }
+}
+
+/// Independent pre-migration load-shape outcomes. The route witnesses alone cannot prove that
+/// the legacy shaper still distinguishes source layout or the Sequential selection.
+#[test]
+fn frozen_legacy_load_shape_outcomes_preserve_source_and_sequential_policy() {
+    for (backend, provider, source_is_file, sequential, expected) in [
+        (
+            MemoryRouteBackend::Mlx,
+            "qwen_image",
+            false,
+            false,
+            LoadShape::DeferredMaterialization,
+        ),
+        (
+            MemoryRouteBackend::Mlx,
+            "qwen_image",
+            true,
+            false,
+            LoadShape::EagerMaterialization,
+        ),
+        (
+            MemoryRouteBackend::Candle,
+            "qwen_image",
+            false,
+            false,
+            LoadShape::DeferredMaterialization,
+        ),
+        (
+            MemoryRouteBackend::Candle,
+            "qwen_image",
+            true,
+            false,
+            LoadShape::EagerMaterialization,
+        ),
+        (
+            MemoryRouteBackend::Mlx,
+            "z_image_turbo",
+            true,
+            true,
+            LoadShape::DeferredMaterialization,
+        ),
+        (
+            MemoryRouteBackend::Mlx,
+            "z_image_turbo",
+            true,
+            false,
+            LoadShape::EagerMaterialization,
+        ),
+        (
+            MemoryRouteBackend::Candle,
+            "sana_1600m",
+            false,
+            true,
+            LoadShape::EagerMaterialization,
+        ),
+    ] {
+        let mut load = spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Plain);
+        if source_is_file {
+            load.weights = WeightsSource::File("fixture.safetensors".into());
+        }
+        let shaped = apply_registered_load_shape(
+            backend,
+            provider,
+            MemoryRouteMode::TextToImage,
+            load,
+            sequential,
+        );
+        assert_eq!(
+            shaped.load_shape, expected,
+            "{backend:?}/{provider}/file={source_is_file}/sequential={sequential}"
+        );
+    }
+}
+
 /// sc-26241: the FP8R package is a route tier named by identity on every reader — the
 /// resolved tier key, the load spec's quant, and back — never folded into bf16 or q8.
 #[test]
@@ -289,266 +422,11 @@ fn candle_declaration(
     .clone()
 }
 
-/// The six shipped Mage-Flow catalog ids. Catalog id and engine provider id are equal on every
-/// row (`engines.rs` `MODEL_TABLE`), which the anchor arms assert rather than assume.
-const MAGE_MODELS: [&str; 6] = [
-    "mage_flow",
-    "mage_flow_base",
-    "mage_flow_turbo",
-    "mage_flow_edit",
-    "mage_flow_edit_base",
-    "mage_flow_edit_turbo",
-];
-
-/// The mode a Mage member is admitted under: the three instruction editors render
-/// `edit_image` on one reference, the rest plain `text_to_image`.
-fn mage_mode(model_id: &str) -> (MemoryRouteMode, &'static str, u32) {
-    if model_id.contains("edit") {
-        (MemoryRouteMode::EditImage, "edit_image", 1)
-    } else {
-        (MemoryRouteMode::TextToImage, "text_to_image", 0)
-    }
-}
-
-/// The worker's Mage load spec at the anchor coordinate: a snapshot directory, the resolved
-/// tier's quant on the spec, no overlay (`MemoryRouteLoadProfile::Plain`), bound to its own
-/// catalog route, with the shared text-encoder/VAE components staged the way
-/// `image_jobs/base.rs` `attach_required_components` stages them (named components are not a
-/// load-profile axis, so the profile stays `Plain`).
-fn mage_spec(model_id: &str, tier: MemoryRouteTier) -> LoadSpec {
-    spec(tier, MemoryRouteLoadProfile::Plain)
-        .with_resolved_route(model_id)
-        .with_component(
-            "text_encoder",
-            WeightsSource::Dir("components/text_encoder".into()),
-        )
-        .with_component("vae", WeightsSource::Dir("components/vae".into()))
-}
-
-/// sc-22733 review (blocker, E4): the shape the worker's Candle image stream LOADS Mage under —
-/// driven through the same declaration evaluator production runs
-/// (`image_jobs/base.rs` `apply_declared_candle_image_load_shape` →
-/// `evaluate_declared_candle_load_shape`) over the REAL shipped manifest entries.
-///
-/// Every Mage entry's `candle.memoryStrategyContract` declares `bounded_transformer_residency`,
-/// so `has_relevant_btr_declaration` is true and the six Candle `RULES` rows (`ALL_TIERS` ×
-/// `ALL_MODES`, `PLAIN`, `requires_sequential_selection: false`) exist for every cell — but
-/// the declaration is matched on the BTR row's OWN `tiers` (`implementation_declares_selector`
-/// looks at no other rung), and the generated candle BTR row of every Mage entry lists
-/// `["bf16"]` only: `candle-gen-mage` publishes BTR `Implemented` only where `streamable` AND
-/// `transformer_has_device_format` hold, and the stage-1 dump
-/// (`capabilities.candle.json` `memoryContracts/mage_flow*`) found device-format blocks on the
-/// bf16 snapshot alone. So the shape the worker LOADS is per tier: `Applied +
-/// DeferredMaterialization` at bf16 (the provider predicate is asked about a Deferred
-/// candidate, for which `streamable` holds — the predicate below mirrors that gate), and
-/// `Refused + EagerMaterialization` at q4 and q8, where the generic shaper that follows must
-/// not re-admit the route. Both results hold in BOTH modes and REGARDLESS of whether the staged
-/// rung was selected. The anchor arm and the 18 `mage_flow*:*:candle` plan rows bind exactly
-/// that: `deferred_materialization` on bf16, `eager_materialization` on q4/q8.
-///
-/// *Mutations this kills:* a bf16 plan row moved to `eager_materialization` or a q4/q8 row to
-/// `deferred_materialization`; a Mage Candle rule flipped to `requires_sequential_selection:
-/// true` (the resident selection would fall to `Eligible + Eager` at bf16); the manifest's
-/// bf16 BTR row deleted (bf16 would refuse) or widened to q4 (q4 would apply).
-#[test]
-fn mage_candle_production_load_shape_is_deferred_on_bf16_and_eager_on_the_packed_tiers() {
-    let plan: Value = serde_json::from_str(include_str!(
-        "../../../../config/memory-calibration-plan.json"
-    ))
-    .expect("memory calibration plan parses");
-    let anchors = plan["anchors"].as_object().expect("plan anchors object");
-    let mut checked = 0;
-    for model_id in MAGE_MODELS {
-        let manifest = shipped_model(model_id);
-        let (mode, mode_key, _) = mage_mode(model_id);
-        for tier in [
-            MemoryRouteTier::Bf16,
-            MemoryRouteTier::Q4,
-            MemoryRouteTier::Q8,
-        ] {
-            for sequential_selected in [false, true] {
-                let shaped = evaluate_declared_candle_load_shape_with(
-                    model_id,
-                    Some(tier.as_str()),
-                    Some(mode),
-                    &manifest,
-                    mage_spec(model_id, tier),
-                    sequential_selected,
-                    // `candle-gen-mage` `memory_strategy::streamable`: Deferred, a directory
-                    // source, and none of the overlay slots.
-                    |candidate| {
-                        candidate.load_shape == LoadShape::DeferredMaterialization
-                            && matches!(candidate.weights, WeightsSource::Dir(_))
-                            && candidate.adapters.is_empty()
-                            && candidate.control.is_none()
-                            && candidate.extra_controls.is_empty()
-                            && candidate.ip_adapter.is_none()
-                            && candidate.pid.is_none()
-                            && candidate.identity.is_none()
-                    },
-                );
-                let (expected_result, expected_shape, expected_key) =
-                    if tier == MemoryRouteTier::Bf16 {
-                        (
-                            LoadShapeDeclarationResult::Applied,
-                            LoadShape::DeferredMaterialization,
-                            "deferred_materialization",
-                        )
-                    } else {
-                        (
-                            LoadShapeDeclarationResult::Refused,
-                            LoadShape::EagerMaterialization,
-                            "eager_materialization",
-                        )
-                    };
-                assert_eq!(
-                    shaped.load_shape_declaration_result,
-                    expected_result,
-                    "{model_id} {} sequential_selected={sequential_selected}",
-                    tier.as_str()
-                );
-                assert_eq!(shaped.load_shape, expected_shape);
-                // The generic shaper that follows in production must move neither an Applied
-                // nor a Refused declaration.
-                let generic = apply_registered_load_shape(
-                    MemoryRouteBackend::Candle,
-                    model_id,
-                    mode,
-                    shaped,
-                    sequential_selected,
-                );
-                assert_eq!(generic.load_shape, expected_shape);
-                let key = format!("{model_id}:{}:candle", tier.as_str());
-                let row = anchors
-                    .get(&key)
-                    .unwrap_or_else(|| panic!("the plan has no {key} anchor"));
-                assert_eq!(
-                    row["loadShape"].as_str(),
-                    Some(expected_key),
-                    "{key} must plan the shape the worker loads"
-                );
-            }
-            let key = format!("{model_id}:{}:candle", tier.as_str());
-            let row = anchors
-                .get(&key)
-                .unwrap_or_else(|| panic!("the plan has no {key} anchor"));
-            assert_eq!(row["mode"].as_str(), Some(mode_key), "{key}");
-            checked += 1;
-        }
-    }
-    assert_eq!(checked, MAGE_MODELS.len() * 3);
-}
-
-/// sc-22733 review (scope gap 1): the shape the worker's MLX image stream LOADS Mage under for
-/// the RESIDENT anchor selection, driven through the production evaluator pair
-/// (`image_jobs/base.rs` → `evaluate_declared_mlx_load_shape_for_request` then
-/// `apply_declared_mlx_load_policy_for_request`) over the real shipped manifest entries with
-/// the request context the anchor renders (plain text-to-image with no reference, or
-/// `edit_image` with exactly one).
-///
-/// The resident rows do NOT stay eager. The six MLX Mage `RULES` are typed
-/// (`legacy_shaping: false`, `requires_sequential_selection: false`), the manifest's BTR row
-/// matches the anchor's exact request context, and `mlx-gen-mage` publishes BTR `Implemented`
-/// for any streamable Deferred candidate (`model.rs` `streamable_spec`: Deferred, a directory,
-/// no diff-patch adapters — the predicate below mirrors exactly that), so the worker evaluates
-/// `Applied + DeferredMaterialization` BEFORE any rung is selected and then binds the BTR row's
-/// `requiredOffloadPolicy: "sequential"`. The 18 `mage_flow*:*:mlx` plan rows therefore bind
-/// `deferred_materialization`, exactly like the FLUX.1 MLX rows (sc-22726) and unlike Z-Image,
-/// whose MLX rule couples the deferred shape to the Sequential decision.
-///
-/// *Mutations this kills:* an MLX plan row moved back to `eager_materialization`; an MLX Mage
-/// rule flipped to `requires_sequential_selection: true` (the resident selection would fall to
-/// `Eligible + Eager`); the manifest BTR row's `requiredOffloadPolicy` removed (the bound policy
-/// would stay `Resident`).
-#[test]
-fn mage_mlx_production_load_shape_is_deferred_and_sequential_for_the_resident_selection() {
-    let plan: Value = serde_json::from_str(include_str!(
-        "../../../../config/memory-calibration-plan.json"
-    ))
-    .expect("memory calibration plan parses");
-    let anchors = plan["anchors"].as_object().expect("plan anchors object");
-    let mut checked = 0;
-    for model_id in MAGE_MODELS {
-        let manifest = shipped_model(model_id);
-        let (mode, _, reference_count) = mage_mode(model_id);
-        let context = MemoryRouteRequestContext {
-            mode,
-            reference_count,
-            use_pid: false,
-            has_phases: false,
-        };
-        for tier in [
-            MemoryRouteTier::Bf16,
-            MemoryRouteTier::Q4,
-            MemoryRouteTier::Q8,
-        ] {
-            let evaluated = evaluate_declared_mlx_load_shape_for_request_with(
-                model_id,
-                Some(tier.as_str()),
-                Some(mode),
-                &manifest,
-                mage_spec(model_id, tier),
-                context,
-                // `mlx-gen-mage` publishes rung 4 Implemented for a deferred candidate on
-                // every shipped tier under both offload policies (`mlx-gen-catalog`
-                // `mage_routes_publish_the_full_rung_four_ladder_on_every_shipped_tier`).
-                |candidate| candidate.load_shape == LoadShape::DeferredMaterialization,
-            );
-            let bound = apply_declared_mlx_load_policy_for_request(
-                model_id,
-                Some(tier.as_str()),
-                Some(mode),
-                &manifest,
-                evaluated.clone(),
-                context,
-            );
-            let key = format!("{model_id}:{}:mlx", tier.as_str());
-            assert_eq!(
-                evaluated.load_shape_declaration_result,
-                LoadShapeDeclarationResult::Applied,
-                "{key}"
-            );
-            assert_eq!(
-                evaluated.load_shape,
-                LoadShape::DeferredMaterialization,
-                "{key}"
-            );
-            assert_eq!(
-                bound.load_shape,
-                LoadShape::DeferredMaterialization,
-                "{key}"
-            );
-            assert_eq!(
-                bound.offload_policy,
-                OffloadPolicy::Sequential,
-                "{key}: the BTR row's requiredOffloadPolicy is bound"
-            );
-            let row = anchors
-                .get(&key)
-                .unwrap_or_else(|| panic!("the plan has no {key} anchor"));
-            assert_eq!(
-                row["loadShape"].as_str(),
-                Some("deferred_materialization"),
-                "{key} must plan the shape the worker loads"
-            );
-            checked += 1;
-        }
-    }
-    assert_eq!(checked, MAGE_MODELS.len() * 3);
-}
-
 fn shipped_model(id: &str) -> JsonObject<String, Value> {
-    let raw = include_str!("../../../../config/manifests/builtin.models.jsonc");
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-        .expect("builtin model manifest parses");
-    manifest["models"]
-        .as_array()
-        .expect("models array")
-        .iter()
-        .find(|model| model["id"].as_str() == Some(id))
-        .and_then(Value::as_object)
+    sceneworks_core::registry::builtin_model_spec(id)
+        .map(|spec| spec.project(None))
+        .and_then(|model| model.as_object().cloned())
         .unwrap_or_else(|| panic!("missing shipped model {id}"))
-        .clone()
 }
 
 #[test]
@@ -919,12 +797,11 @@ fn krea_raw_declaration_is_exact_true_cfg_generation_authority() {
             );
         }
     }
-    let raw = include_str!("../../../../config/manifests/builtin.models.jsonc");
-    let shipped: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-        .expect("builtin model manifest parses");
-    let models = shipped["models"].as_array().expect("models array");
+    let models = sceneworks_core::registry::builtin_model_specs()
+        .map(|spec| spec.project(None))
+        .collect::<Vec<_>>();
     assert!(
-        declared_mlx_deferred_routes(models).contains("krea_2_raw"),
+        declared_mlx_deferred_routes(&models).contains("krea_2_raw"),
         "the typed manifest population, not a source-text mirror, must discover Raw"
     );
     let mut without_btr = manifest.clone();
@@ -1333,7 +1210,7 @@ fn krea_turbo_and_edit_request_contexts_are_declaration_owned_and_fail_closed() 
                 },
             )
         };
-    for profile in PLAIN_LORA_PID {
+    for profile in declared_rule(MemoryRouteBackend::Mlx, "krea_2_turbo").load_profiles {
         let applied = evaluate(
             "krea_2_turbo",
             *profile,
@@ -3261,172 +3138,6 @@ fn dense_diff_refusal_emits_typed_eager_warning_only() {
 }
 
 #[test]
-fn candle_sequential_declaration_requires_fresh_exact_second_pass() {
-    let manifest = candle_declaration(
-        "lens",
-        "lens",
-        "lens",
-        &["q4"],
-        &["text_to_image"],
-        &["none"],
-    );
-    assert!(manifest["candle"]
-        .get("supportsSequentialOffload")
-        .is_none());
-    let input =
-        spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Plain).with_resolved_route("lens");
-    let first = evaluate_declared_candle_load_shape_with(
-        "lens",
-        Some("q4"),
-        Some(MemoryRouteMode::TextToImage),
-        &manifest,
-        input,
-        false,
-        |candidate| {
-            candidate.load_shape == LoadShape::DeferredMaterialization
-                && candidate.offload_policy == gen_core::OffloadPolicy::Sequential
-        },
-    );
-    assert_eq!(
-        first.load_shape_declaration_result,
-        LoadShapeDeclarationResult::Eligible
-    );
-    assert_eq!(first.load_shape, LoadShape::EagerMaterialization);
-
-    let generic = apply_registered_load_shape(
-        MemoryRouteBackend::Candle,
-        "lens",
-        MemoryRouteMode::TextToImage,
-        first.clone(),
-        true,
-    );
-    assert_eq!(
-        generic.load_shape_declaration_result,
-        LoadShapeDeclarationResult::Eligible,
-        "generic shaping must not consume unbound declaration eligibility",
-    );
-    assert_eq!(generic.load_shape, LoadShape::EagerMaterialization);
-
-    let applied = evaluate_declared_candle_load_shape_with(
-        "lens",
-        Some("q4"),
-        Some(MemoryRouteMode::TextToImage),
-        &manifest,
-        first.clone(),
-        true,
-        |_| true,
-    );
-    assert_eq!(
-        applied.load_shape_declaration_result,
-        LoadShapeDeclarationResult::Applied
-    );
-    assert_eq!(applied.load_shape, LoadShape::DeferredMaterialization);
-
-    let resident = evaluate_declared_candle_load_shape_with(
-        "lens",
-        Some("q4"),
-        Some(MemoryRouteMode::TextToImage),
-        &manifest,
-        first.clone(),
-        false,
-        |_| true,
-    );
-    assert_eq!(
-        resident.load_shape_declaration_result,
-        LoadShapeDeclarationResult::Eligible
-    );
-    assert_eq!(resident.load_shape, LoadShape::EagerMaterialization);
-
-    for crossed in [
-        evaluate_declared_candle_load_shape_with(
-            "lens_turbo",
-            Some("q4"),
-            Some(MemoryRouteMode::TextToImage),
-            &manifest,
-            first.clone(),
-            true,
-            |_| true,
-        ),
-        evaluate_declared_candle_load_shape_with(
-            "lens",
-            Some("q8"),
-            Some(MemoryRouteMode::TextToImage),
-            &manifest,
-            first.clone(),
-            true,
-            |_| true,
-        ),
-        evaluate_declared_candle_load_shape_with(
-            "lens",
-            Some("q4"),
-            Some(MemoryRouteMode::StyleVariations),
-            &manifest,
-            first.clone(),
-            true,
-            |_| true,
-        ),
-        evaluate_declared_candle_load_shape_with(
-            "lens",
-            Some("q4"),
-            Some(MemoryRouteMode::TextToImage),
-            &manifest,
-            first.clone().with_resolved_route("lens_turbo"),
-            true,
-            |_| true,
-        ),
-        evaluate_declared_candle_load_shape_with(
-            "lens",
-            Some("q4"),
-            Some(MemoryRouteMode::TextToImage),
-            &manifest,
-            first.clone().with_adapters(vec![gen_core::AdapterSpec::new(
-                "adapter.safetensors".into(),
-                1.0,
-                gen_core::AdapterKind::Lora,
-            )]),
-            true,
-            |_| true,
-        ),
-        evaluate_declared_candle_load_shape_with(
-            "lens",
-            Some("q4"),
-            Some(MemoryRouteMode::TextToImage),
-            &manifest,
-            LoadSpec::new(WeightsSource::File("lens.safetensors".into()))
-                .with_quant(Quant::Q4)
-                .with_resolved_route("lens")
-                .with_eligible_load_shape_declaration(),
-            true,
-            |_| true,
-        ),
-    ] {
-        assert_ne!(
-            crossed.load_shape_declaration_result,
-            LoadShapeDeclarationResult::Applied
-        );
-        assert_eq!(crossed.load_shape, LoadShape::EagerMaterialization);
-    }
-
-    let mut crossed_manifest = manifest;
-    crossed_manifest["candle"]["memoryStrategyContract"]["implementations"][0]["runtimeProvider"] =
-        Value::String("lens_turbo".to_owned());
-    let crossed = evaluate_declared_candle_load_shape_with(
-        "lens",
-        Some("q4"),
-        Some(MemoryRouteMode::TextToImage),
-        &crossed_manifest,
-        first,
-        true,
-        |_| true,
-    );
-    assert_eq!(
-        crossed.load_shape_declaration_result,
-        LoadShapeDeclarationResult::Refused
-    );
-    assert_eq!(crossed.load_shape, LoadShape::EagerMaterialization);
-}
-
-#[test]
 fn candle_resolved_artifact_tier_is_not_recovered_from_quantize() {
     let manifest = candle_declaration(
         "z_image",
@@ -3581,8 +3292,6 @@ fn new_candle_routes_never_fall_through_when_the_declaration_is_absent() {
         "z_image_turbo",
         "z_image_control",
         "z_image_turbo_control",
-        "lens",
-        "lens_turbo",
     ] {
         let manifest = serde_json::json!({ "id": provider, "candle": {} })
             .as_object()
@@ -3723,29 +3432,24 @@ fn shipped_sensenova_candle_routes_load_resident_and_eager() {
         "a spliced declaration is SEEN — the shipped blocks' NotEvaluated is a real absence",
     );
     assert!(
-        !RULES
-            .iter()
-            .any(|rule| rule.backend == MemoryRouteBackend::Candle
-                && rule.provider.starts_with("sensenova_u1_8b")),
+        !all_rules().any(|rule| rule.backend == MemoryRouteBackend::Candle
+            && rule.provider.starts_with("sensenova_u1_8b")),
         "no SenseNova Candle route rule: the second reason the adapter's shape is the worker's",
     );
 }
 
 #[test]
 fn shipped_candle_population_is_manifest_derived_and_mode_exact() {
-    let raw = include_str!("../../../../config/manifests/builtin.models.jsonc");
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-        .expect("builtin model manifest parses");
-    let routes =
-        declared_candle_deferred_routes(manifest["models"].as_array().expect("models array"));
+    let models = sceneworks_core::registry::builtin_model_specs()
+        .map(|spec| spec.project(None))
+        .collect::<Vec<_>>();
+    let routes = declared_candle_deferred_routes(&models);
     for expected in [
         ("z_image", "z_image"),
         ("z_image", "z_image_control"),
         ("z_image_turbo", "z_image_turbo"),
         ("z_image_turbo", "z_image_turbo_control"),
         ("z_image_edit", "z_image_turbo"),
-        ("lens", "lens"),
-        ("lens_turbo", "lens_turbo"),
     ] {
         assert!(
             routes.contains(&(expected.0.to_owned(), expected.1.to_owned())),
@@ -3754,16 +3458,6 @@ fn shipped_candle_population_is_manifest_derived_and_mode_exact() {
     }
     assert!(!routes.contains(&("z_image_turbo".to_owned(), "z_image_control".to_owned())));
 
-    let lens = shipped_model("lens");
-    let lens_style = MemoryRouteSelector {
-        backend: MemoryRouteBackend::Candle,
-        provider: "lens",
-        tier: MemoryRouteTier::Q4,
-        mode: MemoryRouteMode::StyleVariations,
-        overlay: MemoryRouteOverlay::None,
-        load_profile: MemoryRouteLoadProfile::Plain,
-    };
-    assert!(!manifest_declares_selector(&lens, lens_style));
     let ordinary_z_edit = MemoryRouteSelector {
         backend: MemoryRouteBackend::Candle,
         provider: "z_image",
@@ -3820,219 +3514,11 @@ fn shipped_candle_population_is_manifest_derived_and_mode_exact() {
 }
 
 #[test]
-fn shipped_mage_mlx_declarations_bind_routes_modes_references_tiers_and_overlays() {
-    let provider_implements = |candidate: &LoadSpec, strategy: MemoryStrategy| {
-        strategy != MemoryStrategy::BoundedTransformerResidency
-            || (candidate.load_shape == LoadShape::DeferredMaterialization
-                && candidate.adapters.is_empty()
-                && matches!(candidate.weights, WeightsSource::Dir(_)))
-    };
-    let context = |mode, reference_count| MemoryRouteRequestContext {
-        mode,
-        reference_count,
-        use_pid: false,
-        has_phases: false,
-    };
-    let evaluate = |provider: &'static str,
-                    model: &'static str,
-                    tier: &'static str,
-                    candidate: LoadSpec,
-                    request_context: MemoryRouteRequestContext| {
-        evaluate_declared_mlx_load_shape_for_request_with_strategy(
-            provider,
-            Some(tier),
-            Some(request_context.mode),
-            &shipped_model(model),
-            candidate.with_resolved_route(model),
-            request_context,
-            provider_implements,
-        )
-    };
-
-    for provider in ["mage_flow_base", "mage_flow", "mage_flow_turbo"] {
-        for (tier, numeric) in [
-            ("bf16", MemoryRouteTier::Bf16),
-            ("q4", MemoryRouteTier::Q4),
-            ("q8", MemoryRouteTier::Q8),
-        ] {
-            let plain = evaluate(
-                provider,
-                provider,
-                tier,
-                spec(numeric, MemoryRouteLoadProfile::Plain),
-                context(MemoryRouteMode::TextToImage, 0),
-            );
-            assert_eq!(
-                plain.load_shape,
-                LoadShape::DeferredMaterialization,
-                "{provider}:{tier}"
-            );
-            assert_eq!(
-                plain.load_shape_declaration_result,
-                LoadShapeDeclarationResult::Applied,
-                "{provider}:{tier}",
-            );
-
-            let lora = evaluate(
-                provider,
-                provider,
-                tier,
-                spec(numeric, MemoryRouteLoadProfile::Lora),
-                context(MemoryRouteMode::TextToImage, 0),
-            );
-            assert_eq!(
-                lora.load_shape,
-                LoadShape::EagerMaterialization,
-                "{provider}:{tier}:lora"
-            );
-            assert_eq!(
-                lora.load_shape_declaration_result,
-                LoadShapeDeclarationResult::Eligible,
-                "LoRA keeps lower optimized rungs but cannot borrow Transformer",
-            );
-            assert_eq!(lora.offload_policy, OffloadPolicy::Sequential);
-        }
-    }
-
-    for provider in [
-        "mage_flow_edit_base",
-        "mage_flow_edit",
-        "mage_flow_edit_turbo",
-    ] {
-        let exact = evaluate(
-            provider,
-            provider,
-            "q4",
-            spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Plain),
-            context(MemoryRouteMode::EditImage, 1),
-        );
-        assert_eq!(
-            exact.load_shape,
-            LoadShape::DeferredMaterialization,
-            "{provider}"
-        );
-        assert_eq!(
-            exact.load_shape_declaration_result,
-            LoadShapeDeclarationResult::Applied
-        );
-
-        for crossed in [
-            context(MemoryRouteMode::EditImage, 0),
-            context(MemoryRouteMode::EditImage, 2),
-            context(MemoryRouteMode::TextToImage, 0),
-        ] {
-            let refused = evaluate(
-                provider,
-                provider,
-                "q4",
-                spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Plain),
-                crossed,
-            );
-            assert_eq!(
-                refused.load_shape_declaration_result,
-                LoadShapeDeclarationResult::Refused,
-                "{provider} must refuse crossed public request identity",
-            );
-        }
-        let adapter = evaluate(
-            provider,
-            provider,
-            "q4",
-            spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Lora),
-            context(MemoryRouteMode::EditImage, 1),
-        );
-        assert_eq!(
-            adapter.load_shape_declaration_result,
-            LoadShapeDeclarationResult::Refused
-        );
-    }
-
-    let crossed_route = evaluate_declared_mlx_load_shape_for_request_with_strategy(
-        "mage_flow_base",
-        Some("q4"),
-        Some(MemoryRouteMode::TextToImage),
-        &shipped_model("mage_flow_base"),
-        spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Plain).with_resolved_route("mage_flow"),
-        context(MemoryRouteMode::TextToImage, 0),
-        provider_implements,
-    );
-    assert_eq!(
-        crossed_route.load_shape_declaration_result,
-        LoadShapeDeclarationResult::Refused,
-    );
-
-    let generation_manifest = shipped_model("mage_flow_base");
-    let implementations = generation_manifest["mlx"]["memoryStrategyContract"]["implementations"]
-        .as_array()
-        .expect("Mage generation implementations");
-    let transformer = implementations
-        .iter()
-        .find(|row| row["rung"] == "bounded_transformer_residency")
-        .expect("Mage Transformer row");
-    assert_eq!(transformer["overlays"], serde_json::json!(["none"]));
-    assert_eq!(transformer["loadProfiles"], serde_json::json!(["plain"]));
-
-    let exact_context = context(MemoryRouteMode::TextToImage, 0);
-    let crossed_specs = [
-        LoadSpec::new(WeightsSource::File("snapshot.safetensors".into())),
-        spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Pid),
-        spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::SingleControl),
-    ];
-    for crossed in crossed_specs {
-        let refused = evaluate_declared_mlx_load_shape_for_request_with_strategy(
-            "mage_flow_base",
-            Some("q4"),
-            Some(MemoryRouteMode::TextToImage),
-            &generation_manifest,
-            crossed.with_resolved_route("mage_flow_base"),
-            exact_context,
-            provider_implements,
-        );
-        assert_eq!(
-            refused.load_shape_declaration_result,
-            LoadShapeDeclarationResult::Refused,
-            "file/PiD/control evidence cannot cross into the Mage generation declaration",
-        );
-    }
-    for (provider, tier, request_context) in [
-        ("mage_flow", "q4", exact_context),
-        ("mage_flow_base", "nvfp4", exact_context),
-        (
-            "mage_flow_base",
-            "q4",
-            context(MemoryRouteMode::TextToImage, 1),
-        ),
-        (
-            "mage_flow_base",
-            "q4",
-            context(MemoryRouteMode::EditImage, 1),
-        ),
-    ] {
-        let refused = evaluate_declared_mlx_load_shape_for_request_with_strategy(
-            provider,
-            Some(tier),
-            Some(request_context.mode),
-            &generation_manifest,
-            spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Plain)
-                .with_resolved_route("mage_flow_base"),
-            request_context,
-            provider_implements,
-        );
-        assert_eq!(
-            refused.load_shape_declaration_result,
-            LoadShapeDeclarationResult::Refused,
-            "provider/tier/reference/mode evidence cannot cross Mage routes",
-        );
-    }
-}
-
-#[test]
-fn legacy_candle_qwen_flux_and_mage_shaping_is_unchanged() {
+fn legacy_candle_qwen_and_flux_shaping_is_unchanged() {
     for (provider, profile) in [
         ("qwen_image", MemoryRouteLoadProfile::Plain),
         ("flux1_dev", MemoryRouteLoadProfile::SingleControl),
         ("flux2_dev", MemoryRouteLoadProfile::Plain),
-        ("mage_flow_base", MemoryRouteLoadProfile::Plain),
     ] {
         let shaped = apply_registered_load_shape(
             MemoryRouteBackend::Candle,
@@ -4348,94 +3834,6 @@ fn qwen_tier_mode_and_overlay_axes_are_semantic() {
 }
 
 #[test]
-fn lens_q4_only_and_text_only_rules_fail_closed() {
-    assert_eq!(
-        apply_registered_load_shape(
-            MemoryRouteBackend::Mlx,
-            "lens",
-            MemoryRouteMode::EditImage,
-            spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Plain),
-            false
-        )
-        .load_shape,
-        LoadShape::DeferredMaterialization
-    );
-    assert_eq!(
-        apply_registered_load_shape(
-            MemoryRouteBackend::Mlx,
-            "lens",
-            MemoryRouteMode::EditImage,
-            spec(MemoryRouteTier::Q8, MemoryRouteLoadProfile::Plain),
-            false
-        )
-        .load_shape,
-        LoadShape::EagerMaterialization
-    );
-    // sc-21609 widened the Mlx sdxl coverage to the advanced lanes production actually routes,
-    // so edit/plain now shapes deferred; the fail-closed property is held by a coordinate no
-    // request ever carries — production canonicalizes `image_inpaint` to `edit_image` before
-    // routing, so an ImageInpaint consult must stay eager.
-    assert_eq!(
-        apply_registered_load_shape(
-            MemoryRouteBackend::Mlx,
-            "sdxl",
-            MemoryRouteMode::EditImage,
-            spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Plain),
-            false
-        )
-        .load_shape,
-        LoadShape::DeferredMaterialization
-    );
-    assert_eq!(
-        apply_registered_load_shape(
-            MemoryRouteBackend::Mlx,
-            "sdxl",
-            MemoryRouteMode::ImageInpaint,
-            spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::Plain),
-            false
-        )
-        .load_shape,
-        LoadShape::EagerMaterialization
-    );
-    // The new per-lane rows shape exactly their own profiles: a detail (tile-ControlNet) load
-    // defers, while the same control profile under a mode the detail lane does not serve stays
-    // eager.
-    assert_eq!(
-        apply_registered_load_shape(
-            MemoryRouteBackend::Mlx,
-            "sdxl",
-            MemoryRouteMode::ImageDetail,
-            spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::SingleControl),
-            false
-        )
-        .load_shape,
-        LoadShape::DeferredMaterialization
-    );
-    assert_eq!(
-        apply_registered_load_shape(
-            MemoryRouteBackend::Mlx,
-            "sdxl",
-            MemoryRouteMode::CharacterImage,
-            spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::IpAdapter),
-            false
-        )
-        .load_shape,
-        LoadShape::DeferredMaterialization
-    );
-    assert_eq!(
-        apply_registered_load_shape(
-            MemoryRouteBackend::Mlx,
-            "sdxl",
-            MemoryRouteMode::TextToImage,
-            spec(MemoryRouteTier::Q4, MemoryRouteLoadProfile::SingleControl),
-            false
-        )
-        .load_shape,
-        LoadShape::EagerMaterialization
-    );
-}
-
-#[test]
 fn sc21609_enabled_lanes_shape_deferred_and_unrouted_coordinates_stay_eager() {
     // Bernini: plain loads defer at every tier (the consult site passes TextToImage for every
     // MLX cold load, video included); a load carrying adapters maps to the Lora profile, which
@@ -4581,12 +3979,10 @@ fn the_new_mlx_sana_rows_never_shape_a_resident_load_deferred() {
         }
         // ...and the rows are declaration-owned, so nothing else can claim they are legacy.
         assert!(
-            RULES
-                .iter()
-                .any(|rule| rule.backend == MemoryRouteBackend::Mlx
-                    && rule.provider == provider
-                    && !rule.legacy_shaping
-                    && rule.requires_sequential_selection),
+            all_rules().any(|rule| rule.backend == MemoryRouteBackend::Mlx
+                && rule.provider == provider
+                && !rule.legacy_shaping
+                && rule.requires_sequential_selection),
             "{provider} must have a declaration-owned, sequential-only MLX row"
         );
     }
@@ -4667,7 +4063,7 @@ fn witness_has_no_wildcard_coordinates() {
 #[test]
 fn finite_witness_is_the_typed_rule_cross_product() {
     let witnesses = deferred_route_witnesses();
-    for rule in RULES {
+    for rule in all_rules() {
         for tier in MemoryRouteTier::ALL {
             for mode in MemoryRouteMode::ALL {
                 for load_profile in MemoryRouteLoadProfile::ALL {
@@ -5407,13 +4803,11 @@ fn candle_request_strategy_declaration_is_exact_and_does_not_change_load_shape()
 
 #[test]
 fn shipped_candle_request_strategy_population_is_manifest_derived_and_complete() {
-    let raw = include_str!("../../../../config/manifests/builtin.models.jsonc");
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-        .expect("builtin manifest parses");
-    let witnesses = declared_candle_request_strategy_route_witnesses(
-        manifest["models"].as_array().expect("models array"),
-    )
-    .expect("request-strategy declarations are typed");
+    let models = sceneworks_core::registry::builtin_model_specs()
+        .map(|spec| spec.project(None))
+        .collect::<Vec<_>>();
+    let witnesses = declared_candle_request_strategy_route_witnesses(&models)
+        .expect("request-strategy declarations are typed");
     let providers = witnesses
         .iter()
         .map(|witness| witness.provider.as_str())
@@ -5426,9 +4820,7 @@ fn shipped_candle_request_strategy_population_is_manifest_derived_and_complete()
     // (it is two separate traversals, and `runtimeProvider` may rename a row's provider), it
     // still fails loudly if a provider silently appears or vanishes, and it no longer forces
     // unrelated declaration work to touch this assertion.
-    let declared_providers = manifest["models"]
-        .as_array()
-        .expect("models array")
+    let declared_providers = models
         .iter()
         .filter_map(|model| {
             let contract = model.get("candle")?.get("memoryStrategyContract")?;
@@ -5466,7 +4858,7 @@ fn shipped_candle_request_strategy_population_is_manifest_derived_and_complete()
     // lists) — overlay is derived from the load profile and gated by `overlays`, it is NOT an
     // independent fourth axis.
     let mut expected_coordinates = std::collections::BTreeSet::new();
-    for model in manifest["models"].as_array().expect("models array") {
+    for model in &models {
         let Some(contract) = model
             .get("candle")
             .and_then(|candle| candle.get("memoryStrategyContract"))
@@ -5641,87 +5033,6 @@ fn shipped_anima_candle_declarations_keep_lora_resident_only_and_bf16_only() {
                 .is_some_and(|evidence| !evidence.is_empty()),
             "{provider}: a structural exemption must cite provider evidence"
         );
-    }
-}
-
-/// SC-20799 gap 1. The three Boogu Candle routes declare resident + staged residency over the
-/// bf16/q4/q8 turnkey subdirs and NOTHING else: candle-gen-boogu's `build_contract` marks every
-/// other rung Missing, and `validate_load_spec` refuses adapters and auxiliary conditioning
-/// outright, so no overlay-bearing coordinate exists. Base and Turbo are text_to_image at 0
-/// references; Edit is the `Route::Edit` arm at 1..=5.
-#[test]
-fn shipped_boogu_candle_declarations_are_plain_only_over_every_turnkey_tier() {
-    for (provider, mode, reference_counts) in [
-        ("boogu_image", "text_to_image", serde_json::json!([0])),
-        ("boogu_image_turbo", "text_to_image", serde_json::json!([0])),
-        (
-            "boogu_image_edit",
-            "edit_image",
-            serde_json::json!([1, 2, 3, 4, 5]),
-        ),
-    ] {
-        let manifest = shipped_model(provider);
-        let candle = &manifest["candle"]["memoryStrategyContract"];
-        assert_eq!(candle["provider"], provider);
-        assert_eq!(candle["exhaustive"], true);
-        let rows = candle["implementations"].as_array().unwrap();
-
-        let rungs = rows
-            .iter()
-            .map(|row| row["rung"].as_str().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            rungs,
-            ["resident", "staged_residency"],
-            "{provider}: Boogu Candle declares resident + staged residency only"
-        );
-        assert!(
-                rows.iter().all(|row| {
-                    row["tiers"] == serde_json::json!(["bf16", "q4", "q8"])
-                        && row["modes"] == serde_json::json!([mode])
-                        && row["overlays"] == serde_json::json!(["none"])
-                        && row["loadProfiles"] == serde_json::json!(["plain"])
-                }),
-                "{provider}: every Boogu Candle row is a plain, overlay-free {mode} row over all three tiers"
-            );
-
-        // The lora matrix axis exists for these entries (the generator keys it on the mere
-        // presence of `loraCompatibility`, whose `types` list is empty here), but
-        // `validate_load_spec` refuses any Boogu load carrying adapters. Record that refusal as
-        // structural so the lora cells are explained rather than silently Missing.
-        assert_eq!(
-            manifest["candle"]["memoryStrategyStructuralExemptions"]["staged_residency"]
-                ["overlays"],
-            serde_json::json!(["lora"]),
-            "{provider}: the engine-refused staged x lora coordinate must be declared structural"
-        );
-
-        // The provider mode each request context forwards must be exactly what the registry
-        // resolves for that public mode at every reference count it lists — otherwise the row
-        // would hand the engine a route it refuses.
-        let route_mode = MemoryRouteMode::from_request(mode).expect("known public mode");
-        for row in rows {
-            let contexts = row["requestContexts"].as_array().unwrap();
-            assert_eq!(contexts.len(), 1, "{provider}: one still route context");
-            let context = &contexts[0];
-            assert_eq!(context["mode"], mode);
-            assert_eq!(context["referenceCounts"], reference_counts);
-            for count in context["referenceCounts"].as_array().unwrap() {
-                assert_eq!(
-                        context["providerMode"].as_str().unwrap(),
-                        expected_provider_mode(
-                            provider,
-                            MemoryRouteRequestContext {
-                                mode: route_mode,
-                                reference_count: u32::try_from(count.as_u64().unwrap()).unwrap(),
-                                use_pid: false,
-                                has_phases: false,
-                            },
-                        ),
-                        "{provider}: declared providerMode must match the registry mapping at {count} references"
-                    );
-            }
-        }
     }
 }
 
@@ -6677,8 +5988,9 @@ fn kolors_bespoke_authority_binds_exact_provider_tier_mode_profile_and_reference
             ));
         }
 
-        for mode in KOLORS_CANDLE_CONTROL_MODES {
-            for profile in KOLORS_CANDLE_CONTROL_PROFILES {
+        let control_rule = declared_rule(MemoryRouteBackend::Candle, "candle_kolors_control");
+        for mode in control_rule.modes {
+            for profile in control_rule.load_profiles {
                 let load = spec(tier, *profile);
                 let use_pid = matches!(
                     profile,
@@ -6769,15 +6081,21 @@ fn kolors_bespoke_authority_binds_exact_provider_tier_mode_profile_and_reference
     ));
 }
 
-/// SC-20799: the census const, the shape arms, and the RULES table stay in lockstep. Every
-/// censused provider must have at least one admitting coordinate (so dropping one from the
-/// const, its shape arm, or its RULES entry reds here), and a provider outside the census can
-/// never admit — the census is what `scripts/generate-memory-matrix.mjs` reads to publish
-/// receipt-backed bespoke coverage, so this sweep is what keeps that page truthful.
+/// The typed policy's composed-provider links, shape arms, and route selectors stay in lockstep.
+/// Every linked provider needs an admitting coordinate, and an unlinked provider cannot admit.
 #[test]
 fn candle_bespoke_request_census_matches_the_shape_arms_and_rules() {
-    for provider in CANDLE_BESPOKE_REQUEST_PROVIDERS {
-        let (mode, profile, reference_count) = match *provider {
+    let bespoke = sceneworks_core::registry::declared_memory_routes()
+        .iter()
+        .filter(|row| row.backend == "candle" && row.model_id.is_some())
+        .collect::<Vec<_>>();
+    assert!(
+        !bespoke.is_empty(),
+        "no composed Candle provider was projected"
+    );
+    for row in bespoke {
+        let provider = row.provider.as_str();
+        let (mode, profile, reference_count) = match provider {
             "candle_kolors_ipadapter" => (
                 MemoryRouteMode::CharacterImage,
                 MemoryRouteLoadProfile::IpAdapter,
@@ -6835,7 +6153,7 @@ fn qwen_image_2_1_public_modes_map_onto_the_providers_one_memory_mode() {
         .iter()
         .copied()
     {
-        for mode in QWEN_IMAGE_2_1_MODES {
+        for mode in declared_rule(MemoryRouteBackend::Mlx, id).modes {
             for reference_count in 0..=QWEN_IMAGE_2_1_MAX_REFERENCES {
                 let context = MemoryRouteRequestContext {
                     mode: *mode,
@@ -6947,13 +6265,10 @@ fn shipped_qwen_image_2_1_candle_reference_requests_are_declared() {
 #[cfg(native_lane)]
 #[test]
 fn qwen_image_2_1_reference_bound_matches_the_linked_provider() {
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    use runtime_cuda::providers::qwen_image_2_1 as provider;
-    #[cfg(target_os = "macos")]
-    use runtime_macos::providers::qwen_image_2_1 as provider;
+    use crate::inference_runtime::memory_helpers::qwen_image_2_1 as provider;
     assert_eq!(
-        QWEN_IMAGE_2_1_MAX_REFERENCES as usize,
-        provider::config::MAX_REFERENCE_IMAGES
+        QWEN_IMAGE_2_1_MAX_REFERENCES,
+        provider::memory_strategy::admission_geometry().max_reference_images
     );
 }
 

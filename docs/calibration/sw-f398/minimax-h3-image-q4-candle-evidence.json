@@ -1,0 +1,234 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/minimax-h3-image-mlx",
+        "resolvedRevision": "6f62669b919bccdbf51b08c696fbb84542000a87",
+        "variant": "q4"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "minimax-h3-image-candle-estimated-ladder-2026-11-10-v2",
+      "capturedAt": "2026-12-07T13:32:54Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [
+          {
+            "active": false,
+            "mem": "-",
+            "name": "C:\\Users\\Michael\\AppData\\Local\\Programs\\SceneWorks\\sceneworks-api-candle.exe",
+            "pid": 49472,
+            "sm": "-",
+            "type": "C",
+            "usedBytes": 0
+          }
+        ],
+        "freeBytes": 101423513600,
+        "gpu": "1",
+        "observedAt": "2026-12-07T13:31:46.473Z",
+        "requirementBytes": 40109080576,
+        "requirementSource": "packaged minimax_h3_image:q4:candle anchor envelope",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 748683264,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter:minimax-h3-image-anchor",
+        "blockers": [
+          "SW-7100 anchor capture measures exact per-phase device memory and the strategy identity for the Candle MiniMax-H3-Image lane; it stays gated because this run does not repeat the full promotion-quality, negative-mutation and lifecycle scenario suite"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 40119566336
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 20827865088
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 2607808512
+          },
+          {
+            "name": "overallDevicePeakDelta",
+            "unit": "bytes",
+            "value": 40119566336
+          },
+          {
+            "name": "loadWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 221
+          },
+          {
+            "name": "conditioningWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 50844
+          },
+          {
+            "name": "denoiseWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 8083
+          },
+          {
+            "name": "decodeWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 4396
+          },
+          {
+            "name": "renderWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 63324
+          },
+          {
+            "name": "admittedGeometryWidth",
+            "unit": "count",
+            "value": 1024
+          },
+          {
+            "name": "admittedGeometryHeight",
+            "unit": "count",
+            "value": 1024
+          }
+        ]
+      },
+      "evidenceScope": "candidate",
+      "fixture": "minimax-h3-image-candle-q4-1024-seed7100-step6",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "1",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-65ce2ca07a8fe68dae75",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/minimax-h3-image-mlx@6f62669b919bccdbf51b08c696fbb84542000a87:q4+MiniMaxAI/MiniMax-H3-Image@492fd8c4eca666f1085f57e30738c1e0d86b3439",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-2211a732b1f67100ca18",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 40119566336,
+          "allocatorBytes": 40119566336,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 2607808512,
+          "allocatorBytes": 2607808512,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 20827865088,
+          "allocatorBytes": 20827865088,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 40119566336,
+          "allocatorBytes": 40119566336,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": null,
+      "quality": {
+        "result": "not_run"
+      },
+      "repositories": {
+        "inference": {
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:77a24c59dfb5d6b8159d5f8d85d53134db43d5016f8fab93d0caf3d4e3a30fb4",
+          "revision": "439830be7e603ebe7a55921639bee5fe25e72e6f"
+        }
+      },
+      "scenarios": [
+        {
+          "name": "exact_fit",
+          "reason": "SW-7100 anchor capture measures exact per-phase device memory and the strategy identity for the Candle MiniMax-H3-Image lane; it stays gated because this run does not repeat the full promotion-quality, negative-mutation and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded MiniMax-H3-Image admission check rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded MiniMax-H3-Image admission check rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "SW-7100 anchor capture measures exact per-phase device memory and the strategy identity for the Candle MiniMax-H3-Image lane; it stays gated because this run does not repeat the full promotion-quality, negative-mutation and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "SW-7100 anchor capture measures exact per-phase device memory and the strategy identity for the Candle MiniMax-H3-Image lane; it stays gated because this run does not repeat the full promotion-quality, negative-mutation and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "SW-7100 anchor capture measures exact per-phase device memory and the strategy identity for the Candle MiniMax-H3-Image lane; it stays gated because this run does not repeat the full promotion-quality, negative-mutation and lifecycle scenario suite",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the minimax_h3_image staged text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "gated",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency"
+        ],
+        "parameters": {},
+        "rung": "staged_residency"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": false
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "minimax_h3_image",
+        "overlay": "none",
+        "provider": "minimax_h3_image",
+        "tier": "q4"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

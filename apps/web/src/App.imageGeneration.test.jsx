@@ -3,7 +3,10 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VideoStudio } from "./screens/VideoStudio.jsx";
 import { withAppContext, withImageStudioContext, FakeEventSource, response, settle, field, changeField } from "./main.testSupport.jsx";
+import { MAX_USER_JOB_LORAS } from "./presetUtils.js";
 import { EDIT_PROMPT_TEMPLATES } from "./data/editPromptTemplates.js";
+import { imageSize } from "./testUtils/dom.js";
+import { openSettingsTab } from "./screens/imageStudio/studioTestUtils.js";
 
 describe("SceneWorks app shell", () => {
   let container;
@@ -84,6 +87,9 @@ describe("SceneWorks app shell", () => {
       document.body.querySelector(".image-studio form").requestSubmit();
     });
 
+    const submit = container.querySelector(".studio-generate");
+    expect(submit.textContent).toContain("Preparing model…");
+    expect(submit.disabled).toBe(true);
     expect(createImageJob).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -91,6 +97,7 @@ describe("SceneWorks app shell", () => {
     });
     await settle();
 
+    expect(submit.textContent).toContain("Generate");
     expect(onLocalJobCreated).toHaveBeenCalledWith({ id: "image-job-1" });
   });
 
@@ -146,6 +153,8 @@ describe("SceneWorks app shell", () => {
     const modelBefore = field(container, "Model").value;
     expect(userPrompt.length).toBeGreaterThan(0);
 
+    // The general-preset stack and its preview live in the Style & look settings tab.
+    await openSettingsTab("Style", container);
     const clickGeneral = async (name) => {
       await act(async () => {
         [...container.querySelectorAll(".general-preset-chips .preset-chip")]
@@ -158,13 +167,14 @@ describe("SceneWorks app shell", () => {
     await clickGeneral("Portra");
     await settle();
 
-    // Model untouched; the preview shows the flat concatenation in selection order.
-    expect(field(container, "Model").value).toBe(modelBefore);
+    // The preview shows the flat concatenation in selection order; the model is untouched.
     const expected = `${userPrompt}, shot on Arri Alexa, 85mm f/1.4, Kodak Portra 400`;
     expect(container.querySelector(".preset-stack-preview .preset-stack-prompt p").textContent).toBe(expected);
+    await openSettingsTab("Model", container);
+    expect(field(container, "Model").value).toBe(modelBefore);
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
     await settle();
 
@@ -225,7 +235,7 @@ describe("SceneWorks app shell", () => {
     expect(promptField().value).toBe(defaultPrompt);
   });
 
-  it("keeps completed image progress visible until the generated asset renders", async () => {
+  it("keeps completed image progress visible until its asset renders, then hides discarded output", async () => {
     const completedJob = {
       id: "image-job-1",
       type: "image_generate",
@@ -280,6 +290,20 @@ describe("SceneWorks app shell", () => {
     // (selectStackedJobs + resultVisible). The asset itself is in Recent Assets.
     expect(document.body.querySelector(".worker-progress-card")).toBeNull();
     expect(container.textContent).not.toContain("No fresh image batch");
+
+    const discarded = { ...generatedAsset, status: { trashed: true } };
+    await act(async () => {
+      root.render(withImageStudioContext({ ...imageProps, assets: [discarded], latestAssets: [discarded] }));
+    });
+    expect(container.querySelector(".review-card")).toBeNull();
+    expect(container.querySelector(".worker-progress-card")).toBeNull();
+    expect(container.textContent).not.toContain("Purge");
+    expect(container.textContent).toContain("No fresh image batch");
+
+    await act(async () => {
+      root.render(withImageStudioContext({ ...imageProps, assets: [generatedAsset], latestAssets: [generatedAsset] }));
+    });
+    expect(container.querySelector(".review-card")).not.toBeNull();
   });
 
   it("reconstructs running image batch slots from a generation set without asset ids", async () => {
@@ -659,7 +683,7 @@ describe("SceneWorks app shell", () => {
     expect(document.body.querySelector(".worker-progress-card.completed")).toBeNull();
   });
 
-  it("submits compatible image LoRAs while capping simple user selections at four", async () => {
+  it("submits compatible image LoRAs while capping simple user selections at nine", async () => {
     const createImageJob = vi.fn();
     root = createRoot(container);
     await act(async () => {
@@ -679,7 +703,9 @@ describe("SceneWorks app shell", () => {
             { id: "project_mira", name: "Project Mira", family: "z-image", scope: "project", files: ["mira.safetensors"] },
             { id: "third_user", name: "Third User", family: "z-image", scope: "global" },
             { id: "fourth_user", name: "Fourth User", family: "z-image", scope: "global" },
-            { id: "fifth_user", name: "Fifth User", family: "z-image", scope: "global" },
+            ...Array.from({ length: MAX_USER_JOB_LORAS - 3 }, (_, index) => ({
+              id: `extra_user_${index}`, name: `Extra User ${index}`, family: "z-image", scope: "global",
+            })),
             { id: "qwen_only", name: "Qwen Only", family: "qwen-image", scope: "global" },
             { id: "missing_lora", name: "Missing LoRA", family: "z-image", scope: "global", installState: "missing" },
           ],
@@ -697,14 +723,16 @@ describe("SceneWorks app shell", () => {
     expect(container.textContent).not.toContain("Qwen Only");
     expect(container.textContent).not.toContain("Missing LoRA");
 
-    const loraPicker = document.body.querySelector(".settings-bar > .lora-picker");
+    // LoRAs are their own settings tab, the only place the picker renders.
+    await openSettingsTab("LoRAs");
+    const loraPicker = document.body.querySelector(".image-lora-settings > .lora-picker");
     expect(loraPicker).toBeTruthy();
-    expect(document.body.querySelector(".advanced-panel .lora-picker")).toBeNull();
+    expect(document.body.querySelectorAll(".lora-picker")).toHaveLength(1);
     expect(loraPicker.textContent).not.toContain("Show incompatible");
 
     // Add-on-demand LoRA picker (UI-refinement 3b): open the "Add LoRA" dropdown and click a
     // compatible row to add each LoRA. built_in (scope "builtin") doesn't count toward the
-    // four-user cap, so we can add it plus four user LoRAs.
+    // user cap, so we can add it plus nine user LoRAs.
     const addLora = async (name) => {
       await act(async () => {
         [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add LoRA").click();
@@ -720,17 +748,20 @@ describe("SceneWorks app shell", () => {
     await addLora("Project Mira");
     await addLora("Third User");
     await addLora("Fourth User");
+    for (let index = 0; index < MAX_USER_JOB_LORAS - 4; index += 1) {
+      await addLora(`Extra User ${index}`);
+    }
 
     expect(container.textContent).toContain("Built In");
 
-    // At the four-user cap, the fifth user LoRA's Add row is disabled in the dropdown.
+    // At the user cap, the next user LoRA's Add row is disabled in the dropdown.
     await act(async () => {
       [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add LoRA").click();
     });
-    const fifthRow = [...document.body.querySelectorAll(".lora-pick-row")].find((button) =>
-      button.textContent.includes("Fifth User"),
+    const nextRow = [...document.body.querySelectorAll(".lora-pick-row")].find((button) =>
+      button.textContent.includes(`Extra User ${MAX_USER_JOB_LORAS - 4}`),
     );
-    expect(fifthRow.disabled).toBe(true);
+    expect(nextRow.disabled).toBe(true);
 
     // Incompatible and missing LoRAs stay out of the picker; there is no escape-hatch checkbox.
     expect(document.body.querySelector('.lora-picker .checkline input[type="checkbox"]')).toBeNull();
@@ -742,7 +773,7 @@ describe("SceneWorks app shell", () => {
     expect(container.textContent).not.toContain("Missing LoRA");
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
 
     expect(createImageJob).toHaveBeenCalledWith(
@@ -753,6 +784,8 @@ describe("SceneWorks app shell", () => {
           expect.objectContaining({ id: "project_mira", scope: "project", files: ["mira.safetensors"] }),
           expect.objectContaining({ id: "third_user", scope: "global" }),
           expect.objectContaining({ id: "fourth_user", scope: "global" }),
+          ...Array.from({ length: MAX_USER_JOB_LORAS - 4 }, (_, index) =>
+            expect.objectContaining({ id: `extra_user_${index}`, scope: "global" })),
         ],
       }),
     );
@@ -788,9 +821,7 @@ describe("SceneWorks app shell", () => {
       );
     });
 
-    await act(async () => {
-      document.body.querySelector(".advanced-section-toggle").click();
-    });
+    await openSettingsTab("LoRAs");
     // Open the Add-LoRA dropdown to inspect which LoRAs the model offers as compatible.
     await act(async () => {
       [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add LoRA").click();
@@ -827,7 +858,8 @@ describe("SceneWorks app shell", () => {
       );
     });
 
-    const loraPicker = document.body.querySelector(".settings-bar > .lora-picker");
+    await openSettingsTab("LoRAs");
+    const loraPicker = document.body.querySelector(".image-lora-settings > .lora-picker");
     expect(loraPicker).toBeTruthy();
     expect(loraPicker.textContent).not.toContain("Show incompatible");
     expect(loraPicker.textContent).not.toContain("Qwen Only");
@@ -891,6 +923,7 @@ describe("SceneWorks app shell", () => {
     });
 
     // sc-5875: presets are opt-in — select it explicitly before its defaults apply.
+    await openSettingsTab("Style");
     await act(async () => {
       [...document.body.querySelectorAll(".preset-chip")].find((chip) => chip.textContent.trim() === "Cinematic").click();
     });
@@ -901,14 +934,14 @@ describe("SceneWorks app shell", () => {
     // The preset's installed LoRA is now seeded into the visible picker (not hidden), so the
     // guidance strip no longer claims it's "applied at generation" — it's a normal selection.
     expect(container.textContent).not.toContain("Preset LoRA applied at generation");
-    // The model settings container exposes the preset's LoRA as a real selection sitting at
-    // the preset's weight (0.4), ready to retune without opening Advanced.
-    expect(document.body.querySelector(".settings-bar > .lora-picker")).toBeTruthy();
-    expect(document.body.querySelector(".advanced-panel .lora-picker")).toBeNull();
+    // The LoRAs tab exposes the preset's LoRA as a real selection sitting at the preset's
+    // weight (0.4), ready to retune; the tab's summary counts it.
+    await openSettingsTab("LoRAs");
+    expect(document.body.querySelector(".image-lora-settings > .lora-picker")).toBeTruthy();
     expect(document.body.querySelector(".lora-slot-weight-value").textContent).toBe("0.40");
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
 
     // The seeded preset LoRA rides in `loras` at its preset weight, and the client tells the
@@ -929,9 +962,12 @@ describe("SceneWorks app shell", () => {
 
     // Deselecting the preset (→ None) removes the LoRA it seeded — the picker restores to the
     // pre-preset selection (empty here), so the seed is a reversible overlay, not a one-way dump.
+    await openSettingsTab("Style");
     await act(async () => {
       [...document.body.querySelectorAll(".preset-chip")].find((chip) => chip.textContent.trim() === "None").click();
     });
+    await openSettingsTab("LoRAs");
+    expect(document.body.querySelector(".image-lora-settings > .lora-picker")).toBeTruthy();
     expect(document.body.querySelector(".lora-slot-weight-value")).toBeNull();
   });
 
@@ -1060,9 +1096,12 @@ describe("SceneWorks app shell", () => {
 
     const aspect = field(container, "Aspect");
     const optionValues = [...aspect.querySelectorAll("option")].map((option) => option.value);
-    expect(optionValues).toEqual(["2048x2048", "2720x1536", "1536x2720"]);
-    // 1024x1024 isn't a SenseNova bucket, so the picker snaps to the model default.
-    expect(aspect.value).toBe("2048x2048");
+    expect(optionValues).toEqual(["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"]);
+    // SenseNova's presets are all ~4 MP, so the carried-over 1024x1024 keeps its square shape and is
+    // lifted into the model's band: the 2048x2048 default.
+    expect(aspect.value).toBe("1:1");
+    expect(imageSize(container)).toBe("2048x2048");
+    expect(container.querySelector(".aspect-picker-limit").textContent).toBe("up to 4.00 MP on this model");
   });
 
   it("surfaces model and preset first and lets image generation run with no preset", async () => {
@@ -1101,30 +1140,35 @@ describe("SceneWorks app shell", () => {
     });
     await settle();
 
-    // Primary generation controls sit in the settings bar under the composer (UI-refinement 2b),
-    // no longer in a right-hand rail; power-user knobs stay behind Advanced.
-    const settingsLabels = [...document.body.querySelectorAll(".settings-bar label")].map(
+    // Primary generation controls sit in the Model & output settings tab, open by default
+    // under the composer; the hardware knobs (GPU) moved there from the old Advanced section.
+    const modelPanel = document.body.querySelector('.image-settings-tabs [role="tabpanel"][data-panel="model"]');
+    expect(modelPanel).not.toBeNull();
+    const settingsLabels = [...modelPanel.querySelectorAll("label")].map(
       (label) => label.childNodes[0]?.textContent.trim(),
     );
     expect(settingsLabels).toEqual(expect.arrayContaining(["Model", "Variations", "Aspect"]));
+    expect(field(container, "GPU")).not.toBeUndefined();
     expect(document.body.querySelector(".prompt-input")).not.toBeNull();
-    expect(document.body.querySelector(".preset-chips").textContent).toContain("None");
     // sc-5875: a fresh studio defaults to None, so the preset's count (2) is NOT
     // auto-applied — Variations shows the studio default (4) until a preset is picked.
     expect(field(container, "Variations").value).toBe("4");
 
     // Selecting the preset applies its defaults (count 2).
+    await openSettingsTab("Style");
+    expect(document.body.querySelector(".preset-chips").textContent).toContain("None");
     await act(async () => {
       [...document.body.querySelectorAll(".preset-chip")].find((chip) => chip.textContent.trim() === "Cinematic").click();
     });
     await settle();
+    await openSettingsTab("Model");
     expect(field(container, "Variations").value).toBe("2");
-    expect(field(container, "GPU")).toBeUndefined();
     expect(container.textContent).toContain("LoRAs");
-    expect(document.body.querySelector(".settings-bar > .lora-picker")).toBeTruthy();
-    expect(document.body.querySelector(".advanced-panel .lora-picker")).toBeNull();
+    await openSettingsTab("LoRAs");
+    expect(document.body.querySelector(".image-lora-settings > .lora-picker")).toBeTruthy();
     expect(container.textContent).not.toContain("Show incompatible");
 
+    await openSettingsTab("Style");
     await act(async () => {
       [...document.body.querySelectorAll(".preset-chip")]
         .find((chip) => chip.textContent.trim() === "None")
@@ -1135,17 +1179,12 @@ describe("SceneWorks app shell", () => {
     // With no preset selected the guidance strip renders nothing (the visible controls
     // already describe the run); it only appears once a preset is active.
     expect(document.body.querySelector(".style-axis-guidance")).toBeNull();
+    await openSettingsTab("Model");
     expect(field(container, "Variations").value).toBe("4");
-
-    await act(async () => {
-      document.body.querySelector(".advanced-section-toggle").click();
-    });
-
-    expect(field(container, "GPU")).not.toBeUndefined();
     expect(container.textContent).toContain("LoRAs");
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
 
     expect(createImageJob).toHaveBeenCalledWith(
@@ -1185,16 +1224,14 @@ describe("SceneWorks app shell", () => {
       );
     });
 
-    await act(async () => {
-      document.body.querySelector(".advanced-section-toggle").click();
-    });
+    await openSettingsTab("Upscale & finish");
 
     expect(document.body.querySelector('.upscale-toggle input[type="checkbox"]').checked).toBe(false);
     expect(field(container, "Scale").disabled).toBe(true);
     expect(field(container, "Engine").disabled).toBe(true);
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
 
     expect(createImageJob).toHaveBeenCalledTimes(1);
@@ -1206,7 +1243,7 @@ describe("SceneWorks app shell", () => {
     await changeField(field(container, "Scale"), "4");
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
 
     expect(createImageJob).toHaveBeenCalledWith(
@@ -1287,7 +1324,7 @@ describe("SceneWorks app shell", () => {
     expect(document.body.querySelector(".reference-thumb.active")).not.toBeNull();
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
 
     expect(createImageJob).toHaveBeenCalledWith(
@@ -1366,7 +1403,7 @@ describe("SceneWorks app shell", () => {
     expect(container.textContent).not.toContain("Reference strength");
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
 
     // Tuned InstantID defaults flow through advanced: ipAdapterScale 0.8 (raised from
@@ -1450,7 +1487,7 @@ describe("SceneWorks app shell", () => {
 
     await changeField(field(container, "View angle"), "left_profile");
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
 
     // The chosen angle rides advanced.viewAngle for the worker's landmark pack.
@@ -1533,7 +1570,7 @@ describe("SceneWorks app shell", () => {
     expect(container.textContent).toContain("Variation");
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
 
     // Both knobs ride advanced: ipAdapterScale falls back to the global 0.6
@@ -1605,10 +1642,9 @@ describe("SceneWorks app shell", () => {
     });
     await settle();
 
-    // The toggle lives in the (collapsed-by-default) Advanced disclosure — open it first.
-    await act(async () => {
-      document.body.querySelector(".advanced-section-toggle").click();
-    });
+    // The toggle sits with the model's hardware/precision knobs in the Model & output tab
+    // (open by default).
+    await openSettingsTab("Model");
 
     // The manifest-driven "Enhance prompt" toggle renders for flux2_dev (off by default).
     const enhanceToggle = document.body.querySelector(".prompt-enhance-toggle input");
@@ -1621,7 +1657,7 @@ describe("SceneWorks app shell", () => {
       enhanceToggle.click();
     });
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
 
     // The toggle rides advanced.enhancePrompt; the worker threads it into the dev GenerationRequest.
@@ -1701,7 +1737,7 @@ describe("SceneWorks app shell", () => {
     expect(container.textContent).toContain("Variation");
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
 
     // advanced carries trueCfgScale but explicitly NOT ipAdapterScale.
@@ -1933,7 +1969,7 @@ describe("SceneWorks app shell", () => {
     expect(document.body.querySelector(".reference-thumb")).toBeNull();
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
 
     expect(createImageJob).toHaveBeenCalledWith(
@@ -1991,11 +2027,12 @@ describe("SceneWorks app shell", () => {
     });
 
     // sc-5875: presets are opt-in — select it explicitly to exercise the managed-LoRA mismatch block.
+    await openSettingsTab("Style");
     await act(async () => {
       [...document.body.querySelectorAll(".preset-chip")].find((chip) => chip.textContent.trim() === "Cinematic").click();
     });
 
-    const generate = [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate");
+    const generate = [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate"));
     expect(container.textContent).toContain("Preset cannot run with Z-Image");
     expect(container.textContent).toContain("qwen_detail");
     expect(generate.disabled).toBe(true);
@@ -2006,9 +2043,7 @@ describe("SceneWorks app shell", () => {
 
     expect(createImageJob).not.toHaveBeenCalled();
 
-    await act(async () => {
-      document.body.querySelector(".advanced-section-toggle").click();
-    });
+    await openSettingsTab("Model");
     await changeField(field(container, "Model"), "qwen_image");
     await settle();
 
@@ -2080,12 +2115,16 @@ describe("SceneWorks app shell", () => {
     await settle();
 
     // sc-5875: presets are opt-in — select it explicitly to exercise the managed-LoRA mismatch block.
+    // Video Studio settings live in a tab strip (studio layout simplification).
+    await act(async () => {
+      [...document.body.querySelectorAll('.studio-settings-tablist [role="tab"]')].find((tab) => tab.textContent.includes("Style")).click();
+    });
     await act(async () => {
       [...document.body.querySelectorAll(".preset-chip")].find((chip) => chip.textContent.trim() === "Dream Motion").click();
     });
     await settle();
 
-    const generate = [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Render clip");
+    const generate = [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Render clip"));
     expect(container.textContent).toContain("Preset cannot run with LTX");
     expect(container.textContent).toContain("wan_motion");
     expect(generate.disabled).toBe(true);
@@ -2129,6 +2168,7 @@ describe("SceneWorks app shell", () => {
                 name: "Wan2.2 14B (T2V)",
                 type: "video",
                 family: "wan-video",
+                downloads: [{ variant: "q4", platforms: ["windows", "linux"] }],
                 capabilities: ["text_to_video"],
                 defaults: { duration: 5, fps: 16, resolution: "832x480", quality: "balanced" },
                 limits: { durations: [3, 4, 5], fps: [16], resolutions: ["832x480"] },
@@ -2154,12 +2194,10 @@ describe("SceneWorks app shell", () => {
     });
 
     await act(async () => {
-      [...document.body.querySelectorAll(".mode-control button")].find((button) => button.textContent === "Text → Video").click();
-    });
-    await act(async () => {
-      document.body.querySelector(".advanced-section-toggle").click();
+      [...document.body.querySelectorAll('.studio-mode-tabs [role="tab"]')].find((button) => button.textContent === "Text → Video").click();
     });
 
+    // The quant slot (tier picker or torch Quantization) is in Model & output, open by default.
     const quantSelect = field(container, "Quant tier");
     expect(quantSelect).toBeTruthy();
     const optionLabels = [...quantSelect.querySelectorAll("option")].map((option) => option.textContent);
@@ -2171,7 +2209,7 @@ describe("SceneWorks app shell", () => {
     await settle();
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Render clip").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Render clip")).click();
     });
 
     expect(createVideoJob).toHaveBeenCalledWith(
@@ -2237,11 +2275,15 @@ describe("SceneWorks app shell", () => {
     await settle();
 
     // Add-on-demand LoRA picker (UI-refinement 3b): open the dropdown. Only the ltx-video LoRA is
-    // compatible; the z-image one is filtered out. It is part of the model settings rather than
-    // the Advanced disclosure, and the incompatible escape hatch is intentionally absent.
-    const videoLoraPicker = document.body.querySelector(".settings-bar > .lora-picker");
+    // compatible; the z-image one is filtered out. It lives in the Character & LoRAs settings tab
+    // (not Sampling), and the incompatible escape hatch is intentionally absent.
+    // Video Studio settings live in a tab strip (studio layout simplification).
+    await act(async () => {
+      [...document.body.querySelectorAll('.studio-settings-tablist [role="tab"]')].find((tab) => tab.textContent.includes("LoRAs")).click();
+    });
+    const videoLoraPicker = document.body.querySelector('.studio-settings-panel[data-panel="loras"] .lora-picker');
     expect(videoLoraPicker).toBeTruthy();
-    expect(document.body.querySelector(".advanced-panel .lora-picker")).toBeNull();
+    expect(document.body.querySelectorAll(".lora-picker")).toHaveLength(1);
     expect(videoLoraPicker.textContent).not.toContain("Show incompatible");
     await act(async () => {
       [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add LoRA").click();
@@ -2268,7 +2310,7 @@ describe("SceneWorks app shell", () => {
     expect(document.body.querySelector(".lora-slot-weight-value").textContent).toBe("1.00");
     await changeField(weightSlider, "0.5");
 
-    const generate = [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Render clip");
+    const generate = [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Render clip"));
     expect(generate.disabled).toBe(false);
 
     await act(async () => {
@@ -2324,6 +2366,10 @@ describe("SceneWorks app shell", () => {
       );
     });
 
+    // Video Studio settings live in a tab strip (studio layout simplification).
+    await act(async () => {
+      [...document.body.querySelectorAll('.studio-settings-tablist [role="tab"]')].find((tab) => tab.textContent.includes("Style")).click();
+    });
     expect(container.textContent).toContain("Style preset");
     const noneChip = [...document.body.querySelectorAll(".preset-chip")].find((chip) => chip.textContent === "None");
     expect(noneChip).toBeTruthy();
@@ -2362,6 +2408,7 @@ describe("SceneWorks app shell", () => {
     });
     await settle();
 
+    await openSettingsTab("Style");
     expect(container.textContent).toContain("Qwen Detail");
     expect(container.textContent).not.toContain("Cinematic");
 
@@ -2372,7 +2419,7 @@ describe("SceneWorks app shell", () => {
     await settle();
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate").click();
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).click();
     });
 
     expect(createImageJob).toHaveBeenCalledWith(expect.objectContaining({ model: "qwen_image", recipePresetId: "qwen_detail" }));
@@ -2479,6 +2526,7 @@ describe("SceneWorks app shell", () => {
     });
     await settle();
 
+    await openSettingsTab("Style");
     expect(container.textContent).toContain("Cinematic");
     expect(container.textContent).not.toContain("Portrait Only");
 

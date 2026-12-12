@@ -16,8 +16,8 @@ use sceneworks_core::workflow_mp4::{
 use sceneworks_core::workflow_share::{
     build_video_workflow_share_from, embeddable_video_workflow_share, parse_workflow_share_json,
     WorkflowAssetFacts, WorkflowShareError, INPUT_KIND_REFERENCE, INPUT_KIND_REFERENCE_AUDIO,
-    INPUT_KIND_REFERENCE_CLIP, INPUT_KIND_SOURCE, INPUT_KIND_SOURCE_CLIP, WORKFLOW_KIND_IMAGE,
-    WORKFLOW_KIND_VIDEO, WORKFLOW_SHARE_MARKER_KEY, WORKFLOW_SHARE_MAX_BYTES,
+    INPUT_KIND_REFERENCE_CLIP, INPUT_KIND_REF_MOD, INPUT_KIND_SOURCE, INPUT_KIND_SOURCE_CLIP,
+    WORKFLOW_KIND_IMAGE, WORKFLOW_KIND_VIDEO, WORKFLOW_SHARE_MARKER_KEY, WORKFLOW_SHARE_MAX_BYTES,
 };
 
 // ---------------------------------------------------------------------------
@@ -564,7 +564,7 @@ fn the_person_replacement_fields_are_withheld_from_a_shared_video() {
             "replacementMode": "full_person_replace_outfit",
             "sourceClipAssetId": "asset_0011",
             "advanced": {
-                "motion": "handheld",
+                "transformerVariant": "dev",
                 "replacementModeLabel": "Full Person, Replace Outfit",
                 "selectedPersonTrack": {
                     "id": "track_9f3c1b2a",
@@ -602,7 +602,10 @@ fn the_person_replacement_fields_are_withheld_from_a_shared_video() {
 
     // The knob that IS generation intent still travels, so this is a targeted withholding rather
     // than the whole map being dropped.
-    assert_eq!(share.advanced.get("motion"), Some(&json!("handheld")));
+    assert_eq!(
+        share.advanced.get("transformerVariant"),
+        Some(&json!("dev"))
+    );
     // The mode itself travels — "this was a person replacement" is already implied by the mode,
     // which the recipe cannot omit without lying about what was run. What is withheld is WHO and
     // HOW: the track, the person's name, and the replacement mode.
@@ -654,6 +657,7 @@ fn clip_ids_become_shape_descriptors() {
             "referenceClipAssetId": "refclip_5566",
             "referenceAssetIds": ["ref_img_1", "ref_img_2", "ref_img_3"],
             "referenceAudioAssetIds": ["ref_aud_1", "ref_aud_2"],
+            "refModIds": [{"id": "refmod_local_1", "strength": 0.5}, {"id": "refmod_local_2"}],
             "lastFrameAssetId": "still_4321",
         })),
     );
@@ -673,6 +677,8 @@ fn clip_ids_become_shape_descriptors() {
     // Folded in, a recipient reading "5 reference images" would supply five stills and reproduce
     // an under-conditioned render, with nothing in the envelope to tell them otherwise.
     assert_eq!(by_kind(INPUT_KIND_REFERENCE_AUDIO), Some(2));
+    // SW-6056: RefMods are local catalog artifacts — counted as shape, ids never shared.
+    assert_eq!(by_kind(INPUT_KIND_REF_MOD), Some(2));
     // `lastFrameAssetId` is a STILL, so it counts as a source rather than a clip.
     assert_eq!(by_kind(INPUT_KIND_SOURCE), Some(1));
 
@@ -685,6 +691,7 @@ fn clip_ids_become_shape_descriptors() {
         "refclip_5566",
         "ref_img_1",
         "ref_aud_1",
+        "refmod_local_1",
         "still_4321",
     ] {
         assert!(
@@ -709,7 +716,7 @@ fn the_gated_video_builder_refuses_an_over_ceiling_envelope() {
     for index in 0..4_000 {
         advanced.insert(format!("motion{index}"), json!("x".repeat(180)));
     }
-    advanced.insert("motion".to_owned(), json!("x".repeat(180)));
+    advanced.insert("transformerVariant".to_owned(), json!("x".repeat(180)));
     let mut facts = facts();
     facts.prompt = "y".repeat(16 * 1024);
     let share = build_video_workflow_share_from(

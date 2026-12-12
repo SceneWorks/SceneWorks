@@ -1,52 +1,5 @@
-//! MLX runtime capture owner.
+//! MLX runtime hardware probe, telemetry, watchdog, and exceeded-bound helpers (`SW-7069`).
 use super::*;
-
-/// The calibration identity the PRODUCTION MLX contract can emit for one `(provider, tier)` cell, or
-/// `None` for a provider whose identity this adapter does not model. The MLX mirror of
-/// [`candle_production_fingerprint`](../candle.rs) — same shape, same wording, same reason.
-///
-/// sc-22735. Both engines used to publish ONE calibration string per PROVIDER, so a bf16 record was
-/// indistinguishable by calibration identity from a q4 one at the same provider. The engines now key
-/// the identity on (route, artifact-proven tier) — the tier read out of the staged snapshot, NOT
-/// `spec.quantize`, which is recipe-only on a directory load. This table is the SceneWorks half of
-/// that binding.
-///
-/// **`krea_2_turbo` is here too.** It was carved out of the first sc-22735 pass on the argument that
-/// its shared MLX key was already-priced evidence. It was not: `config/memory-anchors.json` holds no
-/// measured `krea_2_turbo` MLX record at any tier — the one turbo anchor in the catalog is
-/// `krea_2_turbo:candle:q4`, a Candle string — so the retired
-/// `krea-2-mlx-full-ladder-native-pid-attn64m-window1-2026-08-03-v3` protected nothing and only kept
-/// three tiers indistinguishable. The pinned provider now keys turbo per tier like the other routes.
-///
-/// It is a PRE-LOAD check on purpose. Both arms already compare the plan's fingerprint against the
-/// LOADED contract's, but that comparison happens after a multi-tens-of-GB load; a plan row naming a
-/// string no production contract can ever emit is a fixture defect, and the operator should learn
-/// that before the weights are opened, not after. The post-load comparison is what actually binds
-/// the record — this only makes the diagnosis local.
-pub(super) fn mlx_production_fingerprint(provider_id: &str, tier: &str) -> Option<String> {
-    if !matches!(tier, "bf16" | "q4" | "q8") {
-        return None;
-    }
-    match provider_id {
-        KREA_BASE_PROVIDER => Some(format!("krea-2-turbo-{tier}-mlx-shared-ladder-v1")),
-        KREA_RAW_PROVIDER => Some(format!("krea-2-raw-{tier}-mlx-shared-ladder-v1")),
-        KREA_REALTIME_PROVIDER => Some(format!("krea-realtime-14b-{tier}-mlx-resident-ladder-v1")),
-        _ => None,
-    }
-}
-
-pub(super) fn validate_planned_fingerprint_is_producible(
-    provider_id: &str,
-    tier: &str,
-    request: &Value,
-) -> Result<(), String> {
-    protocol::validate_production_fingerprint(
-        request,
-        provider_id,
-        tier,
-        mlx_production_fingerprint(provider_id, tier),
-    )
-}
 
 pub(super) fn command(program: &str, args: &[&str]) -> Result<String, String> {
     let output = Command::new(program)
@@ -114,9 +67,7 @@ pub(super) fn resolve_wired_limit(
         });
     }
 
-    // MLX documents its untouched default memory limit as 1.5x the device's
-    // recommendedMaxWorkingSetSize. This is the same real-hardware-validated derivation used by
-    // the worker when the host has no explicit wired policy (sc-12178).
+    // MLX documents its untouched default memory limit as 1.5x recommendedMaxWorkingSetSize.
     let bytes = u64::try_from(mlx_default_memory_limit)
         .map_err(|_| "MLX default memory limit does not fit u64".to_owned())?
         / 3
@@ -184,216 +135,13 @@ pub(super) fn probe() -> Result<Value, String> {
     }))
 }
 
-pub(super) fn encoded_latent(vae: &QwenVae, width: u32, height: u32) -> Result<Array, String> {
-    let mut pixels = Vec::with_capacity(width as usize * height as usize * 3);
-    for y in 0..height {
-        for x in 0..width {
-            pixels.push((x * 255 / width) as u8);
-            pixels.push((y * 255 / height) as u8);
-            pixels.push((((x + y) as u64 * 127) / (width as u64 + height as u64)) as u8);
-        }
-    }
-    let image = mlx_gen::media::Image {
-        width,
-        height,
-        pixels,
-    };
-    let input = mlx_gen::img2img::preprocess_init_image(&image, width, height)
-        .map_err(|error| format!("preprocess encoded-latent fixture: {error}"))?;
-    let latent = vae
-        .encode(&input)
-        .map_err(|error| format!("encode deterministic fixture: {error}"))?;
-    latent
-        .eval()
-        .map_err(|error| format!("materialize deterministic fixture latent: {error}"))?;
-    Ok(latent)
-}
-
-pub(super) fn decoded_max_mean_abs(
-    left: &Array,
-    right: &Array,
-    comparison_output_bias: Option<f64>,
-) -> Result<(f64, f64), String> {
-    protocol::validate_comparison_shapes(left.shape(), right.shape())?;
-    let left = left
-        .reshape(&[-1])
-        .map_err(|error| format!("flatten baseline decode: {error}"))?;
-    let right = right
-        .reshape(&[-1])
-        .map_err(|error| format!("flatten tiled decode: {error}"))?;
-    let left = left.as_slice::<f32>();
-    let right = right.as_slice::<f32>();
-    protocol::max_mean_abs(left, right, comparison_output_bias)
-}
-
-pub(super) fn scoped_generate(
-    generator: &dyn Generator,
-    request: GenerationRequest,
-    context: &MemoryRunContext,
-    error_phase: Option<MemoryPhase>,
-    on_progress: &mut dyn FnMut(Progress),
-) -> Result<GenerationOutput, String> {
-    let mut observed_failure = None;
-    scoped_generate_observed(
-        generator,
-        request,
-        context,
-        error_phase,
-        &mut observed_failure,
-        on_progress,
-    )
-}
-
-pub(super) fn scoped_generate_observed(
-    generator: &dyn Generator,
-    request: GenerationRequest,
-    context: &MemoryRunContext,
-    error_phase: Option<MemoryPhase>,
-    observed_failure: &mut Option<ScopedGenerationFailureKind>,
-    on_progress: &mut dyn FnMut(Progress),
-) -> Result<GenerationOutput, String> {
-    scoped_generate_observed_after_configuration(
-        generator,
-        request,
-        context,
-        error_phase,
-        observed_failure,
-        on_progress,
-        None,
-    )
-}
-
-pub(super) fn scoped_generate_observed_after_configuration(
-    generator: &dyn Generator,
-    mut request: GenerationRequest,
-    context: &MemoryRunContext,
-    error_phase: Option<MemoryPhase>,
-    observed_failure: &mut Option<ScopedGenerationFailureKind>,
-    on_progress: &mut dyn FnMut(Progress),
-    after_configuration: Option<AfterConfigurationHook>,
-) -> Result<GenerationOutput, String> {
-    if let MemorySafetyDecision::Reject { reason } = generator.memory_strategy_safety_check(context)
-    {
-        return Err(format!(
-            "provider safety check rejected calibrated request: {reason}"
-        ));
-    }
-    let mut scope = generator
-        .begin_memory_strategy_request(context)
-        .map_err(|error| format!("begin calibrated request: {error}"))?
-        .ok_or_else(|| "optimized request did not open a provider memory scope".to_owned())?;
-    scope
-        .configure_request(&mut request)
-        .map_err(|error| format!("configure calibrated request: {error}"))?;
-    if let Some(after_configuration) = after_configuration {
-        if let Err(error) = after_configuration(&mut request) {
-            *observed_failure = Some(ScopedGenerationFailureKind::Error);
-            let finish = scope.finish(MemoryRunOutcome::Error {
-                message: error.clone(),
-            });
-            return match finish {
-                Ok(()) => Err(error),
-                Err(finish) => {
-                    *observed_failure = Some(ScopedGenerationFailureKind::Finish);
-                    Err(format!("{error}; finish calibrated request: {finish}"))
-                }
-            };
-        }
-    }
-    if let Some(phase) = error_phase {
-        // The shared gen-core request floor rejects a fault phase that is not paired with an
-        // explicit harness authorization, so the pair must be set together through gen-core's own
-        // helper. Without this every capture aborts at its first lifecycle injection.
-        request
-            .memory
-            .get_or_insert_with(Default::default)
-            .authorize_calibration_fault(phase);
-    }
-    scope
-        .enter_phase(MemoryPhase::Conditioning)
-        .map_err(|error| format!("enter conditioning phase: {error}"))?;
-    let mut current_phase = Some(MemoryPhase::Conditioning);
-    let mut phase_error = None;
-    let coherence_before = gpu_view_retries();
-    let result = generator.generate(&request, &mut |progress| {
-        let next = match progress {
-            Progress::Step { current: 1, .. } => Some(MemoryPhase::Denoise),
-            Progress::Decoding => Some(MemoryPhase::Decode),
-            _ => None,
-        };
-        if phase_error.is_none() {
-            if let Some(next) = next {
-                if current_phase != Some(next) {
-                    if let Some(current) = current_phase {
-                        if let Err(error) = scope.leave_phase(current) {
-                            phase_error = Some(format!("leave {current:?} phase: {error}"));
-                        }
-                    }
-                    if phase_error.is_none() {
-                        if let Err(error) = scope.enter_phase(next) {
-                            phase_error = Some(format!("enter {next:?} phase: {error}"));
-                        } else {
-                            current_phase = Some(next);
-                        }
-                    }
-                }
-            }
-        }
-        on_progress(progress);
-    });
-    report_gpu_view_retries(coherence_before);
-    if phase_error.is_none() {
-        if let Some(current) = current_phase {
-            if let Err(error) = scope.leave_phase(current) {
-                phase_error = Some(format!("leave {current:?} phase: {error}"));
-            }
-        }
-    }
-    let outcome = match &result {
-        Ok(_) => MemoryRunOutcome::Complete,
-        Err(mlx_gen::gen_core::Error::Canceled) => {
-            *observed_failure = Some(ScopedGenerationFailureKind::Canceled);
-            MemoryRunOutcome::Canceled
-        }
-        Err(error) => {
-            *observed_failure = Some(ScopedGenerationFailureKind::Error);
-            MemoryRunOutcome::Error {
-                message: error.to_string(),
-            }
-        }
-    };
-    let finish = scope.finish(outcome);
-    if let Some(error) = phase_error {
-        return match finish {
-            Ok(()) => {
-                *observed_failure = Some(ScopedGenerationFailureKind::Error);
-                Err(error)
-            }
-            Err(finish) => {
-                *observed_failure = Some(ScopedGenerationFailureKind::Finish);
-                Err(format!("{error}; finish calibrated request: {finish}"))
-            }
-        };
-    }
-    settle_scoped_generation(result, finish, observed_failure)
-}
-
-/// The two GPU-view coherence retry counters (sc-22414): mlx-gen's and mlx-llm's mirrored guards
-/// each count every time the GPU had to be re-read before it agreed with the CPU on a freshly
-/// loaded buffer. Process-global and monotonic, so a render's incidence is the delta around it.
 pub(super) fn gpu_view_retries() -> (u64, u64) {
     (
-        mlx_gen::coherence::retries(),
+        runtime_macos::media::coherence::retries(),
         runtime_macos::llm::primitives::coherence::retries(),
     )
 }
 
-/// Record the render's GPU-view retry incidence — the harness log is where the Mac2 reproducer's
-/// expected outcome ("pass, with non-zero retries") is read. Always recorded, so a zero reads as
-/// "the guard ran and saw nothing" rather than as silence.
-///
-/// DEFERRED, not printed here (sc-22738). This is informational, and a capture that fails after the
-/// render must be named on stderr by its own failure, not by this line — see [`protocol::fail`].
 pub(super) fn report_gpu_view_retries(before: (u64, u64)) {
     let after = gpu_view_retries();
     protocol::defer_note(format!(
@@ -403,426 +151,696 @@ pub(super) fn report_gpu_view_retries(before: (u64, u64)) {
     ));
 }
 
-/// Combine the generator and request-scope terminals without losing either failure. A provider
-/// generation error does not make `finish` advisory: lifecycle certification requires the scope to
-/// close successfully on complete, canceled, and error outcomes alike.
-pub(super) fn settle_scoped_generation(
-    result: mlx_gen::gen_core::Result<GenerationOutput>,
-    finish: mlx_gen::gen_core::Result<()>,
-    observed_failure: &mut Option<ScopedGenerationFailureKind>,
-) -> Result<GenerationOutput, String> {
-    match (result, finish) {
-        (Ok(output), Ok(())) => Ok(output),
-        (Err(error), Ok(())) => Err(error.to_string()),
-        (Err(error), Err(finish)) => {
-            *observed_failure = Some(ScopedGenerationFailureKind::Finish);
-            Err(format!(
-                "generate calibrated request: {error}; finish calibrated request: {finish}"
-            ))
-        }
-        (Ok(_), Err(error)) => {
-            *observed_failure = Some(ScopedGenerationFailureKind::Finish);
-            Err(format!("finish calibrated request: {error}"))
-        }
-    }
-}
+const WATCHDOG_SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
+const WATCHDOG_MAX_LINE_BYTES: usize = 4096;
 
-pub(super) fn predicted_ceiling(bytes: u64) -> u64 {
-    let with_margin = bytes.saturating_add(bytes / 20);
-    with_margin
-        .saturating_add(64 * MIB - 1)
-        .saturating_div(64 * MIB)
-        .saturating_mul(64 * MIB)
-}
-
-pub(super) fn predicted_phase_ceiling(phase: PhaseMemory, basis: PredictedPeakBasis) -> u64 {
-    let bytes = match basis {
-        PredictedPeakBasis::HistoricalImageAllocatorBound => phase.allocator_bytes(),
-        PredictedPeakBasis::ResidentActive => phase.active,
-    };
-    predicted_ceiling(bytes)
-}
-
-pub(super) fn predicted_phase_peaks(
-    conditioning: PhaseMemory,
-    denoise: PhaseMemory,
-    decode: PhaseMemory,
-    basis: PredictedPeakBasis,
-) -> PredictedPhasePeaks {
-    let overall = PhaseMemory::overall(&[conditioning, denoise, decode]);
-    PredictedPhasePeaks {
-        conditioning: predicted_phase_ceiling(conditioning, basis),
-        denoise: predicted_phase_ceiling(denoise, basis),
-        decode: predicted_phase_ceiling(decode, basis),
-        overall: predicted_phase_ceiling(overall, basis),
-    }
-}
-
-pub(super) fn video_predicted_peak_bytes(
-    conditioning: PhaseMemory,
-    denoise: PhaseMemory,
-    decode: PhaseMemory,
-) -> PredictedPhasePeaks {
-    predicted_phase_peaks(conditioning, denoise, decode, VIDEO_PREDICTED_PEAK_BASIS)
-}
-
-pub(super) fn planned_memory_strategy(request: &Value) -> Result<MemoryStrategy, String> {
-    protocol::planned_memory_strategy(request, "MLX")
-}
-
-/// The numeric tier's load shape: bf16 is the dense base and carries no quant (the worker's
-/// `tier_to_quant`); q4/q8 name the packed tier, which `with_quant` re-asserts against the
-/// snapshot's own packed width at load (`needs_load_time_quant` — a mismatch hard-errors).
-pub(super) fn tier_precision_quant(tier: &str) -> (Precision, Option<Quant>) {
-    match tier {
-        "q4" => (Precision::Bf16, Some(Quant::Q4)),
-        "q8" => (Precision::Bf16, Some(Quant::Q8)),
-        _ => (Precision::Bf16, None),
-    }
-}
-
-pub(super) fn planned_selection(request: &Value) -> Result<MemorySelection, String> {
-    let strategy = planned_memory_strategy(request)?;
-    let parameters = protocol::strategy_parameters(request)?;
-    let transformer_window_size = protocol::optional_parameter(request, "transformerWindowSize")?;
-    let transformer_window_component = match parameters.get("transformerWindowComponent") {
-        None if transformer_window_size.is_none() => None,
-        None => Some(TransformerComponent::Dit),
-        Some(value) if transformer_window_size.is_none() => {
-            return Err(format!(
-                "planned.strategy.parameters.transformerWindowComponent requires transformerWindowSize, got {value}"
-            ));
-        }
-        Some(value) => match value.as_str() {
-            Some("dit") => Some(TransformerComponent::Dit),
-            // sc-18663: `minimax_h3` publishes `transformer_window_components: [Both]` — its rung 4
-            // streams the text encoder as well as the DiT, and declaring `Dit` alone would leave the
-            // conditioning stage, the taller of the two at every tier, with no lever. This parser is
-            // shared, so accepting the spelling here does NOT widen any other arm: each arm's own
-            // validator still constrains it (`validate_sdxl_selection_parameters` requires an
-            // explicit `Dit`), and `contract.validate_selection` refuses a component the pinned
-            // provider does not declare. `text_encoder` stays unparsed because no pinned MLX
-            // provider declares it.
-            Some("both") => Some(TransformerComponent::Both),
-            _ => {
-                return Err(format!(
-                    "planned.strategy.parameters.transformerWindowComponent must be \"dit\" or \"both\" for the implemented MLX adapter arms, got {value}"
-                ));
-            }
-        },
-    };
-    let (precision, quant) = tier_precision_quant(planned_qwen_tier(request)?);
-    Ok(MemorySelection {
-        strategy,
-        parameters: MemoryStrategyParameters {
-            stage_residency: None,
-            decode_tile_edge: protocol::optional_parameter(request, "decodeTileEdge")?,
-            decode_overlap: protocol::optional_parameter(request, "decodeOverlap")?,
-            attention_chunk_size: protocol::optional_parameter(request, "attentionChunkSize")?,
-            transformer_window_size,
-            transformer_window_component,
-        },
-        tier: MemoryNumericTier {
-            precision,
-            quant,
-            component_precision_floors: &[],
-        },
-    })
-}
-
-pub(super) use protocol::strategy_name;
-
-pub(super) fn attested_strategy(
-    request: &Value,
-    selection: &MemorySelection,
-    engaged: &[MemoryStrategy],
-) -> Result<Value, String> {
-    let measured = json!({
-        "rung": strategy_name(selection.strategy),
-        "engagedRungs": engaged.iter().copied().map(strategy_name).collect::<Vec<_>>(),
-        "parameters": protocol::strategy_parameters(request)?,
-    });
-    let planned = protocol::planned(request)?
-        .get("strategy")
-        .ok_or_else(|| "planned.strategy must be present".to_owned())?;
-    if planned != &measured {
-        return Err(format!(
-            "plan/provider strategy mismatch: plan={planned}, pinned provider measured={measured}"
-        ));
-    }
-    Ok(measured)
-}
-
-pub(super) use protocol::load_shape_key;
-
-/// Parse the load shape the capture plan requires. The adapter must execute this shape and then
-/// attest the loaded provider's calibration identity; deriving it from the selected rung silently
-/// rewrites a declared production-shaped capture (the sc-18237 Qwen q8 bounded-attention defect).
-pub(super) fn planned_load_shape(request: &Value) -> Result<LoadShape, String> {
-    match protocol::planned_optional_str(request, "/loadShape")? {
-        Some(protocol::LOAD_SHAPE_EAGER) => Ok(LoadShape::EagerMaterialization),
-        Some(protocol::LOAD_SHAPE_DEFERRED) => Ok(LoadShape::DeferredMaterialization),
-        Some(other) => Err(format!(
-            "planned.loadShape must be {:?} or {:?}, got {other:?}",
-            protocol::LOAD_SHAPE_EAGER,
-            protocol::LOAD_SHAPE_DEFERRED
-        )),
-        None => Err("planned.loadShape must be a string".to_owned()),
-    }
-}
-
-pub(super) fn sweep(parameters: &serde_json::Map<String, Value>, passed: bool) -> Value {
-    let current_edge = parameters
-        .get("decodeTileEdge")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let current_overlap = parameters
-        .get("decodeOverlap")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let mut cases: Vec<Value> = EDGES
-        .into_iter()
-        .map(|edge| {
-            json!({
-                "parameters": { "decodeTileEdge": edge, "decodeOverlap": 64 },
-                "result": if u64::from(edge) == current_edge && current_overlap == 64 {
-                    if passed { "passed" } else { "failed" }
-                } else {
-                    "not_run"
-                }
-            })
-        })
-        .collect();
-    cases.push(json!({
-        "parameters": {
-            "decodeTileEdge": 256,
-            "decodeOverlap": 32,
-            "comparisonOutputBias": 0.05,
-        },
-        "result": if current_edge == 256 && current_overlap == 32 {
-            if passed { "passed" } else { "failed" }
-        } else {
-            "not_run"
-        }
-    }));
-    json!({
-        "axes": [
-            { "parameter": "decodeTileEdge", "testedValues": EDGES },
-            { "parameter": "decodeOverlap", "testedValues": [32, 64] }
-        ],
-        "cases": cases,
-        "rangeVerified": false,
-    })
-}
-
-/// The component precision floors the LOADED provider actually promotes at the selected tier.
+/// Active Unix-domain socket lease with the external memory calibration watchdog.
 ///
-/// [`planned_selection`] cannot carry these and does not try: it parses a plan row before any
-/// provider exists, while the floor table is a property of the engine build. The pinned engine
-/// compares the caller's *selected* tier against the tier it *loaded* including those promotions
-/// (`gen_core::standard_memory_strategy_safety_check`: "selected tier … does not match loaded
-/// tier", built from `mlx-gen-mage`'s `quant::active_component_precision_floors`), so a caller must
-/// re-state the descriptor's declaration filtered to the floors active at this tier — which is
-/// exactly what the worker does before it admits a request (`mlx_fit_gate.rs`
-/// `active_component_floors`, whose filter this mirrors). Mage promotes its Qwen3-VL text encoder
-/// and the transformer head to Q8 on the q4 tier and nothing anywhere else; every other MLX arm's
-/// descriptor declares no floors at all, so this stays `&[]` for them.
-pub(super) fn active_component_floors(
-    declared: &'static [ComponentPrecisionFloor],
-    selected: Option<Quant>,
-) -> &'static [ComponentPrecisionFloor] {
-    match selected {
-        Some(selected) if declared.iter().any(|floor| floor.applies_to(selected)) => declared,
-        _ => &[],
-    }
+/// Completes the `hello -> ACK <nonce> -> GO <nonce>` handshake before any model allocation
+/// starts, keeps the stream open for the entire watched execution (the watchdog fails closed if
+/// the attestation channel closes early), and completes with optional declared `PHASE` markers
+/// plus `DONE <nonce>` -> `BYE <nonce>` on normal completion.
+pub(super) struct WatchdogSocketGuard {
+    stream: UnixStream,
+    nonce: String,
+    attestation: Value,
+    provider_phases: Vec<String>,
+    next_phase_index: usize,
 }
 
-/// Unwrap the video output, refusing an image-shaped or audio-shaped return.
-pub(super) fn video_frames(output: GenerationOutput) -> Result<(Vec<Image>, u32, bool), String> {
-    match output {
-        GenerationOutput::Video { frames, fps, audio } => {
-            if frames.is_empty() {
-                return Err("MLX LTX-2.3 render returned no frames".to_owned());
-            }
-            Ok((frames, fps, audio.is_some()))
-        }
-        GenerationOutput::Images(_) | GenerationOutput::ImagesRgba(_) => {
-            Err("MLX LTX-2.3 render returned images, not a video clip".to_owned())
-        }
-        GenerationOutput::Audio(_) => {
-            Err("MLX LTX-2.3 render returned an audio track, not a video clip".to_owned())
-        }
-    }
-}
-
-/// Extract a diagnostic clip while retaining enough audio identity to prove the full default-A/V
-/// decoder returned a non-empty track. The samples themselves drop here, before provider cleanup.
-///
-/// `label` names the calibration in every refusal. It became a parameter with the second video arm
-/// (sc-18663): both A/V providers need this exact unwrapping, and a `minimax_h3` capture must not
-/// refuse a misrouted still under an LTX-worded message. Every LTX call site passes
-/// [`LTX_VIDEO_LABEL`], so those refusals are byte-identical to the ones this function shipped with.
-pub(super) fn diagnostic_video_frames(
-    output: GenerationOutput,
-    label: &str,
-) -> Result<(Vec<Image>, u32, Option<DiagnosticAudioIdentity>), String> {
-    match output {
-        GenerationOutput::Video { frames, fps, audio } => {
-            if frames.is_empty() {
-                return Err(format!("{label} render returned no frames"));
-            }
-            let audio = audio
-                .map(|track| {
-                    Ok::<_, String>(DiagnosticAudioIdentity {
-                        samples: u64::try_from(track.samples.len()).map_err(|_| {
-                            format!("{label} diagnostic audio sample count must fit u64")
-                        })?,
-                        sample_rate: track.sample_rate,
-                        channels: track.channels,
-                    })
-                })
-                .transpose()?;
-            Ok((frames, fps, audio))
-        }
-        GenerationOutput::Images(_) | GenerationOutput::ImagesRgba(_) => {
-            Err(format!("{label} render returned images, not a video clip"))
-        }
-        GenerationOutput::Audio(_) => Err(format!(
-            "{label} render returned an audio track, not a video clip"
-        )),
-    }
-}
-
-pub(super) fn validate_diagnostic_audio(
-    profile: LtxCanaryProfile,
-    audio: Option<DiagnosticAudioIdentity>,
-) -> Result<(), String> {
-    match (profile, audio) {
-        (LtxCanaryProfile::Safety, None) => Ok(()),
-        (LtxCanaryProfile::ProductEnvelope, Some(audio))
-            if audio.samples > 0 && audio.sample_rate > 0 && audio.channels > 0 =>
-        {
-            Ok(())
-        }
-        _ => Err(format!(
-            "LTX diagnostic canary returned invalid {:?} audio identity {audio:?}",
-            profile
-        )),
-    }
-}
-
-/// Maximum, mean, and root-mean-square absolute error over EVERY frame of two clips, in [0,1]
-/// units. Per-frame aggregation rather than a first-frame spot check: a temporal divergence that
-/// leaves frame 0 identical is exactly the failure a video determinism contract has to catch.
-pub(super) fn video_max_mean_rms_abs(
-    left: &[Image],
-    right: &[Image],
-) -> Result<(f64, f64, f64), String> {
-    if left.len() != right.len() {
-        return Err(format!(
-            "video frame-count mismatch: measured={} repeat={}",
-            left.len(),
-            right.len()
-        ));
-    }
-    let mut maximum = 0.0_f64;
-    let mut sum = 0.0_f64;
-    let mut sum_squares = 0.0_f64;
-    let mut samples = 0_usize;
-    for (index, (left, right)) in left.iter().zip(right).enumerate() {
-        if left.width != right.width || left.height != right.height {
-            return Err(format!(
-                "video frame {index} changed dimensions between renders"
-            ));
-        }
-        if left.pixels.len() != right.pixels.len() {
-            return Err(format!(
-                "video frame {index} changed pixel length between renders"
-            ));
-        }
-        for (&left, &right) in left.pixels.iter().zip(&right.pixels) {
-            let difference = (f64::from(left) - f64::from(right)).abs() / 255.0;
-            maximum = maximum.max(difference);
-            sum += difference;
-            sum_squares += difference * difference;
-            samples += 1;
-        }
-    }
-    if samples == 0 {
-        return Err("video comparison had no samples".to_owned());
-    }
-    Ok((
-        maximum,
-        sum / samples as f64,
-        (sum_squares / samples as f64).sqrt(),
-    ))
-}
-
-/// Total bytes of the `.safetensors` shards directly under `directory`, following the HF cache's
-/// blob symlinks. Used to bound the staged-residency claim against the real component footprints
-/// rather than against a comment.
-pub(super) fn safetensors_bytes(directory: &Path) -> Result<u64, String> {
-    let entries = std::fs::read_dir(directory)
-        .map_err(|error| format!("read {}: {error}", directory.display()))?;
-    let mut total = 0_u64;
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("read {}: {error}", directory.display()))?;
-        let path = entry.path();
-        if path.extension().and_then(|extension| extension.to_str()) != Some("safetensors") {
-            continue;
-        }
-        let metadata = std::fs::metadata(&path)
-            .map_err(|error| format!("stat {}: {error}", path.display()))?;
-        total = total.saturating_add(metadata.len());
-    }
-    if total == 0 {
-        return Err(format!(
-            "no .safetensors weights under {}",
-            directory.display()
-        ));
-    }
-    Ok(total)
-}
-
-pub(super) fn read_watchdog_line(stream: &mut UnixStream) -> Result<String, String> {
+fn read_watchdog_line(stream: &mut UnixStream) -> Result<String, String> {
     let mut payload = Vec::new();
-    for _ in 0..4096 {
+    for _ in 0..WATCHDOG_MAX_LINE_BYTES {
         let mut byte = [0_u8; 1];
         stream
             .read_exact(&mut byte)
-            .map_err(|error| format!("read LTX canary watchdog attestation: {error}"))?;
+            .map_err(|error| format!("read watchdog message: {error}"))?;
         if byte[0] == b'\n' {
+            if payload.last() == Some(&b'\r') {
+                payload.pop();
+            }
             return String::from_utf8(payload)
-                .map_err(|error| format!("LTX canary watchdog attestation is not UTF-8: {error}"));
+                .map_err(|error| format!("watchdog message is not UTF-8: {error}"));
         }
         payload.push(byte[0]);
     }
-    Err("LTX canary watchdog attestation exceeded 4096 bytes".to_owned())
+    Err(format!(
+        "watchdog message exceeded {WATCHDOG_MAX_LINE_BYTES} bytes"
+    ))
 }
 
-pub(super) fn campaign_entry_diagnostic(fragment: &Value, name: &str) -> Result<u64, String> {
-    fragment
-        .pointer("/diagnostics/measurements")
-        .and_then(Value::as_array)
-        .and_then(|measurements| {
-            measurements
-                .iter()
-                .find(|measurement| measurement.get("name").and_then(Value::as_str) == Some(name))
+impl WatchdogSocketGuard {
+    pub(super) fn connect(socket_path: &str) -> Result<Self, String> {
+        let mut stream = UnixStream::connect(socket_path)
+            .map_err(|error| format!("connect watchdog socket {socket_path}: {error}"))?;
+        stream
+            .set_read_timeout(Some(WATCHDOG_SOCKET_TIMEOUT))
+            .map_err(|error| format!("configure watchdog read timeout: {error}"))?;
+        stream
+            .set_write_timeout(Some(WATCHDOG_SOCKET_TIMEOUT))
+            .map_err(|error| format!("configure watchdog write timeout: {error}"))?;
+
+        let hello_line = read_watchdog_line(&mut stream)?;
+        let mut attestation: Value = serde_json::from_str(&hello_line)
+            .map_err(|error| format!("parse watchdog attestation JSON: {error}"))?;
+        let obj = attestation
+            .as_object_mut()
+            .ok_or_else(|| "watchdog attestation payload must be a JSON object".to_owned())?;
+        let nonce = obj
+            .remove("nonce")
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| "watchdog attestation omitted non-empty nonce".to_owned())?;
+
+        stream
+            .write_all(format!("ACK {nonce}\n").as_bytes())
+            .and_then(|()| stream.flush())
+            .map_err(|error| format!("write watchdog ACK: {error}"))?;
+
+        let go_line = read_watchdog_line(&mut stream)?;
+        let expected_go = format!("GO {nonce}");
+        if go_line != expected_go {
+            return Err(format!(
+                "watchdog did not release allocation work: expected {expected_go:?}, got {go_line:?}"
+            ));
+        }
+
+        obj.insert("required".to_owned(), json!(true));
+        let provider_phases = obj
+            .get("providerPhases")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        Ok(Self {
+            stream,
+            nonce,
+            attestation,
+            provider_phases,
+            next_phase_index: 0,
         })
-        .and_then(|measurement| measurement.get("value"))
-        .and_then(Value::as_u64)
-        .ok_or_else(|| format!("contained LTX campaign omitted diagnostic {name}"))
+    }
+
+    pub(super) fn attestation(&self) -> &Value {
+        &self.attestation
+    }
+
+    /// Emit the next authenticated provider phase marker at its real execution boundary, waiting
+    /// for `PHASE_ACK` before allowing that phase's work to proceed.
+    pub(super) fn mark_phase(&mut self, phase: &str) -> Result<(), String> {
+        if self.provider_phases.is_empty() {
+            return Ok(());
+        }
+        let Some(expected) = self.provider_phases.get(self.next_phase_index) else {
+            return Err(format!(
+                "watchdog received unexpected extra provider phase {phase:?}"
+            ));
+        };
+        if expected != phase {
+            return Err(format!(
+                "watchdog provider phase out of order: expected {expected:?}, got {phase:?}"
+            ));
+        }
+        let sequence = self.next_phase_index + 1;
+        self.stream
+            .write_all(format!("PHASE {} {sequence} {phase}\n", self.nonce).as_bytes())
+            .and_then(|()| self.stream.flush())
+            .map_err(|error| format!("write watchdog provider phase {phase}: {error}"))?;
+        let ack = read_watchdog_line(&mut self.stream)?;
+        let expected_ack = format!("PHASE_ACK {} {sequence} {phase}", self.nonce);
+        if ack != expected_ack {
+            return Err(format!(
+                "watchdog rejected provider phase {sequence} {phase}: expected {expected_ack:?}, got {ack:?}"
+            ));
+        }
+        self.next_phase_index += 1;
+        Ok(())
+    }
+
+    /// Emit `phase` only when it is the next declared phase in this watchdog profile.
+    pub(super) fn mark_phase_if_next(&mut self, phase: &str) -> Result<(), String> {
+        if self
+            .provider_phases
+            .get(self.next_phase_index)
+            .map(String::as_str)
+            == Some(phase)
+        {
+            self.mark_phase(phase)?;
+        }
+        Ok(())
+    }
+
+    /// Complete the watched execution with `DONE <nonce>` -> `BYE <nonce>`.
+    ///
+    /// Never replays declared `providerPhases` at completion; every required phase must already
+    /// have been emitted at its real execution boundary via [`Self::mark_phase`].
+    pub(super) fn complete(mut self) -> Result<(), String> {
+        if self.next_phase_index != self.provider_phases.len() {
+            let remaining = &self.provider_phases[self.next_phase_index..];
+            return Err(format!(
+                "watchdog completion refused before all declared provider phases were emitted at execution boundaries (remaining: {remaining:?})"
+            ));
+        }
+        self.stream
+            .write_all(format!("DONE {}\n", self.nonce).as_bytes())
+            .and_then(|()| self.stream.flush())
+            .map_err(|error| format!("write watchdog DONE: {error}"))?;
+        let bye = read_watchdog_line(&mut self.stream)?;
+        let expected_bye = format!("BYE {}", self.nonce);
+        if bye != expected_bye {
+            return Err(format!(
+                "watchdog completion handshake failed: expected {expected_bye:?}, got {bye:?}"
+            ));
+        }
+        Ok(())
+    }
 }
 
-/// The activation allowance the worker's video admission charges on top of a measured lower bound
-/// (sc-22738): `mlx_fit_gate::spec_headroom_bytes` for a generic engine, less the fixed unified
-/// reserve, which is exactly `video_jobs/wan.rs`'s `admission_headroom_bytes`. Both terms come from
-/// the shared declarations, so the mirror moves with production or not at all.
-///
-/// The GENERIC allowance specifically: an engine that declares its own `HeadroomAllowance` gets a
-/// different number in the worker, and this arm cannot resolve one — it has no `LoadSpec`. That
-/// makes the mirror's requirement a floor on production's, which is the safe direction for a
-/// capture-side refusal: it never refuses a capture production would refuse harder.
+/// Generic watchdog attestation handshake for watched canary / campaign-entry actions using an
+/// explicit optional socket path (keeps tests independent of process-global environment variables).
+pub(super) fn acquire_watchdog_attestation_from_path(
+    request: &Value,
+    socket_path: Option<&str>,
+) -> Result<Option<WatchdogSocketGuard>, String> {
+    let required = request.pointer("/planned/_watchdog").is_some();
+    let socket_path = socket_path.filter(|value| !value.trim().is_empty());
+    let Some(socket_path) = socket_path else {
+        if required {
+            return Err(
+                "watched canary/campaign action requires SCENEWORKS_MEMORY_WATCHDOG_SOCKET"
+                    .to_owned(),
+            );
+        }
+        return Ok(None);
+    };
+    Ok(Some(WatchdogSocketGuard::connect(socket_path)?))
+}
+
+/// Generic watchdog attestation handshake reading `SCENEWORKS_MEMORY_WATCHDOG_SOCKET`.
+pub(super) fn acquire_watchdog_attestation(
+    request: &Value,
+) -> Result<Option<WatchdogSocketGuard>, String> {
+    let socket_path = std::env::var("SCENEWORKS_MEMORY_WATCHDOG_SOCKET").ok();
+    acquire_watchdog_attestation_from_path(request, socket_path.as_deref())
+}
+
+/// Apply optional generic MLX footprint/wired limits declared on `planned._watchdog`.
+pub(super) fn apply_watchdog_mlx_limits(request: &Value) -> Result<Option<Value>, String> {
+    let Some(max_footprint) = request
+        .pointer("/planned/_watchdog/maxFootprintBytes")
+        .and_then(Value::as_u64)
+    else {
+        return Ok(None);
+    };
+    if max_footprint == 0 {
+        return Err("planned._watchdog.maxFootprintBytes must be positive".to_owned());
+    }
+    let limit = usize::try_from(max_footprint)
+        .map_err(|_| "planned._watchdog.maxFootprintBytes overflows usize".to_owned())?;
+    let untouched = get_memory_limit();
+    let wired = limit.min(untouched / 3 * 2).max(1);
+    let _ = mlx_rs::memory::set_memory_limit(limit);
+    let _ = mlx_rs::memory::set_wired_limit(wired);
+    Ok(Some(json!({
+        "memoryLimitBytes": max_footprint,
+        "wiredLimitBytes": wired as u64,
+    })))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct WatchedCleanupTelemetry {
+    pub pre_provider_active_bytes: u64,
+    pub pre_provider_cache_bytes: u64,
+    pub post_cleanup_active_bytes: u64,
+    pub post_cleanup_cache_bytes: u64,
+}
+
+fn frame_timeline_seconds(frames: u64, fps: u64) -> Value {
+    if fps == 0 || frames <= 1 {
+        return json!(0);
+    }
+    let intervals = frames - 1;
+    if intervals.is_multiple_of(fps) {
+        json!(intervals / fps)
+    } else {
+        json!(intervals as f64 / fps as f64)
+    }
+}
+
+pub(super) fn summarize_watched_video_output(
+    frames: &[Image],
+    fps: u32,
+    audio: Option<&AudioTrack>,
+) -> Value {
+    let first_frame_nondegenerate = frames.first().is_some_and(|frame| {
+        frame.pixels.len() >= 3
+            && frame
+                .pixels
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .any(|pixel| pixel.as_slice() != &frame.pixels[..3])
+    });
+    let audio_json = match audio {
+        Some(track) => json!({
+            "present": true,
+            "samples": track.samples.len(),
+            "sampleRate": track.sample_rate,
+            "channels": track.channels,
+        }),
+        None => json!({
+            "present": false,
+            "samples": 0,
+            "sampleRate": 0,
+            "channels": 0,
+        }),
+    };
+    json!({
+        "frames": frames.len(),
+        "fps": fps,
+        "audio": audio_json,
+        "frameTimelineSeconds": frame_timeline_seconds(frames.len() as u64, u64::from(fps)),
+        "firstFrameNondegenerate": first_frame_nondegenerate,
+    })
+}
+
+fn spatial_decode_tiles(planned: &Value) -> Option<u64> {
+    let width = planned
+        .pointer("/target/geometry/width")
+        .and_then(Value::as_u64)?;
+    let height = planned
+        .pointer("/target/geometry/height")
+        .and_then(Value::as_u64)?;
+    let tile_edge = planned
+        .pointer("/strategy/parameters/decodeTileEdge")
+        .and_then(Value::as_u64)?;
+    let overlap = planned
+        .pointer("/strategy/parameters/decodeOverlap")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if width == 0 || height == 0 || tile_edge <= overlap {
+        return None;
+    }
+    let stride = tile_edge - overlap;
+    let tiles_1d = |dim: u64| -> u64 {
+        if dim <= tile_edge {
+            1
+        } else {
+            (dim - overlap).div_ceil(stride)
+        }
+    };
+    Some(tiles_1d(width).saturating_mul(tiles_1d(height)))
+}
+
+fn extract_story_prefix(identity: &Value) -> Option<Value> {
+    let text = identity.as_str()?;
+    let mut parts = text.split('-');
+    let prefix = parts.next()?;
+    let number = parts.next()?;
+    if prefix.eq_ignore_ascii_case("sc")
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+    {
+        Some(json!(format!("{prefix}-{number}")))
+    } else {
+        None
+    }
+}
+
+fn watched_artifact_json(
+    planned: &Value,
+    fragment: &Value,
+    artifact_meta: Option<&Value>,
+) -> Value {
+    let mut obj = fragment
+        .get("artifact")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(meta) = artifact_meta.and_then(Value::as_object) {
+        if let Some(repo) = meta.get("repository") {
+            obj.insert("repository".to_owned(), repo.clone());
+        }
+        if let Some(rev) = meta
+            .get("revision")
+            .or_else(|| meta.get("resolvedRevision"))
+        {
+            obj.insert("resolvedRevision".to_owned(), rev.clone());
+        }
+        if let Some(num) = meta.get("numericTierInventory") {
+            obj.insert("numericTierInventory".to_owned(), num.clone());
+        }
+        if let Some(enc) = meta.get("textEncoderInventory") {
+            obj.insert("textEncoderInventory".to_owned(), enc.clone());
+        }
+    }
+    if !obj.contains_key("variant") {
+        if let Some(tier) = planned.pointer("/target/tier") {
+            obj.insert("variant".to_owned(), tier.clone());
+        }
+    }
+    Value::Object(obj)
+}
+
+fn watched_target_json(planned: &Value, meta: Option<&Value>) -> Value {
+    let target = planned.get("target").unwrap_or(&Value::Null);
+    let geometry = target.get("geometry").unwrap_or(&Value::Null);
+    let fps = meta
+        .and_then(|m| m.get("fps"))
+        .or_else(|| geometry.get("fps"))
+        .and_then(Value::as_u64)
+        .unwrap_or(24);
+    let mut geom_obj = serde_json::Map::new();
+    if let Some(w) = geometry.get("width") {
+        geom_obj.insert("width".to_owned(), w.clone());
+    }
+    if let Some(h) = geometry.get("height") {
+        geom_obj.insert("height".to_owned(), h.clone());
+    }
+    if let Some(f) = geometry.get("frames") {
+        geom_obj.insert("frames".to_owned(), f.clone());
+    }
+    geom_obj.insert("fps".to_owned(), json!(fps));
+
+    let mut out = serde_json::Map::new();
+    if let Some(provider) = target.get("provider") {
+        out.insert("provider".to_owned(), provider.clone());
+    }
+    if let Some(tier) = target.get("tier") {
+        out.insert("tier".to_owned(), tier.clone());
+    }
+    out.insert("geometry".to_owned(), Value::Object(geom_obj));
+    if let Some(meta_obj) = meta.and_then(Value::as_object) {
+        if let Some(seed) = meta_obj.get("seed") {
+            out.insert("seed".to_owned(), seed.clone());
+        }
+        if let Some(video_mode) = meta_obj.get("videoMode") {
+            out.insert("videoMode".to_owned(), video_mode.clone());
+            let audio = video_mode.as_str() != Some("no_audio");
+            out.insert("audio".to_owned(), json!(audio));
+        }
+    }
+    Value::Object(out)
+}
+
+fn watched_strategy_json(planned: &Value, fragment: &Value) -> Value {
+    let mut obj = fragment
+        .get("strategy")
+        .or_else(|| planned.get("strategy"))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(tiles) = spatial_decode_tiles(planned) {
+        obj.insert("spatialDecodeTiles".to_owned(), json!(tiles));
+    }
+    Value::Object(obj)
+}
+
+fn watched_cleanup_json(cleanup: WatchedCleanupTelemetry, planned: &Value) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert(
+        "preProviderActiveBytes".to_owned(),
+        json!(cleanup.pre_provider_active_bytes),
+    );
+    obj.insert(
+        "preProviderCacheBytes".to_owned(),
+        json!(cleanup.pre_provider_cache_bytes),
+    );
+    obj.insert(
+        "postCleanupActiveBytes".to_owned(),
+        json!(cleanup.post_cleanup_active_bytes),
+    );
+    obj.insert(
+        "postCleanupCacheBytes".to_owned(),
+        json!(cleanup.post_cleanup_cache_bytes),
+    );
+    if let Some(persistent) = planned
+        .pointer("/_measurementSafety/expectedPersistentActive")
+        .or_else(|| planned.get("expectedPersistentActive"))
+    {
+        obj.insert("expectedPersistentActive".to_owned(), persistent.clone());
+    }
+    Value::Object(obj)
+}
+
+fn watched_observed_memory_json(
+    fragment: &Value,
+    cleanup: WatchedCleanupTelemetry,
+    planned: &Value,
+) -> Value {
+    let mut obj = serde_json::Map::new();
+    let mut peak_active = 0_u64;
+    if let Some(observed) = fragment.get("observedMemory").and_then(Value::as_object) {
+        for phase in ["conditioning", "denoise", "decode"] {
+            if let Some(phase_val) = observed.get(phase) {
+                if let Some(active) = phase_val.get("activeBytes").and_then(Value::as_u64) {
+                    peak_active = peak_active.max(active);
+                }
+                obj.insert(phase.to_owned(), phase_val.clone());
+            }
+        }
+    }
+    obj.insert("peakActiveBytes".to_owned(), json!(peak_active));
+    if let Some(cleanup_obj) = watched_cleanup_json(cleanup, planned).as_object() {
+        for (key, value) in cleanup_obj {
+            obj.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(obj)
+}
+
+fn watched_output_json(
+    planned: &Value,
+    retained_output: Option<Value>,
+    meta: Option<&Value>,
+    include_timeline: bool,
+) -> Value {
+    if let Some(mut out) = retained_output {
+        if let Some(obj) = out.as_object_mut() {
+            if !include_timeline {
+                obj.remove("frameTimelineSeconds");
+            } else if !obj.contains_key("frameTimelineSeconds") {
+                let frames = obj.get("frames").and_then(Value::as_u64).unwrap_or(0);
+                let fps = obj.get("fps").and_then(Value::as_u64).unwrap_or(0);
+                obj.insert(
+                    "frameTimelineSeconds".to_owned(),
+                    frame_timeline_seconds(frames, fps),
+                );
+            }
+        }
+        return out;
+    }
+
+    let frames = planned
+        .pointer("/target/geometry/frames")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    let fps = meta
+        .and_then(|m| m.get("fps"))
+        .or_else(|| planned.pointer("/target/geometry/fps"))
+        .and_then(Value::as_u64)
+        .unwrap_or(24);
+    let audio_present = meta
+        .and_then(|m| m.get("videoMode"))
+        .and_then(Value::as_str)
+        .is_some_and(|mode| mode != "no_audio");
+    let mut out = json!({
+        "frames": frames,
+        "fps": fps,
+        "audio": {
+            "present": audio_present,
+            "samples": 0,
+            "sampleRate": 0,
+            "channels": 0,
+        },
+        "firstFrameNondegenerate": true,
+    });
+    if include_timeline {
+        out["frameTimelineSeconds"] = frame_timeline_seconds(frames, fps);
+    }
+    out
+}
+
+/// Assemble the exact generic watched response envelope for all 5 watched actions
+/// (`canary`, `product_envelope_canary`, `bounded_carrier_proof`, `campaign_entry`,
+/// `bounded_campaign_entry`) from the generic `fragment`, watchdog attestation, MLX limits,
+/// and allocator cleanup telemetry. Fails closed if `fragment["status"] != "runtime_complete"`.
+pub(super) fn assemble_watched_route_envelope(
+    action: &str,
+    request: &Value,
+    mut fragment: Value,
+    watchdog: Option<Value>,
+    mlx_limits: Option<Value>,
+    cleanup: WatchedCleanupTelemetry,
+) -> Result<Value, String> {
+    if fragment.get("status").and_then(Value::as_str) != Some("runtime_complete") {
+        let status = fragment
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("<missing>");
+        return Err(format!(
+            "watched route action {action:?} did not reach runtime_complete (status={status:?})"
+        ));
+    }
+
+    let planned = protocol::planned(request)?;
+    let retained_output = fragment
+        .as_object_mut()
+        .and_then(|obj| obj.remove("retainedOutput"));
+    let watchdog_json = watchdog.unwrap_or_else(|| json!({ "required": false }));
+    let cleanup_json = watched_cleanup_json(cleanup, planned);
+
+    match action {
+        "campaign_entry" | "bounded_campaign_entry" => {
+            let (meta_key, sidecar_key) = if action == "bounded_campaign_entry" {
+                ("_boundedCampaignEntry", "_boundedCampaignEntry")
+            } else {
+                ("_campaignEntry", "_campaignEntry")
+            };
+            let meta = planned.get(meta_key);
+            fragment["artifact"] =
+                watched_artifact_json(planned, &fragment, meta.and_then(|m| m.get("artifact")));
+            fragment["output"] = watched_output_json(planned, retained_output, meta, false);
+            fragment[sidecar_key] = json!({
+                "identity": meta.and_then(|m| m.get("identity")).cloned().unwrap_or(Value::Null),
+                "inferenceRevision": protocol::INFERENCE_PIN,
+                "watchdog": watchdog_json,
+                "mlxLimits": mlx_limits,
+                "cleanup": cleanup_json,
+            });
+            Ok(fragment)
+        }
+        "bounded_carrier_proof" => {
+            let meta = planned.get("_boundedCarrier");
+            let identity = meta
+                .and_then(|m| m.get("identity"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            let story = meta
+                .and_then(|m| m.get("story"))
+                .cloned()
+                .or_else(|| extract_story_prefix(&identity));
+            let mut envelope = json!({
+                "schemaVersion": 1,
+                "recordType": "sceneworks_bounded_carrier_proof_response_v1",
+                "action": action,
+                "status": "diagnostic_bounded_carrier_complete",
+                "diagnosticOnly": true,
+                "promotable": false,
+                "ingestible": false,
+                "inferenceRevision": protocol::INFERENCE_PIN,
+                "logicalCaseId": planned.get("logicalCaseId").cloned().unwrap_or(Value::Null),
+                "fixture": planned.get("fixture").cloned().unwrap_or(Value::Null),
+                "identity": identity,
+                "calibrationFingerprint": planned.get("calibrationFingerprint").cloned().unwrap_or(Value::Null),
+                "artifact": watched_artifact_json(planned, &fragment, meta.and_then(|m| m.get("artifact"))),
+                "target": watched_target_json(planned, meta),
+                "strategy": watched_strategy_json(planned, &fragment),
+                "watchdog": watchdog_json,
+                "mlxLimits": mlx_limits,
+                "output": watched_output_json(planned, retained_output, meta, true),
+                "observedMemory": watched_observed_memory_json(&fragment, cleanup, planned),
+                "result": fragment,
+            });
+            if let Some(story_val) = story {
+                envelope["story"] = story_val;
+            }
+            Ok(envelope)
+        }
+        "canary" | "product_envelope_canary" => {
+            let status = if action == "product_envelope_canary" {
+                "diagnostic_product_envelope_canary_complete"
+            } else {
+                "diagnostic_canary_complete"
+            };
+            let meta = planned.get("_canary");
+            Ok(json!({
+                "schemaVersion": 1,
+                "action": action,
+                "status": status,
+                "diagnosticOnly": true,
+                "promotable": false,
+                "ingestible": false,
+                "inferenceRevision": protocol::INFERENCE_PIN,
+                "canaryIdentity": meta.and_then(|m| m.get("identity")).cloned().unwrap_or(Value::Null),
+                "calibrationFingerprint": planned.get("calibrationFingerprint").cloned().unwrap_or(Value::Null),
+                "fixture": planned.get("fixture").cloned().unwrap_or(Value::Null),
+                "artifact": watched_artifact_json(planned, &fragment, planned.get("_artifact")),
+                "target": watched_target_json(planned, meta),
+                "strategy": watched_strategy_json(planned, &fragment),
+                "watchdog": watchdog_json,
+                "mlxLimits": mlx_limits,
+                "output": watched_output_json(planned, retained_output, meta, true),
+                "observedMemory": watched_observed_memory_json(&fragment, cleanup, planned),
+                "result": fragment,
+            }))
+        }
+        other => Err(format!("unsupported watched route action {other:?}")),
+    }
+}
+
+/// Generic watched route execution: runs any registered route through `generic_runner` while
+/// holding the live watchdog socket lease, emitting provider phase markers at each real execution
+/// boundary, and enforcing MLX footprint caps when requested.
+pub(super) fn run_watched_registered_route(action: &str, request: &Value) -> Result<Value, String> {
+    let watchdog_guard = acquire_watchdog_attestation(request)?;
+    let watchdog_attestation = watchdog_guard
+        .as_ref()
+        .map(|guard| guard.attestation().clone());
+    let shared_watchdog: SharedWatchdog = Rc::new(RefCell::new(watchdog_guard));
+    if let Some(guard) = shared_watchdog.borrow_mut().as_mut() {
+        guard.mark_phase("common_load")?;
+    }
+    let mlx_limits = apply_watchdog_mlx_limits(request)?;
+    clear_cache();
+    let pre_provider_active_bytes = get_active_memory() as u64;
+    let pre_provider_cache_bytes = get_cache_memory() as u64;
+
+    let mut run_request = request.clone();
+    run_request["action"] = json!("run");
+    let closures = packaged_anchor_loader_closures()?;
+    let fragment = run_with_watchdog(
+        sceneworks_core::memory_anchor::packaged_memory_anchors(),
+        &closures,
+        &run_request,
+        Some(Rc::clone(&shared_watchdog)),
+    )?;
+
+    if let Some(guard) = shared_watchdog.borrow_mut().as_mut() {
+        guard.mark_phase("cleanup")?;
+    }
+    clear_cache();
+    let post_cleanup_active_bytes = get_active_memory() as u64;
+    let post_cleanup_cache_bytes = get_cache_memory() as u64;
+    let cleanup = WatchedCleanupTelemetry {
+        pre_provider_active_bytes,
+        pre_provider_cache_bytes,
+        post_cleanup_active_bytes,
+        post_cleanup_cache_bytes,
+    };
+
+    let response = assemble_watched_route_envelope(
+        action,
+        request,
+        fragment,
+        watchdog_attestation,
+        mlx_limits,
+        cleanup,
+    )?;
+
+    let guard = shared_watchdog.borrow_mut().take();
+    if let Some(guard) = guard {
+        guard.complete()?;
+    }
+    Ok(response)
+}
+
 pub(super) fn exceeded_bound_headroom_bytes() -> u64 {
     sceneworks_core::memory_anchor::gib_to_bytes(
         (sceneworks_core::memory_anchor::MLX_GENERIC_HEADROOM_GB
@@ -831,9 +849,6 @@ pub(super) fn exceeded_bound_headroom_bytes() -> u64 {
     )
 }
 
-/// The checked-in loader-closure declarations, parsed for THIS binary's currency question.
-/// `sceneworks-core` deliberately exposes no packaged accessor — the runtime must never read the
-/// declarations (sc-22738) — so the parse lives here, in the tooling that owns the question.
 pub(super) fn packaged_anchor_loader_closures(
 ) -> Result<sceneworks_core::memory_anchor::AnchorLoaderClosures, String> {
     sceneworks_core::memory_anchor::load_anchor_loader_closures(
@@ -842,10 +857,6 @@ pub(super) fn packaged_anchor_loader_closures(
     .map_err(|error| format!("packaged anchor loader closures: {error}"))
 }
 
-/// The runner's currency rule, restated for the store the adapter refuses from
-/// (`measure-memory-catalog.mjs` `readExceededBounds`): current iff the lane is declared and the
-/// declared digest equals the bound's. An undeclared lane is NOT current — exactly as the runner
-/// reads it — so a bound on a lane the declarations no longer name is re-measured, not refused.
 pub(super) fn exceeded_bound_is_current(
     bound: &sceneworks_core::memory_anchor::ExceededBound,
     closures: &sceneworks_core::memory_anchor::AnchorLoaderClosures,
@@ -854,51 +865,6 @@ pub(super) fn exceeded_bound_is_current(
         == Some(bound.source.loader_closure_digest.as_str())
 }
 
-/// PRODUCTION'S measured-lower-bound refusal, mirrored on the capture side (sc-22738, epic 22723).
-///
-/// THE INCIDENT THIS EXISTS FOR. `bernini:bf16:mlx` at 848x480x49 was admitted by production,
-/// rendered for 72 minutes on a 128 GiB Mac, and was killed by the harness's footprint watchdog at
-/// 97,147,294,328 bytes — still climbing, mid-VAE-decode. Nothing in the pipeline learned anything:
-/// the capture stamped nothing, and the next campaign would have queued the identical render. Now
-/// the stop is packaged as an [`sceneworks_core::memory_anchor::ExceededBound`], and this check —
-/// at the ONE seam every arm passes through, before any provider is named or any weight is
-/// touched — refuses the re-run in seconds instead of burning another 72 minutes and putting the
-/// host's GPU at risk again.
-///
-/// It is not a measurement gate (epic 22723 E5). It refuses exactly one thing: re-running a render
-/// this host has already proven it cannot finish UNDER THE LOADER CLOSURE THIS RUN LOADS. A host
-/// large enough to carry the bound is admitted and measures normally, and so is every cell no hard
-/// stop has ever bounded — which is all of them until one is.
-///
-/// ONLY A CURRENT BOUND REFUSES HERE — THIS IS TOOLING, NOT THE RUNTIME (sc-22738). The runner
-/// (`measure-memory-catalog.mjs`, `readExceededBounds`/`classifyAnchor`) and this seam state ONE
-/// contract: a bound whose `source.loaderClosureDigest` still equals the digest
-/// `config/anchor-loader-closures.json` declares for its `(model, lane)` at the pinned inference
-/// revision is CURRENT — the cell classifies `exceeded_current`, is never scheduled, and is refused
-/// here in milliseconds if a campaign hands it over anyway. A bound that has STALED — the loader
-/// closure moved under a pin bump or a closure edit — classifies nothing in the runner and refuses
-/// nothing here: the capture proceeds under the footprint watchdog, and its outcome SUPERSEDES the
-/// bound as evidence (a completed capture retires it in `extract-memory-anchors.mjs`; a new stop
-/// records a new bound at the new closure). Before this conjunct existed the runner listed a
-/// stale-bounded cell `runnable` and this seam refused it on `ExceededBound::refuses_host` alone,
-/// so the runner reported `capture_failed` (`bernini_image:bf16:mlx` at e16c6a55e, bound
-/// `exc-55ce757827be31846a13` recorded at 3b922bac6) and NO bound could ever be lifted by
-/// re-measurement after an engine fix — which is the only mechanism the standing rule leaves for
-/// lifting one.
-///
-/// Production is deliberately NOT mirrored on the currency conjunct. The runtime never demotes a
-/// stale measurement: `video_admission`, `mlx_fit_gate` and `candle_memory_strategy` apply
-/// `ExceededBound::refuses_host` with no currency check and keep refusing on a stale bound until a
-/// re-measurement retires it from the store. Currency is the probe tooling's cue to re-capture,
-/// and this seam is probe tooling.
-///
-/// The budget presented is the WHOLE host less the fixed unified reserve, i.e. the most generous
-/// budget a capture could ever be given: the runner starts each anchor on a quiet machine, and a
-/// refusal must mean "not even an empty host can carry this", never "the host was busy".
-///
-/// `run` drives this over the packaged store and the packaged declarations; the tests drive it
-/// over a stated store so the decision can be graded on a stated store rather than on whatever the
-/// packaged one happens to carry at the current pin.
 pub(super) fn exceeded_bound_capture_refusal_in(
     store: &sceneworks_core::memory_anchor::MemoryAnchorStore,
     closures: &sceneworks_core::memory_anchor::AnchorLoaderClosures,
@@ -936,17 +902,16 @@ pub(super) fn exceeded_bound_capture_refusal_in(
         Some("diffvae") => Some(sceneworks_core::memory_calibration::Ltx25Decoder::DiffVae),
         _ => None,
     };
-    // The currency conjunct is applied BEFORE the binding lookup, not after it: `binding_exceeded_bound`
-    // returns the largest footprint among the bounds that cover the request, and grading currency
-    // on that one alone would let a stale wider stop shadow a current narrower one (the current
-    // bound would then refuse nothing while the runner classified the cell `exceeded_current`).
-    // Only the store's CURRENT bounds are consulted, so the two tools answer the same question.
     let current = sceneworks_core::memory_anchor::MemoryAnchorStore {
         schema_version: store.schema_version,
         anchors: Vec::new(),
         analytic_only: Vec::new(),
         component_deltas: Vec::new(),
+        regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: store
             .exceeded_bounds
             .iter()
@@ -957,8 +922,6 @@ pub(super) fn exceeded_bound_capture_refusal_in(
     let Some(bound) =
         current.binding_exceeded_bound(sceneworks_core::memory_anchor::ExceededBoundQuery {
             model_id,
-            // See `ExceededBoundQuery`: a capture plan carries no catalog resolution, and both
-            // omitted axes are functions of ones graded above.
             model_family: None,
             route: None,
             provider,
@@ -988,9 +951,6 @@ pub(super) fn exceeded_bound_capture_refusal_in(
     ));
     let headroom_bytes = exceeded_bound_headroom_bytes();
     let required_bytes = bound.required_bytes(headroom_bytes);
-    // The SAME predicate production applies (`ExceededBound::refuses_host`), over this host's own
-    // figures: `hardware.memoryBytes` as the physical ceiling, and that ceiling less the fixed
-    // unified reserve as the most generous budget a capture could ever be given.
     if !bound.refuses_host(hardware_bytes, budget_bytes, headroom_bytes) {
         return Ok(None);
     }

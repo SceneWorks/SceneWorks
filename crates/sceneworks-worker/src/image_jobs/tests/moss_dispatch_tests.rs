@@ -3,6 +3,7 @@ use super::super::super::moss::generate_moss_stream_with_runtime;
 use super::super::super::moss::moss_adapter_label;
 use super::super::super::moss::MossColdRequest;
 use super::super::super::moss::MossPreparation;
+use super::validate_native_moss_request;
 use super::ApiClient;
 use super::Arc;
 use super::GenerationOutput;
@@ -48,6 +49,7 @@ enum Attempt {
 }
 struct Control {
     backend: &'static str,
+    fit_mode: &'static str,
     budget: Mutex<gen_core::MemoryBudget>,
     attempt: Mutex<Attempt>,
     loads: AtomicUsize,
@@ -62,11 +64,14 @@ struct Control {
     expected_references: Mutex<Vec<(u32, u32, Vec<u8>)>>,
     use_kv_cache: AtomicBool,
     recording_request: Mutex<Option<Value>>,
+    text_batch: AtomicBool,
+    text_requests: Mutex<Vec<Value>>,
 }
 impl Control {
     fn new() -> Self {
         Self {
             backend: "candle",
+            fit_mode: "crop",
             budget: Mutex::new(gen_core::MemoryBudget {
                 total_bytes: 100,
                 committed_bytes: 30,
@@ -83,9 +88,11 @@ impl Control {
             api_cancel: false.into(),
             posts: Mutex::new(Vec::new()),
             jobs: Mutex::new(Default::default()),
-            expected_references: Mutex::new(vec![(48, 16, vec![73; 48 * 16 * 3])]),
+            expected_references: Mutex::new(vec![(16, 16, vec![73; 16 * 16 * 3])]),
             use_kv_cache: false.into(),
             recording_request: Mutex::new(None),
+            text_batch: false.into(),
+            text_requests: Mutex::new(vec![]),
         }
     }
     fn committed(&self, bytes: u64) {
@@ -131,7 +138,12 @@ impl Control {
         let options: gen_core::moss_image::MossImageOptions =
             serde_json::from_value(expected["advanced"]["mossImage"].clone()).unwrap();
         assert_eq!(
-            request.moss_image.as_ref().unwrap(),
+            request
+                .extensions
+                .moss_image
+                .as_ref()
+                .and_then(|ext| ext.options.as_ref())
+                .unwrap(),
             &options,
             "all authored native options"
         );
@@ -196,6 +208,12 @@ impl MossStreamRuntime for FixtureRuntime {
     fn cold_peak(&self, input: MossColdRequest<'_>) -> WorkerResult<u64> {
         input.spec.validate_prepared_file_pins().unwrap();
         assert_eq!(input.resolved.acceleration, MossImageAcceleration::Off);
+        if self.control.text_batch.load(Ordering::SeqCst) {
+            assert!(!input.edit);
+            validate_native_moss_request(input.variant, input.native)
+                .map_err(|e| crate::classify_engine_error("native text admission", e))?;
+            return Ok(20 + u64::from(input.total_count) * 20);
+        }
         assert_eq!(input.total_count, 1);
         if self
             .control
@@ -226,7 +244,13 @@ impl MossStreamRuntime for FixtureRuntime {
                 .unwrap();
             let request = gen_core_moss_image::moss_image_edit::edit_request(input.native).unwrap();
             assert_eq!(
-                request.moss_image.unwrap().acceleration,
+                request
+                    .extensions
+                    .moss_image
+                    .as_ref()
+                    .and_then(|ext| ext.options.as_ref())
+                    .unwrap()
+                    .acceleration,
                 MossImageAcceleration::Off
             );
             self.control
@@ -256,20 +280,25 @@ impl Generator for TransactionProbe {
     fn validate(&self, request: &GenerationRequest) -> gen_core::Result<()> {
         self.inner.validate(request)
     }
-    fn moss_image_owned_weight_bytes(&self) -> Option<u64> {
+    fn retained_weight_bytes(&self) -> Option<u64> {
         Some(20)
     }
-    fn moss_image_edit_request_peak(
-        &self,
-        request: &GenerationRequest,
-        inputs: gen_core::moss_image_edit::MossImageEditInputs<'_>,
-    ) -> gen_core::Result<u64> {
+    fn request_memory_peak(&self, request: &GenerationRequest) -> gen_core::Result<Option<u64>> {
+        let Some(edit_req) = request
+            .extensions
+            .moss_image
+            .as_ref()
+            .and_then(|ext| ext.edit.as_ref())
+        else {
+            return Ok(None);
+        };
+        let inputs = edit_req.as_inputs();
         if self
             .control
             .check_recording_request(request, inputs, false)?
         {
             self.control.warm.fetch_add(1, Ordering::SeqCst);
-            return Ok(73);
+            return Ok(Some(73));
         }
         assert_eq!(
             inputs.advanced.negative_prompts.unwrap(),
@@ -281,7 +310,7 @@ impl Generator for TransactionProbe {
         *self.inner.expected_edit_inputs.borrow_mut() =
             self.control.expected_references.lock().unwrap().clone();
         self.inner.expected_edit_cache.set(inputs.use_kv_cache);
-        self.inner.moss_image_edit_request_peak(request, inputs)
+        self.inner.edit_request_peak(request, inputs).map(Some)
     }
     fn generate(
         &self,
@@ -293,12 +322,67 @@ impl Generator for TransactionProbe {
             "ordinary fallback must never serve this edit".into(),
         ))
     }
-    fn generate_moss_image_edit(
+    fn generate_with_report(
         &self,
         request: &GenerationRequest,
-        inputs: gen_core::moss_image_edit::MossImageEditInputs<'_>,
         progress: &mut dyn FnMut(Progress),
-    ) -> gen_core::Result<MossImageAdvancedOutput> {
+    ) -> gen_core::Result<gen_core::GenerationReport> {
+        if self.control.text_batch.load(Ordering::SeqCst) {
+            validate_native_moss_request(MossImageVariant::Sft, request)?;
+            self.control.text_requests.lock().unwrap().push(json!({
+                "prompts":request.prompt_batch,"seed":request.seed,"count":request.count
+            }));
+            self.control.renders.fetch_add(1, Ordering::SeqCst);
+            // Simulate another user's allocation after the first chunk: the next chunk must shrink.
+            self.control.committed(50);
+            progress(Progress::Step {
+                current: 1,
+                total: 1,
+            });
+            if *self.control.attempt.lock().unwrap() == Attempt::CancelAfterOutput {
+                request.cancel.cancel();
+            }
+            let len = request.prompt_batch.len().max(1) * request.count as usize;
+            let mut data = super::completed_receipt_for(request, MossImageVariant::Sft)
+                .data()
+                .clone();
+            data.samples = (0..len)
+                .map(|index| gen_core::moss_image::MossImageSampleReceipt {
+                    seed: request.seed.map(|seed| seed.wrapping_add(index as u64)),
+                    noise_sha256: "a".repeat(64),
+                })
+                .collect();
+            data.conditioning =
+                vec![data.conditioning[0].clone(); request.prompt_batch.len().max(1)];
+            data.images_per_prompt = request.count;
+            data.latent_shape[0] = len;
+            let receipt = gen_core::moss_image::MossImageExecutionReport::new(data)?;
+            let mut report = gen_core::GenerationReport::from_output(GenerationOutput::Images(
+                (0..len)
+                    .map(|_| Image {
+                        width: 16,
+                        height: 16,
+                        pixels: vec![0; 768],
+                    })
+                    .collect(),
+            ));
+            report.family_report = Some(gen_core::FamilyExecutionReport::MossImage(Box::new(
+                receipt,
+            )));
+            return Ok(report);
+        }
+        let Some(edit_req) = request
+            .extensions
+            .moss_image
+            .as_ref()
+            .and_then(|ext| ext.edit.as_ref())
+        else {
+            self.control.ordinary.fetch_add(1, Ordering::SeqCst);
+            return Err(gen_core::Error::Unsupported(
+                "ordinary fallback must never serve this edit".into(),
+            ));
+        };
+        let inputs = edit_req.as_inputs();
         if self
             .control
             .check_recording_request(request, inputs, true)?
@@ -318,9 +402,7 @@ impl Generator for TransactionProbe {
         let attempt = *self.control.attempt.lock().unwrap();
         self.inner.failure.set(attempt == Attempt::Fail);
         self.inner.cancel.set(attempt == Attempt::CancelAfterOutput);
-        let mut output = self
-            .inner
-            .generate_moss_image_edit(request, inputs, progress)?;
+        let mut output = self.inner.run_edit(request, inputs, progress)?;
         match attempt {
             Attempt::MissingReport => *self.inner.edit_report.borrow_mut() = None,
             Attempt::WrongReferenceReceipt => {
@@ -352,13 +434,16 @@ impl Generator for TransactionProbe {
             }
             _ => {}
         }
-        Ok(output)
-    }
-    fn moss_image_edit_execution_report(
-        &self,
-    ) -> Option<gen_core::moss_image_edit::MossImageEditExecutionReport> {
-        self.control.reads.fetch_add(1, Ordering::SeqCst);
-        self.inner.moss_image_edit_execution_report()
+        let mut report = gen_core::GenerationReport::from_output(output.into());
+        if !request.cancel.is_cancelled() {
+            self.control.reads.fetch_add(1, Ordering::SeqCst);
+            report.family_report = self
+                .inner
+                .take_edit_report()
+                .map(|r| gen_core::FamilyExecutionReport::MossImageEdit(Box::new(r)));
+            report.adapter_apply_reports = self.inner.take_adapter_reports();
+        }
+        Ok(report)
     }
 }
 
@@ -452,6 +537,7 @@ async fn dispatch_attempt(
         "prompt":"blue cup","width":16,"height":16,"count":1,"modelManifestEntry":manifest,
         "advanced":{"mossImage":{"acceleration":"off"}}});
     if edit {
+        payload["fitMode"] = json!(control.fit_mode);
         payload["referenceAssetIds"] = json!(references);
         payload["advanced"]["mossImageAdvanced"] = json!({"negativePrompts":["fixture negative"]});
         payload["advanced"]["mossImageEdit"] = json!({"reference_max_edge":32,"use_kv_cache":control.use_kv_cache.load(Ordering::SeqCst)});
@@ -479,7 +565,8 @@ async fn dispatch_payload(
     job["projectId"] = payload["projectId"].clone();
     job["payload"] = payload.clone();
     let job: JobSnapshot = serde_json::from_value(job).unwrap();
-    let mut request = ImageRequest::from_payload(payload.as_object().unwrap());
+    let authored = payload.as_object().unwrap();
+    let mut request = ImageRequest::from_resolved(authored, authored).unwrap();
     if request.model_manifest_entry.is_empty() {
         // Test-owned source metadata stays separate from the shared submitted request.
         request.model_manifest_entry = json!({"limits":{"minDimension":16},"conditionalComponents":[{
@@ -489,7 +576,7 @@ async fn dispatch_payload(
     }
     let plan = ImagePlan::with_count_and_adapter(
         &request,
-        1,
+        request.image_count(),
         moss_adapter_label(model, backend),
         Some(Arc::new(job.payload.clone())),
     );
@@ -599,6 +686,9 @@ async fn water_bottle_request_reaches_native_edit_with_exact_selected_photo() {
         normalized, fixture,
         "only owned project/asset identifiers are substituted"
     );
+    // Reproduce this historical fixture's unframed engine input with explicit legacy Stretch.
+    // Its recorded request, photo bytes and digests remain unmodified; this live test adds Fit.
+    payload["fitMode"] = json!("stretch");
     std::fs::write(
         settings.data_dir.join("synthetic-provider.bin"),
         b"recording-provider-source",
@@ -675,8 +765,17 @@ async fn exercise_candle_moss_dispatch(variant: MossImageVariant) {
         ("HF_HOME", hub.to_str().unwrap()),
         ("HUGGINGFACE_HUB_CACHE", hub.to_str().unwrap()),
     ]);
-    {
-        let control = Arc::new(Control::new());
+    for fit_mode in ["crop", "pad"] {
+        let control = Arc::new(Control {
+            fit_mode,
+            ..Control::new()
+        });
+        if fit_mode == "pad" {
+            // 48x16 contained in 16x16 is 16x5, centered with five black rows above.
+            let mut pixels = vec![0; 16 * 16 * 3];
+            pixels[5 * 16 * 3..10 * 16 * 3].fill(73);
+            *control.expected_references.lock().unwrap() = vec![(16, 16, pixels)];
+        }
         let (url, server) = transaction_api(control.clone()).await;
         let mut settings = Settings::for_test(temp.path().join(variant.provider_id()));
         settings.api_url = url;
@@ -744,7 +843,7 @@ async fn exercise_candle_moss_dispatch(variant: MossImageVariant) {
         let report = &writes[0]["rawAdapterSettings"][sceneworks_core::moss_image::EDIT_REPORT_KEY];
         assert_eq!(
             report["references"][0]["original_dimensions"],
-            json!([48, 16])
+            json!([16, 16])
         );
         assert_eq!(report["reference_max_edge"], 32);
         assert_eq!(report["use_kv_cache"], false);
@@ -760,11 +859,17 @@ async fn exercise_candle_moss_dispatch(variant: MossImageVariant) {
         assert!(Path::new(&project.path)
             .join(writes[0]["mediaPath"].as_str().unwrap())
             .is_file());
+        // SW-7059 (§4.4): non-terminal Running updates emit slim progress on the candle
+        // backend without streaming `assetWrites` before authoritative terminal commit.
         assert!(control.posts.lock().unwrap().iter().any(|p| p["job"] == job
             && p["body"]["backend"] == "candle"
-            && p["body"]["result"]["assetWrites"]
-                .as_array()
-                .is_some_and(|v| v.len() == 1)));
+            && p["body"]["status"] == "running"));
+        assert!(
+            !control.posts.lock().unwrap().iter().any(|p| p["job"] == job
+                && p["body"]["result"]["assetWrites"]
+                    .as_array()
+                    .is_some_and(|v| !v.is_empty()))
+        );
 
         // This peak cannot fit cold (73 > 60), but the same live cache entry owns 20 bytes.
         control.committed(30);
@@ -876,6 +981,141 @@ async fn candle_moss_sft_dispatch_runs_real_cache_admission_events_and_reentry()
     exercise_candle_moss_dispatch(MossImageVariant::Sft).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_text_batch_splits_with_resident_credit_and_rechecks_each_chunk() {
+    let temp = tempfile::tempdir().unwrap();
+    let control = Arc::new(Control::new());
+    control.text_batch.store(true, Ordering::SeqCst);
+    let (url, server) = transaction_api(control.clone()).await;
+    let mut settings = Settings::for_test(temp.path().join("worker"));
+    settings.api_url = url;
+    settings.access_token = None;
+    settings.backend_candle_enabled = true;
+    let project = ProjectStore::new(settings.data_dir.clone(), "test")
+        .create_project("Memory bounded native batch")
+        .unwrap();
+    std::fs::write(
+        settings.data_dir.join("synthetic-provider.bin"),
+        b"synthetic-source-a",
+    )
+    .unwrap();
+    let (cache, join) = crate::generator_cache::GeneratorCacheHandle::isolated();
+    let runtime = Arc::new(FixtureRuntime {
+        control: control.clone(),
+        cache: cache.clone(),
+    });
+    let payload = json!({
+        "projectId":project.id,"model":"moss_image_sft","mode":"text_to_image",
+        "prompt":"first","prompts":["first","second","third"],"count":2,
+        "width":16,"height":16,"seed":42,"advanced":{"steps":1,"mossImage":{"max_sequence_length":3}}
+    });
+    let (result, writes, _) = dispatch_payload(
+        &settings,
+        Path::new(&project.path),
+        payload.clone(),
+        MossImageVariant::Sft,
+        runtime.clone(),
+        control.clone(),
+    )
+    .await;
+    result.unwrap();
+    assert_eq!(writes.len(), 6);
+    assert_eq!(
+        *control.text_requests.lock().unwrap(),
+        vec![
+            json!({"prompts":["first","first","second"],"seed":42,"count":1}),
+            json!({"prompts":["second","third"],"seed":45,"count":1}),
+            json!({"prompts":["third"],"seed":47,"count":1}),
+        ]
+    );
+    assert_eq!(control.loads.load(Ordering::SeqCst), 1);
+
+    control.committed(30);
+    control.text_requests.lock().unwrap().clear();
+    let (result, writes, _) = dispatch_payload(
+        &settings,
+        Path::new(&project.path),
+        payload.clone(),
+        MossImageVariant::Sft,
+        runtime.clone(),
+        control.clone(),
+    )
+    .await;
+    result.unwrap();
+    assert_eq!(writes.len(), 6);
+    assert_eq!(
+        control.text_requests.lock().unwrap()[0]["prompts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        control.loads.load(Ordering::SeqCst),
+        1,
+        "warm chunks reuse this exact provider"
+    );
+
+    // A whole batch that fits keeps its native images-per-prompt shape at the render boundary.
+    control.budget.lock().unwrap().total_bytes = 200;
+    control.committed(30);
+    control.text_requests.lock().unwrap().clear();
+    let (result, writes, _) = dispatch_payload(
+        &settings,
+        Path::new(&project.path),
+        payload.clone(),
+        MossImageVariant::Sft,
+        runtime.clone(),
+        control.clone(),
+    )
+    .await;
+    result.unwrap();
+    assert_eq!(writes.len(), 6);
+    assert_eq!(
+        *control.text_requests.lock().unwrap(),
+        vec![json!({"prompts":["first","second","third"],"seed":42,"count":2})]
+    );
+    assert_eq!(control.loads.load(Ordering::SeqCst), 1);
+    control.budget.lock().unwrap().total_bytes = 100;
+
+    // A warm retry cannot render if even one image no longer fits, or borrow extra ownership.
+    control.committed(90);
+    let renders = control.renders.load(Ordering::SeqCst);
+    let (result, writes, _) = dispatch_payload(
+        &settings,
+        Path::new(&project.path),
+        payload.clone(),
+        MossImageVariant::Sft,
+        runtime.clone(),
+        control.clone(),
+    )
+    .await;
+    assert!(result.unwrap_err().to_string().contains("already credited"));
+    assert!(writes.is_empty());
+    assert_eq!(control.renders.load(Ordering::SeqCst), renders);
+
+    // Cancellation during a chunk publishes no outputs from that chunk and starts no next one.
+    control.committed(30);
+    *control.attempt.lock().unwrap() = Attempt::CancelAfterOutput;
+    let (result, writes, _) = dispatch_payload(
+        &settings,
+        Path::new(&project.path),
+        payload,
+        MossImageVariant::Sft,
+        runtime.clone(),
+        control.clone(),
+    )
+    .await;
+    assert!(matches!(result, Err(WorkerError::Canceled(_))));
+    assert!(writes.is_empty());
+    assert_eq!(control.renders.load(Ordering::SeqCst), renders + 1);
+    drop(runtime);
+    drop(cache);
+    join.join().unwrap();
+    server.abort();
+    let _ = server.await;
+}
+
 async fn exercise_multi_reference_dispatch(variant: MossImageVariant, backend: &'static str) {
     use sha2::Digest;
     let temp = tempfile::tempdir().unwrap();
@@ -924,7 +1164,8 @@ async fn exercise_multi_reference_dispatch(variant: MossImageVariant, backend: &
                 .unwrap()
                 .to_owned(),
         );
-        images.push((width, height, vec![pixel; (width * height * 3) as usize]));
+        // Each differently shaped owned source reaches the provider on the selected 16x16 canvas.
+        images.push((16, 16, vec![pixel; 16 * 16 * 3]));
     }
     std::fs::write(
         settings.data_dir.join("synthetic-provider.bin"),
@@ -1065,7 +1306,7 @@ async fn exercise_multi_reference_dispatch(variant: MossImageVariant, backend: &
     assert_eq!(
         writes[0]["rawAdapterSettings"][sceneworks_core::moss_image::EDIT_REPORT_KEY]["references"]
             [0]["original_dimensions"],
-        json!([32, 32])
+        json!([16, 16])
     );
     assert_eq!(control.loads.load(Ordering::SeqCst), 1);
     let before = (

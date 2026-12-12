@@ -51,6 +51,15 @@ describe("useTraining deleteTrainingDataset", () => {
     container.remove();
   });
 
+  it("moves a dataset with its observed revision and refreshes the source workspace", async () => {
+    apiFetchMock.mockResolvedValueOnce({ id: "a/b", projectId: "project_b" }).mockResolvedValueOnce([]);
+    await act(async () => latest.moveTrainingDataset("a/b", "project_b", 7));
+    expect(apiFetchMock).toHaveBeenNthCalledWith(1, "/api/v1/projects/project_a/training/datasets/a%2Fb/move", "token", {
+      method: "POST", body: JSON.stringify({ destinationProjectId: "project_b", expectedVersion: 7 }),
+    });
+    expect(apiFetchMock).toHaveBeenNthCalledWith(2, "/api/v1/projects/project_a/training/datasets", "token", expect.any(Object));
+  });
+
   it("issues a DELETE for the dataset, then refreshes the list", async () => {
     // Seed a two-dataset list so a successful refresh visibly replaces state.
     await act(async () => {
@@ -96,6 +105,43 @@ describe("useTraining deleteTrainingDataset", () => {
     expect(apiFetchMock.mock.calls[0][2].method).toBe("POST");
     expect(apiFetchMock.mock.calls[0][2].body).toBeInstanceOf(FormData);
     expect(apiFetchMock.mock.calls[1][0]).toBe("/api/v1/projects/project_a/training/datasets");
+  });
+
+  it("removes a prepared bundle with a DELETE to the encoded item endpoint and refreshes (SW-7468)", async () => {
+    const updated = { id: "ds/a", items: [{ id: "item/b" }] };
+    apiFetchMock.mockResolvedValueOnce(updated);
+    apiFetchMock.mockResolvedValueOnce([]);
+
+    let result;
+    await act(async () => {
+      result = await latest.removeLtxPreparedBundle("ds/a", "item/b");
+    });
+
+    expect(result).toEqual(updated);
+    expect(apiFetchMock.mock.calls[0]).toEqual([
+      "/api/v1/projects/project_a/training/datasets/ds%2Fa/items/item%2Fb/ltx-prepared-bundle",
+      "token",
+      { method: "DELETE" },
+    ]);
+    expect(apiFetchMock.mock.calls[1][0]).toBe("/api/v1/projects/project_a/training/datasets");
+  });
+
+  it("removes a subject mask with a DELETE and answers with the report (SW-7468)", async () => {
+    const report = { datasetId: "ds/a", total: 1, masked: 0, items: [{ itemId: "item/b", hasMask: false }] };
+    apiFetchMock.mockResolvedValueOnce(report);
+
+    let result;
+    await act(async () => {
+      result = await latest.removeTrainingDatasetSubjectMask("ds/a", "item/b");
+    });
+
+    expect(result).toEqual(report);
+    expect(apiFetchMock.mock.calls).toEqual([[
+      "/api/v1/projects/project_a/training/datasets/ds%2Fa/items/item%2Fb/subject-mask",
+      "token",
+      { method: "DELETE" },
+    ]]);
+    await expect(latest.removeTrainingDatasetSubjectMask("ds/a")).rejects.toThrow("Save the dataset before removing a subject mask.");
   });
 
   it("encodes the dataset id in the request path", async () => {

@@ -73,42 +73,47 @@ fn seed_review_models(harness: &Harness) {
         std::fs::create_dir_all(path.parent().unwrap()).expect("fixture model directory");
         std::fs::write(path, bytes).expect("fixture model file");
     };
-    let review_root = huggingface_repo_cache_path(
-        &harness.temp_dir.path().join("data"),
+    // SenseNova's q4 tier is the MLX re-host on macOS and its Candle twin on Windows/Linux
+    // (SW-7285); seed both, as for MiniMax below.
+    for repo in [
         "SceneWorks/sensenova-u1-8b-mlx",
-    )
-    .expect("fixture repo path")
-    .join("snapshots/fixture/q4");
-    for file in ["model.safetensors", "config.json", "tokenizer.json"] {
-        write(&review_root.join(file), b"fixture");
+        "SceneWorks/sensenova-u1-8b-candle",
+    ] {
+        let review_root = huggingface_repo_cache_path(&harness.temp_dir.path().join("data"), repo)
+            .expect("fixture repo path")
+            .join("snapshots/fixture/q4");
+        for file in ["model.safetensors", "config.json", "tokenizer.json"] {
+            write(&review_root.join(file), b"fixture");
+        }
     }
-    let tier_root = huggingface_repo_cache_path(
-        &harness.temp_dir.path().join("data"),
-        "SceneWorks/minimax-h3-mlx",
-    )
-    .expect("fixture video repo path")
-    .join("snapshots/fixture/q4");
-    let index = br#"{"weight_map":{"fixture":"model-00001-of-00001.safetensors"}}"#;
-    for partition in ["transformer", "transformer_ref"] {
-        write(&tier_root.join(partition).join("config.json"), b"{}");
+    // The q4 tier lives in the MLX-affine rehost on macOS and in the Candle-native GGML rehost on
+    // Windows/Linux; seed both so the fixture is complete whichever platform runs the review.
+    for repo in ["SceneWorks/minimax-h3-mlx", "SceneWorks/minimax-h3-candle"] {
+        let tier_root = huggingface_repo_cache_path(&harness.temp_dir.path().join("data"), repo)
+            .expect("fixture video repo path")
+            .join("snapshots/fixture/q4");
+        let index = br#"{"weight_map":{"fixture":"model-00001-of-00001.safetensors"}}"#;
+        for partition in ["transformer", "transformer_ref"] {
+            write(&tier_root.join(partition).join("config.json"), b"{}");
+            write(
+                &tier_root
+                    .join(partition)
+                    .join("diffusion_pytorch_model.safetensors.index.json"),
+                index,
+            );
+            write(
+                &tier_root
+                    .join(partition)
+                    .join("model-00001-of-00001.safetensors"),
+                b"fixture",
+            );
+        }
+        write(&tier_root.join("text_encoder/config.json"), b"{}");
         write(
-            &tier_root
-                .join(partition)
-                .join("diffusion_pytorch_model.safetensors.index.json"),
+            &tier_root.join("text_encoder/model.safetensors.index.json"),
             index,
         );
-        write(
-            &tier_root
-                .join(partition)
-                .join("model-00001-of-00001.safetensors"),
-            b"fixture",
-        );
     }
-    write(&tier_root.join("text_encoder/config.json"), b"{}");
-    write(
-        &tier_root.join("text_encoder/model.safetensors.index.json"),
-        index,
-    );
 
     let shared_root = huggingface_repo_cache_path(
         &harness.temp_dir.path().join("data"),
@@ -2142,7 +2147,8 @@ async fn preflight_refuses_a_worker_row_that_advertises_image_vqa_but_is_offline
         "the refusal must name the row that fooled the old check: {message}"
     );
 
-    // A live row of the same shape passes.
+    // A live row of the same shape passes. Reviving the offline row republishes its (empty)
+    // claim set, as the real worker does: going offline dropped it.
     let (status, _) = crate::tests::support::request(
         harness.app.clone(),
         "POST",
@@ -2150,6 +2156,7 @@ async fn preflight_refuses_a_worker_row_that_advertises_image_vqa_but_is_offline
         serde_json::json!({
             "status": "idle", "loadedModels": [],
             "utilization": { "memoryTotalMb": 128 * 1024 },
+            "portableSourceClaims": [],
         }),
     )
     .await;

@@ -1,11 +1,16 @@
+import { jobFailureMessage } from "../generationRefusal.js";
 import { formatMiB } from "../formatting.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
+import ExactReplayAction from "../components/ExactReplayAction.jsx";
 import { terminalStatuses } from "../constants.js";
 import { GPU_REQUIRED_JOB_TYPES, NON_GPU_JOB_TYPES, pendingStatuses } from "../jobTypes.js";
 import { useAppContext } from "../context/AppContext.js";
 import { resolveJobResultAssets } from "../jobResultAssets.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { queueHelp } from "./queue.help.js";
 
 function formatJobType(type) {
   return String(type ?? "job").replaceAll("_", " ");
@@ -97,7 +102,7 @@ function activeDependencyFor(job, jobs) {
 
 function jobWaitingMessage(job, workers, jobs) {
   if (job.status !== "queued") {
-    return job.error ?? job.message;
+    return jobFailureMessage(job);
   }
   const dependency = activeDependencyFor(job, jobs);
   if (dependency) {
@@ -319,6 +324,11 @@ export function QueueScreen() {
       return next;
     });
   };
+  // The help icon opens Move to top while jobs are ticked, else Project while it filters (SW-7504).
+  useHelpSubView(queueHelp, {
+    prioritize: selectedJobIds.size > 0 ? "selected" : null,
+    project: projectFilter && projectFilter !== "all" ? "filtered" : null,
+  });
   const moveSelectedToTop = async () => {
     if (!prioritizeJobs || selectedJobIds.size === 0 || prioritizing) return;
     const jobIds = orderedJobs
@@ -387,6 +397,7 @@ export function QueueScreen() {
           <div className="worker-card">
             <strong>No GPU workers registered</strong>
             <span>Start a GPU worker to claim generation jobs.</span>
+            <HelpLink anchor="gpu-workers" topic="queue">About GPU workers</HelpLink>
           </div>
         ) : (
           gpuWorkers.map((worker) => <WorkerCard key={worker.id} worker={worker} />)
@@ -394,7 +405,7 @@ export function QueueScreen() {
       </div>
 
       <div className="queue-priority-toolbar">
-        <span>Prompt refinement moves to the front automatically. Select waiting jobs to prioritize them.</span>
+        <span>Image Editor and language-model jobs move to the front automatically. Select waiting jobs to prioritize them.</span>
         <button
           className="queue-move-to-top"
           disabled={selectedJobIds.size === 0 || prioritizing || !prioritizeJobs}
@@ -407,7 +418,10 @@ export function QueueScreen() {
 
       <div className="job-list">
         {orderedJobs.length === 0 ? (
-          <div className="empty-panel">No jobs in this view</div>
+          <div className="empty-panel">
+            No jobs in this view{" "}
+            <HelpLink anchor="project" topic="queue">Why the list can be empty</HelpLink>
+          </div>
         ) : (
           orderedJobs.map((job) => {
             const message = jobWaitingMessage(job, workers, jobs);
@@ -445,12 +459,14 @@ export function QueueScreen() {
                   onClear={clearJob ? (j) => clearJob(j) : undefined}
                   onRetry={(j, payload) => jobAction(j, "retry", { body: payload ?? {} })}
                   onFreshRetry={(j, payload) => jobAction(j, "retry", { body: payload ?? {} })}
+                  onContinueTraining={(j, additionalSteps) => jobAction(j, "continue-training", { body: { additionalSteps } })}
                   onDuplicate={(j, computePolicy) => jobAction(j, "duplicate", {
                     body: computePolicy ? {
                       payloadChanges: { yue2: { ...j.payload.yue2, computePolicy, precision: undefined } },
                     } : undefined,
                   })}
                   hideOpenQueue
+                  extraActions={<ExactReplayAction key={job.id} job={enrichedJob} onExactReplay={(j) => jobAction(j, "exact-replay")} />}
                 />
               </div>
             );

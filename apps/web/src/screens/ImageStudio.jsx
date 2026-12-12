@@ -1,3 +1,6 @@
+import { useAppDomainValue } from "../context/useAppDomainValue.js";
+import { createPromptComposer, createImageRequestBuilder, createBatchMagicExpand, createBatchExpansion, imageDatasetSourceSettings } from "./imageStudio/imageRequestPlan.js";
+import { loopUtilityModel } from "../loopUtility.js";
 import { useAppearance } from "../hooks/useAppearance.js";
 import { composeNegativePrompt } from "../data/appearanceCatalog.js";
 import { useMediaTicket } from "../hooks/useMediaTicket.js";
@@ -5,38 +8,46 @@ import { useStudioAdvancedSettings } from "../hooks/useStudioAdvancedSettings.js
 import { useStudioPromptGuide } from "../hooks/useStudioPromptGuide.js";
 import { StudioPromptGuide, CharacterLookFields } from "../components/StudioFields.jsx";
 import { useSamplerControls } from "../hooks/useSamplerControls.js";
-import { preferredOption, preferredResolution, formatResolutionLabel } from "../studioDefaults.js";
-import { ImageAdvancedPanel } from "./imageStudio/ImageAdvancedPanel.jsx";
+import { preferredOption, preferredResolution } from "../studioDefaults.js";
 import { ImagePromptComposer } from "./imageStudio/ImagePromptComposer.jsx";
-import { ImageGenerationSettings } from "./imageStudio/ImageGenerationSettings.jsx";
+import { ImageModelSettings } from "./imageStudio/ImageModelSettings.jsx";
+import { imageSettingsTabFromSnapshot, imageSettingsTabSummaries } from "./imageStudio/imageSettingsTabs.js";
+import { StudioSettingsTabs } from "../components/StudioSettingsTabs.jsx";
+import {
+  GeneratedOptionControl,
+  GeneratedOptionDisclosure,
+} from "../optionPanels/GeneratedOptionControl.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { IMAGE_OPTION_REGISTRY } from "../optionPanels/imageSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
+import { IMAGE_CUSTOM_RENDERERS } from "./imageStudio/imageOptionRenderers.jsx";
+import "./imageStudio/ImageStudioLayout.css";
 import { ImageReviewPanel } from "./imageStudio/ImageReviewPanel.jsx";
 import { useStructuredPrompt } from "./imageStudio/useStructuredPrompt.js";
 import { useMossImageTransition } from "./imageStudio/useMossImageTransition.js";
 import { useMossImageState } from "./imageStudio/useMossImageState.js";
 import { useImageRecipeReplay } from "./imageStudio/useImageRecipeReplay.js";
 import { useImageBatchRun } from "./imageStudio/useImageBatchRun.js";
+import { useDatasetBatchState } from "./imageStudio/useDatasetBatchState.js";
 
 import { mossAdvancedIssue, mossPositivePromptIssue } from "../mossImageAdvancedValidation.js";
-import { isMossImage, mossDefaults, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
-import { MossImageEditControls } from "../components/MossImageEditControls.jsx";
+import { isMossImage, mossDefaults, mossEightStep, mossFlowSampling, mossWireOptions, mossPresetWithOrdinarySettings, mossEditWireOptions, mossEditReferenceIds, mossEditControlsError } from "../mossImage.js";
+import { Ideogram46Controls } from "../components/lazyIdeogram46Controls.js";
+import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
 import { MossReferencePicker } from "../components/MossReferencePicker.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AssetPickerField, ImageEditSourcePickerField } from "../components/AssetPicker.jsx";
+import { lazyInteraction, trackedLazy } from "../components/LazyScreen.jsx";
+import { ImageEditSourcePickerField } from "../components/AssetPicker.jsx";
 
-import { AssetMedia } from "../components/assetMedia.jsx";
+import { AssetMedia, assetUrl } from "../components/assetMedia.jsx";
 import { Icon } from "../components/Icons.jsx";
-import { AdvancedSection } from "../components/AdvancedSection.jsx";
-
-import { MultiPhaseEditor } from "../components/MultiPhaseEditor.jsx";
-import { buildTurboFinishPhases, modelSupportsMultiPhase, multiPhaseIssues as computeMultiPhaseIssues, serializePhases } from "../imageMultiPhase.js";
+import { acceleratorLora, buildTurboFinishPhases, modelSupportsMultiPhase, multiPhaseIssues as computeMultiPhaseIssues, serializePhases } from "../imageMultiPhase.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 
-import { PoseLibraryPicker } from "../components/PoseLibraryPicker.jsx";
-
-import { linkedGroupIssues, missingKeys, parsePromptResolution } from "../promptBatch.js";
+import { iterateBatch, leadingResolutionTemplate, linkedGroupIssues, missingKeys, parsePromptResolution, largestResolutionForRatio } from "../promptBatch.js";
 import {
-  dimensionConstraintMessage,
   evaluateModelDimensions,
+  dimensionConstraintMessage,
   isFlux3ReferenceRequest,
 } from "../resolutionOverride.js";
 // sc-24113. `minStepsForModel` lives in videoModelLimits.js only because video declared
@@ -45,9 +56,13 @@ import {
 
 import { OrderedReferenceList } from "../components/OrderedReferenceList.jsx";
 
-import { isFlux3LayoutModel, orderedLayoutAssetIds, reconcileLayoutReferences, moveLayoutReference, bindLayoutReferenceIds } from "../flux3Layout.js";
-import { maxReferencesForModel } from "../imageReferenceLimits.js";
+import { orderedLayoutAssetIds, reconcileLayoutReferences, moveLayoutReference, bindLayoutReferenceIds } from "../flux3Layout.js";
+import { maxReferencesForModel, referencePromptToken } from "../imageReferenceLimits.js";
+import { applyPromptHint, normalizeRefModComposition } from "../refModComposition.js";
+import { normalizeRefModSelections } from "../videoModelLimits.js";
+import { usePromptTokenInsertion } from "../hooks/usePromptTokenInsertion.js";
 import { pidDecodeHeadsUp } from "../pidDecodeNotice.js";
+import { showTransparencyToggle } from "../qwenAlpha.js";
 import { promptEnhancementAvailable } from "../promptEnhancement.js";
 
 import {
@@ -57,7 +72,7 @@ import {
   seedsNegativeInMode,
 } from "../promptSeed.js";
 import { emptyCaption, injectStyleIntoCaption, serializeCaption, validateCaption } from "../ideogramCaption.js";
-import { buildImageJobRequest, composeImageJobPrompt, imageJobReferences } from "../imageJobRequest.js";
+import { composeImageJobPrompt, imageJobReferences, imageRewriteReferenceIds } from "../imageJobRequest.js";
 import { reconcileDecoderSelection } from "../imageDecoderSelection.js";
 import { usePoseLibrary, useUserPoseLoader, poseRecordToPayload, WORKFLOW_POSE_CATEGORY } from "../poseLibrary.js";
 
@@ -117,37 +132,79 @@ function defaultCharacterPrompt(character) {
   }
 }
 import { finiteNumberOrUndefined, findModelEditLora, loraIsInstalled, serializeLora, composePreset } from "../presetUtils.js";
-import { PresetStackPreview, useGenerationStudio, useQuantTierPicker, useSavePreset } from "../components/generationStudio.jsx";
+import { useGenerationStudio, useQuantTierPicker, useSavePreset } from "../components/generationStudio.jsx";
 import { useAppContext } from "../context/AppContext.js";
 import { useBatchPromptState } from "./imageStudio/useBatchPromptState.js";
-import { resolveCfgInterval } from "./imageStudio/samplingControls.js";
+import {
+  chainedDenoisePassesDefaults,
+  chainedDenoisePassesFromRecipe,
+  h3ImageSamplerDefaults,
+  h3ImageSamplerFromRecipe,
+  lowResStartDefaults,
+  lowResStartFromRecipe,
+  nagCapabilityForModel,
+  nagDefaults,
+  nagFromRecipe,
+  pagDefaults,
+  pagFromRecipe,
+  resolveCfgInterval,
+  resolveChainedDenoisePasses,
+  resolveH3ImageSampler,
+  resolveLowResStart,
+  resolveLowResStartExecutedSteps,
+  resolveNag,
+  resolvePag,
+  supportsChainedDenoisePasses,
+  supportsH3ImageSampler,
+  supportsLowResStart,
+  supportsPag,
+} from "./imageStudio/samplingControls.js";
 import { usePidState, useStrictControlState } from "./imageStudio/useImageControlState.js";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
-import { imageBatchValidation, imageGenerateValidation } from "../imageStudioValidation.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { imageStudioHelp } from "./imageStudio/imageStudio.help.js";
+import { imageBatchValidation, imageGenerateValidation, imageDatasetBatchValidation } from "../imageStudioValidation.js";
+import { useImageReferenceStatus } from "../hooks/useImageReferenceStatus.js";
+import { useDatasetSourceAssets } from "../hooks/useDatasetSourceAssets.js";
+import { useImageRefMods } from "./imageStudio/useImageRefMods.js";
+import { applyBuiltPrompt, mergeNegativePhrases, PROMPT_FORMAT_DIRECTIVES } from "./promptBuilder/returnPrompt.js";
+import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderReturn, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
+import { jobPresetId } from "../hooks/useRefModPreset.js";
+import { useH3Expander } from "../minimaxH3ImageExpand.js";
+import { usePortableBatchFeedback, usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { useValidation } from "../validation/useValidation.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
+import { issue, summarize } from "../validation/issues.js";
 import {
   downloadOffersFor,
   imageModelUsable,
   supportedControlModes,
+  controlOverlayBaseModelFor,
   visionCaptionModelUsable,
 } from "../modelEligibility.js";
-import { ControlPanel } from "../components/ControlPanel.jsx";
 import { pidToggleVisible } from "../pidEligibility.js";
-import { allPossibleTiers, installedTiers, isBelowFloor, modelQualityFloor, nativeTierEligibility, tierPickerOptions } from "../quantTier.js";
-import { suggestTier } from "../tierSuggestion.js";
+import { allPossibleTiers, installedTiers, isBelowFloor, modelQualityFloor, nativeTierEligibility, sourcePrecisionLabel, suggestTier, tierPickerOptions } from "../quantTier.js";
 import { useHostMemory } from "../hooks/useHostMemory.js";
 import { hostMemoryGbForBackend } from "../hostMemory.js";
-import { MAX_LISTED_JOBS, PROMPT_REFINE_MODEL_ID, qwenRewriterAppliesTo, QWEN_REWRITE_I2I_MODEL_ID, QWEN_REWRITE_T2I_MODEL_ID, VISION_CAPTION_MODEL_ID } from "../constants.js";
+import { BATCH_EXPAND_MAX, H3_IMAGE_EXPAND_COPY } from "../minimaxH3ImageExpand.js";
+import { BATCH_ACTIVE_JOB_LIMIT, BATCH_RENDER_CAP, h3ImageExpanderAppliesTo, PROMPT_REFINE_MODEL_ID, qwenRewriterAppliesTo, QWEN_REWRITE_I2I_MODEL_ID, QWEN_REWRITE_T2I_MODEL_ID, VISION_CAPTION_MODEL_ID } from "../constants.js";
 import { parseResolution, pickClosestResolution } from "../resolutionMatch.js";
+import { fitResolutionToEnvelope, resolutionEnvelope, resolutionFitsEnvelope } from "../aspectResolution.js";
 import { fitsResolutionOptions } from "../resolutionMemory.js";
 
 import {
-  DEFAULT_MAC_CAPABILITIES,
-  macAvailableModels,
-  macGatingActive,
-  macModelFeatureBlock,
-} from "../macGating.js";
+  DEFAULT_CAPABILITIES,
+  activeGatingBackend,
+  availableModels as availableModelsForBackend,
+  gatingActive,
+  hiresFixUnsupported,
+  imageModelServesMode as catalogImageModelServesMode,
+  isFlux3ImageModel,
+  modelFeatureBlock,
+  servedBackend,
+} from "../modelEligibility.js";
 import { loadStudioSettings, useStudioSettingsWriter } from "../hooks/useStudioSettings.js";
 import { resolutionUniverseKey, useReferenceAspectSnap } from "../hooks/useReferenceAspectSnap.js";
 import { resolveJobResultAssets } from "../jobResultAssets.js";
@@ -155,9 +212,36 @@ import { availableUpscaleEngines as upscaleEnginesForPlatform, upscaleEngineIsRe
 import { IRIS_RESTORE_DEFAULTS, irisRestoreControls, restorePlanBodyForRenders } from "../irisRestore.js";
 
 import { FitModeControl, effectiveFitMode } from "../components/FitModeControl.jsx";
-import { StyledPromptPreview } from "../components/StyledPromptPreview.jsx";
+import { lossyAttentionPreference, resolveLossyAttention } from "../lossyAttention.js";
+import { resolveStepCache, stepCacheDefaults } from "../stepCache.js";
 import { styleHintForId, styleTextForId } from "../data/styleCatalog.js";
-import { guidanceMethodDefaultFromModel, guidanceMethodOptionsFromModel, negativePromptInertAtGuidance, guidanceIsOff, patchGridHint, nativeResolutionHint, promptTokenLimitHint } from "../samplerOptions.js";
+import { batchClipNotice, fitPromptToLimit, imagePromptCharLimit } from "../imagePromptLimit.js";
+import { fixedStepsForModel, guidanceDefaultFromModel, guidanceMethodDefaultFromModel, guidanceMethodOptionsFromModel, negativePromptInertAtGuidance, guidanceIsOff, patchGridHint, nativeResolutionHint, promptTokenLimitHint } from "../samplerOptions.js";
+
+// Fetched when its settings tab is first opened (SW-7367): only MiniMax-H3-Image shows it.
+const ImageRefModSettings = trackedLazy(() => import("./imageStudio/ImageRefModSettings.jsx"));
+
+// Load secondary settings when their tab mounts. An active Iris plan still mounts its tab while hidden.
+const ImageFinishSettings = lazyInteraction(
+  () => import("./imageStudio/ImageFinishSettings.jsx"), "ImageFinishSettings", "Upscale & finish settings",
+);
+const ImageSamplingSettings = lazyInteraction(
+  () => import("./imageStudio/ImageSamplingSettings.jsx"), "ImageSamplingSettings", "Sampling settings",
+);
+const ImageLoraSettings = lazyInteraction(
+  () => import("./imageStudio/ImageLookSettings.jsx"), "ImageLoraSettings", "LoRA settings",
+);
+const ImageStyleSettings = lazyInteraction(
+  () => import("./imageStudio/ImageLookSettings.jsx"), "ImageStyleSettings", "Style & look settings",
+);
+// Fetched when the Structure prompt tool first opens: the pose library picker and the control
+// overlay picker come with it, and most models never offer the tool (SW-F404 route budget).
+const ControlPanel = trackedLazy(() => import("../components/ControlPanel.jsx"), "ControlPanel");
+// Fetched only when Edit mode is active; keeps template corpus out of the initial Image Studio route chunk.
+const EditPromptTemplates = trackedLazy(
+  () => import("../components/EditPromptTemplates.jsx"),
+  "EditPromptTemplates",
+);
 
 // Used only for models that don't declare limits.resolutions (e.g. user-imported).
 const DEFAULT_RESOLUTION_OPTIONS = ["768x768", "1024x1024", "1280x720", "720x1280"];
@@ -182,24 +266,10 @@ const REFERENCE_TUNING_PRESET_KEYS = [
   "textStyleGain",
 ];
 
-// Above this many resolved images a batch run needs explicit confirmation, so a stray
-// value or an over-eager cross-product can't silently queue a huge job (sc-9957).
-// This is a CONFIRMATION threshold only: it never caps how many images a run may
-// resolve — an over-cap run just gets one "N images?" gate before it starts.
-const BATCH_RENDER_CAP = 100;
-// How many of a confirmed run's jobs may be in flight at once — the submit window
-// `waitForBatchSlot` holds the fan-out behind. Distinct from BATCH_RENDER_CAP: when the
-// two were one constant, confirming a 250-image run queued 100 jobs and then held the
-// remaining 150 until the first 100 finished, because the window could only refill as
-// jobs settled. The window only bounds the client's in-flight id set (the worker stays
-// serial either way), so it is the queue depth the app can hold and show — a run at or
-// under it queues in full the moment it is confirmed, and a larger run feeds in windows
-// of that size.
-const BATCH_ACTIVE_JOB_LIMIT = MAX_LISTED_JOBS;
-// A styled Cartesian batch can be enormous even though its queue state remains bounded.
-// Yield after this many preflight prompts so the run state commits and Stop can interrupt
-// a clean (no-overage) stream before we ever reach its Cartesian suffix.
-const BATCH_PREFLIGHT_YIELD_INTERVAL = BATCH_RENDER_CAP;
+// The batch render cap and active-job limit are shared with Video and Character Studio
+// (constants.js, SW-7479).
+// How many resolved batch prompts the length note inspects (it is a note, not a gate).
+const BATCH_CLIP_SCAN_LIMIT = 5000;
 
 // Fold any mode the tabs no longer expose (a legacy `style_variations` snapshot,
 // an unknown value) back to text_to_image so a restored studio never lands on a
@@ -248,6 +318,8 @@ export function ImageStudio() {
     // global: a ReferenceError at render in a module that is not in strict-undefined territory only
     // because eslint caught it first. Destructured here, beside the sibling it mirrors.
     qwenRewritePrompt,
+    // SW-7102: MiniMax-H3-Image's prompt expander, the same review-and-accept shape.
+    h3ImageExpandPrompt,
     magicPrompt,
     imageCaption,
     imageDescribe,
@@ -264,6 +336,7 @@ export function ImageStudio() {
     token = "",
     modelCatalogStatus = "ready",
     jobs = [],
+    backgroundImageBatch,
     importAsset,
     latestImageAssets,
     recentImageAssets,
@@ -273,17 +346,24 @@ export function ImageStudio() {
     jobAction,
     rememberLocalGenerationJob,
     setActiveView,
+    openPromptBuilder,
+    releasePromptBuilder,
     setPreviewAsset,
     presets = [],
     promptBatches = [],
     createPromptBatch,
     updatePromptBatch,
     deletePromptBatch,
+    trainingDatasets = [],
+    trainingDatasetsError = "",
+    loadingTrainingDatasets = false,
+    refreshTrainingDatasets,
+    loadTrainingDataset,
     requestedGpu,
     selectedAsset,
     setRequestedGpu,
     updateAssetStatus,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     // App supplies false until GET /capabilities/mac has returned real platform facts.
     // Legacy/test providers omit the field and already pass authoritative fixtures.
     macCapabilitiesAuthoritative = true,
@@ -300,6 +380,7 @@ export function ImageStudio() {
     () => models.find((entry) => entry.id === PROMPT_REFINE_MODEL_ID),
     [models],
   );
+  const loopModel = loopUtilityModel(models);
   // Vision-captioner catalog entry (sc-8107) — drives the reference-image caption flow (sc-8108).
   const visionModel = useMemo(
     () => models.find((entry) => entry.id === VISION_CAPTION_MODEL_ID),
@@ -326,8 +407,11 @@ export function ImageStudio() {
   // soon as its assets surface here, so the worker card disappearing matches the
   // spec ("when the current worker completes its assets are added to recent
   // assets, the worker disappears").
-  const latestAssets = recentImageAssets ?? latestImageAssets;
-  const launchRequest = studioLaunch;
+  const latestAssets = useMemo(
+    () => (recentImageAssets ?? latestImageAssets).filter((asset) => !asset.status?.trashed),
+    [recentImageAssets, latestImageAssets],
+  );
+  const launchRequest = useLaunchOutsidePromptBuilder(studioLaunch);
   const nonRecipeLaunchIdRef = useRef(null);
   const trackedLocalJobs = imageLocalJobs;
   const onCancelJob = (job) => jobAction(job, "cancel");
@@ -358,9 +442,13 @@ export function ImageStudio() {
   // plain-text / magic-prompt seed.
   const [caption, setCaption] = useState(() => saved.structuredCaption ?? emptyCaption());
   const [promptMode, setPromptMode] = useState(saved.promptMode ?? "form");
+  // SW-7474: set when a Prompt Builder return lands directive lines in the plain-text tab.
+  const [builderPlainNotice, setBuilderPlainNotice] = useState(false);
   // The magic-prompt backend (utility model id) that drafted the current caption, recorded in the
   // structured-prompt recipe (sc-5997). Null until the user runs magic-prompt.
   const [magicPromptBackend, setMagicPromptBackend] = useState(saved.magicPromptBackend ?? null);
+  // SW-7101: "Insert <Picture N>" lands at the prompt's caret, not always at the end.
+  const promptTokenInsertion = usePromptTokenInsertion(prompt, setPrompt);
   const setPromptFromUser = (value) => {
     promptEdited.current = true;
     setPrompt(value);
@@ -369,18 +457,23 @@ export function ImageStudio() {
   };
   const [count, setCount] = useState(saved.count ?? 4);
 
-  // Batch Prompt Processing (epic 9952). Batch mode is orthogonal to the T2I/Edit/
-  // Character tab — it swaps the single prompt for a list of {{templated}} prompts run
-  // as one batch against the current settings. State persists like the rest of the
-  // studio; the fan-out on "Run batch" is wired in sc-9956 (slice 4).
+  // Text/Character batch templated prompts; Edit batches saved dataset images with one prompt.
   const {
     batchMode, setBatchMode, batchPromptsText, setBatchPromptsText,
+    batchTagsText, setBatchTagsText, batchNegativePrompts,
     batchVariableValues, setBatchVariableValues, batchName, setBatchName,
     batchScope, setBatchScope, loadedBatchId, batchError, setBatchError,
-    batchBusy, batchRun, setBatchRun, batchConfirmPending, setBatchConfirmPending,
+    batchBusy, batchRun: localBatchRun, setBatchRun: localSetBatchRun, batchConfirmPending, setBatchConfirmPending,
     batchPrompts, batchVariables, batchJobCount, handleSaveBatch,
     handleLoadBatch, handleDeleteBatch, handleImportBatch, handleNewBatch,
   } = useBatchPromptState({ saved, createPromptBatch, updatePromptBatch, deletePromptBatch });
+  const batchRun = backgroundImageBatch?.batchRun ?? localBatchRun;
+  const datasetBatchMode = batchMode && mode === "edit_image";
+  const datasetBatchState = useDatasetBatchState({
+    enabled: datasetBatchMode, projectId: activeProject?.id,
+    datasets: trainingDatasets, loadDataset: loadTrainingDataset, savedId: saved.batchDatasetId,
+  });
+  const setBatchRun = backgroundImageBatch?.replaceBatchRun ?? localSetBatchRun;
 
   const [model, setModel] = useState(saved.model ?? imageModels[0]?.id ?? "z_image_turbo");
   const [textEncoderSelection, setTextEncoderSelection] = useState({
@@ -408,6 +501,8 @@ export function ImageStudio() {
     setMossPromptBatch,
     mossDmdSteps,
     setMossDmdSteps,
+    mossOrdinarySampling,
+    setMossOrdinarySampling,
     mossDownload,
     moss,
     mossEdit,
@@ -429,11 +524,9 @@ export function ImageStudio() {
   });
 
   const {
-    advancedOpen,
-    setAdvancedOpen,
     seed,
     setSeed,
-    negativePrompt,
+    negativePrompt: negativePromptDraft,
     setNegativePrompt,
     sampler,
     setSampler,
@@ -446,17 +539,22 @@ export function ImageStudio() {
     setStepsOverride,
     guidanceOverride,
     setGuidanceOverride,
-    toggleAdvanced
-  } = useStudioAdvancedSettings(saved, { schedulerShift: mossEdit ? 5 : null, steps: mossEdit ? 30 : "", guidanceScale: mossEdit ? 4 : "" });
+  } = useStudioAdvancedSettings(saved, {
+    schedulerShift: mossEdit ? 5 : null,
+    steps: mossEdit ? 30 : "",
+    guidanceScale: mossEdit ? 4 : "",
+    negativePrompt: null,
+  });
 
   const [resolution, setResolution] = useState(saved.resolution ?? (mossEdit ? "512x512" : "1024x1024"));
-  const [sourceAssetId, setSourceAssetId] = useState(selectedAsset?.id ?? "");
+  const [sourceAssetId, setSourceAssetId] = useState(saved.sourceAssetId ?? selectedAsset?.id ?? "");
   // Multi-image reference set for a multi-reference edit (sc-6211, FLUX.2-dev). Drives the plural
   // `referenceAssetIds` payload when the model declares `ui.multiReference` and the user is in
   // edit_image mode (replaces the single source picker). Empty for every other model/mode.
   const [referenceAssetIds, setReferenceAssetIds] = useState(() =>
     Array.isArray(saved.referenceAssetIds) ? saved.referenceAssetIds : [],
   );
+  const [ideogram46, setIdeogram46] = useState(saved.ideogram46 ?? ideogram46Defaults);
   const [flux3Layout, setFlux3Layout] = useState(saved.flux3Layout ?? { version: 1, boxes: [] });
   const [flux3ReferenceSlots, setFlux3ReferenceSlots] = useState(saved.flux3ReferenceSlots ?? []);
   // Explicit ordered ownership survives 2 -> 1 -> 0; length never chooses the character carrier.
@@ -466,7 +564,7 @@ export function ImageStudio() {
   // instruction describes how to combine them). Only surfaced when the model declares
   // `ui.editReferences`; empty otherwise. When set, submit sends an ordered
   // `referenceAssetIds: [image1, image2]` pair instead of the single `sourceAssetId`.
-  const [editSecondAssetId, setEditSecondAssetId] = useState("");
+  const [editSecondAssetId, setEditSecondAssetId] = useState(saved.editSecondAssetId ?? "");
   // Edit fit mode (epic 2551): how the source is fitted to the output W×H. Never stretch.
   const [fitMode, setFitMode] = useState(saved.fitMode ?? "crop");
   const [characterId, setCharacterId] = useState(saved.characterId ?? "");
@@ -481,8 +579,15 @@ export function ImageStudio() {
   // strength on an img2img-capable model (Krea 2 Turbo). Distinct from the character `referenceAssetId`
   // above — same picker, different purpose. Default 0.5 (the full-range slider midpoint; the usable
   // band is model-specific, so no clamp beyond the slider's 0–1).
-  const [img2imgReferenceAssetId, setImg2imgReferenceAssetId] = useState("");
+  const [img2imgReferenceAssetId, setImg2imgReferenceAssetId] = useState(saved.img2imgReferenceAssetId ?? "");
   const referenceChangeState = useRef(null);
+  const [editAspectPick, setEditAspectPick] = useState(null);
+  const requestEditAspectSnap = useCallback((referenceId, { editLaunch = false } = {}) => {
+    const current = referenceChangeState.current;
+    if (current && (current.mode === "edit_image" || editLaunch)) {
+      setEditAspectPick({ referenceId, scopeKey: current.editAspectScope });
+    }
+  }, []);
   const changeReference = useCallback((field, id, setter, explicit = true) => {
     const current = referenceChangeState.current;
     if (current?.available) {
@@ -504,10 +609,11 @@ export function ImageStudio() {
       }
     }
     setter(id);
-  }, []);
+    if (field === "sourceAssetId" && explicit) requestEditAspectSnap(id);
+  }, [requestEditAspectSnap]);
   const changeReferenceAssetId = useCallback((id, explicit = true) => changeReference("referenceAssetId", id, setReferenceAssetId, explicit), [changeReference]);
   const changeCharacterId = useCallback((id) => changeReference("characterId", id, setCharacterId), [changeReference]);
-  const changeSourceAssetId = useCallback((id) => changeReference("sourceAssetId", id, setSourceAssetId), [changeReference]);
+  const changeSourceAssetId = useCallback((id, explicit = true) => changeReference("sourceAssetId", id, setSourceAssetId, explicit), [changeReference]);
   const changeEditSecondAssetId = useCallback((id) => changeReference("editSecondAssetId", id, setEditSecondAssetId), [changeReference]);
   const changeImg2imgReferenceAssetId = useCallback((id) => changeReference("img2imgReferenceAssetId", id, setImg2imgReferenceAssetId), [changeReference]);
   const [img2imgStrength, setImg2imgStrength] = useState(saved.img2imgStrength ?? 0.5);
@@ -517,13 +623,12 @@ export function ImageStudio() {
   const [textStyleGain, setTextStyleGain] = useState(saved.textStyleGain ?? 1.0);
   // Krea 2 multi-phase denoise (epic 13879 S5, sc-13885). `multiPhaseEnabled` opts the job into the
   // multi-phase lane; `multiPhasePhases` is the editor's ordered phase list (LoRA refs stored by
-  // stable id — serializePhases resolves them to indices at emit time). `multiPhaseOpen` is the
-  // experimental disclosure's collapsed/expanded state (default collapsed, busy-page guidance).
+  // stable id — serializePhases resolves them to indices at emit time). The editor sits in the
+  // Sampling settings tab's "For this model" group.
   const [multiPhaseEnabled, setMultiPhaseEnabled] = useState(saved.multiPhaseEnabled ?? false);
   const [multiPhasePhases, setMultiPhasePhases] = useState(
     Array.isArray(saved.multiPhasePhases) ? saved.multiPhasePhases : [],
   );
-  const [multiPhaseOpen, setMultiPhaseOpen] = useState(saved.multiPhaseOpen ?? false);
   const [controlnetScale, setControlnetScale] = useState(saved.controlnetScale ?? 0.8);
   // Variation knob for backbones whose CFG is decoupled from IP-Adapter:
   // FLUX (true_cfg_scale alongside ipAdapterScale) and Qwen-Image-Edit (true_cfg_scale
@@ -534,9 +639,10 @@ export function ImageStudio() {
   // InstantID canonical head angle ("" = match the reference's own angle). Rides advanced.viewAngle.
   const [viewAngle, setViewAngle] = useState(saved.viewAngle ?? "");
   // Pose library: selected pose ids. When non-empty, the job carries advanced.poses
-  // (one image per pose) instead of the normal variations count. Transient (not saved).
-  const [selectedPoseIds, setSelectedPoseIds] = useState([]);
-  const [workflowPoses, setWorkflowPoses] = useState([]);
+  // (one image per pose) instead of the normal variations count. Save IDs and imported
+  // skeleton definitions so navigation can release the page without losing its selections.
+  const [selectedPoseIds, setSelectedPoseIds] = useState(saved.selectedPoseIds ?? []);
+  const [workflowPoses, setWorkflowPoses] = useState(saved.workflowPoses ?? []);
   const [poseLibraryReplayOpen, setPoseLibraryReplayOpen] = useState(false);
   // Strict-control panel (epic 8236, sc-8245). The selected control type (pose / canny / depth),
   // gated to the backbone's `ui.controlModes`. Pose reuses `selectedPoseIds`; canny/depth use a
@@ -559,6 +665,18 @@ export function ImageStudio() {
   // overflow policy ("default" = the checkpoint's own), for a model that declares them (Iris-3B).
   const [cfgInterval, setCfgInterval] = useState(saved.cfgInterval ?? "");
   const [captionOverflow, setCaptionOverflow] = useState(saved.captionOverflow ?? "default");
+  // SW-7106: MiniMax-H3-Image's sampler (Euler default, or LCM with its noise-scale ramp + clip).
+  const [h3ImageSampler, setH3ImageSampler] = useState(() => ({ ...h3ImageSamplerDefaults(), ...saved.h3ImageSampler }));
+  // SW-7181: Perturbed-Attention Guidance (PAG) controls, capability-gated per selectedModel.pag.
+  const [pag, setPag] = useState(() => ({ ...pagDefaults(), ...saved.pag }));
+  const [nag, setNag] = useState(() => ({ ...nagDefaults(), ...saved.nag }));
+  // SW-6942: Two-phase low-resolution start controls, capability-gated per selectedModel.features?.low_res_start.
+  const [lowResStart, setLowResStart] = useState(() => ({ ...lowResStartDefaults(), ...saved.lowResStart }));
+  // SW-7048: User-configurable chained denoise passes, capability-gated per selectedModel.features?.chained_denoise_passes.
+  const [chainedDenoisePasses, setChainedDenoisePasses] = useState(() => ({ ...chainedDenoisePassesDefaults(), ...saved.chainedDenoisePasses }));
+  // SW-7444 / OPT-17: Explicit user opt-in diffusion step caching (First-Block Cache / TeaCache).
+  // Off by default; never auto-enabled.
+  const [stepCache, setStepCache] = useState(stepCacheDefaults);
   // Guidance method (epic 7434). "cfg" is the engine-standard no-op default; the
   // picker only surfaces alternatives a model advertises on the active backend
   // (CFG++ on the SDXL family / MLX). Rides `advanced.guidanceMethod`.
@@ -583,20 +701,29 @@ export function ImageStudio() {
   // less VRAM. Per-payload (sent in `advanced.flashAttn`); the worker honors it only on candle, and
   // ignores it on every other backend. Default on. Sticky pref (persisted), not model-reset.
   const [flashAttn, setFlashAttn] = useState(saved.flashAttn ?? true);
+  // SW-6132: per-job opt-in for the lossy CUDA attention kernels (INT8 QK / Sol-Attn). Off by
+  // default; offered only on candle for a model whose catalog entry advertises `lossyAttention`.
+  // A persisted setting is a sticky preference, never a replayed recipe (`lossyAttentionPreference`):
+  // its `recorded` block is dropped and an old `kernel: "both"` becomes one kernel, so it can neither
+  // block submission where the control is not offered nor send a kernel the control does not show.
+  const [lossyAttention, setLossyAttention] = useState(() => lossyAttentionPreference(saved.lossyAttention));
   // FLUX.2-dev "Enhance prompt" (sc-6135): the model's built-in Mistral3 caption upsampler rewrites
   // the prompt before encoding — text-only for txt2img, reference-aware for edit. Per-payload
   // (`advanced.enhancePrompt`); only flux2_dev acts on it. Sticky pref (persisted), default off.
   const [enhancePrompt, setEnhancePrompt] = useState(saved.enhancePrompt ?? false);
-  // Boogu precision toggle (sc-6568): off = the packed Q8 default; on emits `advanced.mlxQuantize: 0`
-  // (the full-precision bf16 build, fetched on demand by the worker). Sticky pref, default off (Q8).
-  const [pickedBf16Precision, setBf16Precision] = useState(saved.bf16Precision ?? false);
-  const [recipeTierRequest, setRecipeTierRequest] = useState(null);
+  const [savedRecipeTierRequest, setRecipeTierRequest] = useState(null);
+  // Choosing another model starts a new run on that model's own precision settings.
+  // Recipe replay uses setModel directly so its exact tier remains authoritative.
+  const handleModelChange = (nextModel) => {
+    if (nextModel !== model) setRecipeTierRequest(null);
+    setModel(nextModel);
+  };
   // Transparency / RGBA output (sc-24113): on emits `advanced.transparentBackground: true`, which
   // the worker's `qwen_alpha` adapter turns into a four-channel decode and the sc-24111 egress path
   // writes as a genuinely transparent PNG. Sticky pref, default off; the toggle only RENDERS when
   // the selected model advertises alpha output, so a stale `true` carried over from Qwen 2.1 to a
   // model that cannot serve it is inert — `transparencyAdvanced` re-checks the capability against
-  // the CURRENTLY selected model at payload-build time, exactly like `bf16Precision`/`usePid`.
+  // the CURRENTLY selected model at payload-build time, exactly like `usePid`.
   const [transparentBackground, setTransparentBackground] = useState(
     saved.transparentBackground ?? false,
   );
@@ -614,7 +741,7 @@ export function ImageStudio() {
   // `advanced.usePid: true`, routing decode through the optional PiD pixel-diffusion decoder
   // (decode + 2K/4K super-resolve, non-commercial output). Sticky pref, default off; the
   // toggle only renders + emits when the model is PiD-eligible AND its checkpoint is installed
-  // (showPidToggle), so a stale `true` on a non-eligible model is inert — mirrors bf16Precision.
+  // (showPidToggle), so a stale `true` on a non-eligible model is inert.
   // PiD output tier (epic 7840, sc-10054): PiD always super-resolves the base latent 4×, so this picks
   // the effective base — "4k" keeps the requested base (~4096 output, the pre-tier behavior), "2k" caps
   // it (~2048 output, faster + less GPU memory). Sticky pref, default "4k". Rides `advanced.pidTarget`
@@ -623,7 +750,7 @@ export function ImageStudio() {
   // Experimental alternate terminal decoder. Native is intentionally represented as an omitted
   // request key so the established provider path stays byte-for-byte identical.
   const [decoder, setDecoder] = useState(saved.decoder ?? "native");
-  const [faceRestore, setFaceRestore] = useState(false);
+  const [faceRestore, setFaceRestore] = useState(saved.faceRestore ?? false);
   // User-created poses (reserved global project) join the built-in library in both
   // the picker and the id→keypoints resolver below, so saved poses can generate.
   const loadUserPoses = useUserPoseLoader();
@@ -653,15 +780,27 @@ export function ImageStudio() {
   const [expanding, setExpanding] = useState(false);
   const [submitError, setSubmitError] = useState("");
 
-  // Prompt tools (epic UI-refinement): which inline prompt-tool panel is open —
-  // null | "describe" (reference-image caption) | "refine" (rewrite my prompt).
-  // Replaces the always-rendered ReferenceCaptionPicker + RefinePromptControl pair
-  // with two toggle tiles; only one panel opens at a time.
-  const [promptTool, setPromptTool] = useState(null);
+  // Prompt tools (epic UI-refinement): which inline assist panel under the prompt box is open —
+  // null | "imageReference" | "structure" | "describe" | "refine" | "qwenRewrite" | "h3Expand".
+  // Only one panel opens at a time; each tool's button keeps its own availability gate.
+  const [promptTool, setPromptTool] = useState(saved.promptTool ?? null);
   const togglePromptTool = useCallback(
     (tool) => setPromptTool((current) => (current === tool ? null : tool)),
     [],
   );
+  // The settings tab strip's open tab (studio layout simplification) — "model" | "loras" |
+  // "style" | "sampling" | "finish", or null when every tab is closed. Replaces the persisted
+  // `advancedOpen`; a snapshot saved before the tab strip existed opens Sampling if it had
+  // Advanced open (see imageSettingsTabFromSnapshot).
+  const [settingsTab, setSettingsTab] = useState(() => imageSettingsTabFromSnapshot(saved));
+  // An incompatible LoRA blocks Generate; reveal the LoRAs tab once when one appears (the
+  // generate-errors summary under the prompt box says why) without pinning the strip there.
+  const [loraIssueRevealed, setLoraIssueRevealed] = useState(false);
+  const revealLoraIssue = useCallback((open) => {
+    if (!open) return;
+    setLoraIssueRevealed(true);
+    setSettingsTab("loras");
+  }, []);
   const depthControlAssets = useMemo(
     () =>
       assets.filter(
@@ -673,7 +812,7 @@ export function ImageStudio() {
       ),
     [assets, activeProject?.id],
   );
-  const editImageAssets = useMemo(
+  const catalogEditImageAssets = useMemo(
     () =>
       assets.filter(
         (asset) =>
@@ -684,6 +823,12 @@ export function ImageStudio() {
       ),
     [assets, activeProject?.id],
   );
+  const editImageAssets = useDatasetSourceAssets({
+    assets: catalogEditImageAssets,
+    assetIds: [...referenceAssetIds, sourceAssetId, editSecondAssetId, img2imgReferenceAssetId, referenceAssetId],
+    projectId: activeProject?.id,
+    token,
+  });
   const selectedAssetEditableSourceId = useMemo(
     () =>
       selectedAsset?.id && editImageAssets.some((asset) => asset.id === selectedAsset.id)
@@ -737,15 +882,24 @@ export function ImageStudio() {
 
   useEffect(() => {
     if (mode === "edit_image" && selectedAssetEditableSourceId) {
-      changeSourceAssetId(selectedAssetEditableSourceId);
+      changeSourceAssetId(selectedAssetEditableSourceId, false);
     }
   }, [mode, selectedAssetEditableSourceId, changeSourceAssetId]);
 
+  // Derived outside the launch effect so a catalog refresh cannot re-fire the launch. The
+  // launch's model can name an id the catalog has not delivered yet: the FLUX.3 reference binding
+  // then stays pending (see the effect after the launch effect) and applies only if the model
+  // resolves to a FLUX.3 image model.
+  const launchTargetId = launchRequest?.model ?? model;
+  const launchTargetModel = models.find((entry) => entry.id === launchTargetId);
+  const launchTargetsFlux3 = isFlux3ImageModel(launchTargetModel);
+  const launchTargetPending = Boolean(launchTargetId) && !launchTargetModel;
+  const pendingFlux3Binding = useRef(null);
   useEffect(() => {
     if (launchRequest?.view !== "Image") {
       return;
     }
-    if (launchRequest.recipe) {
+    if (launchRequest.recipe || launchRequest.promptBatch || launchRequest.refModId) {
       return;
     }
     const freshLaunch = nonRecipeLaunchIdRef.current !== launchRequest.id;
@@ -764,6 +918,7 @@ export function ImageStudio() {
       setFlux3ReferenceSlots([]);
       setOrderedCharacterReferences(false);
       setReferenceDimensionIntent(null);
+      setNag(nagDefaults());
     }
     if (launchRequest.characterId) {
       setMode(normalizeImageMode(launchRequest.mode ?? "character_image"));
@@ -785,47 +940,57 @@ export function ImageStudio() {
       setModel(launchRequest.model);
     }
     if (launchRequest.mode === "edit_image" && selectedAssetEditableSourceId) {
-      changeSourceAssetId(selectedAssetEditableSourceId);
-      if (isFlux3LayoutModel(launchRequest.model ?? referenceChangeState.current?.model)) {
+      changeSourceAssetId(selectedAssetEditableSourceId, false);
+      requestEditAspectSnap(selectedAssetEditableSourceId, { editLaunch: true });
+      pendingFlux3Binding.current = null;
+      if (launchTargetsFlux3 || isIdeogram46(launchTargetId)) {
         // A launch can switch models in this same commit, before changeSource sees the new model.
         setReferenceAssetIds([selectedAssetEditableSourceId]);
-        setFlux3ReferenceSlots(reconcileLayoutReferences([], [selectedAssetEditableSourceId]));
+        if (launchTargetsFlux3) {
+          setFlux3ReferenceSlots(reconcileLayoutReferences([], [selectedAssetEditableSourceId]));
+        }
+      } else if (launchTargetPending) {
+        pendingFlux3Binding.current = {
+          launchId: launchRequest.id, targetId: launchTargetId, sourceId: selectedAssetEditableSourceId,
+          mode: normalizeImageMode(launchRequest.mode),
+        };
       }
     }
-  }, [launchRequest, selectedAsset?.id, selectedAssetEditableSourceId, changeSourceAssetId]);
+    // launchTargetsFlux3 / launchTargetPending are read at launch time; the pending binding below
+    // finishes the loading-catalog case without re-running the launch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [launchRequest, selectedAsset?.id, selectedAssetEditableSourceId, changeSourceAssetId, requestEditAspectSnap]);
+  useEffect(() => {
+    const pending = pendingFlux3Binding.current;
+    if (!pending) return;
+    // The first model other than the launch's target is the automatic fallback while the target is
+    // missing from the catalog; a later different model is the user's choice.
+    if (launchTargetPending) {
+      if (model === pending.targetId) pending.seenTarget = true;
+      else if (pending.seenTarget && pending.snapModel === undefined) pending.snapModel = model;
+      return;
+    }
+    pendingFlux3Binding.current = null;
+    if (launchRequest?.id !== pending.launchId || !launchTargetsFlux3) return;
+    // A user change of model, mode or source after the launch wins over the deferred binding.
+    if ((model !== pending.targetId && model !== pending.snapModel) ||
+        mode !== pending.mode || sourceAssetId !== pending.sourceId) return;
+    setModel(pending.targetId);
+    setReferenceAssetIds([pending.sourceId]);
+    setFlux3ReferenceSlots(reconcileLayoutReferences([], [pending.sourceId]));
+  }, [launchTargetPending, launchTargetsFlux3, launchRequest?.id, model, mode, sourceAssetId]);
 
-  // Mac UI gating (sc-3486): on a Mac in MLX-required mode, hide torch-only models from the
-  // picker so the user can't select something that would only error. Inert elsewhere.
+  // Served platform availability: hide models blocked on the active backend. Inert pre-load /
+  // observe mode.
   const macImageModels = useMemo(
-    () => macAvailableModels(imageModels, macCapabilities),
+    () => availableModelsForBackend(imageModels, macCapabilities),
     [imageModels, macCapabilities],
   );
-  const macGating = macGatingActive(macCapabilities);
-  const imageModelServesMode = useCallback((item, value) => {
-    const capabilitiesDeclared = Array.isArray(item?.capabilities);
-    const caps = capabilitiesDeclared ? item.capabilities : [];
-    if (value === "edit_image") {
-      return (
-        (caps.includes("edit_image") || caps.includes("image_edit")) &&
-        !macModelFeatureBlock(item, macCapabilities, "edit")
-      );
-    }
-    if (value === "character_image") {
-      // Only models with a reference-image (IP-Adapter) engine can preserve a
-      // character's identity from one reference; gate the picker to them.
-      return caps.includes("character_image") && !macModelFeatureBlock(item, macCapabilities, "reference");
-    }
-    // text_to_image: only models that declare a real sourceless T2I path (sc-5549).
-    // Without this gate the Text tab leaked edit-only models (run a degraded
-    // sourceless edit) and reference-only identity models (MLX-ineligible without a
-    // reference → strand on "Waiting for an available worker"); both classes lack
-    // text_to_image. Mirrors the per-capability gating the other three modes use.
-    // Older installed-model records predate the capability array and historically
-    // represented the Text workflow. Preserve that compatibility, while treating
-    // every explicit capability list — including [] — as authoritative (so
-    // unsupported, edit-only, and reference-only models can never leak into Text).
-    return !capabilitiesDeclared || caps.includes("text_to_image");
-  }, [macCapabilities]);
+  const platformGating = gatingActive(macCapabilities);
+  const imageModelServesMode = useCallback(
+    (item, value) => catalogImageModelServesMode(item, value, macCapabilities),
+    [macCapabilities],
+  );
   const modelsForMode = useCallback(
     (value) => macImageModels.filter((item) => imageModelServesMode(item, value)),
     [imageModelServesMode, macImageModels],
@@ -849,18 +1014,79 @@ export function ImageStudio() {
     () => (jobs ?? []).filter((job) => job.type === "model_download"),
     [jobs],
   );
-  // When the mode change filters out the current model (e.g. Lens-Turbo is the
+  // When the mode change filters out the current model (e.g. a text-only model is the
   // text default but isn't edit-capable), snap to the first available model so
   // the dropdown's displayed option matches the value actually submitted.
   useEffect(() => {
+    // Catalog removal must not silently run saved work on a different model.
+    if (model === launchRequest?.recipe?.model && !imageModels.some((item) => item.id === model)) return;
     if (pickerModels.length && !pickerModels.some((item) => item.id === model)) {
       setModel(pickerModels[0].id);
     }
-  }, [pickerModels, model]);
+  }, [pickerModels, model, imageModels, launchRequest?.recipe?.model]);
   // Resolve only through the current mode's capability-filtered set. A restored
   // selection can be stale until the snap effect runs; it must never become the
   // effective model for either rendering defaults or submitting a job.
   const selectedModel = availableModels.find((item) => item.id === model);
+  // SW-7472: the full-window Prompt Builder returns its prompt into this box (Replace or Append);
+  // the studio stays mounted underneath, so every other setting is untouched. Unmounting this
+  // studio closes the builder it opened.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
+  // An untouched negative draft (null) follows the model's curated default. Authored text,
+  // including a deliberately empty or replayed prompt, survives CFG and model changes.
+  const defaultNegativeFor = (target) => {
+    const text = seedsNegativeInMode(mode) && target?.image?.supportsNegativePrompt !== false ? target?.ui?.defaultNegativePrompt : null;
+    return typeof text === "string" ? text : "";
+  };
+  const negativePrompt = negativePromptDraft ?? defaultNegativeFor(selectedModel);
+  // SW-7474: negative phrases are added to the target model's effective negative prompt (sent only
+  // where the model takes one) in Replace and Append alike; Replace replaces the positive prompt
+  // only. Directive lines for a structured model land in its plain-text tab, which is the box they
+  // fill; a structured caption written in the Builder tab stays, and a notice says Generate skips it.
+  // SW-7478: a Batch Roulette return carries the prompt batch the builder saved (`batch`). Edit mode
+  // ignores it (its batch is a dataset batch with one prompt). Otherwise it becomes the batch list,
+  // each prompt keeps its own negative phrases (the batch's `negativePrompts`, SW-7483), which the
+  // runner adds to that prompt's job only, leaving the studio's negative box as it was, and it runs
+  // (the effect after useImageBatchRun) unless a batch is running or no project is open. The
+  // builder turns Generate off in those cases (BatchRoulettePanel); this is the backstop: the list
+  // stays as it was and the batch panel says why. A single prompt goes into the prompt box:
+  // Text/Character Batch hides that box, so the return ends Batch.
+  const [rolledBatchRun, setRolledBatchRun] = useState(0);
+  const applyPromptBuilderResult = ({ prompt: built, negative, format, mode: returnMode, batch }, target = selectedModel) => {
+    setSubmitError("");
+    if (batch) {
+      if (mode === "edit_image") return;
+      setBatchMode(true);
+      if (batchRun?.submitting || !activeProject) return setBatchError("Batch Roulette did not start: a batch is running or no project is open.");
+      handleLoadBatch(batch);
+      setRolledBatchRun(1);
+    } else {
+      if (mode !== "edit_image") setBatchMode(false);
+      promptEdited.current = true;
+      setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
+      if (format === PROMPT_FORMAT_DIRECTIVES) setPromptMode("plain");
+      setBuilderPlainNotice(format === PROMPT_FORMAT_DIRECTIVES);
+    }
+    if (negative && !batch) setNegativePrompt((draft) => mergeNegativePhrases(draft ?? defaultNegativeFor(target), negative));
+  };
+  const onPromptBuilderReturn = usePromptBuilderReturn(applyPromptBuilderResult);
+  const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
+    ? () => launchPromptBuilder({
+      studio: "image",
+      studioLabel: "Image Studio",
+      model: selectedModel,
+      onReturn: onPromptBuilderReturn,
+      // Whether this mode runs a Batch Roulette, and the batch list it would replace (batchRoulette.js).
+      batch: mode !== "edit_image",
+      batchText: batchPromptsText,
+    })
+    : null;
+  // SW-7473: the main-navigation entry's return lands here as a studio launch carrying the model
+  // picked with this studio and the builder's result.
+  usePromptBuilderStudioLaunch(studioLaunch, "Image", ({ model: launchModel, result }) => {
+    if (launchModel) handleModelChange(launchModel);
+    applyPromptBuilderResult(result, availableModels.find((item) => item.id === launchModel) ?? selectedModel);
+  });
   const selectedModelServesMode = Boolean(selectedModel);
   const tierOptions = useMemo(
     () => nativeTierEligibility(selectedModel, visibleWorkers),
@@ -875,30 +1101,6 @@ export function ImageStudio() {
     (id) => editImageAssets.find((asset) => asset.id === id)?.name ?? id,
     [editImageAssets],
   );
-  const qwenRewriteReferenceIds = useMemo(() => {
-    // The SAME ordered list the Generate button will send, so the rewrite sees what the render
-    // will. `referenceAssetIds` is the plural multi-reference picker; `referenceAssetId` /
-    // `sourceAssetId` are the single-reference and edit-source flows, which the engine treats as a
-    // one-reference edit.
-    if (mode === "edit_image" && referenceAssetIds.length) return referenceAssetIds;
-    const single = mode === "edit_image" ? sourceAssetId : referenceAssetId;
-    return single ? [single] : [];
-  }, [mode, referenceAssetIds, referenceAssetId, sourceAssetId]);
-  const qwenRewriteModel = useMemo(() => {
-    if (!qwenRewriterAppliesTo(selectedModel)) return undefined;
-    const id = qwenRewriteReferenceIds.length
-      ? QWEN_REWRITE_I2I_MODEL_ID
-      : QWEN_REWRITE_T2I_MODEL_ID;
-    return models.find((entry) => entry.id === id);
-  }, [models, selectedModel, qwenRewriteReferenceIds.length]);
-  // The tile renders ONLY when the matching rewriter is already installed. This is the acceptance
-  // criterion "direct prompting works with neither rewriter installed — no download, no prompt to
-  // install, no degraded path": with nothing installed there is no affordance at all, not a
-  // disabled button that nags.
-  const qwenRewriteAvailable =
-    Boolean(qwenRewriteModel) &&
-    qwenRewriteModel.installState !== "missing" &&
-    typeof qwenRewritePrompt === "function";
   const catalogTextEncoderOptions = selectedModel?.textEncoderOptions ?? [];
   // A replayed/saved authored id remains a real control value even if the refreshed catalog can no
   // longer advertise this surface. Keep it visible and submit it unchanged so the server rejects a
@@ -971,7 +1173,7 @@ export function ImageStudio() {
   const controlScaleConfig = selectedModel?.ui?.controlScale ?? null;
   // Backbones whose pose control rides a registered trained overlay (sc-10165 B4) advertise
   // `ui.controlOverlay` (Krea 2 Turbo); the ControlPanel then shows a self-fetching overlay picker.
-  const controlOverlayBaseModel = selectedModel?.ui?.controlOverlay ? selectedModel.id : null;
+  const controlOverlayBaseModel = controlOverlayBaseModelFor(selectedModel);
   // The control type actually in effect: the user's pick when the backbone still supports it, else the
   // first supported mode. Decouples the gating (derived) from the raw state so a backbone switch that
   // strands an unsupported pick degrades gracefully even before the reset effect runs.
@@ -1011,7 +1213,7 @@ export function ImageStudio() {
   // replace `count` variations), else `count`. Total batch image count feeds the run label
   // and the cardinality cap.
   const batchImagesPerPrompt = posePayload.length || count;
-  const batchTotal = batchJobCount * batchImagesPerPrompt;
+  const batchTotal = datasetBatchMode ? datasetBatchState.items.length : batchJobCount * batchImagesPerPrompt;
 
   // A pending large-run confirmation is for one specific total — reset it whenever the batch
   // size changes so the user always re-confirms against the current count.
@@ -1019,20 +1221,20 @@ export function ImageStudio() {
     setBatchConfirmPending(false);
   }, [batchTotal, setBatchConfirmPending]);
   // Whether the model exposes its built-in prompt upsampler ("Enhance prompt" toggle) — FLUX.2-dev.
-  // Whether the model ships a packed default + a hosted full-precision bf16 build, exposing the
-  // Studio "Full precision (bf16)" toggle (sc-6568) — Boogu Base/Turbo/Edit.
-  const precisionToggle = Boolean(selectedModel?.ui?.precisionToggle);
-  const precisionReplay = precisionToggle && recipeTierRequest?.model === model &&
-    ["bf16", "q8"].includes(recipeTierRequest?.tier);
-  const bf16Precision = precisionReplay ? recipeTierRequest.tier === "bf16" : pickedBf16Precision;
+  const fixedRecipeSource = Boolean(savedRecipeTierRequest && sourcePrecisionLabel(
+    imageModels.find((entry) => entry.id === savedRecipeTierRequest.model),
+  ));
+  const recipeTierRequest = fixedRecipeSource ? null : savedRecipeTierRequest;
+  useEffect(() => {
+    if (fixedRecipeSource) setRecipeTierRequest(null);
+  }, [fixedRecipeSource]);
   // Quant-tier picker state (sc-8515, generalized). `availableTiers` is the SELECTABLE set — tiers that
   // are installed AND complete on disk, and the ONLY tiers we ever send to the worker (the user's bottom
   // line: never generate off a tier that isn't in the cache). `possibleTiers` is the FULL display set —
   // every tier the model can have, installed or not — so an un-downloaded tier renders disabled rather
   // than silently missing. The picker shows whenever there is MORE THAN ONE possible tier (so a user with
   // one installed tier still sees the others, greyed), provided at least one is actually installed to
-  // select. Boogu's `precisionToggle` is orthogonal — those models have no tier matrix, so `possibleTiers`
-  // is empty and this stays hidden for them.
+  // select.
   const availableTiers = useMemo(
     () => installedTiers(selectedModel, tierOptions),
     [selectedModel, tierOptions],
@@ -1043,7 +1245,7 @@ export function ImageStudio() {
   // fits — instead of a flat q8. `null` memory (probe pending / unavailable) leans to the highest tier;
   // the worker's capability downtier (sc-10733) still clamps a non-explicit pick to what actually fits.
   const hostMemory = useHostMemory();
-  const activeBackend = macCapabilities?.macGatingActive ? "mlx" : "candle";
+  const activeBackend = servedBackend(macCapabilities);
   const decoderOptions = useMemo(
     () =>
       macCapabilitiesAuthoritative
@@ -1089,7 +1291,7 @@ export function ImageStudio() {
   const { quantTier: pickedTier, tierSwitching, handleTierChange: pickTier, tierExplicit: pickedExplicit, tierSuggested, confirmTier } =
     useQuantTierPicker({
       screen: TIER_SCREEN,
-      resolvedTier: precisionReplay ? null : recipeTierRequest?.tier,
+      resolvedTier: recipeTierRequest?.tier,
       model,
       selectedModel,
       availableTiers,
@@ -1102,7 +1304,7 @@ export function ImageStudio() {
   // stay blocked until an explicit new pick; no worker or missing artifact can silently change it.
   const quantTier = pickedTier;
   const tierExplicit = Boolean(recipeTierRequest) || pickedExplicit;
-  const replayTierUnavailable = recipeTierRequest && !precisionReplay &&
+  const replayTierUnavailable = recipeTierRequest &&
     (recipeTierRequest.model !== model || !availableTiers.includes(quantTier));
   const handleTierChange = (tier) => {
     if (!availableTiers.includes(tier)) return;
@@ -1139,9 +1341,6 @@ export function ImageStudio() {
   // multi-select reference picker (plural `referenceAssetIds`) instead of the single source picker.
   // FLUX.2-dev only (its DiT sequence-gated chunking keeps the multi-reference edit under 96 GB).
   const multiReference = Boolean(selectedModel?.ui?.multiReference);
-  // Mage Edit keeps its required source distinct from its optional ordered reference set. Unlike
-  // `multiReference`, this never replaces `sourceAssetId`; it adds `referenceAssetIds` alongside it.
-  const sourceWithMultiReference = Boolean(selectedModel?.ui?.sourceWithMultiReference);
   // sc-25908: the model's declared reference cap (`limits.maxReferenceAssets` — 10 for the Qwen
   // Image 2.1 family) on the multi-reference picker, which replaces the source, so the count is
   // exactly the list sent. Null for a model that declares none (FLUX.2-dev): no cap is shown and
@@ -1150,23 +1349,16 @@ export function ImageStudio() {
   // de-duplicates, first occurrence kept) — a restored recipe can carry a repeated id, and blocking a
   // request the API accepts would be a client stricter than the gate.
   const maxStudioReferences = multiReference ? maxReferencesForModel(selectedModel, null) : null;
-  const distinctReferenceCount = mossEdit ? referenceAssetIds.length : new Set(referenceAssetIds).size;
   let mossEditError = "";
   if (mossEdit) {
     try {
       mossEditWireOptions(mossImageEdit);
-      mossEditReferenceIds({ referenceAssetIds });
+      if (!datasetBatchMode) mossEditReferenceIds({ referenceAssetIds });
       mossEditError = mossEditControlsError({ steps: stepsOverride, guidanceScale: guidanceOverride, schedulerShift, max_sequence_length: mossImage.max_sequence_length ?? 4096, training_shift: mossImage.training_shift ?? 1 });
-      mossEditError ||= mossAdvancedIssue(mossImageAdvanced, { assets, upscaleEnabled, prompt, prompts: mossPromptBatch, negativePrompt, count, width: widthOverride || Number(resolution.split("x")[0]), height: heightOverride || Number(resolution.split("x")[1]), context: mossImage.max_sequence_length ?? 4096 });
-      if (referenceAssetIds.some((id) => !editImageAssets.some((asset) => asset.id === id))) mossEditError = "A MOSS reference is missing from this project. Reacquire that exact slot before editing.";
+      mossEditError ||= mossAdvancedIssue(mossImageAdvanced, { assets, upscaleEnabled, prompt, prompts: datasetBatchMode ? [] : mossPromptBatch, negativePrompt, count: datasetBatchMode ? 1 : count, width: widthOverride || Number(resolution.split("x")[0]), height: heightOverride || Number(resolution.split("x")[1]), context: mossImage.max_sequence_length ?? 4096 });
+      if (!datasetBatchMode && referenceAssetIds.some((id) => !editImageAssets.some((asset) => asset.id === id))) mossEditError = "A MOSS reference is missing from this project. Reacquire that exact slot before editing.";
     } catch (error) { mossEditError = error.message; }
   }
-  const referenceOverflowError =
-    mode === "edit_image" && maxStudioReferences != null && distinctReferenceCount > maxStudioReferences
-      ? `${selectedModel?.name ?? "This model"} takes up to ${maxStudioReferences} reference images — remove ${
-          distinctReferenceCount - maxStudioReferences
-        }.`
-      : null;
   // Krea-style two-reference edit (epic 10871 P1.3): a model whose `ui.editReferences` adds an optional
   // SECOND source to the single-source edit — any two images, image 1 (required) + image 2 (optional),
   // fixed order. Only in single-source edit mode (never alongside the flat `multiReference`
@@ -1185,21 +1377,24 @@ export function ImageStudio() {
       setEditSecondAssetId("");
     }
   }, [editReferences]);
-  // Mac UI gating (sc-3486): disable the per-model feature controls the selected model can't run
-  // in the Rust/MLX flow on Mac, so the user never reaches a `mlx_unsupported` error after submit.
-  const macEditBlock = macModelFeatureBlock(selectedModel, macCapabilities, "edit");
-  const macReferenceBlock = macModelFeatureBlock(selectedModel, macCapabilities, "reference");
-  const macPoseBlock = macModelFeatureBlock(selectedModel, macCapabilities, "pose");
+  // Served per-model feature gating: disable controls the selected model can't run on the active
+  // backend.
+  const macEditBlock = modelFeatureBlock(selectedModel, macCapabilities, "edit");
+  const macReferenceBlock = modelFeatureBlock(selectedModel, macCapabilities, "reference");
+  const macPoseBlock = modelFeatureBlock(selectedModel, macCapabilities, "pose");
   const macActiveModeBlock = (() => {
     if (mode === "edit_image") return macEditBlock;
     if (mode === "character_image") return macReferenceBlock;
     return null;
   })();
   const macModeTabBlock = (value) => {
-    if (!macGating || value === mode || modelsForMode(value).length) return null;
+    if (!platformGating || value === mode || modelsForMode(value).length) return null;
     return {
       blocked: true,
-      text: "No available Mac model supports this mode.",
+      text:
+        activeGatingBackend(macCapabilities) === "candle"
+          ? "No available model supports this mode on this platform."
+          : "No available Mac model supports this mode.",
     };
   };
   // Variation slider spec (FLUX / Qwen). When declared, the model exposes a
@@ -1246,15 +1441,16 @@ export function ImageStudio() {
   const structuredActive = structuredPromptModel && promptMode !== "plain";
   // A non-empty caption: at least a high-level description, a background, or one
   // element carrying content — guards Generate against the empty-but-valid skeleton.
-  const captionHasContent = useMemo(() => {
-    if (!structuredActive) return false;
+  // `captionFilled` reads the caption in any tab (SW-7474's plain-text notice needs it there).
+  const captionFilled = useMemo(() => {
     const cd = caption?.compositional_deconstruction ?? {};
     if (String(caption?.high_level_description ?? "").trim()) return true;
     if (String(cd.background ?? "").trim()) return true;
     return (Array.isArray(cd.elements) ? cd.elements : []).some(
       (el) => (el?.desc && String(el.desc).trim()) || (el?.type === "text" && el?.text && String(el.text).trim()),
     );
-  }, [structuredActive, caption]);
+  }, [caption]);
+  const captionHasContent = Boolean(structuredActive) && captionFilled;
   // Reset the reference tuning to the selected model's declared defaults whenever the
   // model changes, so InstantID starts at its tuned 0.8/0.8 and Kolors at 0.6, and the
   // view angle never carries over to a model that doesn't support it.
@@ -1348,14 +1544,14 @@ export function ImageStudio() {
   // Keep the selected reference valid: default to the first approved reference when
   // none is chosen or the current one no longer belongs to this character.
   useEffect(() => {
-    if (mode !== "character_image" || (isFlux3LayoutModel(model) && orderedCharacterReferences)) {
+    if (mode !== "character_image" || (isFlux3ImageModel(selectedModel) && orderedCharacterReferences)) {
       return;
     }
     if (characterReferences.some((reference) => reference.assetId === referenceAssetId)) {
       return;
     }
     changeReferenceAssetId(characterReferences[0]?.assetId ?? "", false);
-  }, [mode, model, orderedCharacterReferences, characterReferences, referenceAssetId, changeReferenceAssetId]);
+  }, [mode, model, selectedModel, orderedCharacterReferences, characterReferences, referenceAssetId, changeReferenceAssetId]);
   // Seed a character-appropriate default prompt when entering character mode, unless
   // the user has already typed/picked their own. The generic text-to-image default
   // ("neon street at midnight") makes no sense for character variations.
@@ -1368,29 +1564,6 @@ export function ImageStudio() {
       setPrompt(defaultCharacterPrompt(character));
     }
   }, [mode, characterId, characters]);
-  // Seed the model's curated default negative prompt into an EMPTY negative box (sc-3857, sc-10760).
-  // Originally character-mode only (InstantID/RealVisXL declares one to fight its shiny/over-saturated
-  // look); now also text-to-image, so booru models (Anima, Illustrious) get their booru negative there
-  // too — a bare negative was a big reason their anime renders looked worse. Only fills an empty box, so
-  // it never clobbers a typed, restored, or preset negative.
-  useEffect(() => {
-    if (!seedsNegativeInMode(mode) || negativePrompt !== "") {
-      return;
-    }
-    const entry = imageModels.find((item) => item.id === model);
-    // An engine with no negative-prompt axis (sc-15299) never gets one seeded: the box is hidden
-    // for it and the value is not sent, so seeding would only plant a ghost the user cannot see.
-    // Read off the entry rather than the `supportsNegativePrompt` const below — that binding is
-    // declared later in this component body, so touching it from a dep array would be a TDZ hit.
-    if (entry?.image?.supportsNegativePrompt === false) {
-      return;
-    }
-    const ui = entry?.ui ?? {};
-    if (typeof ui.defaultNegativePrompt === "string" && ui.defaultNegativePrompt) {
-      setNegativePrompt(ui.defaultNegativePrompt);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, model]);
   // Seed the model's booru quality prefix (`ui.defaultPrompt`) into an UNEDITED prompt box in
   // text-to-image (sc-10760). Anima/Illustrious are danbooru-tag models that render low-effort art from a
   // bare sentence; opening with `masterpiece, best quality,` and building on it is what their model cards
@@ -1412,9 +1585,19 @@ export function ImageStudio() {
   // memory reading, and models with no declared memory floor (see resolutionMemory.js). The
   // downstream snap/default effects keep the selection valid within the gated list.
   const resolutionOptions = useMemo(() => {
-    const declared = selectedModel?.limits?.resolutions?.length
+    const ladder = selectedModel?.limits?.resolutions?.length
       ? selectedModel.limits.resolutions
       : DEFAULT_RESOLUTION_OPTIONS;
+    // A declared area ceiling (`limits.maxPixels`, which the image API refuses above) also bounds
+    // every preset consumer — the reference snap and batch `[WxH]` directives read this list.
+    const maxPixels = Number(selectedModel?.limits?.maxPixels);
+    const capped = Number.isInteger(maxPixels) && maxPixels > 0
+      ? ladder.filter((value) => {
+          const size = parseResolution(value);
+          return !size || size.width * size.height <= maxPixels;
+        })
+      : ladder;
+    const declared = capped.length > 0 ? capped : ladder;
     const gated = fitsResolutionOptions(selectedModel, declared, unifiedMemoryGb, {
       backend: activeBackend,
       tier: quantTier,
@@ -1423,6 +1606,30 @@ export function ImageStudio() {
     // ≤1536², so this is defensive), fall back to the declared list.
     return gated.length > 0 ? gated : declared;
   }, [selectedModel, unifiedMemoryGb, activeBackend, quantTier]);
+  // The ratio + megapixel picker's envelope: this model's grid, side bounds and megapixel ceiling,
+  // the ceiling being the largest preset it OFFERS on this host (the memory-gated list above).
+  const sizeEnvelope = useMemo(
+    () => resolutionEnvelope(selectedModel, resolutionOptions),
+    [selectedModel, resolutionOptions],
+  );
+  // Accepting a size the prompt expander/rewriter proposes. Width/Height overrides outrank the
+  // Aspect preset, so a preset must clear them or the accepted size would silently not render; a
+  // size that is not a preset lands in the override fields instead (mirrors Simple Studio).
+  const handleApplyProposedSize = (value) => {
+    if (typeof value !== "string" || !value) return;
+    if (resolutionOptions.includes(value) || resolutionFitsEnvelope(value, sizeEnvelope)) {
+      handleResolutionChange(value);
+      setWidthOverride("");
+      setHeightOverride("");
+      return;
+    }
+    const match = /^(\d+)x(\d+)$/.exec(value.trim());
+    if (!match) return;
+    setReferenceDimensionIntent(null);
+    setWidthOverride(match[1]);
+    setHeightOverride(match[2]);
+    setSettingsTab("sampling");
+  };
   // Reference-image auto-preset (sc-8109, epic 8102): when a captioning reference
   // image's natural dimensions become known, snap the resolution picker to whichever
   // option best matches its aspect ratio. The caption's bboxes are normalized 0–1000
@@ -1435,6 +1642,7 @@ export function ImageStudio() {
     (referenceWidth, referenceHeight) => {
       const match = pickClosestResolution(referenceWidth, referenceHeight, resolutionOptions);
       if (match) setResolution(match);
+      return match;
     },
     [resolutionOptions],
   );
@@ -1462,13 +1670,50 @@ export function ImageStudio() {
     snapKey: resolutionSnapKey,
     enabled: img2imgSnapEligible,
   });
+  // Model changes are already keyed by resolutionSnapKey, including a launch that sets
+  // its target model and source together. Keep the request valid while that model settles.
+  const editAspectScope = JSON.stringify([activeProject?.id, launchRequest?.id]);
+  const firstEditImageId = (mossEdit || multiReference ? referenceAssetIds[0] : sourceAssetId) ?? "";
+  const onEditImageLoaded = useCallback((referenceWidth, referenceHeight) => {
+    if (onReferenceImageLoaded(referenceWidth, referenceHeight)) {
+      setWidthOverride("");
+      setHeightOverride("");
+      setReferenceDimensionIntent(null);
+    }
+  }, [onReferenceImageLoaded]);
+  // Only an explicit first-image selection requests a snap. Restored project/recipe geometry
+  // stays authoritative; the shared probe also guards refreshes and superseded selections.
+  useReferenceAspectSnap({
+    referenceId: editAspectPick?.referenceId ?? "",
+    assets: editImageAssets,
+    onReferenceImageLoaded: onEditImageLoaded,
+    snapKey: `${resolutionSnapKey}|${editAspectPick?.scopeKey ?? ""}`,
+    enabled: mode === "edit_image" && !datasetBatchMode &&
+      editAspectPick?.scopeKey === editAspectScope && editAspectPick?.referenceId === firstEditImageId,
+  });
   // Sampler / scheduler menus declared by the model, gated to the ACTIVE backend
   // (epic 7114 P5): `macGatingActive` is the worker `mlx_required` master switch, so
   // it picks the manifest's `mlx.limits` override on Mac/MLX and the `candle.limits`
-  // override on the Windows/Linux candle build (e.g. Lens exposes the curated menu
+  // override on the Windows/Linux candle build (a model exposes the curated menu
   // only on candle; SDXL only on MLX). The advanced panel hides the dropdowns when
   // the menu has fewer than 2 options (epic 1753 §7.4).
   const { samplerOptions, schedulerOptions, samplerDefault, schedulerDefault } = useSamplerControls(selectedModel, activeBackend, { sampler, scheduler, setSampler, setScheduler, emptyValue: "default" });
+  // A new 8-step selection starts from Euler on the model's scheduler, whatever ordinary sampling used;
+  // leaving 8-step puts the ordinary choices back.
+  const selectMossAcceleration = (acceleration) => {
+    const wasEightStep = mossEightStep(mossImage);
+    const eightStep = mossEightStep({ acceleration });
+    if (eightStep && !wasEightStep) {
+      setMossOrdinarySampling({ sampler, scheduler });
+      setSampler("euler");
+      setScheduler(schedulerDefault);
+    } else if (wasEightStep && !eightStep && mossOrdinarySampling) {
+      setSampler(mossOrdinarySampling.sampler);
+      setScheduler(mossOrdinarySampling.scheduler);
+      setMossOrdinarySampling(null);
+    }
+    setMossField("acceleration", acceleration);
+  };
 
   const guidanceMethodOptions = useMemo(
     () => guidanceMethodOptionsFromModel(selectedModel, activeBackend),
@@ -1495,11 +1740,9 @@ export function ImageStudio() {
   // these two for the same reason (`showGuidance` / `showNegative`).
   const supportsGuidance = selectedModel?.image?.supportsGuidance !== false;
   const supportsNegativePrompt = selectedModel?.image?.supportsNegativePrompt !== false;
-  // sc-25679: a model whose negative prompt IS the CFG unconditional
-  // (`image.negativePromptRequiresGuidance`, Iris-3B) refuses one with CFG off. The field stays
-  // visible (the axis exists — raise Guidance and it applies) but is DISABLED and not sent while
-  // the effective guidance is 1.0: a transient inertness, the Wan-Lightning precedent above.
-  const negativePromptCfgOff = negativePromptInertAtGuidance(selectedModel, guidanceOverride);
+  // SW-7100: a fixed step count (hardMinSteps === hardMaxSteps) is no control at all — the Steps field
+  // is hidden and a stale override (a replayed recipe, another model's sticky value) is never sent.
+  const stepsFixed = fixedStepsForModel(selectedModel) != null;
   // sc-25681: the remaining declared sampling controls. A schedule-shift axis without a scheduler
   // menu shows the Schedule shift control on its own; the CFG interval is disabled (and not sent)
   // while CFG is off, exactly like the CFG-bound negative prompt; the caption-overflow menu only
@@ -1522,6 +1765,21 @@ export function ImageStudio() {
     guidanceOverride,
   });
   const captionOverflowChoices = selectedModel?.image?.captionOverflowPolicies ?? [];
+  const showH3ImageSampler = supportsH3ImageSampler(selectedModel);
+  const { block: outgoingH3ImageSampler, error: h3ImageSamplerError } = resolveH3ImageSampler({
+    model: selectedModel,
+    options: h3ImageSampler,
+  });
+  const { block: outgoingLossyAttention, error: lossyAttentionError } = resolveLossyAttention({
+    backend: activeBackend,
+    model: selectedModel,
+    options: lossyAttention,
+  });
+  const pagCapability = supportsPag(selectedModel) && !(mossDmd && mossFlowSampling(mossImage)) ? selectedModel.pag : null;
+  const { block: outgoingPag, error: pagError } = resolvePag({
+    model: pagCapability ? selectedModel : null,
+    options: pag,
+  });
   const outgoingCaptionOverflow = captionOverflowChoices.includes(captionOverflow)
     ? captionOverflow
     : "default";
@@ -1529,7 +1787,8 @@ export function ImageStudio() {
     supportsImg2img || selectedModel?.family === "sdxl",
   );
   const hiresFixAccelerationBlocked =
-    model === "realvisxl_lightning" || ["lightning", "lcm", "hyper"].includes(sampler);
+    hiresFixUnsupported(selectedModel) ||
+    ["lightning", "lcm", "hyper"].includes(sampler);
   const hiresFixInputBlocked =
     Boolean(img2imgReferenceAssetId) ||
     posePayload.length > 0 ||
@@ -1581,22 +1840,29 @@ export function ImageStudio() {
       skipAdvancedDefaultsReset.current = false;
       return;
     }
-    if (mossEdit && isMossImage(previousModel)) return;
+    if (mossEdit && isMossImage(imageModels.find((entry) => entry.id === previousModel) ?? previousModel)) return;
     setMossImage(mossDefaults());
     setMossDmdSteps(8);
+    setMossOrdinarySampling(null);
     setSampler(samplerDefault);
     setScheduler(schedulerDefault);
     setSchedulerShift(mossEdit ? 5 : null);
     setCfgInterval("");
     setCaptionOverflow("default");
+    setH3ImageSampler(h3ImageSamplerDefaults());
+    setPag(pagDefaults());
+    setNag(nagDefaults());
+    setLowResStart(lowResStartDefaults());
+    setChainedDenoisePasses(chainedDenoisePassesDefaults());
     setGuidanceMethod(
       preferredOption(guidanceMethodDefaultFromModel(selectedModel), guidanceMethodOptions, [], { empty: "default" }),
     );
     setStepsOverride("");
     setGuidanceOverride("");
-  }, [model, resolutionOptions, samplerOptions, schedulerOptions, samplerDefault, schedulerDefault, guidanceMethodOptions, selectedModel, mossEdit, setMossImage, setMossDmdSteps, setSampler, setScheduler, setSchedulerShift, setStepsOverride, setGuidanceOverride]);
+  }, [model, imageModels, resolutionOptions, samplerOptions, schedulerOptions, samplerDefault, schedulerDefault, guidanceMethodOptions, selectedModel, mossEdit, setMossImage, setMossDmdSteps, setMossOrdinarySampling, setSampler, setScheduler, setSchedulerShift, setStepsOverride, setGuidanceOverride]);
   useMossImageTransition({
     model,
+    selectedModel,
     mossEditTransition,
   mossEdit,
   mossImage,
@@ -1640,8 +1906,10 @@ export function ImageStudio() {
       setEnhancePrompt(false);
     }
   }, [enhancePrompt, promptEnhance]);
-  // Preserve resolution across models; if unavailable, choose the closest supported
-  // aspect ratio and size instead of resetting the composition to the model default.
+  // Preserve resolution across models; if the new model cannot render it (above its megapixel
+  // ceiling, outside its side bounds, off its declared grid, or not its one fixed size), keep the
+  // aspect ratio and refit the size into the model's envelope instead of resetting the
+  // composition to the model default.
   // Guard on a resolved model (sc-11962): before the catalog loads `resolutionOptions`
   // falls back to DEFAULT_RESOLUTION_OPTIONS, so an un-guarded snap would revert a
   // restored model-specific resolution (e.g. 1536x1536) during restart-restore.
@@ -1660,12 +1928,15 @@ export function ImageStudio() {
     const autoReferenceIntent = referenceDimensionIntent?.model === model &&
       referenceDimensionIntent?.mode === mode &&
       (referenceDimensionIntent.width === null || referenceDimensionIntent.height === null);
-    const dims = !autoReferenceIntent && parseResolution(resolution);
+    // An automatic-reference canvas is never a user size choice, even when it happens to fit.
+    if (!autoReferenceIntent && resolutionFitsEnvelope(resolution, sizeEnvelope)) {
+      return;
+    }
     setResolution(
-      (dims && pickClosestResolution(dims.width, dims.height, resolutionOptions))
+      (!autoReferenceIntent && fitResolutionToEnvelope(resolution, sizeEnvelope))
         || preferredResolution(selectedModel, resolutionOptions),
     );
-  }, [resolutionOptions, resolution, selectedModel, referenceDimensionIntent, model, mode]);
+  }, [resolutionOptions, sizeEnvelope, resolution, selectedModel, referenceDimensionIntent, model, mode]);
   // Keep the selected quant tier valid for the active model (sc-8515). When the current tier is
   // still installed for this model, leave it; otherwise snap to the model's default selection
   // (sticky-for-this-(screen,model) → declared default → q8 base → q4 → first installed). Clears "" when
@@ -1708,6 +1979,7 @@ export function ImageStudio() {
     model,
     setModel,
     fallbackModelId: "z_image_turbo",
+    preserveMissingModel: model === launchRequest?.recipe?.model,
     characters,
     characterId,
     setCharacterId: changeCharacterId,
@@ -1716,12 +1988,17 @@ export function ImageStudio() {
     latestAssets,
     trackedLocalJobs,
     initialPresetId: saved.selectedPresetId ?? null,
-    advancedOpen,
-    setAdvancedOpen,
+    advancedOpen: loraIssueRevealed,
+    setAdvancedOpen: revealLoraIssue,
     initialSelectedLoraIds: saved.selectedLoraIds ?? [],
     initialLoraWeights: saved.loraWeights ?? {},
     initialGeneralStackIds: saved.generalStackIds ?? [],
+    carryRefModPresets: true,
   });
+  const incompatibleLoraCount = selectedLoraValidationResult.incompatible.length;
+  useEffect(() => {
+    if (!incompatibleLoraCount) setLoraIssueRevealed(false);
+  }, [incompatibleLoraCount]);
 
   // The effective generation inputs once the general-preset stack is folded in (epic 11949).
   // The live preview shows exactly this; a client-authoritative submit sends it (Phase 5).
@@ -1737,7 +2014,7 @@ export function ImageStudio() {
     [selectedPreset, generalStack, prompt, negativePrompt, resolutionOptions],
   );
   if (mossEdit && !mossEditError) mossEditError = mossPositivePromptIssue(mossImageAdvanced, {
-    prompt, prompts: mossPromptBatch,
+    prompt, prompts: datasetBatchMode ? [] : mossPromptBatch,
     effectivePrompt: composeImageJobPrompt({ promptToSend: composedStack.prompt, sendStructured: false, styleText: styleTextForId(effectiveStyleId), appearance: appearance.selection, model: selectedModel }).prompt,
   });
   const stackAddsNegative = generalStack.some((preset) => Boolean(preset?.defaults?.negativePrompt));
@@ -1817,10 +2094,34 @@ export function ImageStudio() {
     () => computeMultiPhaseIssues({ enabled: multiPhaseActive, phases: multiPhasePhases }),
     [multiPhaseActive, multiPhasePhases],
   );
+  const nagCapability = nagCapabilityForModel(selectedModel);
+  const strictConditioning = Boolean(posePayload.length || controlPreprocessSourceId || controlPassthroughId || controlOverlayId);
+  // The accelerator role selects the Turbo sampler for ordinary single-phase text-to-image.
+  // Edit and starting-image routes retain their own defaults.
+  const acceleratorRegime = multiPhaseAvailable && !multiPhaseActive && !strictConditioning &&
+    !(supportsImg2img && img2imgReferenceAssetId) && Boolean(acceleratorLora(selectedLoras));
+  const guidanceOffValue = selectedModel?.image?.guidanceOffValue ?? 1;
+  const samplingGuidanceDefault = acceleratorRegime ? guidanceOffValue : guidanceDefaultFromModel(selectedModel);
+  const samplingGuidanceOverrides = multiPhaseActive && serializedPhases.length
+    ? serializedPhases.map(({ guidance }) => guidance)
+    : [guidanceOverride];
+  const showCfgNegativePrompt = supportsNegativePrompt && !samplingGuidanceOverrides.every((value) =>
+    negativePromptInertAtGuidance(selectedModel, value, { defaultValue: samplingGuidanceDefault }));
+  const cfgNegativeEnabled = showCfgNegativePrompt && !mossDmd;
+  const { block: outgoingNag, preset: presetNag, error: nagError } = resolveNag({
+    options: nag,
+    capability: nagCapability,
+    supported: (mode === "text_to_image" || mode === "edit_image") && !strictConditioning,
+    cfgOff: nagCapability && samplingGuidanceOverrides.every((value) =>
+      guidanceIsOff(selectedModel, supportsGuidance ? value : "", {
+        offValue: nagCapability.cfgOffGuidance,
+        defaultValue: acceleratorRegime ? nagCapability.cfgOffGuidance : nagCapability.defaultGuidance,
+      })),
+    pagActive: Boolean(outgoingPag),
+  });
   const applyTurboFinishPreset = useCallback(() => {
     setMultiPhasePhases(buildTurboFinishPhases(selectedLoras));
     setMultiPhaseEnabled(true);
-    setMultiPhaseOpen(true);
   }, [selectedLoras]);
 
   // sc-10516: a preset launch (Presets → "Use in Studio"). `availablePresets` filters on
@@ -1842,6 +2143,16 @@ export function ImageStudio() {
     }
     setSelectedPresetId(launchRequest.presetId);
   }, [launchRequest, setSelectedPresetId]);
+  // SW-7085: a prompt-batch launch (Training Studio's "Create Prompt Batch from Dataset") loads the
+  // saved batch and switches the composer to Batch mode, leaving model and mode as they are.
+  useEffect(() => {
+    if (launchRequest?.view !== "Image" || !launchRequest.promptBatch) {
+      return;
+    }
+    handleLoadBatch(launchRequest.promptBatch);
+    setBatchMode(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [launchRequest?.id]);
   // A general-preset launch (epic 11949): toggle it into the stack without touching the model
   // or mode. The chip is available in every studio, so a Video-bound user can re-add it there.
   useEffect(() => {
@@ -1855,6 +2166,9 @@ export function ImageStudio() {
   }, [launchRequest?.id]);
   useImageRecipeReplay({
     model,
+    models,
+    mode,
+    referenceAssetIds,
     launchRequest,
   setRecipeTierRequest,
   setFlux3Layout,
@@ -1892,6 +2206,7 @@ export function ImageStudio() {
   setMossImageAdvanced,
   setMossPromptBatch,
   setMossDmdSteps,
+  setMossOrdinarySampling,
   setStepsOverride,
   setGuidanceOverride,
   setSampler,
@@ -1899,6 +2214,13 @@ export function ImageStudio() {
   setSchedulerShift,
   setCfgInterval,
   setCaptionOverflow,
+  setIdeogram46,
+  setH3ImageSampler,
+  setPag,
+  setNag,
+  setLowResStart,
+  setChainedDenoisePasses,
+  setStepCache,
   setBatchMode,
   setBatchPromptsText,
   setGuidanceMethod,
@@ -1914,12 +2236,15 @@ export function ImageStudio() {
   trueCfgScale,
   setViewAngle,
   setEnhancePrompt,
+  setFlashAttn,
+  setLossyAttention,
   setTextEncoderModel,
   setUsePid,
   setPidTarget,
   setDecoder,
   setFaceRestore,
   setImg2imgStrength,
+  setImg2imgReferenceAssetId,
   img2imgStrength,
   setTextStyleGain,
   textStyleGain,
@@ -1950,10 +2275,91 @@ export function ImageStudio() {
   // families (Mage-Flow) declare a ÷16 stride and a 512–2048 native range; every other model keeps the
   // global 256–4096 envelope with no stride. Drives the override inputs' min/max/step affordance below.
   // Match the references actually emitted by buildImageJobRequest, not hidden/stale picker state.
-  const jobReferences = imageJobReferences({ model, mode, multiReference, orderedCharacterReferences, sourceWithMultiReference,
+  const jobReferences = imageJobReferences({ selectedModel, mode, multiReference, orderedCharacterReferences,
     editSecondPair, sourceAssetId, controlPreprocessSourceId, referenceAssetIds, referenceAssetId,
-    supportsImg2img, img2imgReferenceAssetId });
-  const flux3LayoutAvailable = isFlux3LayoutModel(selectedModel);
+    supportsImg2img, img2imgReferenceAssetId,
+    ...(datasetBatchMode && datasetBatchState.items.length
+      ? imageDatasetSourceSettings(datasetBatchState.items[0].id) : {}) });
+  // The pictures the render will condition on, taken from the SAME canonical references
+  // `buildImageJobRequest` emits (`jobReferences`), so a reference retained from another model on a
+  // model with no img2img (MiniMax-H3-Image text-to-image) is not offered to the expander either.
+  const qwenRewriteReferenceIds = imageRewriteReferenceIds(jobReferences, mode);
+  // SW-7367: saved RefMods share MiniMax-H3-Image's reference slots with the same emitted references.
+  const refModState = useImageRefMods({
+    saved,
+    model: selectedModel,
+    references: jobReferences,
+    previewEnabled: !datasetBatchMode,
+    nativeCount: new Set(qwenRewriteReferenceIds).size,
+    scheduler,
+    token,
+    jobs,
+    projectId: activeProject?.id ?? "",
+    launch: launchRequest,
+    installedModels: macImageModels,
+    models,
+    modelServesMode: imageModelServesMode,
+    mode,
+    setModel,
+    setMode,
+    setSettingsTab,
+  });
+  const refModError = refModState.error;
+  // Help sub-view (SW-7499): the open settings tab, Batch and the mode; the open prompt tool is
+  // reported by ImagePromptComposer. Nothing is reported while the model gate covers the studio.
+  useHelpSubView(imageStudioHelp, modelReady ? {
+    dialog: guideOpen ? "guide" : null,
+    batch: datasetBatchMode ? "dataset" : batchMode ? "prompts" : null,
+    tab: settingsTab === "refmods" && !refModState.available ? null : settingsTab,
+    mode,
+  } : {});
+  const qwenRewriteModel = useMemo(() => {
+    if (!qwenRewriterAppliesTo(selectedModel)) return undefined;
+    const id = qwenRewriteReferenceIds.length
+      ? QWEN_REWRITE_I2I_MODEL_ID
+      : QWEN_REWRITE_T2I_MODEL_ID;
+    return models.find((entry) => entry.id === id);
+  }, [models, selectedModel, qwenRewriteReferenceIds.length]);
+  // The tile renders ONLY when the matching rewriter is already installed. This is the acceptance
+  // criterion "direct prompting works with neither rewriter installed — no download, no prompt to
+  // install, no degraded path": with nothing installed there is no affordance at all, not a
+  // disabled button that nags.
+  const qwenRewriteAvailable =
+    Boolean(qwenRewriteModel) &&
+    qwenRewriteModel.installState !== "missing" &&
+    typeof qwenRewritePrompt === "function";
+  // SW-7102 — MiniMax-H3-Image's optional prompt expander. One checkpoint serves text-to-image and
+  // edit (references present, read as `<Picture N>` in the same order the render takes), and the
+  // tile renders only when it is installed, exactly like the Qwen rewriter above. SW-7208: it runs
+  // the saved model of the two, MiniMax-H3-Image-PE or the abliterated describer.
+  const h3Expander = useH3Expander({
+    models,
+    applies: h3ImageExpanderAppliesTo(selectedModel),
+    expandPrompt: h3ImageExpandPrompt,
+    downloadConditionalComponents,
+  });
+  const h3ExpandModel = h3Expander.model;
+  const h3ExpandAvailable = h3Expander.available;
+  // In batch mode the Expand prompt tool is part of Run batch: every resolved prompt is expanded
+  // first, then the images are queued with the expansions (useImageBatchRun). Single-image
+  // generation keeps the review-and-apply control. The batch runs the saved expander model; a
+  // saved model that cannot run blocks Run batch with the same message the single control shows.
+  const h3BatchExpandOn = batchMode && !datasetBatchMode && h3ExpandAvailable && promptTool === "h3Expand";
+  const [h3BatchUseSizes, setH3BatchUseSizes] = useState(saved.h3BatchUseSizes ?? false);
+  const h3BatchExpandTooMany = !h3BatchExpandOn
+    ? ""
+    : typeof h3Expander.prompt !== "function"
+      ? H3_IMAGE_EXPAND_COPY.missing(false, h3ExpandModel?.name || H3_IMAGE_EXPAND_COPY.defaultModelName)
+      : batchJobCount > BATCH_EXPAND_MAX
+        ? H3_IMAGE_EXPAND_COPY.batch.tooMany(batchJobCount, BATCH_EXPAND_MAX)
+        : "";
+  const imageReference = useImageReferenceStatus({
+    enabled: mode === "text_to_image" && supportsImg2img,
+    assetId: img2imgReferenceAssetId,
+    projectId: activeProject?.id,
+    assets: editImageAssets,
+  });
+  const flux3LayoutAvailable = isFlux3ImageModel(selectedModel) && !datasetBatchMode;
   const layoutAssetIds = orderedLayoutAssetIds(jobReferences);
   const layoutReferences = flux3LayoutAvailable
     ? reconcileLayoutReferences(flux3ReferenceSlots, layoutAssetIds) : [];
@@ -1966,17 +2372,21 @@ export function ImageStudio() {
   }
   // Stable change callbacks read the OLD complete sequence before their setter runs.
   // This snapshot also covers approved-reference fallback effects without changing effect cadence.
-  referenceChangeState.current = { available: flux3LayoutAvailable, model, mode, references: layoutReferences,
+  referenceChangeState.current = { available: flux3LayoutAvailable, model, mode, editAspectScope, references: layoutReferences,
     referenceAssetId, characterId, sourceAssetId, editSecondAssetId, img2imgReferenceAssetId };
   const orderedCharacterActive = flux3LayoutAvailable && mode === "character_image" && orderedCharacterReferences;
   const characterReferenceError = orderedCharacterActive && !referenceAssetIds.length
     ? "Select at least one reference image for this character request." : null;
+  const requestChangedFirstEditReference = (ids) => {
+    if ((ids[0] ?? "") !== (referenceAssetIds[0] ?? "")) requestEditAspectSnap(ids[0] ?? "");
+  };
   const changeReferenceAssetIds = (ids) => {
     if (flux3LayoutAvailable) {
       setFlux3Layout(bindLayoutReferenceIds(flux3Layout, layoutReferences));
       setFlux3ReferenceSlots(reconcileLayoutReferences(layoutReferences, ids));
     }
     setReferenceAssetIds(ids);
+    requestChangedFirstEditReference(ids);
     if (flux3LayoutAvailable && mode === "character_image") {
       setOrderedCharacterReferences(true);
       setReferenceAssetId(ids[0] ?? "");
@@ -1987,6 +2397,7 @@ export function ImageStudio() {
     setFlux3ReferenceSlots(moveLayoutReference(layoutReferences, from, to));
     const ids = moveLayoutReference(referenceAssetIds, from, to);
     setReferenceAssetIds(ids);
+    requestChangedFirstEditReference(ids);
     if (orderedCharacterActive) setReferenceAssetId(ids[0] ?? "");
   };
   const removeFlux3Reference = (index) => {
@@ -1994,9 +2405,10 @@ export function ImageStudio() {
     setFlux3ReferenceSlots(layoutReferences.filter((_, slotIndex) => slotIndex !== index));
     const ids = referenceAssetIds.filter((_, slotIndex) => slotIndex !== index);
     setReferenceAssetIds(ids);
+    requestChangedFirstEditReference(ids);
     if (orderedCharacterActive) setReferenceAssetId(ids[0] ?? "");
   };
-  const flux3ReferenceRequest = isFlux3ReferenceRequest(model, Object.values(jobReferences).flat());
+  const flux3ReferenceRequest = isFlux3ReferenceRequest(selectedModel, Object.values(jobReferences).flat());
   const activeDimensionIntent = flux3ReferenceRequest && referenceDimensionIntent?.model === model &&
     referenceDimensionIntent?.mode === mode ? referenceDimensionIntent : null;
   useEffect(() => {
@@ -2017,23 +2429,74 @@ export function ImageStudio() {
     referenceRequest: flux3ReferenceRequest,
     dimensionIntent: activeDimensionIntent,
   });
-  const { width, height, invalid: dimensionsInvalid, constraints: dimensionConstraints } = dimensionEval;
-  // A precise, user-facing ERROR (never a raw requirement): names this model's actual range/stride.
-  const dimensionError = dimensionConstraintMessage(dimensionEval);
+  const { width, height, constraints: dimensionConstraints } = dimensionEval;
+  const showChainedDenoisePasses = supportsChainedDenoisePasses(selectedModel, {
+    multiPhaseActive,
+  });
+  const chainedDenoisePassesResolved = resolveChainedDenoisePasses({
+    supported: showChainedDenoisePasses,
+    options: chainedDenoisePasses,
+  });
+  const {
+    block: outgoingChainedDenoisePasses,
+    error: chainedDenoisePassesError,
+  } = chainedDenoisePassesResolved;
+  const showLowResStart = supportsLowResStart(selectedModel, {
+    mode,
+    multiPhaseActive,
+    controlActive: Boolean(controlPreprocessSourceId || controlPassthroughId),
+    hasPoses: posePayload.length > 0,
+  });
+  const lowResStartImg2imgActive =
+    mode === "text_to_image" && Boolean(supportsImg2img && img2imgReferenceAssetId);
+  const lowResStartExecutedSteps = resolveLowResStartExecutedSteps({
+    model: selectedModel,
+    stepsOverride: stepsFixed ? "" : stepsOverride,
+    img2imgActive: lowResStartImg2imgActive,
+    img2imgStrength,
+    chainedPassesActive: Boolean(outgoingChainedDenoisePasses),
+    firstChainedPassSteps: outgoingChainedDenoisePasses?.passes?.[0]?.steps ?? null,
+  });
+  const lowResStartResolved = resolveLowResStart({
+    supported: showLowResStart,
+    options: lowResStart,
+    executedSteps: lowResStartExecutedSteps,
+    width,
+    height,
+  });
+  const { block: outgoingLowResStart, error: lowResStartError } = lowResStartResolved;
+  const stepCacheApplicable = IMAGE_OPTION_REGISTRY.matches(
+    "advanced.stepCache",
+    buildOptionContext({
+      operation: mossEdit ? "edit_image" : "text_to_image",
+      model: selectedModel ?? { type: "image" },
+    }),
+  );
+  const { block: outgoingStepCache, error: stepCacheError } = resolveStepCache({
+    options: stepCache,
+    applicable: stepCacheApplicable,
+    sampler,
+  });
+  // A bare native stride is advice for the editable controls, not an API request
+  // limit. The portable owner enforces the grid only with a full declared envelope.
+  const declaredMinimum = Number(selectedModel?.limits?.minDimension);
+  const declaredMaximum = Number(selectedModel?.limits?.maxDimension);
+  const uiOnlyDimensionAdvice = dimensionConstraints.step > 1 && !(
+    Number.isInteger(declaredMinimum) && declaredMinimum > 0 &&
+    Number.isInteger(declaredMaximum) && declaredMaximum > 0
+  );
+  const dimensionAdvice = uiOnlyDimensionAdvice ? dimensionConstraintMessage(dimensionEval) : null;
   // sc-25681: a model that shows its patch grid below a declared side (Iris-3B, 1024) says so
   // whenever the effective width or height is under it.
   const patchGridNotice = patchGridHint(selectedModel, width, height);
   // sc-24215: a fixed native size and a declared prompt-token budget (Supra2-IMG: 256×256, 128
   // Flan-T5 tokens) are stated where the user picks the size and writes the prompt.
   const nativeResolutionNotice = nativeResolutionHint(selectedModel);
-  const promptTokenNotice = promptTokenLimitHint(selectedModel);
+  const promptTokenNotice = promptTokenLimitHint(selectedModel, mode);
   const hiresFixTargetWidth = Math.round(width * hiresFixUpscaleBy);
   const hiresFixTargetHeight = Math.round(height * hiresFixUpscaleBy);
   const hiresFixTargetInvalid =
     hiresFixEnabled && (hiresFixTargetWidth > 4096 || hiresFixTargetHeight > 4096);
-  const hiresFixTargetMessage = hiresFixTargetInvalid
-    ? `Hires.fix target ${hiresFixTargetWidth}×${hiresFixTargetHeight} exceeds the 4096px image limit.`
-    : "";
 
   // PiD high-res decode heads-up (sc-10144): PiD super-resolves the base render 4×, so a large base at
   // the default 4K tier is a multi-minute (auto-tiled above 4096², sc-10087) decode that can look hung.
@@ -2070,6 +2533,34 @@ export function ImageStudio() {
   // older presets (which only stored count/resolution/negativePrompt) keep working and
   // full-snapshot presets restore the prompt, cfg, sampler, reference + upscale knobs.
   // The model is intentionally absent — presets never switch the model.
+  const normalizedSelectedPreset = useMemo(() => {
+    const base = moss ? mossPresetWithOrdinarySettings(selectedPreset) : selectedPreset;
+    if (!base) return base;
+    const defaults = base.defaults ?? {};
+    const hasTopPag = Object.hasOwn(defaults, "pag");
+    const hasNestedMossPag = Boolean(defaults.mossImage && Object.hasOwn(defaults.mossImage, "pag"));
+    const hasLowResStart = Object.hasOwn(defaults, "lowResStart");
+    const hasChainedDenoisePasses = Object.hasOwn(defaults, "chainedDenoisePasses");
+    const { pag: nestedMossPag, ...restMossImage } = defaults.mossImage ?? {};
+    return {
+      ...base,
+      defaults: {
+        ...defaults,
+        nag: nagFromRecipe(defaults.nag),
+        ...(hasNestedMossPag ? { mossImage: restMossImage } : {}),
+        ...(hasTopPag || hasNestedMossPag
+          ? { pag: pagFromRecipe(hasTopPag ? base.defaults.pag : nestedMossPag) }
+          : {}),
+        ...(hasLowResStart
+          ? { lowResStart: lowResStartFromRecipe(base.defaults.lowResStart) }
+          : {}),
+        ...(hasChainedDenoisePasses
+          ? { chainedDenoisePasses: chainedDenoisePassesFromRecipe(base.defaults.chainedDenoisePasses) }
+          : {}),
+      },
+    };
+  }, [moss, selectedPreset]);
+
   const {
     presetName,
     setPresetName,
@@ -2081,8 +2572,8 @@ export function ImageStudio() {
     handleSaveAsPreset,
   } = useSavePreset({
     saved,
-    selectedPreset: moss ? mossPresetWithOrdinarySettings(selectedPreset) : selectedPreset,
-    presetApplicationId: isMossImage(launchRequest?.presetModel) && launchRequest?.presetId ? launchRequest.id : null,
+    selectedPreset: normalizedSelectedPreset,
+    presetApplicationId: isMossImage(imageModels.find((entry) => entry.id === launchRequest?.presetModel) ?? launchRequest?.presetModel) && launchRequest?.presetId ? launchRequest.id : null,
     setSelectedPresetId,
     presets,
     mode,
@@ -2098,6 +2589,7 @@ export function ImageStudio() {
       ["mossImageAdvanced", setMossImageAdvanced],
       ["mossPromptBatch", setMossPromptBatch],
       ["mossDmdSteps", setMossDmdSteps],
+      ["mossOrdinarySampling", setMossOrdinarySampling],
       ["prompt", setPrompt],
       ["negativePrompt", setNegativePrompt],
       ["resolution", setResolution],
@@ -2112,6 +2604,13 @@ export function ImageStudio() {
         (value) => setCfgInterval(value?.join?.(", ") ?? ""),
       ],
       ["captionOverflow", setCaptionOverflow],
+      // SW-7106: restore the saved MiniMax-H3-Image sampler (absent or Euler ⇒ Euler).
+      // The preset machinery applies through a functional update (to snapshot the prior value).
+      ["h3ImageSampler", (update) => setH3ImageSampler((current) => h3ImageSamplerFromRecipe(typeof update === "function" ? update(current) : update))],
+      ["pag", setPag],
+      ["nag", setNag],
+      ["lowResStart", setLowResStart],
+      ["chainedDenoisePasses", setChainedDenoisePasses],
       ["guidanceMethod", setGuidanceMethod],
       ["textEncoderModel", setTextEncoderModel],
       ["ipAdapterScale", setIpAdapterScale],
@@ -2130,6 +2629,7 @@ export function ImageStudio() {
       ["hiresFixDenoisingStrength", setHiresFixDenoisingStrength],
       ["hiresFixUpscaleBy", setHiresFixUpscaleBy],
       ["hiresFixCfgScale", setHiresFixCfgScale],
+      ...refModState.presetFields,
     ],
     // Restore the saved sub-mode ("type"). Edit presets only surface in edit mode, so
     // this only ever flips between text/character within one workflow.
@@ -2151,26 +2651,38 @@ export function ImageStudio() {
         referenceTuningDeclaredArmed.current = false;
       }
     },
+    extraSaveGuard: () => nagError,
     buildDefaults: () => ({
       ...(moss ? { mossImage: mossEdit ? { acceleration: "off", max_sequence_length: mossImage.max_sequence_length ?? 4096, uncond_skip_layers: [] } : mossWireOptions(mossImage), mossDmdSteps,
-        mossOrdinarySettings: { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift } } : {}),
+        mossOrdinarySettings: { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift, ...(mossOrdinarySampling ? { sampling: mossOrdinarySampling } : {}) } } : {}),
       ...(mossEdit ? { mossImageEdit, mossImageAdvanced, mossPromptBatch } : {}),
       prompt,
       // Same axis gate as the job payload (sc-15299): a preset saved on an engine with no
       // negative-prompt / guidance axis must not bank a value the studio never showed and the
       // worker never reads — applying that preset later on a guidance-taking model would
       // resurrect a "negative prompt" the user never typed there.
-      negativePrompt: supportsNegativePrompt ? negativePrompt : "",
+      negativePrompt: showCfgNegativePrompt ? negativePrompt : "",
       resolution,
       count,
       mode,
       guidanceScale: supportsGuidance && !mossDmd ? finiteNumberOrUndefined(guidanceOverride) : undefined,
-      steps: mossDmd ? Number(mossDmdSteps) : finiteNumberOrUndefined(stepsOverride),
+      steps: mossDmd ? Number(mossDmdSteps) : stepsFixed ? undefined : finiteNumberOrUndefined(stepsOverride),
       sampler,
       scheduler,
       schedulerShift: mossDmd ? undefined : finiteNumberOrUndefined(schedulerShiftToSend),
       ...(resolvedCfgInterval ? { cfgInterval: resolvedCfgInterval } : {}),
       ...(outgoingCaptionOverflow !== "default" ? { captionOverflow: outgoingCaptionOverflow } : {}),
+      // SW-7106: a MiniMax-H3-Image preset always records its sampler, Euler included, so applying
+      // it restores Euler over a previously chosen LCM instead of leaving that choice in place.
+      // An out-of-range LCM value is saved as typed, so the preset save refuses it rather than
+      // quietly recording Euler.
+      ...(showH3ImageSampler ? {
+        h3ImageSampler: outgoingH3ImageSampler ?? { sampler: "lcm", sNoise: Number(h3ImageSampler.sNoise), sNoiseEnd: Number(h3ImageSampler.sNoiseEnd), noiseClipStd: Number(h3ImageSampler.noiseClipStd) },
+      } : {}),
+      ...(outgoingPag ? { pag: outgoingPag } : {}),
+      ...(presetNag ? { nag: presetNag } : {}),
+      ...(outgoingLowResStart ? { lowResStart: outgoingLowResStart } : {}),
+      ...(outgoingChainedDenoisePasses ? { chainedDenoisePasses: outgoingChainedDenoisePasses } : {}),
       guidanceMethod,
       ...(supportsTextEncoderSelection &&
       selectedTextEncoderModel !== defaultTextEncoderId
@@ -2191,6 +2703,7 @@ export function ImageStudio() {
       ...(mode === "character_image"
         ? { ipAdapterScale, controlnetScale, trueCfgScale, viewAngle }
         : {}),
+      ...refModState.presetDefaults,
     }),
   });
 
@@ -2202,27 +2715,46 @@ export function ImageStudio() {
     mossImageAdvanced,
     mossPromptBatch,
     mossDmdSteps,
+    mossOrdinarySampling,
     styleId,
     appearance: appearance.selection,
     structuredCaption: caption,
     promptMode,
+    promptTool,
     magicPromptBackend,
     count,
-    advancedOpen,
+    settingsTab,
     model,
     textEncoderModel,
     seed,
-    negativePrompt,
+    negativePrompt: negativePromptDraft,
     resolution,
     widthOverride,
     heightOverride,
     fitMode,
+    sourceAssetId,
+    editSecondAssetId,
+    img2imgReferenceAssetId,
+    img2imgStrength,
+    faceRestore,
+    h3BatchUseSizes,
+    selectedPoseIds,
+    workflowPoses,
+    controlMode,
+    controlImageAssetId,
+    controlImagePassthrough,
+    controlScale,
+    controlOverlayId,
+    textStyleGain,
     referenceAssetIds,
     referenceDimensionIntent,
     orderedCharacterReferences,
-    ...(isFlux3LayoutModel(model) && mode === "character_image" ? { characterId, characterLookId, referenceAssetId } : {}),
+    characterId,
+    characterLookId,
+    referenceAssetId,
     flux3Layout,
     flux3ReferenceSlots,
+    ideogram46,
     ipAdapterScale,
     controlnetScale,
     trueCfgScale,
@@ -2239,16 +2771,21 @@ export function ImageStudio() {
     hiresFixCfgScale,
     selectedLoraIds,
     loraWeights,
+    // SW-7367: kept in the draft whichever model is selected; sent only to one that takes RefMods.
+    refModIds: normalizeRefModSelections(refModState.selections),
+    refModComposition: normalizeRefModComposition(refModState.composition),
     // Krea 2 multi-phase denoise (sc-13885): persist the editor toggle, phase list, and disclosure
     // state alongside the rest of the studio snapshot (LoRA refs are by stable id, so they survive
     // reload regardless of the selected-LoRA list's async hydration).
     multiPhaseEnabled,
     multiPhasePhases,
-    multiPhaseOpen,
     selectedPresetId,
     generalStackIds,
     batchMode,
+    batchDatasetId: datasetBatchState.datasetId,
     batchPromptsText,
+    batchNegativePrompts,
+    batchTagsText,
     batchVariableValues,
     batchName,
     batchScope,
@@ -2259,12 +2796,18 @@ export function ImageStudio() {
     schedulerShiftExplicit,
     cfgInterval,
     captionOverflow,
+    h3ImageSampler,
+    pag,
+    nag,
+    lowResStart,
+    chainedDenoisePasses,
     guidanceMethod,
     steps: stepsOverride,
     guidanceScale: guidanceOverride,
     flashAttn,
+    lossyAttention,
     enhancePrompt,
-    bf16Precision,
+
     transparentBackground,
     usePid,
     pidTarget,
@@ -2299,15 +2842,23 @@ export function ImageStudio() {
   // Layout references and model geometry are derived once above and passed unchanged
   // to the shared request builder; exact replay tiers and MOSS components must be ready.
   function preflightError(kind) {
-    if (!mossComponents.ready || mossEditError) return mossEditError || (mossEdit ? "Install or repair the exact MOSS edit adapter before editing." : "Install the selected MOSS 8-step components before generating.");
+    if (kind === "batch" && portableBatchRefusal) return portableBatchRefusal.detail;
+    if (kind === "batch" && h3BatchExpandTooMany) return h3BatchExpandTooMany;
+    if (!mossComponents.ready || mossEditError) return mossEditError || (mossEdit ? "Install or repair the exact MOSS edit adapter before editing." : "Install the selected MOSS acceleration components before generating.");
     if (!selectedModelServesMode) return `Install or select a model that supports ${modeLabel} generation.`;
     if (replayTierUnavailable) return "Recipe tier unavailable. Install it on a supported worker or choose another tier.";
     if (characterReferenceError) return characterReferenceError;
     if (decoderCapabilitiesPending) return "Waiting for engine capabilities before using the restored decoder.";
-    if (dimensionsInvalid || hiresFixTargetInvalid) return hiresFixTargetMessage || dimensionError || "Width and height must each be between 256 and 4096.";
     if (cfgIntervalError) return cfgIntervalError;
+    if (h3ImageSamplerError) return h3ImageSamplerError;
+    if (refModError) return refModError;
+    if (pagError) return pagError;
+    if (lossyAttentionError) return lossyAttentionError;
+    if (lowResStartError) return lowResStartError;
+    if (chainedDenoisePassesError) return chainedDenoisePassesError;
+    if (stepCacheError) return stepCacheError;
     if (macActiveModeBlock) return macActiveModeBlock.text;
-    const validity = kind === "batch" ? batchValidity : generateValidity;
+    const validity = kind === "batch" ? effectiveBatchValidity : generateValidity;
     if (!validity.ready) return validity.surfaced[0]?.message || "Complete the required fields before generating.";
     if (kind === "single" && structuredActive && !captionValidation?.ok) return "Review the caption before generating.";
     return null;
@@ -2316,12 +2867,17 @@ export function ImageStudio() {
   async function submit(event) {
     event.preventDefault();
     // Batch mode never routes a stray Enter through single generation.
-    if (batchMode || submitting) return;
+    if (batchMode) {
+      if (datasetBatchMode) runBatch(false);
+      return;
+    }
+    if (submitting || draftError) return;
     const error = preflightError("single");
     if (error) {
       setSubmitError(error);
       return;
     }
+    setSubmitError("");
     setSubmitting(true);
     try {
       // posePayload / controlActive / controlPreprocessSourceId / controlPassthroughId are
@@ -2391,6 +2947,8 @@ export function ImageStudio() {
         }),
       );
       onLocalJobCreated?.(job);
+    } catch (error) {
+      setSubmitError(error?.message || "Couldn’t submit this image job.");
     } finally {
       setSubmitting(false);
     }
@@ -2405,79 +2963,43 @@ export function ImageStudio() {
   // hand-copied batch twin that had drifted (dropped the img2img reference + pidTarget/img2img
   // advanced knobs), silently ignoring an img2img reference and PiD "2K" tier on batch runs.
   const activeStyleText = styleTextForId(effectiveStyleId);
-  const composeJobPrompt = useCallback(
-    (overrides = {}) => {
-      const stackActive = generalStack.length > 0;
-      const isStructured = overrides.sendStructured ?? false;
-      const foldPrompt = (stackActive || (mossEdit && mossPromptBatch.length > 0)) && !isStructured;
-      const promptToSend =
-        foldPrompt && overrides.promptToSend != null
-          ? composePreset({
-              base: selectedPreset,
-              generalStack,
-              userText: overrides.promptToSend,
-              resolutionOptions,
-            }).prompt
-          : overrides.promptToSend;
-      const { prompt: composedPrompt } = composeImageJobPrompt({
-        promptToSend,
-        sendStructured: isStructured,
-        styleText: activeStyleText,
-        appearance: appearance.selection,
-        model: selectedModel,
-      });
-      return { composedPrompt, foldPrompt, isStructured, promptToSend };
-    },
-    [activeStyleText, generalStack, resolutionOptions, selectedPreset, mossEdit, mossPromptBatch.length, appearance.selection, selectedModel],
-  );
-
-  const buildJobRequest = (overrides = {}) => {
-    // Fold the general-preset stack (epic 11949) into this request. The prompt is composed per
-    // call so it wraps either the single prompt or a per-batch-item prompt; a structured JSON
-    // caption can't take flat fragments, so the prompt fold is skipped there (the stack's
-    // negative/aspect/count still apply). When the stack folds the prompt, the client is
-    // authoritative — presetPromptResolvedClientSide tells the server to skip its own fold.
-    const stackActive = generalStack.length > 0;
-    const { foldPrompt, isStructured, promptToSend } = composeJobPrompt(overrides);
-    const stackResolution = stackActive && composedStack.resolution ? parseResolution(composedStack.resolution) : null;
-    return buildImageJobRequest({
+  const promptComposition = useAppDomainValue({
+    generalStack, selectedPreset, resolutionOptions, mossEdit,
+    mossPromptBatchCount: datasetBatchMode ? 0 : mossPromptBatch.length, activeStyleText,
+    appearance: appearance.selection, selectedModel,
+    structuredDev: isIdeogram46(model) && ideogram46.promptMode === "structured",
+  });
+  const composeJobPrompt = useMemo(() => createPromptComposer(promptComposition), [promptComposition]);
+  const promptCharLimit = imagePromptCharLimit(selectedModel);
+  const { buildJobRequest, buildBatchJobRequest } = createImageRequestBuilder({
+    settings: {
       flux3Layout,
+      ideogram46,
       flux3ReferenceIds: layoutReferences.map(({ id }) => id),
-      // Overrides — the one legitimate single-vs-batch difference.
-      promptToSend,
-      appearancePromptBatch: overrides.appearancePromptBatch?.map((text) => composeJobPrompt({ ...overrides, promptToSend: text }).promptToSend),
-      submitIntent: overrides.submitIntent,
-      sendStructured: isStructured,
-      submitCaption: overrides.submitCaption,
-      submitBackend: overrides.submitBackend,
-      // A per-prompt [WxH] batch directive wins; otherwise the stack's aspect drives resolution.
-      resolutionOverride: overrides.resolutionOverride ?? stackResolution,
       // Shared studio settings (identical for both paths).
       mossImage,
       mossImageEdit,
       mossImageAdvanced,
-      mossPromptBatch: mossEdit ? mossPromptBatch.map((text) => composeJobPrompt({ ...overrides, promptToSend: text }).promptToSend) : mossPromptBatch,
       mossDmdSteps,
-      mossOrdinarySettings: mossDmd ? { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift } : undefined,
+      mossOrdinarySettings: mossDmd ? { options: { ...mossImage, acceleration: "off" }, steps: stepsOverride, guidanceScale: guidanceOverride, negativePrompt, schedulerShift, ...(mossOrdinarySampling ? { sampling: mossOrdinarySampling } : {}) } : undefined,
       resolution,
       mode,
       // An engine with no negative-prompt axis (sc-15299) gets an empty one rather than whatever a
       // preset stack composed or a replayed recipe restored — the field is hidden for it, so
       // sending text the user cannot see or edit (and the worker's `resolve_negative_prompt`
       // discards anyway) would be a ghost input recorded on this job's recipe.
-      negativePrompt: supportsNegativePrompt && !negativePromptCfgOff && !mossDmd
-        ? stackActive
+      negativePrompt: cfgNegativeEnabled
+        ? generalStack.length > 0
           ? composedStack.negativePrompt
           : negativePrompt
         : "",
       model,
-      count: stackActive && composedStack.count != null ? composedStack.count : count,
+      count: generalStack.length > 0 && composedStack.count != null ? composedStack.count : count,
       seed,
       posePayload,
       width,
       height,
-      recipePresetId: selectedPreset?.id ?? null,
-      presetPromptResolvedClientSide: foldPrompt,
+      recipePresetId: jobPresetId(selectedPreset),
       // sc-13130: the selected Style Catalog entry's prompt text (or null for None). The pure
       // builder applies composeStyledPrompt as the LAST wrap — after the preset fold above has
       // produced `promptToSend` — so the style's `Style:` block wraps the already-preset-composed
@@ -2488,12 +3010,11 @@ export function ImageStudio() {
       styleId: effectiveStyleId,
       appearance: appearance.selection,
       appearanceModel: selectedModel,
-      appearanceNegativeEnabled: supportsNegativePrompt && !negativePromptCfgOff && !mossDmd,
+      appearanceNegativeEnabled: cfgNegativeEnabled,
       characterId,
       characterLookId,
       multiReference,
       orderedCharacterReferences,
-      sourceWithMultiReference,
       editSecondPair,
       sourceAssetId: mossEdit ? undefined : sourceAssetId,
       controlPreprocessSourceId,
@@ -2503,7 +3024,10 @@ export function ImageStudio() {
       referenceAssetId: mossEdit ? undefined : referenceAssetId,
       supportsImg2img,
       img2imgReferenceAssetId,
+      imageReferenceDetails: imageReference.details,
       loras: buildLorasPayload(),
+      refModIds: refModState.outgoing,
+      refModComposition: refModState.outgoingComposition,
       upscaleEnabled,
       upscaleFactor,
       upscaleEngine,
@@ -2520,7 +3044,13 @@ export function ImageStudio() {
       supportsSchedulerShift,
       cfgInterval: resolvedCfgInterval,
       captionOverflow: outgoingCaptionOverflow,
-      stepsOverride,
+      h3ImageSampler: outgoingH3ImageSampler,
+      pag: outgoingPag,
+      nag: outgoingNag,
+      lowResStart: outgoingLowResStart,
+      chainedDenoisePasses: outgoingChainedDenoisePasses,
+      stepCache: outgoingStepCache,
+      stepsOverride: stepsFixed ? "" : stepsOverride,
       // Same rule for the guidance axis (sc-15299): a CFG-free engine never receives a scale, so
       // the override is blanked before it reaches the builder and `advanced.guidanceScale` is
       // omitted entirely. The model-switch reset already clears it in the ordinary case, but a
@@ -2532,10 +3062,11 @@ export function ImageStudio() {
       textEncoderModel: selectedTextEncoderModel,
       defaultTextEncoderId,
       flashAttn,
+      lossyAttention: outgoingLossyAttention,
       promptEnhance,
       enhancePrompt,
-      precisionToggle,
-      bf16Precision,
+
+
       selectedModel,
       transparentBackground,
       showTierPicker,
@@ -2577,25 +3108,12 @@ export function ImageStudio() {
       // single-phase Raw job (editor off, or any other model/mode) stays byte-for-byte unchanged.
       multiPhaseActive,
       phases: serializedPhases,
-    });
-  };
-
-  // One image-job request for a single resolved batch prompt. Thin adapter over the shared
-  // buildJobRequest: resolves the per-prompt override defaults (structured-caption payload and a
-  // per-prompt [WxH] directive, sc-10063) against studio state, then delegates. `count`
-  // multiplies within each job UNLESS poses are selected, in which case each job emits one image
-  // per pose (images = jobs × posePayload.length). For a structured-caption model (sc-9980) the
-  // caller passes the per-prompt auto-expanded caption via `opts`.
-  const buildBatchJobRequest = (resolvedPrompt, opts = {}) =>
-    buildJobRequest({
-      promptToSend: opts.promptToSend ?? resolvedPrompt,
-      appearancePromptBatch: opts.appearancePromptBatch,
-      submitIntent: resolvedPrompt,
-      sendStructured: opts.sendStructured ?? false,
-      submitCaption: opts.submitCaption ?? caption,
-      submitBackend: opts.submitBackend ?? magicPromptBackend,
-      resolutionOverride: opts.resolution ?? null,
-    });
+    },
+    composeJobPrompt, mossEdit, mossPromptBatch,
+    stackResolution: generalStack.length > 0 && composedStack.resolution ? parseResolution(composedStack.resolution) : null,
+    promptCharLimit, caption, magicPromptBackend,
+    batchTagsText, negativePromptEnabled: cfgNegativeEnabled,
+  });
 
   // The Iris post-processing plan covers what the next run renders: the Studio size for a single
   // Generate, every distinct per-prompt [WxH] size (or the Studio size) for a prompt batch (S2).
@@ -2604,37 +3122,39 @@ export function ImageStudio() {
       restorePlanBodyForRenders({
         width,
         height,
-        resolutions: batchMode ? batchPrompts.map((line) => parsePromptResolution(line, resolutionOptions).resolution) : [],
+        resolutions: datasetBatchMode
+          ? datasetBatchState.items.map((item) => largestResolutionForRatio(Number(item.width), Number(item.height), resolutionOptions))
+          : batchMode
+          ? batchPrompts.map((line) => parsePromptResolution(line, resolutionOptions, sizeEnvelope).resolution)
+          : [],
       }),
-    [batchMode, batchPrompts, height, width, resolutionOptions],
+    [batchMode, datasetBatchMode, datasetBatchState.items, batchPrompts, height, width, resolutionOptions, sizeEnvelope],
   );
   const batchMissingKeys = missingKeys(batchPrompts, batchVariables);
   const batchGroupIssues = linkedGroupIssues(batchPrompts);
-  // Prompt lines whose leading [WxH] directive (sc-10063) breaks the SELECTED model's geometry — the
-  // SAME per-model range + stride the single-generate gate enforces (sc-14058), not the raw backend
-  // envelope. For a native-resolution model (Mage-Flow) an off-range OR off-÷16-stride size blocks the
-  // Run; every other model keeps the global 256–4096 / no-stride check. Reuses evaluateModelDimensions
-  // so the batch and single paths cannot drift.
-  const batchResolutionIssues = batchPrompts
-    .map((line) => parsePromptResolution(line, resolutionOptions).resolution)
-    .filter(
-      (res) =>
-        res &&
-        evaluateModelDimensions({
-          model: selectedModel,
-          resolution: `${res.width}x${res.height}`,
-          widthOverride: "",
-          heightOverride: "",
-          referenceRequest: flux3ReferenceRequest,
-        }).invalid,
-    );
+  let batchDimensionAdvice = null;
+  if (uiOnlyDimensionAdvice && batchMode && !datasetBatchMode && batchTotal > 0) {
+    for (const { prompt: directive } of iterateBatch(batchPrompts.map(leadingResolutionTemplate), batchVariables)) {
+      const { resolution: itemResolution } = parsePromptResolution(directive, resolutionOptions, sizeEnvelope);
+      const evaluation = evaluateModelDimensions({
+        model: selectedModel,
+        resolution: `${itemResolution?.width ?? width}x${itemResolution?.height ?? height}`,
+        widthOverride: "",
+        heightOverride: "",
+      });
+      if (evaluation.invalid) {
+        batchDimensionAdvice = `Width and height must be between ${dimensionConstraints.min} and ${dimensionConstraints.max} and a multiple of ${dimensionConstraints.step}.`;
+        break;
+      }
+    }
+  }
   // A structured-caption model can batch, but only if the prompt-refiner is available to
   // auto-write a caption per resolved prompt (sc-9980).
   const batchStructuredExpandBlocked =
     structuredPromptModel && (magicModelMissing || typeof magicPrompt !== "function");
   const styleSelected = typeof activeStyleText === "string" && activeStyleText.trim() !== "";
   const stylePreviewActive = !structuredPromptModel && (styleSelected || appearance.active);
-  const appearanceNegativePreview = supportsNegativePrompt && !negativePromptCfgOff && !mossDmd
+  const appearanceNegativePreview = cfgNegativeEnabled
     ? composeNegativePrompt(generalStack.length ? composedStack.negativePrompt : negativePrompt, appearance.resolved.negative) : "";
   // sc-13224: structured JSON-caption models apply the Style axis by merging into the caption's
   // `style_description.aesthetics` (see imageJobRequest.js), so the outgoing prompt is the injected,
@@ -2652,26 +3172,29 @@ export function ImageStudio() {
   const batchDraft = useMemo(
     () => ({
       activeProject,
+      imageReferenceError: imageReference.error,
+      imageReferencePending: imageReference.pending,
       batchStructuredExpandBlocked,
       batchTotal,
       missingKeys: batchMissingKeys,
       groupIssues: batchGroupIssues,
-      resolutionIssues: batchResolutionIssues,
-      // Per-model range + stride for the inline [WxH] directive — the SAME constraints the free
-      // Width/Height override uses (sc-14058). A native-resolution model narrows the batch check to its
-      // own 512–2048 / ÷16 envelope; every other model gets the global 256–4096 / no-stride default.
-      dimensionConstraints,
+      dimensionAdvice: batchDimensionAdvice,
+      nagError,
+      refModError,
       decoderCapabilitiesPending,
       restorePlan: irisUpscale ? restorePlanStatus : null,
     }),
     [
       activeProject,
+      imageReference.error,
+      imageReference.pending,
       batchStructuredExpandBlocked,
       batchTotal,
       batchMissingKeys,
       batchGroupIssues,
-      batchResolutionIssues,
-      dimensionConstraints,
+      batchDimensionAdvice,
+      nagError,
+      refModError,
       decoderCapabilitiesPending,
       irisUpscale,
       restorePlanStatus,
@@ -2698,23 +3221,27 @@ export function ImageStudio() {
   const generateDraft = useMemo(
     () => ({
       activeProject,
+      imageReferenceError: imageReference.error,
+      imageReferencePending: imageReference.pending,
       structuredActive,
       captionHasContent,
       tensorConditioning: mossEdit && Boolean(mossImageAdvanced.positive),
       prompt,
+      dimensionAdvice,
       // sc-13133 / sc-13224: measure the COMPOSED outgoing prompt against the cap, but only when a
       // style is active (styleless behavior unchanged). For prose that is the Subject:/Style:
       // composition; for a structured model it is the style-injected, re-serialized caption. Either
       // string is exactly what the run submits, so the cap is measured on IT.
       styleActive: stylePreviewActive || structuredStyleActive,
       composedPrompt: styledPreviewPrompt ?? structuredStyledPrompt ?? "",
+      promptCharLimit,
       mode,
       characterId,
       // Edit needs a source (single) or ≥1 reference (multiReference); a required edit LoRA must be
       // downloaded first. Both silently gate Generate — the empty picker / the source-band download
       // note are the visible affordances.
       editSourceMissing:
-        mode === "edit_image" && (multiReference ? !referenceAssetIds.length : !sourceAssetId),
+        mode === "edit_image" && !datasetBatchMode && (multiReference ? !referenceAssetIds.length : !sourceAssetId),
       editLoraMissing: editLoraRequiredMissing,
       presetMissing: presetValidationResult.missing,
       presetIncompatible: presetValidationResult.incompatible,
@@ -2722,25 +3249,27 @@ export function ImageStudio() {
       modelName: selectedModel?.name,
       // Multi-phase denoise problems (sc-13885): an enabled-but-broken phase list blocks Generate.
       multiPhaseIssues: multiPhaseValidationIssues,
-      // Free Width/Height override out of the model's range or off its ÷16 stride (sc-14058). A precise
-      // ERROR message (not a raw requirement) so the dead Generate button states its reason pre-emptively,
-      // not only on click. null when the dimensions are valid.
-      dimensionError,
-      referenceOverflowError,
+      nagError,
+      refModError,
       decoderCapabilitiesPending,
       restorePlan: irisUpscale ? restorePlanStatus : null,
     }),
     [
       activeProject,
+      imageReference.error,
+      imageReference.pending,
       structuredActive,
       captionHasContent,
       mossEdit, mossImageAdvanced,
       prompt,
+      dimensionAdvice,
       stylePreviewActive,
       structuredStyleActive,
       styledPreviewPrompt,
+      promptCharLimit,
       structuredStyledPrompt,
       mode,
+      datasetBatchMode,
       characterId,
       multiReference,
       referenceAssetIds,
@@ -2750,8 +3279,8 @@ export function ImageStudio() {
       selectedLoraValidationResult,
       selectedModel,
       multiPhaseValidationIssues,
-      dimensionError,
-      referenceOverflowError,
+      nagError,
+      refModError,
       decoderCapabilitiesPending,
       irisUpscale,
       restorePlanStatus,
@@ -2759,10 +3288,82 @@ export function ImageStudio() {
   );
   const batchValidity = useValidation(imageBatchValidation, batchDraft, undefined);
   const generateValidity = useValidation(imageGenerateValidation, generateDraft, undefined);
+  const datasetBatchValidity = useValidation(imageDatasetBatchValidation, {
+    generateDraft, datasetId: datasetBatchState.datasetId, total: batchTotal,
+    batchStructuredExpandBlocked,
+    loading: datasetBatchState.loading || loadingTrainingDatasets,
+    error: datasetBatchState.error || trainingDatasetsError || mossEditError,
+    tensorConditioning: mossEdit && Boolean(mossImageAdvanced.positive),
+  });
+  const effectiveBatchValidity = datasetBatchMode ? datasetBatchValidity : batchValidity;
+  let portableDraft = null;
+  let draftError = "";
+  // Build the outgoing request even when a separate form requirement is unmet. The portable
+  // validator owns option refusals, including model geometry and reference limits.
+  if (!batchMode && selectedModel && (!structuredPromptModel || structuredActive)) {
+    try {
+      portableDraft = buildJobRequest({
+        promptToSend: structuredPromptModel ? serializeCaption(caption) : prompt,
+        submitIntent: prompt,
+        sendStructured: Boolean(structuredPromptModel),
+        submitCaption: caption,
+        submitBackend: magicPromptBackend,
+      });
+    } catch (error) { draftError = error.message; }
+  }
+  const portableFeedback = usePortableFeedback(
+    "image", portableDraft, selectedModel,
+    Boolean(prompt.trim() || (structuredActive && captionHasContent) || (mossEdit && mossImageAdvanced.positive)),
+  );
+  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  let portableBatchRevision = null;
+  if (batchMode && !datasetBatchMode && selectedModel && !structuredPromptModel && batchTotal > 0) {
+    try {
+      portableBatchRevision = JSON.stringify({
+        common: buildBatchJobRequest(""), batchPrompts, batchVariables, resolutionOptions, sizeEnvelope,
+      });
+    } catch { /* The server checks requests built from this draft. */ }
+  }
+  const portableBatchFeedback = usePortableBatchFeedback(
+    "image",
+    portableBatchRevision,
+    function* batchRequests() {
+      for (const { prompt: resolvedPrompt } of iterateBatch(batchPrompts, batchVariables)) {
+        const { prompt: cleanPrompt, resolution: itemResolution } =
+          parsePromptResolution(resolvedPrompt, resolutionOptions, sizeEnvelope);
+        yield buildBatchJobRequest(cleanPrompt, { resolution: itemResolution });
+      }
+    },
+    selectedModel,
+    Boolean(portableBatchRevision),
+  );
+  const portableBatchRefusal = portableBatchFeedback?.result.state === "invalid"
+    ? portableBatchFeedback.result.refusal : null;
+  // The batch items `buildBatchJobRequest` shortens to the model's prompt ceiling: a note beside
+  // Run, never a gate. Bounded so a huge inline-alternation product cannot stall a render.
+  const batchClipNoticeText = useMemo(() => {
+    if (!batchMode || datasetBatchMode || structuredPromptModel || batchTotal === 0) return null;
+    const items = [];
+    let total = 0;
+    let index = 0;
+    for (const { prompt: resolvedPrompt } of iterateBatch(batchPrompts, batchVariables)) {
+      index += 1;
+      if (index > BATCH_CLIP_SCAN_LIMIT) break;
+      const { prompt: cleanPrompt } = parsePromptResolution(resolvedPrompt, resolutionOptions);
+      const { clipped } = fitPromptToLimit(cleanPrompt, promptCharLimit,
+        (candidate) => composeJobPrompt({ promptToSend: candidate }).composedPrompt);
+      if (clipped) {
+        total += 1;
+        if (items.length < 8) items.push(index);
+      }
+    }
+    return batchClipNotice({ items, total, limit: promptCharLimit, modelName: selectedModel?.name });
+  }, [batchMode, datasetBatchMode, structuredPromptModel, batchTotal, batchPrompts, batchVariables, resolutionOptions,
+    promptCharLimit, composeJobPrompt, selectedModel?.name]);
   // `submitting` is a busy gate, not a rule. `batchTotal === 0` is a requirement (silent),
   // already folded into batchValidity — no need to repeat it here.
   const batchRunDisabled =
-    !batchValidity.ready || !selectedModelServesMode || replayTierUnavailable || Boolean(characterReferenceError) || !mossComponents.ready || Boolean(mossEditError) || Boolean(batchRun?.submitting);
+    !effectiveBatchValidity.ready || ["invalid", "server-required"].includes(portableBatchFeedback?.result.state) || !selectedModelServesMode || replayTierUnavailable || Boolean(characterReferenceError) || !mossComponents.ready || Boolean(mossEditError) || Boolean(h3BatchExpandTooMany) || Boolean(batchRun?.submitting) || submitting;
   // The two conditions whose message has its own home stay explicit gates: a structured
   // caption's field errors live in the builder, and a Mac block prints its own note.
   const {
@@ -2771,6 +3372,7 @@ export function ImageStudio() {
     cancelBatchRun,
     batchRunProgress
   } = useImageBatchRun({
+    backgroundImageBatch,
     batchRun,
   activeProject,
   jobs,
@@ -2785,18 +3387,40 @@ export function ImageStudio() {
   batchPrompts,
   batchVariables,
   resolutionOptions,
-  composeJobPrompt,
-  stylePreviewActive,
+  sizeEnvelope,
   structuredPromptModel,
-  batchJobCount,
-  BATCH_PREFLIGHT_YIELD_INTERVAL,
+  batchJobCount: datasetBatchMode ? datasetBatchState.items.length : batchJobCount,
+  datasetBatch: datasetBatchMode ? {
+    datasetId: datasetBatchState.datasetId, items: datasetBatchState.items.map(({ id, path }) => ({ id, path })), prompt,
+  } : null,
+  batchNegativePrompts,
   selectedModel,
+  token,
   buildBatchJobRequest,
-  onMagicExpand,
+  onMagicExpand: createBatchMagicExpand({ magicPrompt, width, height, model }),
+  batchExpansion: h3BatchExpandOn ? createBatchExpansion({
+    expandPrompt: h3ImageExpandPrompt,
+    expanderModel: h3ExpandModel,
+    modelId: model, referenceAssetIds: qwenRewriteReferenceIds,
+    useSizes: h3BatchUseSizes, selectedModel, resolution,
+  }) : null,
   createImageJob
   });
+  // SW-7478: run a returned batch only on a render whose model defaults have settled. A
+  // main-navigation return that also switched the model renders once with the reset effect's
+  // values still queued; that render waits (bumping the counter) and the next one runs.
+  const rolledBatchModelSettled = advancedDefaultsModel.current === model;
+  useEffect(() => {
+    if (!rolledBatchRun) return;
+    if (!rolledBatchModelSettled) return setRolledBatchRun((count) => count + 1);
+    setRolledBatchRun(0);
+    runBatch(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rolledBatchRun]);
   const generateDisabled =
     submitting ||
+    Boolean(draftError) ||
+    portableFeedbackBlocks(portableFeedback) ||
     replayTierUnavailable ||
     Boolean(characterReferenceError) ||
     !mossComponents.ready ||
@@ -2806,12 +3430,152 @@ export function ImageStudio() {
     (structuredActive && !captionValidation?.ok) ||
     Boolean(macActiveModeBlock);
 
+  // The Structure tool's reveal contract (formerly the ControlPanel disclosure's own): a workflow
+  // launch that carries shared poses opens it on that launch, and a reset that clears replayed
+  // poses (a model switch, a fresh non-recipe launch) closes it. A restored `promptTool` is left
+  // alone on mount.
+  const structureRevealToken = showControlPanel && workflowPoses.length ? launchRequest?.id ?? null : null;
+  const structureRevealMounted = useRef(false);
+  useEffect(() => {
+    const mounted = structureRevealMounted.current;
+    structureRevealMounted.current = true;
+    if (structureRevealToken) {
+      setPromptTool("structure");
+    } else if (mounted && poseLibraryReplayOpen === false) {
+      setPromptTool((current) => (current === "structure" ? null : current));
+    }
+  }, [structureRevealToken, poseLibraryReplayOpen]);
+
+  // Strict-control panel (epic 8236, sc-8245): pose / canny / depth structure lock for the
+  // text-to-image backbones whose `ui.controlModes` advertises it. It is the "Structure" prompt
+  // tool's assist panel (studio layout simplification): one panel at a time under the prompt box,
+  // beside Image reference — both guide the render from an image. Pose reuses the library picker
+  // (one image per pose); canny/depth take an uploaded control image + a preprocess-vs-use-as-is
+  // toggle. The request wiring lives in submit() — controlMode / sourceAssetId|advanced.controlImage
+  // / advanced.controlScale.
+  const structurePanel = showControlPanel ? (
+    <React.Suspense fallback={<p className="muted">Loading Structure…</p>}>
+      <ControlPanel
+        embedded
+        supportedModes={controlModes}
+        controlMode={activeControlMode}
+        onControlModeChange={setControlMode}
+        selectedPoseIds={selectedPoseIds}
+        onTogglePose={(id) =>
+          setSelectedPoseIds((ids) =>
+            ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
+          )
+        }
+        onClearPoses={() => setSelectedPoseIds([])}
+        loadUserPoses={loadUserPoses}
+        extraPoses={workflowPoses}
+        preferredPoseCategory={workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null}
+        poseBlockText={macPoseBlock ? macPoseBlock.text : null}
+        controlImageAssetId={controlImageAssetId}
+        onControlImageChange={setControlImageAssetId}
+        controlImagePassthrough={effectiveControlPassthrough}
+        onControlImagePassthroughChange={setControlImagePassthrough}
+        controlImageAssets={
+          activeControlMode === "depth" ? [...depthControlAssets, ...editImageAssets] : editImageAssets
+        }
+        importAsset={importAsset}
+        projectId={activeProject?.id}
+        characters={characters}
+        controlScaleConfig={controlScaleConfig}
+        controlScale={effectiveControlScale}
+        onControlScaleChange={setControlScale}
+        controlOverlayBaseModel={controlOverlayBaseModel}
+        selectedOverlayId={controlOverlayId}
+        onOverlayChange={setControlOverlayId}
+      />
+    </React.Suspense>
+  ) : null;
+
+  const panelValidationIssues = portableRefusal
+    ? [...generateValidity.surfaced, issue.error(portableRefusal.field, portableRefusal.detail)]
+    : generateValidity.surfaced;
+  const panelValidationSummary = summarize(panelValidationIssues);
+
+  // Screen-level status lines, shown with the composer's own directly under the prompt box.
+  const composerStatusLines = (
+    <>
+      {macActiveModeBlock ? <p className="mac-gating-note">{macActiveModeBlock.text}</p> : null}
+
+      {decoderCapabilitiesPending && macCapabilitiesError ? (
+        <div className="inline-warning decoder-capability-recovery" role="alert">
+          <span>{macCapabilitiesError} The restored decoder has not been changed.</span>
+          <div className="decoder-capability-recovery-actions">
+            <button
+              className="secondary-action"
+              disabled={macCapabilitiesLoading || typeof refreshMacCapabilities !== "function"}
+              onClick={() => refreshMacCapabilities?.()}
+              type="button"
+            >
+              {macCapabilitiesLoading ? "Retrying…" : "Retry"}
+            </button>
+            <button
+              className="secondary-action"
+              onClick={() => setDecoder("native")}
+              type="button"
+            >
+              Use Native VAE
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {builderPlainNotice && structuredPromptModel && promptMode === "plain" && captionFilled ? (
+        <p className="prompt-hint" role="status">
+          Generate will use the Prompt Builder prompt in Plain text, not the structured caption in the Builder tab.
+        </p>
+      ) : null}
+      <ValidationSummary issues={panelValidationIssues} label="Generate errors" />
+      {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
+      {portableFeedbackStatus(portableBatchFeedback?.result) ? <p role="status">{portableFeedbackStatus(portableBatchFeedback.result)}</p> : null}
+    </>
+  );
+
+  const settingsSummaries = imageSettingsTabSummaries({
+    datasetBatchMode,
+    selectedModel,
+    width,
+    height,
+    sizeEnvelope,
+    count: datasetBatchMode ? 1 : count,
+    showTierPicker,
+    quantTier,
+    userSelectedLoraCount,
+    styleAxisAvailable,
+    styleId,
+    selectedPreset,
+    generalStackCount: generalStack.length,
+    appearanceActive: appearance.active,
+    mossDmd,
+    mossDmdSteps,
+    stepsOverride,
+    guidanceOverride,
+    seed,
+    upscaleEnabled,
+    upscaleFactor,
+    hiresFixEnabled,
+    hiresFixUpscaleBy,
+    usePid: showPidToggle && usePid,
+    pidTarget,
+    decoder: showDecoderPicker ? decoder : "native",
+    transparentBackground: showTransparencyToggle(selectedModel) && transparentBackground,
+  });
+
   return (
     <ModelAvailabilityGate
       ready={modelReady}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Image Studio needs an image model"
-      description="Download a recommended image model to start generating."
+      description={refModState.notice ?? (
+        <>
+          Download a recommended image model to start generating.{" "}
+          <HelpLink anchor="getting-an-image-model" topic="image-studio" />
+        </>
+      )}
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -2820,18 +3584,34 @@ export function ImageStudio() {
       onCancelJob={onCancelJob}
     >
     <section className="page-frame image-studio">
+      {refModState.notice ? (
+        <p className="inline-warning" role="status">
+          {refModState.notice}{" "}
+          <button className="secondary-action" onClick={() => setActiveView("Models")} type="button">Open Models</button>{" "}
+          <button className="secondary-action" onClick={refModState.dismissNotice} type="button">Dismiss</button>
+        </p>
+      ) : null}
       <form className="studio-shell" onSubmit={submit}>
-        <WorkPanel className="studio-work-panel">
+        <WorkPanel className="studio-work-panel image-compose-panel">
+          {isIdeogram46(model) && <Ideogram46Controls options={ideogram46} onChange={setIdeogram46} edit={mode === "edit_image"} />}
           <ImagePromptComposer
             mode={mode}
             handleModeChange={handleModeChange}
             macModeTabBlock={macModeTabBlock}
             batchMode={batchMode}
+            datasetBatchMode={datasetBatchMode}
+            datasetBatchState={datasetBatchState}
+            datasets={trainingDatasets}
+            loadingDatasets={loadingTrainingDatasets}
+            refreshDatasets={refreshTrainingDatasets}
             setBatchMode={setBatchMode}
             openGuide={openGuide}
             onOpenPresets={onOpenPresets}
             batchPromptsText={batchPromptsText}
+            batchTagsText={batchTagsText}
+            setBatchTagsText={setBatchTagsText}
             resolutionOptions={resolutionOptions}
+            sizeEnvelope={sizeEnvelope}
             setBatchPromptsText={setBatchPromptsText}
             batchVariableValues={batchVariableValues}
             setBatchVariableValues={setBatchVariableValues}
@@ -2850,7 +3630,11 @@ export function ImageStudio() {
             handleImportBatch={handleImportBatch}
             batchBusy={batchBusy}
             batchError={batchError}
-            batchValidity={batchValidity}
+            batchValidity={effectiveBatchValidity}
+            portableBatchRefusal={portableBatchRefusal}
+            batchClipNotice={batchClipNoticeText}
+            portableBatchRefusalIndex={portableBatchFeedback?.index}
+            portableBatchCheckedCount={["valid", "partial"].includes(portableBatchFeedback?.result.state) ? portableBatchFeedback.index : null}
             batchTotal={batchTotal}
             batchRun={batchRun}
             batchRunProgress={batchRunProgress}
@@ -2867,7 +3651,9 @@ export function ImageStudio() {
             promptMode={promptMode}
             setPromptMode={setPromptMode}
             prompt={prompt}
+            promptTextareaProps={promptTokenInsertion.textareaProps}
             setPromptFromUser={setPromptFromUser}
+            onOpenPromptBuilder={onOpenPromptBuilder}
             magicPrompt={magicPrompt}
             onMagicExpand={onMagicExpand}
             magicModelMissing={magicModelMissing}
@@ -2881,6 +3667,7 @@ export function ImageStudio() {
             characters={characters}
             importAsset={importAsset}
             visionCaptionReady={visionCaptionReady}
+            loopModel={loopModel}
             visionCaptionOffers={visionCaptionOffers}
             modelDownloadJobs={modelDownloadJobs}
             setActiveView={setActiveView}
@@ -2892,7 +3679,7 @@ export function ImageStudio() {
             replayTierUnavailable={replayTierUnavailable}
             quantTier={quantTier}
             setRecipeTierRequest={setRecipeTierRequest}
-            submitError={submitError}
+            submitError={draftError || submitError}
             promptTokenNotice={promptTokenNotice}
             promptHint={promptHint}
             suggestions={suggestions}
@@ -2900,46 +3687,77 @@ export function ImageStudio() {
             promptTool={promptTool}
             togglePromptTool={togglePromptTool}
             img2imgReferenceAssetId={img2imgReferenceAssetId}
+            imageReference={imageReference}
             changeImg2imgReferenceAssetId={changeImg2imgReferenceAssetId}
             img2imgStrengthConfig={img2imgStrengthConfig}
             setImg2imgStrength={setImg2imgStrength}
             img2imgStrength={img2imgStrength}
             imageDescribe={imageDescribe}
-            qwenRewriteAvailable={qwenRewriteAvailable}
+            qwenRewriteAvailable={!datasetBatchMode && qwenRewriteAvailable}
             onImageDescribe={onImageDescribe}
             promptGuide={promptGuide}
             model={model}
             refinePrompt={refinePrompt}
-            handleResolutionChange={handleResolutionChange}
+            handleApplyProposedSize={handleApplyProposedSize}
             qwenRewriteReferenceIds={qwenRewriteReferenceIds}
             qwenRewriteModel={qwenRewriteModel}
             qwenRewritePrompt={qwenRewritePrompt}
-            flux3LayoutAvailable={flux3LayoutAvailable}
-            flux3Layout={flux3Layout}
-            setFlux3Layout={setFlux3Layout}
-            width={width}
-            height={height}
-            layoutReferences={layoutReferences}
-            assets={assets}
+            h3ExpandAvailable={!datasetBatchMode && h3ExpandAvailable}
+            h3BatchExpandOn={h3BatchExpandOn}
+            batchJobCount={batchJobCount}
+            h3BatchExpandTooMany={h3BatchExpandTooMany}
+            h3BatchUseSizes={h3BatchUseSizes}
+            setH3BatchUseSizes={setH3BatchUseSizes}
+            h3ExpandModel={h3ExpandModel}
+            h3ExpandPrompt={h3Expander.prompt}
+            h3ExpandPicker={h3Expander.picker}
+            resolution={resolution}
+            selectedModel={selectedModel}
+            structureAvailable={showControlPanel}
+            structurePanel={structurePanel}
+            statusLines={composerStatusLines}
           />
 
-        {mode === "edit_image" || mode === "character_image" ? (
-          <div className="studio-source-band">
+        {mode === "edit_image" || mode === "character_image" || flux3LayoutAvailable ? (
+          <section aria-label="Inputs" className="studio-grid studio-inputs">
+            <span className="eyebrow span-full studio-inputs-label">Inputs</span>
             {mode === "edit_image" || orderedCharacterActive ? (
               <>
-                {mossEdit ? <>
-                  <MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={setReferenceAssetIds} max={maxStudioReferences} />
-                  <MossImageEditControls model={selectedModel} token={token} jobs={jobs} options={mossImageEdit} onChange={setMossImageEdit} advanced={mossImageAdvanced} onAdvancedChange={setMossImageAdvanced} assets={assets} importAsset={importAsset} promptBatch={mossPromptBatch} onPromptBatchChange={(batch) => { setMossPromptBatch(batch); if (batch.length) setPrompt(batch[0]); }} />
+                {datasetBatchMode ? null : isIdeogram46(model) ? <MossReferencePicker legend="Ordered reference images" max={Infinity} assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={changeReferenceAssetIds} reuseDatasetSources /> : mossEdit ? <>
+                  <div className="span-full"><MossReferencePicker assets={editImageAssets} characters={characters} projectId={activeProject?.id} importAsset={importAsset} assetIds={referenceAssetIds} onChange={changeReferenceAssetIds} onFirstImageSelected={requestEditAspectSnap} max={maxStudioReferences} reuseDatasetSources /></div>
+                  <GeneratedOptionControl
+                    binding={{
+                      className: "span-full",
+                      model: selectedModel,
+                      token,
+                      jobs,
+                      options: mossImageEdit,
+                      onChange: setMossImageEdit,
+                      mossAdvanced: mossImageAdvanced,
+                      onAdvancedChange: setMossImageAdvanced,
+                      assets,
+                      importAsset,
+                      promptBatch: mossPromptBatch,
+                      onPromptBatchChange: (batch) => {
+                        setMossPromptBatch(batch);
+                        if (batch.length) setPrompt(batch[0]);
+                      },
+                    }}
+                    customRenderers={IMAGE_CUSTOM_RENDERERS}
+                    spec={IMAGE_OPTION_REGISTRY.require("advanced.mossImageEdit")}
+                  />
                   {mossEditError ? <p role="alert">{mossEditError}</p> : null}
                 </> : multiReference ? (
                   // sc-6211: FLUX.2-dev multi-reference edit — pick 1–N reference images that the
                   // model combines/edits (Conditioning::MultiReference). Sends the plural
                   // `referenceAssetIds`; a single pick reduces to the normal single-reference edit.
-                  <AssetPickerField
+                  <div className="span-2 studio-input-cell"><ImageEditSourcePickerField
                     assets={editImageAssets}
                     buttonLabel="Select images"
                     changeLabel="Edit references"
+                    characters={characters}
                     emptyLabel="No reference images selected"
+                    importAsset={importAsset}
                     label={
                       maxStudioReferences != null
                         ? `Reference images (up to ${maxStudioReferences}, in order)`
@@ -2947,24 +3765,30 @@ export function ImageStudio() {
                     }
                     multiple
                     onChange={changeReferenceAssetIds}
+                    projectId={activeProject?.id}
                     values={referenceAssetIds}
-                  />
+                    reuseDatasetSources
+                  /></div>
                 ) : null}
                 {/* sc-24113: the ORDER of these references is part of the request for a model whose
                     template numbers them, so show it and let the user change it. Instance owners
                     keep removal available through the last reference and the explicit empty state. */}
-                {mossEdit ? null : multiReference ? (
-                  <OrderedReferenceList
+                {datasetBatchMode || mossEdit || isIdeogram46(model) ? null : multiReference ? (
+                  <div className="span-2 studio-input-cell"><OrderedReferenceList
                     assetIds={referenceAssetIds}
                     itemKeys={flux3LayoutAvailable ? layoutReferences.map(({ id }) => id) : undefined}
                     onMove={flux3LayoutAvailable ? moveFlux3Reference : undefined}
-                    onRemove={flux3LayoutAvailable ? removeFlux3Reference : undefined}
+                    onRemove={flux3LayoutAvailable ? removeFlux3Reference
+                      : (index) => changeReferenceAssetIds(referenceAssetIds.filter((_, at) => at !== index))}
                     labelFor={assetLabelFor}
                     onChange={changeReferenceAssetIds}
-                  />
+                    // SW-7101: MiniMax-H3-Image names each reference `<Picture N>` in its prompt.
+                    tokenFor={(index) => referencePromptToken(selectedModel, index)}
+                    onInsertToken={promptTokenInsertion.insert}
+                  /></div>
                 ) : (
                   <>
-                    <ImageEditSourcePickerField
+                    <div className="studio-input-cell"><ImageEditSourcePickerField
                       assets={editImageAssets}
                       buttonLabel="Select image"
                       characters={characters}
@@ -2974,13 +3798,14 @@ export function ImageStudio() {
                       onChange={changeSourceAssetId}
                       projectId={activeProject?.id}
                       value={sourceAssetId}
-                    />
+                      reuseDatasetSources
+                    /></div>
                     {/* Optional second source for a two-reference edit (epic 10871 P1.3). Any two
                         images in a fixed order: the source above is image 1 (required); this is
                         image 2 (optional). Only rendered when the model declares `ui.editReferences`. */}
                     {editReferences ? (
                       <>
-                        <ImageEditSourcePickerField
+                        <div className="studio-input-cell"><ImageEditSourcePickerField
                           assets={editImageAssets}
                           buttonLabel="Select image"
                           characters={characters}
@@ -2991,44 +3816,26 @@ export function ImageStudio() {
                           onChange={changeEditSecondAssetId}
                           projectId={activeProject?.id}
                           value={editSecondAssetId}
-                        />
+                          reuseDatasetSources
+                        /></div>
                         {editReferences.secondaryHint ? (
-                          <p className="field-hint">{editReferences.secondaryHint}</p>
+                          <p className="field-hint span-2">{editReferences.secondaryHint}</p>
                         ) : null}
                       </>
                     ) : null}
-                    {sourceWithMultiReference ? (
-                      <AssetPickerField
-                        assets={editImageAssets}
-                        buttonLabel="Select references"
-                        changeLabel="Edit references"
-                        emptyLabel="No additional references selected (optional)"
-                        label="Additional references (optional)"
-                        multiple
-                        onChange={changeReferenceAssetIds}
-                        values={referenceAssetIds}
-                      />
-                    ) : null}
-                    {sourceWithMultiReference ? (
-                      <OrderedReferenceList
-                        assetIds={referenceAssetIds}
-                        labelFor={assetLabelFor}
-                        onChange={changeReferenceAssetIds}
-                      />
-                    ) : null}
                   </>
                 )}
-                <FitModeControl
+                <div className="span-2 studio-input-cell"><FitModeControl
                   value={effectiveFitMode(fitMode, editInpaintCapable)}
                   onChange={setFitMode}
                   inpaintCapable={editInpaintCapable}
-                />
+                /></div>
                 {/* Krea-style edit LoRA (epic 10871, P4.1): managed for the user — no manual
                     picking. Applied automatically once installed; a one-click download when not
                     (the base can't edit without it, R5). Inert for edit models that need none. */}
                 {editLora ? (
                   editLoraInstalled ? (
-                    <>
+                    <div className="span-2 studio-input-cell edit-lora-managed">
                       <p className="field-hint" role="status">
                         <Icon.Sparkle size={13} /> {editLora.name} is applied automatically for editing.
                       </p>
@@ -3053,9 +3860,9 @@ export function ImageStudio() {
                           value={effectiveLoraWeight(editLora)}
                         />
                       </div>
-                    </>
+                    </div>
                   ) : (
-                    <div className="inline-warning edit-lora-download">
+                    <div className="inline-warning edit-lora-download span-2">
                       <span>
                         {editLora.name} is required to edit — the base can’t edit without it.
                       </span>
@@ -3075,17 +3882,14 @@ export function ImageStudio() {
 
             {mode === "character_image" ? (
               <>
-                <div className="control-grid compact-controls">
-                  <CharacterLookFields characters={characters} characterId={characterId} lookId={characterLookId}
-                    onCharacterChange={changeCharacterId} onLookChange={setCharacterLookId} characterPlaceholder="Select character" />
-
-                </div>
-                {flux3LayoutAvailable && !orderedCharacterReferences ? <button type="button"
+                <CharacterLookFields characters={characters} characterId={characterId} lookId={characterLookId}
+                  onCharacterChange={changeCharacterId} onLookChange={setCharacterLookId} characterPlaceholder="Select character" />
+                {flux3LayoutAvailable && !orderedCharacterReferences ? <button className="studio-input-action" type="button"
                   onClick={() => changeReferenceAssetIds(referenceAssetId ? [referenceAssetId] : [])}>Edit reference images</button> : null}
                 {characterReferenceError ? <p className="inline-warning" role="alert">{characterReferenceError}</p> : null}
                 {characterId ? (
                   characterReferences.length ? (
-                    <div className="character-reference-picker">
+                    <div className="character-reference-picker span-full">
                       <span className="reference-picker-label">Reference identity</span>
                       <div className="reference-thumb-row">
                         {characterReferences.map((reference) => (
@@ -3161,32 +3965,45 @@ export function ImageStudio() {
                       {poseLibrary && macPoseBlock ? (
                         <p className="mac-gating-note">{macPoseBlock.text}</p>
                       ) : poseLibrary ? (
-                        <details
+                        <GeneratedOptionDisclosure
                           className="pose-library-details"
                           onToggle={(event) => setPoseLibraryReplayOpen(event.currentTarget.open)}
                           open={poseLibraryReplayOpen || undefined}
+                          summary={`Pose library${selectedPoseIds.length ? ` · ${selectedPoseIds.length} selected` : ""}`}
                         >
-                          <summary>
-                            Pose library{selectedPoseIds.length ? ` · ${selectedPoseIds.length} selected` : ""}
-                          </summary>
-                          <PoseLibraryPicker
-                            extraPoses={workflowPoses}
-                            loadUserPoses={loadUserPoses}
-                            onClear={() => setSelectedPoseIds([])}
-                            onToggle={(id) =>
-                              setSelectedPoseIds((ids) =>
-                                ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
-                              )
-                            }
-                            selectedIds={selectedPoseIds}
-                            preferredCategory={workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null}
+                          <GeneratedOptionPanel
+                            as={React.Fragment}
+                            customRenderers={IMAGE_CUSTOM_RENDERERS}
+                            items={[
+                              {
+                                id: "advanced.poses",
+                                skipPredicate: true,
+                                binding: {
+                                  extraPoses: workflowPoses,
+                                  loadUserPoses,
+                                  onClear: () => setSelectedPoseIds([]),
+                                  onToggle: (id) =>
+                                    setSelectedPoseIds((ids) =>
+                                      ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
+                                    ),
+                                  selectedIds: selectedPoseIds,
+                                  preferredCategory: workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null,
+                                },
+                              },
+                              {
+                                id: "advanced.faceRestore",
+                                skipPredicate: true,
+                                binding: {
+                                  label: "Restore face (sharper identity; off keeps the raw render)",
+                                  value: faceRestore,
+                                  onChange: setFaceRestore,
+                                },
+                              },
+                            ]}
+                            registry={IMAGE_OPTION_REGISTRY}
                           />
-                          <label className="checkline">
-                            <input checked={faceRestore} onChange={(event) => setFaceRestore(event.target.checked)} type="checkbox" />
-                            Restore face (sharper identity; off keeps the raw render)
-                          </label>
                           <p className="muted">Selecting poses generates one image per pose (overrides Variations).</p>
-                        </details>
+                        </GeneratedOptionDisclosure>
                       ) : null}
                       <div className="guidance-strip">
                         <strong>Identity from reference</strong>
@@ -3202,330 +4019,363 @@ export function ImageStudio() {
                       </div>
                     </div>
                   ) : (
-                    <div className="guidance-strip">
+                    <div className="guidance-strip span-full">
                       <strong>No approved reference</strong>
                       <span>Approve a reference image for this character in Character Studio to generate identity-preserving variations. Generating now uses the prompt only.</span>
                     </div>
                   )
                 ) : (
-                  <div className="guidance-strip">
+                  <div className="guidance-strip span-full">
                     <strong>Select a character</strong>
                     <span>Choose a character with an approved reference image to copy its identity across variations.</span>
                   </div>
                 )}
               </>
             ) : null}
-          </div>
+            {/* Quick edits (Edit mode): the built-in edit instructions. A scene description is not
+                an instruction, so Edit swaps the Try: suggestions for these. Free-text models only. */}
+            {mode === "edit_image" && !structuredPromptModel ? (
+              <div className="span-full studio-quick-edits">
+                <React.Suspense fallback={null}>
+                  <EditPromptTemplates onApply={setPromptFromUser} variant="studio" />
+                </React.Suspense>
+              </div>
+            ) : null}
+            {flux3LayoutAvailable ? (
+              <GeneratedOptionControl
+                binding={{
+                  className: "span-full studio-flux3-layout",
+                  value: flux3Layout,
+                  onChange: setFlux3Layout,
+                  width: width || 1024,
+                  height: height || 1024,
+                  references: layoutReferences.map((slot) => {
+                    const asset = assets.find(({ id }) => id === slot.assetId);
+                    return { ...slot, label: asset?.displayName ?? asset?.name ?? slot.assetId,
+                      url: asset ? assetUrl(asset) : null, width: asset?.width, height: asset?.height };
+                  }),
+                }}
+                customRenderers={IMAGE_CUSTOM_RENDERERS}
+                spec={IMAGE_OPTION_REGISTRY.require("advanced.flux3_layout")}
+              />
+            ) : null}
+          </section>
         ) : null}
 
-          {/* Generation settings (UI-refinement 2b): the everyday knobs — Model, Aspect,
-              Variations, Style preset — sit in a bar directly under the composer instead of a
-              detached right rail. Power-user knobs fold into Advanced below; the results area
-              reclaims the full width (single-column .studio-results). */}
-          <ImageGenerationSettings
-            selectedModel={selectedModel}
-            setModel={setModel}
-            model={model}
-            pickerModels={pickerModels}
-            modeLabel={modeLabel}
-            setActiveView={setActiveView}
-            createModelDownloadJob={createModelDownloadJob}
-            mossEdit={mossEdit}
-            mossDmd={mossDmd}
-            setMossField={setMossField}
-            mossComponents={mossComponents}
-            mossDownload={mossDownload}
-            mossDownloadProgress={mossDownloadProgress}
-            downloadMossAcceleration={downloadMossAcceleration}
-            handleResolutionChange={handleResolutionChange}
-            resolution={resolution}
-            resolutionOptions={resolutionOptions}
-            formatResolutionLabel={formatResolutionLabel}
-            patchGridNotice={patchGridNotice}
-            nativeResolutionNotice={nativeResolutionNotice}
-            setCount={setCount}
-            count={count}
-            showTierPicker={showTierPicker}
-            quantTier={quantTier}
-            handleTierChange={handleTierChange}
-            tierPickerItems={tierPickerItems}
-            tierSwitching={tierSwitching}
-            tierSuggested={tierSuggested}
-            confirmTier={confirmTier}
-            tierBelowFloor={tierBelowFloor}
-            qualityFloor={qualityFloor}
-            tierExplicit={tierExplicit}
-            pickerSelectedLoras={pickerSelectedLoras}
-            pickerSelectedLoraIds={pickerSelectedLoraIds}
-            pickerCompatibleLoras={pickerCompatibleLoras}
-            userSelectedLoraCount={userSelectedLoraCount}
-            toggleLora={toggleLora}
-            effectiveLoraWeight={effectiveLoraWeight}
-            setLoraWeight={setLoraWeight}
-            loraEmptyMessage={loraEmptyMessage}
-            createLoraDownloadJob={createLoraDownloadJob}
-            activeProject={activeProject}
-            createLoraImportJob={createLoraImportJob}
-            models={models}
-            appearance={appearance}
-            styleAxisAvailable={styleAxisAvailable}
-            styleId={styleId}
-            setStyleId={setStyleId}
-            selectedPreset={selectedPreset}
-            availablePresets={availablePresets}
-            setSelectedPresetId={setSelectedPresetId}
-            availableGeneralPresets={availableGeneralPresets}
-            generalStackIds={generalStackIds}
-            toggleGeneralPreset={toggleGeneralPreset}
-            presetPromptParts={presetPromptParts}
-            presetLoraDetails={presetLoraDetails}
-            presetName={presetName}
-            setPresetName={setPresetName}
-            savingPreset={savingPreset}
-            presetSaveMessage={presetSaveMessage}
-            setPresetSaveMessage={setPresetSaveMessage}
-            handleSaveAsPreset={handleSaveAsPreset}
-            presetScope={presetScope}
-            setPresetScope={setPresetScope}
-
+          {/* Settings (studio layout simplification): one tab strip along the bottom of the compose
+              panel. Each tab names a group and summarises its values; picking a tab opens its panel
+              underneath (only the open one is mounted). Must stay the LAST child of the work panel —
+              it bleeds to the panel's edges and rounds its bottom corners. */}
+          <StudioSettingsTabs
+            active={settingsTab}
+            className="image-settings-tabs"
+            onChange={setSettingsTab}
+            tabs={[
+              {
+                id: "model",
+                label: "Model & output",
+                summary: settingsSummaries.model,
+                attention: Boolean(selectedModel?.updateAvailable),
+                attentionLabel: "Model update available",
+                content: (
+                  <ImageModelSettings
+                    datasetBatchMode={datasetBatchMode}
+                    selectedModel={selectedModel}
+                    setModel={handleModelChange}
+                    model={model}
+                    pickerModels={pickerModels}
+                    modeLabel={modeLabel}
+                    setActiveView={setActiveView}
+                    createModelDownloadJob={createModelDownloadJob}
+                    mossEdit={mossEdit}
+                    mossDmd={mossDmd}
+                    mossImage={mossImage}
+                    selectMossAcceleration={selectMossAcceleration}
+                    mossComponents={mossComponents}
+                    mossDownload={mossDownload}
+                    mossDownloadProgress={mossDownloadProgress}
+                    downloadMossAcceleration={downloadMossAcceleration}
+                    handleResolutionChange={handleResolutionChange}
+                    resolution={resolution}
+                    sizeEnvelope={sizeEnvelope}
+                    patchGridNotice={patchGridNotice}
+                    nativeResolutionNotice={nativeResolutionNotice}
+                    setCount={setCount}
+                    count={count}
+                    showTierPicker={showTierPicker}
+                    quantTier={quantTier}
+                    handleTierChange={handleTierChange}
+                    tierPickerItems={tierPickerItems}
+                    tierSwitching={tierSwitching}
+                    tierSuggested={tierSuggested}
+                    confirmTier={confirmTier}
+                    tierBelowFloor={tierBelowFloor}
+                    qualityFloor={qualityFloor}
+                    tierExplicit={tierExplicit}
+                    moss={moss}
+                    setRequestedGpu={setRequestedGpu}
+                    requestedGpu={requestedGpu}
+                    gpuOptions={gpuOptions}
+                    supportsTextEncoderSelection={supportsTextEncoderSelection}
+                    setTextEncoderModel={setTextEncoderModel}
+                    selectedTextEncoderModel={selectedTextEncoderModel}
+                    textEncoderOptions={textEncoderOptions}
+                    selectedTextEncoderAvailable={selectedTextEncoderAvailable}
+                    defaultTextEncoderId={defaultTextEncoderId}
+                    activeBackend={activeBackend}
+                    flashAttn={flashAttn}
+                    setFlashAttn={setFlashAttn}
+                    lossyAttention={lossyAttention}
+                    setLossyAttention={setLossyAttention}
+                    lossyAttentionError={lossyAttentionError}
+                    promptEnhance={promptEnhance}
+                    enhancePrompt={enhancePrompt}
+                    setEnhancePrompt={setEnhancePrompt}
+                    validationSummary={panelValidationSummary}
+                  />
+                ),
+              },
+              {
+                id: "loras",
+                label: "LoRAs",
+                summary: settingsSummaries.loras,
+                changed: settingsSummaries.lorasChanged,
+                content: (
+                  <ImageLoraSettings
+                    selectedModel={selectedModel}
+                    pickerSelectedLoras={pickerSelectedLoras}
+                    pickerSelectedLoraIds={pickerSelectedLoraIds}
+                    pickerCompatibleLoras={pickerCompatibleLoras}
+                    userSelectedLoraCount={userSelectedLoraCount}
+                    toggleLora={toggleLora}
+                    effectiveLoraWeight={effectiveLoraWeight}
+                    setLoraWeight={setLoraWeight}
+                    loraEmptyMessage={(
+                      <>
+                        {loraEmptyMessage} <HelpLink anchor="loras" topic="image-studio" />
+                      </>
+                    )}
+                    createLoraDownloadJob={createLoraDownloadJob}
+                    activeProject={activeProject}
+                    createLoraImportJob={createLoraImportJob}
+                    models={models}
+                  />
+                ),
+              },
+              refModState.available ? {
+                id: "refmods",
+                label: "RefMods",
+                summary: refModState.summary,
+                changed: refModState.changed,
+                attention: Boolean(refModError || refModState.presetNotice),
+                attentionLabel: "RefMods need attention",
+                content: (
+                  <React.Suspense fallback={<p className="muted">Loading RefMods…</p>}>
+                    <ImageRefModSettings
+                      {...refModState}
+                      onApplyPromptHint={(hint) => setPromptFromUser(applyPromptHint(prompt, hint))}
+                    />
+                  </React.Suspense>
+                ),
+              } : null,
+              {
+                id: "style",
+                label: "Style & look",
+                summary: settingsSummaries.style,
+                changed: settingsSummaries.styleChanged,
+                content: (
+                  <ImageStyleSettings
+                    selectedModel={selectedModel}
+                    appearance={appearance}
+                    styleAxisAvailable={styleAxisAvailable}
+                    styleId={styleId}
+                    setStyleId={setStyleId}
+                    selectedPreset={selectedPreset}
+                    availablePresets={availablePresets}
+                    setSelectedPresetId={setSelectedPresetId}
+                    availableGeneralPresets={availableGeneralPresets}
+                    generalStackIds={generalStackIds}
+                    toggleGeneralPreset={toggleGeneralPreset}
+                    presetPromptParts={presetPromptParts}
+                    presetLoraDetails={presetLoraDetails}
+                    presetName={presetName}
+                    setPresetName={setPresetName}
+                    savingPreset={savingPreset}
+                    presetSaveMessage={presetSaveMessage}
+                    setPresetSaveMessage={setPresetSaveMessage}
+                    handleSaveAsPreset={handleSaveAsPreset}
+                    presetScope={presetScope}
+                    setPresetScope={setPresetScope}
+                    activeProject={activeProject}
+                    stylePreviewActive={stylePreviewActive}
+                    styledPreviewPrompt={styledPreviewPrompt}
+                    promptCharLimit={promptCharLimit}
+                    appearanceNegativePreview={appearanceNegativePreview}
+                    generalStack={generalStack}
+                    composedStack={composedStack}
+                    supportsNegativePrompt={supportsNegativePrompt}
+                    stackAddsNegative={stackAddsNegative}
+                    stackAddsCount={stackAddsCount}
+                  />
+                ),
+              },
+              {
+                id: "sampling",
+                label: "Sampling",
+                summary: settingsSummaries.sampling,
+                changed: settingsSummaries.samplingChanged,
+                content: (
+                  <ImageSamplingSettings
+                    datasetBatchMode={datasetBatchMode}
+                    mossEdit={mossEdit}
+                    mossImageAdvanced={mossImageAdvanced}
+                    setSeed={setSeed}
+                    seed={seed}
+                    dimensionConstraints={dimensionConstraints}
+                    setReferenceDimensionIntent={setReferenceDimensionIntent}
+                    setWidthOverride={setWidthOverride}
+                    activeDimensionIntent={activeDimensionIntent}
+                    dropdownWidth={dropdownWidth}
+                    widthOverride={widthOverride}
+                    setHeightOverride={setHeightOverride}
+                    dropdownHeight={dropdownHeight}
+                    heightOverride={heightOverride}
+                    moss={moss}
+                    mossDmd={mossDmd}
+                    mossImage={mossImage}
+                    setMossField={setMossField}
+                    setSampler={setSampler}
+                    sampler={sampler}
+                    samplerOptions={showH3ImageSampler ? [] : samplerOptions}
+                    setScheduler={setScheduler}
+                    scheduler={scheduler}
+                    schedulerOptions={schedulerOptions}
+                    showSchedulerShift={showSchedulerShift}
+                    setSchedulerShift={setSchedulerShift}
+                    effectiveSchedulerShift={effectiveSchedulerShift}
+                    selectedModel={selectedModel}
+                    setMossDmdSteps={setMossDmdSteps}
+                    setStepsOverride={setStepsOverride}
+                    mossDmdSteps={mossDmdSteps}
+                    stepsOverride={stepsOverride}
+                    supportsGuidance={supportsGuidance}
+                    setGuidanceOverride={setGuidanceOverride}
+                    guidanceOverride={guidanceOverride}
+                    samplingGuidanceDefault={samplingGuidanceDefault}
+                    supportsCfgInterval={supportsCfgInterval}
+                    cfgIntervalDisabled={cfgIntervalDisabled}
+                    setCfgInterval={setCfgInterval}
+                    cfgInterval={cfgInterval}
+                    cfgIntervalError={cfgIntervalError}
+                    captionOverflowChoices={captionOverflowChoices}
+                    setCaptionOverflow={setCaptionOverflow}
+                    outgoingCaptionOverflow={outgoingCaptionOverflow}
+                    showH3ImageSampler={showH3ImageSampler}
+                    h3ImageSampler={h3ImageSampler}
+                    setH3ImageSampler={setH3ImageSampler}
+                    h3ImageSamplerError={h3ImageSamplerError}
+                    pagCapability={pagCapability}
+                    pag={pag}
+                    setPag={setPag}
+                    pagError={pagError}
+                    showLowResStart={showLowResStart}
+                    lowResStart={lowResStart}
+                    setLowResStart={setLowResStart}
+                    lowResStartResolved={lowResStartResolved}
+                    showChainedDenoisePasses={showChainedDenoisePasses}
+                    chainedDenoisePasses={chainedDenoisePasses}
+                    setChainedDenoisePasses={setChainedDenoisePasses}
+                    chainedDenoisePassesResolved={chainedDenoisePassesResolved}
+                    stepCache={stepCache}
+                    setStepCache={setStepCache}
+                    stepCacheError={stepCacheError}
+                    supportsTextStyle={supportsTextStyle}
+                    textStyleGainConfig={textStyleGainConfig}
+                    setTextStyleGain={setTextStyleGain}
+                    textStyleGain={textStyleGain}
+                    showGuidanceMethodPicker={showGuidanceMethodPicker}
+                    setGuidanceMethod={setGuidanceMethod}
+                    guidanceMethod={guidanceMethod}
+                    guidanceMethodOptions={guidanceMethodOptions}
+                    showCfgNegativePrompt={showCfgNegativePrompt}
+                    setNegativePrompt={setNegativePrompt}
+                    negativePrompt={negativePrompt}
+                    showNag={Boolean(nagCapability) || nag.enabled}
+                    nag={nag}
+                    setNag={setNag}
+                    multiPhaseAvailable={multiPhaseAvailable}
+                    multiPhaseEnabled={multiPhaseEnabled}
+                    applyTurboFinishPreset={applyTurboFinishPreset}
+                    setMultiPhasePhases={setMultiPhasePhases}
+                    setMultiPhaseEnabled={setMultiPhaseEnabled}
+                    multiPhasePhases={multiPhasePhases}
+                    selectedLoras={selectedLoras}
+                    validationSummary={panelValidationSummary}
+                  />
+                ),
+              },
+              {
+                id: "finish",
+                label: "Upscale & finish",
+                summary: settingsSummaries.finish,
+                changed: settingsSummaries.finishChanged,
+                // Iris restoration plans its output in IrisRestoreControls, and that plan gates
+                // Generate. Keep the panel mounted (hidden) while Iris is on, so a restored
+                // setting is planned and a size change replans even with this tab closed.
+                keepMounted: irisUpscale,
+                content: (
+                  <ImageFinishSettings
+                    selectedModel={selectedModel}
+                    supportsGuidance={supportsGuidance}
+                    transparentBackground={transparentBackground}
+                    setTransparentBackground={setTransparentBackground}
+                    prompt={prompt}
+                    setPromptFromUser={setPromptFromUser}
+                    showPidToggle={showPidToggle}
+                    usePid={usePid}
+                    upscaleEnabled={upscaleEnabled}
+                    hiresFixEnabled={hiresFixEnabled}
+                    setUsePid={setUsePid}
+                    setDecoder={setDecoder}
+                    setPidTarget={setPidTarget}
+                    pidTarget={pidTarget}
+                    pidDecodeNotice={pidDecodeNotice}
+                    showDecoderPicker={showDecoderPicker}
+                    decoder={decoder}
+                    decoderOptions={decoderOptions}
+                    setUpscaleEnabled={setUpscaleEnabled}
+                    setHiresFixEnabled={setHiresFixEnabled}
+                    upscaleEngine={upscaleEngine}
+                    setUpscaleFactor={setUpscaleFactor}
+                    upscaleFactor={upscaleFactor}
+                    handleUpscaleEngineChange={handleUpscaleEngineChange}
+                    availableUpscaleEngines={availableUpscaleEngines}
+                    setUpscaleRestore={setUpscaleRestore}
+                    setRestorePlanStatus={setRestorePlanStatus}
+                    restorePlanBody={restorePlanBody}
+                    token={token}
+                    upscaleRestore={upscaleRestore}
+                    setUpscaleSoftness={setUpscaleSoftness}
+                    upscaleSoftness={upscaleSoftness}
+                    hiresFixDisabledReason={hiresFixDisabledReason}
+                    hiresFixDisabled={hiresFixDisabled}
+                    setHiresFixSteps={setHiresFixSteps}
+                    hiresFixSteps={hiresFixSteps}
+                    setHiresFixDenoisingStrength={setHiresFixDenoisingStrength}
+                    hiresFixDenoisingStrength={hiresFixDenoisingStrength}
+                    setHiresFixUpscaleBy={setHiresFixUpscaleBy}
+                    hiresFixUpscaleBy={hiresFixUpscaleBy}
+                    hiresFixTargetInvalid={hiresFixTargetInvalid}
+                    hiresFixTargetWidth={hiresFixTargetWidth}
+                    hiresFixTargetHeight={hiresFixTargetHeight}
+                    setHiresFixCfgScale={setHiresFixCfgScale}
+                    hiresFixCfgScale={hiresFixCfgScale}
+                    validationSummary={panelValidationSummary}
+                  />
+                ),
+              },
+            ]}
           />
-
-          {/* sc-13131: the EXACT composed prompt (Subject:/Style:, preserved sibling directives,
-              and the own-`Style:` MERGE) the run will send once a style is active — reuses
-              buildJobRequest so it can never drift from the payload. Sits under the Style axis row.
-              Hidden when no style applies. */}
-          <StyledPromptPreview active={stylePreviewActive} composedPrompt={styledPreviewPrompt} appearanceActive={appearance.active} negativePrompt={appearance.active ? appearanceNegativePreview : undefined} />
-
-          {macActiveModeBlock ? <p className="mac-gating-note">{macActiveModeBlock.text}</p> : null}
-
-          {decoderCapabilitiesPending && macCapabilitiesError ? (
-            <div className="inline-warning decoder-capability-recovery" role="alert">
-              <span>{macCapabilitiesError} The restored decoder has not been changed.</span>
-              <div className="decoder-capability-recovery-actions">
-                <button
-                  className="secondary-action"
-                  disabled={macCapabilitiesLoading || typeof refreshMacCapabilities !== "function"}
-                  onClick={() => refreshMacCapabilities?.()}
-                  type="button"
-                >
-                  {macCapabilitiesLoading ? "Retrying…" : "Retry"}
-                </button>
-                <button
-                  className="secondary-action"
-                  onClick={() => setDecoder("native")}
-                  type="button"
-                >
-                  Use Native VAE
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          {/* `stackAddsNegative` is ANDed with the engine's negative-prompt axis (sc-15299), the
-              same way VideoStudio does it: the submit path blanks the composed negative for a
-              CFG-free engine, so previewing "+ negative prompt" would advertise a contribution
-              this job will not make. */}
-          <PresetStackPreview
-            generalStack={generalStack}
-            composed={composedStack}
-            stackAddsNegative={supportsNegativePrompt && stackAddsNegative}
-            stackAddsCount={stackAddsCount}
-          />
-
-          {/* Strict-control panel (epic 8236, sc-8245): pose / canny / depth structure lock for the
-              text-to-image backbones whose `ui.controlModes` advertises it. Hidden when the backbone
-              supports no strict control. Pose reuses the library picker (one image per pose); canny/depth
-              take an uploaded control image + a preprocess-vs-use-as-is toggle. The request wiring lives in
-              submit() — controlMode / sourceAssetId|advanced.controlImage / advanced.controlScale.
-              Sits directly above Advanced (studio-cleanup sc-15369): it is a disclosure of the same
-              kind, so it belongs beside the other one rather than in a source band above the settings. */}
-          {showControlPanel ? (
-            <ControlPanel
-              supportedModes={controlModes}
-              controlMode={activeControlMode}
-              onControlModeChange={setControlMode}
-              selectedPoseIds={selectedPoseIds}
-              onTogglePose={(id) =>
-                setSelectedPoseIds((ids) =>
-                  ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
-                )
-              }
-              onClearPoses={() => setSelectedPoseIds([])}
-              loadUserPoses={loadUserPoses}
-              extraPoses={workflowPoses}
-              preferredPoseCategory={workflowPoses.length ? WORKFLOW_POSE_CATEGORY : null}
-              revealPoseLibraryToken={workflowPoses.length ? launchRequest?.id : null}
-              poseReplayOpen={poseLibraryReplayOpen}
-              poseBlockText={macPoseBlock ? macPoseBlock.text : null}
-              controlImageAssetId={controlImageAssetId}
-              onControlImageChange={setControlImageAssetId}
-              controlImagePassthrough={effectiveControlPassthrough}
-              onControlImagePassthroughChange={setControlImagePassthrough}
-              controlImageAssets={
-                activeControlMode === "depth" ? [...depthControlAssets, ...editImageAssets] : editImageAssets
-              }
-              importAsset={importAsset}
-              projectId={activeProject?.id}
-              characters={characters}
-              controlScaleConfig={controlScaleConfig}
-              controlScale={effectiveControlScale}
-              onControlScaleChange={setControlScale}
-              controlOverlayBaseModel={controlOverlayBaseModel}
-              selectedOverlayId={controlOverlayId}
-              onOverlayChange={setControlOverlayId}
-            />
-          ) : null}
-
-          <ImageAdvancedPanel
-            toggleAdvanced={toggleAdvanced}
-            advancedOpen={advancedOpen}
-            setRequestedGpu={setRequestedGpu}
-            requestedGpu={requestedGpu}
-            gpuOptions={gpuOptions}
-            mossEdit={mossEdit}
-            mossImageAdvanced={mossImageAdvanced}
-            setSeed={setSeed}
-            seed={seed}
-            dimensionConstraints={dimensionConstraints}
-            setReferenceDimensionIntent={setReferenceDimensionIntent}
-            setWidthOverride={setWidthOverride}
-            activeDimensionIntent={activeDimensionIntent}
-            dropdownWidth={dropdownWidth}
-            widthOverride={widthOverride}
-            setHeightOverride={setHeightOverride}
-            dropdownHeight={dropdownHeight}
-            heightOverride={heightOverride}
-            moss={moss}
-            mossDmd={mossDmd}
-            mossImage={mossImage}
-            setMossField={setMossField}
-
-            setSampler={setSampler}
-            sampler={sampler}
-            samplerOptions={samplerOptions}
-
-            setScheduler={setScheduler}
-            scheduler={scheduler}
-            schedulerOptions={schedulerOptions}
-            showSchedulerShift={showSchedulerShift}
-            setSchedulerShift={setSchedulerShift}
-            effectiveSchedulerShift={effectiveSchedulerShift}
-            selectedModel={selectedModel}
-            setMossDmdSteps={setMossDmdSteps}
-            setStepsOverride={setStepsOverride}
-            mossDmdSteps={mossDmdSteps}
-            stepsOverride={stepsOverride}
-            supportsGuidance={supportsGuidance}
-            setGuidanceOverride={setGuidanceOverride}
-            guidanceOverride={guidanceOverride}
-            supportsCfgInterval={supportsCfgInterval}
-            cfgIntervalDisabled={cfgIntervalDisabled}
-            setCfgInterval={setCfgInterval}
-            cfgInterval={cfgInterval}
-            cfgIntervalError={cfgIntervalError}
-            captionOverflowChoices={captionOverflowChoices}
-            setCaptionOverflow={setCaptionOverflow}
-            outgoingCaptionOverflow={outgoingCaptionOverflow}
-            supportsTextStyle={supportsTextStyle}
-            textStyleGainConfig={textStyleGainConfig}
-            setTextStyleGain={setTextStyleGain}
-            textStyleGain={textStyleGain}
-            supportsTextEncoderSelection={supportsTextEncoderSelection}
-            setTextEncoderModel={setTextEncoderModel}
-            selectedTextEncoderModel={selectedTextEncoderModel}
-            textEncoderOptions={textEncoderOptions}
-            selectedTextEncoderAvailable={selectedTextEncoderAvailable}
-            defaultTextEncoderId={defaultTextEncoderId}
-            showGuidanceMethodPicker={showGuidanceMethodPicker}
-            setGuidanceMethod={setGuidanceMethod}
-            guidanceMethod={guidanceMethod}
-            guidanceMethodOptions={guidanceMethodOptions}
-            flashAttn={flashAttn}
-            setFlashAttn={setFlashAttn}
-            promptEnhance={promptEnhance}
-            enhancePrompt={enhancePrompt}
-            setEnhancePrompt={setEnhancePrompt}
-            precisionToggle={precisionToggle}
-            showTierPicker={showTierPicker}
-            bf16Precision={bf16Precision}
-            setRecipeTierRequest={setRecipeTierRequest}
-            setBf16Precision={setBf16Precision}
-            transparentBackground={transparentBackground}
-            setTransparentBackground={setTransparentBackground}
-            prompt={prompt}
-            setPromptFromUser={setPromptFromUser}
-            showPidToggle={showPidToggle}
-            usePid={usePid}
-            upscaleEnabled={upscaleEnabled}
-            hiresFixEnabled={hiresFixEnabled}
-            setUsePid={setUsePid}
-            setDecoder={setDecoder}
-            setPidTarget={setPidTarget}
-            pidTarget={pidTarget}
-            pidDecodeNotice={pidDecodeNotice}
-            showDecoderPicker={showDecoderPicker}
-            decoder={decoder}
-            decoderOptions={decoderOptions}
-            setUpscaleEnabled={setUpscaleEnabled}
-            setHiresFixEnabled={setHiresFixEnabled}
-            upscaleEngine={upscaleEngine}
-            setUpscaleFactor={setUpscaleFactor}
-            upscaleFactor={upscaleFactor}
-            handleUpscaleEngineChange={handleUpscaleEngineChange}
-            availableUpscaleEngines={availableUpscaleEngines}
-            setUpscaleRestore={setUpscaleRestore}
-            setRestorePlanStatus={setRestorePlanStatus}
-            restorePlanBody={restorePlanBody}
-            token={token}
-            upscaleRestore={upscaleRestore}
-            setUpscaleSoftness={setUpscaleSoftness}
-            upscaleSoftness={upscaleSoftness}
-            hiresFixDisabledReason={hiresFixDisabledReason}
-            hiresFixDisabled={hiresFixDisabled}
-            setHiresFixSteps={setHiresFixSteps}
-            hiresFixSteps={hiresFixSteps}
-            setHiresFixDenoisingStrength={setHiresFixDenoisingStrength}
-            hiresFixDenoisingStrength={hiresFixDenoisingStrength}
-            setHiresFixUpscaleBy={setHiresFixUpscaleBy}
-            hiresFixUpscaleBy={hiresFixUpscaleBy}
-            hiresFixTargetInvalid={hiresFixTargetInvalid}
-            hiresFixTargetWidth={hiresFixTargetWidth}
-            hiresFixTargetHeight={hiresFixTargetHeight}
-            setHiresFixCfgScale={setHiresFixCfgScale}
-            hiresFixCfgScale={hiresFixCfgScale}
-            supportsNegativePrompt={supportsNegativePrompt}
-            negativePromptCfgOff={negativePromptCfgOff}
-            setNegativePrompt={setNegativePrompt}
-            negativePrompt={negativePrompt}
-          />
-
-          {/* Krea 2 multi-phase denoise (epic 13879 S5, sc-13885). Its own EXPERIMENTAL disclosure,
-              default collapsed (busy-page guidance), shown only for the model that advertises the
-              acceleration LoRA compat (krea_2_raw) in text-to-image mode — matching the worker gate.
-              The phase editor references the LoRAs picked in the Advanced section above by index. */}
-          {multiPhaseAvailable ? (
-            <AdvancedSection
-              className="multiphase-section"
-              hint="experimental — split the Raw denoise into phases"
-              label="Multi-phase denoise (experimental)"
-              onToggle={() => setMultiPhaseOpen((value) => !value)}
-              open={multiPhaseOpen}
-            >
-              <MultiPhaseEditor
-                enabled={multiPhaseEnabled}
-                onApplyTurboFinish={applyTurboFinishPreset}
-                onChange={setMultiPhasePhases}
-                onToggleEnabled={setMultiPhaseEnabled}
-                phases={multiPhasePhases}
-                selectedLoras={selectedLoras}
-              />
-            </AdvancedSection>
-          ) : null}
-
-          {/* The preset/LoRA problems that used to be three separate .inline-warning
-              paragraphs (sc-10649). Requirements — no project, empty prompt — stay silent. */}
-          <ValidationSummary issues={generateValidity.surfaced} label="Generate errors" />
-
         </WorkPanel>
 
         <div className="studio-results">

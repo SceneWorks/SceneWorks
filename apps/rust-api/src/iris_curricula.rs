@@ -20,11 +20,11 @@
 use super::*;
 
 use sceneworks_core::training::iris::curricula::{
-    self, iris_curriculum_receipt, iris_dist_world, iris_repa_enabled, IRIS_REPA_TEACHER_MODEL_ID,
-    IRIS_REPA_TEACHER_REPO, IRIS_REPA_TEACHER_REVISION, IRIS_STAGES,
+    self, iris_curriculum_receipt, IRIS_REPA_TEACHER_MODEL_ID, IRIS_REPA_TEACHER_REPO,
+    IRIS_REPA_TEACHER_REVISION, IRIS_STAGES,
 };
 use sceneworks_core::training::iris::{
-    iris_options, is_iris_training_kernel, IrisObjective, IRIS_OPTIONS_KEY, RESUME_FROM_JOB_KEY,
+    is_iris_training_kernel, IrisObjective, RESUME_FROM_JOB_KEY,
 };
 use sceneworks_core::training::{TrainingConfig, TrainingPlan, TrainingTarget};
 
@@ -35,7 +35,8 @@ const METRICS_READ_CAP: u64 = 8 * 1024 * 1024;
 
 /// `GET /api/v1/training/iris/stage-presets`.
 pub(crate) async fn iris_stage_presets() -> Result<Json<Value>, ApiError> {
-    let presets = sceneworks_worker::iris_stage_presets().map_err(ApiError::internal)?;
+    let presets =
+        sceneworks_core::iris_curricula::iris_stage_presets().map_err(ApiError::internal)?;
     Ok(Json(json!({ "presets": presets })))
 }
 
@@ -60,9 +61,9 @@ fn install_refusal(
     state: &AppState,
     target: &TrainingTarget,
     config: &TrainingConfig,
-) -> Option<sceneworks_worker::IrisInstallRefusal> {
+) -> Option<sceneworks_core::iris_task_training::IrisInstallRefusal> {
     target_objective(target).and_then(|objective| {
-        sceneworks_worker::iris_training_install_refusal(
+        sceneworks_core::iris_task_training::iris_training_install_refusal(
             &state.settings.data_dir,
             objective,
             config,
@@ -71,27 +72,22 @@ fn install_refusal(
 }
 
 /// An Iris install refusal as the typed `iris_training_refused` API error.
-pub(crate) fn iris_install_refused(refusal: sceneworks_worker::IrisInstallRefusal) -> ApiError {
+pub(crate) fn iris_install_refused(
+    refusal: sceneworks_core::iris_task_training::IrisInstallRefusal,
+) -> ApiError {
     refused(refusal.kind, refusal.message)
 }
 
-/// The installed backbone directory of an Iris target when its `config.yaml` is present (the engine
-/// resolution reads it); `None` when the base is not installed. Generation reads the pinned
-/// generation backbone itself (root `config.yaml` + `model.safetensors`), never the repo-level
-/// marker a task export satisfies (S7).
+/// The generation backbone for Iris plan resolution. Depth and restoration task exports have
+/// their own option parsers; passing their `config.yaml` to the generation parser is invalid.
 fn installed_backbone(state: &AppState, target: &TrainingTarget) -> Option<PathBuf> {
-    let data_dir = &state.settings.data_dir;
-    if target_objective(target) == Some(IrisObjective::Generation) {
-        return sceneworks_worker::iris_generation_backbone_dir(data_dir);
-    }
-    if !matches!(
-        crate::training::training_base_model_status(data_dir, target),
-        crate::training::TrainingBaseStatus::Ready
-    ) {
-        return None;
-    }
-    let dir = PathBuf::from(crate::training::resolve_base_model_path(target, data_dir));
-    dir.join("config.yaml").is_file().then_some(dir)
+    (target_objective(target) == Some(IrisObjective::Generation))
+        .then(|| {
+            sceneworks_core::iris_task_training::iris_generation_backbone_dir(
+                &state.settings.data_dir,
+            )
+        })
+        .flatten()
 }
 
 fn teacher_status(state: &AppState) -> Value {
@@ -100,7 +96,7 @@ fn teacher_status(state: &AppState) -> Value {
         "repo": IRIS_REPA_TEACHER_REPO,
         "revision": IRIS_REPA_TEACHER_REVISION,
         "license": "Apache-2.0",
-        "installed": sceneworks_worker::installed_repa_teacher(&state.settings.data_dir).is_some(),
+        "installed": sceneworks_core::iris_curricula::installed_repa_teacher(&state.settings.data_dir).is_some(),
     })
 }
 
@@ -147,7 +143,7 @@ fn engine_check(backbone: &FsPath, config: &TrainingConfig) -> Option<Result<Val
     ))]
     {
         Some(
-            sceneworks_worker::resolve_iris_config(backbone, config)
+            sceneworks_core::iris_curricula::resolve_iris_config(backbone, config)
                 .map(|resolved| resolved.to_json())
                 .map_err(|refused| refused.to_json()),
         )
@@ -170,9 +166,6 @@ pub(crate) async fn iris_plan_check(
 ) -> Result<Json<Value>, ApiError> {
     let target = iris_target(&request.target_id)?;
     let config = request.config;
-    let options = iris_options(&config).unwrap_or_default();
-    let (world_size, share_device, timeout_secs) = iris_dist_world(&options);
-    let global_batch = curricula::iris_global_batch(&config, world_size);
     let teacher = teacher_status(&state);
     let mut first_refusal: Option<Value> = None;
 
@@ -181,6 +174,19 @@ pub(crate) async fn iris_plan_check(
     {
         first_refusal = Some(refusal("invalid", error.to_string()));
     }
+    let controls = match crate::training::resolved_training_options_for_config(&target, &config) {
+        Ok(controls) => controls,
+        Err(error) => {
+            if first_refusal.is_none() {
+                first_refusal = Some(refusal("invalid", error.detail));
+            }
+            sceneworks_core::resolved_options::IrisTrainingOptions::default()
+        }
+    };
+    let world_size = controls.dist_topology.world_size;
+    let share_device = controls.dist_topology.share_device;
+    let timeout_secs = controls.dist_topology.timeout_secs;
+    let global_batch = curricula::iris_global_batch(&config, world_size);
     // The run's own install (S7): a missing backbone / text encoder / task export is a typed
     // refusal here, so the engine resolution below never silently skips for want of a backbone.
     if first_refusal.is_none() {
@@ -189,7 +195,7 @@ pub(crate) async fn iris_plan_check(
         }
     }
     if first_refusal.is_none()
-        && iris_repa_enabled(&options)
+        && controls.repa_enabled()
         && teacher["installed"] != Value::Bool(true)
     {
         first_refusal = Some(refusal(
@@ -209,10 +215,11 @@ pub(crate) async fn iris_plan_check(
     #[cfg(target_os = "macos")]
     {
         if first_refusal.is_none() {
-            if let Some(message) =
-                sceneworks_worker::iris_plan_memory_error(&target.base_model, &config)
+            if let Some(memory_refusal) =
+                sceneworks_core::iris_training::admit_iris_training_api(&target.base_model, &config)
+                    .refusal()
             {
-                first_refusal = Some(refusal("memory", message));
+                first_refusal = Some(refusal("memory", memory_refusal.message.clone()));
             }
         }
     }
@@ -234,15 +241,33 @@ pub(crate) async fn iris_plan_check(
     } else {
         "candle"
     };
+    let plan_warning_payload = json!({
+        "dryRun": false,
+        "plan": {
+            "target": {
+                "kernel": target.kernel,
+                "baseModel": target.base_model,
+            },
+            "config": config,
+        }
+    });
+    let memory_warning = match plan_warning_payload.as_object() {
+        Some(obj) => {
+            crate::jobs::evaluate_submit_memory_warning(&state, &JobType::LoraTrain, obj, "auto")
+                .await?
+        }
+        None => None,
+    };
     Ok(Json(json!({
         "ok": first_refusal.is_none(),
         "refusal": first_refusal,
         "globalBatch": global_batch,
-        "expectedGlobalBatch": options.get("expected_global_batch").cloned().unwrap_or(Value::Null),
+        "expectedGlobalBatch": controls.expected_global_batch.map(|value| value.value),
         "worldSize": world_size,
         "shareDevice": share_device,
         "timeoutSecs": timeout_secs,
         "memory": iris_rank_memory_json(lane, &config),
+        "memoryWarning": memory_warning,
         "teacher": teacher,
         "receipt": iris_curriculum_receipt(&config),
         "engineChecked": engine_checked,
@@ -266,13 +291,10 @@ fn iris_rank_memory_json(lane: &str, config: &TrainingConfig) -> Value {
     })
 }
 
-fn plan_stage(plan: &TrainingPlan) -> Option<String> {
-    plan.config
-        .advanced
-        .get(IRIS_OPTIONS_KEY)
-        .and_then(|iris| iris.get("stage"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
+fn plan_stage(plan: &TrainingPlan) -> Result<Option<String>, ApiError> {
+    Ok(crate::training::resolved_training_options_for_plan(plan)?
+        .stage
+        .map(|stage| stage.value))
 }
 
 fn refused(kind: &'static str, message: impl Into<String>) -> ApiError {
@@ -298,15 +320,16 @@ pub(crate) async fn check_iris_submit(
     if !is_iris_training_kernel(&plan.target.kernel) {
         return Ok(None);
     }
-    let options =
-        iris_options(&plan.config).map_err(|error| ApiError::bad_request(error.to_string()))?;
-    let stage = options.get("stage").and_then(Value::as_str);
-    let parent_stage = options.get("parent_stage").and_then(Value::as_str);
-    let resume_job = plan
-        .config
-        .advanced
-        .get(RESUME_FROM_JOB_KEY)
-        .and_then(Value::as_str);
+    let controls = crate::training::resolved_training_options_for_plan(plan)?;
+    let stage = controls.stage.as_ref().map(|value| value.value.as_str());
+    let parent_stage = controls
+        .parent_stage
+        .as_ref()
+        .map(|value| value.value.as_str());
+    let resume_job = controls
+        .resume_from_job_id
+        .as_ref()
+        .map(|value| value.value.as_str());
 
     // ---- curriculum lineage: a continuing stage names the run of its parent stage ------------
     if let (Some(stage), Some(parent), None) = (stage, parent_stage, resume_job) {
@@ -328,11 +351,12 @@ pub(crate) async fn check_iris_submit(
             &plan.target.base_model,
         )
         .await?;
-        let previous_stage = plan_stage(&previous);
+        let previous_stage = plan_stage(&previous)?;
         if let Some(stage) = stage {
-            let policy = options
-                .get("resume_data_policy")
-                .and_then(Value::as_str)
+            let policy = controls
+                .resume_data_policy
+                .as_ref()
+                .map(|value| value.value.as_str())
                 .unwrap_or("exact");
             match previous_stage.as_deref() {
                 Some(saved) if saved == stage => {}
@@ -364,15 +388,19 @@ pub(crate) async fn check_iris_submit(
         }
         // A projector the resumed run drops: a replicated full-optimizer resume refuses the changed
         // parameter routing (the engine's `check_resume`, upstream's `_validate_optimizer_layout`).
-        let previous_options = iris_options(&previous.config).unwrap_or_default();
-        let strategy = options
-            .get("dist")
-            .and_then(|dist| dist.get("strategy"))
-            .and_then(Value::as_str)
+        let previous_controls = crate::training::resolved_training_options_for_plan(&previous)?;
+        let strategy = controls
+            .dist_strategy
+            .as_ref()
+            .map(|value| value.value.as_str())
             .unwrap_or("ddp");
-        let core_resume = options.get("resume_optimizer").and_then(Value::as_str) == Some("core");
-        if iris_repa_enabled(&previous_options)
-            && !iris_repa_enabled(&options)
+        let core_resume = controls
+            .resume_optimizer
+            .as_ref()
+            .map(|value| value.value.as_str())
+            == Some("core");
+        if previous_controls.repa_enabled()
+            && !controls.repa_enabled()
             && strategy == "ddp"
             && !core_resume
         {
@@ -396,9 +424,10 @@ pub(crate) async fn check_iris_submit(
     }
 
     // ---- the REPA teacher ----------------------------------------------------------------------
-    if iris_repa_enabled(&options)
+    if controls.repa_enabled()
         && !dry_run
-        && sceneworks_worker::installed_repa_teacher(&state.settings.data_dir).is_none()
+        && sceneworks_core::iris_curricula::installed_repa_teacher(&state.settings.data_dir)
+            .is_none()
     {
         return Err(refused(
             "missing_teacher",
@@ -432,7 +461,11 @@ pub(crate) async fn check_iris_submit(
                 target_os = "macos",
                 all(not(target_os = "macos"), feature = "backend-candle")
             ))]
-            match sceneworks_worker::resolve_iris_plan(&backbone, plan) {
+            match sceneworks_core::iris_curricula::resolve_iris_plan(
+                &backbone,
+                plan,
+                cfg!(all(not(target_os = "macos"), feature = "backend-candle")),
+            ) {
                 Ok(plan) => resolved = plan.to_json(),
                 Err(error) => {
                     let message = error.message();
@@ -521,8 +554,9 @@ pub(crate) async fn iris_training_metrics(
     let output_dir = crate::iris_training::trusted_previous_output_dir(&state, &job).await?;
     crate::iris_training::file_stem(&plan.output.file_name)
         .ok_or_else(|| ApiError::bad_request(format!("{job_id} has no valid output name.")))?;
-    let path = sceneworks_worker::iris_checkpoint_root(&output_dir, &plan.output.file_name)
-        .join("metrics.jsonl");
+    let path =
+        sceneworks_core::iris_training::iris_checkpoint_root(&output_dir, &plan.output.file_name)
+            .join("metrics.jsonl");
     let text = match tokio::fs::File::open(&path).await {
         Ok(mut file) => {
             use tokio::io::{AsyncReadExt, AsyncSeekExt};

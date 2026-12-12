@@ -99,137 +99,6 @@ fn builtin_models_entry(model_id: &str) -> Value {
         .unwrap_or_else(|| panic!("builtin entry {model_id} present"))
 }
 
-/// The optional native film planner must describe a loadable official checkpoint, not merely a
-/// repository directory. Its first pin predated the weights and held only metadata; that exact
-/// snapshot plus its completed download receipt must remain unavailable. The current pin is a
-/// 15-shard indexed checkpoint, and one wildcard-matching shard is still a torn install.
-#[test]
-fn qwen36_film_planner_requires_the_current_complete_indexed_snapshot() {
-    let _env = isolate_hf_cache();
-    let temp = tempfile::tempdir().unwrap();
-    let data = temp.path();
-    let model = builtin_models_entry("film_planner_qwen3_6_27b");
-    let download = model_download(&model).expect("Qwen planner download");
-    let repo = download["repo"].as_str().unwrap();
-    let current_revision = "6a9e13bd6fc8f0983b9b99948120bc37f49c13e9";
-    let obsolete_revision = "70215ea87f5a6ae62bb56822396c1b42f1a18e0b";
-    assert_eq!(download["revision"], current_revision);
-    assert_eq!(
-        download["files"],
-        json!([
-            "config.json",
-            "generation_config.json",
-            "tokenizer.json",
-            "tokenizer_config.json",
-            "model.safetensors.index.json",
-            "model-*.safetensors"
-        ])
-    );
-    assert_eq!(
-        download["breaking"], true,
-        "only the unusable README-only receipt needs stale-install refusal"
-    );
-
-    let root = huggingface_repo_cache_path(data, repo).unwrap();
-    let obsolete = root.join("snapshots").join(obsolete_revision);
-    std::fs::create_dir_all(&obsolete).unwrap();
-    std::fs::write(obsolete.join("README.md"), b"model card only").unwrap();
-    let managed = data.join("models").join(safe_download_dir(repo));
-    std::fs::create_dir_all(&managed).unwrap();
-    std::fs::write(
-        managed.join(".sceneworks-download-complete.json"),
-        serde_json::to_vec(&json!({
-            "schemaVersion": 2,
-            "repo": repo,
-            "modelId": "film_planner_qwen3_6_27b",
-            "variant": "default",
-            "manifestFiles": [],
-            "resolvedFiles": ["README.md"],
-            "snapshotRevision": obsolete_revision
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let readme_only = install_state_for(model_download_context(&model).unwrap(), &model, data);
-    assert!(
-        !readme_only.installed,
-        "an old completed receipt cannot make a metadata-only snapshot usable"
-    );
-    assert!(
-        readme_only
-            .missing_required_files
-            .iter()
-            .any(|file| file == "config.json"),
-        "missing loader artifacts stay visible: {:?}",
-        readme_only.missing_required_files
-    );
-
-    let current = root.join("snapshots").join(current_revision);
-    std::fs::create_dir_all(&current).unwrap();
-    for file in [
-        "config.json",
-        "generation_config.json",
-        "tokenizer.json",
-        "tokenizer_config.json",
-    ] {
-        std::fs::write(current.join(file), b"{}").unwrap();
-    }
-    let shard_name = |ordinal: usize| format!("model-{ordinal:05}-of-00015.safetensors");
-    std::fs::write(current.join("model.safetensors.index.json"), b"{not json").unwrap();
-    std::fs::write(current.join(shard_name(1)), b"first shard").unwrap();
-    let invalid_index = install_state_for(model_download_context(&model).unwrap(), &model, data);
-    assert!(
-        !invalid_index.installed
-            && invalid_index.cache_incomplete
-            && invalid_index
-                .missing_required_files
-                .iter()
-                .any(|file| file == "model.safetensors.index.json"),
-        "an explicitly required invalid index cannot make a wildcard shard set usable: {:?}",
-        invalid_index.missing_required_files
-    );
-
-    let weight_map = (1..=15)
-        .map(|ordinal| {
-            (
-                format!("tensor.{ordinal}"),
-                Value::String(shard_name(ordinal)),
-            )
-        })
-        .collect::<serde_json::Map<_, _>>();
-    std::fs::write(
-        current.join("model.safetensors.index.json"),
-        serde_json::to_vec(&json!({ "weight_map": weight_map })).unwrap(),
-    )
-    .unwrap();
-
-    let partial = install_state_for(model_download_context(&model).unwrap(), &model, data);
-    assert!(
-        !partial.installed && partial.cache_incomplete,
-        "one shard matches the wildcard but cannot satisfy a 15-shard index; missing={:?}",
-        partial.missing_required_files
-    );
-    assert!(
-        partial
-            .missing_required_files
-            .iter()
-            .any(|file| file == &shard_name(15)),
-        "the index names the missing shards: {:?}",
-        partial.missing_required_files
-    );
-
-    for ordinal in 2..=15 {
-        std::fs::write(current.join(shard_name(ordinal)), b"shard").unwrap();
-    }
-    let complete = install_state_for(model_download_context(&model).unwrap(), &model, data);
-    assert!(
-        complete.installed,
-        "complete indexed snapshot; missing={:?}",
-        complete.missing_required_files
-    );
-    assert!(complete.missing_required_files.is_empty());
-}
-
 /// Manifest `files` entries are match patterns, not literal names — Eros's shared Gemma
 /// encoder ships as `"gemma/*"`. Seeding must write a CONCRETE file the pattern matches:
 /// `snapshot_contains_pattern` globs the snapshot, so any real name under `gemma/` reads
@@ -517,6 +386,12 @@ async fn ltx_eros_legacy_install_is_cleanup_only_and_reclaimable_off_macos() {
     assert!(
         enriched.get("variants").is_none(),
         "size enrichment must not resurrect the variants projection on a tombstone"
+    );
+    assert!(
+        enriched
+            .get(sceneworks_core::memory_guidance::FIELD)
+            .is_none(),
+        "a cleanup tombstone has no tier surface to guide"
     );
 
     let primary_repo = "TenStrip/LTX2.3-10Eros";
@@ -1504,6 +1379,65 @@ fn catalog_distinguishes_usable_stale_from_torn_and_points_at_cache() {
     assert!(!torn.update_available);
 }
 
+/// The CLIP embedder after its model library was rebuilt: the SDXL tokenizer download shares the
+/// repository and revision, so it recreated the snapshot with a fraction of what CLIP's receipt
+/// records. Job admission refuses that install, so the catalog must offer the repair.
+#[test]
+fn whole_repo_install_missing_receipted_files_is_repairable_not_installed() {
+    let _env = isolate_hf_cache();
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path();
+    let repo = "openai/clip-vit-large-patch14";
+    let revision = "32bd64288804d66eefd0ccbe215aa642df71cc41";
+    let snapshot = huggingface_repo_cache_path(data_dir, repo)
+        .unwrap()
+        .join("snapshots")
+        .join(revision);
+    std::fs::create_dir_all(&snapshot).unwrap();
+    for file in ["model.safetensors", "tokenizer.json"] {
+        std::fs::write(snapshot.join(file), b"bytes").unwrap();
+    }
+    let managed = data_dir.join("models").join(safe_download_dir(repo));
+    std::fs::create_dir_all(&managed).unwrap();
+    let tokenizer_only = json!({"schemaVersion":2, "repo":repo, "modelId":"sdxl",
+        "variant":"default", "manifestFiles":["tokenizer.json"],
+        "resolvedFiles":["tokenizer.json"], "snapshotRevision":revision});
+    let mut receipt = tokenizer_only.clone();
+    receipt["receipts"] = json!([
+        {"schemaVersion":2, "repo":repo, "modelId":"clip_vit_l14", "variant":"default",
+         "manifestFiles":[], "backfilled":true, "snapshotRevision":revision,
+         "resolvedFiles":["config.json", "model.safetensors", "preprocessor_config.json",
+                          "tokenizer.json"]},
+        tokenizer_only,
+    ]);
+    std::fs::write(
+        managed.join(".sceneworks-download-complete.json"),
+        serde_json::to_vec(&receipt).unwrap(),
+    )
+    .unwrap();
+    let model = json!({"id":"clip_vit_l14", "downloads":[{
+        "provider":"huggingface", "repo":repo, "revision":revision, "files":[]
+    }]});
+    let state = || install_state_for(model_download_context(&model).unwrap(), &model, data_dir);
+
+    let torn = state();
+    assert!(!torn.installed);
+    assert!(torn.cache_incomplete, "the card must offer a repair");
+    assert_eq!(
+        torn.missing_required_files,
+        ["config.json", "preprocessor_config.json"]
+    );
+
+    // The repair download restores the recorded files.
+    for file in ["config.json", "preprocessor_config.json"] {
+        std::fs::write(snapshot.join(file), b"bytes").unwrap();
+    }
+    let repaired = state();
+    assert!(repaired.installed);
+    assert!(!repaired.cache_incomplete);
+    assert!(repaired.missing_required_files.is_empty());
+}
+
 #[test]
 fn breaking_and_corequisite_softness_matrix() {
     let _env = isolate_hf_cache(); // seed/resolve under the tempdir, never a dev's real HF cache (sc-13835)
@@ -2328,7 +2262,7 @@ fn assert_flux3_runtime_authority(id: &str, expected_repo: &str, expected_revisi
     seed_flux3_runtime_bundle(&snapshot);
     let ready = || install_state_for(Some(context.clone()), &model, temp.path());
     let worker = || {
-        sceneworks_worker::flux3_receipted_snapshot(
+        sceneworks_core::produced_artifacts::flux3_receipted_snapshot(
             temp.path(),
             expected_repo,
             expected_revision,
@@ -2875,16 +2809,26 @@ fn scail2_shared_variants_are_installable_off_macos_and_advertise_admitted_candl
 
     let mut model = original;
     retain_downloads_for_os(&mut model, "windows");
-    let download = model_download(&model).unwrap();
-    let repo = download["repo"].as_str().unwrap();
-    let revision = download["revision"].as_str().unwrap();
-    let snapshot = huggingface_repo_cache_path(data.path(), repo)
-        .unwrap()
-        .join("snapshots")
-        .join(revision);
-    let q4 = snapshot.join("q4");
-    let q8 = snapshot.join("q8");
-    let bf16 = snapshot.join("bf16");
+    // Each tier lives in the snapshot of the row Windows installs it from: SW-7285 moves q4/q8 to
+    // the Candle-native GGML twin, while bf16 stays on the MLX re-host.
+    let tier_dir = |tier: &str| {
+        let row = model["downloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["variant"] == tier)
+            .unwrap();
+        huggingface_repo_cache_path(data.path(), row["repo"].as_str().unwrap())
+            .unwrap()
+            .join("snapshots")
+            .join(row["revision"].as_str().unwrap())
+            .join(tier)
+    };
+    let q4 = tier_dir("q4");
+    let q8 = tier_dir("q8");
+    let bf16 = tier_dir("bf16");
+    assert!(q4.to_string_lossy().contains("scail2-candle"));
+    assert!(bf16.to_string_lossy().contains("scail2-mlx"));
 
     let write_tier = |dir: &FsPath, marker: Value| {
         std::fs::create_dir_all(dir).unwrap();
@@ -2991,4 +2935,125 @@ fn scail2_shared_variants_are_installable_off_macos_and_advertise_admitted_candl
         !description.contains("execution remains fail-closed"),
         "the pre-admission product wording must not contradict the reviewed Candle routes"
     );
+}
+
+#[test]
+fn backfill_prefers_manifest_pinned_revision_over_lexicographically_earlier_stale_snapshot() {
+    let _env = isolate_hf_cache();
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path();
+    let repo = "SceneWorks/flux2-klein-9b-kv-mlx";
+    let stale_rev = "406265beebe141024a06e24038c3713cf7af87d8";
+    let pinned_rev = "bbf22de8d654789de3b177632d2e283cc4f77729";
+    let repo_cache = huggingface_repo_cache_path(data_dir, repo).unwrap();
+    for rev in [stale_rev, pinned_rev] {
+        let q4 = repo_cache.join("snapshots").join(rev).join("q4");
+        std::fs::create_dir_all(&q4).unwrap();
+        std::fs::write(q4.join("transformer.safetensors"), b"weights").unwrap();
+    }
+    let model = json!({
+        "id": "flux2_klein_9b_kv",
+        "family": "flux2-klein",
+        "downloads": [{
+            "provider": "huggingface",
+            "repo": repo,
+            "revision": pinned_rev,
+            "variant": "q4",
+            "default": true,
+            "files": ["q4/*"]
+        }]
+    });
+    let state = install_state_for(model_download_context(&model).unwrap(), &model, data_dir);
+    assert!(state.installed);
+    let marker = data_dir
+        .join("models")
+        .join(safe_download_dir(repo))
+        .join(".sceneworks-download-complete.json");
+    let receipt: Value = serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
+    assert_eq!(receipt["snapshotRevision"], json!(pinned_rev));
+}
+
+#[test]
+fn image_detector_cache_restore_without_companion_receipt_proves_both_weights_for_catalog_and_admission(
+) {
+    use sceneworks_core::{
+        hashing::sha256_bytes, image_ai_analysis as analysis, managed_file::ManagedFileIdentity,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let data = &dir.path().join("data");
+    std::fs::create_dir_all(data).unwrap();
+    let _hub = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+        data.clone(),
+        dir.path().join("hub"),
+    );
+    let mut model = Value::Object(
+        sceneworks_core::builtin_manifests::builtin_model_entry(analysis::MODEL_ID)
+            .unwrap()
+            .clone(),
+    );
+    let rows = model["downloads"].as_array_mut().unwrap();
+    let mut weights = Vec::new();
+    for (i, row) in rows.iter_mut().enumerate() {
+        let bytes = [i as u8; 8];
+        row["expectedSha256"] = json!(sha256_bytes(&bytes));
+        row["expectedSizeBytes"] = json!(bytes.len());
+        let w = ManagedFileIdentity::from_download(row).unwrap().unwrap();
+        let root = sceneworks_core::hf_home::huggingface_repo_cache_path(data, &w.repo)
+            .unwrap()
+            .join("snapshots")
+            .join(&w.revision);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join(&w.file);
+        std::fs::write(&path, bytes).unwrap();
+        let time = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        weights.push((w, path));
+    }
+    let health = || install_state_for(model_download_context(&model).unwrap(), &model, data);
+    let file = |i: usize| crate::portable_admission::installed_detector_file(data, &weights[i].0);
+    for i in [0, 1] {
+        assert_eq!(file(i).unwrap()[0].size_bytes, 8);
+    }
+    assert!(health().installed);
+    let companion_receipt = data
+        .join("models")
+        .join(safe_download_dir(&weights[1].0.repo))
+        .join(".sceneworks-download-complete.json");
+    assert!(!companion_receipt.exists());
+    for (w, path) in &weights {
+        assert!(w.verify_installed(data).is_ok());
+        let real = std::fs::canonicalize(path).unwrap();
+        assert_eq!(
+            sceneworks_core::verified_source_cache::read_counts::of(&real),
+            1
+        );
+    }
+
+    for i in [0, 1] {
+        let (_, path) = &weights[i];
+        std::fs::write(path, [9_u8; 8]).unwrap();
+        let damaged = health();
+        assert!(!damaged.installed && damaged.cache_incomplete);
+        assert!(file(i)
+            .unwrap_err()
+            .detail
+            .contains(analysis::INSTALL_MESSAGE));
+        std::fs::remove_file(path).unwrap();
+        assert!(!health().installed && file(i).is_err());
+        #[cfg(unix)]
+        {
+            let outside = dir.path().join("outside.onnx");
+            std::fs::write(&outside, [i as u8; 8]).unwrap();
+            std::os::unix::fs::symlink(&outside, path).unwrap();
+            assert!(!health().installed && file(i).is_err());
+            std::fs::remove_file(path).unwrap();
+        }
+        std::fs::write(path, [i as u8; 8]).unwrap();
+        assert!(health().installed && file(i).is_ok());
+    }
 }

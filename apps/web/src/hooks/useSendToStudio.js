@@ -1,13 +1,27 @@
 import { useAppDomainValue } from "../context/useAppDomainValue.js";
-import { useCallback } from "react";
-import { assetSeed } from "../components/assetPanels.jsx";
+import { useCallback, useMemo } from "react";
+import { assetSeed } from "../assetSeed.js";
 import { editModelForAsset, workflowModelType } from "../presetUtils.js";
 import { upsertJobNewest } from "../sorters.js";
 import { ADVANCED_MODE, SIMPLE_MODE } from "../simple/uiMode.js";
+import { modelsApi } from "../api/modelsResources.js";
+import { assetsApi } from "../api/assetsResources.js";
+import { ensureFullAsset, isSummaryAsset } from "../assetCatalog.js";
+import { isMossImage } from "../mossImageIdentity.js";
+
+function guardAction(requestPageExit, action) {
+  if (!requestPageExit) return action;
+  return (...args) => {
+    let result;
+    const accepted = requestPageExit(() => { result = action(...args); });
+    return accepted && typeof accepted.then === "function"
+      ? accepted.then((ok) => ok ? result : null) : accepted ? result : null;
+  };
+}
 
 // F-189: extracted from App along its existing concern boundary.
 export function useSendToStudio({
-  setSelectedAssetId, setStudioLaunch, setActiveView, imageModels, setEditorLaunch, uiMode, uiModeLocked, setUiModeOverride, activeProjectRef, stableHydrateLaunchDomains, closePreview, token, requestedGpu, models, assets, confirmWorkflowEmbeddingBeforeGeneration, setJobs
+  setSelectedAssetId, setStudioLaunch, setActiveView, imageModels, setEditorLaunch, uiMode, uiModeLocked, setUiModeOverride, activeProjectRef, stableHydrateLaunchDomains, closePreview, token, requestedGpu, models, assets, confirmWorkflowEmbeddingBeforeGeneration, setJobs, requestPageExit
 }) {
   const sendAssetToImage = useCallback((asset, mode = null) => {
     if (!asset) {
@@ -59,6 +73,23 @@ export function useSendToStudio({
   function recipeForAsset(asset) {
     return asset?.generationSet?.recipe ?? asset?.recipe ?? null;
   }
+
+  // Replay, re-run and regenerate read the asset's COMPLETE recipe (shared generation-set
+  // recipe, LoRAs, adapter settings), which a catalog summary leaves out. Resolve the full
+  // envelope first; a full asset runs the action synchronously exactly as before. A project
+  // switch while the asset loads drops the action.
+  function withFullAsset(action) {
+    return (asset, ...rest) => {
+      if (!isSummaryAsset(asset)) return action(asset, ...rest);
+      const projectId = activeProjectRef.current?.id;
+      return ensureFullAsset(asset, (assetProjectId, id) => assetsApi.item(assetProjectId, id, token))
+        .then((full) => (activeProjectRef.current?.id === projectId ? action(full, ...rest) : null));
+    };
+  }
+  const sendAssetRecipeToImage = withFullAsset(sendAssetRecipeToImageWithAsset);
+  const sendAssetRecipeToVideo = withFullAsset(sendAssetRecipeToVideoWithAsset);
+  const sendAssetRecipeToStudio = withFullAsset(sendAssetRecipeToStudioWithAsset);
+  const sendAssetRecipeToQueue = withFullAsset(sendAssetRecipeToQueueWithAsset);
 
   // Shared-workflow prefill (sc-15951) lands in the studio named by the envelope kind. Keep the
   // hydration race guard and launch shape shared so a video envelope reaches Video Studio's
@@ -115,24 +146,29 @@ export function useSendToStudio({
     return { ok: true };
   }
 
-  async function sendAssetRecipeToImage(asset, options = {}) {
+  async function sendAssetRecipeToImageWithAsset(asset, options = {}) {
     const recipe = recipeForAsset(asset);
     if (!asset || !recipe) {
       return;
     }
     const launchProjectId = activeProjectRef.current?.id;
-    const { mossSeededRecipeReplay } = await import("../mossImageReplay.js");
-    if (activeProjectRef.current?.id !== launchProjectId) return;
     // Keep-seed replays THIS image's own seed for a byte-for-byte rerun (e.g. to
     // reproduce and upscale with PiD). assetSeed prefers the per-asset recipe over the
     // set's shared base seed, so reuse honors the exact image the user is viewing.
     // Null → Image Studio leaves the seed random (a close variation), the default.
     const seed = assetSeed(asset);
     const replaySeed = options.keepSeed && seed != null && seed !== "" ? seed : null;
+    const selectedModel = imageModels.find((entry) => entry.id === recipe.model) ?? recipe.model;
+    let replay = { recipe, replaySeed };
+    if (isMossImage(selectedModel)) {
+      const { mossSeededRecipeReplay } = await import("../mossImageReplay.js");
+      if (activeProjectRef.current?.id !== launchProjectId) return;
+      replay = mossSeededRecipeReplay(asset, recipe, replaySeed, selectedModel);
+    }
     setSelectedAssetId(asset.id);
     closePreview();
     await launchImageRecipe({
-      ...mossSeededRecipeReplay(asset, recipe, replaySeed),
+      ...replay,
       assetId: asset.id,
       sourceAssetId: asset.lineage?.sourceAssetId ?? null,
     });
@@ -141,7 +177,7 @@ export function useSendToStudio({
   // sc-12324: the video twin of sendAssetRecipeToImage — re-run a generated clip from its own
   // recorded recipe, with or without its seed. Distinct from `sendAssetToVideo` below, which
   // sends an asset as a source clip/frame and replays no settings.
-  async function sendAssetRecipeToVideo(asset, options = {}) {
+  async function sendAssetRecipeToVideoWithAsset(asset, options = {}) {
     const recipe = recipeForAsset(asset);
     if (!asset || !recipe) {
       return;
@@ -167,7 +203,7 @@ export function useSendToStudio({
 
   // Route the viewer's "Use this recipe" to the studio that can actually run the asset's recipe.
   // The two studios own different forms, so a video's recipe must not land in the Image Studio.
-  function sendAssetRecipeToStudio(asset, options = {}) {
+  function sendAssetRecipeToStudioWithAsset(asset, options = {}) {
     if (asset?.type === "video") {
       sendAssetRecipeToVideo(asset, options);
       return;
@@ -183,7 +219,7 @@ export function useSendToStudio({
   }
 
   // Re-Generate is a background enqueue: never close the viewer, change pages, or touch a draft.
-  async function sendAssetRecipeToQueue(asset) {
+  async function sendAssetRecipeToQueueWithAsset(asset) {
     const { regenerateImage } = await import("../regenerateImage.js");
     const projectId = activeProjectRef.current?.id;
     return regenerateImage({
@@ -194,6 +230,8 @@ export function useSendToStudio({
       requestedGpu,
       models,
       assets,
+      loadModels: () => modelsApi.list(token),
+      loadAsset: (id) => assetsApi.item(projectId, id, token),
       beforeCreate: confirmWorkflowEmbeddingBeforeGeneration,
       isCurrentProject: () => activeProjectRef.current?.id === projectId,
       onCreated: (job) => setJobs((items) => upsertJobNewest(items, job)),
@@ -237,6 +275,17 @@ export function useSendToStudio({
     });
   }, [activeProjectRef, setActiveView, setStudioLaunch, stableHydrateLaunchDomains]);
 
+  // SW-7085: open a saved prompt batch in Image Studio's Batch mode (Training Studio's "Create
+  // Prompt Batch from Dataset"). The launch carries the batch itself, so the studio loads it
+  // without waiting for its prompt-batch list to refresh.
+  const sendPromptBatchToImage = useCallback((batch) => {
+    if (!batch?.id) {
+      return;
+    }
+    setStudioLaunch({ id: crypto.randomUUID(), view: "Image", promptBatch: batch });
+    setActiveView("Image");
+  }, [setActiveView, setStudioLaunch]);
+
   const sendAssetToVideo = useCallback((asset, mode = null) => {
     if (!asset) {
       return;
@@ -271,6 +320,30 @@ export function useSendToStudio({
     setActiveView("Video");
   }, [setActiveView, setStudioLaunch]);
 
+  // SW-6056: "Use in Video Studio" for a saved RefMod — open Video Studio on MiniMax-H3 References
+  // (the only model that takes RefMods) in Reference to Video with this RefMod preselected at full
+  // strength. Hydrates the Video route's domains first, like a preset launch, so the studio can
+  // resolve the model before it consumes the launch.
+  const launchRefMod = useCallback(async (view, refMod, launch) => {
+    if (!refMod?.id) {
+      return;
+    }
+    const projectId = activeProjectRef.current?.id;
+    setActiveView(view);
+    const hydration = await stableHydrateLaunchDomains(view, projectId);
+    if (hydration?.ok !== true || activeProjectRef.current?.id !== projectId) return;
+    setStudioLaunch({ id: crypto.randomUUID(), view, refModId: refMod.id, ...launch });
+  }, [activeProjectRef, setActiveView, setStudioLaunch, stableHydrateLaunchDomains]);
+  const sendRefModToVideo = useCallback((refMod) => launchRefMod("Video", refMod, {
+    model: refMod?.baseModel || "minimax_h3_ref",
+    mode: "reference_to_video",
+  }), [launchRefMod]);
+  // SW-7369: Image Studio picks the model itself (the draft's, when it takes RefMods) and keeps the
+  // draft; the name lets it say which RefMod is waiting when no installed model can use one.
+  const sendRefModToImage = useCallback((refMod) => launchRefMod("Image", refMod, {
+    refModName: refMod?.name,
+  }), [launchRefMod]);
+
   // sc-2022: open a specific dataset in the Dataset editor (Character Studio's
   // "Open" action on an associated dataset). The editor consumes studioLaunch.
   const openDatasetInLibrary = useCallback((datasetId) => {
@@ -280,16 +353,37 @@ export function useSendToStudio({
     setStudioLaunch({ id: crypto.randomUUID(), view: "LibraryDataSets", datasetId });
     setActiveView("LibraryDataSets");
   }, [setActiveView, setStudioLaunch]);
+
+  // SW-6062: open Training Studio on its RefMod action (the studios' "create one" link). The
+  // studio consumes the launch once, by id. `recipeOf` is a saved RefMod whose recipe starts the form
+  // (the Models page's "Reuse recipe").
+  const openRefModCreation = useCallback((recipeOf = null) => {
+    setStudioLaunch({ id: crypto.randomUUID(), view: "Train", action: "refmod", recipeOf });
+    setActiveView("Train");
+  }, [setActiveView, setStudioLaunch]);
+  // The Models page on its RefMods tab, where saved RefMods are managed.
+  const openRefModLibrary = useCallback(() => {
+    setStudioLaunch({ id: crypto.randomUUID(), view: "Models", tab: "refmod" });
+    setActiveView("Models");
+  }, [setActiveView, setStudioLaunch]);
   const context = useAppDomainValue({
     sendAssetToImage,
     sendAssetToImageEdit,
     sendAssetToImageEditor,
     clearEditorLaunch,
     sendPresetToStudio,
+    sendPromptBatchToImage,
     sendAssetToVideo,
     sendCharacterToImage,
     sendCharacterToVideo,
-    openDatasetInLibrary
+    sendRefModToVideo,
+    sendRefModToImage,
+    openDatasetInLibrary,
+    openRefModCreation,
+    openRefModLibrary
   });
-  return { ...context, launchImageRecipe, sendAssetRecipeToStudio, sendAssetRecipeToQueue, context };
+  const guardedContext = useMemo(() => Object.fromEntries(Object.entries(context).map(([key, action]) =>
+    [key, key === "clearEditorLaunch" ? action : guardAction(requestPageExit, action)])), [context, requestPageExit]);
+  return { ...guardedContext, launchImageRecipe: guardAction(requestPageExit, launchImageRecipe),
+    sendAssetRecipeToStudio: guardAction(requestPageExit, sendAssetRecipeToStudio), sendAssetRecipeToQueue, context: guardedContext };
 }

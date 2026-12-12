@@ -1,0 +1,253 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/sdxl-base-mlx",
+        "resolvedRevision": "36699bb8a6353e61c920e3bf19f0e6f8e4151c55",
+        "variant": "q4"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sdxl-mlx-unet-shared-ladder-v5",
+      "capturedAt": "2026-12-10T04:05:13Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:sdxl-shared-ladder",
+        "blockers": [
+          "the pinned mlx-gen-sdxl provider does not implement calibration error injection, so exhaustive warm/cancel/error lifecycle scenarios remain not_run here; synchronized phase telemetry, selected-versus-unselected parity, and the internal negative discriminator are attested separately"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 3751574992
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 3739844048
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 2808611864
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 6480476878
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 200
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 149
+          },
+          {
+            "name": "negativeMutationRootMeanSquareErrorPer255",
+            "unit": "count",
+            "value": 161
+          },
+          {
+            "name": "loadShapeDeferred",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sdxl-base-mlx-q4-768-seed18379-step2-optimized",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-36a52681ca402e9150fe",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/sdxl-base-mlx@36699bb8a6353e61c920e3bf19f0e6f8e4151c55:q4",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-27d1560e96c92bd1b4aa",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 3751574992,
+          "allocatorBytes": 6480476878,
+          "reclaimableBytes": 2728901886
+        },
+        "decode": {
+          "activeBytes": 2808611864,
+          "allocatorBytes": 2808611864,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 3739844048,
+          "allocatorBytes": 3739844048,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 3751574992,
+          "allocatorBytes": 6480476878,
+          "reclaimableBytes": 2728901886
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 6845104128,
+        "decode": 2952790016,
+        "denoise": 3959422976,
+        "overall": 6845104128
+      },
+      "quality": {
+        "contract": "identical artifact, prompt, negative prompt, guidance, seed, geometry, steps and tier; selected SDXL rung versus unselected request",
+        "identicalInputs": true,
+        "maximumError": 0.03529411764705882,
+        "maximumErrorThreshold": 0.12549019607843137,
+        "meanError": 0.00033765472877493374,
+        "meanErrorThreshold": 0.003,
+        "result": "passed",
+        "rootMeanSquareError": 0.0011940198003583017,
+        "rootMeanSquareErrorThreshold": 0.03
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "dcf4cf0a158c6a72105a6944f46a4fbd0728bb202264dec96bf6b8d7b920623d",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:06d40e9ea3449370ce2849529a2ce6500b852ecb15a4723bb4c0d2c83094d8a8",
+          "revision": "09c04df0c9f8d33088bfede840b46b07a5b0fe9f"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 6845104128,
+          "name": "exact_fit",
+          "predictedBytes": 6845104128,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "the pinned mlx-gen-sdxl provider does not implement calibration error injection, so exhaustive warm/cancel/error lifecycle scenarios remain not_run here; synchronized phase telemetry, selected-versus-unselected parity, and the internal negative discriminator are attested separately",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "the pinned mlx-gen-sdxl provider does not implement calibration error injection, so exhaustive warm/cancel/error lifecycle scenarios remain not_run here; synchronized phase telemetry, selected-versus-unselected parity, and the internal negative discriminator are attested separately",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "the pinned mlx-gen-sdxl provider does not implement calibration error injection, so exhaustive warm/cancel/error lifecycle scenarios remain not_run here; synchronized phase telemetry, selected-versus-unselected parity, and the internal negative discriminator are attested separately",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the MLX SDXL base-only text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "staged_residency",
+          "bounded_decode",
+          "bounded_transformer_residency"
+        ],
+        "parameters": {
+          "decodeOverlap": 64,
+          "decodeTileEdge": 256,
+          "stageResidency": true,
+          "transformerWindowComponent": "dit",
+          "transformerWindowSize": 1
+        },
+        "rung": "bounded_transformer_residency"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              64
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              256
+            ]
+          },
+          {
+            "parameter": "transformerWindowSize",
+            "testedValues": [
+              1
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "decodeOverlap": 64,
+              "decodeTileEdge": 256,
+              "stageResidency": true,
+              "transformerWindowComponent": "dit",
+              "transformerWindowSize": 1
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 768,
+          "width": 768
+        },
+        "mode": "text_to_image",
+        "modelId": "sdxl",
+        "overlay": "none",
+        "provider": "sdxl",
+        "tier": "q4"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

@@ -88,7 +88,7 @@ describe("route-owned App hydration (sc-14783)", () => {
     await settle();
   }
 
-  it("hydrates late global/project domains once, on first consumer navigation", async () => {
+  it("hydrates active domains, reusing shared dependencies and reloading evicted catalogs", async () => {
     installFetch();
     await renderApp();
 
@@ -122,11 +122,11 @@ describe("route-owned App hydration (sc-14783)", () => {
     await navigate("Image");
     await navigate("Video");
     counts = requestCounts();
-    expect(counts["/api/v1/loras"]).toBe(1);
+    expect(counts["/api/v1/loras"]).toBe(2);
     expect(counts["/api/v1/projects/project-a/timelines"]).toBe(1);
-    expect(counts["/api/v1/recipe-presets"]).toBe(1);
+    expect(counts["/api/v1/recipe-presets"]).toBe(2);
     expect(counts["/api/v1/projects/project-a/voices"]).toBe(1);
-    expect(counts["/api/v1/projects/project-a/characters"]).toBe(1);
+    expect(counts["/api/v1/projects/project-a/characters"]).toBe(2);
     expect(counts["/api/v1/prompt-batches"]).toBe(1);
     expect(counts["/api/v1/projects/project-a/person-tracks"]).toBe(1);
 
@@ -135,7 +135,7 @@ describe("route-owned App hydration (sc-14783)", () => {
     counts = requestCounts();
     expect(counts["/api/v1/projects/project-a/assets"]).toBe(1);
     expect(counts["/api/v1/models"]).toBe(1);
-    expect(counts["/api/v1/training/targets"]).toBe(1);
+    expect(counts["/api/v1/training/targets"]).toBe(2);
     expect(FakeEventSource.instances).toHaveLength(1);
   });
 
@@ -164,6 +164,94 @@ describe("route-owned App hydration (sc-14783)", () => {
 
     expect(container.textContent).not.toContain("Initializing models");
     expect(container.textContent).toContain("Krea 2 Turbo");
+  });
+
+  const imageModel = (name) => ({
+    id: "krea_2_turbo",
+    name,
+    type: "image",
+    capabilities: ["text_to_image"],
+    installState: "installed",
+  });
+
+  it("keeps the model catalog ready on a return visit and revalidates it in the background", async () => {
+    let modelsResponse = () => Promise.resolve(response([imageModel("Krea 2 Turbo")]));
+    installFetch({ "/api/v1/models": () => modelsResponse() });
+    await renderApp();
+
+    await navigate("Image");
+    expect(container.textContent).toContain("Krea 2 Turbo");
+    expect(requestCounts()["/api/v1/models"]).toBe(1);
+
+    // Queue does not consume models, so the route ledger releases the domain...
+    await navigate("Queue");
+    expect(requestCounts()["/api/v1/models"]).toBe(1);
+
+    // ...but the catalog itself stays resident: the return visit paints it at once, still "ready",
+    // while a background request revalidates it.
+    const revalidation = deferred();
+    modelsResponse = () => revalidation.promise;
+    await navigate("Image");
+    expect(requestCounts()["/api/v1/models"]).toBe(2);
+    expect(container.textContent).not.toContain("Initializing models");
+    expect(container.querySelector('[aria-label="Initializing models"]')).toBeNull();
+    expect(container.textContent).toContain("Krea 2 Turbo");
+
+    await act(async () => {
+      revalidation.resolve(response([imageModel("Krea 2 Turbo Revalidated")]));
+    });
+    await settle();
+    expect(container.textContent).toContain("Krea 2 Turbo Revalidated");
+    expect(container.textContent).not.toContain("Initializing models");
+  });
+
+  it("refetches the resident catalog for every terminal model install job", async () => {
+    let modelName = "Krea 2 Turbo";
+    installFetch({
+      "/api/v1/models": () => Promise.resolve(response([imageModel(modelName)])),
+    });
+    await renderApp();
+    await navigate("Image");
+    const source = FakeEventSource.instances[0];
+    const emit = async (id, type, status, eventId) => {
+      await act(async () => {
+        source.listeners["job.updated"]({
+          data: JSON.stringify({
+            id, type, status, projectId: "project-a",
+            createdAt: "2026-11-26T01:00:00Z", updatedAt: "2026-11-26T01:00:00Z",
+          }),
+          lastEventId: eventId,
+        });
+      });
+      await settle();
+    };
+    let before = requestCounts()["/api/v1/models"];
+
+    // A running download changes nothing yet.
+    await emit("download", "model_download", "running", "20");
+    expect(requestCounts()["/api/v1/models"]).toBe(before);
+
+    modelName = "Krea 2 Turbo Installed";
+    await emit("download", "model_download", "completed", "21");
+    expect(requestCounts()["/api/v1/models"]).toBe(before + 1);
+    expect(container.textContent).toContain("Krea 2 Turbo Installed");
+
+    // A failed or canceled install can still have moved files; the server invalidates its snapshot
+    // for every terminal status, so the client refetches too.
+    await emit("convert", "model_convert", "failed", "22");
+    await emit("lora", "lora_download", "canceled", "23");
+    expect(requestCounts()["/api/v1/models"]).toBe(before + 3);
+
+    // Off-route, the catalog is kept but no request is admitted; the completed install is picked up
+    // by the revalidation on the next visit.
+    await navigate("Queue");
+    before = requestCounts()["/api/v1/models"];
+    modelName = "Krea 2 Turbo Reinstalled";
+    await emit("download-2", "model_download", "completed", "24");
+    expect(requestCounts()["/api/v1/models"]).toBe(before);
+    await navigate("Image");
+    expect(requestCounts()["/api/v1/models"]).toBe(before + 1);
+    expect(container.textContent).toContain("Krea 2 Turbo Reinstalled");
   });
 
   it("hydrates and renders character training datasets on first Characters navigation", async () => {
@@ -236,10 +324,15 @@ describe("route-owned App hydration (sc-14783)", () => {
     expect(container.querySelector('textarea[aria-label="Ask about this image"]')).toBeTruthy();
   });
 
-  it("retains Library's pending asset hydration when Queue becomes the active consumer", async () => {
+  it("cancels Library hydration and loads only job outputs on Queue entry", async () => {
     const assetsRequest = deferred();
     let assetSignal;
+    const historicalAsset = {
+      id: "historical-asset", projectId: "project-a", type: "image", displayName: "Historical thumbnail",
+      file: { path: "historical.png", mimeType: "image/png" }, status: {},
+    };
     installFetch({
+      "/api/v1/projects/project-a/assets/historical-asset": () => Promise.resolve(response(historicalAsset)),
       "/api/v1/projects/project-a/assets": (_url, options) => {
         assetSignal = options.signal;
         return assetsRequest.promise;
@@ -262,7 +355,7 @@ describe("route-owned App hydration (sc-14783)", () => {
     expect(assetSignal?.aborted).toBe(false);
 
     await navigate("Queue");
-    expect(assetSignal?.aborted).toBe(false);
+    expect(assetSignal?.aborted).toBe(true);
     expect(requestCounts()["/api/v1/projects/project-a/assets"]).toBe(1);
 
     await act(async () => {
@@ -393,7 +486,7 @@ describe("route-owned App hydration (sc-14783)", () => {
     await settle();
     counts = requestCounts();
     expect(counts["/api/v1/models"]).toBe((before["/api/v1/models"] ?? 0) + 2);
-    expect(counts["/api/v1/loras"]).toBe((before["/api/v1/loras"] ?? 0) + 1);
+    expect(counts["/api/v1/loras"]).toBeUndefined();
 
     [
       "/api/v1/projects",

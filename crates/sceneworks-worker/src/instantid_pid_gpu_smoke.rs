@@ -43,12 +43,13 @@
 use super::smoke_support::{env_or_allow_empty as env_or, image_std, save_png};
 use std::path::{Path, PathBuf};
 
+use crate::inference_runtime::cuda::calibration::instantid::{
+    InstantId, InstantIdPaths, InstantIdRequest, SdxlComponents, COMPONENT_TOKENIZER_CLIP_BIGG,
+    COMPONENT_TOKENIZER_CLIP_L, COMPONENT_VAE_FP16_FIX,
+};
+use crate::inference_runtime::cuda::utilities::instantid_geometry::BodyPoint;
 use gen_core::runtime::CancelFlag;
 use gen_core::{Image, LoadSpec, PidWeights, WeightsSource};
-use runtime_cuda::providers::instantid::{
-    BodyPoint, InstantId, InstantIdPaths, InstantIdRequest, SdxlComponents,
-    COMPONENT_TOKENIZER_CLIP_BIGG, COMPONENT_TOKENIZER_CLIP_L, COMPONENT_VAE_FP16_FIX,
-};
 
 /// The InstantID identity-preservation floor. InstantID's target envelope is ArcFace-cosine ~0.82
 /// @1024²; a conservative 0.35 floor proves the reference identity clearly transferred (an unrelated

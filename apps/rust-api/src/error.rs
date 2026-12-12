@@ -16,7 +16,7 @@ use sceneworks_core::jobs_store::JobsStoreError;
 use sceneworks_core::model_artifacts::external_library::ExternalLibraryUnavailableContext;
 use sceneworks_core::project_store::ProjectStoreError;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct ApiError {
     pub(crate) status: StatusCode,
     pub(crate) detail: String,
@@ -170,6 +170,14 @@ impl From<JobsStoreError> for ApiError {
                 Self::bad_request(format!("Invalid numeric value for {field}"))
             }
             JobsStoreError::InvalidRequestedGpu(detail) => Self::bad_request(detail),
+            JobsStoreError::RetiredModel(refusal) => crate::jobs::retired_model_error(refusal),
+            JobsStoreError::InvalidResultItem(detail) => Self::bad_request(detail),
+            JobsStoreError::ReplayUnavailable(reason) => Self::typed(
+                StatusCode::CONFLICT,
+                "Exact replay is unavailable for this job.",
+                "replay_unavailable",
+                serde_json::json!({ "reason": reason.reason, "field": reason.field }),
+            ),
             JobsStoreError::RetryLimit { max_attempts } => Self {
                 status: StatusCode::BAD_REQUEST,
                 detail: format!("Job retry limit reached after {max_attempts} attempts."),
@@ -194,6 +202,43 @@ impl From<JobsStoreError> for ApiError {
                 context: None,
                 code: None,
             },
+            JobsStoreError::AttemptSuperseded {
+                job_id,
+                attempt_id,
+                reason,
+            } => Self::typed(
+                StatusCode::CONFLICT,
+                format!("Progress rejected: attempt for job {job_id} was superseded ({reason})."),
+                "attempt_superseded",
+                serde_json::json!({
+                    "jobId": job_id,
+                    "attemptId": attempt_id,
+                    "reason": reason,
+                }),
+            ),
+            JobsStoreError::ConflictingFinalization {
+                job_id,
+                attempt_id,
+                finalization_key,
+                detail,
+            } => Self::typed(
+                StatusCode::CONFLICT,
+                format!("Conflicting terminal redelivery for job {job_id}: {detail}"),
+                "conflicting_finalization",
+                serde_json::json!({
+                    "jobId": job_id,
+                    "attemptId": attempt_id,
+                    "finalizationKey": finalization_key,
+                }),
+            ),
+            // The worker's row went offline and dropped its claims; it answers this code by
+            // republishing its whole inventory in the same heartbeat.
+            error @ JobsStoreError::PortableSourceClaimsRequired { .. } => {
+                Self::model_artifact_conflict(
+                    error.to_string(),
+                    sceneworks_core::model_artifacts::portable_binding::PORTABLE_SOURCE_CLAIMS_REQUIRED_CODE,
+                )
+            }
             other => Self::internal(other.to_string()),
         }
     }
@@ -270,6 +315,18 @@ impl From<CatalogError> for ApiError {
                 context: None,
                 code: Some("catalog_processing_conflict"),
             },
+            CatalogError::SourceOverlap => Self {
+                status: StatusCode::BAD_REQUEST,
+                detail: "Catalog storage and read-only source folders must not overlap".to_owned(),
+                context: None,
+                code: Some("catalog_source_overlap"),
+            },
+            CatalogError::ReviewOutOfDate => Self {
+                status: StatusCode::CONFLICT,
+                detail: "The source or bulk review changed. Refresh before continuing.".to_owned(),
+                context: None,
+                code: Some("catalog_review_out_of_date"),
+            },
             CatalogError::Incompatible { .. } => Self {
                 status: StatusCode::CONFLICT,
                 detail: "Catalog format is newer than this SceneWorks version supports".to_owned(),
@@ -345,6 +402,9 @@ impl IntoResponse for ApiError {
         };
         if correlation_id.is_none() {
             if let (Some(object), Some(context)) = (body.as_object_mut(), self.context) {
+                if let Some(field) = context.get("field") {
+                    object.insert("field".to_owned(), field.clone());
+                }
                 object.insert("context".to_owned(), context);
             }
         }
@@ -352,6 +412,76 @@ impl IntoResponse for ApiError {
             body["correlationId"] = json!(id);
         }
         (self.status, Json(body)).into_response()
+    }
+}
+
+impl From<sceneworks_core::request_validation::ValidationRefusal> for ApiError {
+    fn from(error: sceneworks_core::request_validation::ValidationRefusal) -> Self {
+        let mut context = *error.context;
+        context["field"] = json!(error.field);
+        Self::typed(StatusCode::BAD_REQUEST, error.detail, error.code, context)
+    }
+}
+
+impl From<sceneworks_core::admission::AdmissionRefusal> for ApiError {
+    fn from(refusal: sceneworks_core::admission::AdmissionRefusal) -> Self {
+        if let Some(replay) = refusal.replay_unavailable {
+            return Self::typed(
+                StatusCode::CONFLICT,
+                refusal.message,
+                "replay_unavailable",
+                json!({
+                    "reason": replay.reason,
+                    "field": replay.field,
+                    "reasonCode": refusal.reason_code,
+                    "admissionPhase": refusal.admission_phase,
+                    "bindingPhase": refusal.binding_phase,
+                    "domain": refusal.domain,
+                    "neededBytes": refusal.needed_bytes,
+                    "availableBytes": refusal.available_bytes,
+                    "reserveBytes": refusal.reserve_bytes,
+                    "triedTiers": refusal.tried_tiers,
+                    "suggestions": refusal.suggestions,
+                }),
+            );
+        }
+        let mut context = json!({
+            "reasonCode": refusal.reason_code,
+            "admissionPhase": refusal.admission_phase,
+            "bindingPhase": refusal.binding_phase,
+            "domain": refusal.domain,
+            "neededBytes": refusal.needed_bytes,
+            "availableBytes": refusal.available_bytes,
+            "reserveBytes": refusal.reserve_bytes,
+            "triedTiers": refusal.tried_tiers,
+            "suggestions": refusal.suggestions,
+        });
+        if let Some(obj) = context.as_object_mut() {
+            if let Some(model) = refusal.model {
+                obj.insert("model".to_owned(), json!(model));
+            }
+            if let Some(tier) = refusal.tier {
+                obj.insert("tier".to_owned(), json!(tier));
+            }
+            if let Some(backend) = refusal.backend {
+                obj.insert("backend".to_owned(), json!(backend));
+            }
+            if let Some(minimum_bytes) = refusal.minimum_bytes {
+                obj.insert("minimumBytes".to_owned(), json!(minimum_bytes));
+            }
+            if let Some(budget_bytes) = refusal.budget_bytes {
+                obj.insert("budgetBytes".to_owned(), json!(budget_bytes));
+            }
+            if let Some(basis) = refusal.basis {
+                obj.insert("basis".to_owned(), json!(basis));
+            }
+        }
+        Self::typed(
+            StatusCode::BAD_REQUEST,
+            refusal.message,
+            "admission_refused",
+            context,
+        )
     }
 }
 
@@ -387,5 +517,52 @@ mod tests {
         assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(error.code, Some("other_service_unavailable"));
         assert_eq!(error.detail, "Retry later");
+    }
+
+    #[test]
+    fn admission_refusal_maps_to_typed_api_error_with_structured_context() {
+        let refusal = sceneworks_core::admission::AdmissionRefusal::insufficient_memory(
+            "flux1_dev",
+            "bf16",
+            sceneworks_core::admission::AdmissionPhase::Plan,
+            "denoise",
+            sceneworks_core::admission::BudgetDomain::UnifiedMemory,
+            18 * 1024 * 1024 * 1024,
+            12 * 1024 * 1024 * 1024,
+            2 * 1024 * 1024 * 1024,
+            vec!["resident".to_owned()],
+            Vec::new(),
+        );
+        let api_err = ApiError::from(refusal.clone());
+        assert_eq!(api_err.status, StatusCode::BAD_REQUEST);
+        assert_eq!(api_err.code, Some("admission_refused"));
+        assert_eq!(api_err.detail, refusal.message);
+        let ctx = api_err.context.expect("typed admission refusal context");
+        assert_eq!(ctx["reasonCode"], json!("insufficient_memory"));
+        assert_eq!(ctx["bindingPhase"], json!("denoise"));
+        assert_eq!(ctx["domain"], json!("unified_memory"));
+        assert!(ctx["suggestions"].as_array().is_some_and(|s| !s.is_empty()));
+
+        let replay_refusal = sceneworks_core::admission::AdmissionRefusal::replay_unavailable(
+            "flux1_dev",
+            sceneworks_core::admission::AdmissionPhase::Run,
+            "denoise",
+            sceneworks_core::admission::BudgetDomain::UnifiedMemory,
+            18 * 1024 * 1024 * 1024,
+            12 * 1024 * 1024 * 1024,
+            2 * 1024 * 1024 * 1024,
+            vec!["resident".to_owned()],
+            sceneworks_core::execution_receipt::ReplayUnavailable::new(
+                "quality_rung_unavailable",
+                "advanced.memoryStrategy.rung",
+            ),
+            "pinned rung does not fit",
+        );
+        let replay_err = ApiError::from(replay_refusal);
+        assert_eq!(replay_err.status, StatusCode::CONFLICT);
+        assert_eq!(replay_err.code, Some("replay_unavailable"));
+        let replay_ctx = replay_err.context.expect("replay context");
+        assert_eq!(replay_ctx["reason"], json!("quality_rung_unavailable"));
+        assert_eq!(replay_ctx["field"], json!("advanced.memoryStrategy.rung"));
     }
 }

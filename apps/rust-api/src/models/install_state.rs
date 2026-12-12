@@ -58,6 +58,9 @@ pub(super) fn receipt_file_sets(
                 .as_array()?
                 .iter()
                 .filter_map(Value::as_str)
+                .filter(|file| {
+                    !sceneworks_core::download_receipt::is_candle_device_format_cache_path(file)
+                })
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
             let revision = entry
@@ -143,6 +146,49 @@ pub(super) fn receipt_files_present(
                     })
             })
             .unwrap_or(false)
+}
+
+/// Files a completed receipt records for the manifest-pinned snapshot that are no longer in it.
+///
+/// Several catalog cards can share one repository and revision, so a card's snapshot directory can
+/// exist because ANOTHER card filled it: after the model library was rebuilt, the SDXL tokenizer
+/// download recreated the CLIP embedder's snapshot with one of its twelve files. The payload check
+/// for a whole-repo download accepts that, but job admission verifies every receipted file and
+/// refuses. Judging the install by the same receipt keeps the card from reading installed, with no
+/// repair offered, over a model no job can use.
+///
+/// Empty when there is nothing to contradict: no pinned revision, no receipt for it, or no snapshot.
+fn receipted_files_missing_from_pin(
+    data_dir: &FsPath,
+    repo: &str,
+    download: Option<&Value>,
+    files: &[String],
+    receipts: &[ReceiptFileSet],
+) -> Vec<String> {
+    let Some(revision) = download
+        .and_then(|download| download.get("revision"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|revision| !revision.is_empty())
+    else {
+        return Vec::new();
+    };
+    // The resolver admission uses, so both judge the same directory.
+    let Ok((_, snapshot)) = sceneworks_core::hf_home::model_source_library(data_dir)
+        .discover_snapshot(repo, Some(revision))
+    else {
+        return Vec::new();
+    };
+    receipts
+        .iter()
+        .filter(|receipt| receipt.revision.as_deref() == Some(revision))
+        .flat_map(|receipt| &receipt.files)
+        .filter(|file| allow_pattern_matches(file, files))
+        .filter(|file| !path_is_readable_file(&snapshot.join(file)))
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 // Catalog entries can share a Hugging Face repo. The catalog sweep probes entries concurrently,
@@ -348,30 +394,50 @@ pub(super) fn backfill_current_receipt(
         .filter(|entry| is_supported_model_download(entry) && !is_co_requisite_download(entry))
         .filter_map(|entry| {
             let repo = entry.get("repo")?.as_str()?;
+            let pinned_revision = entry
+                .get("revision")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|revision| !revision.is_empty());
             let files = string_array_field(entry, "files");
             let root = huggingface_repo_cache_path(data_dir, repo)?;
-            let snapshot = crate::huggingface_snapshot_dirs(&root).into_iter().find(|snapshot| {
-                files.iter().all(|pattern| snapshot_contains_pattern(snapshot, pattern))
-            })?;
             // Never manufacture a receipt for a torn tier: a `<tier>/*` glob matches as soon as one
             // metadata file exists, so backfilling it would record a "complete" install that cannot
-            // load. Require the tier to actually hold its weights before preserving it (sc-13076), and
-            // — for a no-`model_index` turnkey, where "holds its weights" is family-specific — to pass
-            // the shared per-tier predicate too (sc-14432).
-            if !snapshot_tier_is_loadable(&snapshot, &files, family_complete) {
-                return None;
-            }
-            let resolved = snapshot_files(&snapshot).into_iter()
-                .filter(|file| allow_pattern_matches(file, &files)).collect::<Vec<_>>();
-            // Record only a file set that SATISFIES what the repo declares, never merely what was
-            // found (sc-20526). A `<tier>/*` glob and a whole-repo fetch declare no per-file claim,
-            // so the sharded-safetensors indexes IN the resolved set are the workable ground truth:
-            // every shard their `weight_map` names must be on disk. Otherwise this would mint a
-            // "complete" receipt for a tier missing ~4 GB of its text encoder (lens_turbo bf16) and
-            // that receipt would then keep the model reading installed through the usable-stale path.
-            if !listed_shard_indexes_are_complete(&snapshot, &resolved) {
-                return None;
-            }
+            // load. Require the tier to actually hold its weights before preserving it (sc-13076),
+            // pass the shared per-tier predicate for a no-`model_index` turnkey (sc-14432), and
+            // satisfy every sharded-safetensors index in the resolved set (sc-20526).
+            let resolve_snapshot = |snapshot: PathBuf| -> Option<(PathBuf, Vec<String>)> {
+                if !files
+                    .iter()
+                    .all(|pattern| snapshot_contains_pattern(&snapshot, pattern))
+                    || !snapshot_tier_is_loadable(&snapshot, &files, family_complete)
+                {
+                    return None;
+                }
+                let resolved = snapshot_files(&snapshot)
+                    .into_iter()
+                    .filter(|file| allow_pattern_matches(file, &files))
+                    .collect::<Vec<_>>();
+                (listed_shard_indexes_are_complete(&snapshot, &resolved) && !resolved.is_empty())
+                    .then_some((snapshot, resolved))
+            };
+            // Prefer the manifest-pinned snapshot revision when both it and an older cached
+            // revision are present on disk (`406265be...` sorts lexicographically before
+            // `bbf22de8...`, so taking `huggingface_snapshot_dirs` in directory order would mint a
+            // stale receipt that conflicts with portable admission's pinned revision). Fall back to
+            // any complete cached snapshot only when the pinned revision is absent.
+            let candidates = crate::huggingface_snapshot_dirs(&root);
+            let (snapshot, resolved) = pinned_revision
+                .and_then(|revision| {
+                    candidates
+                        .iter()
+                        .find(|snapshot| {
+                            snapshot.file_name().and_then(|name| name.to_str()) == Some(revision)
+                        })
+                        .cloned()
+                        .and_then(&resolve_snapshot)
+                })
+                .or_else(|| candidates.into_iter().find_map(&resolve_snapshot))?;
             // Record WHICH snapshot these files were read from (sc-19712 F-5). A revision-less
             // receipt makes its whole repository unserveable from the resolved cache — there is no
             // pair to compare coverage against — so a backfilled install silently dropped out of
@@ -471,7 +537,17 @@ pub(super) fn flux3_selected_snapshot(
     model_id: &str,
 ) -> Option<PathBuf> {
     let revision = flux3_selected_revision(download, repo)?;
-    sceneworks_worker::flux3_receipted_snapshot(data_dir, repo, revision, model_id)
+    sceneworks_core::produced_artifacts::flux3_receipted_snapshot(
+        data_dir, repo, revision, model_id,
+    )
+}
+
+fn loop_selected_snapshot(data_dir: &FsPath, repo: &str, row: &Value) -> Option<PathBuf> {
+    let revision = row.get("revision").and_then(Value::as_str)?;
+    sceneworks_core::hf_home::model_source_library(data_dir)
+        .discover_snapshot(repo, Some(revision))
+        .ok()
+        .map(|(_, path)| path)
 }
 
 // Runtime readiness is separate from whole-repository download completion. A readable DiT is
@@ -485,6 +561,28 @@ pub(super) fn model_cache_health_for_download(
     files: &[String],
     data_dir: &FsPath,
 ) -> Option<HuggingFaceCacheHealth> {
+    if model_id == sceneworks_core::image_ai_analysis::MODEL_ID {
+        return managed_file_cache_health(data_dir, download?);
+    }
+    if model_id == sceneworks_core::loop_utility::MODEL_ID {
+        let row = download?;
+        let Some(snapshot) = loop_selected_snapshot(data_dir, repo, row) else {
+            return Some(HuggingFaceCacheHealth {
+                installed: false,
+                incomplete: false,
+                missing_files: Vec::new(),
+            });
+        };
+        let missing = sceneworks_core::loop_utility::missing_snapshot_files(row, &snapshot)
+            .unwrap_or_else(|| {
+                vec!["The pinned tier does not enumerate its required files".to_owned()]
+            });
+        return Some(if missing.is_empty() {
+            HuggingFaceCacheHealth::installed()
+        } else {
+            HuggingFaceCacheHealth::missing(missing)
+        });
+    }
     if !is_flux3_runtime_model(model_id) {
         return cache_path.map(|root| huggingface_cache_health(root, files));
     }
@@ -518,7 +616,7 @@ pub(super) fn model_cache_health_for_download(
         }
     }
     Some(
-        match sceneworks_worker::flux3_runtime_tier_bundle_check(
+        match sceneworks_core::produced_artifacts::flux3_runtime_tier_bundle_check(
             &snapshot,
             download
                 .and_then(|d| d.get("variant"))
@@ -628,11 +726,14 @@ pub(super) fn install_state_for(
         // because that rendered a false "Cached files are incomplete" warning + Fix button on a
         // perfectly good install. Single-variant models keep the default-tier contract below.
         let mut tier_dependencies_missing = false;
-        let (cache_installed, cache_incomplete, mut missing_required_files) =
+        let mut soft_co_requisite_update = false;
+        let mut loop_snapshot_path = None;
+        let (mut cache_installed, mut cache_incomplete, mut missing_required_files) =
             if model_has_variant_matrix(model) {
                 let variants = model_variant_states(model, data_dir);
                 tier_dependencies_missing =
                     variants.iter().any(|variant| variant.dependencies_missing);
+                soft_co_requisite_update = variants.iter().any(|variant| variant.update_available);
                 let any_installed = variants.iter().any(|variant| variant.installed);
                 // A TORN tier — some of its files present but not all — is a genuine repair candidate:
                 // it will fail to load, and re-downloading that tier fixes it. A never-fetched tier is
@@ -646,6 +747,13 @@ pub(super) fn install_state_for(
                 let torn = variants
                     .iter()
                     .find(|variant| variant.cache_incomplete && !variant.installed);
+                if model_id == sceneworks_core::loop_utility::MODEL_ID {
+                    loop_snapshot_path = variants
+                        .iter()
+                        .find(|variant| variant.installed)
+                        .or(torn)
+                        .and_then(|variant| variant.installed_path.as_ref().map(PathBuf::from));
+                }
                 let incomplete = torn.is_some();
                 // Report the torn tier's missing files so the model-level repair knows what to re-fetch,
                 // even though a sibling tier is complete (`any_installed`).
@@ -711,7 +819,30 @@ pub(super) fn install_state_for(
             &download_context.repo,
             model.get("id").and_then(Value::as_str),
         );
-        let managed_installed = if is_flux3_runtime_model(model_id) {
+        // Matrix models judge each tier on its own, and the special-cased models above already
+        // resolve their exact pinned closure.
+        if cache_installed
+            && !model_has_variant_matrix(model)
+            && !is_flux3_runtime_model(model_id)
+            && model_id != sceneworks_core::image_ai_analysis::MODEL_ID
+            && model_id != sceneworks_core::loop_utility::MODEL_ID
+        {
+            let missing = receipted_files_missing_from_pin(
+                data_dir,
+                &download_context.repo,
+                selected_download.as_ref(),
+                &download_context.files,
+                &receipt_file_sets,
+            );
+            if !missing.is_empty() {
+                cache_installed = false;
+                cache_incomplete = true;
+                missing_required_files = missing;
+            }
+        }
+        let managed_installed = if is_flux3_runtime_model(model_id)
+            || model_id == sceneworks_core::image_ai_analysis::MODEL_ID
+        {
             false // The shared receipt-resolved cache health already covers managed snapshots.
         } else {
             !model_has_variant_matrix(model)
@@ -724,6 +855,8 @@ pub(super) fn install_state_for(
             backfill_current_receipt(&managed_path, model, &download_context, data_dir);
         }
         let stale_files_present = !is_flux3_runtime_model(model_id)
+            && model_id != sceneworks_core::image_ai_analysis::MODEL_ID
+            && model_id != sceneworks_core::loop_utility::MODEL_ID
             && !cache_installed
             && receipt_file_sets.iter().any(|receipt| {
                 receipt_files_present(
@@ -755,7 +888,12 @@ pub(super) fn install_state_for(
         // A receipt proves the primary files exist, not that their dependencies still do.
         // Do not let it override missing dependencies. A partial nonbreaking primary update
         // may still use its complete older receipt.
-        let usable_stale = stale_files_present && !breaking_update && !tier_dependencies_missing;
+        // A pin-exact model's job loads only the pinned snapshot, so older files stay an update
+        // offer, never an install.
+        let usable_stale = stale_files_present
+            && !breaking_update
+            && !tier_dependencies_missing
+            && !is_pin_exact_model(model_id);
         let primary_installed = managed_installed || cache_installed || usable_stale;
         let installed_path = if is_flux3_runtime_model(model_id) {
             if cache_installed || (cache_incomplete && !managed_installed) {
@@ -770,6 +908,8 @@ pub(super) fn install_state_for(
             } else {
                 None
             }
+        } else if model_id == sceneworks_core::loop_utility::MODEL_ID {
+            loop_snapshot_path
         } else if cache_installed || cache_incomplete || usable_stale {
             cache_path.clone()
         } else {
@@ -782,7 +922,6 @@ pub(super) fn install_state_for(
         // co-requisite surfaces as a repairable partial install (cache_incomplete → repairAvailable),
         // whose repair re-runs the download job that now fetches the co-requisite too.
         let mut hard_co_requisites_installed = true;
-        let mut soft_co_requisite_update = false;
         let mut co_requisite_incomplete = false;
         // Tier-scoped co-requisites (sc-14980) are gated like the tiers themselves: this state is a
         // model-level AGGREGATE that counts a quant-matrix model installed when ANY tier is fully
@@ -914,6 +1053,27 @@ pub(super) fn installed_co_requisite_choices(model: &Value, data_dir: &FsPath) -
     (!groups.is_empty()).then(|| json!(groups))
 }
 
+/// Whether every component folder a pinned download row selects (`vae/*`) is completely on disk at
+/// the row's exact revision ([`component_folder_is_complete`]).
+pub(crate) fn pinned_component_folders_complete(data_dir: &FsPath, download: &Value) -> bool {
+    let (Some(repo), Some(revision)) = (download["repo"].as_str(), download["revision"].as_str())
+    else {
+        return false;
+    };
+    let resolver = sceneworks_core::model_artifacts::ModelArtifactResolver::new(
+        sceneworks_core::hf_home::model_source_library(data_dir),
+    );
+    let Ok((_, snapshot)) = resolver.discover_source_snapshot(repo, Some(revision)) else {
+        return false;
+    };
+    let files = string_array_field(download, "files");
+    !files.is_empty()
+        && files.iter().all(|file| {
+            file.strip_suffix("/*")
+                .is_some_and(|folder| component_folder_is_complete(&snapshot, folder))
+        })
+}
+
 /// [`co_requisite_cache_health`] as the three-way presence choice-group gating reads (sc-22998).
 /// Exact-revision availability for MOSS request-selected components. A sibling cached snapshot
 /// cannot make the selected package installed. Hash authentication remains the native load gate.
@@ -1009,6 +1169,9 @@ fn model_co_requisite_cache_health(
     data_dir: &FsPath,
     download: &Value,
 ) -> Option<HuggingFaceCacheHealth> {
+    if model["id"] == sceneworks_core::image_request::ideogram46::ID {
+        return Some(ideogram46_row_health(download, data_dir));
+    }
     let mut health = co_requisite_cache_health(data_dir, download)?;
     if !health.installed || model.get("family").and_then(Value::as_str) != Some("minimax-h3") {
         return Some(health);
@@ -1042,6 +1205,25 @@ fn model_co_requisite_cache_health(
     Some(health)
 }
 
+fn managed_file_cache_health(data_dir: &FsPath, row: &Value) -> Option<HuggingFaceCacheHealth> {
+    use sceneworks_core::managed_file::ManagedFileIdentity;
+    match ManagedFileIdentity::from_download(row) {
+        Ok(Some(file)) => Some(if file.verify_installed(data_dir).is_ok() {
+            HuggingFaceCacheHealth::installed()
+        } else if !huggingface_repo_cache_path(data_dir, &file.repo)
+            .is_some_and(|root| root.is_dir())
+        {
+            HuggingFaceCacheHealth::absent(vec![file.file])
+        } else {
+            HuggingFaceCacheHealth::missing(vec![file.file])
+        }),
+        Ok(None) => None,
+        Err(_) => Some(HuggingFaceCacheHealth::missing(string_array_field(
+            row, "files",
+        ))),
+    }
+}
+
 /// Resolve install-state health for a hard/soft co-requisite, including exact cache-only aliases
 /// for upstream repository renames. This deliberately does not mutate the cache while serving the
 /// catalog. It lets an existing immutable legacy snapshot remain usable/installed; the worker's
@@ -1051,6 +1233,13 @@ pub(super) fn co_requisite_cache_health(
     data_dir: &FsPath,
     download: &Value,
 ) -> Option<HuggingFaceCacheHealth> {
+    if sceneworks_core::image_ai_analysis::detector_weights().is_some_and(|pair| {
+        pair.iter().any(|weight| {
+            download["repo"] == weight.repo && download["revision"] == weight.revision
+        })
+    }) {
+        return managed_file_cache_health(data_dir, download);
+    }
     match sceneworks_core::managed_file::ManagedFileIdentity::from_download(download) {
         Ok(Some(identity)) => {
             let resolver = sceneworks_core::model_artifacts::ModelArtifactResolver::new(
@@ -1059,7 +1248,17 @@ pub(super) fn co_requisite_cache_health(
             let valid = resolver
                 .discover_source_snapshot(&identity.repo, Some(&identity.revision))
                 .map(|(_, snapshot)| snapshot.join(&identity.file))
-                .is_ok_and(|path| identity.verify(&path).is_ok());
+                .is_ok_and(|path| {
+                    // Catalog reads re-prove the bytes, reading each unchanged file once per host.
+                    identity
+                        .verify(
+                            &sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(
+                                data_dir,
+                            ),
+                            &path,
+                        )
+                        .is_ok()
+                });
             return Some(if valid {
                 HuggingFaceCacheHealth::installed()
             } else {
@@ -1244,6 +1443,8 @@ pub(super) struct ModelVariantState {
     pub(super) variant: String,
     /// Whether this specific tier's files are present in the HF cache.
     pub(super) installed: bool,
+    /// An optional companion is missing from this installed tier.
+    pub(super) update_available: bool,
     /// Resolved install path for this tier (the shared repo cache root; tiers live as `files`-
     /// filtered subdirs within it). `None` when the repo has never been fetched.
     pub(super) installed_path: Option<String>,
@@ -1320,7 +1521,6 @@ pub(super) fn no_model_index_family_predicate(
     use sceneworks_core::mlx_tier_completeness as tc;
     match family {
         "anima" => Some(tc::anima_tier_complete),
-        "boogu" => Some(tc::boogu_tier_complete),
         "sana" => Some(tc::sana_tier_complete),
         "scail2" => Some(tc::scail2_tier_complete),
         // sc-14432: the SenseNova-U1 turnkeys ship a FLAT unified tier (backbone + config at the tier
@@ -1419,6 +1619,166 @@ pub(super) fn model_variant_downloads(model: &Value) -> Vec<&Value> {
         .collect()
 }
 
+/// The variant keys (`bf16`/`q8`/`q4`, or `default`) whose files are installed on this host, by
+/// the same per-tier probe the catalog's `variants[].installed` reports.
+pub(crate) fn installed_variant_keys(model: &Value, data_dir: &FsPath) -> Vec<String> {
+    model_variant_states(model, data_dir)
+        .into_iter()
+        .filter(|variant| variant.installed)
+        .map(|variant| variant.variant)
+        .collect()
+}
+
+/// Whether `model_id`'s jobs load a tier at its row's pinned revision and nowhere else: a tiered
+/// describer or the MiniMax-H3-Image prompt expander. For these, the Model Manager badge, the
+/// job-admission check and the worker agree on that one snapshot, so a re-pin never leaves an
+/// older cached revision reading "Installed" while the job refuses it.
+fn is_pin_exact_model(model_id: &str) -> bool {
+    sceneworks_core::dataset_batch_describe::tiered_describer_by_id(model_id).is_some()
+        || model_id == sceneworks_core::contracts::MINIMAX_H3_IMAGE_PE_MODEL_ID
+        || model_id == sceneworks_core::image_request::ideogram46::ID
+}
+
+fn ideogram46_row_health(row: &Value, data_dir: &FsPath) -> HuggingFaceCacheHealth {
+    let health = pinned_tier_cache_health(row, data_dir);
+    if health.installed {
+        if let Err(detail) =
+            sceneworks_core::model_artifacts::artifact_selection::ideogram46_snapshot_dir(
+                data_dir, row,
+            )
+        {
+            return HuggingFaceCacheHealth::missing(vec![detail]);
+        }
+    }
+    health
+}
+
+/// The cache health of a tier row's own files at the exact revision the row pins: every file the
+/// row names is present in THAT snapshot, and a whole tier folder glob (`q4-full/*`) holds a
+/// coherent set of weights. An older revision of the same repository never stands in for the
+/// pinned one. Missing when the row pins no immutable revision or names no files; absent (not
+/// installed, nothing to repair) when the pinned snapshot was never downloaded, as
+/// `huggingface_cache_health` treats a repository with no cache.
+fn pinned_tier_cache_health(row: &Value, data_dir: &FsPath) -> HuggingFaceCacheHealth {
+    let files = string_array_field(row, "files");
+    let (Some(repo), Some(revision)) = (
+        row.get("repo").and_then(Value::as_str),
+        row.get("revision").and_then(Value::as_str),
+    ) else {
+        return HuggingFaceCacheHealth::missing(files);
+    };
+    if files.is_empty() {
+        return HuggingFaceCacheHealth::missing(vec![format!("{repo}@{revision}")]);
+    }
+    let resolver = sceneworks_core::model_artifacts::ModelArtifactResolver::new(
+        sceneworks_core::hf_home::model_source_library(data_dir),
+    );
+    let Ok((_, snapshot)) = resolver.discover_source_snapshot(repo, Some(revision)) else {
+        return HuggingFaceCacheHealth::absent(files);
+    };
+    let health = huggingface_filtered_cache_health(std::slice::from_ref(&snapshot), &files);
+    if !health.installed {
+        return health;
+    }
+    // A whole tier folder glob (`q4-full/*`, the H3 expander's tiers) is satisfied by any one
+    // file. A folder holding a shard index needs every shard it names; a folder without one needs
+    // at least one `*.safetensors`, so a leftover `config.json` alone is not a tier.
+    let on_disk = snapshot_files(&snapshot);
+    let mut missing = Vec::new();
+    for pattern in &files {
+        let Some(folder) = whole_subdir_glob_tier(pattern) else {
+            continue;
+        };
+        let in_folder = on_disk
+            .iter()
+            .filter(|file| pattern_matches(pattern, file))
+            .cloned()
+            .collect::<Vec<_>>();
+        let indexes = in_folder
+            .iter()
+            .filter(|file| file.ends_with(sceneworks_core::safetensors::SAFETENSORS_INDEX_SUFFIX))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !indexes.is_empty() {
+            missing.extend(torn_shard_indexes_in(&snapshot, &indexes));
+        } else if !in_folder
+            .iter()
+            .any(|file| file.to_ascii_lowercase().ends_with(".safetensors"))
+        {
+            missing.push(format!("{folder}/*.safetensors"));
+        }
+    }
+    if missing.is_empty() {
+        health
+    } else {
+        HuggingFaceCacheHealth {
+            installed: false,
+            incomplete: true,
+            missing_files: missing,
+        }
+    }
+}
+
+/// The non-soft co-requisite rows that gate `variant` of `model` (any installed option of a choice
+/// group satisfies it, sc-22998), each with its cache health.
+fn required_co_requisite_health(
+    model: &Value,
+    data_dir: &FsPath,
+    variant: Option<&str>,
+) -> Vec<(Value, Option<HuggingFaceCacheHealth>)> {
+    co_requisite_rows_gating_install(
+        model_co_requisite_downloads_for_variant_all_options(model, variant),
+        |download| model_co_requisite_presence(model, data_dir, download),
+    )
+    .into_iter()
+    .filter(|download| download.get("required").and_then(Value::as_str) != Some("soft"))
+    .map(|download| {
+        let health = model_co_requisite_cache_health(model, data_dir, &download);
+        (download, health)
+    })
+    .collect()
+}
+
+/// Whether `tier` of `model` (already narrowed to this host's platform) is installed at the exact
+/// revision its download row pins ([`pinned_tier_cache_health`]) with every required co-requisite
+/// (the expander's upstream `prompt/` files) installed too, so a job admitted on this answer runs
+/// on the files the row pins. `false` when the row is missing.
+pub(crate) fn pinned_variant_installed(model: &Value, tier: &str, data_dir: &FsPath) -> bool {
+    let Some(row) = model_variant_downloads(model)
+        .into_iter()
+        .find(|row| row.get("variant").and_then(Value::as_str).map(str::trim) == Some(tier))
+    else {
+        return false;
+    };
+    pinned_tier_cache_health(row, data_dir).installed
+        && required_co_requisite_health(model, data_dir, Some(tier))
+            .iter()
+            .all(|(_, health)| health.as_ref().is_some_and(|health| health.installed))
+}
+
+/// Shared pinned-tier admission for utility models that load pre-quantised snapshots.
+pub(crate) fn ensure_pinned_variant_installed(
+    model: &Value,
+    tier: &str,
+    data_dir: &FsPath,
+    os: &str,
+) -> Result<(), ApiError> {
+    let mut entry = model.clone();
+    retain_downloads_for_os(&mut entry, os);
+    if pinned_variant_installed(&entry, tier, data_dir) {
+        return Ok(());
+    }
+    let name = model
+        .get("name")
+        .or_else(|| model.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("model");
+    Err(ApiError::model_artifact_conflict(
+        format!("The {tier} tier of {name} is not installed. Download that tier in the Model Manager, or choose a tier that is installed."),
+        "model_artifact_incomplete",
+    ))
+}
+
 // Build the per-variant install state for every selected download entry. Each entry is probed
 // independently against the HF cache using that tier's own `files` filter, so the catalog can
 // advertise (e.g.) bf16 installed while q4 is missing.
@@ -1440,7 +1800,14 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
                 .to_owned();
             let files = string_array_field(entry, "files");
             let cache_path = huggingface_repo_cache_path(data_dir, &repo);
-            let cache_health = superseded_revision_tier_cache_health(data_dir, entry, &files)
+            let loop_model = model_id == sceneworks_core::loop_utility::MODEL_ID;
+            let cache_health = (model_id == sceneworks_core::image_request::ideogram46::ID)
+                .then(|| ideogram46_row_health(entry, data_dir))
+                .or_else(|| (!loop_model).then(|| superseded_revision_tier_cache_health(data_dir, entry, &files)).flatten())
+                .or_else(|| {
+                    is_pin_exact_model(model_id)
+                        .then(|| pinned_tier_cache_health(entry, data_dir))
+                })
                 .or_else(|| {
                     model_cache_health_for_download(
                         model_id,
@@ -1466,8 +1833,14 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
             // installed after any single tier's download (sc-9909). Require the tier's own files to
             // actually exist under the managed dir, not just the marker.
             let managed_path = data_dir.join("models").join(safe_download_dir(&repo));
-            let managed_installed = if is_flux3_runtime_model(model_id) {
-                false // The shared receipt resolver already judged this root.
+            // FLUX 3: the shared receipt resolver already judged this root. A pin-exact model
+            // (or the Loop utility): only the pinned snapshot, judged above, is what the job loads.
+            let managed_installed = if loop_model
+                || model_id == sceneworks_core::image_ai_analysis::MODEL_ID
+                || is_flux3_runtime_model(model_id)
+                || is_pin_exact_model(model_id)
+            {
+                false
             } else {
                 managed_tier_installed(&managed_path, &files)
             };
@@ -1532,9 +1905,15 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
                     missing_required_files.push(format!("derived {variant} snapshot: {why}"));
                 }
                 // The companion check below still applies to a verified derived tier.
-                installed = verified && (!is_flux3_runtime_model(model_id) || cache_installed || managed_installed);
+                let needs_original = is_flux3_runtime_model(model_id)
+                    || model_id == sceneworks_core::image_request::ideogram46::ID;
+                installed = verified && (!needs_original || cache_installed || managed_installed);
                 if verified && !installed {
-                    missing_required_files.push("FLUX 3 derived tier requires its complete pinned original text encoder and autoencoder".to_owned());
+                    missing_required_files.push(if model_id == sceneworks_core::image_request::ideogram46::ID {
+                        "Ideogram 4.6 derived tier requires the pinned companion snapshot for its VAE, tokenizer and Magic Prompt".to_owned()
+                    } else {
+                        "FLUX 3 derived tier requires its complete pinned original text encoder and autoencoder".to_owned()
+                    });
                 }
                 derivation_pending = Some(!installed);
                 derived_path = located
@@ -1548,17 +1927,11 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
             let mut dependencies_missing = false;
             if installed || cache_incomplete {
                 // Any installed option of a choice group satisfies it (sc-22998).
-                for download in co_requisite_rows_gating_install(
-                    model_co_requisite_downloads_for_variant_all_options(
-                        model,
-                        entry.get("variant").and_then(Value::as_str),
-                    ),
-                    |download| model_co_requisite_presence(model, data_dir, download),
-                )
-                .into_iter()
-                .filter(|download| download.get("required").and_then(Value::as_str) != Some("soft"))
-                {
-                    let health = model_co_requisite_cache_health(model, data_dir, &download);
+                for (download, health) in required_co_requisite_health(
+                    model,
+                    data_dir,
+                    entry.get("variant").and_then(Value::as_str),
+                ) {
                     if health.as_ref().is_some_and(|health| health.installed) {
                         continue;
                     }
@@ -1582,7 +1955,9 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
                 }
             }
 
-            let installed_path = if is_flux3_runtime_model(model_id) {
+            let installed_path = if loop_model {
+                loop_selected_snapshot(data_dir, &repo, entry)
+            } else if is_flux3_runtime_model(model_id) {
                 if cache_installed || (cache_incomplete && !managed_installed) {
                     flux3_selected_snapshot(data_dir, &repo, Some(entry), model_id)
                 } else if managed_installed {
@@ -1606,6 +1981,17 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
                 installed = false;
                 cache_incomplete = false;
             }
+            let tier = entry.get("variant").and_then(Value::as_str);
+            let update_available = installed && tier.is_some_and(|tier| {
+                let soft = model_co_requisite_downloads_for_variant_all_options(model, Some(tier))
+                    .into_iter()
+                    .filter(|row| co_requisite_variant(row).as_deref() == Some(tier))
+                    .filter(|row| row["required"] == "soft")
+                    .collect();
+                co_requisite_rows_gating_install(soft, |row| model_co_requisite_presence(model, data_dir, row))
+                    .iter()
+                    .any(|row| !model_co_requisite_cache_health(model, data_dir, row).is_some_and(|health| health.installed))
+            });
             ModelVariantState {
                 variant: entry
                     .get("variant")
@@ -1614,6 +2000,7 @@ pub(super) fn model_variant_states(model: &Value, data_dir: &FsPath) -> Vec<Mode
                     .filter(|value| !value.is_empty())
                     .unwrap_or_else(|| "default".to_owned()),
                 installed,
+                update_available,
                 installed_path: if derivation_pending.is_some() {
                     derived_path
                 } else {
@@ -1744,6 +2131,9 @@ pub(super) fn apply_variant_fields(object: &mut JsonObject, data_dir: &FsPath) {
                     .unwrap_or(Value::Null),
                 "footprint": variant.footprint,
             });
+            if variant.update_available {
+                row["updateAvailable"] = Value::Bool(true);
+            }
             // Emitted only on a locally derived tier, so every other model's variant rows keep
             // their existing shape.
             if let (Some(pending), Some(row)) = (variant.derivation_pending, row.as_object_mut()) {

@@ -2,7 +2,17 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./main.jsx";
+import { API_BASE_URL } from "./api.js";
 import { withTrainingStudioContext, withTrainingDataSetsLibraryContext, FakeEventSource, response, settle, field, buttonInside, openAdvancedSection, zImageTrainingTarget, zImageTrainingPresets, changeField } from "./main.testSupport.jsx";
+import { chooseMenuItem, click, openMenu, setFileInput } from "./testUtils/dom.js";
+
+// The Data Sets toolbar groups its actions into menus (SW-7467): Add images ▾ opens the add dialog
+// on a source, Caption ▾ and Tools ▾ hold the rest, and the Dataset Doctor sits behind Review findings.
+const openAddImages = (item = "From files (images + .txt/.json captions)…") => chooseMenuItem(document.body, "Add images", item);
+const reviewDoctorFindings = async () => {
+  const toggle = [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Review findings");
+  if (toggle.getAttribute("aria-expanded") !== "true") await click(toggle);
+};
 
 describe("SceneWorks app shell", () => {
   let container;
@@ -197,13 +207,10 @@ describe("SceneWorks app shell", () => {
     });
 
     await changeField(field(container, "Dataset name"), "Mira Set");
-    // Add the image via the Asset Library tab of the add dialog.
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click();
-    });
-    await act(async () => {
-      [...document.body.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Asset Library").click();
-    });
+    // Add the image via Add images ▾ → From the library…, which opens on the Asset Library tab.
+    await openAddImages("From the library…");
+    expect([...document.body.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Asset Library")
+      .getAttribute("aria-selected")).toBe("true");
     await act(async () => {
       document.body.querySelector(".dataset-add-card").click();
     });
@@ -247,11 +254,9 @@ describe("SceneWorks app shell", () => {
     });
 
     await changeField(field(container, "Dataset name"), "LAION Control Set");
-    const importButton = [...document.body.querySelectorAll("button")].find(
-      (button) => button.textContent === "Import Parquet",
-    );
+    const importButton = (await openMenu(document.body, "Add images")).get("Import Parquet shards…");
     expect(importButton.disabled).toBe(false);
-    await act(async () => importButton.click());
+    await click(importButton);
     await changeField(field(document.body, "Parquet file or folder"), "D:\\laion2B-en-aesthetic-metadata");
     await act(async () => {
       [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Start import").click();
@@ -362,9 +367,7 @@ describe("SceneWorks app shell", () => {
     const imageFile = new File([new Uint8Array([1, 2, 3])], "mira.png", { type: "image/png" });
     const captionFile = new File(["a portrait of mira"], "mira.txt", { type: "text/plain" });
     // Import via the File tab of the add dialog (default tab).
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click();
-    });
+    await openAddImages();
     const fileInput = document.body.querySelector(".dataset-add-dropzone input[type=file]");
     await act(async () => {
       Object.defineProperty(fileInput, "files", { configurable: true, value: [imageFile, captionFile] });
@@ -406,7 +409,7 @@ describe("SceneWorks app shell", () => {
     await act(async () => root.render(withTrainingDataSetsLibraryContext({
       activeProject: { id: "project-a", name: "Project A" }, assets: [], datasets: [], uploadDatasetItem,
     })));
-    await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click());
+    await openAddImages();
     const input = document.body.querySelector(".dataset-add-dropzone input[type=file]");
     await act(async () => {
       Object.defineProperty(input, "files", { configurable: true, value: [new File(["a"], "good.png", { type: "image/png" }), new File(["b"], "bad.png", { type: "image/png" })] });
@@ -428,7 +431,7 @@ describe("SceneWorks app shell", () => {
     await act(async () => root.render(withTrainingDataSetsLibraryContext({
       activeProject: { id: "project-a", name: "Project A" }, assets: [], datasets: [], uploadDatasetItem,
     })));
-    await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click());
+    await openAddImages();
     const input = document.body.querySelector(".dataset-add-dropzone input[type=file]");
     await act(async () => {
       Object.defineProperty(input, "files", { configurable: true, value: [new File(["a"], "one.png", { type: "image/png" })] });
@@ -454,7 +457,7 @@ describe("SceneWorks app shell", () => {
     });
     root = createRoot(container);
     await act(async () => root.render(renderProject("project-a")));
-    await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click());
+    await openAddImages();
     const input = document.body.querySelector(".dataset-add-dropzone input[type=file]");
     await act(async () => {
       Object.defineProperty(input, "files", { configurable: true, value: [new File(["a"], "old.png", { type: "image/png" })] });
@@ -493,9 +496,7 @@ describe("SceneWorks app shell", () => {
     });
 
     const imageFile = new File([new Uint8Array([1, 2, 3])], "mira.png", { type: "image/png" });
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click();
-    });
+    await openAddImages();
     const fileInput = document.body.querySelector(".dataset-add-dropzone input[type=file]");
     await act(async () => {
       Object.defineProperty(fileInput, "files", { configurable: true, value: [imageFile] });
@@ -553,9 +554,7 @@ describe("SceneWorks app shell", () => {
     expect(document.body.querySelector(".training-caption-grid").textContent).toContain("Mira.png");
 
     // Add the second asset through the Asset Library tab (current members excluded).
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click();
-    });
+    await openAddImages();
     await act(async () => {
       [...document.body.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Asset Library").click();
     });
@@ -616,9 +615,7 @@ describe("SceneWorks app shell", () => {
     });
 
     await changeField(field(container, "Dataset name"), "Kelsie Set");
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click();
-    });
+    await openAddImages();
 
     // Asset Library tab is scoped: the Character Studio output is hidden.
     await act(async () => {
@@ -876,8 +873,9 @@ describe("SceneWorks app shell", () => {
     await openPortraitSet();
     await settle();
 
-    // The Doctor readout (and its always-available "Analyze photos" action) is present.
+    // The Doctor readout (and its always-available "Analyze photos" action) is behind Review findings.
     expect(loadReadiness).toHaveBeenCalled();
+    await reviewDoctorFindings();
     const analyzeButton = [...document.body.querySelectorAll("button")].find((button) => button.textContent.includes("Analyze photos"));
     expect(analyzeButton).toBeTruthy();
 
@@ -935,6 +933,7 @@ describe("SceneWorks app shell", () => {
       loadDataset: vi.fn(async () => dataset), updateDataset, loadReadiness,
     })));
     await openPortraitSet();
+    await reviewDoctorFindings();
     const row = container.querySelector(".dataset-doctor-nearup");
     expect(row.querySelectorAll("img")).toHaveLength(2);
     expect([...row.querySelectorAll("img")].every((img) => img.src.includes("/training/datasets/dataset-a/images/"))).toBe(true);
@@ -955,6 +954,7 @@ describe("SceneWorks app shell", () => {
     }));
     expect(container.textContent).toContain("Deleted 1 image from the dataset");
     expect(container.textContent).not.toContain("keeping the sharpest");
+    expect(container.querySelector(".dataset-doctor"), "findings stay expanded").not.toBeNull();
     expect(container.querySelector(".dataset-doctor-nearup")).toBeNull();
     expect(container.querySelectorAll(".training-caption-card-text")).toHaveLength(1);
   });
@@ -982,7 +982,7 @@ describe("SceneWorks app shell", () => {
       loadDataset: vi.fn(async () => dataset), trainingTargets: [editTarget], uploadDatasetItem,
     })));
     await openPortraitSet();
-    await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Edit pairs").click());
+    await chooseMenuItem(document.body, "Tools", "Edit pairs");
     await act(async () => container.querySelector('[aria-label="Add references to item_0001.png"]').click());
     let dialog = document.body.querySelector(".dataset-add-modal");
     const input = dialog.querySelector('input[type="file"]');
@@ -1031,7 +1031,7 @@ describe("SceneWorks app shell", () => {
       trainingTargets: [editTarget], uploadDatasetItem,
     })));
     await openPortraitSet();
-    await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Edit pairs").click());
+    await chooseMenuItem(document.body, "Tools", "Edit pairs");
     await act(async () => document.body.querySelector('[aria-label="Add references to item_0001.png"]').click());
     const input = document.body.querySelector('.dataset-add-dropzone input[type="file"]');
     await act(async () => {
@@ -1149,9 +1149,7 @@ describe("SceneWorks app shell", () => {
     await openPortraitSet();
     await settle();
 
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Add images").click();
-    });
+    await openAddImages();
     const targetInput = document.body.querySelector(".dataset-add-dropzone input[type=file]");
     await act(async () => {
       Object.defineProperty(targetInput, "files", {
@@ -1163,8 +1161,8 @@ describe("SceneWorks app shell", () => {
     await settle();
     await act(async () => {
       [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Close").click();
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Edit pairs").click();
     });
+    await chooseMenuItem(document.body, "Tools", "Edit pairs");
 
     await act(async () => {
       document.body.querySelector('[aria-label="Add references to target.png"]').click();
@@ -1182,6 +1180,7 @@ describe("SceneWorks app shell", () => {
     });
     await settle();
 
+    await reviewDoctorFindings();
     await act(async () => {
       [...document.body.querySelectorAll("button")]
         .find((button) => button.textContent.includes("Remove 1 duplicate"))
@@ -1292,9 +1291,7 @@ describe("SceneWorks app shell", () => {
     });
     await openPortraitSet();
 
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Caption all").click();
-    });
+    await chooseMenuItem(document.body, "Caption", "Caption all images…");
     // The dialog prefills the character name from the dataset.
     expect(field(document.body, "Character name").value).toBe("Portrait Set");
     await act(async () => {
@@ -1332,9 +1329,7 @@ describe("SceneWorks app shell", () => {
     });
     await openPortraitSet();
 
-    await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Caption all").click();
-    });
+    await chooseMenuItem(document.body, "Caption", "Caption all images…");
     await changeField(field(document.body, "Mode"), mode);
     // The dialog seeds the trigger words from the dataset name; the user's edit is what is sent.
     expect(field(document.body, "Trigger words").value).toBe("Portrait Set");
@@ -1369,6 +1364,12 @@ describe("SceneWorks app shell", () => {
     const loadSubjectMasks = vi.fn(async () => emptyReport);
     const createSubjectMaskJob = vi.fn(async () => ({ id: "job-mask-1", type: "dataset_subject_mask" }));
     const uploadSubjectMask = vi.fn(async () => uploadedReport);
+    const removeSubjectMask = vi.fn(async () => ({
+      ...uploadedReport,
+      masked: 0,
+      uploaded: 0,
+      items: [{ itemId: "item_0001", hasMask: false, empty: false }],
+    }));
     root = createRoot(container);
     await act(async () => {
       root.render(
@@ -1381,6 +1382,7 @@ describe("SceneWorks app shell", () => {
           loadSubjectMasks,
           createSubjectMaskJob,
           uploadSubjectMask,
+          removeSubjectMask,
         }),
       );
     });
@@ -1388,10 +1390,14 @@ describe("SceneWorks app shell", () => {
 
     expect(loadSubjectMasks).toHaveBeenCalledWith("dataset-a", "project-a", expect.anything());
     expect(container.querySelector('[aria-label="Subject mask coverage"]').textContent).toBe("1/1 masked");
+    // SW-7468: per-item mask state and the replacement upload live in the Training extras tab.
+    await act(async () => {
+      [...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Training extras").click();
+    });
     expect(container.textContent).toContain("No subject in mask");
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate subject masks").click();
+      [...document.body.querySelectorAll(".dataset-toolbar button")].find((button) => button.textContent === "Subject masks").click();
     });
     await settle();
     expect(createSubjectMaskJob).toHaveBeenCalledWith("dataset-a", {});
@@ -1416,8 +1422,156 @@ describe("SceneWorks app shell", () => {
     const mask = new File([new Uint8Array([1])], "mask.png", { type: "image/png" });
     await choose(mask);
     expect(uploadSubjectMask).toHaveBeenCalledWith("dataset-a", "item_0001", mask);
-    expect(container.textContent).toContain("Mask uploaded");
+    expect(container.querySelector('table[aria-label="Training extras"]').textContent).toContain("Uploaded");
     expect(container.textContent).not.toContain("No subject in mask");
+
+    // SW-7468: the cell's Remove deletes the mask; the answered report drives coverage.
+    await act(async () => {
+      container.querySelector('button[aria-label^="Remove subject mask of"]').click();
+    });
+    await settle();
+    expect(removeSubjectMask).toHaveBeenCalledWith("dataset-a", "item_0001");
+    expect(container.querySelector('[aria-label="Subject mask coverage"]').textContent).toBe("0/1 masked");
+    expect(container.querySelector('button[aria-label^="Remove subject mask of"]')).toBeNull();
+    expect(container.textContent).toContain("Subject mask removed from Mira.png.");
+  });
+
+  it("removes an item's LTX prepared bundle from its Training extras cell (SW-7468)", async () => {
+    const prepared = () => {
+      const dataset = singleItemDataset();
+      dataset.items[0].ltxPreparedBundlePath = "prepared/item_0001.safetensors";
+      return dataset;
+    };
+    const removeLtxPreparedBundle = vi.fn(async () => ({ ...singleItemDataset(), version: 4 }));
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        withTrainingDataSetsLibraryContext({
+          activeProject: { id: "project-a", name: "Project A" },
+          assets: [{ id: "asset-a", type: "image", displayName: "Mira.png", file: { path: "assets/images/Mira.png", mimeType: "image/png" } }],
+          datasets: [{ id: "dataset-a", name: "Portrait Set", modality: "image", itemCount: 1 }],
+          loadDataset: vi.fn(async () => prepared()),
+          updateDataset: vi.fn(async () => prepared()),
+          removeLtxPreparedBundle,
+        }),
+      );
+    });
+    await openPortraitSet();
+    await act(async () => {
+      [...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Training extras").click();
+    });
+    const table = () => container.querySelector('table[aria-label="Training extras"]');
+    const coverage = () => [...table().querySelectorAll(".dataset-extras-coverage td")].map((cell) => cell.textContent);
+    expect(coverage()).toEqual(["1 / 1"]);
+    expect(table().textContent).toContain("Prepared");
+
+    await act(async () => {
+      container.querySelector('button[aria-label^="Remove LTX prepared bundle of"]').click();
+    });
+    await settle();
+    expect(removeLtxPreparedBundle).toHaveBeenCalledWith("dataset-a", "item_0001");
+    // The bundle is gone from the saved item; its column stays for this visit, now offering Attach….
+    expect(table().textContent).not.toContain("Prepared");
+    expect(coverage()).toEqual(["0 / 1"]);
+    expect(document.activeElement).toBe(container.querySelector('button[aria-label="Upload LTX prepared bundle for Mira.png"]'));
+    expect(container.textContent).toContain("Prepared LTX bundle removed from Mira.png.");
+  });
+
+  it("keeps unsaved captions and images when an LTX bundle is removed and a depth map attached (SW-7468)", async () => {
+    const prepared = () => {
+      const dataset = singleItemDataset();
+      dataset.items[0].ltxPreparedBundlePath = "prepared/item_0001.safetensors";
+      dataset.items[0].ltxPreparedBundleSize = 1024;
+      return dataset;
+    };
+    // Each immediate action answers with the server's dataset: newer version, only that change.
+    const removeLtxPreparedBundle = vi.fn(async () => ({ ...singleItemDataset(), version: 4 }));
+    const withDepth = { ...singleItemDataset(), version: 5 };
+    withDepth.items[0].irisDepth = { path: "sidecars/item_0001.depth.npy" };
+    const sidecarCalls = [];
+    const baseFetch = global.fetch.getMockImplementation();
+    global.fetch.mockImplementation((url, options = {}) => {
+      const path = new URL(url).pathname;
+      if (path.includes("/iris-sidecar/")) {
+        sidecarCalls.push({ path, method: options.method });
+        return Promise.resolve(response(withDepth));
+      }
+      return baseFetch(url, options);
+    });
+    const updateDataset = vi.fn(async (datasetId, payload) => ({ id: datasetId, name: payload.name, version: 6, items: payload.items }));
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        withTrainingDataSetsLibraryContext({
+          activeProject: { id: "project-a", name: "Project A" },
+          assets: [
+            { id: "asset-a", type: "image", displayName: "Mira.png", file: { path: "assets/images/Mira.png", mimeType: "image/png" } },
+            { id: "asset-b", type: "image", displayName: "Lena.png", file: { path: "assets/images/Lena.png", mimeType: "image/png" } },
+          ],
+          datasets: [{ id: "dataset-a", name: "Portrait Set", modality: "image", itemCount: 1 }],
+          loadDataset: vi.fn(async () => prepared()),
+          updateDataset,
+          removeLtxPreparedBundle,
+        }),
+      );
+    });
+    await openPortraitSet();
+
+    // Unsaved: a caption edit and an added library image.
+    await changeField(document.body.querySelector('[data-caption-id="asset-a"] .training-caption-card-text'), "mira, edited");
+    await openAddImages("From the library…");
+    await act(async () => {
+      [...document.body.querySelectorAll(".dataset-add-card")].find((card) => card.textContent.includes("Lena")).click();
+    });
+    await act(async () => {
+      document.body.querySelector(".dataset-add-footer button.primary-action").click();
+    });
+    const tab = (label) => [...container.querySelectorAll('[role="tab"]')].find((node) => node.textContent === label);
+    const assertDraftsKept = async () => {
+      await act(async () => tab("Images & captions").click());
+      expect([...new Set([...container.querySelectorAll("[data-caption-id]")].map((node) => node.dataset.captionId))]).toEqual(["asset-a", "asset-b"]);
+      expect(container.querySelector('[data-caption-id="asset-a"] .training-caption-card-text').value).toBe("mira, edited");
+      expect(container.textContent).toContain("Unsaved changes");
+      await act(async () => tab("Training extras").click());
+    };
+    await assertDraftsKept();
+
+    // Remove the LTX bundle, then attach a depth map, each applied at once.
+    await act(async () => {
+      container.querySelector('button[aria-label="Remove LTX prepared bundle of Mira.png"]').click();
+    });
+    await settle();
+    expect(removeLtxPreparedBundle).toHaveBeenCalledWith("dataset-a", "item_0001");
+    await assertDraftsKept();
+    await act(async () => {
+      [...container.querySelectorAll(".dataset-extras-toggle")].find((node) => node.textContent === "Depth map · Iris depth").click();
+    });
+    await act(async () => {
+      container.querySelector('[data-extras-cell="asset-a:depth"] button').click();
+    });
+    await act(async () => setFileInput(document.body.querySelector('input[aria-label="Depth map for Mira.png"]'), [new File(["d"], "Mira.npy")]));
+    await settle();
+    expect(sidecarCalls).toEqual([{ path: "/api/v1/projects/project-a/training/datasets/dataset-a/items/item_0001/iris-sidecar/depth", method: "POST" }]);
+    await act(async () => [...document.body.querySelectorAll('[role="dialog"] button')].find((node) => node.textContent === "Done").click());
+    await assertDraftsKept();
+    expect(container.querySelector('[data-extras-cell="asset-a:depth"]').textContent).toContain(".npy");
+
+    // Save sends the drafts; the removed bundle stays removed and the attached depth map stays.
+    await act(async () => {
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Save dataset").click();
+    });
+    expect(updateDataset).toHaveBeenCalledTimes(1);
+    const [, payload] = updateDataset.mock.calls[0];
+    expect(payload.items).toHaveLength(2);
+    expect(payload.items[0]).toEqual(expect.objectContaining({
+      id: "item_0001",
+      caption: expect.objectContaining({ text: "mira, edited" }),
+      irisDepth: { path: "sidecars/item_0001.depth.npy" },
+    }));
+    for (const field of ["ltxPreparedBundlePath", "ltxPreparedBundleSize", "ltxPreparedBundleSha256"]) {
+      expect(payload.items[0]).not.toHaveProperty(field);
+    }
+    expect(payload.items[1]).toEqual(expect.objectContaining({ assetId: "asset-b", displayName: "Lena.png" }));
   });
 
   it("re-captions a single image with the itemIds filter (sc-2025)", async () => {
@@ -1439,7 +1593,7 @@ describe("SceneWorks app shell", () => {
     await openPortraitSet();
 
     await act(async () => {
-      [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Re-Caption").click();
+      document.body.querySelector('.training-caption-card button[aria-label^="Re-caption"]').click();
     });
     await act(async () => {
       [...document.body.querySelectorAll(".dataset-caption-footer button")].find((button) => button.textContent.startsWith("Re-caption")).click();
@@ -1452,7 +1606,43 @@ describe("SceneWorks app shell", () => {
     );
   });
 
-  it("applies ordered names to the dataset from the toolbar (sc-2025)", async () => {
+  // SW-7471: the caption-mismatch re-caption names its set "mismatched", including when a stale
+  // Doctor report names only items the saved dataset no longer has.
+  it("refuses a mismatched re-caption whose items left the dataset", async () => {
+    const updateDataset = vi.fn(async (datasetId, payload) => ({ id: datasetId, name: payload.name, version: 4, items: singleItemDataset().items }));
+    const createCaptionJob = vi.fn(async () => ({ id: "job-caption-3", type: "training_caption" }));
+    const loadReadiness = vi.fn(async () => ({
+      gate: "needs_attention", counts: { info: 0, warn: 1, fatal: 0 }, itemCount: 1,
+      items: [{ itemId: "item_gone", flags: [{ check: "caption_alignment", severity: "warn", value: 0.1, threshold: 0.2 }] }],
+    }));
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        withTrainingDataSetsLibraryContext({
+          activeProject: { id: "project-a", name: "Project A" },
+          assets: [{ id: "asset-a", type: "image", displayName: "Mira.png", file: { path: "assets/images/Mira.png", mimeType: "image/png" } }],
+          createCaptionJob,
+          datasets: [{ id: "dataset-a", name: "Portrait Set", modality: "image", itemCount: 1 }],
+          loadDataset: vi.fn(async () => singleItemDataset()),
+          loadReadiness,
+          updateDataset,
+        }),
+      );
+    });
+    await openPortraitSet();
+    await settle();
+
+    await chooseMenuItem(document.body, "Caption", "Re-caption mismatched images…");
+    await act(async () => {
+      [...document.body.querySelectorAll(".dataset-caption-footer button")].find((button) => button.textContent === "Re-caption mismatched").click();
+    });
+    await settle();
+
+    expect(createCaptionJob).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("No mismatched images to re-caption.");
+  });
+
+  it("applies ordered names to the dataset from Tools → Rename files in order (sc-2025)", async () => {
     const updateDataset = vi.fn(async (datasetId, payload) => ({ id: datasetId, name: payload.name, version: 4, items: singleItemDataset().items }));
     const batchRenameDataset = vi.fn(async (datasetId) => ({ ...singleItemDataset(), id: datasetId, version: 5 }));
     root = createRoot(container);
@@ -1470,11 +1660,15 @@ describe("SceneWorks app shell", () => {
     });
     await openPortraitSet();
 
+    await chooseMenuItem(document.body, "Tools", "Rename files in order…");
+    // The prefix field moved into this dialog, still seeded from the dataset name.
+    expect(field(document.body, "Name prefix").value).toBe("portrait_set");
     await act(async () => {
       [...document.body.querySelectorAll("button")].find((button) => button.textContent.includes("Apply ordered names")).click();
     });
     await settle();
 
+    expect(document.body.querySelector('[aria-labelledby="dataset-rename-files-title"]')).toBeNull();
     expect(batchRenameDataset).toHaveBeenCalledWith(
       "dataset-a",
       expect.objectContaining({
@@ -1558,10 +1752,10 @@ describe("SceneWorks app shell", () => {
     // defaultChipLabel ("rendering" -> "Rendering"); same content, different style.
     expect(container.textContent).toContain("Rendering");
     expect([...document.body.querySelectorAll(".worker-progress-card__thumb-media")].map((image) => image.src)).toEqual([
-      "http://localhost:8000/api/v1/projects/project-a/files/loras/lora_1/samples/sample-1.png?thumbnail=384",
-      "http://localhost:8000/api/v1/projects/project-a/files/loras/lora_1/samples/sample-2.png?thumbnail=384",
-      "http://localhost:8000/api/v1/projects/project-a/files/loras/lora_1/samples/sample-3.png?thumbnail=384",
-      "http://localhost:8000/api/v1/projects/project-a/files/loras/lora_1/samples/sample-4.png?thumbnail=384",
+      `${API_BASE_URL}/api/v1/projects/project-a/files/loras/lora_1/samples/sample-1.png?thumbnail=384`,
+      `${API_BASE_URL}/api/v1/projects/project-a/files/loras/lora_1/samples/sample-2.png?thumbnail=384`,
+      `${API_BASE_URL}/api/v1/projects/project-a/files/loras/lora_1/samples/sample-3.png?thumbnail=384`,
+      `${API_BASE_URL}/api/v1/projects/project-a/files/loras/lora_1/samples/sample-4.png?thumbnail=384`,
     ]);
   });
 

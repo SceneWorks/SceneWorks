@@ -26,7 +26,8 @@ const ADVANCED_ROUTE_DOMAINS = Object.freeze({
   Stats: [],
   Logs: [],
   Licenses: [],
-  Image: ["assets", "models", "loras", "presets", "promptBatches", "characters"],
+  Help: [],
+  Image: ["assets", "models", "loras", "presets", "promptBatches", "characters", "trainingDatasets"],
   Video: ["assets", "models", "loras", "presets", "characters", "personTracks"],
   Audio: ["assets", "models", "savedVoices"],
   Characters: ["assets", "characters", "models", "loras", "presets", "trainingDatasets"],
@@ -52,14 +53,16 @@ const ADVANCED_ROUTE_DOMAINS = Object.freeze({
   Presets: ["models", "loras", "presets"],
   Editor: ["assets", "characters", "models", "loras", "presets", "timelines"],
   ImageEditor: ["assets", "characters", "models", "loras"],
+  VectorStudio: ["assets", "models"],
   Setup: ["models"],
 });
 
 // Default Library startup remains assets-first so its first useful paint is not
 // blocked by secondary catalogs. Once assets settle, the selected detail panel
-// needs these domains for character linking, image VQA, and audio model labels.
+// needs these domains for character linking, image VQA, and audio model labels,
+// and the selection toolbar's Move picker lists the project's training datasets.
 const DEFERRED_ROUTE_DOMAINS = Object.freeze({
-  Library: ["characters", "models"],
+  Library: ["characters", "models", "trainingDatasets"],
 });
 
 const SIMPLE_ROUTE_DOMAINS = Object.freeze({
@@ -71,6 +74,7 @@ const SIMPLE_ROUTE_DOMAINS = Object.freeze({
   queue: [],
   settings: [],
   licenses: [],
+  help: [],
 });
 
 export function hydrationDomainsForRoute(route, { simple = false, deferred = false } = {}) {
@@ -79,6 +83,24 @@ export function hydrationDomainsForRoute(route, { simple = false, deferred = fal
   }
   const source = simple ? SIMPLE_ROUTE_DOMAINS : ADVANCED_ROUTE_DOMAINS;
   return source[route] ?? [];
+}
+
+// Which slice of the project's asset catalog a route needs. The Asset Library pages render only
+// Library assets (`isLibraryAsset`), so they read the server's `scope=library` listing: in a
+// project dominated by Character Studio output that is a fraction of the rows and bytes of the
+// full catalog. Every other route keeps the full catalog, because its pickers, previews and
+// reference checks can name a Character Studio image (an AssetPicker's Character tab, a restored
+// Image Studio reference, a timeline item, a dataset's character images).
+//
+// The shell never narrows a catalog it already holds in full; see `useShellHydration`.
+// (Two constants rather than one `{ advanced, simple }` map: the workflow-share lint reads any
+// `advanced` key as a job payload's advanced-settings map.)
+const LIBRARY_SCOPED_ADVANCED_ROUTES = Object.freeze(new Set(["Library"]));
+const LIBRARY_SCOPED_SIMPLE_ROUTES = Object.freeze(new Set(["assets"]));
+
+export function assetCatalogScopeForRoute(route, { simple = false } = {}) {
+  const routes = simple ? LIBRARY_SCOPED_SIMPLE_ROUTES : LIBRARY_SCOPED_ADVANCED_ROUTES;
+  return routes.has(route) ? "library" : "all";
 }
 
 export function hydrationLedgerKey(domain, projectId = null) {

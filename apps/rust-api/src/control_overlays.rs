@@ -122,17 +122,14 @@ pub(crate) async fn resolve_control_overlay_selection(
     job_payload: &mut JsonObject,
 ) -> Result<(), ApiError> {
     validate_raw_control_weights(job_payload)?;
-    let Some(overlay_id) = job_payload
-        .get("advanced")
-        .and_then(Value::as_object)
-        .and_then(|advanced| advanced.get("controlWeights"))
-        .and_then(Value::as_object)
-        .and_then(|cw| cw.get("overlayId"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-    else {
+    let options =
+        sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(job_payload);
+    let Some(overlay_id) = (match &options.control_weights {
+        sceneworks_core::resolved_options::RouteField::Valid(weights) => {
+            weights.overlay_id.valid_trimmed().map(str::to_owned)
+        }
+        _ => None,
+    }) else {
         return Ok(());
     };
 
@@ -145,7 +142,7 @@ pub(crate) async fn resolve_control_overlay_selection(
         job_payload.get("model").and_then(Value::as_str),
         overlay.get("baseModel").and_then(Value::as_str),
     ) {
-        if model != base_model {
+        if !overlay_base_matches_payload(job_payload, model, base_model) {
             return Err(ApiError::bad_request(format!(
                 "Control overlay '{overlay_id}' is registered for {base_model}, not {model}"
             )));
@@ -174,6 +171,16 @@ pub(crate) async fn resolve_control_overlay_selection(
         }
     }
     Ok(())
+}
+
+fn overlay_base_matches_payload(payload: &JsonObject, model: &str, base_model: &str) -> bool {
+    model == base_model
+        || payload
+            .get("modelManifestEntry")
+            .filter(|entry| entry.get("id").and_then(Value::as_str) == Some(model))
+            .and_then(|entry| entry.pointer("/ui/controlOverlayBaseModel"))
+            .and_then(Value::as_str)
+            == Some(base_model)
 }
 
 /// Translate one catalog entry to the only worker location the API will authorize.
@@ -290,30 +297,28 @@ fn validate_raw_control_weights(job_payload: &mut JsonObject) -> Result<(), ApiE
     control_weights.remove("_catalogAuthorized");
     control_weights.remove("revision");
 
-    let overlay_id = control_weights
-        .get("overlayId")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
+    let options =
+        sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(job_payload);
+    let sceneworks_core::resolved_options::RouteField::Valid(weights) = &options.control_weights
+    else {
+        return Ok(());
+    };
+
+    let overlay_id = weights.overlay_id.valid_trimmed();
     if overlay_id.is_some() {
         return Ok(());
     }
-    if control_weights.contains_key("path") {
+    if !matches!(
+        weights.path,
+        sceneworks_core::image_request::ControlWeightField::Absent
+    ) {
         return Err(ApiError::bad_request(
             "advanced.controlWeights.path requires a registered overlayId",
         ));
     }
 
-    let repo = control_weights
-        .get("repo")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let file = control_weights
-        .get("filename")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
+    let repo = weights.repo.valid_trimmed();
+    let file = weights.filename.valid_trimmed();
     match (repo, file) {
         (None, None) => Ok(()),
         (Some(repo), Some(file))
@@ -348,6 +353,42 @@ fn resolve_overlay_weights_file(installed_path: &str, files: Option<&Value>) -> 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn fine_tune_overlay_selection_accepts_only_its_catalog_projected_base() {
+        let mut payload = json!({"modelManifestEntry": {
+            "id": "kreamania", "ui": {"controlOverlayBaseModel": "krea_2_turbo"}
+        }})
+        .as_object()
+        .unwrap()
+        .clone();
+        assert!(overlay_base_matches_payload(
+            &payload,
+            "kreamania",
+            "krea_2_turbo"
+        ));
+        assert!(overlay_base_matches_payload(
+            &payload,
+            "krea_2_turbo",
+            "krea_2_turbo"
+        ));
+        assert!(!overlay_base_matches_payload(
+            &payload,
+            "kreamania",
+            "flux_dev"
+        ));
+        assert!(!overlay_base_matches_payload(
+            &payload,
+            "sick_ollie",
+            "krea_2_turbo"
+        ));
+        payload.remove("modelManifestEntry");
+        assert!(!overlay_base_matches_payload(
+            &payload,
+            "kreamania",
+            "krea_2_turbo"
+        ));
+    }
 
     #[test]
     fn hosted_overlay_repo_file_reads_huggingface_source() {

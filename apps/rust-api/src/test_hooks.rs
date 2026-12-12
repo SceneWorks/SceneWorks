@@ -3,15 +3,57 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
+pub(crate) type PinnedMetadataFixture = Arc<
+    dyn Fn(
+            &str,
+            &str,
+            &[String],
+        ) -> Vec<sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile>
+        + Send
+        + Sync,
+>;
+pub(crate) type PinnedMetadataRemote = Arc<
+    dyn Fn(
+            &str,
+            &str,
+            &[String],
+        ) -> Result<
+            Vec<sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile>,
+            String,
+        > + Send
+        + Sync,
+>;
+type DynamicHfRevisionFixture = fn(&str, &str) -> Option<&'static str>;
+
 #[derive(Default)]
 pub(crate) struct TestHooks {
+    pub(crate) lora_promotion_copy_once: Mutex<Option<Arc<BlockingIoTestHook>>>,
     pub(crate) parquet_finalize_before_validation_once: Mutex<Option<Arc<BlockingIoTestHook>>>,
+    pub(crate) catalog_video_before_dataset_update_once: Mutex<Option<Arc<BlockingIoTestHook>>>,
     pub(crate) sidecar_before_store_once: Mutex<Option<Arc<BlockingIoTestHook>>>,
     pub(crate) sidecar_before_rename_once: Mutex<Option<Arc<BlockingIoTestHook>>>,
     pub(crate) model_size_estimate_test_hook:
         Arc<Mutex<Option<crate::models::ModelSizeEstimateTestHook>>>,
     pub(crate) model_size_estimate_disabled_override: Arc<Mutex<Option<bool>>>,
     pub(crate) video_platform_override: Arc<Mutex<Option<&'static str>>>,
+    /// SW-6056: a fake RefMod engine (artifact validation) for route tests.
+    pub(crate) refmod_engine_override:
+        Mutex<Option<Arc<dyn sceneworks_core::refmod::RefModEngine>>>,
+    /// SW-6057: the ffmpeg program RefMod video headers are probed with (a stand-in script).
+    pub(crate) refmod_ffmpeg_override: Mutex<Option<String>>,
+    pub(crate) pinned_metadata_override: Arc<Mutex<Option<PinnedMetadataFixture>>>,
+    /// Stand-in for the Hugging Face pinned-metadata request only (the persisted trusted ledger
+    /// and the process cache still run in front of it): `Err` models an unreachable network.
+    pub(crate) pinned_metadata_remote: Arc<Mutex<Option<PinnedMetadataRemote>>>,
+    /// Hold every pinned publisher metadata lookup until the watched value is `true`: a stalled
+    /// Hugging Face answer, without a network endpoint or a real wait.
+    pub(crate) pinned_metadata_gate: Arc<Mutex<Option<tokio::sync::watch::Receiver<bool>>>>,
+    /// The Hugging Face endpoint portable admission uses in this test (a loopback stub). Unit
+    /// tests never read `SCENEWORKS_HUGGINGFACE_BASE_URL` for admission: it is process-wide, so a
+    /// concurrent test would pick up another test's (possibly stopped) stub.
+    pub(crate) huggingface_base_url: Arc<Mutex<Option<String>>>,
+    /// Freeze synthetic mutable repository refs in route tests without contacting Hugging Face.
+    pub(crate) dynamic_hf_revision_override: Arc<Mutex<Option<DynamicHfRevisionFixture>>>,
     /// Deterministic catalog scheduler seams. Production has no hook fields or
     /// branch overhead.
     pub(crate) catalog_scan_before_driver_start_once: Arc<Mutex<Option<Arc<tokio::sync::Barrier>>>>,
@@ -35,13 +77,31 @@ pub(crate) struct TestHooks {
     /// Deterministic rendezvous after an SSE snapshot is read but before its
     /// live subscription is installed. Production builds contain no hook.
     pub(crate) sse_snapshot_before_subscribe_once: Arc<Mutex<Option<Arc<tokio::sync::Barrier>>>>,
+    /// Route tests flush pending queue publishes after every request
+    /// (`queue_publisher::flush_after_test_request`) so they observe `queue.updated` as
+    /// part of the request that asked for it. Coalescing tests set this to see the
+    /// production behavior: requests return before the background publish.
+    pub(crate) defer_queue_publishes: AtomicBool,
     /// One-shot failure after terminal acceptance, used to prove the durable
     /// pending handoff survives an error and resumes on the owner's retry.
     pub(crate) progress_side_effects_fail_once: Arc<Mutex<bool>>,
+    /// One-shot failure after durable promotion/indexing cleared
+    /// `progress_side_effects_pending` but BEFORE clearing `completion_event_pending`
+    /// and emitting `"job.updated"` (`SW-7059` / M11 Scenario 6).
+    pub(crate) progress_before_completion_notify_fail_once: Arc<Mutex<bool>>,
     /// Persistent per-job failures and attempt counts for recovery fairness
     /// tests. Production builds contain neither field.
     pub(crate) progress_side_effects_fail_job_ids: Arc<Mutex<std::collections::HashSet<String>>>,
     pub(crate) progress_side_effects_attempts: Arc<Mutex<HashMap<String, usize>>>,
+    /// One-shot two-phase rendezvous inside a terminal side-effect drain (after catalog
+    /// registration, before asset promotion): the drain waits twice, so a test learns it is in
+    /// flight, acts (e.g. drops the reporting request), then releases it.
+    pub(crate) terminal_side_effects_pause_once: Arc<Mutex<Option<Arc<tokio::sync::Barrier>>>>,
+    /// One-shot two-phase rendezvous in the progress handler after a terminal acceptance CAS and
+    /// before the request reaches the terminal-commit tail registry.
+    pub(crate) progress_after_accept_once: Arc<Mutex<Option<Arc<tokio::sync::Barrier>>>>,
+    /// How many terminal side-effect drains claimed each job's pending handoff and began work.
+    pub(crate) terminal_side_effect_runs: Arc<Mutex<HashMap<String, usize>>>,
     model_catalog_before_publish_test_hook: Mutex<Option<ModelCatalogBeforePublishTestHook>>,
 }
 

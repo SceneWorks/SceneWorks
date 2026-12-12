@@ -5,7 +5,6 @@
 use serde_json::{Map, Value};
 
 use crate::contracts::{JobSnapshot, JobType};
-use crate::image_request::image_quant_tier_refusal;
 use crate::jobs_store::routing::candle::{
     candle_family_serves_quant, candle_image_refusals, candle_requested_quant_bits,
     image_job_is_candle_eligible, model_has_candle_pose_lane, training_job_is_candle_eligible,
@@ -304,6 +303,7 @@ pub(crate) fn oom_remediation_hint(job_type: Option<&JobType>) -> &'static str {
             | JobType::ImageDetail
             | JobType::ImageSegment
             | JobType::ImageDepth
+            | JobType::ImageDlss5
             | JobType::ImageVqa
             | JobType::ImageInterleave,
         ) => ", likely out-of-memory — reduce the image count or resolution",
@@ -399,6 +399,38 @@ impl UnsupportedReason {
     }
 }
 
+fn retired_image_reason(model: &str) -> Option<UnsupportedReason> {
+    crate::model_family::retired_image_detail(model)
+        .map(|detail| UnsupportedReason::new(Some(model), "retired model", &detail, None))
+}
+
+/// SW-6132: an image or video job that opted in to a lossy attention kernel
+/// (`advanced.lossyAttention`) is a native MLX gap for every model: the INT8 QK and Sol-Attn kernels
+/// exist only in the candle (CUDA) runtime, and the MLX worker never claims such a job.
+pub(crate) fn lossy_attention_mlx_gap(job: &JobSnapshot) -> Option<UnsupportedReason> {
+    let visual = matches!(
+        job.job_type,
+        JobType::ImageGenerate
+            | JobType::ImageEdit
+            | JobType::ImageDetail
+            | JobType::VideoGenerate
+            | JobType::VideoExtend
+            | JobType::VideoBridge
+            | JobType::PersonReplace
+    );
+    (visual && sceneworks_options::lossy_attention::payload_requests_lossy_attention(&job.payload))
+        .then(|| {
+            UnsupportedReason::new(
+                job.payload.get("model").and_then(Value::as_str),
+                "lossy attention (advanced.lossyAttention)",
+                "the INT8 QK and Sol-Attn attention kernels run only on the CUDA (candle) backend; \
+                 the MLX backend has neither, so the job is refused rather than rendered on the \
+                 exact attention path. Remove advanced.lossyAttention to run it on Mac.",
+                Some("SW-6132"),
+            )
+        })
+}
+
 /// macOS "can the Rust/MLX flow run this?" oracle (sc-3484). `Ok(())` = the in-process mlx
 /// worker — or an MLX-agnostic in-process path (downloads, ffmpeg, prompt refine) — runs it
 /// natively. `Err` names the exact native gap. This is the epic's
@@ -406,10 +438,19 @@ impl UnsupportedReason {
 /// `mlx_unsupported`, and the set of `Err`s IS the port-or-drop roadmap. Consistent with
 /// routing by construction — anything `job_is_any_mlx_eligible` accepts is `Ok`.
 pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
+    let model = job.payload.get("model").and_then(Value::as_str);
+    if let Some(reason) = model
+        .filter(|_| matches!(job.job_type, JobType::ImageGenerate | JobType::ImageEdit))
+        .and_then(retired_image_reason)
+    {
+        return Err(reason);
+    }
+    if let Some(gap) = lossy_attention_mlx_gap(job) {
+        return Err(gap);
+    }
     if job_is_any_mlx_eligible(job) {
         return Ok(());
     }
-    let model = job.payload.get("model").and_then(Value::as_str);
     match job.job_type {
         // In-process macOS job types with native implementations: MLX-agnostic metadata/utility
         // work + ffmpeg, plus prompt refine — now served by the native MLX `prompt_refine` TextLlm
@@ -419,10 +460,13 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         | JobType::ModelDownload
         | JobType::ModelImport
         | JobType::LoraImport
+        // SW-6058: ref_mod_import is a CPU utility download + validation job, like lora_import.
+        | JobType::RefModImport
         | JobType::LoraDownload
         | JobType::FrameExtract
         | JobType::TimelineExport
         | JobType::PromptRefine
+        | JobType::ImageAiAnalysis
         | JobType::DatasetParquetImport
         // sc-6535: dataset_analysis is a native Rust/MLX job (the CLIP image embedder), not a
         // native-flow gap — so it's `Ok` here. Its real capability is gated by the worker's
@@ -441,10 +485,19 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         // checkpoint) in the Rust worker — not a native-flow gap. It routes by the `image_segment`
         // capability advertisement, so it queues rather than enforce-fails here.
         | JobType::DatasetSubjectMask
+        // SW-7082/SW-7083: dataset_batch_describe runs the Vision Captioner on the native TextLlm
+        // provider that serves prompt_refine, or JoyCaption on the training_caption captioner — not
+        // a native-flow gap; it routes by the capability of its model.
+        | JobType::DatasetBatchDescribe
         // sc-4415: face_likeness_compare runs the same native SCRFD+ArcFace stack to score two existing
         // assets on demand — a native Rust/MLX job, not a native-flow gap. Gated by the worker's
         // capability advertisement, so it queues rather than enforce-fails here.
         | JobType::FaceLikenessCompare
+        // SW-6056: ref_mod_create runs the H3 video VAE encoder in the native worker and routes by
+        // the `ref_mod_create` capability advertisement, so it queues rather than enforce-fails.
+        | JobType::RefModCreate
+        // SW-6061: ref_mod_batch_create runs the same extraction and routes by that capability.
+        | JobType::RefModBatchCreate
         | JobType::VectorGenerate => Ok(()),
 
         // Forward-compat: an unrecognized job type isn't a known native-flow gap, so don't
@@ -527,6 +580,14 @@ pub fn mac_rust_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         // worker off-Mac. Its availability is the worker's `image_depth` advertisement plus the
         // installed task export, so it queues by capability rather than enforce-failing here.
         JobType::ImageDepth => Ok(()),
+
+        // SW-F396: DLSS 5 needs an NVIDIA Blackwell card on Windows; there is no Mac path.
+        JobType::ImageDlss5 => Err(UnsupportedReason::new(
+            None,
+            "image_dlss5 (DLSS 5)",
+            "DLSS 5 runs only on Windows with an RTX 50-series-generation NVIDIA card, so it is not available on Mac.",
+            Some("SW-F396"),
+        )),
 
         // Pure audio synthesis (SceneWorks Audio Studio, epic 13400 / sc-13404): Kokoro TTS runs
         // in-process on the runtime's candle audio lane (`catalog().audio()`, shipped default-on in
@@ -689,10 +750,13 @@ pub fn candle_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         | JobType::ModelImport
         | JobType::ModelConvert
         | JobType::LoraImport
+        // SW-6058: ref_mod_import is a CPU utility download + validation job, like lora_import.
+        | JobType::RefModImport
         | JobType::LoraDownload
         | JobType::FrameExtract
         | JobType::TimelineExport
         | JobType::PromptRefine
+        | JobType::ImageAiAnalysis
         | JobType::DatasetParquetImport
         | JobType::ImageDetail
         | JobType::PersonDetect
@@ -702,6 +766,8 @@ pub fn candle_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         | JobType::ImageSegment
         // sc-25682: Iris depth on the Candle lane routes by the `image_depth` capability.
         | JobType::ImageDepth
+        // SW-F396: DLSS 5 routes by the `image_dlss5` capability of a worker whose setup check passed.
+        | JobType::ImageDlss5
         | JobType::LoraTrain
         // epic 10159: control_training routes by capability (only a candle worker with the
         // krea_control trainer advertises it); candle-eligible ones already early-returned Ok via
@@ -718,8 +784,14 @@ pub fn candle_supported(job: &JobSnapshot) -> Result<(), UnsupportedReason> {
         | JobType::DatasetFaceAnalysis
         // sc-2126: dataset_subject_mask on the candle lane (candle SAM3) routes by `image_segment` too.
         | JobType::DatasetSubjectMask
+        // SW-7082/SW-7083: dataset_batch_describe on the candle lane (candle-llama Qwen3-VL, or
+        // candle-gen-joycaption) routes by the capability of its model too.
+        | JobType::DatasetBatchDescribe
         // sc-4415: face_likeness_compare on the candle lane (candle-gen-face) routes by capability too.
         | JobType::FaceLikenessCompare
+        // SW-6056: ref_mod_create on the candle lane (candle H3 video VAE) routes by capability too.
+        | JobType::RefModCreate
+        | JobType::RefModBatchCreate
         // sc-13404: pure audio synthesis (Kokoro TTS) runs on the runtime's candle audio lane off-Mac
         // too (audio is candle-native on every platform); it routes by the `audio_generate` capability
         // advertisement rather than enforce-failing here.
@@ -757,6 +829,9 @@ pub(crate) fn classify_candle_image_gap(payload: &Map<String, Value>) -> Unsuppo
     let Some(model) = payload.get("model").and_then(Value::as_str) else {
         return UnsupportedReason::new(None, "image generation", "no model specified.", None);
     };
+    if let Some(reason) = retired_image_reason(model) {
+        return reason;
+    }
     let refusals = candle_image_refusals(model, payload);
     let Some(&cause) = refusals.first() else {
         // No check in the candle image gate refuses this payload, so nothing here can name a gap.
@@ -843,11 +918,10 @@ pub(crate) fn classify_candle_image_gap(payload: &Map<String, Value>) -> Unsuppo
             Some(model),
             "conditioning carrier the candle SANA lane cannot consume",
             &format!(
-                "the candle SANA lane consumes exactly one `referenceAssetId` and nothing else — \
-                 no source/mask, no plural reference set, no controls, no user LoRA, no pose or \
-                 phase schedule, and no quant tier. This request carries {carried}, so the lane \
-                 fails it closed rather than dropping the carrier and rendering a plain \
-                 text-to-image.{also}",
+                "the candle SANA lane accepts a single img2img asset (a `referenceAssetId`, or \
+                 `sourceAssetId` on base SANA in text-to-image mode). The lane cannot combine it \
+                 with a second asset, a mask, plural references, controls, user LoRA, a pose or \
+                 phase schedule, or a quant tier. This request carries {carried}.{also}",
                 carried = if carriers.is_empty() {
                     "one of those carriers".to_owned()
                 } else {
@@ -977,6 +1051,16 @@ pub(crate) fn classify_candle_image_gap(payload: &Map<String, Value>) -> Unsuppo
             ),
             Some("sc-5489"),
         ),
+        CandleImageRefusal::Phases if model == "krea_2_raw" => UnsupportedReason::new(
+            Some(model),
+            "unsupported Krea 2 Raw multi-phase combination",
+            &format!(
+                "Candle runs Krea 2 Raw multi-phase text-to-image from pure noise with a non-empty \
+                 phase list on BF16, Q4, or Q8. Multi-phase cannot be combined with image inputs, \
+                 character or control conditioning, PiD, Hires.fix, or Low Resolution Start.{also}"
+            ),
+            Some("SW-7257"),
+        ),
         CandleImageRefusal::Phases => UnsupportedReason::new(
             Some(model),
             "multi-phase schedule (advanced.phases) with no candle lane on this family",
@@ -1013,10 +1097,11 @@ pub(crate) fn classify_candle_image_gap(payload: &Map<String, Value>) -> Unsuppo
             &format!(
                 "{reason}. Candle refuses rather than silently rendering at a precision the \
                  request did not name.{also}",
-                reason = payload
-                    .get("advanced")
-                    .and_then(Value::as_object)
-                    .and_then(|advanced| image_quant_tier_refusal(model, advanced))
+                reason = crate::jobs_store::routing::probe_image_precision_options(payload)
+                    .ok()
+                    .and_then(|options| {
+                        crate::image_request::image_quant_tier_refusal_resolved(model, &options)
+                    })
                     .unwrap_or_else(|| "advanced.quantTier \"fp8r\" is not loadable here".to_owned()),
             ),
             Some("sc-26241"),
@@ -1053,6 +1138,23 @@ pub(crate) fn classify_candle_image_gap(payload: &Map<String, Value>) -> Unsuppo
                 }
             ),
             Some("sc-24214"),
+        ),
+        CandleImageRefusal::MinimaxH3ImageSurface => UnsupportedReason::new(
+            Some(model),
+            "MiniMax-H3-Image request outside text-to-image and edit",
+            &format!(
+                "MiniMax-H3-Image serves text-to-image and edit from up to 16 ordered reference \
+                 images (LoRAs and tiers included) — no control, pose, multi-phase schedule, hires \
+                 fix, or image-to-image / character mode, on either backend. This request (mode \
+                 {mode:?}) carries one of those, so it is refused rather than rendered with the \
+                 carrier silently dropped.{remediation}{also}",
+                remediation = if also.is_empty() {
+                    " Re-submit as text_to_image or edit_image without it and the same prompt routes."
+                } else {
+                    ""
+                }
+            ),
+            Some("SW-7100"),
         ),
         CandleImageRefusal::QuantTier => {
             let bits = candle_requested_quant_bits(payload).unwrap_or_default();
@@ -1130,6 +1232,9 @@ pub(crate) fn classify_image_gap(payload: &Map<String, Value>) -> UnsupportedRea
     let Some(model) = payload.get("model").and_then(Value::as_str) else {
         return UnsupportedReason::new(None, "image generation", "no model specified.", None);
     };
+    if let Some(reason) = retired_image_reason(model) {
+        return reason;
+    }
     if !MLX_ROUTED_MODELS.contains(&model) {
         // No whole-model legacy-only image family remains: every one was ported to MLX and moved
         // into `MLX_ROUTED_MODELS`, so anything reaching here is an unported model with no port
@@ -1194,12 +1299,10 @@ pub(crate) fn classify_image_gap(payload: &Map<String, Value>) -> UnsupportedRea
             None,
         ),
         model if SENSENOVA_MODEL_IDS.contains(&model) => {
-            let has_poses = payload
-                .get("advanced")
-                .and_then(Value::as_object)
-                .and_then(|advanced| advanced.get("poses"))
-                .and_then(Value::as_array)
-                .is_some_and(|poses| !poses.is_empty());
+            let has_poses = matches!(
+                crate::resolved_options::RouteOptionFacts::from_payload_syntax(payload).poses,
+                crate::resolved_options::RouteField::Valid(count) if count > 0
+            );
             if has_poses {
                 UnsupportedReason::new(
                     Some(model),
@@ -1233,6 +1336,14 @@ pub(crate) fn classify_image_gap(payload: &Map<String, Value>) -> UnsupportedRea
             "PuLID-FLUX without a character reference",
             "PuLID-FLUX runs on MLX for character_image with a referenceAssetId (the reference face drives the identity injection); a non-character / reference-less job has no PuLID-FLUX path.",
             None,
+        ),
+        // SW-7100 / SW-7101: MiniMax-H3-Image renders text-to-image and the ordered-reference edit.
+        // Mirrors `minimax_h3_image_mlx_eligible`.
+        "minimax_h3_image" => UnsupportedReason::new(
+            Some(model),
+            "MiniMax-H3-Image request outside text-to-image and edit",
+            "MiniMax-H3-Image renders text-to-image and edits from up to 16 ordered reference images (with LoRAs), but takes no control, pose, multi-phase schedule or hires fix, and no image-to-image or character mode.",
+            Some("SW-7101"),
         ),
         // Kolors (epic 3090) runs its full surface on MLX now — T2I (sc-3875), img2img (sc-4765),
         // the IP-Adapter-Plus reference (sc-4767) and the strict-pose tier (sc-4766 / engine sc-5012)
@@ -1387,6 +1498,36 @@ pub fn convert_artifact_required_here(converter: &str) -> bool {
     } else {
         CANDLE_NATIVE_CONVERTERS.contains(&converter)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn converter_policy_covers_shipped_products_and_preserves_platform_fallbacks() {
+    for spec in crate::registry::builtin_model_specs() {
+        if let Some(converter) = spec
+            .product
+            .fields
+            .get("mlx")
+            .and_then(|mlx| mlx.get("converter"))
+            .and_then(Value::as_str)
+        {
+            assert!(
+                NATIVE_CONVERTERS.contains(&converter),
+                "{} declares unknown converter {converter}",
+                spec.product.id
+            );
+        }
+    }
+    for converter in CANDLE_NATIVE_CONVERTERS {
+        assert!(NATIVE_CONVERTERS.contains(converter));
+    }
+    assert!(!convert_artifact_required_here("not_a_converter"));
+    assert!(convert_artifact_required_here("supra2_img"));
+    assert_eq!(
+        convert_artifact_required_here("anima_quant"),
+        cfg!(target_os = "macos")
+    );
+    assert!(convert_artifact_required_here("flux2_klein_diffusers"));
 }
 
 /// `model_convert` is supported for the in-process Rust converters enumerated in

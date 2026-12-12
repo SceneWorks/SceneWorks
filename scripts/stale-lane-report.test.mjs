@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { rustFacadeSources, rustFacadeSource } from "./lib/rust-facade-source.mjs";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -27,12 +26,11 @@ import {
   planLaneCoverage,
   rankLanes,
   recommendedMlxT2iLanes,
-  runEntryName,
 } from "./stale-lane-report.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const RUST_POLICY_PATH = path.join(ROOT, "crates", "sceneworks-worker", "src", "ladder_margin_policy.rs");
-const MANIFEST_PATH = path.join(ROOT, "config", "manifests", "builtin.models.jsonc");
+const MANIFEST_PATH = path.join(ROOT, "config", "manifests", "registry", "evidence.json");
 
 const digest = (seed) => seed.repeat(64).slice(0, 64);
 const LIVE_MLX = digest("a");
@@ -68,43 +66,18 @@ function record({
 }
 
 /**
- * A synthetic adapter binary source whose `run()` dispatches exactly `providers` (sc-18212).
- *
- * The shape matters: `adapterCapturableProviders` anchors on the shared refusal phrase and parses
- * the surrounding match arms, so this fixture exercises the REAL parser end to end — string-literal
- * arms, an ALL_CAPS const arm when a provider is spelled `NAME=value`, and a lowercase fallback
- * binding carrying the refusal.
- *
- * sc-22737: the fixture also carries a `main`, because the bespoke pre-gate scan derives WHICH
- * function is the run entry from `main`'s `"run"` arm rather than trusting a name — a guard that
- * looks like a pre-gate inside a function reached THROUGH a gate (`run_qwen_provider`'s VAE probe)
- * is not one. `entry` names the function `main` routes to when the pre-gates live outside `run`.
+ * A synthetic `sga.capabilities/2` capability export whose registered media routes are exactly
+ * `providers` (`routes`, optional `feature_routes`, `transforms`, and `audio_routes`).
  */
-function adapterSource(providers, { extra = "", entry = "run" } = {}) {
-  const consts = [];
-  const arms = providers.map((provider) => {
-    const named = /^([A-Z][A-Z0-9_]*)=(.+)$/.exec(provider);
-    if (!named) return `        "${provider}" => run_arm(request),`;
-    consts.push(`const ${named[1]}: &str = "${named[2]}";`);
-    return `        ${named[1]} => run_arm(request),`;
-  });
-  return `${consts.join("\n")}
-fn run(request: &Value) -> Result<Value, String> {
-    match provider {
-${arms.join("\n")}
-        other => Err(format!(
-            "synthetic five-rung calibration does not implement provider {other:?}"
-        )),
-    }
-}
-fn main() {
-    let response = match protocol::action(&request).unwrap() {
-        "probe" => probe(),
-        "run" => ${entry}(&request),
-        other => Err(format!("unsupported action {other:?}")),
-    };
-}
-${extra}`;
+function adapterSource(providers, { featureRoutes = [], transforms = [], audioRoutes = [] } = {}) {
+  const mapOf = (ids) => Object.fromEntries(ids.map((id) => [id, {}]));
+  return {
+    schema_version: "sga.capabilities/2",
+    routes: mapOf(providers),
+    feature_routes: mapOf(featureRoutes),
+    transforms: mapOf(transforms),
+    audio_routes: mapOf(audioRoutes),
+  };
 }
 
 /**
@@ -724,13 +697,6 @@ test("a closure table derived at an older pin still grades, but a malformed one 
     await mkdir(path.dirname(path.join(scratch, relative)), { recursive: true });
     await copyFile(path.join(ROOT, relative), path.join(scratch, relative));
   }
-  for (const entry of [SOURCE_PATHS.mlxAdapter, SOURCE_PATHS.candleAdapter]) {
-    for (const owner of await rustFacadeSources(path.join(ROOT, entry))) {
-      const relative = path.relative(ROOT, owner.path);
-      await mkdir(path.dirname(path.join(scratch, relative)), { recursive: true });
-      await copyFile(owner.path, path.join(scratch, relative));
-    }
-  }
   const writeClosures = (value) =>
     writeFile(path.join(scratch, SOURCE_PATHS.closures), JSON.stringify(value, null, 2));
 
@@ -761,425 +727,53 @@ test("a closure table derived at an older pin still grades, but a malformed one 
   assert.equal(empty.totals.declaredLanes, 0, "no declarations is a report, not a refusal");
 });
 
-test("capturability is parsed from the dispatch arms — literals, consts, and no test scaffolding", () => {
-  const source = adapterSource(["alpha", "Z_PROVIDER=zeta"], {
-    extra: `
-#[cfg(test)]
-mod tests {
-    // The phrase appears in test prose too: "five-rung calibration does not implement provider".
-    fn pins_the_refusal() {
-        let expected = format!("five-rung calibration does not implement provider {p:?}");
-        let ghost = match p { "phantom_provider" => 1, _ => 0 };
-    }
-}
-`,
-  });
-  assert.deepEqual(adapterCapturableProviders(source, "synthetic"), ["alpha", "zeta"]);
-});
-
-test("a provider is capturable only if EVERY dispatch gate admits it", () => {
-  // The candle adapter dispatches twice (entry dispatch and generator loading); a provider present
-  // in one match but missing from the other cannot complete a capture and must not be reported
-  // capturable.
-  const source = `
-fn entry(request: &Value) -> Result<&'static str, String> {
-    match planned_provider(request)? {
-        "alpha" => Ok(ALPHA_PATH),
-        "beta" => Ok(BETA_PATH),
-        provider => Err(format!(
-            "synthetic five-rung calibration does not implement provider {provider:?}"
-        )),
-    }
-}
-fn load(request: &Value) -> Result<Loaded, String> {
-    match planned_provider(request)? {
-        "alpha" => Ok(load_alpha()),
-        provider => {
-            return Err(format!(
-                "synthetic five-rung calibration does not implement provider {provider:?}"
-            ))
-        }
-    }
-}
-`;
-  assert.deepEqual(adapterCapturableProviders(source, "synthetic"), ["alpha"]);
-});
-
-// sc-22729: the counterpart rule. A BESPOKE arm — one whose crate registers no generator, so the
-// adapter dispatches it with an early `if provider == <ID> { return … }` before the gated matches —
-// never reaches those gates, and intersecting them out reported a real working arm as
-// "uncapturable". `candle:instantid` (sc-22729) and `candle:ltx_2_5_distilled` (sc-22725) are both
-// dispatched that way; before this, a capture host booked for either was reported as wasted.
-test("a bespoke arm dispatched before the gated matches is capturable, not intersected away", () => {
-  const source = `
-const BESPOKE_ID: &str = "gamma";
-fn run(request: &Value) -> Result<Value, String> {
-    if provider == BESPOKE_ID {
-        return run_gamma(request);
-    }
-    if provider == "delta" {
-        return run_delta(request);
-    }
-    match planned_provider(request)? {
-        "alpha" => Ok(ALPHA_PATH),
-        provider => Err(format!(
-            "synthetic five-rung calibration does not implement provider {provider:?}"
-        )),
-    }
-}
-fn load(request: &Value) -> Result<Loaded, String> {
-    match planned_provider(request)? {
-        "alpha" => Ok(load_alpha()),
-        provider => {
-            return Err(format!(
-                "synthetic five-rung calibration does not implement provider {provider:?}"
-            ))
-        }
-    }
-}
-fn main() {
-    let response = match protocol::action(&request).unwrap() {
-        "run" => run(&request),
-        other => Err(format!("unsupported action {other:?}")),
-    };
-}
-`;
-  assert.deepEqual(adapterCapturableProviders(source, "synthetic"), ["alpha", "delta", "gamma"]);
-  // An unresolvable bespoke id is loud, exactly as an unresolvable gate arm is — never guessed.
-  assert.throws(
-    () => adapterCapturableProviders(source.replace("BESPOKE_ID: &str", "BESPOKE_ID: &u32"), "synthetic"),
-    /bespoke dispatch on BESPOKE_ID does not resolve to a &str const/,
-  );
-});
-
-// sc-22726. A BLOCK-bodied match arm carries no trailing comma after rustfmt, and this parser used
-// to split arms on depth-0 commas only — so a braced arm in the middle of a dispatch swallowed the
-// NEXT arm's pattern and silently dropped a real provider from the capturable set. The report then
-// read that lane as "NO ARM" and would have sent an operator to build an arm that already existed.
-// An arm now also ends at the depth-0 `}` that closes its block body, so every arm survives.
-test("a block-bodied arm in the middle of a dispatch does not swallow the arm after it", () => {
-  const source = `
-fn entry(request: &Value) -> Result<&'static str, String> {
-    match planned_provider(request)? {
-        "alpha" => Ok(ALPHA_PATH),
-        "bespoke" => Ok(BESPOKE_PATH),
-        "zeta" => Ok(ZETA_PATH),
-        provider => Err(format!(
-            "synthetic five-rung calibration does not implement provider {provider:?}"
-        )),
-    }
-}
-fn load(request: &Value) -> Result<Loaded, String> {
-    match planned_provider(request)? {
-        "alpha" => Ok(load_alpha()),
-        "bespoke" => {
-            return Err("bespoke is served by its own arm".to_owned())
-        }
-        "zeta" => Ok(load_zeta()),
-        provider => Err(format!(
-            "synthetic five-rung calibration does not implement provider {provider:?}"
-        )),
-    }
-}
-`;
-  assert.deepEqual(
-    adapterCapturableProviders(source, "synthetic"),
-    ["alpha", "bespoke", "zeta"],
-    "the braced arm must not consume the `zeta` arm that follows it",
-  );
-  // A block body that is itself followed by a comma (`=> { ... },`, the hand-written spelling)
-  // must not produce a phantom empty arm either.
-  assert.deepEqual(
-    adapterCapturableProviders(
-      source.replace(
-        `            return Err("bespoke is served by its own arm".to_owned())
-        }`,
-        `            return Err("bespoke is served by its own arm".to_owned())
-        },`,
-      ),
-      "synthetic",
-    ),
-    ["alpha", "bespoke", "zeta"],
-  );
-  // The expression-bodied spelling (`=> return Err(...),`) keeps its comma, so every arm survives.
-  assert.deepEqual(
-    adapterCapturableProviders(
-      source.replace(
-        `        "bespoke" => {
-            return Err("bespoke is served by its own arm".to_owned())
-        }`,
-        `        "bespoke" => return Err("bespoke is served by its own arm".to_owned()),`,
-      ),
-      "synthetic",
-    ),
-    ["alpha", "bespoke", "zeta"],
-  );
-});
-
-// sc-22734. A family whose several engine ids share ONE arm body is spelled as a Rust OR-PATTERN
-// (`SENSENOVA_ID | SENSENOVA_FAST_ID`). The parser used to see the whole alternation as a single
-// pattern, match none of its shapes, and throw — so adding a shared arm to an adapter made the
-// WHOLE report unbuildable rather than reporting one more capturable lane.
-test("an or-pattern arm admits every engine id it names, by literal or by const", () => {
-  const source = `
-const SENSENOVA_ID: &str = "sensenova_u1_8b";
-const SENSENOVA_FAST_ID: &str = "sensenova_u1_8b_fast";
-fn entry(request: &Value) -> Result<&'static str, String> {
-    match planned_provider(request)? {
-        "alpha" => Ok(ALPHA_PATH),
-        SENSENOVA_ID | SENSENOVA_FAST_ID => sensenova_arm(request),
-        provider => Err(format!(
-            "synthetic five-rung calibration does not implement provider {provider:?}"
-        )),
-    }
-}
-`;
-  assert.deepEqual(
-    adapterCapturableProviders(source, "synthetic"),
-    ["alpha", "sensenova_u1_8b", "sensenova_u1_8b_fast"],
-  );
-  // The literal spelling, and rustfmt's leading-`|` multi-line spelling, resolve identically.
-  assert.deepEqual(
-    adapterCapturableProviders(
-      source.replace(
-        "SENSENOVA_ID | SENSENOVA_FAST_ID =>",
-        '| "sensenova_u1_8b"\n        | "sensenova_u1_8b_fast" =>',
-      ),
-      "synthetic",
-    ),
-    ["alpha", "sensenova_u1_8b", "sensenova_u1_8b_fast"],
-  );
-  // An alternative is held to exactly the rules a lone pattern is: an undeclared const inside an
-  // or-pattern is still refused by name rather than silently dropped.
-  assert.throws(
-    () => adapterCapturableProviders(
-      source.replace("SENSENOVA_FAST_ID =>", "UNDECLARED_CONST =>"),
-      "synthetic",
-    ),
-    /UNDECLARED_CONST does not resolve to a &str const/,
-  );
-});
-
-// sc-22736. A VIDEO arm is dispatched by `run()` BEFORE the shared still gates — the LTX-2.5 shape
-// (`if provider == LTX25_ID { return … }`) and the Wan/SCAIL-2 shape (`if matches!(provider, A | B)
-// { return module::run(request); }`) — so it appears in NO refusal-carrying match and the
-// intersection rule alone reported every such lane `uncapturable` (candle:ltx_2_5_distilled,
-// candle:qwen_image_edit, and all four Wan/SCAIL-2 lanes). Mutations this kills: dropping the
-// bespoke-pre-gate union; matching the guard without the `return …(request)` tail (a plain
-// `if provider == X { … }` branch is not a dispatch); hiding the ids behind a helper call.
-test("a bespoke pre-gate routed before the shared gates makes its providers capturable", () => {
-  const source = adapterSource(["alpha"], {
-    entry: "run_entry",
-    extra: `
-const VIDEO_ID: &str = "video";
-const WAN_A_ID: &str = "wan_a";
-const WAN_B_ID: &str = "wan_b";
-fn run_entry(request: &Value) -> Result<Value, String> {
-    let provider = planned_provider(request)?;
-    if provider == VIDEO_ID {
-        return run_video_capture(request);
-    }
-    if matches!(
-        provider,
-        WAN_A_ID | WAN_B_ID | "literal_arm"
-    ) {
-        return wan_module::run(request);
-    }
-    // Not a dispatch: no early return on the request.
-    if provider == "not_dispatched" {
-        log(provider);
-    }
-    plain(request)
-}
-`,
+test("capturability is derived from typed sga.capabilities/2 media routes (excluding audio_routes)", () => {
+  const capability = adapterSource(["alpha", "zeta"], {
+    featureRoutes: ["beta_control"],
+    transforms: ["gamma_upscale"],
+    audioRoutes: ["yue2"],
   });
   assert.deepEqual(
-    adapterCapturableProviders(source, "synthetic"),
-    ["alpha", "literal_arm", "video", "wan_a", "wan_b"],
+    adapterCapturableProviders(capability, "synthetic"),
+    ["alpha", "beta_control", "gamma_upscale", "zeta"],
   );
-  // sc-22737, MUTATION and behaviour change: a guard whose ids live behind a helper call used to be
-  // silently skipped, which reported a shipped arm's lanes as uncapturable. It now THROWS by shape.
-  assert.throws(
-    () =>
-      adapterCapturableProviders(
-        adapterSource(["alpha"], {
-          entry: "run_entry",
-          extra: `
-fn run_entry(request: &Value) -> Result<Value, String> {
-    if wan_module::implements(provider) {
-        return wan_module::run(request);
-    }
-    plain(request)
-}
-`,
-        }),
-        "synthetic",
-      ),
-    /guard shape this parser does not read/,
-  );
-  // An unresolved const in a pre-gate is loud, like an unresolved match arm.
-  assert.throws(
-    () =>
-      adapterCapturableProviders(
-        adapterSource(["alpha"], {
-          entry: "run_entry",
-          extra: `
-fn run_entry(request: &Value) -> Result<Value, String> {
-    if provider == GHOST_ID {
-        return run_ghost(request);
-    }
-    plain(request)
-}
-`,
-        }),
-        "synthetic",
-      ),
-    /bespoke dispatch on GHOST_ID does not resolve to a &str const/,
-  );
-});
-
-// sc-22737. Two more guard shapes ship in `candle.rs` and neither was read, so four working candle
-// lanes — `ltx_2_3_distilled`, `minimax_h3`, `sensenova_u1_8b`, `sensenova_u1_8b_fast` — were
-// reported "no adapter arm can serve these", the exact false negative the pre-gate union exists to
-// prevent. Each mutation below (drop the `||` chain, drop the `if let` form, break the arm table)
-// puts those lanes back to uncapturable or reds the parse.
-test("an ||-chained guard and an arm-table pre-gate both name their providers", () => {
-  const source = adapterSource(["alpha"], {
-    entry: "run_entry",
-    extra: `
-const SENSENOVA_ID: &str = "sensenova";
-const SENSENOVA_FAST_ID: &str = "sensenova_fast";
-const LTX23_ID: &str = "ltx_2_3_distilled";
-const MINIMAX_ID: &str = "minimax_h3";
-const LTX23_ARM: Arm = Arm {
-    engine_id: LTX23_ID,
-    model_id: "ltx_2_3",
-};
-const MINIMAX_ARM: Arm = Arm {
-    engine_id: MINIMAX_ID,
-    model_id: "minimax_h3",
-};
-const VIDEO_ARMS: [Arm; 2] = [LTX23_ARM, MINIMAX_ARM];
-fn video_arm(request: &Value) -> Result<Option<Arm>, String> {
-    let provider = planned_provider(request)?;
-    if !VIDEO_ARMS.iter().any(|arm| arm.engine_id == provider) {
-        return Ok(None);
-    }
-    VIDEO_ARMS.iter().copied().find(|arm| arm.engine_id == provider).map(Some).ok_or_else(|| "no".to_owned())
-}
-fn run_entry(request: &Value) -> Result<Value, String> {
-    let provider = planned_provider(request)?;
-    if provider == SENSENOVA_ID || provider == SENSENOVA_FAST_ID {
-        return run_sensenova_capture(request);
-    }
-    if let Some(arm) = video_arm(request)? {
-        return run_video_capture(request, arm);
-    }
-    plain(request)
-}
-`,
-  });
   assert.deepEqual(
-    adapterCapturableProviders(source, "synthetic"),
-    ["alpha", "ltx_2_3_distilled", "minimax_h3", "sensenova", "sensenova_fast"],
-  );
-  // MUTATION: the arm table loses an element's `engine_id`. The pre-gate can no longer say which
-  // providers it serves, and refuses rather than reporting the survivors.
-  assert.throws(
-    () => adapterCapturableProviders(source.replace("    engine_id: MINIMAX_ID,\n", ""), "synthetic"),
-    /element MINIMAX_ARM declares no engine_id/,
-  );
-  // MUTATION: the helper stops iterating a single const table, so which providers it answers `Some`
-  // for is no longer derivable from the source.
-  assert.throws(
-    () => adapterCapturableProviders(source.replaceAll("VIDEO_ARMS.iter()", "arm_table().iter()"), "synthetic"),
-    /iterates 0 const arm tables/,
-  );
-  // The `if let` binding must be the one the dispatch forwards; anything else is a shape this
-  // parser has not been taught, not a pre-gate to guess about.
-  assert.throws(
-    () => adapterCapturableProviders(source.replace("run_video_capture(request, arm)", "run_video_capture(request, other)"), "synthetic"),
-    /guard shape this parser does not read/,
+    adapterCapturableProviders(JSON.stringify(capability), "synthetic"),
+    ["alpha", "beta_control", "gamma_upscale", "zeta"],
   );
 });
 
-// A guard that opens `run_qwen_provider` (`if protocol::expected_failure(request) { return
-// run_qwen_vae_probe(request); }`) has the exact shape of a pre-gate and is NOT one — that function
-// is reached only through the shared gate. The scan is therefore bounded by the run entry `main`
-// names, and by the first gate inside it.
-test("the pre-gate scan is bounded by the run entry main names and by the first gate", () => {
-  const withDownstreamGuard = adapterSource(["alpha"], {
-    extra: `
-fn run_downstream(request: &Value) -> Result<Value, String> {
-    if protocol::expected_failure(request) {
-        return run_probe(request);
-    }
-    plain(request)
-}
-`,
-  });
-  // `main` routes "run" to `run`, so the guard inside `run_downstream` is never scanned.
-  assert.deepEqual(adapterCapturableProviders(withDownstreamGuard, "synthetic"), ["alpha"]);
-  // MUTATION: make it the entry, and the same guard is refused by shape.
-  assert.throws(
-    () => adapterCapturableProviders(withDownstreamGuard.replace('"run" => run(&request)', '"run" => run_downstream(&request)'), "synthetic"),
-    /guard shape this parser does not read/,
-  );
-  // A `main` with no "run" arm leaves the scan with no entry to be exhaustive over: loud, not empty.
-  assert.throws(
-    () => adapterCapturableProviders(withDownstreamGuard.replace('"run" => run(&request),', ""), "synthetic"),
-    /declares no "run" => <entry>\(&request\) arm/,
-  );
-});
-
-// The shapes above are fixtures; this is the shipped source. Both adapter bins must expose a run
-// entry the scan can find, and every pre-gate in it must parse — a rename or a new guard shape reds
-// here rather than quietly shrinking the capturable set.
-/// This is the assertion that grades a NEW pre-gate against the real adapters. sc-22738 added one
-/// to `mlx.rs#run` that REFUSES rather than dispatches — the measured lower-bound capture refusal,
-/// `if let Some(refusal) = … { return Err(refusal); }` — and the candidate test for a pre-gate was a
-/// bare `if let Some(`, so it threw here as an unreadable dispatch shape even though this parser's
-/// own rule says `return Err(…)` is a refusal. The candidate now requires an actual dispatch, and
-/// this test is what proves a refusing pre-gate leaves all 20+ real arms readable behind it.
-test("both shipped adapter bins expose a resolvable run entry whose pre-gates all parse", async () => {
-  for (const bin of ["mlx", "candle"]) {
-    const source = await rustFacadeSource(path.join(ROOT, `crates/sceneworks-memory-adapter/src/bin/${bin}.rs`));
-    const providers = adapterCapturableProviders(source, `${bin}.rs`);
-    assert.ok(providers.length > 20, `${bin}.rs dispatches ${providers.length} providers`);
-    assert.equal(runEntryName(source, `${bin}.rs`), "run");
+test("both shipped SGA capability exports expose registered media routes for the generic adapters", async () => {
+  for (const relative of [SOURCE_PATHS.mlxCapabilities, SOURCE_PATHS.candleCapabilities]) {
+    const raw = await readFile(path.join(ROOT, relative), "utf8");
+    const providers = adapterCapturableProviders(raw, relative);
+    assert.ok(providers.length > 20, `${relative} exposes ${providers.length} capturable routes`);
   }
-  // The four lanes sc-22737 unblocked, named: each is served by a pre-gate shape the parser now
-  // reads, and each read "uncapturable" before it did.
   const candle = adapterCapturableProviders(
-    await rustFacadeSource(path.join(ROOT, "crates/sceneworks-memory-adapter/src/bin/candle.rs")),
-    "candle.rs",
+    await readFile(path.join(ROOT, SOURCE_PATHS.candleCapabilities), "utf8"),
+    SOURCE_PATHS.candleCapabilities,
   );
   for (const provider of ["ltx_2_3_distilled", "minimax_h3", "sensenova_u1_8b", "sensenova_u1_8b_fast"]) {
-    assert.ok(candle.includes(provider), `candle.rs dispatches ${provider} through a bespoke pre-gate`);
+    assert.ok(candle.includes(provider), `candle-cuda.json registers ${provider}`);
   }
 });
 
-test("losing the dispatch anchor is loud, never an empty (or full) capturable set", () => {
+test("malformed or empty capability exports fail closed, never yielding an empty capturable set", () => {
   assert.throws(
-    () => adapterCapturableProviders("fn run() -> u32 { 42 }", "synthetic"),
-    /no provider dispatch found/,
+    () => adapterCapturableProviders("not json", "synthetic"),
+    /invalid JSON capability export/,
   );
   assert.throws(
-    () =>
-      adapterCapturableProviders(
-        `fn run(r: &Value) -> Result<Value, String> {
-    match provider {
-        UNDECLARED_CONST => run_arm(r),
-        other => Err(format!("five-rung calibration does not implement provider {other:?}")),
-    }
-}`,
-        "synthetic",
-      ),
-    /does not resolve to a &str const/,
+    () => adapterCapturableProviders({ schema_version: "legacy/1", routes: { alpha: {} } }, "synthetic"),
+    /sga\.capabilities\/2/,
+  );
+  assert.throws(
+    () => adapterCapturableProviders({ schema_version: "sga.capabilities/2", routes: {} }, "synthetic"),
+    /lists no capturable media routes/,
   );
   assert.throws(
     () => buildStaleLaneReport({ ...twoLaneFixture(), adapterSources: { mlx: adapterSource(["alpha"]) } }),
-    /needs both adapter sources/,
+    /needs both SGA capability exports/,
   );
 });
 

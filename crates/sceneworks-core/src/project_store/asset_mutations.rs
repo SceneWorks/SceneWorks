@@ -447,7 +447,7 @@ impl ProjectStore {
                 "Asset sidecar path must be project-relative".to_owned(),
             ));
         }
-        self.inherit_model_provenance(&project_path, &mut asset)?;
+        self.inherit_model_provenance(project_id, &mut asset)?;
         let asset_id = required_str(&asset, "id")?;
         if !is_safe_id(asset_id) {
             return Err(ProjectStoreError::BadRequest(
@@ -547,23 +547,114 @@ impl ProjectStore {
         asset_id: &str,
         permanent: bool,
     ) -> ProjectStoreResult<AssetMutationResult> {
-        let (project_path, _project_guard) = self.lock_project(project_id)?;
-        let sidecar_path = self.find_asset_sidecar(&project_path, asset_id)?;
-        let sidecar_rel = relative_string(&project_path, &sidecar_path)?;
+        let outcome = self
+            .purge_assets(project_id, &[asset_id.to_owned()], permanent)?
+            .pop()
+            .map_or(AssetPurgeOutcome::NotFound, |(_, outcome)| outcome);
+        match outcome {
+            AssetPurgeOutcome::NotFound => {
+                Err(ProjectStoreError::NotFound("Asset not found".to_owned()))
+            }
+            AssetPurgeOutcome::Failed(error) => Err(error),
+            outcome => Ok(AssetMutationResult {
+                id: asset_id.to_owned(),
+                status: outcome.status().to_owned(),
+            }),
+        }
+    }
+
+    /// Purge many assets in one operation (Empty Trash). Same semantics per asset as
+    /// [`Self::purge_asset`], but the recoverable path makes ONE OS-trash call for
+    /// the whole batch instead of one per asset (the Windows shell costs ~150 ms per
+    /// call, which made emptying a large Trashcan take minutes), and the index rows
+    /// are dropped in one transaction. Returns one outcome per distinct id, in
+    /// request order; an error that is not specific to one asset (unknown project,
+    /// index failure) fails the whole call.
+    pub fn purge_assets(
+        &self,
+        project_id: &str,
+        asset_ids: &[String],
+        permanent: bool,
+    ) -> ProjectStoreResult<Vec<(String, AssetPurgeOutcome)>> {
+        if asset_ids.len() > MAX_ASSET_PURGE_BATCH {
+            return Err(ProjectStoreError::BadRequest(format!(
+                "At most {MAX_ASSET_PURGE_BATCH} assets can be purged per request"
+            )));
+        }
+        let (project_path, project_guard) = self.lock_project(project_id)?;
+        let project_root = fs::canonicalize(&project_path)?;
+        let mut outcomes: Vec<(String, Option<AssetPurgeOutcome>)> = Vec::new();
+        let mut targets: Vec<(usize, PurgeTarget)> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for asset_id in asset_ids {
+            if !seen.insert(asset_id.as_str()) {
+                continue;
+            }
+            let slot = outcomes.len();
+            let outcome = match self.resolve_purge_target(&project_path, &project_root, asset_id) {
+                Ok(Some(target)) => {
+                    targets.push((slot, target));
+                    None
+                }
+                Ok(None) => Some(AssetPurgeOutcome::NotFound),
+                Err(error) => Some(AssetPurgeOutcome::Failed(error)),
+            };
+            outcomes.push((asset_id.clone(), outcome));
+        }
+        if permanent {
+            self.purge_targets_permanently(&project_path, &targets, &mut outcomes)?;
+            drop(project_guard);
+        } else {
+            self.purge_targets_to_os_trash(
+                project_id,
+                &project_path,
+                project_guard,
+                targets,
+                &mut outcomes,
+            )?;
+        }
+        Ok(outcomes
+            .into_iter()
+            .map(|(id, outcome)| {
+                let outcome = outcome.unwrap_or_else(|| {
+                    AssetPurgeOutcome::Failed(ProjectStoreError::Conflict(
+                        "Asset purge did not complete".to_owned(),
+                    ))
+                });
+                (id, outcome)
+            })
+            .collect())
+    }
+
+    /// Resolve and validate everything a purge may delete or trash for `asset_id`.
+    /// `None` when the asset does not exist. Caller holds the project lock.
+    fn resolve_purge_target(
+        &self,
+        project_path: &Path,
+        project_root: &Path,
+        asset_id: &str,
+    ) -> ProjectStoreResult<Option<PurgeTarget>> {
+        let sidecar_path = match self.find_asset_sidecar(project_path, asset_id) {
+            Ok(path) => path,
+            Err(ProjectStoreError::NotFound(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let sidecar_rel = relative_string(project_path, &sidecar_path)?;
         if !is_safe_relative_path(&sidecar_rel) {
             return Err(ProjectStoreError::BadRequest(
                 "Asset sidecar path must be project-relative".to_owned(),
             ));
         }
-        let sidecar_path = confined_deletion_target(&project_path, &sidecar_rel, "Asset sidecar")?;
+        let sidecar_path = confined_deletion_target(project_path, &sidecar_rel, "Asset sidecar")?;
         let asset = read_json(&sidecar_path)?;
         let media_rel = asset
             .pointer("/file/path")
             .and_then(Value::as_str)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .to_owned();
         // The sidecar is durable, externally writable project state. Validate its
         // media path before constructing any deletion or trash target from it.
-        if !media_rel.is_empty() && !is_safe_relative_path(media_rel) {
+        if !media_rel.is_empty() && !is_safe_relative_path(&media_rel) {
             return Err(ProjectStoreError::BadRequest(
                 "Asset media path must be project-relative".to_owned(),
             ));
@@ -572,8 +663,8 @@ impl ProjectStore {
             None
         } else {
             Some(confined_deletion_target(
-                &project_path,
-                media_rel,
+                project_path,
+                &media_rel,
                 "Asset media",
             )?)
         };
@@ -588,12 +679,23 @@ impl ProjectStore {
             None
         } else {
             Some(confined_deletion_target(
-                &project_path,
+                project_path,
                 preview_rel,
                 "Asset preview",
             )?)
         };
-        let project_root = fs::canonicalize(&project_path)?;
+        let original = if asset
+            .pointer("/file/hasOriginalUpload")
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            Some(super::uploads::original_upload_path(
+                project_path,
+                asset_id,
+            )?)
+        } else {
+            None
+        };
         let trash_dir = project_root.join("trash");
         let asset_trash_dir = sidecar_path
             .parent()
@@ -602,70 +704,577 @@ impl ProjectStore {
                     && parent.parent() == Some(trash_dir.as_path())
             })
             .map(Path::to_path_buf);
-        if !permanent {
-            // Move the asset's footprint to the OS trash rather than unlinking it. When
-            // the asset already lives in `trash/<id>/`, trash that directory in one shot;
-            // otherwise trash the media file and sidecar directly.
-            let mut targets: Vec<PathBuf> = if let Some(dir) = asset_trash_dir.clone() {
-                vec![dir]
-            } else {
-                let mut targets = Vec::new();
-                if let Some(media_path) = media_path
+        Ok(Some(PurgeTarget {
+            asset_id: asset_id.to_owned(),
+            sidecar_path,
+            media_rel,
+            media_path,
+            preview_path,
+            original,
+            asset_trash_dir,
+        }))
+    }
+
+    /// Delete the targets' footprints outright and drop their records, all under the
+    /// project lock the caller holds.
+    fn purge_targets_permanently(
+        &self,
+        project_path: &Path,
+        targets: &[(usize, PurgeTarget)],
+        outcomes: &mut [(String, Option<AssetPurgeOutcome>)],
+    ) -> ProjectStoreResult<()> {
+        if targets.is_empty() {
+            return Ok(());
+        }
+        let index_mutation = AssetIndexMutation::begin(project_path)?;
+        let mut purged = Vec::new();
+        let mut clean = true;
+        for (slot, target) in targets {
+            outcomes[*slot].1 = Some(match target.remove_permanently(project_path) {
+                Ok(()) => {
+                    purged.push(target.asset_id.as_str());
+                    AssetPurgeOutcome::Purged
+                }
+                Err(error) => {
+                    clean = false;
+                    AssetPurgeOutcome::Failed(error)
+                }
+            });
+        }
+        CharacterStore::new(&self.data_dir, project_path.to_path_buf())
+            .remove_assets_references(&purged)?;
+        purge_asset_records(project_path, &purged)?;
+        // A failed removal can leave part of an asset's footprint on disk: keep the
+        // dirty marker so the next read reconciles the index with what is left.
+        if clean {
+            index_mutation.commit();
+        }
+        Ok(())
+    }
+
+    /// Move the targets' footprints to the OS trash in one call with the project lock
+    /// released, then retake the lock to drop the records of the assets that went.
+    fn purge_targets_to_os_trash(
+        &self,
+        project_id: &str,
+        project_path: &Path,
+        project_guard: ReentrantMutexGuard<'static, ()>,
+        targets: Vec<(usize, PurgeTarget)>,
+        outcomes: &mut [(String, Option<AssetPurgeOutcome>)],
+    ) -> ProjectStoreResult<()> {
+        if targets.is_empty() {
+            return Ok(());
+        }
+        // The OS trash call is unbounded: the Windows shell can take seconds per
+        // item, and it can wait on a modal "permanently delete?" prompt the trash
+        // crate requests (FOF_WANTNUKEWARNING) when an item cannot be recycled.
+        // Holding the project lock across it froze every discard, listing and
+        // poster read on the project (striped lock: sometimes others too) for as
+        // long as the shell took. Only these assets' own files move, so release
+        // the lock for the call and retake it to drop the records afterwards.
+        // The intent is the durable recovery record for that window: if the
+        // process dies after the trash call but before the records are dropped,
+        // the next read sees a stale intent and rebuilds the index from disk.
+        let asset_ids: Vec<&str> = targets
+            .iter()
+            .map(|(_, target)| target.asset_id.as_str())
+            .collect();
+        let intent = AssetPurgeIntent::record(project_path, &asset_ids)?;
+        // The shell's cost is per recycled item (~120 ms each on Windows, even in
+        // one call), so a batch first renames every asset's footprint into one
+        // staging folder (same volume, about a millisecond each) and recycles that
+        // single folder. A lone asset is recycled directly, as before.
+        let staging = if targets.len() > 1 {
+            match PurgeStaging::create(project_path) {
+                Ok(staging) => Some(staging),
+                Err(error) => {
+                    // A linked or unusable staging root: recycle the assets where
+                    // they lie (slower, never outside the project).
+                    tracing::warn!(
+                        event = "asset_purge_staging_unavailable",
+                        project_id,
+                        error = %error,
+                        "Cannot stage the purge batch; recycling its assets one by one"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        // Staging folders an interrupted batch left behind. Listed with the lock
+        // held: batches create (and register) theirs only under it.
+        let stale_staging = staging
+            .as_ref()
+            .map(PurgeStaging::stale_siblings)
+            .unwrap_or_default();
+        let mut planned: Vec<PlannedTrash> = targets
+            .into_iter()
+            .map(|(slot, target)| {
+                let trash_targets = target.os_trash_targets();
+                // Every path the trash call may remove, directory contents included:
+                // the shell can empty part of a `trash/<id>` directory and then fail,
+                // leaving the directory itself in place.
+                let footprint = asset_footprint_paths(&trash_targets);
+                let staged = staging
                     .as_ref()
-                    .filter(|path| path.exists() && path.is_file())
-                {
-                    targets.push(media_path.clone());
+                    .and_then(|staging| staging.stage(&target.asset_id, &trash_targets));
+                PlannedTrash {
+                    slot,
+                    target,
+                    trash_targets,
+                    footprint,
+                    staged,
                 }
-                if sidecar_path.exists() {
-                    targets.push(sidecar_path.clone());
-                }
-                targets
-            };
-            if let Some(preview_path) = preview_path
+            })
+            .collect();
+        drop(project_guard);
+        let trash_error =
+            recycle_planned(project_id, staging.as_ref(), &stale_staging, &mut planned);
+        let _project_guard = lock_project_files(project_path);
+        if let Some(staging) = staging {
+            staging.finish();
+        }
+
+        let mut partial = false;
+        let mut candidates = Vec::new();
+        for planned in &planned {
+            // Without an error every target went. With one, an asset whose files
+            // are all gone went too (the batch, or a concurrent purge of the same
+            // asset, moved them); one with any file left awaits a permanent delete.
+            if trash_error.is_some() && planned.footprint.iter().any(|path| path.exists()) {
+                // The trash API does not guarantee an atomic operation, across
+                // targets or within a directory. Leave the dirty marker (below)
+                // so the next read repairs a partial deletion before serving
+                // indexed rows.
+                partial |= planned.footprint.iter().any(|path| !path.exists());
+                outcomes[planned.slot].1 = Some(AssetPurgeOutcome::TrashUnavailable);
+            } else {
+                candidates.push(planned);
+            }
+        }
+        if let Some(error) = &trash_error {
+            let unavailable = planned.len() - candidates.len();
+            if unavailable > 0 {
+                tracing::warn!(
+                    event = "asset_purge_trash_failed",
+                    project_id,
+                    assets = unavailable,
+                    error = %error,
+                    "Failed to move purged assets to the OS trash; awaiting permanent-delete confirmation"
+                );
+            }
+        }
+
+        // Another request may have moved an asset while the lock was released
+        // (restored it out of the Trashcan). The sidecar we resolved was among the
+        // trashed targets, so a sidecar the index still names that exists is one
+        // we did not trash: keep that record rather than orphan its media.
+        let candidate_ids: Vec<&str> = candidates
+            .iter()
+            .map(|planned| planned.target.asset_id.as_str())
+            .collect();
+        let current_sidecars = indexed_asset_sidecar_paths(project_path, &candidate_ids)?;
+        let mut finished = Vec::new();
+        for (planned, current) in candidates.into_iter().zip(current_sidecars) {
+            if current.is_some_and(|current| current.exists()) {
+                outcomes[planned.slot].1 =
+                    Some(AssetPurgeOutcome::Failed(ProjectStoreError::Conflict(
+                        "Asset changed while it was being purged".to_owned(),
+                    )));
+            } else {
+                finished.push(planned);
+            }
+        }
+
+        if !finished.is_empty() || partial {
+            let index_mutation = AssetIndexMutation::begin(project_path)?;
+            let mut clean = !partial;
+            let mut purged = Vec::new();
+            for planned in finished {
+                outcomes[planned.slot].1 = Some(
+                    match remove_sibling_poster_no_symlinks(project_path, &planned.target.media_rel)
+                    {
+                        Ok(()) => {
+                            purged.push(planned.target.asset_id.as_str());
+                            AssetPurgeOutcome::Purged
+                        }
+                        Err(error) => {
+                            // Its files are in the OS trash already; the dirty
+                            // marker makes the next read drop the record.
+                            clean = false;
+                            AssetPurgeOutcome::Failed(error)
+                        }
+                    },
+                );
+            }
+            CharacterStore::new(&self.data_dir, project_path.to_path_buf())
+                .remove_assets_references(&purged)?;
+            purge_asset_records(project_path, &purged)?;
+            if clean {
+                index_mutation.commit();
+            }
+        }
+        intent.resolve();
+        Ok(())
+    }
+}
+
+/// Everything a purge may delete or trash for one asset, resolved and confined to
+/// the project with the project lock held.
+struct PurgeTarget {
+    asset_id: String,
+    sidecar_path: PathBuf,
+    media_rel: String,
+    media_path: Option<PathBuf>,
+    preview_path: Option<PathBuf>,
+    original: Option<PathBuf>,
+    /// The asset's own `trash/<id>/` directory, when it was discarded into one.
+    asset_trash_dir: Option<PathBuf>,
+}
+
+impl PurgeTarget {
+    /// The paths to hand the OS trash. When the asset already lives in
+    /// `trash/<id>/`, that directory goes in one shot; otherwise the media file and
+    /// sidecar go directly. A separately stored preview and original upload follow.
+    fn os_trash_targets(&self) -> Vec<PathBuf> {
+        let mut targets = if let Some(dir) = &self.asset_trash_dir {
+            vec![dir.clone()]
+        } else {
+            let mut targets = Vec::new();
+            if let Some(media_path) = self
+                .media_path
                 .as_ref()
                 .filter(|path| path.exists() && path.is_file())
             {
-                targets.push(preview_path.clone());
+                targets.push(media_path.clone());
             }
-            let index_mutation = AssetIndexMutation::begin(&project_path)?;
-            remove_sibling_poster_no_symlinks(&project_path, media_rel)?;
-            if !targets.is_empty() && trash::delete_all(&targets).is_err() {
-                // The trash API does not guarantee an atomic multi-target operation.
-                // Keep the marker so the next read repairs any partial deletion before
-                // serving indexed rows.
-                return Ok(AssetMutationResult {
-                    id: asset_id.to_owned(),
-                    status: "trash_unavailable".to_owned(),
-                });
+            if self.sidecar_path.exists() {
+                targets.push(self.sidecar_path.clone());
             }
-            CharacterStore::new(&self.data_dir, project_path.clone())
-                .remove_asset_references(asset_id)?;
-            purge_asset_record(&project_path, asset_id)?;
-            index_mutation.commit();
-            return Ok(AssetMutationResult {
-                id: asset_id.to_owned(),
-                status: "purged".to_owned(),
-            });
+            targets
+        };
+        if let Some(preview_path) = self
+            .preview_path
+            .as_ref()
+            .filter(|path| path.exists() && path.is_file())
+        {
+            targets.push(preview_path.clone());
         }
-        let index_mutation = AssetIndexMutation::begin(&project_path)?;
-        remove_sibling_poster_no_symlinks(&project_path, media_rel)?;
-        CharacterStore::new(&self.data_dir, project_path.clone())
-            .remove_asset_references(asset_id)?;
-        if let Some(media_path) = media_path.filter(|path| path.exists() && path.is_file()) {
+        if let Some(path) = self.original.as_ref().filter(|path| path.is_file()) {
+            targets.push(path.clone());
+        }
+        targets
+    }
+
+    /// Delete the footprint for good. Caller holds the project lock inside an
+    /// [`AssetIndexMutation`].
+    fn remove_permanently(&self, project_path: &Path) -> ProjectStoreResult<()> {
+        remove_sibling_poster_no_symlinks(project_path, &self.media_rel)?;
+        if let Some(media_path) = self
+            .media_path
+            .as_ref()
+            .filter(|path| path.exists() && path.is_file())
+        {
             fs::remove_file(media_path)?;
         }
-        if let Some(preview_path) = preview_path.filter(|path| path.exists() && path.is_file()) {
+        if let Some(preview_path) = self
+            .preview_path
+            .as_ref()
+            .filter(|path| path.exists() && path.is_file())
+        {
             fs::remove_file(preview_path)?;
         }
-        remove_asset_sidecar(&sidecar_path)?;
-        if let Some(parent) = asset_trash_dir {
+        if let Some(path) = self.original.as_ref().filter(|path| path.is_file()) {
+            fs::remove_file(path)?;
+        }
+        remove_asset_sidecar(&self.sidecar_path)?;
+        if let Some(parent) = &self.asset_trash_dir {
             fs::remove_dir_all(parent).ok();
         }
-        purge_asset_record(&project_path, asset_id)?;
-        index_mutation.commit();
-        Ok(AssetMutationResult {
-            id: asset_id.to_owned(),
-            status: "purged".to_owned(),
-        })
+        Ok(())
     }
+}
+
+/// One asset of a recoverable batch purge: what goes to the OS trash, and every
+/// path that call may remove (captured with the project lock held).
+struct PlannedTrash {
+    slot: usize,
+    target: PurgeTarget,
+    trash_targets: Vec<PathBuf>,
+    footprint: Vec<PathBuf>,
+    /// `(original, staged)` for each trash target renamed into the batch's
+    /// staging folder; `None` when the asset is recycled from where it lies.
+    staged: Option<Vec<(PathBuf, PathBuf)>>,
+}
+
+/// Recycle a batch with the project lock released: the staging folder (plus any
+/// left by an interrupted batch) in one call, then, directly, whatever could not
+/// be staged or came back from a refused staging folder. Returns the error of the
+/// direct call; a refused staging folder is not an error by itself, because its
+/// assets are restored and retried one by one, which is what reports exactly which
+/// of them the OS trash refuses (one oversized video must not fail the batch).
+fn recycle_planned(
+    project_id: &str,
+    staging: Option<&PurgeStaging>,
+    stale_staging: &[PathBuf],
+    planned: &mut [PlannedTrash],
+) -> Option<String> {
+    if let Some(staging) = staging {
+        let staged_any = planned.iter().any(|planned| planned.staged.is_some());
+        let mut folders = Vec::new();
+        if staged_any {
+            folders.push(staging.dir.clone());
+        }
+        folders.extend(stale_staging.iter().cloned());
+        if !folders.is_empty() {
+            if let Err(error) = move_asset_footprint_to_os_trash(&folders) {
+                if staged_any && staging.dir.exists() {
+                    tracing::info!(
+                        event = "asset_purge_staged_trash_failed",
+                        project_id,
+                        error = %error,
+                        "The OS trash refused the staged purge batch; retrying its assets one by one"
+                    );
+                    for planned in planned.iter_mut() {
+                        if let Some(staged) = planned.staged.take() {
+                            PurgeStaging::restore(&staged);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let direct: Vec<&PlannedTrash> = planned
+        .iter()
+        .filter(|planned| planned.staged.is_none())
+        .collect();
+    move_planned_to_os_trash(&direct)
+}
+
+/// Staging folders of batch purges running in this process. A folder under
+/// [`ASSET_PURGE_STAGING_DIR`] that is not listed here was left by an interrupted
+/// batch: the next batch recycles it with its own.
+static IN_FLIGHT_PURGE_STAGING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Project folder holding the staging folders of in-flight batch purges. Outside
+/// every asset folder, so no sidecar scan or reindex ever finds a staged asset.
+pub(super) const ASSET_PURGE_STAGING_DIR: &str = ".asset-purge-staging";
+
+/// One batch purge's staging folder. Create it, stage into it and `finish` it with
+/// the project lock held.
+struct PurgeStaging {
+    root: PathBuf,
+    dir: PathBuf,
+}
+
+impl PurgeStaging {
+    fn create(project_path: &Path) -> ProjectStoreResult<Self> {
+        // The staging root is project state anything can replace. A symlink or
+        // junction there would make the batch stage into, and the stale sweep
+        // recycle, a directory outside the project: never follow one.
+        let root =
+            confined_deletion_target(project_path, ASSET_PURGE_STAGING_DIR, "Asset purge staging")?;
+        // The name the batch carries in the OS trash.
+        let dir = root.join(format!(
+            "sceneworks-emptied-trash-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        // Register before the folder exists, so no other batch can take it for an
+        // interrupted one.
+        IN_FLIGHT_PURGE_STAGING.lock().push(dir.clone());
+        let staging = Self { root, dir };
+        fs::create_dir_all(&staging.dir)?;
+        Ok(staging)
+    }
+
+    /// Staging folders not owned by a batch running in this process.
+    fn stale_siblings(&self) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(&self.root) else {
+            return Vec::new();
+        };
+        let in_flight = IN_FLIGHT_PURGE_STAGING.lock();
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| !in_flight.contains(path))
+            // Only real folders a batch made: never recycle through a link.
+            .filter(|path| {
+                fs::symlink_metadata(path).is_ok_and(|metadata| {
+                    metadata.is_dir() && !crate::safe_path::is_link_or_reparse_point(&metadata)
+                })
+            })
+            .collect()
+    }
+
+    /// Rename an asset's trash targets into `<staging>/<asset id>/`. All or
+    /// nothing: on any failure what moved is renamed back and `None` returned, and
+    /// the asset is recycled from where it lies.
+    fn stage(&self, asset_id: &str, targets: &[PathBuf]) -> Option<Vec<(PathBuf, PathBuf)>> {
+        if targets.is_empty() {
+            return None;
+        }
+        let asset_dir = self.dir.join(asset_id);
+        fs::create_dir(&asset_dir).ok()?;
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for (index, target) in targets.iter().enumerate() {
+            let name = target
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            let mut staged = asset_dir.join(name.as_deref().unwrap_or("item"));
+            if name.is_none() || staged.exists() {
+                staged = asset_dir.join(format!("{index}-{}", name.unwrap_or_default()));
+            }
+            if let Err(error) = fs::rename(target, &staged) {
+                tracing::debug!(
+                    event = "asset_purge_stage_failed",
+                    asset_id,
+                    target = %target.display(),
+                    error = %error,
+                    "Could not stage the asset for a batch purge; recycling it directly"
+                );
+                Self::restore(&moved);
+                fs::remove_dir(&asset_dir).ok();
+                return None;
+            }
+            moved.push((target.clone(), staged));
+        }
+        Some(moved)
+    }
+
+    /// Put staged files back where they were, wherever both ends allow it.
+    fn restore(staged: &[(PathBuf, PathBuf)]) {
+        for (original, staged) in staged.iter().rev() {
+            if fs::symlink_metadata(staged).is_err() || fs::symlink_metadata(original).is_ok() {
+                continue;
+            }
+            if let Err(error) = fs::rename(staged, original) {
+                tracing::warn!(
+                    event = "asset_purge_unstage_failed",
+                    original = %original.display(),
+                    error = %error,
+                    "Could not restore a staged asset file; the next batch purge recycles it"
+                );
+            }
+        }
+        if let Some(asset_dir) = staged.first().and_then(|(_, staged)| staged.parent()) {
+            fs::remove_dir(asset_dir).ok();
+        }
+    }
+
+    /// Remove the (now empty) staging folder, and the staging root when nothing
+    /// else is in it. Anything a failed restore left stays for the next batch.
+    fn finish(self) {
+        fs::remove_dir(&self.dir).ok();
+        fs::remove_dir(&self.root).ok();
+    }
+}
+
+impl Drop for PurgeStaging {
+    fn drop(&mut self) {
+        let mut in_flight = IN_FLIGHT_PURGE_STAGING.lock();
+        if let Some(index) = in_flight.iter().position(|path| path == &self.dir) {
+            in_flight.remove(index);
+        }
+    }
+}
+
+/// Move a batch's footprints to the OS trash in one call, with the project lock
+/// released. Returns the trash error, if the call failed.
+fn move_planned_to_os_trash(planned: &[&PlannedTrash]) -> Option<String> {
+    let targets: Vec<PathBuf> = planned
+        .iter()
+        .flat_map(|planned| planned.trash_targets.iter().cloned())
+        .collect();
+    if targets.is_empty() {
+        return None;
+    }
+    let error = move_asset_footprint_to_os_trash(&targets).err()?;
+    // The trash crate resolves every path before it moves anything, so a single
+    // target that vanished under the call (a concurrent purge of one of these
+    // assets won the race) fails the whole batch with nothing moved. Retry once
+    // with what remains, so the rest are not reported as unrecyclable. When the
+    // shell instead moved some items and refused others, this costs one more call
+    // for the refused remainder, which then fails the same way.
+    let remaining: Vec<PathBuf> = targets
+        .iter()
+        .filter(|path| path.exists())
+        .cloned()
+        .collect();
+    if remaining.is_empty() || remaining.len() == targets.len() {
+        return Some(error);
+    }
+    move_asset_footprint_to_os_trash(&remaining).err()
+}
+
+/// The targets plus every file and directory beneath them, without following
+/// symlinks. Captured with the project lock held, before the OS trash call.
+fn asset_footprint_paths(targets: &[PathBuf]) -> Vec<PathBuf> {
+    let mut footprint = Vec::new();
+    let mut pending = targets.to_vec();
+    while let Some(path) = pending.pop() {
+        let is_dir = fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir());
+        if is_dir {
+            if let Ok(entries) = fs::read_dir(&path) {
+                pending.extend(entries.filter_map(Result::ok).map(|entry| entry.path()));
+            }
+        }
+        footprint.push(path);
+    }
+    footprint
+}
+
+/// Move purged assets' footprints to the operating-system trash. Called with the
+/// project lock released (see `purge_targets_to_os_trash`).
+fn move_asset_footprint_to_os_trash(targets: &[PathBuf]) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(hook) = asset_trash_hook_for(targets) {
+        return hook(targets);
+    }
+    trash::delete_all(targets).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+type AssetTrashHook = std::sync::Arc<dyn Fn(&[PathBuf]) -> Result<(), String> + Send + Sync>;
+
+#[cfg(test)]
+static ASSET_TRASH_HOOKS: std::sync::Mutex<Vec<(PathBuf, AssetTrashHook)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Replace the OS trash for targets under `root` until the returned guard drops.
+/// Keyed by root so tests running in parallel keep the real trash.
+#[cfg(test)]
+pub(super) fn set_asset_trash_hook(
+    root: &Path,
+    hook: impl Fn(&[PathBuf]) -> Result<(), String> + Send + Sync + 'static,
+) -> impl Drop {
+    struct Guard(PathBuf);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ASSET_TRASH_HOOKS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|(root, _)| root != &self.0);
+        }
+    }
+    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    ASSET_TRASH_HOOKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((root.clone(), std::sync::Arc::new(hook)));
+    Guard(root)
+}
+
+#[cfg(test)]
+fn asset_trash_hook_for(targets: &[PathBuf]) -> Option<AssetTrashHook> {
+    let hooks = ASSET_TRASH_HOOKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    targets.iter().find_map(|target| {
+        let target = fs::canonicalize(target).unwrap_or_else(|_| target.clone());
+        hooks
+            .iter()
+            .find(|(root, _)| target.starts_with(root))
+            .map(|(_, hook)| hook.clone())
+    })
 }

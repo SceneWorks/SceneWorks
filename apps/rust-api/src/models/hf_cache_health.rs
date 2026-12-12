@@ -16,6 +16,16 @@ impl HuggingFaceCacheHealth {
         }
     }
 
+    /// Nothing of this set is on disk: never downloaded, so not installed and nothing torn to
+    /// repair. Distinct from [`Self::missing`], which is a partial (repairable) download.
+    pub(super) fn absent(missing_files: Vec<String>) -> Self {
+        Self {
+            installed: false,
+            incomplete: false,
+            missing_files,
+        }
+    }
+
     pub(super) fn installed() -> Self {
         Self {
             installed: true,
@@ -30,11 +40,7 @@ pub(crate) fn huggingface_cache_health(
     files: &[String],
 ) -> HuggingFaceCacheHealth {
     if !huggingface_repo_cache_exists(repo_root) {
-        return HuggingFaceCacheHealth {
-            installed: false,
-            incomplete: false,
-            missing_files: Vec::new(),
-        };
+        return HuggingFaceCacheHealth::absent(Vec::new());
     }
     let snapshots = huggingface_snapshot_dirs(repo_root);
     if snapshots.is_empty() {
@@ -44,11 +50,7 @@ pub(crate) fn huggingface_cache_health(
         // repairable "incomplete": reporting incomplete surfaced a confusing "Cached files are
         // incomplete: snapshots/<revision>" banner for a tier that simply was never downloaded
         // (sc-9909). incomplete:false keeps it a clean not-installed state.
-        return HuggingFaceCacheHealth {
-            installed: false,
-            incomplete: false,
-            missing_files: vec!["snapshots/<revision>".to_owned()],
-        };
+        return HuggingFaceCacheHealth::absent(vec!["snapshots/<revision>".to_owned()]);
     }
     if !files.is_empty() {
         return huggingface_filtered_cache_health(&snapshots, files);
@@ -143,18 +145,40 @@ pub(super) fn huggingface_filtered_cache_health(
     // Whether the COARSE check found none of the filter's patterns present — the "cleanly absent
     // tier" signal, captured before the tier-completeness augmentation below can add entries.
     let coarse_all_absent = missing.len() == files.len();
+    // A filter that names every file explicitly (no glob) is installed only when ONE cached
+    // revision holds all of them: the loader reads a single snapshot, so files spread across
+    // revisions (a newer revision's partial download beside an older one) are not an install.
+    if !files.is_empty() && !files.iter().any(|pattern| pattern_contains_glob(pattern)) {
+        if let Some(coherent) = snapshots
+            .iter()
+            .map(|snapshot| {
+                files
+                    .iter()
+                    .filter(|pattern| !snapshot_contains_pattern(snapshot, pattern))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .min_by_key(Vec::len)
+        {
+            missing = coherent;
+        }
+    }
 
     // A flat sharded Transformers checkpoint commonly declares an index plus `model-*.safetensors`.
     // The glob is satisfied by the FIRST shard, so the coarse pattern check alone can call a torn
     // 15-shard model installed. Evaluate every candidate revision as one coherent snapshot and fold
     // in the shard set declared by its selected index. This reuses the whole-repo/receipt validator;
     // no tensor bytes or headers are read, only the small index and one stat per named shard.
-    let has_flat_shard_glob = files.iter().any(|pattern| {
-        !pattern.contains('/')
-            && pattern_contains_glob(pattern)
-            && pattern.to_ascii_lowercase().ends_with(".safetensors")
+    // The same holds for a sharded tier folder: `q4-full/model-*.safetensors` beside
+    // `q4-full/model.safetensors.index.json` (the Qwen3.8 describer's Candle tiers). Only a literal
+    // folder qualifies, so the index is the one in the glob's own folder.
+    let has_shard_glob = files.iter().any(|pattern| {
+        let (folder, name) = pattern.rsplit_once('/').unwrap_or(("", pattern));
+        !pattern_contains_glob(folder)
+            && pattern_contains_glob(name)
+            && name.to_ascii_lowercase().ends_with(".safetensors")
     });
-    let indexed_health = has_flat_shard_glob.then(|| {
+    let indexed_health = has_shard_glob.then(|| {
         snapshots
             .iter()
             .filter_map(|snapshot| {
@@ -274,11 +298,7 @@ pub(super) fn huggingface_filtered_cache_health(
         // incomplete" warning + Fix button for a perfectly valid single-quant install (sc-9907).
         // "You didn't download this tier" (missing) must stay distinct from "this tier is
         // half-downloaded" (incomplete) so nothing upstream raises a spurious repair prompt.
-        HuggingFaceCacheHealth {
-            installed: false,
-            incomplete: false,
-            missing_files: missing,
-        }
+        HuggingFaceCacheHealth::absent(missing)
     } else {
         // Some expected files present but not all — an explicit file is absent, or a diffusers tier is
         // torn (weights missing). A re-fetch repairs it.
@@ -314,19 +334,6 @@ pub(super) fn diffusers_snapshot_health(snapshot: &FsPath) -> HuggingFaceCacheHe
     };
 
     let mut missing = Vec::new();
-    let is_mage = index
-        .get("_class_name")
-        .and_then(Value::as_str)
-        .is_some_and(|value| value == "MageFlowPipeline");
-    if is_mage
-        && sceneworks_core::lora_family::detect_model_family(snapshot)
-            .ok()
-            .flatten()
-            .as_deref()
-            != Some("mage-flow")
-    {
-        missing.push("transformer/config.json (invalid Mage config)".to_owned());
-    }
     for (component, spec) in index {
         if component.starts_with('_') || spec.is_null() {
             continue;
@@ -355,8 +362,6 @@ pub(super) fn diffusers_snapshot_health(snapshot: &FsPath) -> HuggingFaceCacheHe
             let component_entries = diffusers_component_entries(snapshot, component);
             if !diffusers_component_has_weight_file_in(&component_entries) {
                 missing.push(format!("{component}/<weights>"));
-            } else if is_mage && !diffusers_component_safetensors_are_valid(snapshot, component) {
-                missing.push(format!("{component}/<weights> (malformed safetensors)"));
             } else {
                 // A sharded component holds "a weight file" as soon as ONE shard landed. The
                 // component's own index declares the rest, so an interrupted download is only
@@ -365,15 +370,6 @@ pub(super) fn diffusers_snapshot_health(snapshot: &FsPath) -> HuggingFaceCacheHe
                     component_missing_shards_in(&snapshot.join(component), &component_entries)
                 {
                     missing.push(format!("{component}/{shard}"));
-                }
-            }
-        } else if is_mage && component == "tokenizer" {
-            // Mage's Qwen3-VL AutoProcessor is a logical `tokenizer` component in model_index.json,
-            // but the published diffusers snapshots colocate its tokenizer + vision processor
-            // configs under `text_encoder/` beside the Qwen3-VL weights.
-            for config in ["tokenizer_config.json", "preprocessor_config.json"] {
-                if !path_is_valid_json_object(&snapshot.join("text_encoder").join(config)) {
-                    missing.push(format!("text_encoder/{config}"));
                 }
             }
         } else if !diffusers_component_has_valid_config_file(snapshot, component) {
@@ -494,6 +490,44 @@ pub(super) fn component_missing_shards_in(dir: &FsPath, entries: &[PathBuf]) -> 
     missing
 }
 
+/// Whether `folder` of one snapshot holds a loadable component: its `config.json`, weights, every
+/// shard its index names and, with or without that index, all N files of a `…-0000i-of-0000N` set.
+/// A `<folder>/*` row is satisfied by any one file, and an index may land after the first shard, so
+/// neither alone tells an interrupted sharded download from an install (SW-7370). Names and stats
+/// only: no tensor is read.
+pub(crate) fn component_folder_is_complete(snapshot: &FsPath, folder: &str) -> bool {
+    let dir = snapshot.join(folder);
+    let entries = diffusers_component_entries(snapshot, folder);
+    let weights = entries
+        .iter()
+        .filter_map(|path| path.file_name()?.to_str())
+        .filter(|name| name.ends_with(".safetensors"))
+        .collect::<std::collections::BTreeSet<_>>();
+    path_is_valid_json_object(&dir.join("config.json"))
+        && !weights.is_empty()
+        && component_missing_shards_in(&dir, &entries).is_empty()
+        && weights.iter().all(|name| {
+            let Some((base, index, total)) = numbered_shard(name) else {
+                return true;
+            };
+            let width = index.len();
+            total.parse::<u32>().is_ok_and(|count| {
+                (1..=count).all(|shard| {
+                    weights
+                        .contains(format!("{base}-{shard:0width$}-of-{total}.safetensors").as_str())
+                })
+            })
+        })
+}
+
+/// `model-00001-of-00003.safetensors` as `("model", "00001", "00003")`; `None` for an unsharded name.
+fn numbered_shard(name: &str) -> Option<(&str, &str, &str)> {
+    let (left, total) = name.strip_suffix(".safetensors")?.rsplit_once("-of-")?;
+    let (base, index) = left.rsplit_once('-')?;
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    (number(index) && number(total)).then_some((base, index, total))
+}
+
 /// Whether every `*.safetensors.index.json` NAMED IN `files` (snapshot-relative paths, as a receipt's
 /// `resolvedFiles` or a backfill's resolved set records them) has all of its shards on disk.
 ///
@@ -508,22 +542,6 @@ pub(super) fn listed_shard_indexes_are_complete(snapshot: &FsPath, files: &[Stri
             path.parent().is_some_and(|dir| {
                 sceneworks_core::safetensors::indexed_shards_are_present(dir, &path)
             })
-        })
-}
-
-pub(super) fn diffusers_component_safetensors_are_valid(
-    snapshot: &FsPath,
-    component: &str,
-) -> bool {
-    let files = snapshot_files(&snapshot.join(component))
-        .into_iter()
-        .filter(|path| path.to_ascii_lowercase().ends_with(".safetensors"))
-        .collect::<Vec<_>>();
-    !files.is_empty()
-        && files.iter().all(|path| {
-            sceneworks_core::safetensors::file_is_structurally_valid(
-                &snapshot.join(component).join(path),
-            )
         })
 }
 
@@ -571,7 +589,7 @@ pub(super) fn torn_shard_indexes_in(snapshot: &FsPath, files: &[String]) -> Vec<
 /// [`snapshot_contains_pattern`]'s glob branch — a `._model.safetensors` sidecar would
 /// otherwise satisfy a required `*.safetensors` pattern, reporting a model installed
 /// while its real weights file is absent (SceneWorks#1333).
-pub(super) fn snapshot_files(snapshot: &FsPath) -> Vec<String> {
+pub(crate) fn snapshot_files(snapshot: &FsPath) -> Vec<String> {
     let mut output = Vec::new();
     let mut stack = vec![snapshot.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -580,7 +598,19 @@ pub(super) fn snapshot_files(snapshot: &FsPath) -> Vec<String> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() {
+            if entry
+                .file_type()
+                .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
+                && entry.file_name()
+                    == sceneworks_core::download_receipt::CANDLE_DEVICE_FORMAT_CACHE_DIR
+            {
+                // Candle's packed-weight opener writes derived GGML projection sidecars under a
+                // non-symlinked `.candle-device-format-v1/` directory when the snapshot is
+                // writable (SC-16096). Excluding that cache directory keeps derived sidecars out
+                // of backfilled `resolvedFiles` and prevents torn weight directories from falsely
+                // satisfying `*.safetensors` checks.
+                continue;
+            } else if path.is_dir() {
                 stack.push(path);
             } else if is_hidden_file(&path) {
                 continue;

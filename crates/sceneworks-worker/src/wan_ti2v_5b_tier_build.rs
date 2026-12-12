@@ -39,8 +39,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::inference_runtime::mlx::Array;
 use crate::smoke_support::{report_tier, QUANT_TIERS};
-use mlx_rs::Array;
 
 /// The five files that make a TI2V-5B tier subdir COMPLETE for the load path
 /// (`video_jobs::wan_tier_is_complete` with `WAN_TI2V_5B_TIER_FILES`): one transformer + the shared
@@ -114,11 +114,12 @@ fn build_quant_tier(bf16_dir: &Path, out_dir: &Path, tier: &str, bits: i32) {
     //    converter's `convert_expert` would (attn q/k/v/o + FFN fc1/fc2), and save the packed triple.
     let dense: HashMap<String, Array> = Array::load_safetensors(bf16_dir.join("model.safetensors"))
         .unwrap_or_else(|e| panic!("load bf16 model.safetensors for {tier}: {e:?}"));
-    let packed =
-        runtime_macos::providers::wan::convert::quantize_wan_transformer(dense, bits, GROUP_SIZE)
-            .unwrap_or_else(|e| panic!("quantize_wan_transformer {tier}: {e:?}"));
+    let packed = crate::inference_runtime::mlx::converters::wan::convert::quantize_wan_transformer(
+        dense, bits, GROUP_SIZE,
+    )
+    .unwrap_or_else(|e| panic!("quantize_wan_transformer {tier}: {e:?}"));
     // Materialize before writing (lazy MLX graph, mirrors mlx-gen-wan's save_map).
-    mlx_rs::transforms::eval(packed.values().collect::<Vec<_>>())
+    crate::inference_runtime::mlx::eval_arrays(packed.values().collect::<Vec<_>>())
         .unwrap_or_else(|e| panic!("eval packed {tier}: {e:?}"));
     Array::save_safetensors(
         packed.iter().map(|(k, v)| (k.as_str(), v)),
@@ -127,7 +128,7 @@ fn build_quant_tier(bf16_dir: &Path, out_dir: &Path, tier: &str, bits: i32) {
     )
     .unwrap_or_else(|e| panic!("save packed model.safetensors for {tier}: {e:?}"));
     drop(packed);
-    mlx_rs::memory::clear_cache();
+    crate::inference_runtime::mlx::clear_cache();
 
     // 2. Shared dense components — the T5/VAE/tokenizer are identical across tiers (only the DiT is
     //    quantized), so copy them from the bf16 tier rather than re-converting the heavy .pth sources.
@@ -185,14 +186,17 @@ fn wan_ti2v_5b_build_tiers() {
     // the freed buffers are RETAINED as cache. Cap the buffer cache to 0 so freed buffers return to
     // the OS immediately between stages (sc-5567 batch pattern) — a build-time realloc-cost trade the
     // generation hot path deliberately avoids.
-    mlx_rs::memory::set_cache_limit(0);
+    crate::inference_runtime::mlx::set_cache_limit_bytes(0);
 
     // 1. Dense bf16 tier via the byte-parity-validated converter, then copy the tokenizer it omits.
     let bf16_dir = out_root.join("bf16");
     eprintln!("building bf16 tier → {}", bf16_dir.display());
-    runtime_macos::providers::wan::convert::convert_ti2v_5b(&native_dir, &bf16_dir)
-        .unwrap_or_else(|e| panic!("convert_ti2v_5b bf16 failed: {e:?}"));
-    mlx_rs::memory::clear_cache();
+    crate::inference_runtime::mlx::converters::wan::convert::convert_ti2v_5b(
+        &native_dir,
+        &bf16_dir,
+    )
+    .unwrap_or_else(|e| panic!("convert_ti2v_5b bf16 failed: {e:?}"));
+    crate::inference_runtime::mlx::clear_cache();
     std::fs::copy(&tokenizer, bf16_dir.join("tokenizer.json"))
         .unwrap_or_else(|e| panic!("copy tokenizer.json into bf16 failed: {e:?}"));
     assert_tier_complete(&bf16_dir, "bf16");
@@ -203,7 +207,7 @@ fn wan_ti2v_5b_build_tiers() {
         let out_dir = out_root.join(tier);
         eprintln!("building {tier} tier → {} (bits={bits})", out_dir.display());
         build_quant_tier(&bf16_dir, &out_dir, tier, *bits);
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
     }
 
     eprintln!(

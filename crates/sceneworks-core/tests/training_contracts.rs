@@ -144,7 +144,6 @@ fn builtin_targets_gate_network_types() {
             "illustrious_xl_v1_lora",
             "illustrious_xl_v2_lora",
             "kolors_lora",
-            "lens_turbo_lora",
             "krea_2_raw_lora",
             "sd3_5_large_lora",
             "sd3_5_medium_lora",
@@ -156,16 +155,13 @@ fn builtin_targets_gate_network_types() {
             "qwen_image_2_1_lora",
             // sc-24161: the instruction-edit twin trains the same adapter kinds in edit mode.
             "qwen_image_2_1_edit_lora",
+            // SW-7103: the MiniMax-H3-Image trainer builds LoRA and LoKr on both backends, and the
+            // SW-7096 adapter install applies both on every tier.
+            "minimax_h3_image_lora",
+            "minimax_h3_image_edit_lora",
             // T2V-14B retains its existing Candle LoKr path. The single-DiT TI2V-5B and I2V-14B
             // generated-matrix obligations remain LoRA-only.
             "wan_t2v_14b_lora",
-            // Mage-Flow (sc-14055, offered in sc-14056): the `mlx-gen-mage` trainer reports
-            // `supports_lokr` and has a real LoKr branch, and Mage inference installs LoKr through
-            // the same strict adapter seam as LoRA (`apply_mage_adapters`). It was absent from this
-            // list only because the target never advertised `lokr` — shipped but unreachable.
-            // Base only: `mage_flow_edit_base_lora` is no longer offered (sc-15277 — no edit
-            // trainer exists, so it could only ever claim-then-fail; restoring it is sc-15320).
-            "mage_flow_base_lora",
             // Iris-3B generation (sc-25685/sc-25686): both native trainers report `supports_lokr`
             // and write the LyCORIS layout the Iris adapter loader reads.
             "iris_3b_generation"
@@ -245,15 +241,13 @@ fn qwen_image_2_1_target_trains_dense_bf16_under_the_research_licence() {
             "licence notice must state {phrase:?}"
         );
     }
-    // Every other target is unrestricted, so the gate binds 2.1 alone (its T2I target and, since
-    // sc-24161, its instruction-edit twin on the same base).
-    for other in registry
-        .targets
-        .iter()
-        .filter(|other| other.base_model != target.base_model)
-    {
-        assert!(
-            !sceneworks_core::training::training_target_requires_license_acknowledgment(other),
+    for other in &registry.targets {
+        assert_eq!(
+            sceneworks_core::training::training_target_requires_license_acknowledgment(other),
+            matches!(
+                other.base_model.as_str(),
+                "qwen_image_2_1" | "minimax_h3_image" | "ideogram_4_6_dev"
+            ),
             "{}",
             other.id
         );
@@ -364,16 +358,19 @@ fn qwen_image_2_1_edit_target_mirrors_the_t2i_rules_and_caps_references_at_the_m
         training_target_max_reference_images(edit),
         QWEN_IMAGE_2_1_MAX_REFERENCE_IMAGES
     );
+    // The dataset store's ceiling is the largest edit cap: MiniMax-H3-Image's 16 (SW-7103).
     assert_eq!(
         max_training_reference_images(),
         QWEN_IMAGE_2_1_MAX_REFERENCE_IMAGES
+            .max(sceneworks_core::training::MINIMAX_H3_IMAGE_MAX_REFERENCE_IMAGES)
     );
-    // It is the ONLY edit-capable target; every other target trains captioned images only.
-    for other in registry
-        .targets
-        .iter()
-        .filter(|target| target.id != edit.id && target.id != "flux3_klein_edit_lora")
-    {
+    // The edit targets are the only edit-capable ones; every other target trains captioned images.
+    for other in registry.targets.iter().filter(|target| {
+        target.id != edit.id
+            && target.id != "flux3_klein_edit_lora"
+            && target.id != "minimax_h3_image_edit_lora"
+            && target.id != "ideogram_4_6_dev_edit_lora"
+    }) {
         assert_eq!(
             training_target_max_reference_images(other),
             0,
@@ -406,6 +403,165 @@ fn qwen_image_2_1_edit_target_mirrors_the_t2i_rules_and_caps_references_at_the_m
             preset.id
         );
     }
+}
+
+/// SW-7103 (feature SW-F363 E19/E20): the two MiniMax-H3-Image targets — text-to-image and edit
+/// pairs — train the `minimax_h3_image` base at its native 2048² canvas by default (configurable),
+/// with checkpointing on, LoRA + LoKr, the generator's own LoRA family (so Image Studio's
+/// `loraCompatibility` applies the result), an edit cap that is the SAME fact as the model's
+/// `limits.maxReferenceAssets`, and the community-licence gate. No training memory numbers are
+/// declared: the engine trainer's preflight owns admission. `baseTier` is validated by name.
+#[test]
+fn minimax_h3_image_targets_train_t2i_and_edit_pairs_at_2048_under_the_community_licence() {
+    use sceneworks_core::training::{
+        training_target_max_reference_images, training_target_requires_license_acknowledgment,
+        validate_training_config_for_target, TrainingPlanError, MINIMAX_H3_IMAGE_LICENSE,
+        MINIMAX_H3_IMAGE_LICENSE_URL, MINIMAX_H3_IMAGE_MAX_REFERENCE_IMAGES,
+    };
+    let registry = builtin_training_targets();
+    let find = |id: &str| {
+        registry
+            .targets
+            .iter()
+            .find(|target| target.id == id)
+            .unwrap_or_else(|| panic!("{id} registered"))
+    };
+    let t2i = find("minimax_h3_image_lora");
+    let edit = find("minimax_h3_image_edit_lora");
+    let raw = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
+        .iter()
+        .find(|(name, _)| *name == "builtin.models.jsonc")
+        .map(|(_, contents)| *contents)
+        .expect("builtin.models.jsonc embedded");
+    let catalog: Value =
+        serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw)).unwrap();
+    let model = catalog["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"] == json!("minimax_h3_image"))
+        .expect("minimax_h3_image ships")
+        .clone();
+    for target in [t2i, edit] {
+        assert_eq!(target.base_model, "minimax_h3_image");
+        assert_eq!(target.family, "minimax-h3-image");
+        assert!(
+            model["loraCompatibility"]["families"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(target.family)),
+            "Image Studio applies the trained adapter's family on {}",
+            target.base_model
+        );
+        assert_eq!(
+            target.defaults.resolution, 2048,
+            "{}: E20 default",
+            target.id
+        );
+        assert_eq!(
+            target.limits["resolutions"],
+            json!([1024, 1536, 2048]),
+            "{}: configurable",
+            target.id
+        );
+        assert_eq!(
+            target.defaults.advanced["gradientCheckpointing"],
+            json!(true)
+        );
+        assert_eq!(target.limits["networkTypes"], json!(["lora", "lokr"]));
+        assert!(training_target_requires_license_acknowledgment(target));
+        assert_eq!(target.ui["license"], json!(MINIMAX_H3_IMAGE_LICENSE));
+        assert_eq!(target.ui["licenseUrl"], json!(MINIMAX_H3_IMAGE_LICENSE_URL));
+        assert_eq!(target.ui["licenseUrl"], model["licenseUrl"]);
+        for key in [
+            "memory",
+            "minMemoryGb",
+            "trainingMemoryGb",
+            "peakMemoryBytes",
+        ] {
+            assert!(target.limits.get(key).is_none(), "{}: {key}", target.id);
+        }
+        // The H3-Image trainer declares adapter noise + resolution buckets and nothing else.
+        for (flag, declared) in [
+            ("supportsWeightNoise", true),
+            ("supportsGradientNoise", true),
+            ("supportsResolutionBuckets", true),
+            ("supportsSubjectMaskLoss", false),
+        ] {
+            assert_eq!(
+                target.limits.get(flag) == Some(&Value::Bool(true)),
+                declared,
+                "{}: {flag}",
+                target.id
+            );
+        }
+        let presets: Vec<_> = sceneworks_core::training::builtin_training_presets()
+            .presets
+            .into_iter()
+            .filter(|preset| preset.target_id == target.id)
+            .collect();
+        assert!(presets.len() >= 2, "{}", target.id);
+        assert_eq!(
+            presets
+                .iter()
+                .filter(|preset| preset.ui.get("default") == Some(&Value::Bool(true)))
+                .count(),
+            1,
+            "{}: exactly one default preset",
+            target.id
+        );
+        for preset in &presets {
+            validate_training_config_for_target(target, &preset.config)
+                .unwrap_or_else(|error| panic!("{} violates its target: {error}", preset.id));
+        }
+        // `baseTier`: auto or a named tier passes; anything else is a field error.
+        for (tier, ok) in [
+            ("auto", true),
+            ("bf16", true),
+            ("q8", true),
+            ("Q4", true),
+            ("q2", false),
+        ] {
+            let mut config = target.defaults.clone();
+            config.advanced.insert("baseTier".to_owned(), json!(tier));
+            let outcome = validate_training_config_for_target(target, &config);
+            assert_eq!(outcome.is_ok(), ok, "{}: baseTier {tier}", target.id);
+            if !ok {
+                assert!(
+                    matches!(outcome, Err(TrainingPlanError::InvalidField { field, .. }) if field == "baseTier"),
+                    "{}: baseTier {tier} needs a field refusal",
+                    target.id
+                );
+            }
+        }
+    }
+    assert_ne!(t2i.kernel, edit.kernel, "edit training has its own kernel");
+    assert_eq!(training_target_max_reference_images(t2i), 0);
+    assert_eq!(
+        training_target_max_reference_images(edit),
+        MINIMAX_H3_IMAGE_MAX_REFERENCE_IMAGES
+    );
+    assert_eq!(
+        Some(u64::from(MINIMAX_H3_IMAGE_MAX_REFERENCE_IMAGES)),
+        model["limits"]["maxReferenceAssets"].as_u64(),
+        "the edit cap is the model's own reference cap"
+    );
+    assert_eq!(edit.ui["datasetKind"], json!("editPairs"));
+    // `baseTier` selects a MiniMax-H3-Image tier only.
+    let other = find("qwen_image_2_1_lora");
+    let mut config = other.defaults.clone();
+    config.advanced.insert("baseTier".to_owned(), json!("q4"));
+    assert!(matches!(
+        validate_training_config_for_target(other, &config),
+        Err(TrainingPlanError::InvalidField { field, .. }) if field == "baseTier"
+    ));
+
+    // Edit-pair shape floor on the H3-Image kernels: an edit item needs references, a T2I item none.
+    use sceneworks_core::training::edit_pair_kernel_shape_error;
+    assert!(edit_pair_kernel_shape_error("minimax_h3_image_edit_lora", [16, 1]).is_none());
+    assert!(edit_pair_kernel_shape_error("minimax_h3_image_edit_lora", [2, 0]).is_some());
+    assert!(edit_pair_kernel_shape_error("minimax_h3_image_lora", [0, 0]).is_none());
+    assert!(edit_pair_kernel_shape_error("minimax_h3_image_lora", [0, 1]).is_some());
 }
 
 fn edit_dataset(reference_counts: &[usize]) -> TrainingDataset {
@@ -579,7 +735,7 @@ fn edit_plans_keep_reference_order_and_refuse_bad_shapes() {
 }
 
 /// sc-24161 review: the kernel-level edit floor the worker and the raw route share. Keyed off the
-/// targets' declared reference caps, so only the 2.1 edit kernel is an edit kernel.
+/// targets' declared reference caps.
 #[test]
 fn kernel_edit_shape_floor_follows_the_targets_reference_caps() {
     use sceneworks_core::training::{
@@ -589,7 +745,13 @@ fn kernel_edit_shape_floor_follows_the_targets_reference_caps() {
         "qwen_image_2_1_edit_lora"
     ));
     for target in builtin_training_targets().targets {
-        if !["qwen_image_2_1_edit_lora", "flux3_klein_edit_lora"].contains(&target.kernel.as_str())
+        if ![
+            "qwen_image_2_1_edit_lora",
+            "flux3_klein_edit_lora",
+            "minimax_h3_image_edit_lora",
+            "ideogram_4_6_dev_edit_lora",
+        ]
+        .contains(&target.kernel.as_str())
         {
             assert!(
                 !training_kernel_trains_edit_pairs(&target.kernel),
@@ -716,86 +878,6 @@ fn builtin_registry_exposes_z_image_turbo_target() {
     );
 }
 
-/// Mage-Flow offers exactly ONE training target — the Base checkpoint (epic 14034: "Base = training
-/// target", F6 is scoped "vs Base"), which is also the only id `mlx-gen-mage` registers a trainer
-/// under. sc-15277 removed the speculative `mage_flow_edit_base_lora` contract sc-14054 had
-/// registered ahead of any trainer: once sc-14056 routed `mage_flow_lora` to the mlx worker, that
-/// target stopped queueing and started being CLAIMED and then failed ~2s later. The negative half
-/// below is the guard — re-offering an edit target without an edit trainer must fail here (and in
-/// the worker's `every_mlx_routed_training_kernel_resolves_to_a_trainer_…` invariant), not in a
-/// user's job. Restoring it with a real trainer is sc-15320.
-#[test]
-fn builtin_registry_exposes_the_mage_flow_base_target_and_no_edit_target() {
-    let registry = builtin_training_targets();
-    assert!(
-        !registry
-            .targets
-            .iter()
-            .any(|target| target.base_model.starts_with("mage_flow_edit")),
-        "no Mage EDIT training target may be advertised until `mlx-gen-mage` registers an edit \
-         trainer (sc-15320) — `engine_trainer_id` resolves nothing for it, so the mlx worker would \
-         claim the job and immediately fail it"
-    );
-    let target = registry
-        .targets
-        .iter()
-        .find(|target| target.id == "mage_flow_base_lora")
-        .expect("mage_flow_base_lora target present");
-    assert_eq!(target.modality, TrainingModality::Image);
-    assert_eq!(target.output_kind, TrainingOutputKind::Lora);
-    assert_eq!(target.family, "mage-flow");
-    assert_eq!(target.base_model, "mage_flow_base");
-    assert_eq!(
-        target.base_model_repo.as_deref(),
-        Some("SceneWorks/Mage-Flow-Base")
-    );
-    assert_eq!(target.kernel, "mage_flow_lora");
-    assert_eq!(target.defaults.resolution, 1024);
-    // The Training Studio's network-type picker is built from exactly this list, so this
-    // assertion is what keeps each capability OFFERABLE. All three of Mage's trainer paths must
-    // appear: `lora` and `lokr` (both advertised by the `mlx-gen-mage` trainer and both loadable
-    // back through `apply_mage_adapters`), plus `full` — the base fine-tune, which Mage-Flow is
-    // the only family to have. `lokr` and `full` were each shipped-but-unreachable purely
-    // because they were absent here (sc-14055 / sc-14056).
-    assert_eq!(
-        target.limits.get("networkTypes"),
-        Some(&serde_json::json!(["lora", "lokr", "full"]))
-    );
-}
-
-/// sc-14056: `full` is a Mage-Flow-only network type. Every other built-in target must keep
-/// advertising only adapter networks — a stray `full` on a family whose trainer has no full path
-/// would offer the user a run the engine rejects (gen-core's `validate_full_finetune_request` floor).
-#[test]
-fn only_mage_flow_targets_advertise_the_full_finetune_network_type() {
-    let registry = builtin_training_targets();
-    let full_targets: Vec<&str> = registry
-        .targets
-        .iter()
-        .filter(|target| {
-            target
-                .limits
-                .get("networkTypes")
-                .and_then(Value::as_array)
-                .is_some_and(|types| types.iter().any(|entry| entry.as_str() == Some("full")))
-        })
-        .map(|target| target.id.as_str())
-        .collect();
-    assert_eq!(
-        full_targets,
-        vec![
-            "mage_flow_base_lora",
-            "iris_3b_generation",
-            // Iris depth (sc-25687) is a full fine-tune only; restoration (sc-25688) defaults to the
-            // paper's full fine-tune. Both native trainers report `supports_full_finetune`.
-            "iris_3b_depth",
-            "iris_3b_restore"
-        ],
-        "only the Mage-Flow Base and Iris-3B targets may advertise the full fine-tune network type \
-         (both native trainers report `supports_full_finetune`)"
-    );
-}
-
 #[test]
 fn builtin_registry_exposes_sdxl_target() {
     let registry = builtin_training_targets();
@@ -911,50 +993,6 @@ fn every_training_base_repo_is_installed_by_its_catalog_entry() {
             target.base_model,
             catalog_repos
         );
-    }
-}
-
-/// sc-14054 — Mage's three logical quality variants all install the same flat dense snapshot.
-/// They must remain available on every desktop platform and point at the target's live mirror;
-/// otherwise Training Studio can offer a target whose platform-specific catalog view cannot install
-/// the repo used by the API pre-flight resolver.
-#[test]
-fn mage_flow_training_repos_are_available_on_macos_windows_and_linux() {
-    use sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS;
-    use sceneworks_core::jsonc::strip_jsonc_comments;
-
-    let raw = BUILTIN_MANIFESTS
-        .iter()
-        .find(|(name, _)| *name == "builtin.models.jsonc")
-        .map(|(_, contents)| *contents)
-        .expect("builtin.models.jsonc embedded in BUILTIN_MANIFESTS");
-    let catalog: Value = serde_json::from_str(&strip_jsonc_comments(raw))
-        .expect("builtin.models.jsonc parses as JSON");
-    let models = catalog["models"].as_array().expect("catalog models array");
-
-    // Base only: `mage_flow_edit_base` is still a first-class GENERATION model in the catalog, but
-    // it is no longer a training target (sc-15277 / sc-15320), so its tiers are not a training
-    // pre-flight concern and this training contract must not claim otherwise.
-    {
-        let (base_model, repo) = ("mage_flow_base", "SceneWorks/Mage-Flow-Base");
-        let model = models
-            .iter()
-            .find(|model| model["id"] == base_model)
-            .unwrap_or_else(|| panic!("{base_model} catalog entry present"));
-        let downloads = model["downloads"]
-            .as_array()
-            .unwrap_or_else(|| panic!("{base_model} downloads array"));
-        for tier in ["q4", "q8", "bf16"] {
-            let download = downloads
-                .iter()
-                .find(|download| download["variant"] == tier)
-                .unwrap_or_else(|| panic!("{base_model} has {tier} training tier"));
-            assert_eq!(download["repo"], repo);
-            assert!(
-                download.get("platforms").is_none(),
-                "{base_model}/{tier} must be installable on macOS, Windows, and Linux"
-            );
-        }
     }
 }
 
@@ -1376,47 +1414,78 @@ fn ltx_video_target_resolves_image_dataset_into_plan() {
     assert!(!plan.dataset.items.is_empty());
 }
 
-#[test]
-fn training_plan_preserves_model_specific_item_options() {
-    let mut dataset = dataset_fixture();
-    dataset.items[0].extra.insert(
-        "ltxPreparedBundlePath".to_owned(),
-        serde_json::json!("prepared/item-0001.safetensors"),
-    );
-    dataset.items[0].extra.insert(
-        "ltxPreparedBundleSize".to_owned(),
-        serde_json::json!(123_u64),
-    );
-    let registry = builtin_training_targets();
-    let target = registry
-        .targets
-        .iter()
-        .find(|target| target.id == "ltx_video_lora")
-        .expect("ltx_video_lora target present");
-
-    let plan = build_training_plan(BuildTrainingPlan {
-        job_id: "job_ltx_options",
-        target,
-        dataset: &dataset,
-        config: target.defaults.clone(),
-        preset: None,
-        lora_id: "lora_ltx_options",
-        base_model_path: "/models/ltx".to_owned(),
-        dataset_root: Path::new("/data/training/ds_abc123"),
-        output_dir: Path::new("/data/loras/lora_ltx_options"),
-        file_name: "ltx_options.safetensors".to_owned(),
-        created_at: "2026-08-28T00:00:00Z".to_owned(),
+/// Every extra kind a data set item can carry: the Iris holdout split and named captions, the Iris
+/// depth and restoration sidecars, the LTX-2.5 prepared bundle, the Catalog video source record and
+/// a key no trainer knows.
+fn every_item_extra(index: usize) -> serde_json::Map<String, Value> {
+    json!({
+        "split": if index == 0 { "holdout" } else { "train" },
+        "captions": {"short": format!("short {index}")},
+        "irisDepth": {"path": format!("sidecars/{index}.depth.npy"), "maskPath": format!("sidecars/{index}.mask.png")},
+        "irisDegradedImage": format!("sidecars/{index}.degraded.png"),
+        "ltxPreparedBundlePath": format!("prepared/item-{index}.safetensors"),
+        "ltxPreparedBundleSize": 123,
+        "ltxPreparedBundleSha256": "a".repeat(64),
+        "videoSource": {"catalogId": "cat", "recordId": format!("item_{index}")},
+        "sourceUrl": "https://example.invalid/image.png",
     })
-    .expect("ltx plan resolves");
+    .as_object()
+    .unwrap()
+    .clone()
+}
 
-    assert_eq!(
-        plan.dataset.items[0].extra.get("ltxPreparedBundlePath"),
-        Some(&serde_json::json!("prepared/item-0001.safetensors"))
-    );
-    assert_eq!(
-        plan.dataset.items[0].extra.get("ltxPreparedBundleSize"),
-        Some(&serde_json::json!(123_u64))
-    );
+/// SW-7508: a data set gathers item extras for several trainers, and the worker hands every
+/// plan-item extra to the trainer as `TrainingItem::model_options`. Each target's plan carries
+/// exactly the extras its trainer reads (the table below, from the trainers at the inference pin),
+/// so FLUX.3 Klein (which refuses any per-item option) and Iris depth (which refuses any but its
+/// own) can train a data set that also carries other targets' extras.
+#[test]
+fn each_plan_carries_exactly_the_item_extras_its_trainer_reads() {
+    const IRIS_GENERATION: &[&str] = &["captions", "split"];
+    const LTX_2_5: &[&str] = &[
+        "ltxPreparedBundlePath",
+        "ltxPreparedBundleSha256",
+        "ltxPreparedBundleSize",
+    ];
+    let expected = |target_id: &str| -> &'static [&'static str] {
+        match target_id {
+            "iris_3b_generation" => IRIS_GENERATION,
+            "iris_3b_depth" => &["irisDepth"],
+            "iris_3b_restore" => &["irisDegradedImage"],
+            "ltx_2_5_video_lora" => LTX_2_5,
+            _ => &[],
+        }
+    };
+    let registry = builtin_training_targets();
+    for target in &registry.targets {
+        let mut dataset = if target.kernel.ends_with("_edit_lora") {
+            edit_dataset(&[1, 1])
+        } else {
+            dataset_fixture()
+        };
+        for (index, item) in dataset.items.iter_mut().enumerate() {
+            item.extra.extend(every_item_extra(index));
+        }
+        let plan = plan_for(&target.id, &dataset)
+            .unwrap_or_else(|error| panic!("{} plan: {error:?}", target.id));
+        assert_eq!(
+            plan.dataset.items.len(),
+            dataset.items.len(),
+            "{}",
+            target.id
+        );
+        for item in &plan.dataset.items {
+            let keys: Vec<&str> = item.extra.keys().map(String::as_str).collect();
+            assert_eq!(keys, expected(&target.id), "{}", target.id);
+        }
+        // The kept extras arrive unchanged.
+        for (index, item) in plan.dataset.items.iter().enumerate() {
+            let all = every_item_extra(index);
+            for (key, value) in &item.extra {
+                assert_eq!(Some(value), all.get(key), "{} {key}", target.id);
+            }
+        }
+    }
 }
 
 #[test]
@@ -1594,8 +1663,8 @@ fn build_training_plan_derives_the_output_kind_from_the_run_not_the_target() {
     let target = registry
         .targets
         .iter()
-        .find(|target| target.base_model == "mage_flow_base")
-        .expect("the Mage-Flow Base training target is registered");
+        .find(|target| target.id == "iris_3b_generation")
+        .expect("Iris generation training target is registered");
     assert_eq!(
         target.output_kind,
         TrainingOutputKind::Lora,
@@ -1623,7 +1692,7 @@ fn build_training_plan_derives_the_output_kind_from_the_run_not_the_target() {
             config,
             preset: None,
             lora_id: "out_kind",
-            base_model_path: "/data/cache/huggingface/SceneWorks/Mage-Flow-Base".to_owned(),
+            base_model_path: "/data/models/iris_3b".to_owned(),
             dataset_root: Path::new("/data/training/ds_abc123"),
             output_dir: Path::new("/data/models/finetunes/out_kind"),
             file_name: "out.safetensors".to_owned(),
@@ -1649,101 +1718,12 @@ fn build_training_plan_derives_the_output_kind_from_the_run_not_the_target() {
 }
 
 #[test]
-fn build_training_plan_preserves_platform_effective_mage_full_requirements() {
-    let dataset = dataset_fixture();
-    let registry = builtin_training_targets();
-    let target = registry
-        .targets
-        .iter()
-        .find(|target| target.base_model == "mage_flow_base")
-        .expect("Mage-Flow Base target");
-    let mut config = target.defaults.clone();
-    config
-        .advanced
-        .insert("networkType".to_owned(), json!("full"));
-
-    let plan = build_training_plan(BuildTrainingPlan {
-        job_id: "job_mage_full",
-        target,
-        dataset: &dataset,
-        config,
-        preset: None,
-        lora_id: "finetune_mage",
-        base_model_path: "/data/models/mage_flow_base".to_owned(),
-        dataset_root: Path::new("/data/training/ds_abc123"),
-        output_dir: Path::new("/data/models/finetunes/finetune_mage"),
-        file_name: "mage.safetensors".to_owned(),
-        created_at: "2026-08-13T00:00:00Z".to_owned(),
-    })
-    .expect("Mage full plan resolves");
-
-    assert_eq!(plan.target.output_kind, TrainingOutputKind::BaseCheckpoint);
-    assert_eq!(plan.config.advanced["mixedPrecision"], json!("bf16"));
-    assert_eq!(plan.config.advanced["gradientCheckpointing"], json!(true));
-    assert_eq!(
-        plan.provenance.config_snapshot["advanced"]["mixedPrecision"],
-        json!("bf16"),
-        "the MLX plan retains the platform catalog's submitted full-tune dtype"
-    );
-    assert_eq!(
-        plan.provenance.config_snapshot["advanced"]["gradientCheckpointing"],
-        json!(true),
-        "the MLX plan retains its pre-existing checkpointing default"
-    );
-
-    let mut candle_target = target.clone();
-    candle_target.defaults.advanced.insert(
-        "fullFinetuneConfig".to_owned(),
-        json!({
-            "mixedPrecision": "f32",
-            "gradientCheckpointing": false
-        }),
-    );
-
-    for (field, value) in [
-        ("mixedPrecision", json!("bf16")),
-        ("gradientCheckpointing", json!(true)),
-    ] {
-        let mut invalid = candle_target.defaults.clone();
-        invalid
-            .advanced
-            .insert("networkType".to_owned(), json!("full"));
-        invalid
-            .advanced
-            .insert("mixedPrecision".to_owned(), json!("f32"));
-        invalid
-            .advanced
-            .insert("gradientCheckpointing".to_owned(), json!(false));
-        invalid.advanced.insert(field.to_owned(), value);
-        let error = build_training_plan(BuildTrainingPlan {
-            job_id: "job_mage_full_invalid",
-            target: &candle_target,
-            dataset: &dataset,
-            config: invalid,
-            preset: None,
-            lora_id: "finetune_mage",
-            base_model_path: "/data/models/mage_flow_base".to_owned(),
-            dataset_root: Path::new("/data/training/ds_abc123"),
-            output_dir: Path::new("/data/models/finetunes/finetune_mage"),
-            file_name: "mage.safetensors".to_owned(),
-            created_at: "2026-08-13T00:00:00Z".to_owned(),
-        })
-        .expect_err("unsupported Mage full execution config must fail before queueing");
-        assert!(
-            matches!(error, TrainingPlanError::InvalidConfig(_)),
-            "{field}: {error:?}"
-        );
-    }
-}
-
-#[test]
 fn build_training_plan_rejects_network_types_outside_the_target_surface() {
     let dataset = dataset_fixture();
     let registry = builtin_training_targets();
     for (target_id, network_type) in [
         ("wan_lora", "lokr"),
         ("wan_i2v_14b_lora", "lokr"),
-        ("mage_flow_base_lora", "mystery"),
         ("sd3_5_large_lora", "full"),
     ] {
         let target = registry
@@ -1779,12 +1759,7 @@ fn build_training_plan_rejects_network_types_outside_the_target_surface() {
 #[test]
 fn core_targets_preserve_the_preexisting_mlx_checkpoint_and_preview_defaults() {
     let registry = builtin_training_targets();
-    for target_id in [
-        "kolors_lora",
-        "mage_flow_base_lora",
-        "sd3_5_large_lora",
-        "sd3_5_medium_lora",
-    ] {
+    for target_id in ["kolors_lora", "sd3_5_large_lora", "sd3_5_medium_lora"] {
         let target = registry
             .targets
             .iter()
@@ -2700,14 +2675,15 @@ fn depth_anchoring_refuses_full_finetune_and_no_video_ltx_workflows_at_submit() 
         }
         other => panic!("{what}: expected a depthAnchoringWeight field error, got {other:?}"),
     };
-    let mage = registry
-        .targets
-        .iter()
-        .find(|t| t.base_model == "mage_flow_base")
-        .expect("mage target")
-        .clone();
-    with(&mage, &[("networkType", json!("lora"))]).expect("Mage LoRA admits depth");
-    refused(with(&mage, &[("networkType", json!("full"))]), "mage full");
+    let mut full_capable = target("z_image_turbo_lora");
+    full_capable
+        .limits
+        .insert("networkTypes".to_owned(), json!(["lora", "full"]));
+    with(&full_capable, &[("networkType", json!("lora"))]).expect("LoRA admits depth");
+    refused(
+        with(&full_capable, &[("networkType", json!("full"))]),
+        "full fine-tune",
+    );
     let ltx = target("ltx_2_5_video_lora");
     with(&ltx, &[("ltxWorkflow", json!("t2v_lora"))]).expect("LTX-2.5 t2v admits depth");
     for workflow in DEPTH_ANCHORING_NO_VIDEO_LTX_WORKFLOWS {
@@ -2775,17 +2751,16 @@ fn depth_anchoring_aux_models_are_cataloged_at_the_loaded_revision() {
 #[test]
 fn every_depth_trainer_maps_to_its_latent_familys_x0_decoder() {
     use sceneworks_core::training::depth_anchoring::{
-        x0_decoder_for_trainer, X0DecoderSource, TAEF1_MODEL, TAEF2_MODEL, TAELTX2_3_MODEL,
-        TAEQI2_1_MODEL, TAESD3_MODEL, TAESDXL_MODEL, TAEW2_1_MODEL, TAEW2_2_MODEL,
+        x0_decoder_for_trainer, X0DecoderSource, TAEF1_MODEL, TAELTX2_3_MODEL, TAEQI2_1_MODEL,
+        TAESD3_MODEL, TAESDXL_MODEL, TAEW2_1_MODEL, TAEW2_2_MODEL,
     };
-    use X0DecoderSource::{BaseModelVae, Catalog};
+    use X0DecoderSource::Catalog;
     for (trainer, expected) in [
         ("z_image_turbo", Catalog(&TAEF1_MODEL)),
         ("sdxl", Catalog(&TAESDXL_MODEL)),
         ("kolors", Catalog(&TAESDXL_MODEL)),
         ("sd3_5_large", Catalog(&TAESD3_MODEL)),
         ("sd3_5_medium", Catalog(&TAESD3_MODEL)),
-        ("lens", Catalog(&TAEF2_MODEL)),
         ("qwen_image_2_1", Catalog(&TAEQI2_1_MODEL)),
         ("krea_2_raw", Catalog(&TAEW2_1_MODEL)),
         ("anima_base", Catalog(&TAEW2_1_MODEL)),
@@ -2795,7 +2770,6 @@ fn every_depth_trainer_maps_to_its_latent_familys_x0_decoder() {
         ("ltx_2_3", Catalog(&TAELTX2_3_MODEL)),
         ("ltx_2_5", Catalog(&TAELTX2_3_MODEL)),
         ("ltx_2_5_distilled", Catalog(&TAELTX2_3_MODEL)),
-        ("mage_flow_base", BaseModelVae),
     ] {
         assert_eq!(x0_decoder_for_trainer(trainer), Some(expected), "{trainer}");
     }
@@ -3089,14 +3063,16 @@ fn adapter_noise_is_gated_on_the_target_flags() {
         .iter()
         .filter(|target| target.output_kind != TrainingOutputKind::ControlBranch)
         .filter(|target| {
-            // The Iris-3B trainers declare no epic 2123 technique, so they advertise neither flag.
-            let iris = sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel)
-                || sceneworks_core::training::flux3::KERNELS.contains(&target.kernel.as_str());
-            if iris {
+            let has_no_noise =
+                sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel)
+                    || sceneworks_core::training::flux3::KERNELS.contains(&target.kernel.as_str())
+                    || sceneworks_core::training::ideogram::KERNELS
+                        .contains(&target.kernel.as_str());
+            if has_no_noise {
                 assert!(!target_supports_weight_noise(target), "{}", target.id);
                 assert!(!target_supports_gradient_noise(target), "{}", target.id);
             }
-            !iris
+            !has_no_noise
         })
         .collect();
     assert!(!lora_targets.is_empty());
@@ -3170,6 +3146,8 @@ fn resolution_buckets_are_refused_at_submit_on_targets_that_do_not_advertise_the
         [
             "flux3_klein_lora",
             "flux3_klein_edit_lora",
+            "ideogram_4_6_dev_lora",
+            "ideogram_4_6_dev_edit_lora",
             "ltx_2_5_video_lora",
             "iris_3b_generation",
             "iris_3b_depth",
@@ -3248,8 +3226,12 @@ fn depth_anchoring_is_refused_at_submit_on_targets_that_do_not_advertise_it() {
             "krea_2_control",
             "moss_image_base_lora",
             "moss_image_sft_lora",
+            "minimax_h3_image_lora",
+            "minimax_h3_image_edit_lora",
             "flux3_klein_lora",
             "flux3_klein_edit_lora",
+            "ideogram_4_6_dev_lora",
+            "ideogram_4_6_dev_edit_lora",
             "iris_3b_generation",
             "iris_3b_depth",
             "iris_3b_restore"
@@ -3302,8 +3284,12 @@ fn subject_mask_loss_is_refused_at_submit_on_targets_that_do_not_advertise_it() 
         unsupported,
         [
             "krea_2_control",
+            "minimax_h3_image_lora",
+            "minimax_h3_image_edit_lora",
             "flux3_klein_lora",
             "flux3_klein_edit_lora",
+            "ideogram_4_6_dev_lora",
+            "ideogram_4_6_dev_edit_lora",
             "ltx_2_5_video_lora",
             "iris_3b_generation",
             "iris_3b_depth",
@@ -3855,8 +3841,12 @@ fn face_losses_are_refused_at_submit_on_targets_that_do_not_advertise_them() {
                 "krea_2_control",
                 "moss_image_base_lora",
                 "moss_image_sft_lora",
+                "minimax_h3_image_lora",
+                "minimax_h3_image_edit_lora",
                 "flux3_klein_lora",
                 "flux3_klein_edit_lora",
+                "ideogram_4_6_dev_lora",
+                "ideogram_4_6_dev_edit_lora",
                 "iris_3b_generation",
                 "iris_3b_depth",
                 "iris_3b_restore"
@@ -3905,7 +3895,10 @@ fn face_losses_refuse_full_finetune_and_no_video_ltx_workflows_at_submit() {
             .expect("target")
             .clone()
     };
-    let mage = target(&|t| t.base_model == "mage_flow_base");
+    let mut full_capable = target(&|t| t.id == "z_image_turbo_lora");
+    full_capable
+        .limits
+        .insert("networkTypes".to_owned(), json!(["lora", "full"]));
     let ltx = target(&|t| t.id == "ltx_2_5_video_lora");
     for key in [IDENTITY_LOSS_WEIGHT_KEY, FACE_LANDMARK_LOSS_WEIGHT_KEY] {
         let with = |t: &sceneworks_core::training::TrainingTarget, extra: &[(&str, Value)]| {
@@ -3920,8 +3913,11 @@ fn face_losses_refuse_full_finetune_and_no_video_ltx_workflows_at_submit() {
             Err(TrainingPlanError::InvalidField { field, .. }) => assert_eq!(field, key, "{what}"),
             other => panic!("{what}: expected a {key} field error, got {other:?}"),
         };
-        with(&mage, &[("networkType", json!("lora"))]).expect("Mage LoRA admits it");
-        refused(with(&mage, &[("networkType", json!("full"))]), "mage full");
+        with(&full_capable, &[("networkType", json!("lora"))]).expect("LoRA admits it");
+        refused(
+            with(&full_capable, &[("networkType", json!("full"))]),
+            "full fine-tune",
+        );
         with(&ltx, &[("ltxWorkflow", json!("t2v_lora"))]).expect("LTX-2.5 t2v admits it");
         for workflow in DEPTH_ANCHORING_NO_VIDEO_LTX_WORKFLOWS {
             refused(with(&ltx, &[("ltxWorkflow", json!(workflow))]), workflow);
@@ -4077,13 +4073,23 @@ fn latent_perceptual_aux_models_are_cataloged_at_the_loaded_revision() {
         );
     }
     assert!(FLUX2_VAE_MODEL.file.starts_with(FLUX2_VAE_TIER_DIRS[0]));
-    // Every FLUX.2 [dev] tier download is the same repo + revision, and each tier directory is one
-    // the worker accepts the VAE from.
+    // Every FLUX.2 [dev] MLX tier download is the same repo + revision, and each tier directory is
+    // one the worker accepts the VAE from. SW-7285: off-Mac the packed q4/q8 tiers install from the
+    // Candle-native GGML twin instead (byte-identical VAE, different repository), so those rows are
+    // platform-split away from the VAE source rather than counted as it.
     let dev = models
         .iter()
         .find(|m| m["id"] == "flux2_dev")
         .expect("flux2_dev entry");
     for download in dev["downloads"].as_array().unwrap() {
+        if download["repo"] == "SceneWorks/flux2-dev-candle" {
+            assert!(matches!(download["variant"].as_str(), Some("q4" | "q8")));
+            assert_eq!(
+                download["platforms"],
+                serde_json::json!(["windows", "linux"])
+            );
+            continue;
+        }
         assert_eq!(download["repo"], FLUX2_VAE_MODEL.repo);
         assert_eq!(download["revision"], FLUX2_VAE_MODEL.revision);
         let tier = download["variant"].as_str().unwrap();
@@ -4206,9 +4212,12 @@ fn latent_perceptual_losses_refuse_the_combinations_the_engine_refuses() {
         }
         validate_training_config_for_target(target, &config)
     };
-    let mage = by_id("mage_flow_base_lora");
-    field_error(&mage, &[]).expect("Mage-Flow LoRA admits the VAE anchor");
-    match field_error(&mage, &[("networkType", json!("full"))]) {
+    let mut full_capable = by_id("z_image_turbo_lora");
+    full_capable
+        .limits
+        .insert("networkTypes".to_owned(), json!(["lora", "full"]));
+    field_error(&full_capable, &[]).expect("LoRA admits the VAE anchor");
+    match field_error(&full_capable, &[("networkType", json!("full"))]) {
         Err(TrainingPlanError::InvalidField { field, message }) => {
             assert_eq!(field, VAE_ANCHOR.weight_key);
             assert!(message.contains("full fine-tune"), "{message}");
@@ -4265,7 +4274,6 @@ fn builtin_targets_advertise_their_families_x0_decoder() {
         decoder("sd3_5_medium_lora"),
         installed("TAESD3 tiny decoder")
     );
-    assert_eq!(decoder("lens_turbo_lora"), installed("TAEF2 tiny decoder"));
     assert_eq!(
         decoder("anima_base_lora"),
         installed("TAEW2.1 tiny decoder")
@@ -4278,10 +4286,6 @@ fn builtin_targets_advertise_their_families_x0_decoder() {
     assert_eq!(
         decoder("ltx_2_5_video_lora"),
         installed("TAELTX2.3 tiny decoder")
-    );
-    assert_eq!(
-        decoder("mage_flow_base_lora"),
-        Some(json!({ "label": "the base model's own VAE", "install": false }))
     );
     assert_eq!(decoder("krea_2_control"), None);
     // Every target offering a decoded-x0 loss names its decoder.
@@ -4616,9 +4620,121 @@ fn training_adapter_keys_are_validated_as_field_errors() {
     );
 }
 
-/// sc-25213: both de-distill adapter versions are `componentOnly` utility entries in the shipped
-/// catalog at exactly the repo / revision / file the worker resolves, so the Training Studio's
-/// download installs the bytes the trainer loads. Mutation: re-pin or drop one entry ⇒ red.
+/// SW-F369: every MiniMax-H3-Image preset (text-to-image and edit) selects ostris' de-distill
+/// adapter (the one ai-toolkit trains this architecture with) by default and builds a plan that
+/// keeps the keys; the Fizgig adapter stays selectable; blank resolves to each repo's one version;
+/// `v2` (a Z-Image version) is a field error for an H3 repo; and each adapter is refused on the
+/// other base's target — a de-distill LoRA for one base is noise on another.
+/// Mutations: drop the adapter from `minimax_h3_image_preset` ⇒ the preset loop goes red; drop the
+/// `target_ids` check from `validate_support` ⇒ the cross-base loop goes red; drop the H3 targets
+/// from `TRAINING_ADAPTER_TARGETS` ⇒ the plan builds go red.
+#[test]
+fn minimax_h3_image_presets_default_to_the_ostris_training_adapter() {
+    use sceneworks_core::training::training_adapter::{
+        target_supports_training_adapter, training_adapter_model,
+        MINIMAX_H3_IMAGE_OSTRIS_TRAINING_ADAPTER_V1, MINIMAX_H3_IMAGE_TRAINING_ADAPTER_REPO,
+        MINIMAX_H3_IMAGE_TRAINING_ADAPTER_V1, MINIMAX_H3_OSTRIS_TRAINING_ADAPTER_REPO,
+        ZIMAGE_TURBO_TRAINING_ADAPTER_REPO,
+    };
+    let registry = builtin_training_targets();
+    let target = |id: &str| {
+        registry
+            .targets
+            .iter()
+            .find(|target| target.id == id)
+            .unwrap_or_else(|| panic!("{id} target"))
+    };
+    let presets = sceneworks_core::training::builtin_training_presets();
+    let mut checked = 0;
+    for target_id in ["minimax_h3_image_lora", "minimax_h3_image_edit_lora"] {
+        let h3 = target(target_id);
+        assert!(target_supports_training_adapter(h3), "{target_id}");
+        for preset in presets.presets.iter().filter(|p| p.target_id == target_id) {
+            let advanced = &preset.config.advanced;
+            assert_eq!(
+                advanced["trainingAdapterRepo"], MINIMAX_H3_OSTRIS_TRAINING_ADAPTER_REPO,
+                "{}",
+                preset.id
+            );
+            assert_eq!(advanced["trainingAdapterVersion"], "v1", "{}", preset.id);
+            assert_eq!(
+                training_adapter_model(advanced).unwrap(),
+                Some(&MINIMAX_H3_IMAGE_OSTRIS_TRAINING_ADAPTER_V1)
+            );
+            let plan = build_plan_for_target(h3, preset.config.clone()).expect("preset plan");
+            assert_eq!(
+                plan.config.advanced["trainingAdapterRepo"],
+                MINIMAX_H3_OSTRIS_TRAINING_ADAPTER_REPO
+            );
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 5, "every MiniMax-H3-Image preset was checked");
+
+    let with = |target: &sceneworks_core::training::TrainingTarget, repo: &str, version: &str| {
+        let mut config = target.defaults.clone();
+        config
+            .advanced
+            .insert("trainingAdapterRepo".into(), json!(repo));
+        config
+            .advanced
+            .insert("trainingAdapterVersion".into(), json!(version));
+        config
+    };
+    let field_of = |result: Result<TrainingPlan, TrainingPlanError>| match result {
+        Err(TrainingPlanError::InvalidField { field, .. }) => field,
+        other => panic!("expected a field error, got {other:?}"),
+    };
+    let h3 = target("minimax_h3_image_lora");
+    for (repo, model) in [
+        (
+            MINIMAX_H3_OSTRIS_TRAINING_ADAPTER_REPO,
+            &MINIMAX_H3_IMAGE_OSTRIS_TRAINING_ADAPTER_V1,
+        ),
+        (
+            MINIMAX_H3_IMAGE_TRAINING_ADAPTER_REPO,
+            &MINIMAX_H3_IMAGE_TRAINING_ADAPTER_V1,
+        ),
+    ] {
+        let blank = with(h3, repo, "");
+        assert_eq!(
+            training_adapter_model(&blank.advanced).unwrap(),
+            Some(model)
+        );
+        build_plan_for_target(h3, with(h3, repo, "v1")).expect("an H3 adapter on H3 plans");
+        for version in ["v2", "v2-default"] {
+            assert_eq!(
+                field_of(build_plan_for_target(h3, with(h3, repo, version))),
+                "trainingAdapterVersion",
+                "{repo} {version}"
+            );
+        }
+    }
+    let zimage = target("z_image_turbo_lora");
+    for (target, repo) in [
+        (h3, ZIMAGE_TURBO_TRAINING_ADAPTER_REPO),
+        (
+            target("minimax_h3_image_edit_lora"),
+            ZIMAGE_TURBO_TRAINING_ADAPTER_REPO,
+        ),
+        (zimage, MINIMAX_H3_IMAGE_TRAINING_ADAPTER_REPO),
+        (zimage, MINIMAX_H3_OSTRIS_TRAINING_ADAPTER_REPO),
+    ] {
+        assert_eq!(
+            field_of(build_plan_for_target(target, with(target, repo, "v1"))),
+            "trainingAdapterRepo",
+            "{} / {repo}",
+            target.id
+        );
+    }
+}
+
+/// sc-25213 / SW-F369: every de-distill adapter version is a `componentOnly` utility entry in the
+/// shipped catalog at exactly the repo / revision / file the worker resolves, so the Training
+/// Studio's download installs the bytes the trainer loads. The MiniMax-H3-Image adapter is a Model
+/// Derivative of MiniMax-H3-Image, so its entry carries the same in-app licence gate as the base
+/// model's (`requiresLicenseAcknowledgment` + a notice) under the same agreement.
+/// Mutation: re-pin or drop one entry, or drop the H3 adapter's licence gate ⇒ red.
 #[test]
 fn training_adapters_are_cataloged_at_the_loaded_revision() {
     use sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS;
@@ -4643,6 +4759,52 @@ fn training_adapters_are_cataloged_at_the_loaded_revision() {
         assert_eq!(download["repo"], adapter.repo, "{}", adapter.id);
         assert_eq!(download["revision"], adapter.revision, "{}", adapter.id);
         assert_eq!(download["files"], json!([adapter.file]), "{}", adapter.id);
+    }
+    let entry = |id: &str| models.iter().find(|m| m["id"] == id).unwrap();
+    let base = entry("minimax_h3_image");
+    assert_eq!(base["requiresLicenseAcknowledgment"], true);
+    use sceneworks_core::training::training_adapter::{
+        MINIMAX_H3_IMAGE_OSTRIS_TRAINING_ADAPTER_V1, MINIMAX_H3_IMAGE_TRAINING_ADAPTER_V1,
+    };
+    for id in [
+        MINIMAX_H3_IMAGE_TRAINING_ADAPTER_V1.id,
+        MINIMAX_H3_IMAGE_OSTRIS_TRAINING_ADAPTER_V1.id,
+    ] {
+        let adapter = entry(id);
+        assert_eq!(adapter["requiresLicenseAcknowledgment"], true, "{id}");
+        assert_eq!(adapter["gated"], false, "{id}");
+        let notice = adapter["licenseNotice"].as_str().expect("licence notice");
+        assert!(
+            notice.contains("MiniMax-H3-Image Community License Agreement"),
+            "{id}: {notice}"
+        );
+        assert!(notice.contains("Model Derivative"), "{id}: {notice}");
+    }
+}
+
+/// SW-F369: the MiniMax-H3-Image targets train every one of the six distilled heads equally often
+/// — ai-toolkit draws one of the six sigmas uniformly and ignores the timestep type — so they
+/// default to and advertise only the uniform, balanced draw, and the API refuses any other.
+/// Mutation: default either target back to `sigmoid` ⇒ the default assert goes red; drop the
+/// advertised list ⇒ the refusal assert goes red.
+#[test]
+fn minimax_h3_image_targets_draw_the_six_heads_uniformly() {
+    let registry = builtin_training_targets();
+    for id in ["minimax_h3_image_lora", "minimax_h3_image_edit_lora"] {
+        let target = registry.targets.iter().find(|t| t.id == id).unwrap();
+        assert_eq!(target.defaults.advanced["timestepType"], "uniform", "{id}");
+        assert_eq!(target.defaults.advanced["timestepBias"], "balanced", "{id}");
+        assert_eq!(target.limits["timestepTypes"], json!(["uniform"]), "{id}");
+        assert_eq!(target.limits["timestepBiases"], json!(["balanced"]), "{id}");
+        build_plan_for_target(target, target.defaults.clone()).expect("the default plans");
+        let mut sigmoid = target.defaults.clone();
+        sigmoid
+            .advanced
+            .insert("timestepType".into(), json!("sigmoid"));
+        assert!(
+            build_plan_for_target(target, sigmoid).is_err(),
+            "{id}: a sigmoid draw is refused"
+        );
     }
 }
 
@@ -4749,4 +4911,75 @@ fn pixel_space_aux_losses_default_to_the_low_noise_window() {
             other => panic!("{min_key}: expected a {max_key} field error, got {other:?}"),
         }
     }
+}
+
+#[test]
+fn ideogram_46_training_plans_validate_captioned_and_paired_datasets() {
+    use sceneworks_core::training::ideogram;
+
+    let mut dataset = dataset_fixture();
+    dataset.items.truncate(1);
+    let build = |edit: bool, dataset: &TrainingDataset| {
+        let target = ideogram::target(edit);
+        build_training_plan(BuildTrainingPlan {
+            job_id: "job_ideogram_46",
+            config: target.defaults.clone(),
+            target: &target,
+            dataset,
+            preset: None,
+            lora_id: "ideogram_training",
+            base_model_path: "/data/models/ideogram_4_6_dev".to_owned(),
+            dataset_root: Path::new("/data/training/ideogram"),
+            output_dir: Path::new("/data/loras/ideogram_training"),
+            file_name: "adapter.safetensors".to_owned(),
+            created_at: "2026-12-09T00:00:00Z".to_owned(),
+        })
+    };
+    dataset.items[0].caption.text = "A black cat beside a blue lamp".to_owned();
+    let captioned = build(false, &dataset).expect("captioned target builds");
+    assert_eq!(captioned.target.kernel, ideogram::CAPTIONED_KERNEL);
+    assert!(captioned.dataset.items[0].reference_image_paths.is_empty());
+    assert!(build(true, &dataset)
+        .unwrap_err()
+        .to_string()
+        .contains("at least one"));
+
+    dataset.items[0].references = vec![serde_json::from_value::<TrainingDatasetReference>(json!({
+        "path": "images/reference.png",
+    }))
+    .expect("reference")];
+    dataset.items[0].caption.text = "Change the lamp to blue".to_owned();
+    let edit = build(true, &dataset).expect("edit target builds");
+    assert_eq!(edit.target.kernel, ideogram::EDIT_KERNEL);
+    assert_eq!(edit.target.base_model, ideogram::BASE_ID);
+    let expected = Path::new("/data/training/ideogram")
+        .join("images")
+        .join("reference.png");
+    assert_eq!(
+        edit.dataset.items[0].reference_image_paths,
+        [expected.display().to_string()]
+    );
+    let mut escaped = dataset.clone();
+    escaped.items[0].references[0].path = "../outside.png".to_owned();
+    assert!(build(true, &escaped)
+        .unwrap_err()
+        .to_string()
+        .contains("relative to the dataset root"));
+    assert!(build(false, &dataset)
+        .unwrap_err()
+        .to_string()
+        .contains("captioned images only"));
+
+    dataset.items[0].caption.text.clear();
+    assert!(build(true, &dataset)
+        .unwrap_err()
+        .to_string()
+        .contains("how to edit"));
+    dataset.items[0].caption.text = "Change the lamp to blue".to_owned();
+    let reference = dataset.items[0].references[0].clone();
+    dataset.items[0].references.push(reference);
+    assert!(build(true, &dataset)
+        .unwrap_err()
+        .to_string()
+        .contains("at most 1"));
 }

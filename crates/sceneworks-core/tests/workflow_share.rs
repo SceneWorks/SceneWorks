@@ -98,6 +98,40 @@ fn golden_asset() -> Asset {
 }
 
 #[test]
+fn image_reference_diagnostic_context_stays_local_when_sharing() {
+    let payload = json!({
+        "model": "krea_2_turbo", "mode": "text_to_image",
+        "referenceAssetId": "asset-private-reference",
+        "advanced": {
+            "strength": 0.4,
+            "imageReference": {
+                "assetId": "asset-private-reference",
+                "projectId": "project-private",
+                "name": "Private reference name",
+                "filePath": "assets/uploads/private-reference.png"
+            }
+        }
+    });
+    let share = build_workflow_share(&golden_asset(), payload.as_object().unwrap());
+    let exported = serde_json::to_value(&share).unwrap();
+    assert_eq!(exported["advanced"]["strength"], json!(0.4));
+    assert!(exported["advanced"].get("imageReference").is_none());
+    let serialized = serde_json::to_string(&share).unwrap();
+    for local_detail in [
+        "asset-private-reference",
+        "project-private",
+        "Private reference name",
+        "assets/uploads/private-reference.png",
+    ] {
+        assert!(!serialized.contains(local_detail), "{serialized}");
+    }
+    assert!(share
+        .inputs
+        .iter()
+        .any(|input| input.kind == "reference" && input.count == 1));
+}
+
+#[test]
 fn moss_edit_export_counts_semantic_slots_and_never_deduplicates_the_vector() {
     use sceneworks_core::workflow_resolution::{
         build_resolution_report, CatalogEntry, StaticCatalogs,
@@ -598,7 +632,8 @@ fn assert_builder_is_fully_classified(builder: &AdvancedBuilder) {
         "`ADVANCED_KEY_RULES` classifies {stale:?} as coming from {function}, but {path} no \
          longer emits them.\n\
          Either the knob was removed (drop the rule), it moved to another builder (re-tag the \
-         rule), or it moved to the server (`AdvancedKeySource::Server`). A rule that no longer \
+         rule), it moved to the server (`AdvancedKeySource::Server`), or the control was retired \
+         and older shares still carry it (`AdvancedKeySource::Retired`). A rule that no longer \
          matches its source is a classification nobody is maintaining."
     );
 }
@@ -651,12 +686,16 @@ fn every_source_tag_names_exactly_one_registered_builder() {
             .iter()
             .filter(|builder| builder.source == *source)
             .count();
-        let expected = usize::from(*source != AdvancedKeySource::Server);
+        // `Server` keys are stamped by the API and `Retired` keys by older builds only, so no
+        // builder in today's web app owns either tag.
+        let expected = usize::from(
+            *source != AdvancedKeySource::Server && *source != AdvancedKeySource::Retired,
+        );
         assert_eq!(
             entries, expected,
             "`AdvancedKeySource::{source:?}` has {entries} `ADVANCED_BUILDERS` entries, expected \
-             {expected}. Every variant but `Server` names exactly one builder — that pairing is \
-             what lets the lint read the right file for a rule's tag."
+             {expected}. Every variant but `Server` and `Retired` names exactly one builder — that \
+             pairing is what lets the lint read the right file for a rule's tag."
         );
     }
     for builder in ADVANCED_BUILDERS {
@@ -1456,13 +1495,13 @@ fn an_unrelated_object_assign_is_not_an_invisible_advanced_write() {
 #[test]
 #[should_panic(expected = "builds a SECOND `advanced` map")]
 fn a_second_map_inside_a_declared_builder_is_refused() {
-    // Shaped like `DocumentStudio.submit`: the registered `AssignedObject` initializer, plus a
+    // Shaped like `buildInterleaveAdvanced`: the registered `AssignedObject` initializer, plus a
     // nested helper with its own literal that the arm never reads. Verified against the real lint:
-    // inserting this into the real `submit` left 27/27 green before this refusal existed.
+    // inserting this into the real builder left 27/27 green before this refusal existed.
     emitted_keys(
         builder_for(AdvancedKeySource::InterleaveBuilder),
         r#"
-async function submit(event) {
+function buildInterleaveAdvanced(trimmedSystem, sourceAssetIds, referenceGuidance) {
   const advanced = {};
   advanced.systemMessage = trimmedSystem;
   advanced.imageGuidanceScale = referenceGuidance;
@@ -1962,11 +2001,19 @@ fn the_phase_cap_matches_the_multi_phase_validators() {
 /// so a valid UI/API job can never first discover a stale limit when it is shared.
 #[test]
 fn the_pose_cap_matches_the_request_and_web_validators() {
-    let request = read_repo_file("crates/sceneworks-core/src/image_request.rs");
+    let request = read_repo_file("crates/sceneworks-options/src/image_request.rs");
+    let options = read_repo_file("crates/sceneworks-options/src/lib.rs");
     assert!(
-        request.contains("pub(crate) const MAX_COUNT: u32 = 8;")
-            && request.contains("pub const MAX_JOB_POSES: usize = 8 * MAX_COUNT as usize;"),
+        request.contains("pub const MAX_COUNT: u32 = 8;")
+            && options.contains("pub const MAX_JOB_POSES: usize = 64;")
+            && sceneworks_options::MAX_JOB_POSES
+                == 8 * sceneworks_options::image_request::MAX_COUNT as usize,
         "the Rust pose-output ceiling moved; reconcile the API, share envelope, and web picker"
+    );
+    let facade = read_repo_file("crates/sceneworks-core/src/image_request.rs");
+    assert!(
+        facade.contains("pub use sceneworks_options::MAX_JOB_POSES;"),
+        "the core request contract must reexport the portable pose cap"
     );
     let share = read_repo_file("crates/sceneworks-core/src/workflow_share.rs");
     assert!(
@@ -1999,12 +2046,12 @@ fn no_real_request_is_truncated_by_the_collection_bounds() {
     assert_eq!(parsed.inputs.len(), 4);
 
     // 2. A Krea multi-phase recipe at the validators' own ceiling: 8 phases, each naming phase
-    //    LoRAs by index into a full 5-LoRA stack.
+    //    LoRAs by index into a full 10-LoRA stack.
     let mut krea = golden_payload();
     krea.insert("model".to_owned(), json!("krea_2_turbo"));
     krea.insert(
         "loras".to_owned(),
-        json!((0..5)
+        json!((0..sceneworks_core::lora_family::MAX_JOB_LORAS)
             .map(|index| json!({
                 "id": format!("lora_{index}"),
                 "name": format!("Foggy Coast {index}"),
@@ -2021,20 +2068,20 @@ fn no_real_request_is_truncated_by_the_collection_bounds() {
                 .map(|index| json!({
                     "steps": index + 2,
                     "guidance": 3.5,
-                    "loras": (0..5).map(|lora| json!({ "index": lora, "weight": 0.5 })).collect::<Vec<Value>>()
+                    "loras": (0..sceneworks_core::lora_family::MAX_JOB_LORAS).map(|lora| json!({ "index": lora, "weight": 0.5 })).collect::<Vec<Value>>()
                 }))
                 .collect::<Vec<Value>>(),
         }),
     );
     let krea_share = build_workflow_share(&golden_asset(), &krea);
-    assert_eq!(krea_share.loras.len(), 5, "{:?}", krea_share.loras);
+    assert_eq!(krea_share.loras.len(), 10, "{:?}", krea_share.loras);
     let phases = krea_share.advanced["phases"].as_array().expect("phases");
     assert_eq!(phases.len(), 8);
     for phase in phases {
         assert_eq!(
             phase["loras"].as_array().expect("phase loras").len(),
-            5,
-            "a phase's LoRA indices point into the job's own 5-LoRA stack and must all survive"
+            10,
+            "a phase's LoRA indices point into the job's own 10-LoRA stack and must all survive"
         );
     }
 
@@ -2106,13 +2153,13 @@ fn no_legitimate_envelope_comes_close_to_the_recording_ceiling() {
     let parsed = parse_workflow_share(&load_golden_fixture()).expect("the golden fixture parses");
     measure("the golden fixture on disk", &parsed);
 
-    // 2. A Krea multi-phase recipe at the validators' own ceiling: 8 phases, a full 5-LoRA stack,
+    // 2. A Krea multi-phase recipe at the validators' own ceiling: 8 phases, a full 10-LoRA stack,
     //    every phase naming every LoRA.
     let mut krea = golden_payload();
     krea.insert("model".to_owned(), json!("krea_2_turbo"));
     krea.insert(
         "loras".to_owned(),
-        json!((0..5)
+        json!((0..sceneworks_core::lora_family::MAX_JOB_LORAS)
             .map(|index| json!({
                 "id": format!("lora_{index}"),
                 "name": format!("Foggy Coast {index}"),
@@ -2132,7 +2179,7 @@ fn no_legitimate_envelope_comes_close_to_the_recording_ceiling() {
                 .map(|index| json!({
                     "steps": index + 2,
                     "guidance": 3.5,
-                    "loras": (0..5).map(|lora| json!({ "index": lora, "weight": 0.5 })).collect::<Vec<Value>>()
+                    "loras": (0..sceneworks_core::lora_family::MAX_JOB_LORAS).map(|lora| json!({ "index": lora, "weight": 0.5 })).collect::<Vec<Value>>()
                 }))
                 .collect::<Vec<Value>>(),
         }),
@@ -2331,6 +2378,11 @@ const WORKFLOW_READ_SURFACE: &[(&str, &str, &str)] = &[
         "crates/sceneworks-core/src/workflow_share.rs",
         "parse_workflow_share_json",
         "Reads an envelope back out of chunk text.",
+    ),
+    (
+        "crates/sceneworks-core/src/workflow_share.rs",
+        "revalidate_portable_import",
+        "Revalidates an imported envelope against local model/backend route support and bounds (SW-6943).",
     ),
     (
         "crates/sceneworks-core/src/workflow_png.rs",
@@ -2557,7 +2609,7 @@ fn every_worker_write_seam_declares_the_lane_it_embeds_for() {
         seams.len()
     );
     for anchor in [
-        "write_image_asset",
+        "write_image_asset_staged",
         "write_single_child_asset",
         "run_image_segment_job",
         "run_image_upscale_job",

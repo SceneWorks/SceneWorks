@@ -36,90 +36,43 @@ pub(crate) fn ladder_reserve_gb(budget: VramBudget) -> f64 {
     (idle_baseline_gb + LADDER_RESERVE_MARGIN_GB).min(HEADROOM_GB)
 }
 
-/// Read the selected card and apply the emulation cap exactly once. Reclaim credit is a
-/// separate, caller-owned decision; fresh post-eviction probes must bypass the cached reading.
-pub(crate) async fn live_capped_budget(gpu_id: &str) -> Option<VramBudget> {
-    apply_vram_cap(
-        crate::gpu::nvidia_vram_budget_gb(gpu_id).await,
-        cuda_vram_cap_gb(),
-    )
-}
-
-/// Fresh post-eviction device reading: deliberately bypasses the heartbeat cache.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(crate) fn live_capped_budget_fresh_blocking(gpu_id: &str) -> Option<VramBudget> {
-    apply_vram_cap(
-        crate::gpu::nvidia_vram_budget_gb_fresh_blocking(gpu_id),
-        cuda_vram_cap_gb(),
-    )
-}
-
-/// Read the positive small-card emulation cap from the environment.
+/// Read the positive small-card emulation cap from the environment (test compatibility alias).
+#[cfg(test)]
 pub(crate) fn cuda_vram_cap_gb() -> Option<f64> {
-    parse_vram_cap(std::env::var(CUDA_VRAM_CAP_ENV).ok().as_deref())
+    crate::admission::budget::cuda_vram_cap_gb()
 }
 
-/// Parse the cap value: a positive float (GB), else `None`.
+/// Parse the cap value: a positive float (GB), else `None` (test compatibility alias).
+#[cfg(test)]
 pub(crate) fn parse_vram_cap(raw: Option<&str>) -> Option<f64> {
-    let value = raw?.trim().parse::<f64>().ok()?;
-    (value.is_finite() && value > 0.0).then_some(value)
+    crate::admission::budget::parse_memory_cap(raw)
 }
 
-/// Apply the small-card cap to a real budget. The cap emulates a card whose TOTAL VRAM is `cap` GB:
-/// `total := cap`, `free := min(real_free, cap)`. With no real reading a cap still yields a full budget
-/// (`free = total = cap`) so the gate is exercisable in a no-GPU unit test. No cap ⇒ the real budget
-/// unchanged.
+/// Apply the small-card cap to a real budget (test compatibility alias).
+#[cfg(test)]
 pub(crate) fn apply_vram_cap(real: Option<VramBudget>, cap: Option<f64>) -> Option<VramBudget> {
-    match cap {
-        Some(cap) => {
-            let free_gb = real.map_or(cap, |budget| budget.free_gb.min(cap));
-            Some(VramBudget {
-                free_gb,
-                total_gb: cap,
-            })
-        }
-        None => real,
-    }
+    crate::admission::budget::apply_vram_cap(real, cap)
 }
 
-/// Per-GPU high-water of the peak VRAM (GB) this process has admitted a load at (sc-11023) — a bound on
-/// what evicting the current resident can free back for a swap-in. Keyed by `gpu_id` (a worker process
-/// is pinned to one card, but keying is defensive + explicit). It only ever grows (monotonic MAX), and
-/// [`with_reclaimable`] clamps the credit to `total_gb`, so a later gate can only under-credit, never
-/// over-admit — the safety that holds whether an evict frees to the driver or pools in-process.
-pub(super) fn reclaimable_pool_store(
-) -> &'static std::sync::Mutex<std::collections::HashMap<String, f64>> {
-    static STORE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, f64>>> =
-        std::sync::OnceLock::new();
-    STORE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+/// The reclaimable credit (GB) for a resident provider's retained warm set
+/// ([`gen_core::Generator::retained_weight_bytes`]) against the capped budget.
+/// Releasing the set raises the device's free reading by at most the
+/// set itself, and the cap shows `free = min(raw_free, cap)`, so the credit is exactly how far the
+/// shown free can still rise: `min(free + retained, total) − free`. A small-card cap that already
+/// shows a full card credits nothing (Codex, #3439); uncapped, the credit never exceeds the used
+/// bytes. No device reading credits nothing.
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn retained_credit_gb(budget: Option<VramBudget>, retained_gb: f64) -> f64 {
+    crate::admission::budget::retained_credit_gb(budget, retained_gb)
 }
 
-/// Record the peak VRAM (GB) an admitted load will occupy on `gpu_id`, as a monotonic high-water
-/// (sc-11023). Called only after the fit-gate ADMITS a load, so it reflects a real allocation attempt.
-/// A non-positive peak is ignored.
-pub(crate) fn note_loaded_peak(gpu_id: &str, peak_gb: f64) {
-    // Ignore a non-positive, NaN, or infinite peak (defensive — a real measured peak is finite > 0).
-    if !peak_gb.is_finite() || peak_gb <= 0.0 {
-        return;
-    }
-    let mut store = reclaimable_pool_store()
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
-    let entry = store.entry(gpu_id.to_owned()).or_insert(0.0);
-    if peak_gb > *entry {
-        *entry = peak_gb;
-    }
-}
-
-/// The reclaimable in-process VRAM pool (GB) for `gpu_id` — the [`note_loaded_peak`] high-water, or
+/// The reclaimable in-process VRAM pool (GB) for `gpu_id` — the cache-owned residency high-water, or
 /// `0.0` when nothing has loaded on this card yet (so [`with_reclaimable`] is a no-op on a cold start).
 pub(crate) fn reclaimable_pool_gb(gpu_id: &str) -> f64 {
-    reclaimable_pool_store()
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .get(gpu_id)
-        .copied()
-        .unwrap_or(0.0)
+    crate::admission::budget::reclaimable_pool_gb(gpu_id)
 }
 
 /// The tier key (`nvfp4`/`bf16`/`q8`/`q4`) the request selected — derived the SAME way the tier-subdir
@@ -149,7 +102,12 @@ pub(crate) fn requested_tier_key(
     if nvfp4 {
         return NVFP4_TIER;
     }
-    let raw = advanced.get("mlxQuantize").and_then(quant_int).or_else(|| {
+    let raw = match sceneworks_core::payload_util::quant_selection(advanced) {
+        sceneworks_core::payload_util::QuantSelection::Explicit(bits)
+        | sceneworks_core::payload_util::QuantSelection::Bound(bits) => Some(bits),
+        _ => None,
+    }
+    .or_else(|| {
         manifest_entry
             .get("mlx")
             .and_then(|mlx| mlx.get("quantize"))
@@ -330,6 +288,7 @@ pub(crate) fn sequential_overflow_gb(
 ///
 /// Monotonic in the budget: a larger `free_gb` can only move the plan `Reject → Sequential → Resident`,
 /// never the other way — which is what makes "plan changed after reclaim ⇒ plan improved" sound.
+#[cfg(test)]
 pub(crate) fn load_plan(
     needed: Option<f64>,
     sequential_needed: Option<f64>,

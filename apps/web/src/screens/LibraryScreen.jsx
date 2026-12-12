@@ -2,16 +2,20 @@ import { assetMatchesSearch } from "../assetSearch.js";
 import React, { useLayoutEffect, useMemo, useState } from "react";
 import { AssetBatchModal, AssetSelectionBar, useAssetBatch } from "../assetBatch.jsx";
 import { foldUpscaledAssetVariants } from "../assetVariants.js";
-import { AssetDetail, AssetGrid, emptyTrash } from "../components/assetPanels.jsx";
+import { AssetDetail, AssetGrid, EmptyTrashButton } from "../components/assetPanels.jsx";
 import { useAudioTakePlayer } from "../components/audioTakeParts.jsx";
 import { isLibraryAsset, terminalStatuses } from "../constants.js";
 import { useAppStatic, useAppLive } from "../context/AppContext.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { libraryHelp } from "./library.help.js";
 import { recordStartupMark } from "../startupTiming.js";
 
 export function LibraryScreen() {
   const {
     activeProject,
+    requestedGpu,
     assets,
     assetsReady = false,
     assetsLoading = false,
@@ -20,6 +24,7 @@ export function LibraryScreen() {
     createVqaJob,
     deleteAsset,
     purgeAsset,
+    purgeAssets,
     characters = [],
     moveAssetToCharacter,
     importAsset,
@@ -58,17 +63,25 @@ export function LibraryScreen() {
   const [tagFilter, setTagFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [showRejected, setShowRejected] = useState(false);
-  const [assetMode, setAssetMode] = useState("assets");
+  // Back from Help returns to this collection (assets or the trashcan) (E4).
+  const restoredCollection = useRestoredSubView(libraryHelp, "collection");
+  const [assetMode, setAssetMode] = useState(restoredCollection ?? "assets");
   const [isImporting, setIsImporting] = useState(false);
+  useHelpSubView(libraryHelp, {
+    dialog: batch.batchOpen ? "batch" : null,
+    selection: batch.selectedAssetIds.size ? "batch" : null,
+    collection: assetMode,
+  });
   // Free-text search over prompt + tags. Normalized once here; the matcher expects it
   // pre-lowercased/trimmed and treats an empty needle as "match everything".
   const searchNeedle = searchQuery.trim().toLowerCase();
   // Asset Library hygiene (sc-2024 / sc-8339): show only studio-generated and uploaded
   // media via a positive origin allow-list (isLibraryAsset). Character Studio outputs,
   // Pose/Key Point library assets, and any future/foreign origin stay out by default —
-  // a single `!== "character_studio"` exclusion let everything else leak in. The backend
-  // also exposes `?scope=library`; we filter on the authoritative `origin` field
-  // client-side to reuse the shared asset feed instead of loading a second scoped copy.
+  // a single `!== "character_studio"` exclusion let everything else leak in. On this route
+  // the shared feed is the server's `scope=library` listing (`assetCatalogScopeForRoute`),
+  // but it is a superset — and stays the full catalog once another route has widened it —
+  // so the authoritative `origin` allow-list is still applied here.
   // Dataset images never reach the Library — they are stored outside the indexed folders.
   const libraryAssets = useMemo(() => assets.filter(isLibraryAsset), [assets]);
   const visibleAssets = useMemo(() => foldUpscaledAssetVariants(libraryAssets.filter((asset) => {
@@ -96,10 +109,12 @@ export function LibraryScreen() {
   // falls back to the most-recent asset across ALL studios, so without scoping the panel
   // can show a freshly generated Character Studio image instead of a library asset. Keep
   // the global selection only when it is itself a library asset (even if the current
-  // tag/type filter hides it); otherwise fall back to the most-recent visible asset —
+  // tag/type filter hides it) within the current Assets/Trashcan collection;
+  // otherwise fall back to the most-recent visible asset —
   // never a non-library (e.g. character) asset.
   const librarySelectedAsset =
-    libraryAssets.find((asset) => asset.id === selectedAsset?.id) ?? visibleAssets[0] ?? null;
+    libraryAssets.find((asset) => asset.id === selectedAsset?.id &&
+      Boolean(asset.status?.trashed) === (assetMode === "trashcan")) ?? visibleAssets[0] ?? null;
   const assetVqaJobs = librarySelectedAsset
     ? jobs.filter((job) => job.type === "image_vqa" && job.payload?.sourceAssetId === librarySelectedAsset.id)
     : [];
@@ -210,14 +225,7 @@ export function LibraryScreen() {
             </button>
           </div>
           {assetMode === "trashcan" ? (
-            <button
-              className="danger-action empty-trash-button"
-              disabled={!trashedInView.length}
-              onClick={() => emptyTrash(trashedInView, purgeAsset)}
-              type="button"
-            >
-              Empty Trash ({trashedInView.length})
-            </button>
+            <EmptyTrashButton assets={trashedInView} purgeAsset={purgeAsset} purgeAssets={purgeAssets} />
           ) : null}
         </div>
         <div className="stat-strip">
@@ -253,6 +261,12 @@ export function LibraryScreen() {
           <AssetGrid
             audioPlayer={audioPlayer}
             assets={visibleAssets}
+            empty={
+              <>
+                No assets in this view.{" "}
+                <HelpLink anchor="import-search-and-filters" topic="assets">Finding and importing assets</HelpLink>
+              </>
+            }
             onPreview={onPreview}
             selectedAsset={librarySelectedAsset}
             setSelectedAssetId={setSelectedAssetId}
@@ -272,10 +286,13 @@ export function LibraryScreen() {
             onMoveToCharacter={moveAssetToCharacter ?? null}
             updateAssetStatus={updateAssetStatus}
             updateAssetTags={updateAssetTags}
+            tagEditingDisabled={batch.bulkAction === "tag"}
             availableTags={availableTags}
             vqaEnabled={vqaEnabled}
             vqaEntries={vqaEntries}
             vqaPending={vqaPending}
+            vqaProject={activeProject}
+            vqaRequestedGpu={requestedGpu}
             audioModels={audioModels}
             createVqaJob={createVqaJob}
             onEstimateDepth={

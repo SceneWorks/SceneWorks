@@ -21,8 +21,8 @@
 //!    memory budget: the lane's admission prices it ([`prefix_kv_cache_surcharge_bytes`]) and adds
 //!    it rung-for-rung ([`plan_prefix_kv_cache`]): the shed admission picks the rung exactly as it
 //!    did before the cache existed, and the cache is taken only when that SAME rung also fits with
-//!    it, so the cache never changes which rung a request runs on. The selection is re-applied
-//!    after the provider's request scope ([`ExecutionDomainSelection::reapply_after_request_scope`]).
+//!    it, so the cache never changes which rung a request runs on. `PreparedMemoryExecution::apply_to_request`
+//!    merges ladder settings non-destructively while preserving the execution-domain selection.
 //!
 //! ## Why the warm decision is shaped by memory monotonicity rather than by a cost model
 //!
@@ -733,36 +733,6 @@ impl ExecutionDomainSelection {
             memory.prefix_kv_cache = Some(mode);
         }
     }
-
-    /// Re-apply the selection AFTER a memory request scope's `configure_request`.
-    ///
-    /// `MemoryRequestScope::configure_request` REPLACES `GenerationRequest::memory` with the block
-    /// for the admitted ladder selection — `None` on a `Resident` selection — so every value
-    /// [`plan_request_execution_domains`] wrote before it is gone by the time the provider reads
-    /// the request. For the prefix KV cache that is the documented trap: the render silently runs
-    /// prefill (gen-core `PrefixKvCacheMode`, "Write the selection after the request scope has
-    /// configured the request"). For the other three domains it was the same silent loss on every
-    /// scoped route (sc-25907 found it while wiring the fourth).
-    ///
-    /// The three numeric/batching domains keep [`plan_request_execution_domains`]'s rule — a no-op
-    /// on an absent block, which already means "provider default". The prefix cache creates the
-    /// block when the scope left none, because an admitted `Cached` selection has nowhere else to
-    /// live and dropping it would run the slower path the admission paid to avoid.
-    pub(crate) fn reapply_after_request_scope(self, request: &mut gen_core::GenerationRequest) {
-        let numeric = Self {
-            prefix_kv_cache: None,
-            ..self
-        };
-        if let Some(memory) = request.memory.as_mut() {
-            numeric.apply(memory);
-        }
-        if let Some(mode) = self.prefix_kv_cache {
-            request
-                .memory
-                .get_or_insert_with(GenerationMemory::default)
-                .prefix_kv_cache = Some(mode);
-        }
-    }
 }
 
 /// The single legal value of a numeric domain, or `None` when the domain is unsupported or leaves a
@@ -826,11 +796,11 @@ pub(crate) fn select_execution_domains(surface: &ExecutionSurface) -> ExecutionD
 ///
 /// The prefix-KV-cache field is READ here rather than chosen: the memory admission writes
 /// `Some(Cached)` onto the block it hands the lane only when it admitted the cached demand
-/// ([`plan_prefix_kv_cache`]). It is carried into the returned selection so
-/// [`ExecutionDomainSelection::reapply_after_request_scope`] can restore it after the scope
-/// replaces the block. A value the provider's declaration does not accept is DROPPED (the request
-/// runs prefill, which holds less than the admitted cached demand) rather than forwarded into the
-/// provider's refusal — the same fail-closed-to-default rule as every other domain here.
+/// ([`plan_prefix_kv_cache`]), and `PreparedMemoryExecution::apply_to_request` merges ladder controls
+/// non-destructively so caller execution domains stay intact. A value the provider's declaration
+/// does not accept is DROPPED (the request runs prefill, which holds less than the admitted cached
+/// demand) rather than forwarded into the provider's refusal — the same fail-closed-to-default rule
+/// as every other domain here.
 pub(crate) fn plan_request_execution_domains(
     generator: &dyn gen_core::Generator,
     request: &mut gen_core::GenerationRequest,
@@ -978,43 +948,13 @@ pub(crate) fn prefix_kv_cache_surcharge_bytes(
     {
         return None;
     }
-    #[cfg(target_os = "macos")]
-    {
-        use runtime_macos::providers::qwen_image_2_1 as provider;
-        let tier = match tier_quant {
-            None => provider::quant::Tier::Bf16,
-            Some(gen_core::Quant::Q8) => provider::quant::Tier::Q8,
-            Some(gen_core::Quant::Q4) => provider::quant::Tier::Q4,
-            // No other tier is installable on this route; pricing one would be a guess.
-            Some(_) => return None,
-        };
-        Some(
-            provider::memory_strategy::derived::prefix_kv_cache_demand_bytes(
-                tier,
-                width,
-                height,
-                reference_count,
-                negative_branch,
-            ),
-        )
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        let _ = tier_quant;
-        Some(
-            runtime_cuda::providers::qwen_image_2_1::memory_strategy::prefix_kv_cache_demand_bytes(
-                width,
-                height,
-                reference_count,
-                negative_branch,
-            ),
-        )
-    }
-    #[cfg(not(native_lane))]
-    {
-        let _ = (tier_quant, width, height, reference_count, negative_branch);
-        None
-    }
+    crate::inference_runtime::qwen_image_2_1_prefix_kv_cache_demand_bytes(
+        tier_quant,
+        width,
+        height,
+        reference_count,
+        negative_branch,
+    )
 }
 
 /// Whether a request evaluates the true-CFG NEGATIVE prompt branch, the input the prefix-KV-cache
@@ -1050,6 +990,1285 @@ pub(crate) fn prefix_kv_cache_record(
             "pricedBytes": overflow.priced_bytes,
         })),
     }))
+}
+
+/// Source-derived transient working-buffer bytes for Perturbed-Attention Guidance (SW-7180).
+///
+/// Active PAG runs a sequential perturbed-attention DiT forward on the same prompt conditioning
+/// (reusing any prefix KV cache read-only) during steps inside `[start, stop)`. While active
+/// (`scale > 0.0` and `active_steps(steps) > 0`), the extra live working set during denoise
+/// consists of:
+/// 1. Retained conditional velocity + PAG combine scratch (`v_cond`, `v_pert`, `v_cond - v_pert`)
+///    over `ceil(width / 16) * ceil(height / 16)` patch tokens at 128 latent channels × f32 width
+///    (`3 * 128 * 4` bytes/token), plus
+/// 2. Perturbed self-attention target-V slice/concat working buffers (`2 * 4096 * 4` bytes/token,
+///    upper-bounded across the 3072..4096 hidden widths of the six PAG-capable families).
+///
+/// When `pag` is `None`, `scale <= 0.0`, or `active_steps(steps) == 0`, returns strictly `0` so
+/// every non-PAG request, static memory-matrix cell, and calibration anchor is unchanged.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn pag_workspace_bytes(
+    width: u32,
+    height: u32,
+    batch: u32,
+    steps: u32,
+    capability: Option<&gen_core::PagCapability>,
+    pag: Option<&gen_core::PagConfig>,
+) -> u64 {
+    pag_workspace_bytes_for_prefix(width, height, batch, steps, steps, capability, pag)
+}
+
+/// Price the same buffers when denoise executes only a prefix of the resolved schedule.
+pub(crate) fn pag_workspace_bytes_for_prefix(
+    width: u32,
+    height: u32,
+    batch: u32,
+    executed_steps: u32,
+    schedule_steps: u32,
+    capability: Option<&gen_core::PagCapability>,
+    pag: Option<&gen_core::PagConfig>,
+) -> u64 {
+    let Some(pag) = pag else {
+        return 0;
+    };
+    if !pag.scale.is_finite() || pag.scale <= 0.0 || executed_steps == 0 {
+        return 0;
+    }
+    let resolved = match capability {
+        Some(cap) => match cap.resolve(Some(pag)) {
+            Ok(resolved) => resolved,
+            Err(_) => return 0,
+        },
+        None => {
+            if pag.validate().is_err() {
+                return 0;
+            }
+            let layers = match &pag.layers {
+                Some(layers) if layers.is_empty() => return 0,
+                Some(layers) => layers.clone(),
+                None => vec![0],
+            };
+            gen_core::PagResolved {
+                scale: pag.scale,
+                adaptive_scale: pag.adaptive_scale.unwrap_or(0.0),
+                layers,
+                start: pag.start.unwrap_or(0.0),
+                stop: pag.stop.unwrap_or(1.0),
+            }
+        }
+    };
+    if resolved.active_steps_for_prefix(executed_steps, schedule_steps) == 0 {
+        return 0;
+    }
+    let tokens =
+        u64::from(width.max(1).div_ceil(16)).saturating_mul(u64::from(height.max(1).div_ceil(16)));
+    let batch = u64::from(batch.max(1));
+    const VELOCITY_COMBINE_BYTES_PER_TOKEN: u64 = 3 * 128 * 4;
+    const PERTURBED_ATTN_V_BYTES_PER_TOKEN: u64 = 2 * 4096 * 4;
+    batch
+        .saturating_mul(tokens)
+        .saturating_mul(VELOCITY_COMBINE_BYTES_PER_TOKEN + PERTURBED_ATTN_V_BYTES_PER_TOKEN)
+}
+
+/// Computes the maximum PAG workspace across a base pass and an optional hires-fix refinement pass.
+///
+/// Both passes receive the same PAG configuration, and a narrow `[start, stop)` window may intersect
+/// the base step grid without intersecting a shorter refinement step grid (or vice versa). Taking
+/// the maximum across the executed passes guarantees admission never underprices PAG workspace when
+/// PAG executes in only one of the two passes.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn hires_pag_workspace_bytes(
+    base_width: u32,
+    base_height: u32,
+    base_steps: u32,
+    hires: Option<(u32, u32, u32)>,
+    batch: u32,
+    capability: Option<&gen_core::PagCapability>,
+    pag: Option<&gen_core::PagConfig>,
+) -> u64 {
+    let base = pag_workspace_bytes(base_width, base_height, batch, base_steps, capability, pag);
+    match hires {
+        Some((hires_width, hires_height, hires_steps)) => base.max(pag_workspace_bytes(
+            hires_width,
+            hires_height,
+            batch,
+            hires_steps,
+            capability,
+            pag,
+        )),
+        None => base,
+    }
+}
+
+/// Price NAG from the provider-owned portable geometry contract. Both models and
+/// backends share the estimator; missing geometry fails closed rather than pricing zero.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn request_nag_workspace_bytes(
+    request: &sceneworks_core::image_request::ImageRequest,
+    width: u32,
+    height: u32,
+    batch: u32,
+) -> u64 {
+    let Some(bound) = request
+        .resolved_advanced
+        .as_ref()
+        .and_then(|options| options.nag.as_ref())
+    else {
+        return 0;
+    };
+    let Ok(config) = bound.value.to_policy_config() else {
+        return u64::MAX;
+    };
+    if !config.is_active() {
+        return 0;
+    }
+    let capability =
+        sceneworks_core::options::nag::capability_from_entry(&request.model_manifest_entry)
+            .ok()
+            .flatten()
+            .or_else(|| {
+                sceneworks_core::registry::builtin_model_spec(&request.model)
+                    .and_then(|spec| spec.nag)
+            });
+    let Some(workspace) = capability.and_then(|cap| cap.workspace) else {
+        return u64::MAX;
+    };
+    let edit = request.mode == "edit_image";
+    let ceiling = u64::from(if edit {
+        workspace.max_edit_text_tokens
+    } else {
+        workspace.max_text_tokens
+    });
+    let negative = if edit {
+        ceiling
+    } else {
+        (config.negative_prompt.len() as u64)
+            .saturating_add(64)
+            .min(ceiling)
+    };
+    let positive = if edit {
+        ceiling
+    } else {
+        (request
+            .prompts
+            .iter()
+            .map(String::len)
+            .chain(std::iter::once(request.prompt.len()))
+            .max()
+            .unwrap_or(0) as u64)
+            .saturating_add(64)
+            .min(ceiling)
+    };
+    let edge = workspace.image_patch_edge.max(1);
+    let target = u64::from(width.max(1).div_ceil(edge))
+        .saturating_mul(u64::from(height.max(1).div_ceil(edge)));
+    let references = if edit {
+        request
+            .reference_asset_ids
+            .len()
+            .max(usize::from(
+                request.source_asset_id.is_some() || request.reference_asset_id.is_some(),
+            ))
+            .max(1) as u64
+    } else {
+        0
+    };
+    workspace.incremental_workspace_bytes(
+        width,
+        height,
+        batch,
+        positive,
+        negative,
+        target.saturating_mul(references),
+    )
+}
+
+/// The two passes run serially, so reserve the larger guided working set.
+pub(crate) fn request_hires_nag_workspace_bytes(
+    request: &sceneworks_core::image_request::ImageRequest,
+    width: u32,
+    height: u32,
+    hires: Option<(u32, u32)>,
+    batch: u32,
+) -> u64 {
+    let base = request_nag_workspace_bytes(request, width, height, batch);
+    hires.map_or(base, |(w, h)| {
+        base.max(request_nag_workspace_bytes(request, w, h, batch))
+    })
+}
+
+/// Convenience wrapper computing [`pag_workspace_bytes`] directly from an [`ImageRequest`].
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn request_pag_workspace_bytes(
+    request: &sceneworks_core::image_request::ImageRequest,
+    width: u32,
+    height: u32,
+    batch: u32,
+    steps: u32,
+    capability: Option<&gen_core::PagCapability>,
+) -> u64 {
+    request_hires_pag_workspace_bytes(request, width, height, steps, None, batch, capability)
+}
+
+/// Convenience wrapper computing [`hires_pag_workspace_bytes`] directly from an [`ImageRequest`].
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn request_hires_pag_workspace_bytes(
+    request: &sceneworks_core::image_request::ImageRequest,
+    base_width: u32,
+    base_height: u32,
+    base_steps: u32,
+    hires: Option<(u32, u32, u32)>,
+    batch: u32,
+    capability: Option<&gen_core::PagCapability>,
+) -> u64 {
+    let pag = match capability {
+        Some(cap) => request
+            .resolved_pag_with_capability(Some(cap))
+            .ok()
+            .flatten(),
+        None => request.resolved_pag().ok().flatten(),
+    };
+    let fallback_cap = capability.cloned().or_else(|| {
+        sceneworks_core::options::pag::capability_from_entry(&request.model_manifest_entry)
+            .ok()
+            .flatten()
+    });
+    hires_pag_workspace_bytes(
+        base_width,
+        base_height,
+        base_steps,
+        hires,
+        batch,
+        fallback_cap.as_ref(),
+        pag.as_ref(),
+    )
+    .saturating_add(request_hires_nag_workspace_bytes(
+        request,
+        base_width,
+        base_height,
+        hires.map(|(w, h, _)| (w, h)),
+        batch,
+    ))
+}
+
+/// Canonical FLUX.1 architecture parameters for `low_res_start` transition qualification (`SW-6942`).
+pub(crate) const FLUX1_LATENT_CHANNELS: u32 = 16;
+pub(crate) const FLUX1_VAE_SPATIAL_SCALE: u32 = 8;
+pub(crate) const FLUX1_PATCH_SIZE: u32 = 2;
+pub(crate) const FLUX1_HEAD_DIM: u32 = 128;
+
+/// Architecture and latent-space parameters for an `ENG-2` route that admits `low_res_start`
+/// (`SW-6942`, `SW-6945`, `SW-6946`, `SW-6947`, `SW-6948`).
+#[cfg_attr(not(native_lane), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Eng2LowResArchitectureParams {
+    pub(crate) latent_channels: u32,
+    pub(crate) vae_spatial_scale: u32,
+    pub(crate) patch_size: u32,
+    pub(crate) requires_multiple: u32,
+    pub(crate) min_dim: u32,
+    pub(crate) max_text_tokens: u32,
+    pub(crate) head_dim: u32,
+}
+
+/// Resolve the `ENG-2` latent-space and attention-context parameters for `route_id` when the route
+/// admits `low_res_start` (`SW-6942`, `SW-6948`).
+///
+/// Returns `None` for non-`ENG-2` routes and for `ENG-2` conditioned-only / `ENG-5` sibling routes
+/// (`flux1_dev_control`, `pulid_flux`, `qwen_image_edit`, `qwen_image_control`, `z_image_control`,
+/// `z_image_turbo_control`, `sana_sprint_1600m`, `boogu_image_turbo`, `boogu_image_edit`).
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn eng2_low_res_architecture_params(
+    route_id: &str,
+) -> Option<Eng2LowResArchitectureParams> {
+    match route_id {
+        "flux1_schnell" | "flux_schnell" => Some(Eng2LowResArchitectureParams {
+            latent_channels: FLUX1_LATENT_CHANNELS,
+            vae_spatial_scale: FLUX1_VAE_SPATIAL_SCALE,
+            patch_size: FLUX1_PATCH_SIZE,
+            requires_multiple: 16,
+            min_dim: 256,
+            max_text_tokens: 256,
+            head_dim: FLUX1_HEAD_DIM,
+        }),
+        "flux1_dev" | "flux_dev" => Some(Eng2LowResArchitectureParams {
+            latent_channels: FLUX1_LATENT_CHANNELS,
+            vae_spatial_scale: FLUX1_VAE_SPATIAL_SCALE,
+            patch_size: FLUX1_PATCH_SIZE,
+            requires_multiple: 16,
+            min_dim: 256,
+            max_text_tokens: 512,
+            head_dim: FLUX1_HEAD_DIM,
+        }),
+        "flux2_dev"
+        | "flux2_klein_4b"
+        | "flux2_klein_9b"
+        | "flux2_klein_9b_kv"
+        | "flux2_klein_9b_true_v2" => Some(Eng2LowResArchitectureParams {
+            latent_channels: 32,
+            vae_spatial_scale: 8,
+            patch_size: 2,
+            requires_multiple: 16,
+            min_dim: 256,
+            max_text_tokens: 512,
+            head_dim: 128,
+        }),
+        "chroma1_hd" | "chroma1_base" | "chroma1_flash" | "anima" | "anima_base"
+        | "anima_aesthetic" | "anima_turbo" | "qwen_image" | "z_image" | "z_image_turbo"
+        | "z_image_edit" => Some(Eng2LowResArchitectureParams {
+            latent_channels: 16,
+            vae_spatial_scale: 8,
+            patch_size: 2,
+            requires_multiple: 16,
+            min_dim: 256,
+            max_text_tokens: 512,
+            head_dim: 128,
+        }),
+        "qwen_image_2_1" | "qwen_image_2_1_turbo" => Some(Eng2LowResArchitectureParams {
+            latent_channels: 64,
+            vae_spatial_scale: 16,
+            patch_size: 1,
+            requires_multiple: 32,
+            min_dim: 256,
+            max_text_tokens: 512,
+            head_dim: 128,
+        }),
+        "sd3_5_large" | "sd3_5_large_turbo" | "sd3_5_medium" => {
+            Some(Eng2LowResArchitectureParams {
+                latent_channels: 16,
+                vae_spatial_scale: 8,
+                patch_size: 2,
+                requires_multiple: 16,
+                min_dim: 256,
+                max_text_tokens: 333,
+                head_dim: 64,
+            })
+        }
+        "sana_1600m" => Some(Eng2LowResArchitectureParams {
+            latent_channels: 32,
+            vae_spatial_scale: 32,
+            patch_size: 1,
+            requires_multiple: 32,
+            min_dim: 256,
+            max_text_tokens: 300,
+            head_dim: 70,
+        }),
+        "kolors" | "sdxl" | "realvisxl" | "illustrious_xl_v1" | "illustrious_xl_v2" => {
+            Some(Eng2LowResArchitectureParams {
+                latent_channels: 4,
+                vae_spatial_scale: 8,
+                patch_size: 2,
+                requires_multiple: 16,
+                min_dim: 256,
+                max_text_tokens: 77,
+                head_dim: 64,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Qualify the conservative byte bound for an `ENG-2` (`flux1_*`, `flux2_*`, `chroma1_*`, `lens*`,
+/// `anima*`, `sd3_5_*`, `sana_1600m`, `boogu_image`, `qwen_image`, `qwen_image_2_1*`, `z_image*`,
+/// curated `kolors`, curated `sdxl`) `low_res_start` transition (`§6.12`, `B4`, `SW-6942`, `SW-6948`).
+///
+/// Covers:
+/// 1. Small-grid forward (`0..K` at `(low_w, low_h)`) proven bounded by `ordinary_t2i_peak_bytes`.
+/// 2. Read-only endpoint evaluation workspace at `sigma_K` proven bounded by `ordinary_t2i_peak_bytes`.
+/// 3. Solver snapshot / boundary handoff buffers (`2 * reduced_latent_fp32_bytes`).
+/// 4. Retained phase-1 conditioning/positional context (`img_ids` + RoPE cos/sin embeddings).
+/// 5. Six-buffer fp32 transition workspace ceiling (`2 * reduced_f32 + 4 * full_f32`).
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn qualify_first_cohort_low_res_transition_bound(
+    route_id: &str,
+    ordinary_t2i_peak_bytes: u64,
+    evidence_basis: gen_core::EvidencePeakBasis,
+    plan: &gen_core::ResolvedLowResStartPlan,
+    batch: u32,
+) -> crate::WorkerResult<gen_core::LowResTransitionCoverageTrace> {
+    let params = eng2_low_res_architecture_params(route_id).ok_or_else(|| {
+        crate::WorkerError::InvalidPayload(format!(
+            "{route_id}: low_res_start transition pricing is only qualified for ENG-2 routes"
+        ))
+    })?;
+    gen_core::qualify_flux1_low_res_transition_bound(
+        ordinary_t2i_peak_bytes,
+        evidence_basis,
+        plan,
+        batch.max(1),
+        params.latent_channels,
+        params.vae_spatial_scale,
+        params.patch_size,
+        params.max_text_tokens,
+        params.head_dim,
+    )
+    .map_err(|error| crate::WorkerError::InvalidPayload(error.to_string()))
+}
+
+/// Evaluate worker admission for an optional `low_res_start` plan against `budget` and `posture`
+/// (`ADM-3`, `B4`, `§6.12`, `SW-6942`, `SW-6948`).
+///
+/// - When `low_res_plan` is `None`, ordinary T2I admission is completely unchanged.
+/// - When `posture` is `LowResTransitionPricingPosture::UnqualifiedRealEvidence`, opted-in
+///   `low_res_start` is refused fail-closed with a typed `WorkerError::InvalidPayload` before
+///   loading weights, while ordinary T2I (`low_res_plan: None`) continues to admit unchanged.
+/// - Under `LowResTransitionPricingPosture::ConditionalSixBufferIncrement`, the SC-15823 Candle
+///   `flux1_dev` q4 `1024x1024` T2I fixture (`17,651,074,970 B` ordinary peak) admits at exact
+///   equality `17,655,793,562 B` (`+4,718,592 B` 6-buffer ceiling) and refuses one byte below at
+///   `17,655,793,561 B`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn evaluate_worker_low_res_transition_admission(
+    route_id: &str,
+    ordinary_t2i_peak_bytes: u64,
+    evidence_basis: gen_core::EvidencePeakBasis,
+    budget: gen_core::MemoryBudget,
+    low_res_plan: Option<&gen_core::ResolvedLowResStartPlan>,
+    batch: u32,
+    posture: &gen_core::LowResTransitionPricingPosture,
+) -> Result<gen_core::LowResTransitionAdmissionReceipt, gen_core::LowResTransitionAdmissionRefusal>
+{
+    let (latent_channels, vae_spatial_scale) = eng2_low_res_architecture_params(route_id)
+        .map_or((FLUX1_LATENT_CHANNELS, FLUX1_VAE_SPATIAL_SCALE), |p| {
+            (p.latent_channels, p.vae_spatial_scale)
+        });
+    gen_core::evaluate_low_res_transition_admission(
+        route_id,
+        ordinary_t2i_peak_bytes,
+        evidence_basis,
+        budget,
+        low_res_plan,
+        batch.max(1),
+        latent_channels,
+        vae_spatial_scale,
+        posture,
+    )
+}
+
+/// Compute the conservative incremental transition workspace bytes above the ordinary full-grid
+/// peak for an active `low_res_start` request on an `ENG-2` route (`SW-6942`, `SW-6948`).
+///
+/// Returns `Ok(0)` when `low_res_start` is `None`, so disabled / non-participating requests
+/// preserve their exact existing admission bytes.
+#[cfg(test)]
+pub(crate) fn low_res_start_workspace_bytes(
+    route_id: &str,
+    width: u32,
+    height: u32,
+    batch: u32,
+    executed_steps: u32,
+    low_res_start: Option<&gen_core::LowResStartSpec>,
+) -> crate::WorkerResult<u64> {
+    low_res_start_workspace_bytes_with_source(
+        route_id,
+        None,
+        width,
+        height,
+        batch,
+        executed_steps,
+        low_res_start,
+    )
+}
+
+/// Compute the conservative incremental transition + M3 initial codec workspace bytes above the
+/// ordinary full-grid peak for an active `low_res_start` request on an `ENG-2` route (`SW-6942`,
+/// `SW-6946`, `SW-6948`, `§6.13`).
+///
+/// When `source_dimensions` is `Some((source_width, source_height))` (plain single-source img2img),
+/// charges the M3 initial codec buffers (`raw_source_rgb8_bytes + fitted_phase0_input_f32_bytes +
+/// retained_clean_init_latent_bytes`) in addition to the qualified transition bound.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn low_res_start_workspace_bytes_with_source(
+    route_id: &str,
+    source_dimensions: Option<(u32, u32)>,
+    width: u32,
+    height: u32,
+    batch: u32,
+    executed_steps: u32,
+    low_res_start: Option<&gen_core::LowResStartSpec>,
+) -> crate::WorkerResult<u64> {
+    let Some(spec) = low_res_start else {
+        return Ok(0);
+    };
+    let params = eng2_low_res_architecture_params(route_id).ok_or_else(|| {
+        crate::WorkerError::InvalidPayload(format!(
+            "{route_id}: low_res_start transition pricing is only qualified for ENG-2 routes"
+        ))
+    })?;
+    let resolved = spec
+        .resolve_geometry(
+            route_id,
+            width,
+            height,
+            executed_steps.max(2) as usize,
+            params.vae_spatial_scale,
+            params.patch_size,
+            params.requires_multiple,
+            params.min_dim,
+        )
+        .map_err(|error| crate::WorkerError::InvalidPayload(format!("{route_id}: {error}")))?;
+    let trace = qualify_first_cohort_low_res_transition_bound(
+        route_id,
+        0,
+        gen_core::EvidencePeakBasis::WHOLE_REQUEST_HIGH_WATER_COPIED_TO_PHASES,
+        &resolved,
+        batch.max(1),
+    )?;
+    let transition_delta = trace
+        .total_incremental_bytes_above_ordinary()
+        .map_err(|error| crate::WorkerError::InvalidPayload(format!("{route_id}: {error}")))?;
+    let Some((src_w, src_h)) = source_dimensions else {
+        return Ok(transition_delta);
+    };
+    let raw_source_rgb8_bytes = u64::from(src_w)
+        .saturating_mul(u64::from(src_h))
+        .saturating_mul(3);
+    let fitted_phase0_input_f32_bytes = u64::from(resolved.low_width)
+        .saturating_mul(u64::from(resolved.low_height))
+        .saturating_mul(3 * 4);
+    let retained_clean_init_latent_bytes = trace.six_buffer_ceiling.reduced_latent_fp32_bytes;
+    let init_codec_bytes = raw_source_rgb8_bytes
+        .saturating_add(fitted_phase0_input_f32_bytes)
+        .saturating_add(retained_clean_init_latent_bytes);
+    Ok(transition_delta.saturating_add(init_codec_bytes))
+}
+
+/// Host peak of the RGB Lanczos stretch used by the Krea Hires.fix handoff.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+fn krea_hires_pixel_workspace_bytes(
+    (base_width, base_height): (u32, u32),
+    (target_width, target_height): (u32, u32),
+) -> u64 {
+    let rgb = (u64::from(base_width) * u64::from(base_height))
+        .saturating_add(u64::from(target_width) * u64::from(target_height))
+        .saturating_mul(3);
+    if (base_width, base_height) == (target_width, target_height) {
+        return rgb;
+    }
+    // image::imageops::resize retains its vertical RGBA32F image during the horizontal pass.
+    let vertical = (u64::from(base_width) * u64::from(target_height)).saturating_mul(16);
+    let coefficients = u64::from(base_width.max(base_height)).saturating_mul(4);
+    rgb.saturating_add(vertical).saturating_add(coefficients)
+}
+
+/// CUDA builds the normalized reference on the host before creating its tensor on device.
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+pub(crate) fn krea_hires_host_workspace_bytes(base: (u32, u32), target: (u32, u32)) -> u64 {
+    let target_rgb = (u64::from(target.0) * u64::from(target.1)).saturating_mul(3);
+    // The fitted RGB8 source, HWC float staging and normalized CHW float staging are live here.
+    krea_hires_pixel_workspace_bytes(base, target).max(target_rgb.saturating_mul(1 + 4 + 4))
+}
+
+/// Model-visible CUDA workspace above the loaded Krea assets. Source weights and external
+/// allocator headroom are priced by the imported checkpoint admission.
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+pub(crate) struct KreaHiresCudaWorkspace {
+    pub(crate) forward_bytes: u64,
+    pub(crate) decode_bytes: u64,
+    pub(crate) encode_bytes: u64,
+}
+
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+pub(crate) fn krea_hires_cuda_workspace(
+    (width, height): (u32, u32),
+    executed_steps: usize,
+    hidden: u64,
+    intermediate: u64,
+    heads: u64,
+    attention_scores_limit: u64,
+) -> KreaHiresCudaWorkspace {
+    let width = u64::from(width);
+    let height = u64::from(height);
+    let pixels = width.saturating_mul(height);
+    let latent_pixels = (width / 8).saturating_mul(height / 8);
+    let f32_bytes = 4_u64;
+    let score_pair = |rows: u64, cols: u64| {
+        let score_elements = rows.saturating_mul(cols);
+        // Candle chunks by query rows and keeps one row even if that row is over the budget.
+        let chunk = score_elements.min(attention_scores_limit.max(cols));
+        chunk.saturating_mul(2 * f32_bytes)
+    };
+
+    // Qwen VAE retains the input and normalized residual, im2col's 3x3 window, and the
+    // matmul result and its laid-out NCHW copy. The 96-channel full-resolution encoder
+    // residual dominates the smaller 192/384-channel spatial levels.
+    let convolution =
+        |area: u64, channels: u64| area.saturating_mul(channels * (9 + 5) * f32_bytes);
+    // MidAttention keeps the residual, norm, QKV, contiguous Q/K/V and transposed K,
+    // plus chunk outputs and their concatenation, before project/add.
+    let mid_feature_bytes = latent_pixels.saturating_mul(384 * (1 + 1 + 3 + 3 + 1 + 2) * f32_bytes);
+    let mid_peak = mid_feature_bytes.saturating_add(score_pair(latent_pixels, latent_pixels));
+    let encode_bytes = convolution(pixels, 96).max(mid_peak);
+    // The last decoder upsample opens a 192→96 full-grid convolution. The unchanged native
+    // policy tiles the tail at 512 above a 1536-pixel edge; the global middle still sees all pixels.
+    let tiled = width.max(height) > 1536;
+    let tail_pixels = if tiled {
+        width.min(512).saturating_mul(height.min(512))
+    } else {
+        pixels
+    };
+    let tail = convolution(tail_pixels, 192).saturating_add(mid_feature_bytes);
+    // The tile blender can retain previous/new RGB + weight accumulators and their sums.
+    let blend = if tiled {
+        pixels.saturating_mul(3 * (3 + 1) * f32_bytes)
+    } else {
+        0
+    };
+    let decode_bytes = mid_peak.max(tail.saturating_add(blend));
+
+    let forward_bytes = if executed_steps == 0 {
+        0
+    } else {
+        // Gated attention holds the stream and residuals, rotated Q/K, GQA-expanded K/V,
+        // and contiguous/result layouts. FFN holds gate, up, their product and a down projection.
+        // Use FP32 for the explicit work tensors, including cast/materialization paths.
+        let tokens = (width / 16)
+            .saturating_mul(height / 16)
+            .saturating_add(1024);
+        let context = tokens.saturating_mul(hidden).saturating_mul(f32_bytes);
+        let attention = context
+            .saturating_mul(1 + 2 + 3 + 3 + 3)
+            .saturating_add(score_pair(tokens, heads.saturating_mul(tokens)));
+        let mlp = context.saturating_mul(1 + 2 + 1).saturating_add(
+            tokens
+                .saturating_mul(intermediate)
+                .saturating_mul(3 * f32_bytes),
+        );
+        attention.max(mlp)
+    };
+    KreaHiresCudaWorkspace {
+        forward_bytes,
+        decode_bytes,
+        encode_bytes,
+    }
+}
+
+/// Complete pass-scoped [`gen_core::RequestLiveSetPlan`] pricing result for an `ENG-2` two-pass
+/// Hires.fix request (`ADM-3`, `§6.6`, `§6.13`, `§6.14`, `SW-6948`).
+#[cfg_attr(not(native_lane), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Eng2HiresFixLiveSetPricing {
+    pub(crate) route_id: String,
+    pub(crate) domain: gen_core::MemoryBudgetDomain,
+    pub(crate) pass0_width: u32,
+    pub(crate) pass0_height: u32,
+    pub(crate) pass1_width: u32,
+    pub(crate) pass1_height: u32,
+    pub(crate) pass0_reference_count: u32,
+    pub(crate) pass1_reference_count: u32,
+    pub(crate) pass0_low_res_active: bool,
+    pub(crate) pass1_low_res_active: bool,
+    pub(crate) pass0_enhance_active: bool,
+    pub(crate) pass1_enhance_active: bool,
+    pub(crate) pass0_use_pid: bool,
+    pub(crate) pass1_use_pid: bool,
+    pub(crate) pass0_peak_bytes: u64,
+    pub(crate) transition_peak_bytes: u64,
+    pub(crate) pass1_peak_bytes: u64,
+    pub(crate) request_live_set_plan: gen_core::RequestLiveSetPlan,
+    pub(crate) priced_domain_peak: gen_core::PricedDomainPeak,
+}
+
+impl Eng2HiresFixLiveSetPricing {
+    /// Compute the incremental workspace bytes above the baseline single-pass Pass-1 estimate
+    /// across Pass 0 (multi-reference conditioning + optional `low_res_start`), the Pass 0 -> Pass 1
+    /// `PixelRoundTrip` transition, and Pass 1 (refinement + optional prompt enhancement) (`SW-6948`).
+    #[cfg_attr(not(native_lane), allow(dead_code))]
+    pub(crate) fn incremental_workspace_bytes_over_pass1_baseline(
+        &self,
+        enhance_workspace_bytes: u64,
+        pass0_low_res_workspace_bytes: u64,
+    ) -> u64 {
+        debug_assert!(!self.route_id.is_empty());
+        debug_assert_eq!(self.priced_domain_peak.domain, self.domain);
+        debug_assert!(self.pass0_width > 0 && self.pass0_height > 0);
+        debug_assert!(self.pass1_width > 0 && self.pass1_height > 0);
+        debug_assert_eq!(self.pass1_reference_count, 1);
+        debug_assert!(!self.pass1_low_res_active);
+        debug_assert!(!self.pass0_enhance_active);
+        debug_assert!(!self.pass1_use_pid);
+        debug_assert!(!self.request_live_set_plan.operations.is_empty());
+        let _ = (
+            self.pass0_reference_count,
+            self.pass0_low_res_active,
+            self.pass0_use_pid,
+        );
+        let domain_peak = self
+            .priced_domain_peak
+            .request_peak_bytes
+            .max(self.pass0_peak_bytes)
+            .max(self.transition_peak_bytes)
+            .max(self.pass1_peak_bytes);
+        let pass1_baseline = self
+            .pass1_peak_bytes
+            .saturating_sub(if self.pass1_enhance_active {
+                enhance_workspace_bytes
+            } else {
+                0
+            });
+        domain_peak
+            .saturating_sub(pass1_baseline)
+            .max(pass0_low_res_workspace_bytes)
+    }
+}
+
+/// Build and price the pass-scoped [`gen_core::RequestLiveSetPlan`] for an `ENG-2` two-pass
+/// Hires.fix request (`ADM-3`, `§6.6`, `§6.13`, `§6.14`, `SW-6948`).
+///
+/// Models:
+/// - **Pass 0 (`pass_index: 0`)**: base geometry `(base_width, base_height)`, unenhanced prompt
+///   (`pass0_enhance_active = false`), original conditioning (`pass0_reference_canvases`), optional
+///   `low_res_start` (phase 0 at `(low_width, low_height)` -> `LatentSpatialTransition` 6-buffer
+///   ceiling -> phase 1 at `(base_width, base_height)`), and intermediate RGB VAE decode at
+///   `(base_width, base_height)`.
+/// - **Pass 0 -> Pass 1 transition (`TransitionMechanismKind::PixelRoundTrip`)**: intermediate RGB
+///   decode output (`base_width * base_height * 3`) + host/device pixel stretch to
+///   `(hires_width * hires_height * 3)`.
+/// - **Pass 1 (`pass_index: 1`)**: target geometry `(hires_width, hires_height)`, single replacement
+///   reference (`reference_count = 1`, `reference_canvases = vec![(hires_width, hires_height)]`),
+///   final-pass prompt enhancement (`pass1_enhance_active = enhance_active`), `low_res_start = None`,
+///   and final decode (`use_pid = false` on refinement decode).
+/// - Takes the domain max across Pass 0, the `PixelRoundTrip` transition, and Pass 1.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn price_eng2_hires_fix_request_live_set_plan(
+    route_id: &str,
+    domain: gen_core::MemoryBudgetDomain,
+    base_width: u32,
+    base_height: u32,
+    base_steps: u32,
+    hires_width: u32,
+    hires_height: u32,
+    hires_steps: u32,
+    batch: u32,
+    pass0_reference_canvases: &[(u32, u32)],
+    low_res_start: Option<&gen_core::LowResStartSpec>,
+    enhance_active: bool,
+    pass0_use_pid: bool,
+    resident_conditioning_weights_bytes: u64,
+    resident_transformer_weights_bytes: u64,
+    resident_vae_weights_bytes: u64,
+    per_reference_encode_workspace_bytes: u64,
+    enhance_workspace_bytes: u64,
+    base_forward_workspace_bytes: u64,
+    hires_forward_workspace_bytes: u64,
+    base_decode_workspace_bytes: u64,
+    hires_decode_workspace_bytes: u64,
+) -> crate::WorkerResult<Eng2HiresFixLiveSetPricing> {
+    use gen_core::{
+        MemoryPhase, PhaseOperationLiveSet, PricedAllocation, RequestLiveSetPlan,
+        StreamPhaseGeometry, TransitionMechanismKind, TransitionOperationLiveSet,
+    };
+
+    let batch = batch.max(1);
+    let krea_turbo = route_id == "krea_2_turbo";
+    let params = if krea_turbo {
+        Eng2LowResArchitectureParams {
+            latent_channels: 16,
+            vae_spatial_scale: 8,
+            patch_size: 2,
+            requires_multiple: 16,
+            min_dim: 256,
+            max_text_tokens: 1024,
+            head_dim: 128,
+        }
+    } else {
+        eng2_low_res_architecture_params(route_id).unwrap_or(Eng2LowResArchitectureParams {
+            latent_channels: FLUX1_LATENT_CHANNELS,
+            vae_spatial_scale: FLUX1_VAE_SPATIAL_SCALE,
+            patch_size: FLUX1_PATCH_SIZE,
+            requires_multiple: 16,
+            min_dim: 256,
+            max_text_tokens: 512,
+            head_dim: FLUX1_HEAD_DIM,
+        })
+    };
+
+    let resolved_low_res = match low_res_start {
+        Some(spec) => Some(
+            spec.resolve_geometry(
+                route_id,
+                base_width,
+                base_height,
+                base_steps.max(2) as usize,
+                params.vae_spatial_scale,
+                params.patch_size,
+                params.requires_multiple,
+                params.min_dim,
+            )
+            .map_err(|error| crate::WorkerError::InvalidPayload(format!("{route_id}: {error}")))?,
+        ),
+        None => None,
+    };
+
+    let pass0_reference_count = u32::try_from(pass0_reference_canvases.len()).unwrap_or(u32::MAX);
+    let pass0_ref_rgb_bytes: u64 = pass0_reference_canvases
+        .iter()
+        .map(|&(w, h)| u64::from(w).saturating_mul(u64::from(h)).saturating_mul(3))
+        .fold(0_u64, u64::saturating_add);
+    let pass0_ref_encode_workspace = u64::from(pass0_reference_count)
+        .saturating_mul(per_reference_encode_workspace_bytes)
+        .saturating_add(pass0_ref_rgb_bytes);
+
+    let mut pass0_full_geom = StreamPhaseGeometry::image("image", base_width, base_height, batch);
+    pass0_full_geom.reference_count = pass0_reference_count;
+    pass0_full_geom.reference_canvases = pass0_reference_canvases.to_vec();
+
+    let base_rgb_bytes = u64::from(base_width)
+        .saturating_mul(u64::from(base_height))
+        .saturating_mul(3)
+        .saturating_mul(u64::from(batch));
+    let hires_rgb_bytes = u64::from(hires_width)
+        .saturating_mul(u64::from(hires_height))
+        .saturating_mul(3)
+        .saturating_mul(u64::from(batch));
+
+    let base_latent_fp32_bytes = u64::from(batch)
+        .saturating_mul(u64::from(params.latent_channels))
+        .saturating_mul(u64::from(base_width / params.vae_spatial_scale))
+        .saturating_mul(u64::from(base_height / params.vae_spatial_scale))
+        .saturating_mul(4);
+    let hires_latent_fp32_bytes = u64::from(batch)
+        .saturating_mul(u64::from(params.latent_channels))
+        .saturating_mul(u64::from(hires_width / params.vae_spatial_scale))
+        .saturating_mul(u64::from(hires_height / params.vae_spatial_scale))
+        .saturating_mul(4);
+
+    let mut operations = Vec::new();
+    let mut transitions = Vec::new();
+
+    // Pass 0 conditioning (base prompt unenhanced!).
+    let mut pass0_cond_activations = vec![PricedAllocation::new(
+        "pass0_prompt_encode_workspace",
+        domain,
+        1_048_576,
+    )];
+    if pass0_ref_encode_workspace > 0 {
+        pass0_cond_activations.push(PricedAllocation::new(
+            "pass0_reference_encode_workspace",
+            domain,
+            pass0_ref_encode_workspace,
+        ));
+    }
+    if let Some(low_res) = &resolved_low_res {
+        if let Some(&(src_w, src_h)) = pass0_reference_canvases.first() {
+            let fitted_phase0_f32 = u64::from(low_res.low_width)
+                .saturating_mul(u64::from(low_res.low_height))
+                .saturating_mul(3 * 4);
+            let raw_src_rgb8 = u64::from(src_w)
+                .saturating_mul(u64::from(src_h))
+                .saturating_mul(3);
+            pass0_cond_activations.push(PricedAllocation::new(
+                "pass0_m3_initial_codec_workspace",
+                domain,
+                raw_src_rgb8.saturating_add(fitted_phase0_f32),
+            ));
+        }
+    }
+    operations.push(PhaseOperationLiveSet {
+        operation_id: "pass0_conditioning".into(),
+        phase: MemoryPhase::Conditioning,
+        pass_index: 0,
+        phase_index: 0,
+        stream_geometries: vec![pass0_full_geom.clone()],
+        resident_weights: vec![PricedAllocation::new(
+            "pass0_conditioning_weights",
+            domain,
+            resident_conditioning_weights_bytes,
+        )],
+        resident_overlays: Vec::new(),
+        concurrent_stream_activations: pass0_cond_activations,
+        joint_workspaces: Vec::new(),
+        retained_state: vec![PricedAllocation::new(
+            "pass0_prompt_embeddings",
+            domain,
+            65_536,
+        )],
+        evidence_peak: None,
+    });
+
+    // Pass 0 denoise (single-phase or two-phase with low_res_start on pass 0 only).
+    if let Some(low_res) = &resolved_low_res {
+        let trace = qualify_first_cohort_low_res_transition_bound(
+            route_id,
+            0,
+            gen_core::EvidencePeakBasis::WHOLE_REQUEST_HIGH_WATER_COPIED_TO_PHASES,
+            low_res,
+            batch,
+        )?;
+        let mut pass0_low_geom =
+            StreamPhaseGeometry::image("image", low_res.low_width, low_res.low_height, batch);
+        pass0_low_geom.reference_count = pass0_reference_count;
+        pass0_low_geom.reference_canvases = pass0_reference_canvases.to_vec();
+
+        let low_area = u64::from(low_res.low_width).saturating_mul(u64::from(low_res.low_height));
+        let full_area =
+            u64::from(low_res.full_width).saturating_mul(u64::from(low_res.full_height));
+        let phase0_forward_workspace = base_forward_workspace_bytes
+            .saturating_mul(low_area)
+            .checked_div(full_area.max(1))
+            .unwrap_or(base_forward_workspace_bytes)
+            .max(1);
+
+        operations.push(PhaseOperationLiveSet {
+            operation_id: "pass0_denoise_phase0".into(),
+            phase: MemoryPhase::Denoise,
+            pass_index: 0,
+            phase_index: 0,
+            stream_geometries: vec![pass0_low_geom],
+            resident_weights: vec![PricedAllocation::new(
+                "transformer",
+                domain,
+                resident_transformer_weights_bytes,
+            )],
+            resident_overlays: Vec::new(),
+            concurrent_stream_activations: vec![PricedAllocation::new(
+                "pass0_phase0_forward_workspace",
+                domain,
+                phase0_forward_workspace,
+            )],
+            joint_workspaces: Vec::new(),
+            retained_state: vec![
+                PricedAllocation::new("pass0_prompt_embeddings", domain, 65_536),
+                PricedAllocation::new(
+                    "pass0_phase0_latent",
+                    domain,
+                    trace.six_buffer_ceiling.reduced_latent_fp32_bytes,
+                ),
+            ],
+            evidence_peak: None,
+        });
+
+        operations.push(PhaseOperationLiveSet {
+            operation_id: "pass0_denoise_phase1".into(),
+            phase: MemoryPhase::Denoise,
+            pass_index: 0,
+            phase_index: 1,
+            stream_geometries: vec![pass0_full_geom.clone()],
+            resident_weights: vec![PricedAllocation::new(
+                "transformer",
+                domain,
+                resident_transformer_weights_bytes,
+            )],
+            resident_overlays: Vec::new(),
+            concurrent_stream_activations: vec![PricedAllocation::new(
+                "pass0_phase1_forward_workspace",
+                domain,
+                base_forward_workspace_bytes,
+            )],
+            joint_workspaces: Vec::new(),
+            retained_state: vec![
+                PricedAllocation::new("pass0_prompt_embeddings", domain, 65_536),
+                PricedAllocation::new(
+                    "pass0_retained_phase1_context",
+                    domain,
+                    trace.retained_phase1_context_bytes,
+                ),
+                PricedAllocation::new("pass0_phase1_latent", domain, base_latent_fp32_bytes),
+            ],
+            evidence_peak: None,
+        });
+
+        transitions.push(TransitionOperationLiveSet {
+            transition_id: "pass0_node_k_low_res_transition".into(),
+            from_operation_id: "pass0_denoise_phase0".into(),
+            to_operation_id: "pass0_denoise_phase1".into(),
+            mechanism: TransitionMechanismKind::LatentSpatialTransition,
+            resident_weights: vec![PricedAllocation::new(
+                "transformer",
+                domain,
+                resident_transformer_weights_bytes,
+            )],
+            resident_overlays: Vec::new(),
+            transition_workspaces: vec![PricedAllocation::new(
+                "pass0_six_buffer_fp32_transition_workspace",
+                domain,
+                trace.six_buffer_ceiling.total_six_buffer_ceiling_bytes,
+            )],
+            live_handoff_buffers: vec![
+                PricedAllocation::new("pass0_prompt_embeddings", domain, 65_536),
+                PricedAllocation::new(
+                    "pass0_solver_snapshot_handoff",
+                    domain,
+                    trace.solver_snapshot_handoff_bytes,
+                ),
+                PricedAllocation::new(
+                    "pass0_retained_phase1_context",
+                    domain,
+                    trace.retained_phase1_context_bytes,
+                ),
+            ],
+        });
+    } else {
+        operations.push(PhaseOperationLiveSet {
+            operation_id: "pass0_denoise".into(),
+            phase: MemoryPhase::Denoise,
+            pass_index: 0,
+            phase_index: 0,
+            stream_geometries: vec![pass0_full_geom.clone()],
+            resident_weights: vec![PricedAllocation::new(
+                "transformer",
+                domain,
+                resident_transformer_weights_bytes,
+            )],
+            resident_overlays: Vec::new(),
+            concurrent_stream_activations: vec![PricedAllocation::new(
+                "pass0_forward_workspace",
+                domain,
+                base_forward_workspace_bytes,
+            )],
+            joint_workspaces: Vec::new(),
+            retained_state: vec![
+                PricedAllocation::new("pass0_prompt_embeddings", domain, 65_536),
+                PricedAllocation::new("pass0_latent", domain, base_latent_fp32_bytes),
+            ],
+            evidence_peak: None,
+        });
+    }
+
+    // Pass 0 intermediate RGB decode.
+    operations.push(PhaseOperationLiveSet {
+        operation_id: "pass0_decode_rgb".into(),
+        phase: MemoryPhase::Decode,
+        pass_index: 0,
+        phase_index: 0,
+        stream_geometries: vec![pass0_full_geom],
+        resident_weights: vec![PricedAllocation::new(
+            "vae_decoder",
+            domain,
+            resident_vae_weights_bytes,
+        )],
+        resident_overlays: Vec::new(),
+        concurrent_stream_activations: vec![PricedAllocation::new(
+            "pass0_decode_workspace",
+            domain,
+            base_decode_workspace_bytes,
+        )],
+        joint_workspaces: Vec::new(),
+        retained_state: vec![PricedAllocation::new(
+            "pass0_decoded_rgb_output",
+            domain,
+            base_rgb_bytes,
+        )],
+        evidence_peak: None,
+    });
+
+    // Pass 1 geometry: single replacement reference stretched to `(hires_width, hires_height)`.
+    let mut pass1_geom = StreamPhaseGeometry::image("image", hires_width, hires_height, batch);
+    pass1_geom.reference_count = 1;
+    pass1_geom.reference_canvases = vec![(hires_width, hires_height)];
+
+    // Krea moves the decoded RGB image through the host before uploading the refinement
+    // reference. Price that host allocation once on unified memory and separately on CUDA.
+    let krea_discrete_device = krea_turbo && domain == gen_core::MemoryBudgetDomain::DeviceVram;
+    let pixel_resize_bytes = if krea_discrete_device {
+        0
+    } else if krea_turbo {
+        krea_hires_pixel_workspace_bytes((base_width, base_height), (hires_width, hires_height))
+            .saturating_mul(u64::from(batch))
+            .saturating_sub(hires_rgb_bytes)
+    } else {
+        base_rgb_bytes.saturating_add(hires_rgb_bytes)
+    };
+    let pixel_handoff_bytes = if krea_discrete_device {
+        0
+    } else {
+        hires_rgb_bytes
+    };
+    // Pass 0 -> Pass 1 transition: LearnedComponentTransition (intermediate RGB decode + pixel stretch to hires).
+    transitions.push(TransitionOperationLiveSet {
+        transition_id: "pass0_to_pass1_pixel_round_trip".into(),
+        from_operation_id: "pass0_decode_rgb".into(),
+        to_operation_id: "pass1_conditioning_and_ref_encode".into(),
+        mechanism: TransitionMechanismKind::LearnedComponentTransition {
+            learned_component_workspace_bytes: base_decode_workspace_bytes.max(1),
+        },
+        resident_weights: vec![PricedAllocation::new(
+            "vae_codec",
+            domain,
+            resident_vae_weights_bytes,
+        )],
+        resident_overlays: Vec::new(),
+        transition_workspaces: vec![
+            PricedAllocation::new(
+                "pass0_intermediate_vae_decode_workspace",
+                domain,
+                base_decode_workspace_bytes.max(1),
+            ),
+            PricedAllocation::new("pixel_resize_stretch_workspace", domain, pixel_resize_bytes),
+        ],
+        live_handoff_buffers: vec![PricedAllocation::new(
+            "stretched_hires_reference_rgb8",
+            domain,
+            pixel_handoff_bytes,
+        )],
+    });
+
+    // Krea stages a fitted reference through float HWC and CHW buffers before its VAE encode.
+    // On discrete CUDA only the uploaded FP32 tensor is a device allocation. MLX shares both
+    // host float vectors and the copied array with the accelerator's memory pool.
+    let per_reference_encode_workspace_bytes =
+        per_reference_encode_workspace_bytes.saturating_add(if krea_turbo {
+            let copies = if krea_discrete_device { 1 } else { 3 };
+            hires_rgb_bytes.saturating_mul(4 * copies)
+        } else {
+            0
+        });
+    // Pass 1 conditioning & replacement reference encode (final-pass prompt enhancement runs here only).
+    let mut pass1_cond_activations = vec![
+        PricedAllocation::new("pass1_prompt_encode_workspace", domain, 1_048_576),
+        PricedAllocation::new(
+            "pass1_replacement_reference_encode_workspace",
+            domain,
+            per_reference_encode_workspace_bytes.saturating_add(hires_rgb_bytes),
+        ),
+    ];
+    if enhance_active && enhance_workspace_bytes > 0 {
+        pass1_cond_activations.push(PricedAllocation::new(
+            "pass1_prompt_enhancement_workspace",
+            domain,
+            enhance_workspace_bytes,
+        ));
+    }
+    operations.push(PhaseOperationLiveSet {
+        operation_id: "pass1_conditioning_and_ref_encode".into(),
+        phase: MemoryPhase::Conditioning,
+        pass_index: 1,
+        phase_index: 0,
+        stream_geometries: vec![pass1_geom.clone()],
+        resident_weights: vec![PricedAllocation::new(
+            "pass1_conditioning_weights",
+            domain,
+            resident_conditioning_weights_bytes,
+        )],
+        resident_overlays: Vec::new(),
+        concurrent_stream_activations: pass1_cond_activations,
+        joint_workspaces: Vec::new(),
+        retained_state: vec![
+            PricedAllocation::new("pass1_prompt_embeddings", domain, 65_536),
+            PricedAllocation::new(
+                "pass1_encoded_reference_latent",
+                domain,
+                hires_latent_fp32_bytes,
+            ),
+        ],
+        evidence_peak: None,
+    });
+
+    // Pass 1 denoise at `(hires_width, hires_height)` with `low_res_start = None` and `reference_count = 1`.
+    if !krea_turbo || hires_steps > 0 {
+        operations.push(PhaseOperationLiveSet {
+            operation_id: "pass1_denoise".into(),
+            phase: MemoryPhase::Denoise,
+            pass_index: 1,
+            phase_index: 0,
+            stream_geometries: vec![pass1_geom.clone()],
+            resident_weights: vec![PricedAllocation::new(
+                "transformer",
+                domain,
+                resident_transformer_weights_bytes,
+            )],
+            resident_overlays: Vec::new(),
+            concurrent_stream_activations: vec![PricedAllocation::new(
+                "pass1_forward_workspace",
+                domain,
+                hires_forward_workspace_bytes,
+            )],
+            joint_workspaces: Vec::new(),
+            retained_state: vec![
+                PricedAllocation::new("pass1_prompt_embeddings", domain, 65_536),
+                PricedAllocation::new("pass1_latent", domain, hires_latent_fp32_bytes),
+            ],
+            evidence_peak: None,
+        });
+    }
+
+    // Pass 1 final decode at `(hires_width, hires_height)` (refinement always decodes with `use_pid = false`).
+    operations.push(PhaseOperationLiveSet {
+        operation_id: "pass1_decode".into(),
+        phase: MemoryPhase::Decode,
+        pass_index: 1,
+        phase_index: 0,
+        stream_geometries: vec![pass1_geom],
+        resident_weights: vec![PricedAllocation::new(
+            "vae_decoder",
+            domain,
+            resident_vae_weights_bytes,
+        )],
+        resident_overlays: Vec::new(),
+        concurrent_stream_activations: vec![PricedAllocation::new(
+            "pass1_decode_workspace",
+            domain,
+            hires_decode_workspace_bytes,
+        )],
+        joint_workspaces: Vec::new(),
+        retained_state: vec![PricedAllocation::new(
+            "pass1_decoded_rgb_output",
+            domain,
+            hires_rgb_bytes,
+        )],
+        evidence_peak: None,
+    });
+
+    let request_live_set_plan = RequestLiveSetPlan {
+        operations,
+        transitions,
+    };
+    let priced_domain_peak = request_live_set_plan
+        .price_domain(domain)
+        .map_err(|error| crate::WorkerError::InvalidPayload(format!("{route_id}: {error}")))?;
+
+    let mut pass0_peak_bytes = 0_u64;
+    let mut pass1_peak_bytes = 0_u64;
+    for op in &request_live_set_plan.operations {
+        let peak = op
+            .operation_peak_bytes(domain)
+            .map_err(|error| crate::WorkerError::InvalidPayload(format!("{route_id}: {error}")))?;
+        if op.pass_index == 0 {
+            pass0_peak_bytes = pass0_peak_bytes.max(peak);
+        } else {
+            pass1_peak_bytes = pass1_peak_bytes.max(peak);
+        }
+    }
+    if let Some(low_res_tr) = request_live_set_plan
+        .transitions
+        .iter()
+        .find(|tr| tr.transition_id == "pass0_node_k_low_res_transition")
+    {
+        let tr_peak = low_res_tr
+            .transition_peak_bytes(domain)
+            .map_err(|error| crate::WorkerError::InvalidPayload(format!("{route_id}: {error}")))?;
+        pass0_peak_bytes = pass0_peak_bytes.max(tr_peak);
+    }
+    let transition_peak_bytes = request_live_set_plan
+        .transitions
+        .iter()
+        .find(|tr| tr.transition_id == "pass0_to_pass1_pixel_round_trip")
+        .map(|tr| tr.transition_peak_bytes(domain))
+        .transpose()
+        .map_err(|error| crate::WorkerError::InvalidPayload(format!("{route_id}: {error}")))?
+        .unwrap_or(0);
+
+    Ok(Eng2HiresFixLiveSetPricing {
+        route_id: route_id.to_owned(),
+        domain,
+        pass0_width: base_width,
+        pass0_height: base_height,
+        pass1_width: hires_width,
+        pass1_height: hires_height,
+        pass0_reference_count,
+        pass1_reference_count: 1,
+        pass0_low_res_active: resolved_low_res.is_some(),
+        pass1_low_res_active: false,
+        pass0_enhance_active: false,
+        pass1_enhance_active: enhance_active,
+        pass0_use_pid,
+        pass1_use_pid: false,
+        pass0_peak_bytes,
+        transition_peak_bytes,
+        pass1_peak_bytes,
+        request_live_set_plan,
+        priced_domain_peak,
+    })
 }
 
 #[cfg(test)]
@@ -1695,45 +2914,105 @@ mod tests {
         assert_eq!((result, plan), (None, None));
     }
 
-    /// The re-application after a request scope: an admitted `Cached` survives a scope that
-    /// replaced the block with `None` (the block is created to hold it), while the three numeric
-    /// domains keep their no-op-on-absent rule and never manufacture a block.
+    /// Non-destructive `PreparedMemoryExecution::apply_to_request`: an admitted `Cached` selection
+    /// survives a Resident execution (`execution.memory = None`) while `execution_domains` stay
+    /// intact on existing `Some` blocks and absent numeric blocks remain `None`.
     #[test]
-    fn reapply_after_request_scope_restores_the_cache_without_manufacturing_other_domains() {
-        let selection = ExecutionDomainSelection {
-            cfg_batching: Some(CfgBatching::Batched),
-            prefix_kv_cache: Some(PrefixKvCacheMode::Cached),
-            ..ExecutionDomainSelection::default()
+    fn prepared_memory_execution_apply_to_request_preserves_cache_without_manufacturing_other_domains(
+    ) {
+        let mut execution = gen_core::PreparedMemoryExecution::from_contract(
+            &gen_core::MemoryProviderContract::compatibility_default(
+                "test_provider",
+                gen_core::MemoryBackendRealization::MlxMetal {
+                    bounded_wired_residency: false,
+                    lazy_or_mmap_materialization: true,
+                    explicit_evaluation_and_synchronization: true,
+                    cache_eviction: true,
+                },
+            ),
+            &gen_core::MemoryRunContext {
+                selection: gen_core::MemorySelection {
+                    strategy: gen_core::MemoryStrategy::Resident,
+                    parameters: Default::default(),
+                    tier: gen_core::MemoryNumericTier {
+                        precision: gen_core::Precision::Bf16,
+                        quant: None,
+                        component_precision_floors: &[],
+                    },
+                },
+                optimization_authority: gen_core::MemoryOptimizationAuthority::Resident,
+                calibration_abi: gen_core::MEMORY_CALIBRATION_ABI,
+                calibration_fingerprint: String::new(),
+                load_shape: gen_core::LoadShape::EagerMaterialization,
+                mode: gen_core::MemoryMode::TextToImage,
+                has_reference: false,
+                use_pid: false,
+                has_phases: false,
+                geometry: gen_core::MemoryGeometry {
+                    width: 1024,
+                    height: 1024,
+                    batch: 1,
+                    frames: 1,
+                    reference_count: 0,
+                },
+                reference_resources: None,
+                overlay: None,
+                budget: gen_core::MemoryBudget {
+                    total_bytes: 16,
+                    committed_bytes: 0,
+                    reclaimable_bytes: 0,
+                    reserved_headroom_bytes: 0,
+                },
+                predicted_peak_bytes: 8,
+                cache_state: gen_core::MemoryCacheState::Cold,
+                evidence_revision: "test".into(),
+                low_res_start: None,
+            },
+        )
+        .expect("resident execution prepares");
+        execution.memory = None;
+
+        let mut request = gen_core::GenerationRequest {
+            memory: Some(GenerationMemory {
+                prefix_kv_cache: Some(PrefixKvCacheMode::Cached),
+                ..Default::default()
+            }),
+            ..Default::default()
         };
-        let mut request = gen_core::GenerationRequest::default();
-        selection.reapply_after_request_scope(&mut request);
+        execution.apply_to_request(&mut request);
         let memory = request.memory.expect("the cached selection needs a block");
         assert_eq!(memory.prefix_kv_cache, Some(PrefixKvCacheMode::Cached));
         assert_eq!(
             memory.cfg_batching, None,
-            "a numeric domain is not applied to a block the scope left absent"
+            "a numeric domain is not invented onto a resident block"
         );
 
-        let numeric_only = ExecutionDomainSelection {
-            cfg_batching: Some(CfgBatching::Batched),
-            ..ExecutionDomainSelection::default()
-        };
         let mut request = gen_core::GenerationRequest::default();
-        numeric_only.reapply_after_request_scope(&mut request);
+        execution.apply_to_request(&mut request);
         assert!(
             request.memory.is_none(),
-            "no block is manufactured for a numeric domain"
+            "no block is manufactured when neither ladder nor caller set one"
         );
+
+        execution.memory = Some(GenerationMemory {
+            stage_residency: true,
+            ..Default::default()
+        });
         let mut request = gen_core::GenerationRequest {
-            memory: Some(GenerationMemory::default()),
+            memory: Some(GenerationMemory {
+                cfg_batching: Some(CfgBatching::Batched),
+                prefix_kv_cache: Some(PrefixKvCacheMode::Cached),
+                ..Default::default()
+            }),
             ..Default::default()
         };
-        numeric_only.reapply_after_request_scope(&mut request);
-        assert_eq!(
-            request.memory.and_then(|memory| memory.cfg_batching),
-            Some(CfgBatching::Batched),
-            "a scope that kept a block gets the selection back (sc-25907 FIXED_EXTRA)"
-        );
+        execution.apply_to_request(&mut request);
+        let merged = request
+            .memory
+            .expect("staged execution preserves caller domains");
+        assert!(merged.stage_residency);
+        assert_eq!(merged.cfg_batching, Some(CfgBatching::Batched));
+        assert_eq!(merged.prefix_kv_cache, Some(PrefixKvCacheMode::Cached));
     }
 
     /// The negative-branch input the cache pricing doubles on: a non-empty negative prompt AND a
@@ -1767,7 +3046,7 @@ mod tests {
         );
         #[cfg(target_os = "macos")]
         {
-            use runtime_macos::providers::qwen_image_2_1 as provider;
+            use crate::inference_runtime::mlx::memory_helpers::qwen_image_2_1 as provider;
             for (quant, tier) in [
                 (None, provider::quant::Tier::Bf16),
                 (Some(gen_core::Quant::Q8), provider::quant::Tier::Q8),
@@ -1848,10 +3127,9 @@ mod corpus_replay_tests {
     ];
 
     fn shipped_manifest() -> Value {
-        serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(include_str!(
-            "../../../config/manifests/builtin.models.jsonc"
-        )))
-        .expect("builtin.models.jsonc parses")
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin.models.jsonc parses")
+            .clone()
     }
 
     /// The premise the "unmeasured ⇒ leave unset" rule rests on: no shipped measurement describes an
@@ -2122,5 +3400,803 @@ mod corpus_replay_tests {
             "no linked provider declares an execution surface; sc-18317's planner has no reachable \
              input on this backend"
         );
+    }
+
+    #[test]
+    fn nag_workspace_prices_the_selected_geometry_batch_references_and_largest_pass() {
+        let payload = serde_json::json!({"model":"fixture","prompt":"p","advanced":{"nag":{"negativePrompt":"negative"}},
+            "modelManifestEntry":{"id":"fixture","nag":{"defaultGuidance":0,"cfgOffGuidance":0,"workspace":{
+                "hiddenSize":16,"intermediateSize":32,"textEmbeddingWidth":8,"maxTextTokens":100,"maxEditTextTokens":200,
+                "activationElementBytes":4,"imagePatchEdge":16}}}});
+        let obj = payload.as_object().unwrap();
+        let mut request =
+            sceneworks_core::image_request::ImageRequest::from_resolved(obj, obj).unwrap();
+        let base = request_nag_workspace_bytes(&request, 256, 256, 1);
+        assert!(base > 0 && base < u64::MAX);
+        assert_eq!(request_nag_workspace_bytes(&request, 256, 256, 2), base * 2);
+        let high = request_nag_workspace_bytes(&request, 512, 512, 1);
+        assert!(high > base);
+        assert_eq!(
+            request_hires_nag_workspace_bytes(&request, 256, 256, Some((512, 512)), 1),
+            high
+        );
+        request.mode = "edit_image".into();
+        let edit = request_nag_workspace_bytes(&request, 256, 256, 1);
+        assert!(edit > base);
+        request.reference_asset_ids = vec!["one".into(), "two".into()];
+        assert!(request_nag_workspace_bytes(&request, 256, 256, 1) > edit);
+        request.model_manifest_entry.remove("nag");
+        assert_eq!(request_nag_workspace_bytes(&request, 256, 256, 1), u64::MAX);
+        let mut bypass = payload;
+        bypass["advanced"]["nag"] = serde_json::json!({"alpha":0});
+        let obj = bypass.as_object().unwrap();
+        let bypass = sceneworks_core::image_request::ImageRequest::from_resolved(obj, obj).unwrap();
+        assert_eq!(request_nag_workspace_bytes(&bypass, 512, 512, 4), 0);
+    }
+
+    #[test]
+    fn pag_workspace_prices_the_executed_schedule_prefix() {
+        let mut pag = gen_core::PagConfig {
+            scale: 1.5,
+            layers: Some(vec![2]),
+            start: Some(0.9375),
+            stop: Some(0.95),
+            adaptive_scale: None,
+        };
+        let active = pag_workspace_bytes_for_prefix(512, 512, 1, 31, 32, None, Some(&pag));
+        assert!(active > 0, "step 30/32 lies in the active range");
+        assert_eq!(
+            active,
+            pag_workspace_bytes(512, 512, 1, 32, None, Some(&pag))
+        );
+        assert_eq!(pag_workspace_bytes(512, 512, 1, 31, None, Some(&pag)), 0);
+
+        pag.start = Some(0.96);
+        pag.stop = Some(1.0);
+        assert_eq!(
+            pag_workspace_bytes_for_prefix(512, 512, 1, 31, 32, None, Some(&pag)),
+            0,
+            "step 31/32 is outside the executed prefix"
+        );
+        assert!(pag_workspace_bytes(512, 512, 1, 31, None, Some(&pag)) > 0);
+    }
+
+    #[test]
+    fn pag_workspace_bytes_is_zero_when_inert_and_scales_monotonically_when_active() {
+        let cap = gen_core::PagCapability {
+            num_blocks: 8,
+            block_domain: std::borrow::Cow::Borrowed("joint_blocks"),
+            default_layers: vec![2, 5],
+            default_start: 0.05,
+            default_stop: 0.85,
+            recommended_scale: 1.5,
+            max_scale: 10.0,
+        };
+        assert_eq!(pag_workspace_bytes(1024, 1024, 1, 28, Some(&cap), None), 0);
+
+        let scale_zero = gen_core::PagConfig {
+            scale: 0.0,
+            layers: None,
+            start: None,
+            stop: None,
+            adaptive_scale: None,
+        };
+        assert_eq!(
+            pag_workspace_bytes(1024, 1024, 1, 28, Some(&cap), Some(&scale_zero)),
+            0
+        );
+
+        // Window narrower than step grid -> active_steps == 0 -> 0 bytes
+        let empty_window = gen_core::PagConfig {
+            scale: 1.5,
+            layers: Some(vec![2]),
+            start: Some(0.90),
+            stop: Some(0.95),
+            adaptive_scale: None,
+        };
+        assert_eq!(
+            pag_workspace_bytes(1024, 1024, 1, 4, Some(&cap), Some(&empty_window)),
+            0
+        );
+
+        let active = gen_core::PagConfig {
+            scale: 1.5,
+            layers: Some(vec![2, 5]),
+            start: Some(0.05),
+            stop: Some(0.85),
+            adaptive_scale: None,
+        };
+        let b512 = pag_workspace_bytes(512, 512, 1, 28, Some(&cap), Some(&active));
+        let b1024 = pag_workspace_bytes(1024, 1024, 1, 28, Some(&cap), Some(&active));
+        let b1024_batch2 = pag_workspace_bytes(1024, 1024, 2, 28, Some(&cap), Some(&active));
+        assert!(b512 > 0);
+        assert_eq!(b1024, b512 * 4);
+        assert_eq!(b1024_batch2, b1024 * 2);
+
+        // Hires-fix where PAG intersects the 28-step base pass ([0.90, 0.95)) but misses the
+        // 4-step refinement grid must still reserve the base-pass PAG workspace rather than 0.
+        assert_eq!(
+            pag_workspace_bytes(1024, 1024, 1, 28, Some(&cap), Some(&empty_window)),
+            b1024
+        );
+        assert_eq!(
+            hires_pag_workspace_bytes(
+                1024,
+                1024,
+                28,
+                Some((1536, 1536, 4)),
+                1,
+                Some(&cap),
+                Some(&empty_window),
+            ),
+            b1024
+        );
+        // When both passes execute PAG, the larger refinement geometry dominates.
+        let b1536 = pag_workspace_bytes(1536, 1536, 1, 4, Some(&cap), Some(&active));
+        assert!(b1536 > b1024);
+        assert_eq!(
+            hires_pag_workspace_bytes(
+                1024,
+                1024,
+                28,
+                Some((1536, 1536, 4)),
+                1,
+                Some(&cap),
+                Some(&active),
+            ),
+            b1536
+        );
+    }
+
+    #[test]
+    fn sw_6942_b4_mem4_mem5_low_res_start_worker_admission_and_scope_lifecycle() {
+        use gen_core::{
+            AdmissionAdjustmentCandidate, EquivalentAdmissionRefusal, EvidencePeakBasis,
+            FeatureClass, LowResStartSpec, LowResTransitionAdmissionRefusal,
+            LowResTransitionPricingPosture, LowResTransitionSixBufferCeiling, MemoryBudget,
+            MemoryPhase, MemoryStrategy, NoopPhaseObserver, RecordedPhaseLifecycleEvent,
+            CANDLE_FLUX1_DEV_Q4_1024_CONDITIONAL_LOW_RES_PEAK_BYTES,
+            CANDLE_FLUX1_DEV_Q4_1024_ORDINARY_PEAK_BYTES,
+            FLUX1_LOW_RES_1024_SIX_BUFFER_CEILING_BYTES,
+        };
+
+        // 1. MEM-4: equivalent-only admission rejects TrajectoryApproximation (`low_res_start`),
+        // Diagnostic, and quant-tier changes even when they would fit a smaller budget.
+        let non_equivalent_low_res = AdmissionAdjustmentCandidate {
+            id: "auto_enable_low_res_start".into(),
+            feature_class: FeatureClass::Recipe,
+            strategy: MemoryStrategy::Resident,
+            changes_quantization_tier: false,
+            alters_recipe_trajectory: true,
+            incremental_peak_bytes: 1_000,
+        };
+        let non_equivalent_diagnostic = AdmissionAdjustmentCandidate {
+            id: "auto_enable_diagnostic".into(),
+            feature_class: FeatureClass::Diagnostic,
+            strategy: MemoryStrategy::Resident,
+            changes_quantization_tier: false,
+            alters_recipe_trajectory: false,
+            incremental_peak_bytes: 1_000,
+        };
+        let non_equivalent_quant = AdmissionAdjustmentCandidate {
+            id: "auto_downtier_q4".into(),
+            feature_class: FeatureClass::Equivalent,
+            strategy: MemoryStrategy::Resident,
+            changes_quantization_tier: true,
+            alters_recipe_trajectory: false,
+            incremental_peak_bytes: 1_000,
+        };
+        let equivalent_staged = AdmissionAdjustmentCandidate {
+            id: "staged_residency".into(),
+            feature_class: FeatureClass::Equivalent,
+            strategy: MemoryStrategy::StagedResidency,
+            changes_quantization_tier: false,
+            alters_recipe_trajectory: false,
+            incremental_peak_bytes: 10_000,
+        };
+        assert!(
+            gen_core::validate_equivalent_admission_candidate(&non_equivalent_low_res).is_err()
+        );
+        assert!(
+            gen_core::validate_equivalent_admission_candidate(&non_equivalent_diagnostic).is_err()
+        );
+        assert!(gen_core::validate_equivalent_admission_candidate(&non_equivalent_quant).is_err());
+        assert!(gen_core::validate_equivalent_admission_candidate(&equivalent_staged).is_ok());
+
+        let tight_budget = MemoryBudget {
+            total_bytes: 5_000,
+            committed_bytes: 0,
+            reclaimable_bytes: 0,
+            reserved_headroom_bytes: 0,
+        };
+        let candidates = [
+            non_equivalent_low_res,
+            non_equivalent_diagnostic,
+            non_equivalent_quant,
+            equivalent_staged,
+        ];
+        assert_eq!(
+            gen_core::select_equivalent_only_admission(tight_budget, &candidates).unwrap_err(),
+            EquivalentAdmissionRefusal::InsufficientEquivalentAdjustments {
+                effective_budget_bytes: 5_000,
+                lowest_equivalent_peak_bytes: Some(10_000),
+                forbidden_candidates_skipped: vec![
+                    "auto_enable_low_res_start".into(),
+                    "auto_enable_diagnostic".into(),
+                    "auto_downtier_q4".into(),
+                ],
+            }
+        );
+
+        let fitting_budget = MemoryBudget {
+            total_bytes: 10_000,
+            committed_bytes: 0,
+            reclaimable_bytes: 0,
+            reserved_headroom_bytes: 0,
+        };
+        let chosen =
+            gen_core::select_equivalent_only_admission(fitting_budget, &candidates).unwrap();
+        assert_eq!(chosen.id, "staged_residency");
+
+        // 2. B4 (§6.12): Six-buffer fp32 transition workspace ceiling at 512x512 -> 1024x1024
+        // (2 * 262,144 + 4 * 1,048,576 = 4,718,592 B) and exact-fit / one-byte-under witness on
+        // the SC-15823 Candle flux1_dev q4 1024x1024 T2I fixture (17,651,074,970 B ordinary peak).
+        let spec = LowResStartSpec::new(4, Some(0.5));
+        let resolved = spec
+            .resolve_geometry(
+                "flux1_dev",
+                1024,
+                1024,
+                8,
+                FLUX1_VAE_SPATIAL_SCALE,
+                FLUX1_PATCH_SIZE,
+                16,
+                256,
+            )
+            .unwrap();
+        assert_eq!((resolved.low_width, resolved.low_height), (512, 512));
+        assert_eq!((resolved.full_width, resolved.full_height), (1024, 1024));
+
+        let six_buffer = LowResTransitionSixBufferCeiling::compute(
+            &resolved,
+            1,
+            FLUX1_LATENT_CHANNELS,
+            FLUX1_VAE_SPATIAL_SCALE,
+        )
+        .unwrap();
+        assert_eq!(six_buffer.reduced_latent_fp32_bytes, 262_144);
+        assert_eq!(six_buffer.full_latent_fp32_bytes, 1_048_576);
+        assert_eq!(
+            six_buffer.total_six_buffer_ceiling_bytes,
+            FLUX1_LOW_RES_1024_SIX_BUFFER_CEILING_BYTES
+        );
+        assert_eq!(six_buffer.total_six_buffer_ceiling_bytes, 4_718_592);
+        assert_eq!(
+            CANDLE_FLUX1_DEV_Q4_1024_CONDITIONAL_LOW_RES_PEAK_BYTES,
+            17_655_793_562
+        );
+
+        let basis = EvidencePeakBasis::WHOLE_REQUEST_HIGH_WATER_COPIED_TO_PHASES;
+        let exact_receipt = evaluate_worker_low_res_transition_admission(
+            "flux1_dev",
+            CANDLE_FLUX1_DEV_Q4_1024_ORDINARY_PEAK_BYTES,
+            basis,
+            MemoryBudget {
+                total_bytes: 17_655_793_562,
+                committed_bytes: 0,
+                reclaimable_bytes: 0,
+                reserved_headroom_bytes: 0,
+            },
+            Some(&resolved),
+            1,
+            &LowResTransitionPricingPosture::ConditionalSixBufferIncrement,
+        )
+        .expect("exact equality 17,655,793,562 B must admit");
+        assert!(exact_receipt.low_res_active);
+        assert_eq!(exact_receipt.transition_delta_bytes, 4_718_592);
+        assert_eq!(exact_receipt.required_peak_bytes, 17_655_793_562);
+
+        let one_byte_below = evaluate_worker_low_res_transition_admission(
+            "flux1_dev",
+            CANDLE_FLUX1_DEV_Q4_1024_ORDINARY_PEAK_BYTES,
+            basis,
+            MemoryBudget {
+                total_bytes: 17_655_793_561,
+                committed_bytes: 0,
+                reclaimable_bytes: 0,
+                reserved_headroom_bytes: 0,
+            },
+            Some(&resolved),
+            1,
+            &LowResTransitionPricingPosture::ConditionalSixBufferIncrement,
+        )
+        .unwrap_err();
+        assert_eq!(
+            one_byte_below,
+            LowResTransitionAdmissionRefusal::ExceedsEffectiveBudget {
+                route_id: "flux1_dev".into(),
+                required_peak_bytes: 17_655_793_562,
+                effective_budget_bytes: 17_655_793_561,
+                deficit_bytes: 1,
+            }
+        );
+
+        // 3. B4 (§6.12) real-evidence fail-closed posture: when a cell only records an
+        // unclassified whole-request high-water mark without a qualified bound, opted-in
+        // `low_res_start` is refused with a typed reason before load while ordinary T2I
+        // (`low_res_plan: None`) remains completely unchanged!
+        let unqualified_refusal = evaluate_worker_low_res_transition_admission(
+            "flux1_dev",
+            CANDLE_FLUX1_DEV_Q4_1024_ORDINARY_PEAK_BYTES,
+            basis,
+            MemoryBudget {
+                total_bytes: 24 * 1024 * 1024 * 1024,
+                committed_bytes: 0,
+                reclaimable_bytes: 0,
+                reserved_headroom_bytes: 0,
+            },
+            Some(&resolved),
+            1,
+            &LowResTransitionPricingPosture::UnqualifiedRealEvidence,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            unqualified_refusal,
+            LowResTransitionAdmissionRefusal::UnpricedTransitionIncrementsOnWholeRequestEvidence {
+                ordinary_t2i_peak_bytes: 17_651_074_970,
+                six_buffer_ceiling_bytes: 4_718_592,
+                ..
+            }
+        ));
+
+        let ordinary_unchanged = evaluate_worker_low_res_transition_admission(
+            "flux1_dev",
+            CANDLE_FLUX1_DEV_Q4_1024_ORDINARY_PEAK_BYTES,
+            basis,
+            MemoryBudget {
+                total_bytes: CANDLE_FLUX1_DEV_Q4_1024_ORDINARY_PEAK_BYTES,
+                committed_bytes: 0,
+                reclaimable_bytes: 0,
+                reserved_headroom_bytes: 0,
+            },
+            None,
+            1,
+            &LowResTransitionPricingPosture::UnqualifiedRealEvidence,
+        )
+        .expect("ordinary T2I must remain completely unchanged");
+        assert!(!ordinary_unchanged.low_res_active);
+        assert_eq!(ordinary_unchanged.transition_delta_bytes, 0);
+        assert_eq!(
+            ordinary_unchanged.required_peak_bytes,
+            CANDLE_FLUX1_DEV_Q4_1024_ORDINARY_PEAK_BYTES
+        );
+
+        // 4. First-cohort (`flux1_schnell` and `flux1_dev`) conservative bound qualification:
+        assert_eq!(
+            low_res_start_workspace_bytes("flux1_dev", 1024, 1024, 1, 8, None).unwrap(),
+            0
+        );
+        for route in ["flux1_schnell", "flux1_dev"] {
+            let trace = qualify_first_cohort_low_res_transition_bound(
+                route,
+                CANDLE_FLUX1_DEV_Q4_1024_ORDINARY_PEAK_BYTES,
+                basis,
+                &resolved,
+                1,
+            )
+            .unwrap();
+            let delta = trace.total_incremental_bytes_above_ordinary().unwrap();
+            assert!(delta > FLUX1_LOW_RES_1024_SIX_BUFFER_CEILING_BYTES);
+            assert_eq!(
+                low_res_start_workspace_bytes(route, 1024, 1024, 1, 8, Some(&spec)).unwrap(),
+                delta
+            );
+            let bounded_peak = trace.total_bounded_peak_bytes().unwrap();
+            let posture = LowResTransitionPricingPosture::QualifiedConservativeBound(trace);
+            let admitted = evaluate_worker_low_res_transition_admission(
+                route,
+                CANDLE_FLUX1_DEV_Q4_1024_ORDINARY_PEAK_BYTES,
+                basis,
+                MemoryBudget {
+                    total_bytes: bounded_peak,
+                    committed_bytes: 0,
+                    reclaimable_bytes: 0,
+                    reserved_headroom_bytes: 0,
+                },
+                Some(&resolved),
+                1,
+                &posture,
+            )
+            .unwrap();
+            assert_eq!(admitted.required_peak_bytes, bounded_peak);
+            assert!(evaluate_worker_low_res_transition_admission(
+                route,
+                CANDLE_FLUX1_DEV_Q4_1024_ORDINARY_PEAK_BYTES,
+                basis,
+                MemoryBudget {
+                    total_bytes: bounded_peak - 1,
+                    committed_bytes: 0,
+                    reclaimable_bytes: 0,
+                    reserved_headroom_bytes: 0,
+                },
+                Some(&resolved),
+                1,
+                &posture,
+            )
+            .is_err());
+        }
+
+        // 5. MEM-5 per-phase `RenderPhaseIdentity` observer transitions:
+        let descriptor = gen_core::ModelDescriptor {
+            id: "flux1_dev",
+            family: "flux1",
+            backend: "test",
+            modality: gen_core::Modality::Image,
+            capabilities: gen_core::Capabilities {
+                min_size: 256,
+                max_size: 2048,
+                ..Default::default()
+            },
+            denoiser_output_latent_space: Some(&gen_core::FLUX1_LATENT_SPACE),
+            control_kinds: None,
+            encoder_contract: None,
+            required_components: &[],
+        };
+        let mut req = gen_core::GenerationRequest {
+            prompt: "test".into(),
+            width: 1024,
+            height: 1024,
+            count: 1,
+            steps: Some(8),
+            ..Default::default()
+        };
+        req.features.low_res_start = Some(spec);
+        let plan = gen_core::RenderPlan::base_image(
+            &descriptor,
+            &req,
+            gen_core::render::PackedImagePass {
+                pixel_stride: 16,
+                token_width: 64,
+                sampler: "euler",
+                guidance: 3.5,
+                sigmas: vec![1.0, 0.875, 0.75, 0.625, 0.5, 0.375, 0.25, 0.125, 0.0],
+                executed_steps: 8,
+                capture_sigma: 0.0,
+            },
+        )
+        .unwrap();
+        let mut observer = NoopPhaseObserver;
+        let events = gen_core::trace_planned_low_res_phase_lifecycle(
+            &plan,
+            &gen_core::CancelFlag::new(),
+            &mut observer,
+            Some(4096),
+            Some((0, 1)),
+            Some((512, 128)),
+        )
+        .unwrap();
+        let entered_phases: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                RecordedPhaseLifecycleEvent::EnterRenderPhase {
+                    phase,
+                    pass_index,
+                    phase_index,
+                    geometry,
+                } => Some((
+                    *phase,
+                    *pass_index,
+                    *phase_index,
+                    geometry.width,
+                    geometry.height,
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            entered_phases,
+            vec![
+                (MemoryPhase::Conditioning, 0, 0, 1024, 1024),
+                (MemoryPhase::Denoise, 0, 0, 512, 512),
+                (MemoryPhase::Denoise, 0, 1, 1024, 1024),
+                (MemoryPhase::Decode, 0, 0, 1024, 1024),
+            ]
+        );
+    }
+
+    #[test]
+    fn krea_hires_cuda_prices_untiled_encode_and_omits_empty_forward() {
+        let ordinary = krea_hires_cuda_workspace((1024, 1024), 3, 6144, 16_384, 48, 1_000_000_000);
+        let refined = krea_hires_cuda_workspace((2048, 2048), 0, 6144, 16_384, 48, 1_000_000_000);
+        assert!(ordinary.forward_bytes > 0);
+        assert_eq!(refined.forward_bytes, 0);
+        assert!(refined.encode_bytes >= 2048 * 2048 * 96 * 4);
+        assert!(refined.encode_bytes > ordinary.encode_bytes);
+        assert!(refined.decode_bytes > 2048 * 2048 * 3);
+    }
+
+    #[test]
+    fn krea_hires_prices_the_fitted_reference_in_its_memory_domain() {
+        use gen_core::MemoryBudgetDomain::{DeviceVram, UnifiedMemory};
+        let base = (512, 768);
+        let refine = (1024, 1536);
+        let price = |domain| {
+            price_eng2_hires_fix_request_live_set_plan(
+                "krea_2_turbo",
+                domain,
+                base.0,
+                base.1,
+                2,
+                refine.0,
+                refine.1,
+                0,
+                1,
+                &[],
+                None,
+                false,
+                false,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            )
+            .unwrap()
+        };
+        let device = price(DeviceVram);
+        let unified = price(UnifiedMemory);
+        let reference_pixels = u64::from(refine.0) * u64::from(refine.1);
+        assert_eq!(
+            krea_hires_host_workspace_bytes(base, refine),
+            reference_pixels * 27
+        );
+        assert_eq!(
+            (device.pass0_reference_count, device.pass1_reference_count),
+            (0, 1)
+        );
+        assert_eq!((device.pass1_width, device.pass1_height), refine);
+        assert!(device.pass1_peak_bytes > reference_pixels * 12);
+        assert!(device
+            .request_live_set_plan
+            .operations
+            .iter()
+            .all(|operation| operation.operation_id != "pass1_denoise"));
+        assert!(unified.pass1_peak_bytes >= device.pass1_peak_bytes + reference_pixels * 24);
+        assert!(unified.transition_peak_bytes >= krea_hires_pixel_workspace_bytes(base, refine));
+        assert!(device.transition_peak_bytes < unified.transition_peak_bytes);
+    }
+
+    #[test]
+    fn sw_6948_eng2_hires_fix_and_low_res_start_pass_scoped_live_set_admission_pricing() {
+        use gen_core::{LowResStartSpec, MemoryBudgetDomain};
+
+        let spec = LowResStartSpec::new(3, Some(0.5));
+
+        // 1. Every ENG-2 route that admits low_res_start resolves a positive workspace bound
+        // using its actual latent-space parameters (channels, spatial compression, packed vs unpacked).
+        for route in [
+            "flux1_schnell",
+            "flux1_dev",
+            "flux2_dev",
+            "flux2_klein_4b",
+            "flux2_klein_9b",
+            "flux2_klein_9b_kv",
+            "flux2_klein_9b_true_v2",
+            "chroma1_hd",
+            "chroma1_base",
+            "chroma1_flash",
+            "anima",
+            "anima_base",
+            "anima_aesthetic",
+            "anima_turbo",
+            "sd3_5_large",
+            "sd3_5_large_turbo",
+            "sd3_5_medium",
+            "sana_1600m",
+            "qwen_image",
+            "qwen_image_2_1",
+            "qwen_image_2_1_turbo",
+            "z_image",
+            "z_image_turbo",
+            "z_image_edit",
+            "kolors",
+            "sdxl",
+            "realvisxl",
+            "illustrious_xl_v1",
+            "illustrious_xl_v2",
+        ] {
+            let delta = low_res_start_workspace_bytes(route, 1024, 1024, 1, 8, Some(&spec))
+                .unwrap_or_else(|e| panic!("{route}: must price low_res_start: {e}"));
+            assert!(delta > 0, "{route}: delta must be positive");
+            let with_m3_source = low_res_start_workspace_bytes_with_source(
+                route,
+                Some((1200, 700)),
+                1024,
+                768,
+                1,
+                6,
+                Some(&spec),
+            )
+            .unwrap_or_else(|e| panic!("{route}: M3 img2img low_res_start must price: {e}"));
+            let t2i_non_square =
+                low_res_start_workspace_bytes(route, 1024, 768, 1, 6, Some(&spec)).unwrap();
+            assert!(
+                with_m3_source > t2i_non_square,
+                "{route}: M3 plain img2img initial codec workspace must increase priced bytes above T2I"
+            );
+        }
+
+        assert_eq!(
+            eng2_low_res_architecture_params("qwen_image_2_1"),
+            Some(Eng2LowResArchitectureParams {
+                latent_channels: 64,
+                vae_spatial_scale: 16,
+                patch_size: 1,
+                requires_multiple: 32,
+                min_dim: 256,
+                max_text_tokens: 512,
+                head_dim: 128,
+            })
+        );
+        // Qwen-Image 2.1 requires a multiple of 32 (64-ch /16 unpacked latent space):
+        // 1008 is divisible by 16 (accepted by 16-ch /8 packed routes) but not by 32.
+        let odd_scale = LowResStartSpec::new(2, Some(0.5));
+        assert!(
+            low_res_start_workspace_bytes("flux1_dev", 1008, 1008, 1, 8, Some(&odd_scale)).is_ok()
+        );
+        assert!(
+            low_res_start_workspace_bytes("qwen_image_2_1", 1008, 1008, 1, 8, Some(&odd_scale))
+                .is_err(),
+            "qwen_image_2_1 must enforce requires_multiple=32 (1008 is divisible by 16, not 32)"
+        );
+
+        // Verify architecture-specific latent space scaling:
+        // FLUX.2 (32-ch at /8) has 2x the 6-buffer ceiling of FLUX.1 / SD3.5 (16-ch at /8),
+        // while Kolors / SDXL (4-ch at /8) has 1/4 the 6-buffer ceiling of 16-ch at /8,
+        // and SANA (32-ch at /32 DC-AE) has 1/8 the 6-buffer ceiling of 16-ch at /8.
+        let flux2_delta =
+            low_res_start_workspace_bytes("flux2_dev", 1024, 1024, 1, 8, Some(&spec)).unwrap();
+        let flux1_delta =
+            low_res_start_workspace_bytes("flux1_dev", 1024, 1024, 1, 8, Some(&spec)).unwrap();
+        let sd35_delta =
+            low_res_start_workspace_bytes("sd3_5_medium", 1024, 1024, 1, 8, Some(&spec)).unwrap();
+        let sdxl_delta =
+            low_res_start_workspace_bytes("sdxl", 1024, 1024, 1, 8, Some(&spec)).unwrap();
+        let sana_delta =
+            low_res_start_workspace_bytes("sana_1600m", 1024, 1024, 1, 8, Some(&spec)).unwrap();
+        assert!(flux2_delta > flux1_delta);
+        assert!(flux1_delta > sd35_delta);
+        assert!(sd35_delta > sdxl_delta);
+        assert!(sdxl_delta > sana_delta);
+
+        // Excluded ENG-5 routes (sana_sprint_1600m, boogu_image_turbo) must refuse low_res_start transition pricing.
+        for excluded in ["sana_sprint_1600m", "boogu_image_turbo"] {
+            assert!(
+                low_res_start_workspace_bytes(excluded, 1024, 1024, 1, 8, Some(&spec)).is_err(),
+                "{excluded} must refuse low_res_start transition pricing"
+            );
+        }
+
+        // 2. Two-pass Hires.fix RequestLiveSetPlan pricing across pass 0, PixelRoundTrip transition,
+        // and pass 1 (with low_res_start on pass 0 only, prompt enhancement on pass 1 only, and
+        // single replacement reference on pass 1).
+        for domain in [
+            MemoryBudgetDomain::UnifiedMemory,
+            MemoryBudgetDomain::DeviceVram,
+        ] {
+            let hires_dominated = price_eng2_hires_fix_request_live_set_plan(
+                "flux2_dev",
+                domain,
+                512,
+                512,
+                6,
+                1536,
+                1536,
+                8,
+                1,
+                &[(512, 512)],
+                Some(&spec),
+                true,
+                false,
+                512 * 1024 * 1024,
+                4096 * 1024 * 1024,
+                256 * 1024 * 1024,
+                32 * 1024 * 1024,
+                128 * 1024 * 1024,
+                256 * 1024 * 1024,
+                1024 * 1024 * 1024,
+                64 * 1024 * 1024,
+                256 * 1024 * 1024,
+            )
+            .expect("two-pass Hires.fix RequestLiveSetPlan pricing succeeds");
+
+            assert!(hires_dominated.pass0_low_res_active);
+            assert!(!hires_dominated.pass1_low_res_active);
+            assert!(!hires_dominated.pass0_enhance_active);
+            assert!(hires_dominated.pass1_enhance_active);
+            assert_eq!(hires_dominated.pass0_reference_count, 1);
+            assert_eq!(hires_dominated.pass1_reference_count, 1);
+            assert!(!hires_dominated.pass1_use_pid);
+            assert!(hires_dominated.transition_peak_bytes > 0);
+            assert!(hires_dominated.pass1_peak_bytes > hires_dominated.pass0_peak_bytes);
+            assert_eq!(
+                hires_dominated.priced_domain_peak.request_peak_bytes,
+                hires_dominated
+                    .pass0_peak_bytes
+                    .max(hires_dominated.transition_peak_bytes)
+                    .max(hires_dominated.pass1_peak_bytes)
+            );
+            assert_eq!(
+                hires_dominated.priced_domain_peak.dominant_stage_id,
+                "pass1_denoise"
+            );
+            let pass0_low_res_delta = low_res_start_workspace_bytes_with_source(
+                "flux2_dev",
+                Some((512, 512)),
+                512,
+                512,
+                1,
+                6,
+                Some(&spec),
+            )
+            .unwrap();
+            assert!(
+                hires_dominated.incremental_workspace_bytes_over_pass1_baseline(
+                    128 * 1024 * 1024,
+                    pass0_low_res_delta,
+                ) >= pass0_low_res_delta
+            );
+
+            // When Pass 0 carries heavy multi-reference conditioning (e.g. 4 large references on
+            // qwen_image_edit) that Pass 1 replaces with the single stretched pass-0 output, Pass 0
+            // can dominate Pass 1 and the domain max captures Pass 0's peak!
+            let pass0_dominated = price_eng2_hires_fix_request_live_set_plan(
+                "qwen_image_edit",
+                domain,
+                1024,
+                1024,
+                8,
+                1280,
+                1280,
+                6,
+                1,
+                &[(1536, 1536), (1536, 1536), (1536, 1536), (1536, 1536)],
+                None,
+                false,
+                false,
+                2048 * 1024 * 1024,
+                2048 * 1024 * 1024,
+                256 * 1024 * 1024,
+                512 * 1024 * 1024,
+                0,
+                256 * 1024 * 1024,
+                320 * 1024 * 1024,
+                64 * 1024 * 1024,
+                96 * 1024 * 1024,
+            )
+            .expect("multi-ref pass-0 Hires.fix pricing succeeds");
+
+            assert_eq!(pass0_dominated.pass0_reference_count, 4);
+            assert_eq!(pass0_dominated.pass1_reference_count, 1);
+            assert!(pass0_dominated.pass0_peak_bytes > pass0_dominated.pass1_peak_bytes);
+            assert_eq!(
+                pass0_dominated.priced_domain_peak.request_peak_bytes,
+                pass0_dominated.pass0_peak_bytes
+            );
+            assert_eq!(
+                pass0_dominated.priced_domain_peak.dominant_stage_id,
+                "pass0_conditioning"
+            );
+            assert_eq!(
+                pass0_dominated.incremental_workspace_bytes_over_pass1_baseline(0, 0),
+                pass0_dominated
+                    .pass0_peak_bytes
+                    .saturating_sub(pass0_dominated.pass1_peak_bytes)
+            );
+        }
     }
 }

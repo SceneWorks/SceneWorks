@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 #[cfg(test)]
 use std::fs::File;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{
-    params, params_from_iter, Connection, ErrorCode, OptionalExtension, Transaction,
+    params, params_from_iter, Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction,
     TransactionBehavior,
 };
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ use serde_json::Value;
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::store_util::lock_store_path;
+use crate::store_util::{lock_store_path, sql_int, unsigned_int};
 use crate::time::utc_now;
 
 pub const CATALOG_SCHEMA_VERSION: u32 = 1;
@@ -152,6 +152,7 @@ const CURATION_INDEX_SPECS: &[CatalogIndexSpec] = &[
 const SOURCE_CONFIG_METADATA_KEY: &str = "source_config";
 const ANALYZER_VERSIONS_METADATA_KEY: &str = "analyzer_versions";
 const CHECKPOINTS_METADATA_KEY: &str = "checkpoints";
+pub const VIDEO_QUALITY_STATUS_METADATA_KEY: &str = "video-quality";
 const PROGRESS_METADATA_KEY: &str = "processing_progress";
 const PROCESSING_CONTROL_METADATA_KEY: &str = "processing_control";
 const ANALYZER_CONFIG_METADATA_KEY: &str = "analyzer_config";
@@ -166,6 +167,7 @@ const CATALOG_ID_METADATA_KEY: &str = "catalog_id";
 const CATALOG_NAME_METADATA_KEY: &str = "name";
 const CATALOG_CREATED_AT_METADATA_KEY: &str = "created_at";
 const CATALOG_SCHEMA_VERSION_METADATA_KEY: &str = "schema_version";
+const LOCAL_REVIEW_UNDO_METADATA_KEY: &str = "curation.local.undo.v1";
 const RESERVED_CATALOG_METADATA_KEYS: &[&str] = &[
     CATALOG_ID_METADATA_KEY,
     CATALOG_NAME_METADATA_KEY,
@@ -181,6 +183,7 @@ const RESERVED_CATALOG_METADATA_KEYS: &[&str] = &[
     CURATION_PROJECTION_COMPLETE_METADATA_KEY,
     CATALOG_RECORD_COUNT_METADATA_KEY,
     CATALOG_GENERATION_METADATA_KEY,
+    LOCAL_REVIEW_UNDO_METADATA_KEY,
 ];
 
 pub type CatalogResult<T> = Result<T, CatalogError>;
@@ -260,6 +263,8 @@ pub enum CatalogError {
     NotFound(String),
     AlreadyExists(String),
     Conflict(String),
+    SourceOverlap,
+    ReviewOutOfDate,
     Corrupt { path: PathBuf, detail: String },
     Incompatible { found: u32, supported: u32 },
 }
@@ -274,6 +279,12 @@ impl std::fmt::Display for CatalogError {
             Self::NotFound(detail) => write!(formatter, "{detail}"),
             Self::AlreadyExists(detail) => write!(formatter, "{detail}"),
             Self::Conflict(detail) => write!(formatter, "{detail}"),
+            Self::SourceOverlap => {
+                formatter.write_str("Catalog storage and read-only source folders must not overlap")
+            }
+            Self::ReviewOutOfDate => {
+                formatter.write_str("The source or bulk review changed. Refresh before continuing.")
+            }
             Self::Corrupt { path, detail } => {
                 write!(
                     formatter,
@@ -404,6 +415,33 @@ pub struct CatalogRecordReview {
     pub decision: CatalogReviewDecision,
     pub rejection_reason: Option<String>,
     pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CatalogReviewTarget {
+    pub record_id: String,
+    pub expected_content_hash: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogBulkReviewResult {
+    pub record_ids: Vec<String>,
+    pub reviews: Vec<CatalogRecordReview>,
+    pub undo_token: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ReviewUndo {
+    token: String,
+    entries: Vec<ReviewUndoEntry>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ReviewUndoEntry {
+    record_id: String,
+    prior: Option<CatalogRecordReview>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -747,6 +785,69 @@ impl Catalog {
         })
     }
 
+    /// Inspect the persisted source before attachment can configure SQLite or migrate.
+    /// Immutable SQLite mode cannot create sidecars. A nonempty WAL invalidates
+    /// the probe because immutable mode would ignore newer source metadata.
+    pub fn probe_source_config(root: &Path) -> CatalogResult<Option<CatalogSourceConfig>> {
+        let root = canonical_catalog_root(root)?;
+        let database_path = root.join(CATALOG_DATABASE_FILE);
+        check_catalog_database_file(&database_path)?;
+        verify_catalog_wal_inactive(&root)?;
+        let connection = open_catalog_source_reader(&database_path, true)?;
+        let payload = query_catalog_source_payload(&connection, &database_path)?;
+        verify_catalog_wal_inactive(&root)?;
+        parse_contract_payload(&database_path, SOURCE_CONFIG_METADATA_KEY, payload)
+    }
+
+    /// Read the verified identity's source configuration without catalog migrations.
+    /// An already attached catalog can have an active WAL, so use a SQLite read-only
+    /// connection to see the live metadata rather than ignoring the WAL.
+    pub fn read_attached_source_config(
+        root: &Path,
+        expected_id: &str,
+    ) -> CatalogResult<Option<CatalogSourceConfig>> {
+        let root = canonical_catalog_root(root)?;
+        let descriptor = read_manifest(&root)?;
+        if descriptor.id != expected_id {
+            return Err(CatalogError::InvalidCatalog(
+                "Attached catalog identity does not match its registry entry".to_owned(),
+            ));
+        }
+        if descriptor.schema_version > CATALOG_SCHEMA_VERSION {
+            return Err(CatalogError::Incompatible {
+                found: descriptor.schema_version,
+                supported: CATALOG_SCHEMA_VERSION,
+            });
+        }
+        let database_path = root.join(CATALOG_DATABASE_FILE);
+        check_catalog_database_file(&database_path)?;
+        let immutable = match verify_catalog_wal_inactive(&root) {
+            Ok(()) => true,
+            Err(CatalogError::Conflict(_)) => {
+                // Give SQLite only the existing sidecars. A dormant database
+                // can be read immutably without creating WAL or SHM files.
+                for suffix in ["wal", "shm"] {
+                    check_catalog_database_file(
+                        &root.join(format!("{CATALOG_DATABASE_FILE}-{suffix}")),
+                    )?;
+                }
+                false
+            }
+            Err(error) => return Err(error),
+        };
+        let connection = open_catalog_source_reader(&database_path, immutable)?;
+        let snapshot = connection
+            .unchecked_transaction()
+            .map_err(|error| map_sqlite_error(&database_path, error))?;
+        validate_catalog_application_id(&snapshot, &database_path)?;
+        validate_database_metadata(&snapshot, &database_path, &descriptor)?;
+        let payload = query_catalog_source_payload(&snapshot, &database_path)?;
+        if immutable {
+            verify_catalog_wal_inactive(&root)?;
+        }
+        parse_contract_payload(&database_path, SOURCE_CONFIG_METADATA_KEY, payload)
+    }
+
     pub fn open(root: impl AsRef<Path>) -> CatalogResult<Self> {
         let root = canonical_catalog_root(root.as_ref())?;
         let descriptor = read_manifest(&root)?;
@@ -767,15 +868,7 @@ impl Catalog {
         let connection = Connection::open(&database_path)
             .map_err(|error| map_sqlite_error(&database_path, error))?;
         configure_connection(&connection, &database_path)?;
-        let application_id: i32 = connection
-            .pragma_query_value(None, "application_id", |row| row.get(0))
-            .map_err(|error| map_sqlite_error(&database_path, error))?;
-        if application_id != CATALOG_APPLICATION_ID {
-            return Err(CatalogError::Corrupt {
-                path: database_path,
-                detail: "database does not have the SceneWorks catalog application id".to_owned(),
-            });
-        }
+        validate_catalog_application_id(&connection, &database_path)?;
         migrate(&connection, &database_path)?;
         validate_schema(&connection, &database_path)?;
         backfill_curation_projection(&connection, &database_path)?;
@@ -865,6 +958,59 @@ impl Catalog {
         Ok(records.len())
     }
 
+    /// Persist shot evidence and the quality pass status, preserving other
+    /// metadata and the review table. A changed shot cannot receive stale evidence.
+    pub fn write_video_quality(
+        &mut self,
+        findings: &[(String, Option<String>, Value)],
+        status: &str,
+    ) -> CatalogResult<()> {
+        validate_metadata_entry(VIDEO_QUALITY_STATUS_METADATA_KEY, status)?;
+        let database_path = self.database_path();
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| map_sqlite_error(&database_path, error))?;
+        let timestamp = utc_now();
+        let mut changed = false;
+        {
+            let mut statement = transaction
+                .prepare_cached(
+                    "update catalog_records
+                     set metadata_json = json_set(metadata_json, '$.videoQuality', json(?1)),
+                         updated_at = ?2
+                     where id = ?3 and json_extract(metadata_json, '$.acquisition.contentHash') is ?4",
+                )
+                .map_err(|error| map_sqlite_error(&database_path, error))?;
+            for (id, fingerprint, evidence) in findings {
+                let count = statement
+                    .execute(params![
+                        serde_json::to_string(evidence)?,
+                        timestamp,
+                        id,
+                        fingerprint
+                    ])
+                    .map_err(|error| map_sqlite_error(&database_path, error))?;
+                if count != 1 {
+                    return Err(CatalogError::Conflict(
+                        "A shot changed while measuring quality. Run the check again.".to_owned(),
+                    ));
+                }
+                changed = true;
+            }
+        }
+        upsert_catalog_metadata(
+            &transaction,
+            &database_path,
+            &[(VIDEO_QUALITY_STATUS_METADATA_KEY, status)],
+            0,
+            changed,
+        )?;
+        transaction
+            .commit()
+            .map_err(|error| map_sqlite_error(&database_path, error))
+    }
+
     /// Classifies and appends a bounded scanner batch under one immediate
     /// SQLite writer transaction.
     ///
@@ -937,6 +1083,125 @@ impl Catalog {
             .commit()
             .map_err(|error| map_sqlite_error(&database_path, error))?;
         Ok((new_records.len(), commit.state))
+    }
+
+    /// Publish one complete local source inventory. The caller owns a processing
+    /// lease and builds fingerprints and artifacts outside the write transaction.
+    pub fn replace_local_inventory(
+        &mut self,
+        prior: Vec<CatalogRecord>,
+        current: Vec<NewCatalogRecord>,
+        progress: &CatalogProcessingProgress,
+    ) -> CatalogResult<()> {
+        validate_processing_progress(progress)?;
+        let mut prior = prior
+            .into_iter()
+            .map(|record| (record.id.clone(), record))
+            .collect::<HashMap<_, _>>();
+        let mut records = Vec::new();
+        let mut changed = HashSet::new();
+        let mut added = 0;
+        for mut record in current {
+            validate_record(&record)?;
+            let Some(old) = prior.remove(&record.id) else {
+                records.push(record);
+                added += 1;
+                continue;
+            };
+            let hash = |metadata: &Value| metadata.pointer("/acquisition/contentHash").cloned();
+            let incoming = hash(&record.metadata);
+            let previous = hash(&old.metadata);
+            if incoming.is_none() || incoming == previous {
+                // A transient read failure cannot tell us that bytes changed.
+                // Keep the previous fingerprint and review for the next scan.
+                let availability = record.metadata["acquisition"]["availability"].clone();
+                let video_source_stamp =
+                    if incoming.is_some() && record.metadata.get("videoShot").is_some() {
+                        record.metadata.pointer("/localSource/modifiedNs").cloned()
+                    } else {
+                        None
+                    };
+                record = NewCatalogRecord {
+                    id: old.id,
+                    image_path: old.image_path,
+                    thumbnail_path: record.thumbnail_path.or_else(|| old.thumbnail_path.clone()),
+                    embedding_path: old.embedding_path,
+                    artifact_path: old.artifact_path,
+                    metadata: old.metadata.clone(),
+                };
+                record.metadata["acquisition"]["availability"] = availability;
+                if let Some(stamp) = video_source_stamp {
+                    record.metadata["localSource"]["modifiedNs"] = stamp;
+                }
+                if record.metadata == old.metadata
+                    && record.thumbnail_path.as_ref() == old.thumbnail_path.as_ref()
+                {
+                    continue;
+                }
+            } else {
+                changed.insert(record.id.clone());
+            }
+            records.push(record);
+        }
+        for (_, mut old) in prior {
+            if old
+                .metadata
+                .pointer("/acquisition/availability")
+                .and_then(Value::as_str)
+                == Some("missing")
+            {
+                continue;
+            }
+            old.metadata["acquisition"]["availability"] = Value::String("missing".to_owned());
+            records.push(NewCatalogRecord {
+                id: old.id,
+                image_path: old.image_path,
+                thumbnail_path: old.thumbnail_path,
+                embedding_path: old.embedding_path,
+                artifact_path: old.artifact_path,
+                metadata: old.metadata,
+            });
+        }
+        let database_path = self.database_path();
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| map_sqlite_error(&database_path, error))?;
+        let existing = query_existing_record_ids(
+            &transaction,
+            &database_path,
+            records.iter().map(|record| record.id.as_str()),
+        )?;
+        upsert_catalog_records(&transaction, &database_path, &records)?;
+        upsert_search_projection(
+            &transaction,
+            &database_path,
+            records.iter(),
+            Some(&existing),
+        )?;
+        for id in &changed {
+            write_review(
+                &transaction,
+                &database_path,
+                id,
+                CatalogReviewDecision::Default,
+                None,
+            )?;
+        }
+        if !changed.is_empty() {
+            discard_undo_targets(&transaction, &database_path, |id| changed.contains(id))?;
+        }
+        upsert_catalog_metadata(
+            &transaction,
+            &database_path,
+            &[(PROGRESS_METADATA_KEY, &serde_json::to_string(progress)?)],
+            added,
+            !records.is_empty(),
+        )?;
+        transaction
+            .commit()
+            .map_err(|error| map_sqlite_error(&database_path, error))?;
+        Ok(())
     }
 
     pub fn metadata(&self, key: &str) -> CatalogResult<Option<String>> {
@@ -1037,7 +1302,7 @@ impl Catalog {
             )
             .map_err(|error| map_sqlite_error(&database_path, error))?;
         let rows = statement
-            .query_map(params![limit, offset], |row| {
+            .query_map(params![sql_int(u64::from(limit)), sql_int(offset)], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -1243,7 +1508,7 @@ impl Catalog {
                 .query_map(params_from_iter(bindings), |row| {
                     Ok(CatalogFacetCount {
                         value: row.get(0)?,
-                        count: row.get(1)?,
+                        count: unsigned_int(row.get(1)?),
                     })
                 })
                 .map_err(|error| map_sqlite_error(&database_path, error))?;
@@ -1409,6 +1674,45 @@ impl Catalog {
         })
     }
 
+    /// Read the entire reviewed shortlist at one SQLite snapshot. Changes in
+    /// other tabs cannot insert or remove kept records between pages.
+    pub fn kept_records_for_materialization(
+        &self,
+        limit: usize,
+    ) -> CatalogResult<Vec<CatalogRecord>> {
+        let database_path = self.database_path();
+        let snapshot = self
+            .connection
+            .unchecked_transaction()
+            .map_err(|error| map_sqlite_error(&database_path, error))?;
+        let mut query = CatalogSearchRequest {
+            limit: 200,
+            filters: vec![CatalogRecordFilter {
+                field: "reviewDecision".to_owned(),
+                values: vec!["include".to_owned()],
+            }],
+            ..Default::default()
+        };
+        let mut records = Vec::new();
+        loop {
+            let page = self.search_records(&query)?;
+            records.extend(page.records);
+            if records.len() > limit {
+                return Err(CatalogError::InvalidCatalog(format!(
+                    "Keep at most {limit} records for a single training dataset."
+                )));
+            }
+            query.cursor = page.next_cursor;
+            if query.cursor.is_none() {
+                break;
+            }
+        }
+        snapshot
+            .commit()
+            .map_err(|error| map_sqlite_error(&database_path, error))?;
+        Ok(records)
+    }
+
     fn search_count(
         &self,
         request: &CatalogSearchRequest,
@@ -1424,7 +1728,9 @@ impl Catalog {
         let mut bindings = Vec::new();
         append_search_predicates(&mut sql, &mut bindings, request, search_text)?;
         self.connection
-            .query_row(&sql, params_from_iter(bindings), |row| row.get(0))
+            .query_row(&sql, params_from_iter(bindings), |row| {
+                Ok(unsigned_int(row.get(0)?))
+            })
             .map_err(|error| map_sqlite_error(&self.database_path(), error))
     }
 
@@ -1449,7 +1755,7 @@ impl Catalog {
         let database_path = self.database_path();
         let mut facets = Vec::with_capacity(fields.len());
         for field in fields {
-            let (column, _) = search_column(field, "search", "review")?;
+            let (column, _) = search_column(field, "records", "search", "review")?;
             let mut sql = String::from("select cast(");
             sql.push_str(&column);
             sql.push_str(
@@ -1473,7 +1779,7 @@ impl Catalog {
                 .query_map(params_from_iter(bindings), |row| {
                     Ok(CatalogFacetCount {
                         value: row.get(0)?,
-                        count: row.get(1)?,
+                        count: unsigned_int(row.get(1)?),
                     })
                 })
                 .map_err(|error| map_sqlite_error(&database_path, error))?
@@ -1494,32 +1800,11 @@ impl Catalog {
             ));
         }
         let mut reviews = Vec::new();
-        let mut statement = self
-            .connection
-            .prepare_cached(
-                "select decision, rejection_reason, updated_at
-                 from catalog_record_reviews where record_id = ?1",
-            )
-            .map_err(|error| map_sqlite_error(&self.database_path(), error))?;
+        let database_path = self.database_path();
         for record_id in record_ids {
             validate_record_id(record_id)?;
-            if let Some((decision, rejection_reason, updated_at)) = statement
-                .query_row([record_id], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                })
-                .optional()
-                .map_err(|error| map_sqlite_error(&self.database_path(), error))?
-            {
-                reviews.push(CatalogRecordReview {
-                    record_id: record_id.clone(),
-                    decision: parse_review_decision(&decision)?,
-                    rejection_reason,
-                    updated_at,
-                });
+            if let Some(review) = read_review(&self.connection, &database_path, record_id)? {
+                reviews.push(review);
             }
         }
         Ok(reviews)
@@ -1531,85 +1816,133 @@ impl Catalog {
         decision: CatalogReviewDecision,
         rejection_reason: Option<String>,
     ) -> CatalogResult<Option<CatalogRecordReview>> {
-        validate_record_id(record_id)?;
-        if !self.contains_record_id(record_id)? {
-            return Err(CatalogError::NotFound(
-                "Catalog record was not found".to_owned(),
-            ));
+        self.set_record_review_checked(
+            &CatalogReviewTarget {
+                record_id: record_id.to_owned(),
+                expected_content_hash: None,
+            },
+            decision,
+            rejection_reason,
+        )
+    }
+
+    pub fn set_record_review_checked(
+        &self,
+        target: &CatalogReviewTarget,
+        decision: CatalogReviewDecision,
+        rejection_reason: Option<String>,
+    ) -> CatalogResult<Option<CatalogRecordReview>> {
+        let database_path = self.database_path();
+        let transaction =
+            Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
+                .map_err(|error| map_sqlite_error(&database_path, error))?;
+        let local = validate_review_target(&transaction, &database_path, target)?;
+        let reason = review_reason(decision, rejection_reason, local)?;
+        let result = write_review(
+            &transaction,
+            &database_path,
+            &target.record_id,
+            decision,
+            reason,
+        )?;
+        if local {
+            discard_undo_targets(&transaction, &database_path, |id| id == target.record_id)?;
         }
-        let reason = rejection_reason
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty());
-        if reason
-            .as_ref()
-            .is_some_and(|value| value.len() > MAX_REJECTION_REASON_BYTES || value.contains('\0'))
-        {
+        upsert_catalog_metadata(&transaction, &database_path, &[], 0, true)?;
+        transaction
+            .commit()
+            .map_err(|error| map_sqlite_error(&database_path, error))?;
+        Ok(result)
+    }
+
+    /// The last bulk operation belongs to the catalog and survives closing or
+    /// reopening the UI. Later edits invalidate only the touched entries.
+    pub fn local_review_undo_token(&self) -> CatalogResult<Option<String>> {
+        Ok(load_review_undo(&self.connection, &self.database_path())?.map(|undo| undo.token))
+    }
+
+    pub fn bulk_local_review(
+        &self,
+        targets: &[CatalogReviewTarget],
+        decision: CatalogReviewDecision,
+    ) -> CatalogResult<CatalogBulkReviewResult> {
+        let ids = targets
+            .iter()
+            .map(|target| &target.record_id)
+            .collect::<HashSet<_>>();
+        if targets.is_empty() || targets.len() > 100 || ids.len() != targets.len() {
             return Err(CatalogError::InvalidCatalog(
-                "Catalog rejection reason is invalid".to_owned(),
+                "Select between 1 and 100 distinct catalog records to review".to_owned(),
             ));
         }
         let database_path = self.database_path();
-        let transaction = self
-            .connection
-            .unchecked_transaction()
-            .map_err(|error| map_sqlite_error(&database_path, error))?;
-        let result: Option<CatalogRecordReview> = match decision {
-            CatalogReviewDecision::Default => {
-                transaction
-                    .execute(
-                        "delete from catalog_record_reviews where record_id = ?1",
-                        [record_id],
-                    )
-                    .map_err(|error| map_sqlite_error(&database_path, error))?;
-                Ok::<_, CatalogError>(None)
+        let transaction =
+            Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
+                .map_err(|error| map_sqlite_error(&database_path, error))?;
+        let mut prior = Vec::with_capacity(targets.len());
+        let mut result = CatalogBulkReviewResult::default();
+        for target in targets {
+            if !validate_review_target(&transaction, &database_path, target)? {
+                return Err(CatalogError::InvalidCatalog(
+                    "Bulk review requires records from a local folder".to_owned(),
+                ));
             }
-            CatalogReviewDecision::Include => {
-                let updated_at = utc_now();
-                transaction
-                    .execute(
-                        "insert into catalog_record_reviews(
-                            record_id, decision, rejection_reason, updated_at
-                         ) values (?1, 'include', null, ?2)
-                         on conflict(record_id) do update set
-                            decision = 'include', rejection_reason = null,
-                            updated_at = excluded.updated_at",
-                        params![record_id, updated_at],
-                    )
-                    .map_err(|error| map_sqlite_error(&database_path, error))?;
-                Ok(Some(CatalogRecordReview {
-                    record_id: record_id.to_owned(),
-                    decision,
-                    rejection_reason: None,
-                    updated_at,
-                }))
+            let id = &target.record_id;
+            prior.push(ReviewUndoEntry {
+                record_id: id.clone(),
+                prior: read_review(&transaction, &database_path, id)?,
+            });
+            result.record_ids.push(id.clone());
+            if let Some(review) = write_review(&transaction, &database_path, id, decision, None)? {
+                result.reviews.push(review);
             }
-            CatalogReviewDecision::Exclude => {
-                let reason = reason.ok_or_else(|| {
-                    CatalogError::InvalidCatalog(
-                        "Excluded catalog records require a rejection reason".to_owned(),
-                    )
-                })?;
-                let updated_at = utc_now();
-                transaction
-                    .execute(
-                        "insert into catalog_record_reviews(
-                            record_id, decision, rejection_reason, updated_at
-                         ) values (?1, 'exclude', ?2, ?3)
-                         on conflict(record_id) do update set
-                            decision = 'exclude', rejection_reason = excluded.rejection_reason,
-                            updated_at = excluded.updated_at",
-                        params![record_id, reason, updated_at],
-                    )
-                    .map_err(|error| map_sqlite_error(&database_path, error))?;
-                Ok(Some(CatalogRecordReview {
-                    record_id: record_id.to_owned(),
-                    decision,
-                    rejection_reason: Some(reason),
-                    updated_at,
-                }))
-            }
-        }?;
+        }
+        let undo = ReviewUndo {
+            token: random_hex(16)?,
+            entries: prior,
+        };
+        save_review_undo(&transaction, &database_path, Some(&undo))?;
         upsert_catalog_metadata(&transaction, &database_path, &[], 0, true)?;
+        transaction
+            .commit()
+            .map_err(|error| map_sqlite_error(&database_path, error))?;
+        result.undo_token = Some(undo.token);
+        Ok(result)
+    }
+
+    pub fn undo_local_review(
+        &self,
+        expected_token: &str,
+    ) -> CatalogResult<CatalogBulkReviewResult> {
+        let database_path = self.database_path();
+        let transaction =
+            Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
+                .map_err(|error| map_sqlite_error(&database_path, error))?;
+        let mut result = CatalogBulkReviewResult::default();
+        let undo = load_review_undo(&transaction, &database_path)?
+            .filter(|undo| undo.token == expected_token)
+            .ok_or(CatalogError::ReviewOutOfDate)?;
+        for entry in undo.entries {
+            let (decision, reason) = entry
+                .prior
+                .map_or((CatalogReviewDecision::Default, None), |review| {
+                    (review.decision, review.rejection_reason)
+                });
+            result.record_ids.push(entry.record_id.clone());
+            if let Some(review) = write_review(
+                &transaction,
+                &database_path,
+                &entry.record_id,
+                decision,
+                reason,
+            )? {
+                result.reviews.push(review);
+            }
+        }
+        if !result.record_ids.is_empty() {
+            save_review_undo(&transaction, &database_path, None)?;
+            upsert_catalog_metadata(&transaction, &database_path, &[], 0, true)?;
+        }
         transaction
             .commit()
             .map_err(|error| map_sqlite_error(&database_path, error))?;
@@ -1631,7 +1964,7 @@ impl Catalog {
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
-                    row.get::<_, u64>(3)?,
+                    unsigned_int(row.get::<_, i64>(3)?),
                     row.get::<_, String>(4)?,
                     row.get::<_, String>(5)?,
                 ))
@@ -1680,7 +2013,7 @@ impl Catalog {
                         "update catalog_saved_views
                          set name = ?1, query_json = ?2, revision = revision + 1, updated_at = ?3
                         where id = ?4 and revision = ?5",
-                        params![name, query_json, now, id, expected],
+                        params![name, query_json, now, id, sql_int(expected)],
                     )
                     .map_err(|error| map_saved_view_write_error(&self.database_path(), error))?;
                 if changed == 0 {
@@ -1694,7 +2027,7 @@ impl Catalog {
                 let count: u64 = self
                     .connection
                     .query_row("select count(*) from catalog_saved_views", [], |row| {
-                        row.get(0)
+                        Ok(unsigned_int(row.get(0)?))
                     })
                     .map_err(|error| map_sqlite_error(&self.database_path(), error))?;
                 if count >= MAX_SAVED_VIEWS {
@@ -1719,7 +2052,7 @@ impl Catalog {
             .query_row(
                 "select revision, created_at from catalog_saved_views where id = ?1",
                 [&id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((unsigned_int(row.get(0)?), row.get(1)?)),
             )
             .map_err(|error| map_sqlite_error(&self.database_path(), error))?;
         Ok(CatalogSavedView {
@@ -1738,7 +2071,7 @@ impl Catalog {
             .connection
             .execute(
                 "delete from catalog_saved_views where id = ?1 and revision = ?2",
-                params![id, expected_revision],
+                params![id, sql_int(expected_revision)],
             )
             .map_err(|error| map_sqlite_error(&self.database_path(), error))?;
         if changed == 0 {
@@ -1812,6 +2145,14 @@ impl Catalog {
         let mut normalized = state.clone();
         if let Some(source) = normalized.source_config.as_mut() {
             normalize_source_config(source)?;
+            if crate::catalog_local_sources::is_read_only_local_source(&source.kind) {
+                let [path] = source.paths.as_slice() else {
+                    return Err(CatalogError::InvalidCatalog(
+                        "Local catalogs require exactly one source folder".to_owned(),
+                    ));
+                };
+                crate::catalog_local_sources::require_disjoint_catalog_paths(self.root(), path)?;
+            }
         }
         validate_contract_state(&normalized)?;
         let database_path = self.database_path();
@@ -2012,7 +2353,12 @@ impl Catalog {
                 CatalogProcessingDesiredState::Running
             )
         );
-        if !valid {
+        let local_rescan = actual.state == CatalogProcessingState::Completed
+            && desired_state == CatalogProcessingDesiredState::Running
+            && self.contract_state()?.source_config.is_some_and(|source| {
+                crate::catalog_local_sources::is_read_only_local_source(&source.kind)
+            });
+        if !(valid || local_rescan) {
             return Err(CatalogError::Conflict(
                 "Catalog processing state does not allow that transition".to_owned(),
             ));
@@ -2404,6 +2750,77 @@ fn prepare_new_root(root: &Path) -> CatalogResult<()> {
         fs::create_dir_all(root)?;
     }
     Ok(())
+}
+
+fn check_catalog_database_file(database_path: &Path) -> CatalogResult<()> {
+    let metadata = fs::symlink_metadata(database_path)?;
+    if !metadata.is_file() || crate::safe_path::is_link_or_reparse_point(&metadata) {
+        return Err(CatalogError::InvalidCatalog(
+            "Catalog database must be a regular file".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn verify_catalog_wal_inactive(root: &Path) -> CatalogResult<()> {
+    match fs::symlink_metadata(root.join(format!("{CATALOG_DATABASE_FILE}-wal"))) {
+        Ok(metadata)
+            if metadata.is_file()
+                && metadata.len() == 0
+                && !crate::safe_path::is_link_or_reparse_point(&metadata) =>
+        {
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(CatalogError::Io(error)),
+        Ok(_) => Err(CatalogError::Conflict(
+            "Close other processes using this catalog before attaching it".to_owned(),
+        )),
+    }
+}
+
+fn open_catalog_source_reader(database_path: &Path, immutable: bool) -> CatalogResult<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    let connection = if immutable {
+        let mut uri = url::Url::from_file_path(database_path).map_err(|()| {
+            CatalogError::InvalidCatalog("Invalid catalog database path".to_owned())
+        })?;
+        uri.query_pairs_mut().append_pair("immutable", "1");
+        Connection::open_with_flags(uri.as_str(), flags | OpenFlags::SQLITE_OPEN_URI)
+    } else {
+        Connection::open_with_flags(database_path, flags)
+    };
+    connection.map_err(|error| map_sqlite_error(database_path, error))
+}
+
+fn validate_catalog_application_id(
+    connection: &Connection,
+    database_path: &Path,
+) -> CatalogResult<()> {
+    let application_id: i32 = connection
+        .pragma_query_value(None, "application_id", |row| row.get(0))
+        .map_err(|error| map_sqlite_error(database_path, error))?;
+    if application_id != CATALOG_APPLICATION_ID {
+        return Err(CatalogError::Corrupt {
+            path: database_path.to_path_buf(),
+            detail: "database does not have the SceneWorks catalog application id".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn query_catalog_source_payload(
+    connection: &Connection,
+    database_path: &Path,
+) -> CatalogResult<Option<String>> {
+    connection
+        .query_row(
+            "select value from catalog_metadata where key = ?1",
+            [SOURCE_CONFIG_METADATA_KEY],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| map_sqlite_error(database_path, error))
 }
 
 fn canonical_catalog_root(root: &Path) -> CatalogResult<PathBuf> {
@@ -3008,7 +3425,7 @@ fn validate_search_request(request: &CatalogSearchRequest) -> CatalogResult<()> 
         )));
     }
     for filter in &request.filters {
-        search_column(&filter.field, "search", "review")?;
+        search_column(&filter.field, "records", "search", "review")?;
         if filter.values.is_empty() || filter.values.len() > MAX_FILTER_VALUES {
             return Err(CatalogError::InvalidCatalog(format!(
                 "Each catalog filter requires 1 to {MAX_FILTER_VALUES} values"
@@ -3050,6 +3467,7 @@ fn validate_search_request(request: &CatalogSearchRequest) -> CatalogResult<()> 
 
 fn search_column(
     field: &str,
+    records_alias: &str,
     search_alias: &str,
     review_alias: &str,
 ) -> CatalogResult<(String, bool)> {
@@ -3078,14 +3496,52 @@ fn search_column(
         "analyzerConfidence" | "analysis.mediumConfidence" => {
             Ok((format!("{search_alias}.analyzer_confidence"), true))
         }
+        "videoQualityStatus" => Ok((
+            format!("case when {search_alias}.availability != 'available' then 'unavailable'
+                          else coalesce(json_extract({records_alias}.metadata_json, '$.videoQuality.state'), 'unmeasured')
+                     end"),
+            false,
+        )),
+        "videoQualityGroup" => Ok((
+            format!("case when {search_alias}.availability = 'available'
+                         then json_extract({records_alias}.metadata_json, '$.videoQuality.retakeGroup')
+                     end"),
+            false,
+        )),
+        "videoQualityAudioState" => Ok((
+            format!("case when {search_alias}.availability = 'available'
+                          and json_extract({records_alias}.metadata_json, '$.videoQuality.state') != 'unavailable'
+                         then json_extract({records_alias}.metadata_json, '$.videoQuality.audio.state')
+                     end"),
+            false,
+        )),
+        field if field.starts_with("videoQuality.") => {
+            let flag = field.trim_start_matches("videoQuality.");
+            if ![
+                "blur", "still", "black", "frozen", "silence", "lowSound", "letterbox",
+                "overlay", "duplicateFrames", "compression", "transition", "repeatedTake",
+            ].contains(&flag) {
+                return unsupported_search_field(field);
+            }
+            Ok((
+                format!("case when {search_alias}.availability = 'available'
+                             then json_extract({records_alias}.metadata_json, '$.videoQuality.flags.{flag}')
+                         end"),
+                true,
+            ))
+        }
         "reviewDecision" => Ok((
             format!("coalesce({review_alias}.decision, 'default')"),
             false,
         )),
-        _ => Err(CatalogError::InvalidCatalog(format!(
-            "Unsupported indexed catalog filter: {field}"
-        ))),
+        _ => unsupported_search_field(field),
     }
+}
+
+fn unsupported_search_field(field: &str) -> CatalogResult<(String, bool)> {
+    Err(CatalogError::InvalidCatalog(format!(
+        "Unsupported catalog filter: {field}"
+    )))
 }
 
 fn append_search_predicates(
@@ -3129,7 +3585,8 @@ fn append_search_predicates_for(
         bindings.push(SqlValue::Text(search_text.to_owned()));
     }
     for filter in &request.filters {
-        let (column, numeric) = search_column(&filter.field, search_alias, review_alias)?;
+        let (column, numeric) =
+            search_column(&filter.field, records_alias, search_alias, review_alias)?;
         sql.push_str(" and ");
         sql.push_str(&column);
         sql.push_str(" in (");
@@ -3347,6 +3804,178 @@ fn validate_record_id(record_id: &str) -> CatalogResult<()> {
         return Err(CatalogError::InvalidCatalog(
             "Catalog record id must contain 1 to 512 non-NUL bytes".to_owned(),
         ));
+    }
+    Ok(())
+}
+
+fn validate_review_target(
+    transaction: &Transaction<'_>,
+    database_path: &Path,
+    target: &CatalogReviewTarget,
+) -> CatalogResult<bool> {
+    validate_record_id(&target.record_id)?;
+    let (local, availability, content_hash): (bool, Option<String>, Option<String>) = transaction
+        .query_row(
+            "select json_type(records.metadata_json, '$.localSource') is 'object',
+                    search.availability, search.content_hash
+             from catalog_records records
+             left join catalog_record_search search on search.record_id = records.id
+             where records.id = ?1",
+            [&target.record_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|error| map_sqlite_error(database_path, error))?
+        .ok_or_else(|| CatalogError::NotFound("Catalog record was not found".to_owned()))?;
+    if local
+        && (availability.as_deref() != Some("available")
+            || content_hash.is_none()
+            || target.expected_content_hash != content_hash)
+    {
+        return Err(CatalogError::ReviewOutOfDate);
+    }
+    Ok(local)
+}
+
+fn review_reason(
+    decision: CatalogReviewDecision,
+    reason: Option<String>,
+    local: bool,
+) -> CatalogResult<Option<String>> {
+    let reason = reason
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    if reason
+        .as_ref()
+        .is_some_and(|value| value.len() > MAX_REJECTION_REASON_BYTES || value.contains('\0'))
+    {
+        return Err(CatalogError::InvalidCatalog(
+            "Catalog rejection reason is invalid".to_owned(),
+        ));
+    }
+    if decision == CatalogReviewDecision::Exclude {
+        if !local && reason.is_none() {
+            return Err(CatalogError::InvalidCatalog(
+                "Excluded catalog records require a rejection reason".to_owned(),
+            ));
+        }
+        Ok(reason)
+    } else {
+        Ok(None)
+    }
+}
+
+fn write_review(
+    connection: &Connection,
+    database_path: &Path,
+    record_id: &str,
+    decision: CatalogReviewDecision,
+    rejection_reason: Option<String>,
+) -> CatalogResult<Option<CatalogRecordReview>> {
+    let value = match decision {
+        CatalogReviewDecision::Include => "include",
+        CatalogReviewDecision::Exclude => "exclude",
+        CatalogReviewDecision::Default => {
+            connection
+                .execute(
+                    "delete from catalog_record_reviews where record_id = ?1",
+                    [record_id],
+                )
+                .map_err(|error| map_sqlite_error(database_path, error))?;
+            return Ok(None);
+        }
+    };
+    let updated_at = utc_now();
+    connection
+        .execute(
+            "insert into catalog_record_reviews(record_id, decision, rejection_reason, updated_at)
+         values (?1, ?2, ?3, ?4)
+         on conflict(record_id) do update set decision = excluded.decision,
+         rejection_reason = excluded.rejection_reason, updated_at = excluded.updated_at",
+            params![record_id, value, rejection_reason, updated_at],
+        )
+        .map_err(|error| map_sqlite_error(database_path, error))?;
+    Ok(Some(CatalogRecordReview {
+        record_id: record_id.to_owned(),
+        decision,
+        rejection_reason,
+        updated_at,
+    }))
+}
+
+fn read_review(
+    connection: &Connection,
+    database_path: &Path,
+    record_id: &str,
+) -> CatalogResult<Option<CatalogRecordReview>> {
+    let mut statement = connection.prepare_cached(
+        "select decision, rejection_reason, updated_at from catalog_record_reviews where record_id = ?1",
+    ).map_err(|error| map_sqlite_error(database_path, error))?;
+    let row = statement
+        .query_row([record_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?))
+        })
+        .optional()
+        .map_err(|error| map_sqlite_error(database_path, error))?;
+    row.map(|(decision, rejection_reason, updated_at)| {
+        Ok(CatalogRecordReview {
+            record_id: record_id.to_owned(),
+            decision: parse_review_decision(&decision)?,
+            rejection_reason,
+            updated_at,
+        })
+    })
+    .transpose()
+}
+
+fn load_review_undo(
+    connection: &Connection,
+    database_path: &Path,
+) -> CatalogResult<Option<ReviewUndo>> {
+    let payload: Option<String> = connection
+        .query_row(
+            "select value from catalog_metadata where key = ?1",
+            [LOCAL_REVIEW_UNDO_METADATA_KEY],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| map_sqlite_error(database_path, error))?;
+    Ok(payload
+        .map(|payload| serde_json::from_str(&payload))
+        .transpose()?)
+}
+
+fn save_review_undo(
+    transaction: &Transaction<'_>,
+    database_path: &Path,
+    undo: Option<&ReviewUndo>,
+) -> CatalogResult<()> {
+    match undo {
+        Some(undo) => transaction.execute(
+            "insert or replace into catalog_metadata(key, value) values (?1, ?2)",
+            params![LOCAL_REVIEW_UNDO_METADATA_KEY, serde_json::to_string(undo)?],
+        ),
+        None => transaction.execute(
+            "delete from catalog_metadata where key = ?1",
+            [LOCAL_REVIEW_UNDO_METADATA_KEY],
+        ),
+    }
+    .map_err(|error| map_sqlite_error(database_path, error))?;
+    Ok(())
+}
+
+fn discard_undo_targets(
+    transaction: &Transaction<'_>,
+    database_path: &Path,
+    discard: impl Fn(&str) -> bool,
+) -> CatalogResult<()> {
+    if let Some(mut undo) = load_review_undo(transaction, database_path)? {
+        let count = undo.entries.len();
+        undo.entries.retain(|entry| !discard(&entry.record_id));
+        if undo.entries.len() != count {
+            let remaining = (!undo.entries.is_empty()).then_some(&undo);
+            save_review_undo(transaction, database_path, remaining)?;
+        }
     }
     Ok(())
 }
@@ -5826,12 +6455,12 @@ mod tests {
         let raw = Connection::open(&database_path).unwrap();
         let projected: u64 = raw
             .query_row("select count(*) from catalog_record_search", [], |row| {
-                row.get(0)
+                Ok(unsigned_int(row.get(0)?))
             })
             .unwrap();
         let searchable: u64 = raw
             .query_row("select count(*) from catalog_record_fts", [], |row| {
-                row.get(0)
+                Ok(unsigned_int(row.get(0)?))
             })
             .unwrap();
         assert_eq!(projected, records.len() as u64);

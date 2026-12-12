@@ -551,119 +551,6 @@
       }
     },
     {
-      "id": "lens_turbo_lora",
-      "name": "Lens LoRA",
-      "modality": "image",
-      "outputKind": "lora",
-      "family": "lens",
-      "baseModel": "lens",
-      "baseModelRepo": "SceneWorks/Lens",
-      "kernel": "lens_lora",
-      "defaults": {
-        "rank": 16,
-        "alpha": 16,
-        "learningRate": 0.0001,
-        "steps": 3000,
-        "batchSize": 1,
-        "gradientAccumulation": 1,
-        "resolution": 1024,
-        "saveEvery": 250,
-        "seed": 42,
-        "optimizer": "adamw8bit",
-        "advanced": {
-          "mixedPrecision": "bf16",
-          "cacheLatents": true,
-          "cacheTextEmbeddings": true,
-          "gradientCheckpointing": true,
-          "networkType": "lora",
-          "timestepType": "sigmoid",
-          "timestepBias": "high_noise",
-          "lossType": "mse",
-          "weightDecay": 0.0001,
-          "lrScheduler": "constant",
-          "loraTargetModules": [
-            "img_qkv",
-            "txt_qkv",
-            "to_out.0",
-            "to_add_out"
-          ],
-          "baseModelRepo": "SceneWorks/Lens",
-          "sampleEvery": 500,
-          "sampleSteps": 20,
-          "sampleGuidanceScale": 5.0,
-          "qualityPreset": "balanced",
-          "outputScope": "project",
-          "requestedGpu": "auto"
-        }
-      },
-      "limits": {
-        "rank": [
-          4,
-          128
-        ],
-        "alpha": [
-          1,
-          128
-        ],
-        "steps": [
-          200,
-          6000
-        ],
-        "resolutions": [
-          768,
-          1024,
-          1440
-        ],
-        "batchSize": [
-          1,
-          4
-        ],
-        "optimizers": [
-          "adamw8bit",
-          "adamw",
-          "adam",
-          "prodigyopt",
-          "rose"
-        ],
-        "networkTypes": [
-          "lora",
-          "lokr"
-        ],
-        "lrSchedulers": [
-          "constant",
-          "linear",
-          "cosine"
-        ],
-        "outputScopes": [
-          "project",
-          "global"
-        ],
-        "supportsWeightNoise": true,
-        "supportsGradientNoise": true,
-        "supportsDepthAnchoring": true,
-        "supportsBodyProportionLoss": true,
-        "supportsBodyShapeLoss": true,
-        "supportsNormalLoss": true,
-        "supportsSubjectMaskLoss": true,
-        "supportsVaeAnchorLoss": true,
-        "supportsIdentityLoss": true,
-        "supportsFaceLandmarkLoss": true,
-        "supportsResolutionBuckets": true,
-        "x0Decoder": {
-          "label": "TAEF2 tiny decoder",
-          "install": true
-        }
-      },
-      "ui": {
-        "label": "Lens LoRA",
-        "description": "Train an image LoRA for Microsoft Lens (gpt-oss text encoder + FLUX.2 VAE). Trains on the non-distilled base and applies to Lens-Turbo.",
-        "recommendedFor": [
-          "character",
-          "style"
-        ]
-      }
-    },
-    {
       "id": "krea_2_raw_lora",
       "name": "Krea 2 LoRA",
       "modality": "image",
@@ -795,7 +682,7 @@
         "resolution": 1024,
         "saveEvery": 250,
         "seed": 42,
-        "optimizer": "adamw8bit",
+        "optimizer": "adamw",
         "advanced": {
           "controlType": "pose",
           "mixedPrecision": "bf16",
@@ -834,11 +721,7 @@
           4
         ],
         "optimizers": [
-          "adamw8bit",
-          "adamw",
-          "adam",
-          "prodigyopt",
-          "rose"
+          "adamw"
         ],
         "controlTypes": [
           "pose"
@@ -1244,7 +1127,7 @@
           "modelOptions": {
             "vae_posterior": "posterior_mean_v1"
           },
-          "sampleEvery": 0,
+          "sampleEvery": 500,
           "sampleSteps": 50,
           "sampleGuidanceScale": 3.0,
           "qualityPreset": "balanced",
@@ -1286,6 +1169,7 @@
           "f32"
         ],
         "timestepTypes": [
+          "shift",
           "moss_stage3_v1",
           "sigmoid",
           "linear",
@@ -1335,10 +1219,10 @@
       "baseModelRepo": "OpenMOSS-Team/MOSS-Image-SFT",
       "kernel": "moss_image_lora",
       "defaults": {
-        "rank": 16,
-        "alpha": 16,
+        "rank": 32,
+        "alpha": 32,
         "learningRate": 0.0001,
-        "steps": 1000,
+        "steps": 3000,
         "batchSize": 1,
         "gradientAccumulation": 1,
         "resolution": 1024,
@@ -1351,22 +1235,284 @@
           "cacheTextEmbeddings": true,
           "gradientCheckpointing": true,
           "networkType": "lora",
-          "loraTargetModules": [],
+          "loraTargetModules": [
+            "layers.0.proj.q",
+            "layers.0.proj.k",
+            "layers.0.proj.v",
+            "layers.0.proj.o",
+            "layers.0.proj.ffn_up_gate",
+            "layers.0.proj.ffn_down",
+            "layers.1.proj.q",
+            "layers.1.proj.k",
+            "layers.1.proj.v",
+            "layers.1.proj.o",
+            "layers.1.proj.ffn_up_gate",
+            "layers.1.proj.ffn_down",
+            "layers.2.proj.q",
+            "layers.2.proj.k",
+            "layers.2.proj.v",
+            "layers.2.proj.o",
+            "layers.2.proj.ffn_up_gate",
+            "layers.2.proj.ffn_down",
+            "layers.3.proj.q",
+            "layers.3.proj.k",
+            "layers.3.proj.v",
+            "layers.3.proj.o",
+            "layers.3.proj.ffn_up_gate",
+            "layers.3.proj.ffn_down",
+            "layers.4.proj.q",
+            "layers.4.proj.k",
+            "layers.4.proj.v",
+            "layers.4.proj.o",
+            "layers.4.proj.ffn_up_gate",
+            "layers.4.proj.ffn_down",
+            "layers.5.proj.q",
+            "layers.5.proj.k",
+            "layers.5.proj.v",
+            "layers.5.proj.o",
+            "layers.5.proj.ffn_up_gate",
+            "layers.5.proj.ffn_down",
+            "layers.6.proj.q",
+            "layers.6.proj.k",
+            "layers.6.proj.v",
+            "layers.6.proj.o",
+            "layers.6.proj.ffn_up_gate",
+            "layers.6.proj.ffn_down",
+            "layers.7.proj.q",
+            "layers.7.proj.k",
+            "layers.7.proj.v",
+            "layers.7.proj.o",
+            "layers.7.proj.ffn_up_gate",
+            "layers.7.proj.ffn_down",
+            "layers.8.proj.q",
+            "layers.8.proj.k",
+            "layers.8.proj.v",
+            "layers.8.proj.o",
+            "layers.8.proj.ffn_up_gate",
+            "layers.8.proj.ffn_down",
+            "layers.9.proj.q",
+            "layers.9.proj.k",
+            "layers.9.proj.v",
+            "layers.9.proj.o",
+            "layers.9.proj.ffn_up_gate",
+            "layers.9.proj.ffn_down",
+            "layers.10.proj.q",
+            "layers.10.proj.k",
+            "layers.10.proj.v",
+            "layers.10.proj.o",
+            "layers.10.proj.ffn_up_gate",
+            "layers.10.proj.ffn_down",
+            "layers.11.proj.q",
+            "layers.11.proj.k",
+            "layers.11.proj.v",
+            "layers.11.proj.o",
+            "layers.11.proj.ffn_up_gate",
+            "layers.11.proj.ffn_down",
+            "layers.12.proj.q",
+            "layers.12.proj.k",
+            "layers.12.proj.v",
+            "layers.12.proj.o",
+            "layers.12.proj.ffn_up_gate",
+            "layers.12.proj.ffn_down",
+            "layers.13.proj.q",
+            "layers.13.proj.k",
+            "layers.13.proj.v",
+            "layers.13.proj.o",
+            "layers.13.proj.ffn_up_gate",
+            "layers.13.proj.ffn_down",
+            "layers.14.proj.q",
+            "layers.14.proj.k",
+            "layers.14.proj.v",
+            "layers.14.proj.o",
+            "layers.14.proj.ffn_up_gate",
+            "layers.14.proj.ffn_down",
+            "layers.15.proj.q",
+            "layers.15.proj.k",
+            "layers.15.proj.v",
+            "layers.15.proj.o",
+            "layers.15.proj.ffn_up_gate",
+            "layers.15.proj.ffn_down",
+            "layers.16.proj.q",
+            "layers.16.proj.k",
+            "layers.16.proj.v",
+            "layers.16.proj.o",
+            "layers.16.proj.ffn_up_gate",
+            "layers.16.proj.ffn_down",
+            "layers.17.proj.q",
+            "layers.17.proj.k",
+            "layers.17.proj.v",
+            "layers.17.proj.o",
+            "layers.17.proj.ffn_up_gate",
+            "layers.17.proj.ffn_down",
+            "layers.18.proj.q",
+            "layers.18.proj.k",
+            "layers.18.proj.v",
+            "layers.18.proj.o",
+            "layers.18.proj.ffn_up_gate",
+            "layers.18.proj.ffn_down",
+            "layers.19.proj.q",
+            "layers.19.proj.k",
+            "layers.19.proj.v",
+            "layers.19.proj.o",
+            "layers.19.proj.ffn_up_gate",
+            "layers.19.proj.ffn_down",
+            "layers.20.proj.q",
+            "layers.20.proj.k",
+            "layers.20.proj.v",
+            "layers.20.proj.o",
+            "layers.20.proj.ffn_up_gate",
+            "layers.20.proj.ffn_down",
+            "layers.21.proj.q",
+            "layers.21.proj.k",
+            "layers.21.proj.v",
+            "layers.21.proj.o",
+            "layers.21.proj.ffn_up_gate",
+            "layers.21.proj.ffn_down",
+            "layers.23.proj.q",
+            "layers.23.proj.k",
+            "layers.23.proj.v",
+            "layers.23.proj.o",
+            "layers.23.proj.ffn_up_gate",
+            "layers.23.proj.ffn_down",
+            "layers.24.proj.q",
+            "layers.24.proj.k",
+            "layers.24.proj.v",
+            "layers.24.proj.o",
+            "layers.24.proj.ffn_up_gate",
+            "layers.24.proj.ffn_down",
+            "layers.25.proj.q",
+            "layers.25.proj.k",
+            "layers.25.proj.v",
+            "layers.25.proj.o",
+            "layers.25.proj.ffn_up_gate",
+            "layers.25.proj.ffn_down",
+            "layers.26.proj.q",
+            "layers.26.proj.k",
+            "layers.26.proj.v",
+            "layers.26.proj.o",
+            "layers.26.proj.ffn_up_gate",
+            "layers.26.proj.ffn_down",
+            "layers.27.proj.q",
+            "layers.27.proj.k",
+            "layers.27.proj.v",
+            "layers.27.proj.o",
+            "layers.27.proj.ffn_up_gate",
+            "layers.27.proj.ffn_down",
+            "layers.28.proj.q",
+            "layers.28.proj.k",
+            "layers.28.proj.v",
+            "layers.28.proj.o",
+            "layers.28.proj.ffn_up_gate",
+            "layers.28.proj.ffn_down",
+            "layers.29.proj.q",
+            "layers.29.proj.k",
+            "layers.29.proj.v",
+            "layers.29.proj.o",
+            "layers.29.proj.ffn_up_gate",
+            "layers.29.proj.ffn_down",
+            "layers.30.proj.q",
+            "layers.30.proj.k",
+            "layers.30.proj.v",
+            "layers.30.proj.o",
+            "layers.30.proj.ffn_up_gate",
+            "layers.30.proj.ffn_down",
+            "layers.31.proj.q",
+            "layers.31.proj.k",
+            "layers.31.proj.v",
+            "layers.31.proj.o",
+            "layers.31.proj.ffn_up_gate",
+            "layers.31.proj.ffn_down",
+            "layers.32.proj.q",
+            "layers.32.proj.k",
+            "layers.32.proj.v",
+            "layers.32.proj.o",
+            "layers.32.proj.ffn_up_gate",
+            "layers.32.proj.ffn_down",
+            "layers.33.proj.q",
+            "layers.33.proj.k",
+            "layers.33.proj.v",
+            "layers.33.proj.o",
+            "layers.33.proj.ffn_up_gate",
+            "layers.33.proj.ffn_down",
+            "layers.34.proj.q",
+            "layers.34.proj.k",
+            "layers.34.proj.v",
+            "layers.34.proj.o",
+            "layers.34.proj.ffn_up_gate",
+            "layers.34.proj.ffn_down",
+            "layers.35.proj.q",
+            "layers.35.proj.k",
+            "layers.35.proj.v",
+            "layers.35.proj.o",
+            "layers.35.proj.ffn_up_gate",
+            "layers.35.proj.ffn_down",
+            "layers.36.proj.q",
+            "layers.36.proj.k",
+            "layers.36.proj.v",
+            "layers.36.proj.o",
+            "layers.36.proj.ffn_up_gate",
+            "layers.36.proj.ffn_down",
+            "layers.37.proj.q",
+            "layers.37.proj.k",
+            "layers.37.proj.v",
+            "layers.37.proj.o",
+            "layers.37.proj.ffn_up_gate",
+            "layers.37.proj.ffn_down",
+            "layers.38.proj.q",
+            "layers.38.proj.k",
+            "layers.38.proj.v",
+            "layers.38.proj.o",
+            "layers.38.proj.ffn_up_gate",
+            "layers.38.proj.ffn_down",
+            "layers.39.proj.q",
+            "layers.39.proj.k",
+            "layers.39.proj.v",
+            "layers.39.proj.o",
+            "layers.39.proj.ffn_up_gate",
+            "layers.39.proj.ffn_down",
+            "layers.40.proj.q",
+            "layers.40.proj.k",
+            "layers.40.proj.v",
+            "layers.40.proj.o",
+            "layers.40.proj.ffn_up_gate",
+            "layers.40.proj.ffn_down",
+            "layers.41.proj.q",
+            "layers.41.proj.k",
+            "layers.41.proj.v",
+            "layers.41.proj.o",
+            "layers.41.proj.ffn_up_gate",
+            "layers.41.proj.ffn_down"
+          ],
           "decomposeFactor": -1,
-          "timestepType": "moss_stage3_v1",
+          "timestepType": "shift",
           "timestepBias": "balanced",
           "lossType": "mse",
           "lrScheduler": "constant",
-          "weightDecay": 0.0,
+          "weightDecay": 0.0001,
           "modelOptions": {
-            "vae_posterior": "posterior_mean_v1"
+            "vae_posterior": "posterior_mean_v1",
+            "caption_dropout_rate": 0.05
           },
-          "sampleEvery": 0,
-          "sampleSteps": 50,
-          "sampleGuidanceScale": 3.0,
+          "sampleEvery": 500,
+          "sampleSteps": 8,
+          "sampleGuidanceScale": 1.0,
           "qualityPreset": "balanced",
           "outputScope": "project",
-          "requestedGpu": "auto"
+          "requestedGpu": "auto",
+          "resolutionBuckets": [
+            {
+              "resolution": 512,
+              "repeats": 1
+            },
+            {
+              "resolution": 768,
+              "repeats": 1
+            },
+            {
+              "resolution": 1024,
+              "repeats": 1
+            }
+          ]
         }
       },
       "limits": {
@@ -1403,6 +1549,7 @@
           "f32"
         ],
         "timestepTypes": [
+          "shift",
           "moss_stage3_v1",
           "sigmoid",
           "linear",
@@ -1435,7 +1582,7 @@
       "ui": {
         "label": "MOSS-Image SFT LoRA / LoKr",
         "datasetModality": "image",
-        "description": "Native MLX and CUDA transformer adapters for this exact MOSS checkpoint. Text encoder, VAE and base weights stay frozen. Published final-pretraining Stage3 sampler adapted for adapter training; deterministic posterior-mean VAE caching is a SceneWorks policy.",
+        "description": "Native MLX and CUDA transformer adapters for MOSS-Image SFT. Text encoder, VAE and base weights stay frozen. Defaults use shift-5 flow-matching timesteps and exclude layer 22 from adaptation. Eight-step DMD previews use guidance 1; ordinary 30/50-step evaluation uses guidance 3.",
         "recommendedFor": [
           "character",
           "style"
@@ -1666,6 +1813,229 @@
       }
     },
     {
+      "id": "minimax_h3_image_lora",
+      "name": "MiniMax-H3-Image LoRA",
+      "modality": "image",
+      "outputKind": "lora",
+      "family": "minimax-h3-image",
+      "baseModel": "minimax_h3_image",
+      "baseModelRepo": "MiniMaxAI/MiniMax-H3-Image",
+      "kernel": "minimax_h3_image_lora",
+      "defaults": {
+        "rank": 16,
+        "alpha": 16,
+        "learningRate": 0.0001,
+        "steps": 2000,
+        "batchSize": 1,
+        "gradientAccumulation": 1,
+        "resolution": 2048,
+        "saveEvery": 250,
+        "seed": 42,
+        "optimizer": "adamw8bit",
+        "advanced": {
+          "baseTier": "auto",
+          "cacheLatents": true,
+          "cacheTextEmbeddings": true,
+          "gradientCheckpointing": true,
+          "lossType": "mse",
+          "lrScheduler": "constant",
+          "mixedPrecision": "bf16",
+          "networkType": "lora",
+          "outputScope": "project",
+          "qualityPreset": "balanced",
+          "requestedGpu": "auto",
+          "sampleEvery": 500,
+          "timestepBias": "balanced",
+          "timestepType": "uniform",
+          "weightDecay": 0.0001
+        }
+      },
+      "limits": {
+        "alpha": [
+          1,
+          128
+        ],
+        "baseTiers": [
+          "auto",
+          "bf16",
+          "q8",
+          "q4"
+        ],
+        "batchSize": [
+          1,
+          4
+        ],
+        "lrSchedulers": [
+          "constant",
+          "linear",
+          "cosine"
+        ],
+        "timestepTypes": [
+          "uniform"
+        ],
+        "timestepBiases": [
+          "balanced"
+        ],
+        "networkTypes": [
+          "lora",
+          "lokr"
+        ],
+        "optimizers": [
+          "adamw8bit",
+          "adamw",
+          "adam",
+          "prodigyopt",
+          "rose"
+        ],
+        "outputScopes": [
+          "project",
+          "global"
+        ],
+        "rank": [
+          4,
+          128
+        ],
+        "resolutions": [
+          1024,
+          1536,
+          2048
+        ],
+        "steps": [
+          200,
+          6000
+        ],
+        "supportsGradientNoise": true,
+        "supportsResolutionBuckets": true,
+        "supportsTrainingAdapter": true,
+        "supportsWeightNoise": true
+      },
+      "ui": {
+        "datasetModality": "image",
+        "description": "Train a text-to-image LoRA or LoKr for MiniMax-H3-Image at its native 2048x2048 canvas over an installed tier (bf16, or a packed q8/q4 tier used frozen). Apple Silicon (native MLX) or Windows/Linux NVIDIA (candle/CUDA). The run is checked against this machine's memory before any weight is read. Governed by the MiniMax-H3-Image Community License.",
+        "label": "MiniMax-H3-Image LoRA",
+        "license": "MiniMax-H3-Image Community License Agreement",
+        "licenseNotice": "MiniMax-H3-Image is governed by the MiniMax-H3-Image Community License Agreement (dated November 10, 2026). An adapter you train from it is a Model Derivative and stays under that agreement: use it only within the Applicable Territory (worldwide excluding the European Union, the United Kingdom, the Republic of Korea and the United States of America) and under its Acceptable Use Policy, which includes disclosing machine-generated content you publish; obtain MiniMax's prior written authorization before commercial use above 1 million US dollars of annualized revenue or for any Hosted Service to third parties; and display \"MiniMax-H3-Image\" in a commercial product that uses it. Section V.3 lets you use the model and its Outputs to train only MiniMax-H3-Image and its Model Derivatives, never another AI model.",
+        "licenseUrl": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/492fd8c4eca666f1085f57e30738c1e0d86b3439/LICENSE",
+        "recommendedFor": [
+          "character",
+          "style"
+        ],
+        "requiresLicenseAcknowledgment": true
+      }
+    },
+    {
+      "id": "minimax_h3_image_edit_lora",
+      "name": "MiniMax-H3-Image Edit LoRA",
+      "modality": "image",
+      "outputKind": "lora",
+      "family": "minimax-h3-image",
+      "baseModel": "minimax_h3_image",
+      "baseModelRepo": "MiniMaxAI/MiniMax-H3-Image",
+      "kernel": "minimax_h3_image_edit_lora",
+      "defaults": {
+        "rank": 16,
+        "alpha": 16,
+        "learningRate": 0.0001,
+        "steps": 2000,
+        "batchSize": 1,
+        "gradientAccumulation": 1,
+        "resolution": 2048,
+        "saveEvery": 250,
+        "seed": 42,
+        "optimizer": "adamw8bit",
+        "advanced": {
+          "baseTier": "auto",
+          "cacheLatents": true,
+          "cacheTextEmbeddings": true,
+          "gradientCheckpointing": true,
+          "lossType": "mse",
+          "lrScheduler": "constant",
+          "mixedPrecision": "bf16",
+          "networkType": "lora",
+          "outputScope": "project",
+          "qualityPreset": "balanced",
+          "requestedGpu": "auto",
+          "sampleEvery": 500,
+          "timestepBias": "balanced",
+          "timestepType": "uniform",
+          "weightDecay": 0.0001
+        }
+      },
+      "limits": {
+        "alpha": [
+          1,
+          128
+        ],
+        "baseTiers": [
+          "auto",
+          "bf16",
+          "q8",
+          "q4"
+        ],
+        "batchSize": [
+          1,
+          4
+        ],
+        "lrSchedulers": [
+          "constant",
+          "linear",
+          "cosine"
+        ],
+        "timestepTypes": [
+          "uniform"
+        ],
+        "timestepBiases": [
+          "balanced"
+        ],
+        "maxReferenceImages": 16,
+        "networkTypes": [
+          "lora",
+          "lokr"
+        ],
+        "optimizers": [
+          "adamw8bit",
+          "adamw",
+          "adam",
+          "prodigyopt",
+          "rose"
+        ],
+        "outputScopes": [
+          "project",
+          "global"
+        ],
+        "rank": [
+          4,
+          128
+        ],
+        "resolutions": [
+          1024,
+          1536,
+          2048
+        ],
+        "steps": [
+          200,
+          6000
+        ],
+        "supportsGradientNoise": true,
+        "supportsResolutionBuckets": true,
+        "supportsTrainingAdapter": true,
+        "supportsWeightNoise": true
+      },
+      "ui": {
+        "datasetKind": "editPairs",
+        "datasetModality": "image",
+        "description": "Train an edit LoRA or LoKr for MiniMax-H3-Image at its native 2048x2048 canvas over an installed tier. Each dataset item is an edit pair: the item image is the edit target, its caption is the edit instruction (name the references as <Picture 1>, <Picture 2> and so on), and it carries 1-16 ordered reference images. Apple Silicon (native MLX) or Windows/Linux NVIDIA (candle/CUDA). Governed by the MiniMax-H3-Image Community License.",
+        "label": "MiniMax-H3-Image Edit LoRA",
+        "license": "MiniMax-H3-Image Community License Agreement",
+        "licenseNotice": "MiniMax-H3-Image is governed by the MiniMax-H3-Image Community License Agreement (dated November 10, 2026). An adapter you train from it is a Model Derivative and stays under that agreement: use it only within the Applicable Territory (worldwide excluding the European Union, the United Kingdom, the Republic of Korea and the United States of America) and under its Acceptable Use Policy, which includes disclosing machine-generated content you publish; obtain MiniMax's prior written authorization before commercial use above 1 million US dollars of annualized revenue or for any Hosted Service to third parties; and display \"MiniMax-H3-Image\" in a commercial product that uses it. Section V.3 lets you use the model and its Outputs to train only MiniMax-H3-Image and its Model Derivatives, never another AI model.",
+        "licenseUrl": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/492fd8c4eca666f1085f57e30738c1e0d86b3439/LICENSE",
+        "recommendedFor": [
+          "edit"
+        ],
+        "requiresLicenseAcknowledgment": true
+      }
+    },
+    {
       "id": "flux3_klein_lora",
       "name": "FLUX.3 Klein Base LoRA",
       "modality": "image",
@@ -1882,6 +2252,206 @@
       }
     },
     {
+      "id": "ideogram_4_6_dev_lora",
+      "name": "Ideogram 4.6 Dev LoRA",
+      "modality": "image",
+      "outputKind": "lora",
+      "family": "ideogram-4-6-dev",
+      "baseModel": "ideogram_4_6_dev",
+      "baseModelRepo": "ideogram-ai/Ideogram-4.6-dev",
+      "kernel": "ideogram_4_6_dev_lora",
+      "defaults": {
+        "rank": 16,
+        "alpha": 16,
+        "learningRate": 1e-05,
+        "steps": 2500,
+        "batchSize": 1,
+        "gradientAccumulation": 1,
+        "resolution": 1024,
+        "saveEvery": 500,
+        "seed": 0,
+        "optimizer": "adamw",
+        "advanced": {
+          "mixedPrecision": "bf16",
+          "cacheLatents": true,
+          "cacheTextEmbeddings": true,
+          "gradientCheckpointing": true,
+          "networkType": "lora",
+          "timestepType": "sigmoid",
+          "timestepBias": "balanced",
+          "lossType": "mse",
+          "weightDecay": 0.0,
+          "lrScheduler": "constant",
+          "outputScope": "project",
+          "requestedGpu": "auto"
+        }
+      },
+      "limits": {
+        "rank": [
+          1,
+          256
+        ],
+        "alpha": [
+          1,
+          256
+        ],
+        "steps": [
+          1,
+          10000
+        ],
+        "resolutions": [
+          256,
+          512,
+          768,
+          1024,
+          1536,
+          2048
+        ],
+        "batchSize": [
+          1,
+          1
+        ],
+        "optimizers": [
+          "adamw"
+        ],
+        "networkTypes": [
+          "lora"
+        ],
+        "lrSchedulers": [
+          "constant"
+        ],
+        "timestepTypes": [
+          "sigmoid"
+        ],
+        "timestepBiases": [
+          "balanced"
+        ],
+        "lossTypes": [
+          "mse"
+        ],
+        "mixedPrecisions": [
+          "bf16"
+        ],
+        "outputScopes": [
+          "project",
+          "global"
+        ]
+      },
+      "ui": {
+        "label": "Ideogram 4.6 Dev LoRA",
+        "description": "Train from captioned target images for text-to-image generation.",
+        "datasetModality": "image",
+        "recommendedFor": [
+          "character",
+          "style"
+        ],
+        "license": "Ideogram 4.6 Model License",
+        "licenseUrl": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/3293483fef40536b15b2edbb9696ecb870432493/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+        "licenseNotice": "The Ideogram 4.6 Model License applies to trained adapters.",
+        "requiresLicenseAcknowledgment": true
+      }
+    },
+    {
+      "id": "ideogram_4_6_dev_edit_lora",
+      "name": "Ideogram 4.6 Dev Edit LoRA",
+      "modality": "image",
+      "outputKind": "lora",
+      "family": "ideogram-4-6-dev",
+      "baseModel": "ideogram_4_6_dev",
+      "baseModelRepo": "ideogram-ai/Ideogram-4.6-dev",
+      "kernel": "ideogram_4_6_dev_edit_lora",
+      "defaults": {
+        "rank": 16,
+        "alpha": 16,
+        "learningRate": 1e-05,
+        "steps": 2500,
+        "batchSize": 1,
+        "gradientAccumulation": 1,
+        "resolution": 1024,
+        "saveEvery": 500,
+        "seed": 0,
+        "optimizer": "adamw",
+        "advanced": {
+          "mixedPrecision": "bf16",
+          "cacheLatents": true,
+          "cacheTextEmbeddings": true,
+          "gradientCheckpointing": true,
+          "networkType": "lora",
+          "timestepType": "sigmoid",
+          "timestepBias": "balanced",
+          "lossType": "mse",
+          "weightDecay": 0.0,
+          "lrScheduler": "constant",
+          "outputScope": "project",
+          "requestedGpu": "auto"
+        }
+      },
+      "limits": {
+        "rank": [
+          1,
+          256
+        ],
+        "alpha": [
+          1,
+          256
+        ],
+        "steps": [
+          1,
+          10000
+        ],
+        "resolutions": [
+          256,
+          512,
+          768,
+          1024,
+          1536,
+          2048
+        ],
+        "batchSize": [
+          1,
+          1
+        ],
+        "optimizers": [
+          "adamw"
+        ],
+        "networkTypes": [
+          "lora"
+        ],
+        "lrSchedulers": [
+          "constant"
+        ],
+        "timestepTypes": [
+          "sigmoid"
+        ],
+        "timestepBiases": [
+          "balanced"
+        ],
+        "lossTypes": [
+          "mse"
+        ],
+        "mixedPrecisions": [
+          "bf16"
+        ],
+        "outputScopes": [
+          "project",
+          "global"
+        ],
+        "maxReferenceImages": 1
+      },
+      "ui": {
+        "label": "Ideogram 4.6 Dev Edit LoRA",
+        "description": "Train from a target image, one reference image, and a caption describing the edit.",
+        "datasetModality": "image",
+        "recommendedFor": [
+          "edit"
+        ],
+        "license": "Ideogram 4.6 Model License",
+        "licenseUrl": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/3293483fef40536b15b2edbb9696ecb870432493/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+        "licenseNotice": "The Ideogram 4.6 Model License applies to trained adapters.",
+        "requiresLicenseAcknowledgment": true
+      }
+    },
+    {
       "id": "ltx_video_lora",
       "name": "LTX-2.3 Video LoRA",
       "modality": "video",
@@ -2018,6 +2588,7 @@
           "outputScope": "project",
           "requestedGpu": "auto",
           "ltxWorkflow": "t2v_lora",
+          "gradientCheckpointing": false,
           "ltxVideo": {
             "isGenerated": true,
             "conditions": []
@@ -2087,6 +2658,7 @@
         "supportsBodyShapeLoss": true,
         "supportsNormalLoss": true,
         "preparedBundleSchema": "ltx-prepared-v1",
+        "gradientCheckpointing": false,
         "ltxWorkflows": [
           "i2v_lora",
           "t2v_lora",
@@ -2114,7 +2686,7 @@
       },
       "ui": {
         "label": "LTX-2.5 Video LoRA",
-        "description": "Train the full LTX-2.5 video/audio LoRA workflow surface from native preprocessed datasets. Apple Silicon uses MLX; Windows/Linux NVIDIA uses candle/CUDA.",
+        "description": "Train LTX-2.5 video/audio LoRAs from saved Catalog clips for text-to-video and image-to-video, or attach prepared bundles for any supported workflow. Apple Silicon uses MLX. Windows/Linux NVIDIA uses Candle/CUDA.",
         "recommendedFor": [
           "character",
           "style"
@@ -2291,7 +2863,9 @@
                 {
                   "type": "reference",
                   "probability": 1,
-                  "tensorKey": "video_reference"
+                  "tensorKey": "video_reference",
+                  "spatialScaleFactor": 32,
+                  "temporalScaleFactor": 8
                 }
               ]
             },
@@ -2301,7 +2875,9 @@
                 {
                   "type": "reference",
                   "probability": 1,
-                  "tensorKey": "audio_reference"
+                  "tensorKey": "audio_reference",
+                  "spatialScaleFactor": 1,
+                  "temporalScaleFactor": 4
                 }
               ]
             }
@@ -2313,7 +2889,9 @@
                 {
                   "type": "reference",
                   "probability": 1,
-                  "tensorKey": "video_reference"
+                  "tensorKey": "video_reference",
+                  "spatialScaleFactor": 32,
+                  "temporalScaleFactor": 8
                 },
                 {
                   "type": "firstFrame",
@@ -2331,7 +2909,9 @@
                 {
                   "type": "reference",
                   "probability": 1,
-                  "tensorKey": "audio_reference"
+                  "tensorKey": "audio_reference",
+                  "spatialScaleFactor": 1,
+                  "temporalScaleFactor": 4
                 }
               ]
             }
@@ -2663,114 +3243,6 @@
       "ui": {
         "label": "Wan2.2 14B I2V Video LoRA",
         "description": "Train a Wan2.2 14B (A14B MoE, image-to-video) LoRA from still images. Trains both noise experts against the full-size dense bf16 base.",
-        "recommendedFor": [
-          "character",
-          "style"
-        ],
-        "datasetModality": "image"
-      }
-    },
-    {
-      "id": "mage_flow_base_lora",
-      "name": "Mage-Flow Base LoRA",
-      "modality": "image",
-      "outputKind": "lora",
-      "family": "mage-flow",
-      "baseModel": "mage_flow_base",
-      "baseModelRepo": "SceneWorks/Mage-Flow-Base",
-      "kernel": "mage_flow_lora",
-      "defaults": {
-        "rank": 16,
-        "alpha": 16,
-        "learningRate": 0.0001,
-        "steps": 3000,
-        "batchSize": 1,
-        "gradientAccumulation": 1,
-        "resolution": 1024,
-        "saveEvery": 250,
-        "seed": 42,
-        "optimizer": "adamw8bit",
-        "advanced": {
-          "mixedPrecision": "bf16",
-          "cacheLatents": true,
-          "cacheTextEmbeddings": true,
-          "gradientCheckpointing": true,
-          "networkType": "lora",
-          "timestepType": "sigmoid",
-          "timestepBias": "high_noise",
-          "lossType": "mse",
-          "weightDecay": 0.0001,
-          "lrScheduler": "constant",
-          "sampleEvery": 500,
-          "sampleSteps": 30,
-          "sampleGuidanceScale": 5.0,
-          "qualityPreset": "balanced",
-          "outputScope": "project",
-          "requestedGpu": "auto"
-        }
-      },
-      "limits": {
-        "rank": [
-          4,
-          128
-        ],
-        "alpha": [
-          1,
-          128
-        ],
-        "steps": [
-          200,
-          6000
-        ],
-        "resolutions": [
-          512,
-          768,
-          1024
-        ],
-        "batchSize": [
-          1,
-          4
-        ],
-        "optimizers": [
-          "adamw8bit",
-          "adamw",
-          "adam",
-          "prodigyopt",
-          "rose"
-        ],
-        "networkTypes": [
-          "lora",
-          "lokr",
-          "full"
-        ],
-        "lrSchedulers": [
-          "constant",
-          "linear",
-          "cosine"
-        ],
-        "outputScopes": [
-          "project",
-          "global"
-        ],
-        "supportsWeightNoise": true,
-        "supportsGradientNoise": true,
-        "supportsDepthAnchoring": true,
-        "supportsBodyProportionLoss": true,
-        "supportsBodyShapeLoss": true,
-        "supportsNormalLoss": true,
-        "supportsSubjectMaskLoss": true,
-        "supportsVaeAnchorLoss": true,
-        "supportsIdentityLoss": true,
-        "supportsFaceLandmarkLoss": true,
-        "supportsResolutionBuckets": true,
-        "x0Decoder": {
-          "label": "the base model's own VAE",
-          "install": false
-        }
-      },
-      "ui": {
-        "label": "Mage-Flow Base LoRA",
-        "description": "Train an image LoRA against the undistilled Mage-Flow Base model.",
         "recommendedFor": [
           "character",
           "style"

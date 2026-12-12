@@ -32,12 +32,12 @@ mod driver {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
+    use crate::inference_runtime::mlx::media::weights::Weights;
+    use crate::inference_runtime::mlx::utilities::face::FaceAnalysis;
     use gen_core::{
         AdapterKind, AdapterSpec, CancelFlag, GenerationOutput, GenerationRequest, Image, LoadSpec,
         TrainingConfig, TrainingItem, TrainingProgress, TrainingRequest, WeightsSource,
     };
-    use runtime_macos::media::weights::Weights;
-    use runtime_macos::providers::face::FaceAnalysis;
 
     use crate::image_jobs::{INSTANTID_ARCFACE_FILE, INSTANTID_SCRFD_FILE};
 
@@ -512,12 +512,9 @@ mod driver {
                 }
             };
 
-        // Direct provider constructor, NOT the gen_core registry: the worker's test build also
-        // links a stub `z_image_turbo` registration (engines.rs derivation test), so the registry
-        // `load` panics on the duplicate id. `runtime_macos::providers::z_image::load` is the same T2I generator,
-        // bypassing the registry. (The trainer registry has no such stub — `load_trainer` is fine.)
-        let generator =
-            runtime_macos::providers::z_image::load(&spec).expect("load z_image_turbo generator");
+        let generator = crate::inference_runtime::media()
+            .load(MODEL_ID, &spec)
+            .expect("load z_image_turbo generator");
 
         let mut prompts_json: BTreeMap<String, String> = BTreeMap::new();
         let mut written = 0usize;
@@ -540,7 +537,10 @@ mod driver {
                     // four-channel return would mean the engine ignored the request (sc-24111).
                     GenerationOutput::ImagesRgba(_)
                     | GenerationOutput::Video { .. }
-                    | GenerationOutput::Audio(_) => {
+                    | GenerationOutput::Audio(_)
+                    | GenerationOutput::Interleaved { .. }
+                    | GenerationOutput::Vector(_)
+                    | GenerationOutput::Latents { .. } => {
                         panic!("expected an image")
                     }
                 };

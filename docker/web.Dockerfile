@@ -15,7 +15,8 @@ COPY --chown=node:node scripts /scripts
 COPY --chown=node:node config /config
 COPY --chown=node:node packages/schemas /packages/schemas
 COPY --chown=node:node apps/desktop/licenses /desktop/licenses
-COPY --chown=node:node docs/film-script-writing.md docs/film-editor.md /docs/
+COPY --chown=node:node docs/film-script-writing.md docs/film-editor.md docs/refmods.md /docs/
+COPY --chown=node:node docs/help /docs/help
 
 EXPOSE 5173
 

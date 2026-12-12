@@ -144,7 +144,14 @@ mod tests {
             .expect("temp dir");
         let out = out_guard.path();
 
-        convert_ltx_native(&source, &upscaler_dir, out, 4).expect("native LTX-2.3 eros convert");
+        convert_ltx_native(
+            &source,
+            &upscaler_dir,
+            Path::new(LTX_SPATIAL_UPSCALER_FILE),
+            out,
+            4,
+        )
+        .expect("native LTX-2.3 eros convert");
 
         for file in [
             "transformer.safetensors",
@@ -228,6 +235,59 @@ mod hardlink_tests {
             b"tokenizer-bytes",
             "the blob itself must be untouched"
         );
+    }
+
+    /// One worker process per GPU repairs the same snapshot at the same time: the entry is never
+    /// missing, ends as a plain file, and nothing staged is left behind.
+    #[test]
+    fn concurrent_snapshot_repairs_never_lose_the_entry() {
+        for _ in 0..20 {
+            let root = tempfile::tempdir().expect("tempdir");
+            let blobs = root.path().join("blobs");
+            let snapshot = root.path().join("snapshots").join("rev");
+            std::fs::create_dir_all(&blobs).expect("blobs dir");
+            std::fs::create_dir_all(&snapshot).expect("snapshot dir");
+            let blob = blobs.join("deadbeef");
+            std::fs::write(&blob, b"weights").expect("write blob");
+            let link = snapshot.join("lora.safetensors");
+            let target: PathBuf = ["..", "..", "blobs", "deadbeef"].iter().collect();
+            #[cfg(unix)]
+            let made = std::os::unix::fs::symlink(&target, &link).is_ok();
+            #[cfg(windows)]
+            let made = std::os::windows::fs::symlink_file(&target, &link).is_ok();
+            #[cfg(not(any(unix, windows)))]
+            let made = false;
+            if !made {
+                return; // no privilege to create a symlink — nothing to convert
+            }
+            let start = std::sync::Barrier::new(5);
+            let repairing = std::sync::atomic::AtomicUsize::new(4);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        start.wait();
+                        materialize_snapshot_hardlinks(&snapshot);
+                        repairing.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                    });
+                }
+                start.wait();
+                while repairing.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                    if let Err(error) = std::fs::symlink_metadata(&link) {
+                        assert_ne!(
+                            error.kind(),
+                            std::io::ErrorKind::NotFound,
+                            "the entry went missing during a repair"
+                        );
+                    }
+                }
+            });
+            assert!(std::fs::symlink_metadata(&link).unwrap().is_file());
+            assert_eq!(std::fs::read(&link).unwrap(), b"weights");
+            assert_eq!(std::fs::read(&blob).unwrap(), b"weights");
+            for directory in [&blobs, &snapshot] {
+                assert_eq!(std::fs::read_dir(directory).unwrap().count(), 1);
+            }
+        }
     }
 }
 
@@ -372,6 +432,7 @@ mod supra2_convert_tests {
             &supra2_job(source_file),
             checkpoint_dir,
             None,
+            &Default::default(),
         )
         .await
         .expect("resolver runs without an infra error")
@@ -691,16 +752,16 @@ mod anima_convert_tests {
             assert_eq!(
                 anima_is_dit_quant_target(key),
                 *expected,
-                "partition drift for `{key}` — must match runtime_macos::providers::anima::convert::is_dit_quant_target"
+                "partition drift for `{key}` — must match runtime_macos::converters::anima::is_dit_quant_target"
             );
             // On macOS the crate is linked: assert the REAL predicate the converter now delegates to
-            // (`convert_anima_prequant` → `runtime_macos::providers::anima::quantize_anima_dit` → this) still matches the
+            // (`convert_anima_prequant` → `runtime_macos::converters::anima::quantize_anima_dit` → this) still matches the
             // pinned table, so a future mlx-gen rev can't silently repartition the checkpoint.
             #[cfg(target_os = "macos")]
             assert_eq!(
-                runtime_macos::providers::anima::is_dit_quant_target(key),
+                crate::inference_runtime::mlx::converters::anima::is_dit_quant_target(key),
                 *expected,
-                "crate drift for `{key}` — runtime_macos::providers::anima::is_dit_quant_target diverged from the pin"
+                "crate drift for `{key}` — runtime_macos::converters::anima::is_dit_quant_target diverged from the pin"
             );
         }
     }
@@ -790,9 +851,16 @@ mod convert_registry_tests {
 
         for &converter in NATIVE_CONVERTERS {
             let job = convert_job(converter);
-            let resolved = resolve_convert_plan(&api, &settings, &job, checkpoint_dir, None)
-                .await
-                .expect("resolver runs without an infra error");
+            let resolved = resolve_convert_plan(
+                &api,
+                &settings,
+                &job,
+                checkpoint_dir,
+                None,
+                &Default::default(),
+            )
+            .await
+            .expect("resolver runs without an infra error");
             if let Err(err) = &resolved {
                 assert_ne!(
                     err.message, "Unknown MLX converter.",
@@ -805,9 +873,16 @@ mod convert_registry_tests {
         // A converter NOT in the registry is rejected as unknown — proving the check above is
         // meaningful and that the fallback still fires.
         let bogus = convert_job("definitely_not_a_real_converter");
-        let resolved = resolve_convert_plan(&api, &settings, &bogus, checkpoint_dir, None)
-            .await
-            .expect("resolver runs without an infra error");
+        let resolved = resolve_convert_plan(
+            &api,
+            &settings,
+            &bogus,
+            checkpoint_dir,
+            None,
+            &Default::default(),
+        )
+        .await
+        .expect("resolver runs without an infra error");
         match resolved {
             Err(err) => assert_eq!(err.message, "Unknown MLX converter."),
             Ok(_) => panic!("a bogus converter must not resolve to a plan"),
@@ -831,7 +906,7 @@ mod convert_registry_tests {
         );
 
         assert!(!data_dir.exists(), "fixture starts without app model state");
-        let error = run_model_convert_job(&api, &settings, &job)
+        let error = run_model_convert_job(&api, &settings, &job, &Default::default())
             .await
             .expect_err("invalid output must fail before any API or download access");
 
@@ -961,20 +1036,6 @@ mod tier_builder {
             src.display(),
             out.display()
         );
-
-        // Boogu (sc-8513, epic 8506): `assemble_quantized_snapshot` builds the whole turnkey in one
-        // call — packs transformer/ + mllm/ and copies the dense mllm/tokenizer.json + vae/ as real
-        // files — so there are no symlinks to dereference. Q4/Q8 only (bf16 ships dense separately).
-        if converter == "boogu_assemble" {
-            assert!(
-                bits > 0,
-                "boogu assemble builds a packed Q tier (set SC8513_BITS=4 or 8)"
-            );
-            runtime_macos::providers::boogu::convert::assemble_quantized_snapshot(&src, &out, bits)
-                .unwrap_or_else(|error| panic!("boogu assemble failed: {error}"));
-            eprintln!("[sc-8513] DONE {tier} at {}", out.display());
-            return;
-        }
 
         if bits <= 0 {
             // bf16: the dense backbone IS the tier — mirror transformer + the dense-reuse subdirs.
@@ -1753,14 +1814,8 @@ mod co_requisite_tests {
     /// a dropped/renamed SDXL co-requisite (or a `componentId` that stops matching the descriptor's
     /// `required_components`) fails HERE, not silently at candle render time.
     fn builtin_manifest_entry(model_id: &str) -> Value {
-        let raw = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
-            .iter()
-            .find(|(name, _)| *name == "builtin.models.jsonc")
-            .map(|(_, contents)| *contents)
-            .expect("builtin.models.jsonc present");
-        let manifest: Value =
-            serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-                .expect("builtin.models.jsonc parses");
+        let manifest = sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin.models.jsonc parses");
         manifest["models"]
             .as_array()
             .expect("models array")
@@ -1906,135 +1961,7 @@ mod co_requisite_tests {
         ),
     ];
 
-    fn mage_descriptor(id: &'static str) -> gen_core::ModelDescriptor {
-        gen_core::ModelDescriptor {
-            id,
-            family: "mage-flow",
-            backend: "mlx",
-            modality: gen_core::Modality::Image,
-            capabilities: gen_core::Capabilities::default(),
-            encoder_contract: None,
-            denoiser_output_latent_space: None,
-            required_components: &["text_encoder", "vae"],
-            control_kinds: None,
-        }
-    }
-
     /// The six SHIPPED Mage rows, whose shared text encoder + VAE are per-tier co-requisites.
-    const MAGE_MODEL_IDS: &[&str] = &[
-        "mage_flow_base",
-        "mage_flow",
-        "mage_flow_turbo",
-        "mage_flow_edit_base",
-        "mage_flow_edit",
-        "mage_flow_edit_turbo",
-    ];
-
-    /// Stage the shared components mirror's `<tier>/text_encoder/` + `<tier>/vae/` for one tier.
-    fn stage_mage_components(data_dir: &Path, manifest: &Value, tier: &str) {
-        for download in manifest["downloads"].as_array().expect("downloads") {
-            if download.get("coRequisite").and_then(Value::as_bool) != Some(true) {
-                continue;
-            }
-            if download.get("variant").and_then(Value::as_str) != Some(tier) {
-                continue;
-            }
-            let repo = download["repo"].as_str().expect("repo");
-            let revision = download["revision"].as_str().expect("revision");
-            let subdir = download["subdir"].as_str().expect("subdir");
-            // One real file inside the component dir, so both the `files` glob check and the
-            // `subdir` is_dir() check see a populated tree.
-            stage_snapshot_file(
-                data_dir,
-                repo,
-                revision,
-                &format!("{subdir}/model.safetensors"),
-            );
-        }
-    }
-
-    /// sc-14980/sc-14979 — a per-tier co-requisite resolves to the tier's own component DIR.
-    ///
-    /// Discriminating in the way that matters: only the q4 tier is staged, and the assertion is that
-    /// each component path ends in `q4/<component>`. A resolver that ignored `subdir` would hand
-    /// back the snapshot ROOT (the engine would then look for `text_encoder/` at the top level and
-    /// fail), and one that ignored `variant` would pick whichever row came first.
-    #[test]
-    fn mage_per_tier_co_requisites_resolve_to_the_matching_tier_component_dir() {
-        for &model_id in MAGE_MODEL_IDS {
-            let _env = crate::test_env::isolate_hf_cache();
-            let data_dir = tempfile::tempdir().expect("temp data dir");
-            let manifest = builtin_manifest_entry(model_id);
-            stage_mage_components(data_dir.path(), &manifest, "q4");
-
-            let components = resolve_co_requisites_for_tier(
-                &mage_descriptor(model_id),
-                &manifest,
-                &settings_at(data_dir.path().to_path_buf()),
-                Some("q4"),
-            )
-            .unwrap_or_else(|error| panic!("{model_id}: q4 components are staged: {error:?}"));
-
-            let keys: Vec<&str> = components.keys().map(String::as_str).collect();
-            assert_eq!(keys, vec!["text_encoder", "vae"], "{model_id}");
-            for component in ["text_encoder", "vae"] {
-                let gen_core::WeightsSource::Dir(dir) = &components[component] else {
-                    panic!("{model_id}: {component} must stage as a directory");
-                };
-                assert!(
-                    dir.ends_with(format!("q4/{component}")),
-                    "{model_id}: {component} must resolve to the q4 component dir, got {}",
-                    dir.display()
-                );
-                assert!(dir.is_dir(), "{model_id}: {component} dir must exist");
-            }
-        }
-    }
-
-    /// Asking for a tier whose shared components are NOT installed fails BEFORE the engine load,
-    /// rather than silently handing back another tier's text encoder.
-    #[test]
-    fn mage_co_requisites_refuse_a_tier_that_is_not_installed() {
-        let _env = crate::test_env::isolate_hf_cache();
-        let data_dir = tempfile::tempdir().expect("temp data dir");
-        let manifest = builtin_manifest_entry("mage_flow_base");
-        stage_mage_components(data_dir.path(), &manifest, "q4");
-
-        let error = resolve_co_requisites_for_tier(
-            &mage_descriptor("mage_flow_base"),
-            &manifest,
-            &settings_at(data_dir.path().to_path_buf()),
-            Some("bf16"),
-        )
-        .expect_err("bf16 components are not staged, so resolution must fail");
-        let message = format!("{error:?}");
-        assert!(
-            message.contains("not installed") || message.contains("missing"),
-            "the failure must be actionable, got {message}"
-        );
-    }
-
-    /// A per-tier component with NO tier in scope is refused rather than guessed. Picking the first
-    /// matching row would silently serve a bf16 text encoder to a q4 render.
-    #[test]
-    fn mage_co_requisites_refuse_to_guess_a_tier_when_none_is_resolved() {
-        let _env = crate::test_env::isolate_hf_cache();
-        let data_dir = tempfile::tempdir().expect("temp data dir");
-        let manifest = builtin_manifest_entry("mage_flow_base");
-        stage_mage_components(data_dir.path(), &manifest, "q4");
-
-        let error = resolve_co_requisites_for_tier(
-            &mage_descriptor("mage_flow_base"),
-            &manifest,
-            &settings_at(data_dir.path().to_path_buf()),
-            None,
-        )
-        .expect_err("three per-tier rows with no tier in scope must not be guessed");
-        assert!(
-            format!("{error:?}").contains("refusing to guess"),
-            "got {error:?}"
-        );
-    }
 
     #[test]
     fn moss_codec_co_requisite_resolves_from_every_live_moss_tts_entry() {

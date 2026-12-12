@@ -1,6 +1,55 @@
 use super::*;
 
 #[test]
+fn reusable_loader_footprint_excludes_replaced_weights_in_both_snapshots() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().join("base");
+    let shared = temp.path().join("shared");
+    let imported = temp.path().join("serenity.safetensors");
+    let text = shared.join("text_encoder/model.safetensors");
+    let vae = shared.join("vae/model.safetensors");
+    for (path, bytes) in [
+        (base.join("transformer/model.safetensors"), 9000),
+        (shared.join("transformer/model.safetensors"), 8000),
+        (imported.clone(), 100),
+        (text.clone(), 200),
+        (vae.clone(), 300),
+    ] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![0_u8; bytes]).unwrap();
+    }
+    let mut spec = LoadSpec::new(WeightsSource::Dir(base))
+        .with_checkpoint_component("transformer", WeightsSource::File(imported.clone()))
+        .with_component("moss-shared-snapshot", WeightsSource::Dir(shared));
+    spec.prepare_with_file_pins(
+        [imported, text, vae]
+            .iter()
+            .map(|path| gen_core::PinnedWeightsFile::pin(path).unwrap()),
+    )
+    .unwrap();
+    let consumed = PerComponentBytes {
+        dit: 1000,
+        text_encoder: 200,
+        vae: 300,
+    };
+    for (total, encoder, _) in [
+        spec_component_bytes_with_provider_footprint("moss_image_base", &spec, Some(consumed)),
+        spec_component_bytes_with_provider_footprint_checked(
+            "moss_image_base",
+            &spec,
+            Some(consumed),
+        )
+        .unwrap(),
+    ] {
+        assert_eq!(
+            total, 1500,
+            "provider footprint owns the decoded imported component and selected companion closure"
+        );
+        assert_eq!(encoder, 200);
+    }
+}
+
+#[test]
 fn flux3_cfg_source_allowance_tracks_forward_rows_not_jobs_weights_or_decode() {
     assert_eq!(flux3_conditioning_forward_batch("flux3_klein_base"), 2);
     assert_eq!(flux3_conditioning_forward_batch("flux3_klein"), 1);
@@ -387,9 +436,10 @@ fn ltx_video_tier_assertion_mismatch_fails_closed() {
 /// nobody measured simply contributes nothing here and is priced analytically at admission.
 #[test]
 fn shipped_qwen_bindings_are_producible_by_the_production_deferred_route() {
-    let raw = include_str!("../../../../config/manifests/builtin.models.jsonc");
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-        .expect("builtin model manifest parses");
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let Some(qwen) = manifest["models"]
         .as_array()
         .and_then(|models| models.iter().find(|model| model["id"] == "qwen_image"))
@@ -488,9 +538,10 @@ fn shipped_qwen_bindings_are_producible_by_the_production_deferred_route() {
 #[test]
 #[cfg(target_os = "macos")]
 fn every_shipped_audited_mlx_binding_has_a_producible_production_load_shape() {
-    let raw = include_str!("../../../../config/manifests/builtin.models.jsonc");
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-        .expect("builtin model manifest parses");
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let models = manifest["models"].as_array().expect("models array");
 
     let mut audited: Vec<String> = Vec::new();
@@ -594,10 +645,10 @@ fn every_shipped_audited_mlx_binding_has_a_producible_production_load_shape() {
 
 #[test]
 fn shipped_decode_quality_corpus_is_exact_and_drives_the_physical_planner() {
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(
-        include_str!("../../../../config/manifests/builtin.models.jsonc"),
-    ))
-    .expect("builtin.models.jsonc parses");
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let models = manifest["models"].as_array().expect("manifest models");
     // Which routes ship a P9 corpus, and the family each resolves through. The per-model
     // (rows, admitted) pair that used to sit here, and the 69/69 total below it, were populations
@@ -880,9 +931,10 @@ fn every_planned_mlx_lane_resolves_a_weights_free_provider_contract() {
 /// closure.
 #[test]
 fn shipped_qwen_manifest_and_packaged_evidence_agree_at_their_captured_closure() {
-    let raw = include_str!("../../../../config/manifests/builtin.models.jsonc");
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-        .expect("builtin.models.jsonc parses");
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let entry = manifest
         .get("models")
         .and_then(Value::as_array)
@@ -1101,9 +1153,10 @@ fn shipped_qwen_manifest_and_packaged_evidence_agree_at_their_captured_closure()
 /// it with.
 #[test]
 fn shipped_krea_manifest_and_packaged_evidence_agree_at_their_captured_closure() {
-    let raw = include_str!("../../../../config/manifests/builtin.models.jsonc");
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-        .expect("builtin.models.jsonc parses");
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     // sc-22512 (E8): the entry and its opt-in are LOOKED UP, not required. A catalog that has
     // retired `krea_2_turbo`, or that ships it with no `mlx.calibrations` block, is a model
     // nobody measured on this lane — there is nothing to grade currency against, so the harness
@@ -1246,9 +1299,10 @@ fn qwen_real_install_selects_a_verified_rung_and_renders() {
     };
 
     // The SHIPPED manifest entry, not a fixture: the opt-in under test is the one that ships.
-    let raw = include_str!("../../../../config/manifests/builtin.models.jsonc");
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-        .expect("builtin.models.jsonc parses");
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let entry = manifest
         .get("models")
         .and_then(Value::as_array)
@@ -1392,9 +1446,10 @@ fn qwen_real_install_selects_a_verified_rung_and_renders() {
 /// encode a mechanism that does not exist.
 #[test]
 fn shipped_z_image_manifest_admits_the_accepted_mlx_ladder_floor() {
-    let raw = include_str!("../../../../config/manifests/builtin.models.jsonc");
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-        .expect("builtin model manifest parses");
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     // sc-22512 (E8): the entry and its opt-in are LOOKED UP, not required. A catalog without
     // `z_image_turbo`, or one shipping it with no exact MLX bindings, is a lane nobody measured
     // — there is no accepted floor to admit — so the harness withholds its question. A PRESENT
@@ -1635,32 +1690,6 @@ struct ReferenceRenderRecord {
     finished: Vec<gen_core::MemoryRunOutcome>,
 }
 
-struct ReferenceRenderScope(std::sync::Arc<std::sync::Mutex<ReferenceRenderRecord>>);
-impl gen_core::MemoryRequestScope for ReferenceRenderScope {
-    fn configure_request(&mut self, _: &mut gen_core::GenerationRequest) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn enter_phase(&mut self, _: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn leave_phase(&mut self, _: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn configure_decode(&mut self, _: u32, _: u32, _: MemoryGeometry) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn configure_attention(&mut self, _: u32) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn materialize_transformer_window(&mut self, _: u32, _: u32) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn finish(&mut self, outcome: gen_core::MemoryRunOutcome) -> gen_core::Result<()> {
-        self.0.lock().unwrap().finished.push(outcome);
-        Ok(())
-    }
-}
-
 struct ReferenceRenderGenerator {
     descriptor: gen_core::ModelDescriptor,
     record: std::sync::Arc<std::sync::Mutex<ReferenceRenderRecord>>,
@@ -1679,14 +1708,32 @@ impl gen_core::Generator for ReferenceRenderGenerator {
         self.record.lock().unwrap().safety.push(context.clone());
         gen_core::MemorySafetyDecision::Accept
     }
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
+        _request: &gen_core::GenerationRequest,
         context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
         self.record.lock().unwrap().scopes.push(context.clone());
-        Ok(Some(Box::new(ReferenceRenderScope(std::sync::Arc::clone(
-            &self.record,
-        )))))
+        let mut contract = MemoryProviderContract::compatibility_default(
+            self.descriptor.id,
+            MemoryBackendRealization::MlxMetal {
+                bounded_wired_residency: true,
+                lazy_or_mmap_materialization: true,
+                explicit_evaluation_and_synchronization: true,
+                cache_eviction: true,
+            },
+        );
+        for capability in &mut contract.strategies {
+            capability.support = gen_core::MemoryStrategySupport::Implemented;
+        }
+        let execution = gen_core::PreparedMemoryExecution::from_contract(&contract, context)?;
+        let record = std::sync::Arc::clone(&self.record);
+        let guard = gen_core::FnExecutionGuard::new(self.descriptor.id, move |outcome| {
+            record.lock().unwrap().finished.push(outcome);
+            Ok(())
+        });
+        Ok(Some(gen_core::MemoryRunHandle::new(execution, guard)))
     }
     fn generate(
         &self,
@@ -1719,7 +1766,11 @@ impl gen_core::Generator for ReferenceRenderGenerator {
             (request.width, request.height),
             (context.geometry.width, context.geometry.height)
         );
-        assert!(request.flux3_reference_output.is_some());
+        assert!(request
+            .extensions
+            .flux3
+            .as_ref()
+            .is_some_and(|ext| ext.reference_output.is_some()));
         record.generated += 1;
         Ok(gen_core::GenerationOutput::Images(vec![gen_core::Image {
             width: request.width,
@@ -1732,7 +1783,7 @@ impl gen_core::Generator for ReferenceRenderGenerator {
 fn request_generator(contract: Option<MemoryProviderContract>) -> RequestGenerator {
     RequestGenerator {
         descriptor: gen_core::ModelDescriptor {
-            id: "mage_flow",
+            id: "fit_fixture",
             family: "test",
             backend: "mlx",
             modality: gen_core::Modality::Image,
@@ -1746,10 +1797,29 @@ fn request_generator(contract: Option<MemoryProviderContract>) -> RequestGenerat
     }
 }
 
+fn fixture_memory_contract() -> MemoryProviderContract {
+    let mut contract = MemoryProviderContract::compatibility_default(
+        "fit_fixture",
+        MemoryBackendRealization::MlxMetal {
+            bounded_wired_residency: true,
+            lazy_or_mmap_materialization: true,
+            explicit_evaluation_and_synchronization: true,
+            cache_eviction: true,
+        },
+    );
+    contract.calibration = Some(gen_core::MemoryCalibrationIdentity::new(
+        "fit-fixture-q4-v1",
+        gen_core::LoadShape::EagerMaterialization,
+    ));
+    contract.asset_facts.base_bytes = gib_to_bytes(6.0);
+    contract.asset_facts.transformer_bytes = gib_to_bytes(6.0);
+    contract
+}
+
 fn request_plan() -> MlxRequestPlan {
     MlxRequestPlan {
-        engine_id: "mage_flow",
-        model_id: "mage_flow".to_owned(),
+        engine_id: "fit_fixture",
+        model_id: "fit_fixture".to_owned(),
         tier: MemoryNumericTier {
             precision: gen_core::Precision::Bf16,
             quant: Some(gen_core::Quant::Q4),
@@ -1758,6 +1828,7 @@ fn request_plan() -> MlxRequestPlan {
         asset_bytes: gib_to_bytes(6.0),
         folded_control_bytes: 0,
         folded_adapter_bytes: 0,
+        request_workspace_bytes: 0,
         // Deliberately ABOVE the 2 GiB fixed reserve so the area term is non-zero: a fixture
         // sitting exactly on the reserve would model resolution-blind and silently stop
         // exercising the sc-16195 scaling at all.
@@ -1768,52 +1839,6 @@ fn request_plan() -> MlxRequestPlan {
     }
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn mage_q4_memory_identity_includes_descriptor_component_floors() {
-    let source = WeightsSource::Dir(std::path::PathBuf::from("/nonexistent/mage-fixture"));
-    let q4 = LoadSpec::new(source.clone()).with_quant(gen_core::Quant::Q4);
-    let q4_plan = MlxRequestPlan::for_spec_and_manifest("mage_flow", "mage_flow", &q4, None, None);
-    let advertised = crate::inference_runtime::media_descriptor("mage_flow")
-        .unwrap()
-        .capabilities
-        .component_precision_floors;
-    assert_eq!(q4_plan.tier.component_precision_floors, advertised);
-    assert_eq!(advertised.len(), 2);
-
-    let q8 = LoadSpec::new(source).with_quant(gen_core::Quant::Q8);
-    let q8_plan = MlxRequestPlan::for_spec_and_manifest("mage_flow", "mage_flow", &q8, None, None);
-    assert!(q8_plan.tier.component_precision_floors.is_empty());
-    assert_ne!(q4_plan.tier, q8_plan.tier);
-}
-
-fn mage_request_contract() -> MemoryProviderContract {
-    use gen_core::MemoryCalibrationIdentity;
-
-    let mut contract = MemoryProviderContract::compatibility_default(
-        "mage_flow",
-        MemoryBackendRealization::MlxMetal {
-            bounded_wired_residency: true,
-            lazy_or_mmap_materialization: true,
-            explicit_evaluation_and_synchronization: true,
-            cache_eviction: true,
-        },
-    );
-    contract.calibration = Some(MemoryCalibrationIdentity::new(
-        mage_request_fingerprint(),
-        gen_core::LoadShape::EagerMaterialization,
-    ));
-    contract.asset_facts.base_bytes = gib_to_bytes(6.0);
-    contract.asset_facts.transformer_bytes = gib_to_bytes(6.0);
-    contract
-}
-
-/// The (route, tier) cell `request_plan()` names: `mage_flow` at q4.
-fn mage_request_fingerprint() -> String {
-    mage_calibration_fingerprint("mage_flow", Some(gen_core::Quant::Q4))
-        .expect("mage_flow q4 is a shipped Mage-Flow cell")
-}
-
 fn request_inputs(width: u32, height: u32, count: u32) -> MlxRequestInputs {
     MlxRequestInputs {
         native_batch: 1,
@@ -1822,7 +1847,6 @@ fn request_inputs(width: u32, height: u32, count: u32) -> MlxRequestInputs {
         count,
         mode: "edit_image".to_owned(),
         overlay: Some("references:2+mask+adapters:1".to_owned()),
-        adapter_count: 0,
         has_reference: true,
         reference_count: 2,
         use_pid: false,
@@ -1831,6 +1855,7 @@ fn request_inputs(width: u32, height: u32, count: u32) -> MlxRequestInputs {
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes: 0,
     }
 }
 
@@ -1843,7 +1868,6 @@ fn krea_raw_true_cfg_and_reference_img2img_keep_exact_public_and_provider_shapes
         count: 4,
         mode: "image_generation".to_owned(),
         overlay: None,
-        adapter_count: 0,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
@@ -1852,6 +1876,7 @@ fn krea_raw_true_cfg_and_reference_img2img_keep_exact_public_and_provider_shapes
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes: 0,
     };
     let (mode, mode_key) = request_mode(&plain.mode);
     assert_eq!(mode, MemoryMode::TextToImage);
@@ -1907,13 +1932,11 @@ fn krea_raw_true_cfg_and_reference_img2img_keep_exact_public_and_provider_shapes
     let reference_low_rank_pid = MlxRequestInputs {
         native_batch: 1,
         overlay: Some("references:1+adapters:1".to_owned()),
-        adapter_count: 1,
         use_pid: true,
         ..reference.clone()
     };
     let provider_inputs = provider_request_inputs("krea_2_raw", &reference_low_rank_pid);
     assert_eq!(provider_inputs.as_ref().overlay, None);
-    assert_eq!(provider_inputs.as_ref().adapter_count, 1);
     assert!(provider_inputs.as_ref().use_pid);
     assert_eq!(provider_inputs.as_ref().reference_count, 1);
 
@@ -1933,7 +1956,6 @@ fn krea_raw_true_cfg_and_reference_img2img_keep_exact_public_and_provider_shapes
         native_batch: 1,
         mode: "edit_image".to_owned(),
         overlay: Some("adapters:1+pid".to_owned()),
-        adapter_count: 1,
         has_reference: true,
         reference_count: 2,
         use_pid: true,
@@ -1946,7 +1968,6 @@ fn krea_raw_true_cfg_and_reference_img2img_keep_exact_public_and_provider_shapes
         );
         let normalized = provider_request_inputs(provider, &edit);
         assert_eq!(normalized.as_ref().overlay, None, "{provider}");
-        assert_eq!(normalized.as_ref().adapter_count, 1, "{provider}");
         assert!(normalized.as_ref().use_pid, "{provider}");
         assert_eq!(normalized.as_ref().reference_count, 2, "{provider}");
     }
@@ -2004,7 +2025,6 @@ fn flux1_provider_overlay_is_derived_from_the_complete_load_identity() {
         count: 1,
         mode: "text_to_image".to_owned(),
         overlay: None,
-        adapter_count: 0,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
@@ -2013,6 +2033,7 @@ fn flux1_provider_overlay_is_derived_from_the_complete_load_identity() {
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes: 0,
     };
     for provider in ["flux1_schnell", "flux1_dev"] {
         for mode in ["text_to_image", "style_variations"] {
@@ -2168,9 +2189,10 @@ fn fixture_closure_digest() -> String {
 /// callers SKIP the comparison rather than failing. A PRESENT but split or malformed opt-in
 /// still fails: that is contradictory data, not missing data.
 fn shipped_mlx_declared_closure_digest(model_id: &str) -> Option<String> {
-    let raw = include_str!("../../../../config/manifests/builtin.models.jsonc");
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-        .expect("builtin model manifest parses");
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let declared = manifest["models"]
         .as_array()
         .and_then(|models| models.iter().find(|model| model["id"] == model_id))
@@ -2285,6 +2307,7 @@ fn fixture_plan() -> MlxRequestPlan {
         asset_bytes: gib_to_bytes(3.0),
         folded_control_bytes: 0,
         folded_adapter_bytes: 0,
+        request_workspace_bytes: 0,
         // Deliberately ABOVE the 2 GiB fixed reserve so the area term is non-zero: a fixture
         // sitting exactly on the reserve would model resolution-blind and silently stop
         // exercising the sc-16195 scaling at all.
@@ -2314,7 +2337,7 @@ fn owned_reference_pricing_precedes_candidate_fit_and_none_preserves_decisions()
         spec: &LoadSpec,
         facts: &gen_core::MemoryReferenceResourceFacts,
     ) -> gen_core::Result<u64> {
-        if facts.conditioning_tokens != 16 || facts.prepared_canvases != [(64, 64)] {
+        if facts.conditioning_tokens != 4096 || facts.prepared_canvases != [(1024, 1024)] {
             return Err(gen_core::Error::Unsupported(
                 "invalid fixture reference facts".to_owned(),
             ));
@@ -2388,8 +2411,11 @@ fn owned_reference_pricing_precedes_candidate_fit_and_none_preserves_decisions()
         )
         .unwrap();
     let payload = serde_json::json!({"projectId":project.id,"model":"flux3_klein","mode":"edit_image","sourceAssetId":asset["id"],"width":1024,"height":1024,"count":1});
-    let authored =
-        sceneworks_core::image_request::ImageRequest::from_payload(payload.as_object().unwrap());
+    let authored = sceneworks_core::image_request::ImageRequest::from_resolved(
+        payload.as_object().unwrap(),
+        payload.as_object().unwrap(),
+    )
+    .unwrap();
     let references = crate::image_jobs::flux3_references::resolve_owned_references(
         &authored,
         data.path(),
@@ -2398,8 +2424,9 @@ fn owned_reference_pricing_precedes_candidate_fit_and_none_preserves_decisions()
     .unwrap()
     .unwrap();
     let facts = references.resources.clone();
-    assert_eq!(facts.prepared_canvases, [(64, 64)]);
-    assert_eq!(facts.conditioning_tokens, 16);
+    // Crop frames the source to the requested canvas before native reference pricing.
+    assert_eq!(facts.prepared_canvases, [(1024, 1024)]);
+    assert_eq!(facts.conditioning_tokens, 4096);
     let mut referenced = plain.clone();
     referenced.has_reference = true;
     referenced.reference_count = 1;
@@ -2434,6 +2461,7 @@ fn owned_reference_pricing_precedes_candidate_fit_and_none_preserves_decisions()
             &[],
             None,
             spec.map(|spec| ReferencePricing {
+                ideogram46: None,
                 spec,
                 registry: &registry,
             }),
@@ -2539,7 +2567,14 @@ fn owned_reference_pricing_precedes_candidate_fit_and_none_preserves_decisions()
                     {
                         assert_eq!(carrier(actual), carrier(expected));
                     }
-                    assert_eq!(request.flux3_reference_output, Some(references.output_size));
+                    assert_eq!(
+                        request
+                            .extensions
+                            .flux3
+                            .as_ref()
+                            .and_then(|ext| ext.reference_output),
+                        Some(references.output_size)
+                    );
                     let observed = record.lock().unwrap();
                     assert_eq!(observed.safety, vec![admission.context.clone()]);
                     assert_eq!(observed.scopes, vec![admission.context.clone()]);
@@ -2773,6 +2808,7 @@ fn packaged_krea_plan() -> Option<MlxRequestPlan> {
         asset_bytes: gib_to_bytes(30.0),
         folded_control_bytes: 0,
         folded_adapter_bytes: 0,
+        request_workspace_bytes: 0,
         activation_headroom_bytes: gib_to_bytes(2.0),
         fixed_reserve_bytes: 0,
         calibration: MlxCalibrationConfig::Valid(MlxCalibrationSet { bindings, resolved }),
@@ -2839,7 +2875,6 @@ fn fixture_inputs(width: u32, height: u32) -> MlxRequestInputs {
         count: 1,
         mode: "text_to_image".to_owned(),
         overlay: None,
-        adapter_count: 0,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
@@ -2848,6 +2883,7 @@ fn fixture_inputs(width: u32, height: u32) -> MlxRequestInputs {
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes: 0,
     }
 }
 
@@ -3585,8 +3621,6 @@ fn full_ladder_generator() -> RequestGenerator {
     contract.asset_facts.base_bytes = gib_to_bytes(FULL_LADDER_WEIGHTS_GB);
     contract.asset_facts.transformer_bytes = gib_to_bytes(FULL_LADDER_WEIGHTS_GB);
     contract.phase_facts = Some(gen_core::MemoryPhaseFacts {
-        architecture: None,
-        staged_weights: gen_core::StagedWeightSchedule::TwoStage,
         transformer_stream: Some(gen_core::StreamedWeightFacts {
             resident_bytes: 0,
             stacks: vec![vec![
@@ -3596,8 +3630,7 @@ fn full_ladder_generator() -> RequestGenerator {
                 FULL_LADDER_FIXTURE_BLOCKS as usize
             ]],
         }),
-        decoder_workspace: None,
-        native_quant: None,
+        ..gen_core::MemoryPhaseFacts::staged(gen_core::StagedWeightSchedule::TwoStage)
     });
     let rung4 = contract
         .strategies
@@ -3941,15 +3974,15 @@ fn krea_raw_estimate_floor_selects_exact_native_and_pid_decode_domains() {
     plan.engine_id = "krea_2_raw";
     plan.model_id = "krea_2_raw".to_owned();
     plan.calibration = MlxCalibrationConfig::Absent;
-    for (profile, adapter_count, use_pid, expected_edge, expected_overlap) in [
-        ("plain", 0, false, 512, 64),
-        ("low-rank", 1, false, 512, 64),
-        ("plain+pid", 0, true, 2048, 256),
-        ("low-rank+pid", 1, true, 2048, 256),
+    for (profile, has_adapters, use_pid, expected_edge, expected_overlap) in [
+        ("plain", false, false, 512, 64),
+        ("low-rank", true, false, 512, 64),
+        ("plain+pid", false, true, 2048, 256),
+        ("low-rank+pid", true, true, 2048, 256),
     ] {
         let mut inputs = fixture_inputs(1024, 1024);
         inputs.use_pid = use_pid;
-        inputs.adapter_count = adapter_count;
+        inputs.overlay = has_adapters.then(|| "adapters:1".to_owned());
         let evaluation = evaluate_request_with_budget(
             &generator,
             &plan,
@@ -4020,7 +4053,6 @@ fn flux2_klein_provider_axes_and_estimate_floor_keep_native_and_pid_domains_exac
         count: 1,
         mode: "text_to_image".to_owned(),
         overlay: Some("adapters".to_owned()),
-        adapter_count: 1,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
@@ -4029,6 +4061,7 @@ fn flux2_klein_provider_axes_and_estimate_floor_keep_native_and_pid_domains_exac
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes: 0,
     };
     assert_eq!(
         provider_request_mode("flux2_klein_9b", &public_base),
@@ -4119,7 +4152,6 @@ fn flux2_klein_provider_axes_and_estimate_floor_keep_native_and_pid_domains_exac
                 count: 1,
                 mode: mode.to_owned(),
                 overlay: None,
-                adapter_count: 0,
                 has_reference: references > 0,
                 reference_count: references,
                 use_pid,
@@ -4128,6 +4160,7 @@ fn flux2_klein_provider_axes_and_estimate_floor_keep_native_and_pid_domains_exac
                 negative_branch: false,
                 prefix_kv_cache_eligible: false,
                 reference_resources: None,
+                pag_workspace_bytes: 0,
             };
             let evaluation = evaluate_request_with_budget(
                 &generator,
@@ -4171,7 +4204,6 @@ fn flux2_klein_provider_axes_and_estimate_floor_keep_native_and_pid_domains_exac
             count: 1,
             mode: mode.to_owned(),
             overlay: Some("adapters".to_owned()),
-            adapter_count: 1,
             has_reference: references > 0,
             reference_count: references,
             use_pid: true,
@@ -4180,6 +4212,7 @@ fn flux2_klein_provider_axes_and_estimate_floor_keep_native_and_pid_domains_exac
             negative_branch: false,
             prefix_kv_cache_eligible: false,
             reference_resources: None,
+            pag_workspace_bytes: 0,
         };
         let mut refused = plan.clone();
         refused.load_shape_declaration_result = LoadShapeDeclarationResult::Refused;
@@ -4243,14 +4276,9 @@ fn flux2_klein_refused_low_rank_routes_remain_executable_through_real_provider_s
             .memory_strategy_registrations()
             .find(|registration| registration.provider_id == provider)
             .unwrap_or_else(|| panic!("{provider} memory registration"));
-        let fixture = registry
-            .memory_contract_fixture_registrations()
-            .find(|fixture| fixture.provider_id == provider)
-            .unwrap_or_else(|| panic!("{provider} weights-free contract fixture"));
-        let behavior = registry
-            .memory_behavior_registrations()
-            .find(|behavior| behavior.provider_id == provider)
-            .unwrap_or_else(|| panic!("{provider} behavior registration"));
+        let execution = registry
+            .memory_execution_registration(provider)
+            .unwrap_or_else(|| panic!("{provider} memory execution registration"));
 
         for (label, kind, external_text_encoder, expected_overlay) in [
             ("lora", Some(gen_core::AdapterKind::Lora), false, "adapters"),
@@ -4283,8 +4311,10 @@ fn flux2_klein_refused_low_rank_routes_remain_executable_through_real_provider_s
                     weights.path().join("external-text-encoder"),
                 ));
             }
-            let contract = (fixture.contract)(&spec)
-                .unwrap_or_else(|error| panic!("{provider} weights-free contract: {error}"));
+            let contract = registry
+                .weights_free_memory_contract(provider, &spec)
+                .unwrap_or_else(|error| panic!("{provider} weights-free contract: {error}"))
+                .unwrap_or_else(|| panic!("{provider} weights-free RouteRecord"));
             let mut generator = fixture_generator();
             generator.descriptor.id = provider;
             generator.contract = Some(contract.clone());
@@ -4305,7 +4335,6 @@ fn flux2_klein_refused_low_rank_routes_remain_executable_through_real_provider_s
                 count: 1,
                 mode: public_mode.to_owned(),
                 overlay: provider_overlay_for_load_spec(provider, &spec, None),
-                adapter_count: usize::from(kind.is_some()),
                 has_reference: reference_count > 0,
                 reference_count,
                 use_pid: false,
@@ -4314,6 +4343,7 @@ fn flux2_klein_refused_low_rank_routes_remain_executable_through_real_provider_s
                 negative_branch: false,
                 prefix_kv_cache_eligible: false,
                 reference_resources: None,
+                pag_workspace_bytes: 0,
             };
             let evaluation = evaluate_request_with_budget(
                 &generator,
@@ -4344,10 +4374,12 @@ fn flux2_klein_refused_low_rank_routes_remain_executable_through_real_provider_s
                 "{provider} {label} must pass the real pinned provider safety seam"
             );
             assert!(
-                (behavior.begin_request)(&spec, &contract, &evaluation.context)
-                    .unwrap_or_else(|error| { panic!("{provider} {label} begin_request: {error}") })
+                (execution.prepare_execution)(&spec, &contract, &evaluation.context)
+                    .unwrap_or_else(|error| {
+                        panic!("{provider} {label} prepare_execution: {error}")
+                    })
                     .is_some(),
-                "{provider} {label} must reach a real request scope"
+                "{provider} {label} must reach a real execution handle"
             );
             assert_eq!(
                 plan.load_shape_declaration_result,
@@ -4377,7 +4409,6 @@ fn krea_turbo_and_edit_routes_use_provider_exact_estimated_authority() {
         let mut inputs = fixture_inputs(1024, 1024);
         inputs.mode = mode.to_owned();
         inputs.overlay = Some("adapters:1".to_owned());
-        inputs.adapter_count = 1;
         inputs.has_reference = references > 0;
         inputs.reference_count = references;
         inputs.use_pid = false;
@@ -4639,6 +4670,7 @@ fn shipped_plain_krea_without_a_binding_preserves_the_request_on_estimate_admiss
         asset_bytes: gib_to_bytes(40.0),
         folded_control_bytes: 0,
         folded_adapter_bytes: 0,
+        request_workspace_bytes: 0,
         activation_headroom_bytes: gib_to_bytes(6.0),
         fixed_reserve_bytes: gib_to_bytes(2.0),
         calibration: MlxCalibrationConfig::Absent,
@@ -4850,6 +4882,7 @@ impl SdxlSelectorFixture {
             asset_bytes: gib_to_bytes(40.0),
             folded_control_bytes: 0,
             folded_adapter_bytes: 0,
+            request_workspace_bytes: 0,
             activation_headroom_bytes: gib_to_bytes(6.0),
             fixed_reserve_bytes: gib_to_bytes(2.0),
             calibration: MlxCalibrationConfig::Absent,
@@ -5196,6 +5229,7 @@ fn shipped_plain_sdxl_without_a_binding_preserves_the_four_rung_estimate_path() 
         asset_bytes: gib_to_bytes(40.0),
         folded_control_bytes: 0,
         folded_adapter_bytes: 0,
+        request_workspace_bytes: 0,
         activation_headroom_bytes: gib_to_bytes(6.0),
         fixed_reserve_bytes: gib_to_bytes(2.0),
         calibration: MlxCalibrationConfig::Absent,
@@ -5416,10 +5450,7 @@ fn fitted_estimates_honor_the_measured_binding_phase_constraint() {
     let mut sdxl = contract.clone();
     sdxl.phase_facts = Some(gen_core::MemoryPhaseFacts {
         architecture: Some(gen_core::ImagePipelineArchitecture::SdxlUnetWithDualClip),
-        staged_weights: gen_core::StagedWeightSchedule::TwoStage,
-        transformer_stream: None,
-        decoder_workspace: None,
-        native_quant: None,
+        ..gen_core::MemoryPhaseFacts::staged(gen_core::StagedWeightSchedule::TwoStage)
     });
     for windows in [None, Some(2)] {
         let longer = synthesize_estimate_ladder_with_conditioning(
@@ -5561,7 +5592,19 @@ fn the_packaged_flux2_anchors_are_refused_and_the_ladder_keeps_its_floor() {
     let components = crate::video_admission::anchor_component_bytes(
         generator.contract.as_ref().expect("contract").asset_facts,
     );
-    let store = flux2_live_anchor_store();
+    let mut store = flux2_live_anchor_store();
+    // SW-F398 recaptured `flux2_dev:mlx:q4` cleanly in-domain (`conditioning >= components.total()`),
+    // so construct the out-of-domain cold-load shape explicitly (`conditioning = 1.26 MB`) to keep
+    // exercising the differential control: an out-of-domain anchor is refused by the core law and
+    // leaves the ladder on `EstimateFloor`.
+    for anchor in &mut store.anchors {
+        if anchor.model_id == "flux2_dev"
+            && anchor.backend == sceneworks_core::memory_anchor::AnchorBackend::Mlx
+        {
+            anchor.phase_active_peak_bytes.conditioning = 1_260_000;
+        }
+    }
+    store.regime_anchors.clear();
     let anchor = store
         .image_anchor_for(
             "flux2_dev",
@@ -8449,11 +8492,6 @@ fn a_narrowed_parameter_range_degrades_to_estimates_and_spares_valid_siblings() 
 const FLUX1_CONTROL_BYTES: u64 = 4_281_779_224;
 #[cfg(target_os = "macos")]
 const FLUX2_CONTROL_BYTES: u64 = 8_232_506_680;
-// The pinned Lens bf16 turnkeys share this exact three-shard MXFP4 encoder on disk. The provider
-// footprint query, not a copied resident-byte constant, supplies its load-exact expansion.
-#[cfg(target_os = "macos")]
-const LENS_BF16_TEXT_ENCODER_DISK_BYTES: u64 = 4_845_744_456 + 4_774_186_632 + 4_154_656_824;
-
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum ResidentOnlyAuditSurface {
@@ -8492,7 +8530,6 @@ struct SourceBoundShippedTier {
 enum SourceBoundManifestDisposition {
     GenericSelector,
     PulidIdentityExcluded,
-    MageSplitComponentsExcluded,
 }
 
 #[cfg(target_os = "macos")]
@@ -8519,13 +8556,11 @@ struct SourceBoundExcludedCell {
 /// production routers expand this family scope into the exact candidate inventory.
 #[cfg(target_os = "macos")]
 const RESIDENT_ONLY_AUDIT_FAMILIES: &[&str] = &[
-    "boogu",
     "chroma",
     "flux",
     "flux2-dev",
     "flux2-klein",
     "ideogram",
-    "lens",
     "sd3",
 ];
 
@@ -8533,9 +8568,7 @@ const RESIDENT_ONLY_AUDIT_FAMILIES: &[&str] = &[
 fn source_bound_manifest_classifications(
     models: &[Value],
 ) -> Result<Vec<SourceBoundManifestClassification>, String> {
-    use SourceBoundManifestDisposition::{
-        GenericSelector, MageSplitComponentsExcluded, PulidIdentityExcluded,
-    };
+    use SourceBoundManifestDisposition::{GenericSelector, PulidIdentityExcluded};
 
     let mut classifications = Vec::new();
     let mut unique = std::collections::BTreeSet::new();
@@ -8551,12 +8584,8 @@ fn source_bound_manifest_classifications(
             .ok_or_else(|| format!("shipped MLX image entry {manifest_id} has no string family"))?;
         let resolved = crate::engines::mlx_model(manifest_id);
         let is_pulid = crate::image_jobs::is_pulid_flux_model(manifest_id);
-        let routed_as_mage = resolved
-            .as_ref()
-            .is_some_and(|model| model.adapter_label() == "mlx_mage");
-        let in_mage_family = family == "mage-flow";
         let in_audit_family = RESIDENT_ONLY_AUDIT_FAMILIES.contains(&family);
-        if !in_audit_family && !is_pulid && !in_mage_family && !routed_as_mage {
+        if !in_audit_family && !is_pulid {
             continue;
         }
         if !unique.insert(manifest_id) {
@@ -8576,13 +8605,6 @@ fn source_bound_manifest_classifications(
                     ));
             }
             PulidIdentityExcluded
-        } else if in_mage_family || routed_as_mage {
-            if !in_mage_family || !routed_as_mage {
-                return Err(format!(
-                        "{manifest_id} Mage split-component classification drifted: expected family=mage-flow and a production mlx_mage route"
-                    ));
-            }
-            MageSplitComponentsExcluded
         } else if in_audit_family {
             if resolved.is_none() {
                 return Err(format!(
@@ -8704,7 +8726,7 @@ fn write_audited_flux2_encoder_fixture(
         gen_core_testkit::write_multimodal_encoder_contract_fixture_with_quant(
             &encoder_root,
             contract,
-            runtime_macos::providers::flux2::config::DEV_VISION_ENCODER_CONTRACT,
+            crate::inference_runtime::mlx::converters::flux2::config::DEV_VISION_ENCODER_CONTRACT,
             quant_bits,
         )
     } else {
@@ -8827,9 +8849,7 @@ fn source_bound_excluded_inventory_from_classifications(
     models: &[Value],
     classifications: &[SourceBoundManifestClassification],
 ) -> Result<Vec<SourceBoundExcludedCell>, String> {
-    use SourceBoundManifestDisposition::{
-        GenericSelector, MageSplitComponentsExcluded, PulidIdentityExcluded,
-    };
+    use SourceBoundManifestDisposition::{GenericSelector, PulidIdentityExcluded};
 
     let mut cells = std::collections::BTreeSet::new();
     for classification in classifications {
@@ -8857,22 +8877,6 @@ fn source_bound_excluded_inventory_from_classifications(
                     ));
                 }
                 "pulid_flux"
-            }
-            MageSplitComponentsExcluded => {
-                let resolved =
-                    crate::engines::mlx_model(&classification.manifest_id).ok_or_else(|| {
-                        format!(
-                            "{} no longer resolves through the production Mage route",
-                            classification.manifest_id
-                        )
-                    })?;
-                if classification.family != "mage-flow" || resolved.adapter_label() != "mlx_mage" {
-                    return Err(format!(
-                        "{} no longer matches the Mage split-component exclusion",
-                        classification.manifest_id
-                    ));
-                }
-                resolved.engine_id()
             }
             GenericSelector => unreachable!("generic entries were skipped above"),
         };
@@ -9049,50 +9053,7 @@ fn audit_load_spec(
         tempfile::tempdir_in(fixtures.root.path()).map_err(|error| error.to_string())?,
     );
     let weights = fixture.path().join("weights");
-    if provider_id == "lens" && tier == "q4" {
-        // The production worker opts this one route into the load-exact deferred contract.
-        // Build the same component/config shape its registry contract inspects; a flat sparse
-        // file would make the lookup fall back and falsely classify measured Lens q4 as
-        // Resident-only.
-        let text_encoder_bytes = base_asset_bytes / 3;
-        let transformer_bytes = base_asset_bytes / 3;
-        let vae_bytes = base_asset_bytes - text_encoder_bytes - transformer_bytes;
-        for (component, bytes) in [
-            ("text_encoder", text_encoder_bytes),
-            ("transformer", transformer_bytes),
-            ("vae", vae_bytes),
-        ] {
-            set_sparse_valid_safetensor(&weights.join(component).join("model.safetensors"), bytes)?;
-        }
-        for component in ["text_encoder", "transformer"] {
-            std::fs::write(
-                weights.join(component).join("config.json"),
-                r#"{"quantization":{"bits":4,"group_size":64}}"#,
-            )
-            .map_err(|error| error.to_string())?;
-        }
-    } else if matches!(provider_id, "lens" | "lens_turbo") && tier == "bf16" {
-        if base_asset_bytes < LENS_BF16_TEXT_ENCODER_DISK_BYTES {
-            return Err(format!(
-                "Lens bf16 asset {base_asset_bytes} is smaller than its source encoder"
-            ));
-        }
-        set_sparse_valid_safetensor(
-            &weights.join("text_encoder/model.safetensors"),
-            LENS_BF16_TEXT_ENCODER_DISK_BYTES,
-        )?;
-        set_sparse_valid_safetensor(
-            &weights.join("transformer/model.safetensors"),
-            base_asset_bytes - LENS_BF16_TEXT_ENCODER_DISK_BYTES,
-        )?;
-        std::fs::write(
-            weights.join("text_encoder/config.json"),
-            r#"{"quantization_config":{"quant_method":"mxfp4"}}"#,
-        )
-        .map_err(|error| error.to_string())?;
-    } else if let Some(encoder_bytes) =
-        write_audited_flux2_encoder_fixture(&weights, provider_id, tier)?
-    {
+    if let Some(encoder_bytes) = write_audited_flux2_encoder_fixture(&weights, provider_id, tier)? {
         let remaining_bytes = base_asset_bytes.checked_sub(encoder_bytes).ok_or_else(|| {
             format!(
                 "{provider_id} {tier} registry encoder fixture uses {encoder_bytes} bytes, \
@@ -9371,23 +9332,23 @@ fn source_bound_resident_only_cells_from_inventory(
 #[cfg(target_os = "macos")]
 #[test]
 fn shipped_resident_only_mlx_estimate_band_audit_uses_the_production_budget_path() {
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(
-        include_str!("../../../../config/manifests/builtin.models.jsonc"),
-    ))
-    .expect("builtin.models.jsonc parses");
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let models = manifest["models"].as_array().expect("manifest models");
     let classifications =
         source_bound_manifest_classifications(models).expect("source-bound classifications");
     assert_eq!(
         classifications.len(),
-        26,
+        15,
         "the source-derived generic-plus-excluded model inventory changed"
     );
     let generic_manifest_ids =
         source_bound_generic_manifest_ids(&classifications).collect::<Vec<_>>();
     assert_eq!(
         generic_manifest_ids.len(),
-        19,
+        14,
         "the generic-selector model inventory changed"
     );
     let surfaces = source_bound_audit_surfaces_from_manifest_ids(generic_manifest_ids)
@@ -9396,7 +9357,7 @@ fn shipped_resident_only_mlx_estimate_band_audit_uses_the_production_budget_path
         .expect("source-bound candidate inventory");
     assert_eq!(
         source_inventory.len(),
-        62,
+        53,
         "the source-derived candidate inventory changed; update the recorded audit result"
     );
     let excluded_inventory =
@@ -9406,21 +9367,11 @@ fn shipped_resident_only_mlx_estimate_band_audit_uses_the_production_budget_path
         .iter()
         .filter(|cell| cell.disposition == SourceBoundManifestDisposition::PulidIdentityExcluded)
         .count();
-    let mage_excluded = excluded_inventory
-        .iter()
-        .filter(|cell| {
-            cell.disposition == SourceBoundManifestDisposition::MageSplitComponentsExcluded
-        })
-        .count();
     assert_eq!(pulid_excluded, 3, "PuLID must account for q4/q8/bf16");
     assert_eq!(
-        mage_excluded, 18,
-        "the six Mage variants must each account for q4/q8/bf16"
-    );
-    assert_eq!(
         source_inventory.len() + pulid_excluded,
-        65,
-        "every route/tier cell in the eight-family story scope must be classified"
+        56,
+        "every shipped candidate and PuLID route/tier cell must be classified"
     );
     let classified_excluded =
         source_bound_classified_excluded_inventory(models, &excluded_inventory)
@@ -9482,14 +9433,10 @@ fn shipped_resident_only_mlx_estimate_band_audit_uses_the_production_budget_path
         )
         .expect("source-bound audit spec");
         let media = crate::inference_runtime::media();
-        assert!(
-                !matches!(cell.provider_id, "lens" | "lens_turbo"),
-                "Lens materialization can change the resident total and must not enter the raw-source audit"
-            );
         let activation_anchor_bytes = media
             .activation_memory_bytes_1024(cell.provider_id)
             .expect("source-bound activation query");
-        // Every audited spec is directory-backed, and for these non-Lens providers the
+        // Every audited spec is directory-backed, and for these providers the
         // provider footprint can only refine the text-encoder split; it cannot change the
         // total used by the Resident path below. Let the production planner derive that total
         // from the sparse source sizes directly. Asking the provider registry for a redundant
@@ -9655,10 +9602,10 @@ fn shipped_resident_only_mlx_estimate_band_audit_uses_the_production_budget_path
 #[cfg(target_os = "macos")]
 #[test]
 fn resident_only_audit_rejects_impossible_control_routes_and_keeps_real_ones() {
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(
-        include_str!("../../../../config/manifests/builtin.models.jsonc"),
-    ))
-    .expect("builtin.models.jsonc parses");
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let models = manifest["models"].as_array().expect("manifest models");
     for fake in [
         "chroma1_base",
@@ -9687,18 +9634,25 @@ fn resident_only_audit_rejects_impossible_control_routes_and_keeps_real_ones() {
     let (_, cells) = source_bound_resident_only_cells_from_inventory(models, &source_inventory)
         .expect("production resident-only cells");
     assert!(
-        !cells.iter().any(|cell| {
-            cell.manifest_id == "lens"
-                && cell.tier == "q4"
-                && cell.surface == ResidentOnlyAuditSurface::Base
-        }),
-        "base Lens q4 must remain on its production measured deferred-materialization contract"
-    );
-    assert!(
         !cells
             .iter()
             .any(|cell| cell.provider_id == "flux2_dev_edit"),
         "FLUX.2 Dev edit must remain on its provider-owned request-safety path"
+    );
+    assert!(
+        source_inventory.iter().any(|cell| {
+            cell.manifest_id == "flux2_dev"
+                && cell.provider_id == "flux2_dev_control"
+                && cell.surface == ResidentOnlyAuditSurface::StrictControl
+                && cell.control_bytes == FLUX2_CONTROL_BYTES
+        }),
+        "FLUX.2 Dev strict-control route must stay covered in source inventory"
+    );
+    assert!(
+        !cells
+            .iter()
+            .any(|cell| cell.provider_id == "flux2_dev_control"),
+        "FLUX.2 Dev control now declares an implemented optimized strategy (SW-F398)"
     );
     assert!(cells.iter().any(|cell| {
         cell.manifest_id == "flux_dev"
@@ -9706,16 +9660,9 @@ fn resident_only_audit_rejects_impossible_control_routes_and_keeps_real_ones() {
             && cell.surface == ResidentOnlyAuditSurface::StrictControl
             && cell.control_bytes == FLUX1_CONTROL_BYTES
     }));
-    assert!(cells.iter().any(|cell| {
-        cell.manifest_id == "flux2_dev"
-            && cell.provider_id == "flux2_dev_control"
-            && cell.surface == ResidentOnlyAuditSurface::StrictControl
-            && cell.control_bytes == FLUX2_CONTROL_BYTES
-    }));
-    assert!(cells.iter().all(|cell| {
-        cell.control_bytes == 0
-            || matches!(cell.provider_id, "flux1_dev_control" | "flux2_dev_control")
-    }));
+    assert!(cells
+        .iter()
+        .all(|cell| { cell.control_bytes == 0 || cell.provider_id == "flux1_dev_control" }));
 }
 
 /// Completeness mutation for the loophole found after the production-router rewrite. A
@@ -9726,10 +9673,10 @@ fn resident_only_audit_rejects_impossible_control_routes_and_keeps_real_ones() {
 #[cfg(target_os = "macos")]
 #[test]
 fn resident_only_audit_inventory_rejects_duplicate_and_zero_cell_drop_mutations() {
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(
-        include_str!("../../../../config/manifests/builtin.models.jsonc"),
-    ))
-    .expect("builtin.models.jsonc parses");
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let models = manifest["models"].as_array().expect("manifest models");
     let classifications =
         source_bound_manifest_classifications(models).expect("source classifications");
@@ -9792,82 +9739,6 @@ fn resident_only_audit_inventory_rejects_duplicate_and_zero_cell_drop_mutations(
         drop_error.contains("flux_schnell"),
         "zero-cell drop must name its missing source route: {drop_error}"
     );
-}
-
-/// Explicit-exclusion mutation proof. PuLID is inside the eight-family story scope but takes
-/// the identity-conditioned route outside MODEL_TABLE; Mage is outside that family scope but
-/// must remain named because its split component tree cannot be represented by the generic
-/// single-root sparse fixture. Neither exclusion may disappear or drift families silently.
-#[cfg(target_os = "macos")]
-#[test]
-fn resident_only_audit_exclusions_reject_pulid_and_mage_scope_mutations() {
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(
-        include_str!("../../../../config/manifests/builtin.models.jsonc"),
-    ))
-    .expect("builtin.models.jsonc parses");
-    let models = manifest["models"].as_array().expect("manifest models");
-    let classifications =
-        source_bound_manifest_classifications(models).expect("source classifications");
-    let expected = source_bound_excluded_inventory_from_classifications(models, &classifications)
-        .expect("source excluded inventory");
-
-    let missing_pulid = classifications
-        .iter()
-        .filter(|item| item.manifest_id != "pulid_flux_dev")
-        .cloned()
-        .collect::<Vec<_>>();
-    let actual = source_bound_excluded_inventory_from_classifications(models, &missing_pulid)
-        .expect("the mutated exclusion list still resolves");
-    let error = require_exact_source_bound_excluded_inventory(&expected, &actual)
-        .expect_err("removing PuLID classification must fail exact equality");
-    assert!(error.contains("pulid_flux_dev"), "wrong failure: {error}");
-
-    let reclassified_pulid = classifications
-        .iter()
-        .cloned()
-        .map(|mut item| {
-            if item.manifest_id == "pulid_flux_dev" {
-                item.disposition = SourceBoundManifestDisposition::GenericSelector;
-            }
-            item
-        })
-        .collect::<Vec<_>>();
-    let actual = source_bound_excluded_inventory_from_classifications(models, &reclassified_pulid)
-        .expect("the mutated disposition list still resolves");
-    let error = require_exact_source_bound_excluded_inventory(&expected, &actual)
-        .expect_err("changing PuLID classification must fail exact equality");
-    assert!(error.contains("pulid_flux_dev"), "wrong failure: {error}");
-
-    let missing_mage = classifications
-        .iter()
-        .filter(|item| {
-            item.disposition != SourceBoundManifestDisposition::MageSplitComponentsExcluded
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let actual = source_bound_excluded_inventory_from_classifications(models, &missing_mage)
-        .expect("the mutated exclusion list still resolves");
-    let error = require_exact_source_bound_excluded_inventory(&expected, &actual)
-        .expect_err("removing Mage scope must fail exact equality");
-    assert!(error.contains("mage_flow"), "wrong failure: {error}");
-
-    let mut pulid_family_drift = models.clone();
-    pulid_family_drift
-        .iter_mut()
-        .find(|model| model["id"] == "pulid_flux_dev")
-        .expect("PuLID manifest entry")["family"] = Value::String("not-flux".to_owned());
-    let error = source_bound_manifest_classifications(&pulid_family_drift)
-        .expect_err("PuLID family drift must fail classification");
-    assert!(error.contains("PuLID bespoke classification drifted"));
-
-    let mut mage_family_drift = models.clone();
-    mage_family_drift
-        .iter_mut()
-        .find(|model| model["id"] == "mage_flow")
-        .expect("Mage manifest entry")["family"] = Value::String("flux".to_owned());
-    let error = source_bound_manifest_classifications(&mage_family_drift)
-        .expect_err("Mage family drift must fail classification");
-    assert!(error.contains("Mage split-component classification drifted"));
 }
 
 /// sc-18251: the PREMISE of applying the composition leg to Resident, pinned against gen-core
@@ -10525,7 +10396,7 @@ fn an_unimplemented_rung_is_not_engaged_by_a_deeper_selection() {
     use gen_core::{MemoryParameterRanges, MemoryStrategyCapability, MemoryStrategySupport};
 
     let contract_with = |missing: MemoryStrategy| {
-        let mut contract = mage_request_contract();
+        let mut contract = fixture_memory_contract();
         contract.strategies = MemoryStrategy::ALL
             .into_iter()
             .map(|strategy| MemoryStrategyCapability {
@@ -10572,7 +10443,7 @@ fn an_unimplemented_rung_is_not_engaged_by_a_deeper_selection() {
     // full. Without this, a `memory_for_selection` that returned `Default` unconditionally would
     // satisfy both assertions above.
     let all_implemented = {
-        let mut contract = mage_request_contract();
+        let mut contract = fixture_memory_contract();
         contract.strategies = MemoryStrategy::ALL
             .into_iter()
             .map(|strategy| MemoryStrategyCapability {
@@ -10611,7 +10482,7 @@ fn an_unimplemented_rung_is_not_engaged_by_a_deeper_selection() {
 
 #[test]
 fn request_scope_reselects_a_b_a_without_fragmenting_request_axes() {
-    let generator = request_generator(Some(mage_request_contract()));
+    let generator = request_generator(Some(fixture_memory_contract()));
     let plan = request_plan();
     let budget = MemoryBudget {
         total_bytes: gib_to_bytes(16.0),
@@ -10696,6 +10567,7 @@ fn generic_request_peak_is_invariant_in_the_job_image_count() {
         asset_bytes: 35_666_644_396,
         folded_control_bytes: 0,
         folded_adapter_bytes: 0,
+        request_workspace_bytes: 0,
         activation_headroom_bytes: gib_to_bytes(HEADROOM_GB - 2.0),
         fixed_reserve_bytes: gib_to_bytes(OS_APP_RESERVE_GB - 2.0),
         calibration: MlxCalibrationConfig::Absent,
@@ -10817,6 +10689,7 @@ fn generic_request_peak_scales_the_area_term_but_never_the_os_reserve() {
         asset_bytes: gib_to_bytes(asset_gb),
         folded_control_bytes: 0,
         folded_adapter_bytes: 0,
+        request_workspace_bytes: 0,
         activation_headroom_bytes: gib_to_bytes(HEADROOM_GB - 2.0),
         fixed_reserve_bytes: gib_to_bytes(OS_APP_RESERVE_GB - 2.0),
         calibration: MlxCalibrationConfig::Absent,
@@ -10869,11 +10742,10 @@ fn generic_request_peak_scales_the_area_term_but_never_the_os_reserve() {
 /// whole measurement in the area term, with the request budget's remaining OS reserve added as
 /// a separate fixed term.
 ///
-/// This is the lens dense path ([`HeadroomAllowance::LENS_DENSE`], sc-11924). Subtracting the
-/// legacy 2 GiB request-budget reserve from its 29.88 GiB BARE activation measurement would
-/// under-predict above 1024² by `2·MP`. The safe decomposition is fixed 2 + 29.88·MP.
+/// A synthetic 29.88 GiB transient must scale entirely with area, with the OS reserve added once.
 #[test]
 fn a_bare_transient_allowance_keeps_its_whole_area_term() {
+    const TRANSIENT_GB: f64 = 29.88;
     let asset_gb = 28.43_f64;
     let plan = |headroom: HeadroomAllowance| {
         let fixed_reserve_bytes = gib_to_bytes(
@@ -10882,8 +10754,8 @@ fn a_bare_transient_allowance_keeps_its_whole_area_term() {
         let activation_anchor_bytes =
             gib_to_bytes((headroom.total_gb - headroom.os_reserve_gb).max(0.0));
         MlxRequestPlan {
-            engine_id: "lens_turbo",
-            model_id: "lens_turbo".to_owned(),
+            engine_id: "fit_fixture",
+            model_id: "fit_fixture".to_owned(),
             tier: MemoryNumericTier {
                 precision: gen_core::Precision::Bf16,
                 quant: None,
@@ -10892,13 +10764,17 @@ fn a_bare_transient_allowance_keeps_its_whole_area_term() {
             asset_bytes: gib_to_bytes(asset_gb),
             folded_control_bytes: 0,
             folded_adapter_bytes: 0,
+            request_workspace_bytes: 0,
             activation_headroom_bytes: activation_anchor_bytes.saturating_add(fixed_reserve_bytes),
             fixed_reserve_bytes,
             calibration: MlxCalibrationConfig::Absent,
             load_shape_declaration_result: LoadShapeDeclarationResult::NotEvaluated,
         }
     };
-    let dense = plan(HeadroomAllowance::LENS_DENSE);
+    let dense = plan(HeadroomAllowance {
+        total_gb: 29.88,
+        os_reserve_gb: 0.0,
+    });
     let peak_gb = |plan: &MlxRequestPlan, width, height| {
         plan.generic_total_peak_bytes(request_geometry(&request_inputs(width, height, 1))) as f64
             / BYTES_PER_GIB
@@ -10909,13 +10785,13 @@ fn a_bare_transient_allowance_keeps_its_whole_area_term() {
         (1152, 2048, 2.25),
         (2048, 2048, 4.0),
     ] {
-        let expected = asset_gb + 2.0 + LENS_DENSE_HEADROOM_GB * megapixels;
+        let expected = asset_gb + 2.0 + TRANSIENT_GB * megapixels;
         assert!(
-                (peak_gb(&dense, width, height) - expected).abs() < 1e-6,
-                "{width}x{height}: a bare-transient allowance must scale WHOLLY with area — \
-                 expected fixed 2 + {LENS_DENSE_HEADROOM_GB}*{megapixels} = {expected:.4}, got {:.4}",
-                peak_gb(&dense, width, height)
-            );
+            (peak_gb(&dense, width, height) - expected).abs() < 1e-6,
+            "{width}x{height}: a bare-transient allowance must scale WHOLLY with area — \
+                 expected fixed 2 + {TRANSIENT_GB}*{megapixels} = {expected:.4}, got {:.4}",
+            peak_gb(&dense, width, height)
+        );
     }
 
     // Control: the generic allowance, which really does contain a reserve, must NOT behave that
@@ -10930,7 +10806,7 @@ fn a_bare_transient_allowance_keeps_its_whole_area_term() {
 
 #[test]
 fn request_scope_charges_external_committed_memory_and_never_accepts_zero_zero() {
-    let generator = request_generator(Some(mage_request_contract()));
+    let generator = request_generator(Some(fixture_memory_contract()));
     let plan = request_plan();
     let inputs = request_inputs(512, 512, 1);
     let external = evaluate_request_with_budget(
@@ -10985,6 +10861,7 @@ fn legacy_provider_credits_only_the_known_generator_assets_on_a_warm_run() {
         asset_bytes: gib_to_bytes(6.0),
         folded_control_bytes: 0,
         folded_adapter_bytes: 0,
+        request_workspace_bytes: 0,
         // Deliberately ABOVE the 2 GiB fixed reserve so the area term is non-zero: a fixture
         // sitting exactly on the reserve would model resolution-blind and silently stop
         // exercising the sc-16195 scaling at all.
@@ -11086,10 +10963,10 @@ fn installed_sensenova_infographic_request_is_admitted_and_renders() {
     } else {
         "sensenova_u1_8b"
     };
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(
-        include_str!("../../../../config/manifests/builtin.models.jsonc"),
-    ))
-    .unwrap();
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let entry = manifest["models"]
         .as_array()
         .unwrap()
@@ -11132,10 +11009,11 @@ fn installed_sensenova_infographic_request_is_admitted_and_renders() {
             false,
         );
     }
-    let contract = runtime_macos::providers::sensenova::memory_strategy::memory_strategy_contract(
-        engine, &spec,
-    )
-    .unwrap();
+    let contract =
+        crate::inference_runtime::mlx::memory_helpers::sensenova::memory_strategy::memory_strategy_contract(
+            engine, &spec,
+        )
+        .unwrap();
     assert_eq!(
         Some(
             contract
@@ -11145,7 +11023,7 @@ fn installed_sensenova_infographic_request_is_admitted_and_renders() {
                 .fingerprint
                 .clone()
         ),
-        runtime_macos::providers::sensenova::memory_strategy::production_calibration_fingerprint(
+        crate::inference_runtime::mlx::memory_helpers::sensenova::memory_strategy::production_calibration_fingerprint(
             engine, &spec
         )
     );
@@ -11205,16 +11083,16 @@ fn installed_sensenova_infographic_request_is_admitted_and_renders() {
     }
     let generator = crate::inference_runtime::load(engine, &spec).unwrap();
     for index in 0..2 {
-        let mut scope = generator
-            .begin_memory_strategy_request(&evaluation.context)
-            .unwrap()
-            .unwrap();
         let mut request = gen_core::GenerationRequest {
                 prompt: "A simple infographic explaining the water cycle with clouds, rain, a lake and clear arrows".into(),
                 width: 2048, height: 2048, count: 1, seed: Some(1234 + index),
                 steps: Some(2), memory: Some(evaluation.memory), ..Default::default()
             };
-        scope.configure_request(&mut request).unwrap();
+        let mut handle = generator
+            .prepare_memory_execution(&request, &evaluation.context, None)
+            .unwrap()
+            .unwrap();
+        handle.apply_to_request(&mut request).unwrap();
         let output = generator
             .generate(&request, &mut |event| {
                 if matches!(
@@ -11225,6 +11103,7 @@ fn installed_sensenova_infographic_request_is_admitted_and_renders() {
                 }
             })
             .unwrap();
+        handle.finish(gen_core::MemoryRunOutcome::Complete).unwrap();
         let gen_core::GenerationOutput::Images(images) = output else {
             panic!("expected images")
         };
@@ -11252,10 +11131,10 @@ fn installed_sensenova_infographic_request_is_admitted_and_renders() {
 #[ignore = "requires installed Flux2 Dev bf16 metadata; no tensors are loaded"]
 fn installed_flux2_dev_request_uses_the_staged_ladder() {
     let root = std::env::var_os("FLUX2_DEV_DIR").expect("FLUX2_DEV_DIR");
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(
-        include_str!("../../../../config/manifests/builtin.models.jsonc"),
-    ))
-    .unwrap();
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let entry = manifest["models"]
         .as_array()
         .unwrap()
@@ -11305,7 +11184,7 @@ fn installed_flux2_dev_request_uses_the_staged_ladder() {
         gen_core::LoadShapeDeclarationResult::Refused
     );
     let contract =
-        runtime_macos::providers::flux2::memory_strategy::registered_dev_t2i_contract(&spec)
+        crate::inference_runtime::mlx::memory_helpers::flux2::memory_strategy::registered_dev_t2i_contract(&spec)
             .unwrap();
     let generator = RequestGenerator {
         descriptor: crate::inference_runtime::media_descriptor("flux2_dev")
@@ -11568,7 +11447,9 @@ fn mlx_prefix_kv_cache_keeps_the_shed_rung_and_never_refuses_an_admissible_reque
 #[cfg(target_os = "macos")]
 #[test]
 fn mlx_production_pricing_site_prices_the_linked_turbo_cache_only_for_an_eligible_request() {
-    use runtime_macos::providers::qwen_image_2_1::{memory_strategy::derived, quant::Tier};
+    use crate::inference_runtime::mlx::memory_helpers::qwen_image_2_1::{
+        memory_strategy::derived, quant::Tier,
+    };
     let descriptor = crate::inference_runtime::media_descriptor("qwen_image_2_1_turbo")
         .expect("the linked MLX registry carries qwen_image_2_1_turbo");
     assert!(
@@ -12411,270 +12292,6 @@ fn post_load_external_delta_never_reclassifies_or_subtracts_resident_bytes() {
 }
 
 #[test]
-fn mage_resident_path_requires_the_provider_calibration_handshake() {
-    let error = evaluate_request_with_budget(
-        &request_generator(None),
-        &request_plan(),
-        &request_inputs(512, 512, 1),
-        MemoryCacheState::Cold,
-        OffloadPolicy::Resident,
-        MemoryBudget {
-            total_bytes: gib_to_bytes(16.0),
-            committed_bytes: 0,
-            reclaimable_bytes: 0,
-            reserved_headroom_bytes: 0,
-        },
-        gib_to_bytes(8.0),
-        0,
-        &[],
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(
-        error.contains(&mage_request_fingerprint()),
-        "the production Resident path must compare the loaded provider fingerprint: {error}"
-    );
-}
-
-#[test]
-fn mage_resident_path_refuses_a_contract_from_another_tier() {
-    // A loaded q8 Mage contract carries a real production identity — but not the cell the q4
-    // plan names. The handshake must key on the plan's tier, not merely on "some Mage cell".
-    let q8_fingerprint = mage_calibration_fingerprint("mage_flow", Some(gen_core::Quant::Q8))
-        .expect("mage_flow q8 is a shipped Mage-Flow cell");
-    assert_ne!(q8_fingerprint, mage_request_fingerprint());
-    let mut contract = mage_request_contract();
-    contract.calibration = Some(gen_core::MemoryCalibrationIdentity::new(
-        q8_fingerprint.clone(),
-        gen_core::LoadShape::EagerMaterialization,
-    ));
-    let evaluate = |contract: MemoryProviderContract| {
-        evaluate_request_with_budget(
-            &request_generator(Some(contract)),
-            &request_plan(),
-            &request_inputs(512, 512, 1),
-            MemoryCacheState::Cold,
-            OffloadPolicy::Resident,
-            MemoryBudget {
-                total_bytes: gib_to_bytes(64.0),
-                committed_bytes: 0,
-                reclaimable_bytes: 0,
-                reserved_headroom_bytes: 0,
-            },
-            gib_to_bytes(8.0),
-            0,
-            &[],
-        )
-    };
-    let error = evaluate(contract).unwrap_err().to_string();
-    assert!(
-        error.contains("does not match") && error.contains(&mage_request_fingerprint()),
-        "a q8 identity must be refused against a q4 plan by naming the q4 cell: {error}"
-    );
-    assert!(
-        !error.contains(&q8_fingerprint),
-        "the refusal names the EXPECTED cell, not the loaded one: {error}"
-    );
-    // Positive control: the same contract carrying the plan's own cell is admitted.
-    evaluate(mage_request_contract())
-        .expect("the matching (route, tier) identity passes the Resident-path handshake");
-}
-
-#[test]
-fn mage_calibration_cells_are_the_eighteen_distinct_shipped_pairs() {
-    let routes = [
-        "mage_flow",
-        "mage_flow_base",
-        "mage_flow_turbo",
-        "mage_flow_edit",
-        "mage_flow_edit_base",
-        "mage_flow_edit_turbo",
-    ];
-    let tiers = [None, Some(gen_core::Quant::Q4), Some(gen_core::Quant::Q8)];
-    let mut cells = std::collections::BTreeSet::new();
-    for route in routes {
-        for tier in tiers {
-            let cell = mage_calibration_fingerprint(route, tier)
-                .unwrap_or_else(|| panic!("{route} {tier:?} is a shipped cell"));
-            assert!(
-                cells.insert(cell),
-                "{route} {tier:?} collides with another cell"
-            );
-        }
-        assert_eq!(
-            mage_calibration_fingerprint(route, Some(gen_core::Quant::Nvfp4)),
-            None,
-            "{route}: NVFP4 is not a Mage-Flow MLX tier and must stay unnameable"
-        );
-    }
-    assert_eq!(cells.len(), 18);
-    assert_eq!(
-        mage_calibration_fingerprint("mage_flow_lora", Some(gen_core::Quant::Q4)),
-        None,
-        "an id the engine does not serve names no cell"
-    );
-    assert!(!cells.contains("mage-flow-mlx-shared-ladder-2026-08-03-v1"));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn mage_estimator_fingerprint_matches_the_linked_provider_contract() {
-    use runtime_macos::providers::mage::model::{production_calibration_fingerprint, MODEL_IDS};
-    let tiers = [
-        None,
-        Some(gen_core::Quant::Q4),
-        Some(gen_core::Quant::Q8),
-        Some(gen_core::Quant::Nvfp4),
-    ];
-    for engine_id in MODEL_IDS {
-        for tier in tiers {
-            assert_eq!(
-                mage_calibration_fingerprint(engine_id, tier),
-                production_calibration_fingerprint(engine_id, tier),
-                "{engine_id} {tier:?}: the worker's Mage peak estimator must fail at test time \
-                     when the linked provider identity table moves",
-            );
-        }
-    }
-    assert_eq!(
-        production_calibration_fingerprint("mage_flow_lora", None),
-        None,
-        "the engine serves exactly MODEL_IDS; the worker table must not name more"
-    );
-}
-
-#[test]
-fn mage_adapter_requests_require_and_consume_declared_residency() {
-    use gen_core::{
-        ComponentPrecisionFloor, MemoryComponentKind, MemoryComponentResidency, MemoryFormulaKind,
-        MemoryFormulaVariable, MemoryResidentComponent, PrecisionFloorComponent,
-    };
-
-    let mut inputs = request_inputs(512, 512, 1);
-    inputs.adapter_count = 1;
-    let root_guard = tempfile::Builder::new()
-        .prefix("mage-request-adapter-plan-")
-        .tempdir()
-        .expect("temp dir");
-    let root = root_guard.path();
-    let base = root.join("base.safetensors");
-    let adapter = root.join("adapter.safetensors");
-    std::fs::write(&base, vec![0_u8; 100]).unwrap();
-    std::fs::write(&adapter, vec![0_u8; 5_750]).unwrap();
-    let spec = LoadSpec::new(WeightsSource::File(base))
-        .with_quant(gen_core::Quant::Q4)
-        .with_adapters(vec![gen_core::AdapterSpec::new(
-            adapter,
-            1.0,
-            gen_core::AdapterKind::Lora,
-        )]);
-    let plan = MlxRequestPlan::for_spec_and_manifest("mage_flow", "mage_flow", &spec, None, None);
-    assert_eq!(plan.folded_adapter_bytes, 5_750);
-    let error = evaluate_request_with_budget(
-        &request_generator(Some(mage_request_contract())),
-        &plan,
-        &inputs,
-        MemoryCacheState::Cold,
-        OffloadPolicy::Resident,
-        MemoryBudget {
-            total_bytes: gib_to_bytes(128.0),
-            committed_bytes: 0,
-            reclaimable_bytes: 0,
-            reserved_headroom_bytes: 0,
-        },
-        gib_to_bytes(8.0),
-        0,
-        &[],
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("did not declare load-exact adapter residency"));
-
-    const BASE_PEAK_GIB: f64 = 18.73;
-    const ADAPTER_GIB: f64 = 5.75;
-    let mut contract = mage_request_contract();
-    let phases = contract.lifecycle.phases.clone();
-    contract.asset_facts.overlay_bytes = gib_to_bytes(ADAPTER_GIB);
-    contract.formula = MemoryFormulaKind::ComponentPhaseEnvelope {
-        phases,
-        variables: vec![
-            MemoryFormulaVariable::PixelCount,
-            MemoryFormulaVariable::BatchCount,
-            MemoryFormulaVariable::OverlayBytes,
-        ],
-        resident_components: vec![MemoryResidentComponent {
-            id: "adapter_stack".to_owned(),
-            kind: MemoryComponentKind::AdapterStack,
-            resident_bytes: gib_to_bytes(ADAPTER_GIB),
-            bounded_by: None,
-            residency: MemoryComponentResidency::WholeRender,
-        }],
-    };
-    const PRECISION_FLOORS: &[ComponentPrecisionFloor] = &[ComponentPrecisionFloor {
-        component: PrecisionFloorComponent::TransformerHead,
-        selected_tier: gen_core::Quant::Q4,
-        resident_tier: gen_core::Quant::Q8,
-    }];
-    let mut generator = request_generator(Some(contract.clone()));
-    generator.descriptor.capabilities.component_precision_floors = PRECISION_FLOORS;
-    let evaluated = evaluate_request_with_budget(
-        &generator,
-        &plan,
-        &inputs,
-        MemoryCacheState::Cold,
-        OffloadPolicy::Resident,
-        MemoryBudget {
-            total_bytes: gib_to_bytes(128.0),
-            committed_bytes: 0,
-            reclaimable_bytes: 0,
-            reserved_headroom_bytes: 0,
-        },
-        gib_to_bytes(BASE_PEAK_GIB),
-        0,
-        &[],
-    )
-    .expect("load-exact adapter residency narrows Mage's refusal");
-    assert_eq!(
-        evaluated.context.predicted_peak_bytes,
-        gib_to_bytes(BASE_PEAK_GIB).saturating_add(gib_to_bytes(ADAPTER_GIB)),
-        "the measured 18.73 GiB base must become 24.48 GiB with additive adapters"
-    );
-    assert_eq!(
-        evaluated.context.selection.tier.component_precision_floors, PRECISION_FLOORS,
-        "provider precision floors must participate in the selected evidence identity"
-    );
-
-    contract.asset_facts.overlay_bytes = 0;
-    if let MemoryFormulaKind::ComponentPhaseEnvelope {
-        resident_components,
-        ..
-    } = &mut contract.formula
-    {
-        resident_components[0].resident_bytes = 0;
-    }
-    assert!(
-        evaluate_request_with_budget(
-            &request_generator(Some(contract)),
-            &plan,
-            &inputs,
-            MemoryCacheState::Cold,
-            OffloadPolicy::Resident,
-            MemoryBudget {
-                total_bytes: gib_to_bytes(128.0),
-                committed_bytes: 0,
-                reclaimable_bytes: 0,
-                reserved_headroom_bytes: 0,
-            },
-            gib_to_bytes(BASE_PEAK_GIB),
-            0,
-            &[],
-        )
-        .is_err(),
-        "mutation guard: zero adapter bytes must restore the refusal"
-    );
-}
-
-#[test]
 fn optimized_fingerprint_mismatch_fails_closed() {
     use gen_core::{
         MemoryCalibrationIdentity, MemoryParameterRanges, MemoryStrategyCapability,
@@ -12684,7 +12301,7 @@ fn optimized_fingerprint_mismatch_fails_closed() {
     let plan = request_plan();
     let inputs = request_inputs(1024, 1024, 1);
     let mut contract = MemoryProviderContract::compatibility_default(
-        "mage_flow",
+        "fit_fixture",
         MemoryBackendRealization::MlxMetal {
             bounded_wired_residency: true,
             lazy_or_mmap_materialization: true,
@@ -12693,7 +12310,7 @@ fn optimized_fingerprint_mismatch_fails_closed() {
         },
     );
     contract.calibration = Some(MemoryCalibrationIdentity::new(
-        mage_request_fingerprint(),
+        "fit-fixture-q4-v1",
         gen_core::LoadShape::EagerMaterialization,
     ));
     contract.asset_facts.base_bytes = gib_to_bytes(6.0);
@@ -12735,8 +12352,8 @@ fn optimized_fingerprint_mismatch_fails_closed() {
     };
     let evidence = MemoryEvidence {
         key: MemoryEvidenceKey {
-            model_family: "mage_flow".to_owned(),
-            resolved_route: "mage_flow".to_owned(),
+            model_family: "fit_fixture".to_owned(),
+            resolved_route: "fit_fixture".to_owned(),
             backend: gen_core::MemoryBackend::Mlx,
             tier: plan.tier,
             load_shape: gen_core::LoadShape::EagerMaterialization,
@@ -12819,180 +12436,6 @@ fn optimized_fingerprint_mismatch_fails_closed() {
     );
 }
 
-/// The dense Mage-Flow-Base DiT (`transformer/diffusion_pytorch_model.safetensors`, bf16 on disk).
-const MAGE_DIT_BYTES: u64 = 8_231_536_784;
-
-#[test]
-fn full_finetune_tokens_track_the_square_latent_grid() {
-    // edge buckets to a multiple of 32, /16 stride, patch_size 1 ⇒ grid² tokens.
-    assert_eq!(full_finetune_tokens(1024), 4096.0); // 64²
-    assert_eq!(full_finetune_tokens(64), 16.0); // 4²
-    assert_eq!(full_finetune_tokens(512), 1024.0); // 32²
-                                                   // Sub-32 buckets up to one 32-edge grid (never zero tokens).
-    assert_eq!(full_finetune_tokens(16), 4.0); // edge 32 → grid 2 → 4
-}
-
-#[test]
-fn full_finetune_peak_is_no_signal_without_weights() {
-    // Nothing installed ⇒ no signal ⇒ never block (the fit-gate invariant).
-    assert_eq!(full_finetune_peak_gb(0, 1024, 1), None);
-    assert!(full_finetune_peak_gb(MAGE_DIT_BYTES, 1024, 1).is_some());
-}
-
-#[test]
-fn full_finetune_rejects_production_resolution_even_on_a_large_mac() {
-    // A 1024² full fine-tune of the 4B Mage DiT exceeds even a 128 GB Mac without gradient
-    // checkpointing — the exact "don't advertise production-res as fitting" case (sc-14056).
-    let msg = full_finetune_fit_message(
-        "Mage-Flow Base",
-        MAGE_DIT_BYTES,
-        1024,
-        1,
-        Some(MlxMemoryBudget { total_gb: 128.0 }),
-    )
-    .expect("1024² full-tune must be rejected on 128 GB");
-    assert!(
-        msg.contains("sc-14989"),
-        "message must point at grad-checkpointing: {msg}"
-    );
-    assert!(
-        msg.contains("gradient"),
-        "message must name the missing lever: {msg}"
-    );
-    assert!(
-        msg.contains("1024px"),
-        "message must name the resolution: {msg}"
-    );
-    assert!(
-        msg.contains("Mage-Flow Base"),
-        "message must name the model: {msg}"
-    );
-}
-
-#[test]
-fn full_finetune_permits_a_tiny_resolution_on_a_large_mac() {
-    // A tiny-resolution full-tune (the e2e regime) fits a 128 GB Mac — the gate permits it.
-    assert_eq!(
-        full_finetune_fit_message(
-            "Mage-Flow Base",
-            MAGE_DIT_BYTES,
-            64,
-            1,
-            Some(MlxMemoryBudget { total_gb: 128.0 }),
-        ),
-        None
-    );
-}
-
-#[test]
-fn full_finetune_rejects_any_resolution_on_a_small_mac() {
-    // The optimizer state alone (~8× the bf16 DiT bytes ≈ 61 GB) exceeds a 32 GB Mac, so a 4B
-    // full fine-tune is refused there even at the tiniest resolution — resolution-independent.
-    assert!(full_finetune_fit_message(
-        "Mage-Flow Base",
-        MAGE_DIT_BYTES,
-        64,
-        1,
-        Some(MlxMemoryBudget { total_gb: 32.0 }),
-    )
-    .is_some());
-}
-
-/// sc-14056 review — the gradient-accumulation term. The first cut of this gate called the 8×
-/// state multiplier "exact" while omitting the accumulator map `accumulate_grads` holds across
-/// the whole window whenever `gradient_accumulation > 1` (a user-exposed Training Studio knob).
-/// That under-prediction is the dangerous direction: a 64–80 GB Mac was predicted at ~63 GiB,
-/// ADMITTED, and then hard-killed — an MLX overcommit is a SIGKILL nothing downstream can catch.
-///
-/// This test is written to DISCRIMINATE rather than to restate the formula: it pins a budget in
-/// the exact band where the two multipliers disagree, and asserts the accumulation-1 run is still
-/// permitted there while the accumulation-4 run — identical in every other respect — is refused.
-/// Delete the accumulation term and the second half fails; make the term unconditional and the
-/// first half fails.
-#[test]
-fn full_finetune_accumulation_window_rejects_where_a_single_step_run_fits() {
-    // 8× the 7.665 GiB bf16 DiT ≈ 61.3 GiB of state; 10× ≈ 76.7 GiB. At a tiny resolution the
-    // activation terms are negligible, so a 72 GB budget sits squarely between them — the band a
-    // 64–80 GB Mac lands in, and the band the old formula got wrong.
-    const BUDGET: Option<MlxMemoryBudget> = Some(MlxMemoryBudget { total_gb: 72.0 });
-
-    let single = full_finetune_peak_gb(MAGE_DIT_BYTES, 64, 1).expect("weights present");
-    let windowed = full_finetune_peak_gb(MAGE_DIT_BYTES, 64, 4).expect("weights present");
-    assert!(
-        windowed > single,
-        "an accumulation window must cost MORE than a single-step run ({windowed} vs {single})"
-    );
-
-    assert_eq!(
-        full_finetune_fit_message("Mage-Flow Base", MAGE_DIT_BYTES, 64, 1, BUDGET),
-        None,
-        "accumulation 1 still fits a 72 GB Mac at a tiny resolution — the gate must not become \
-             unconditionally stricter"
-    );
-    let msg = full_finetune_fit_message("Mage-Flow Base", MAGE_DIT_BYTES, 64, 4, BUDGET).expect(
-        "accumulation 4 holds an extra full f32 gradient map and must now be REFUSED on a \
-                 72 GB Mac — this is the run that previously got an uncatchable SIGKILL",
-    );
-    assert!(
-        msg.contains("Gradient accumulation is 4"),
-        "the rejection must name the accumulation lever it can actually act on: {msg}"
-    );
-    // …and must NOT mention it when accumulation is not what is costing the memory.
-    let single_step_reject = full_finetune_fit_message(
-        "Mage-Flow Base",
-        MAGE_DIT_BYTES,
-        64,
-        1,
-        Some(MlxMemoryBudget { total_gb: 32.0 }),
-    )
-    .expect("32 GB cannot hold the optimizer state at any resolution");
-    assert!(
-        !single_step_reject.contains("Gradient accumulation"),
-        "at accumulation 1 there is no accumulator buffer, so the advice would be noise: \
-             {single_step_reject}"
-    );
-}
-
-/// `0` and `1` both mean "step every micro-step" to the engine, so neither may pay the
-/// accumulator term — a legacy payload that omits the key must not be gated more strictly than
-/// one that sets it to 1.
-#[test]
-fn full_finetune_accumulation_zero_and_one_are_the_same_envelope() {
-    assert_eq!(
-        full_finetune_peak_gb(MAGE_DIT_BYTES, 64, 0),
-        full_finetune_peak_gb(MAGE_DIT_BYTES, 64, 1)
-    );
-    assert_ne!(
-        full_finetune_peak_gb(MAGE_DIT_BYTES, 64, 1),
-        full_finetune_peak_gb(MAGE_DIT_BYTES, 64, 2)
-    );
-}
-
-#[test]
-fn full_finetune_never_blocks_without_a_budget() {
-    // No platform budget (off-macOS, or an unreadable probe) ⇒ never block, exactly like the
-    // generation gate's `Unknown`.
-    assert_eq!(
-        full_finetune_fit_message("Mage-Flow Base", MAGE_DIT_BYTES, 1024, 1, None),
-        None
-    );
-}
-
-#[test]
-fn full_finetune_memory_error_no_signal_when_transformer_absent() {
-    // The live entry point permits when the base isn't installed (transformer/ sums to 0) — the
-    // base-installed gate is what reports "not installed".
-    let empty_guard = tempfile::Builder::new()
-        .prefix("mage_full_gate_")
-        .tempdir()
-        .expect("temp dir");
-    let empty = empty_guard.path();
-    assert_eq!(
-        full_finetune_memory_error(empty, 1024, 1, "Mage-Flow Base"),
-        None
-    );
-}
-
 #[test]
 fn parse_memory_cap_accepts_positive_numbers_only() {
     assert_eq!(parse_memory_cap(Some("16")), Some(16.0));
@@ -13034,107 +12477,6 @@ fn predicted_peak_is_weights_plus_headroom_and_zero_is_no_signal() {
     assert_eq!(predicted_peak_gb(bytes), Some(20.0 + HEADROOM_GB));
     // No measurable weights ⇒ no signal.
     assert_eq!(predicted_peak_gb(0), None);
-}
-
-/// NOTE (sc-16014): these numbers remain the bf16/MXFP4 calibration; they no longer describe q4/q8,
-/// whose re-hosted affine packs eliminated the tier-integrity exception. The ledger and this file
-/// share the `sc-16014-resolution: rehosted-q4-q8` marker so a future artifact change must reconcile
-/// both sources rather than reviving or erasing the exception silently.
-#[test]
-fn lens_dense_calibration_covers_the_measured_full_peak_without_blanket_inflation() {
-    let gib = BYTES_PER_GIB;
-    let lens_materialized = (45.67 * gib).ceil() as u64;
-    let lens_peak = predicted_peak_gb_with_headroom(lens_materialized, LENS_DENSE_HEADROOM_GB)
-        .expect("lens signal");
-    assert!(lens_peak >= 75.55, "{lens_peak} GiB must cover 75.55 GiB");
-
-    // A bf16-on-disk family keeps the generic calculation; no global dense-tier multiplier.
-    let ordinary_bf16 = (28.43 * gib).ceil() as u64;
-    let ordinary_peak = predicted_peak_gb(ordinary_bf16).expect("ordinary signal");
-    assert!((ordinary_peak - 46.43).abs() < 1e-6);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn lens_provider_footprint_distinguishes_storage_format() {
-    let root_guard = tempfile::Builder::new()
-        .prefix("mlx_fit_gate_sc11924_")
-        .tempdir()
-        .expect("temp dir");
-    let root = root_guard.path();
-    let (te_disk, dit_disk, vae_disk) = (256_u64, 272_u64, 288_u64);
-    let disk_total = te_disk + dit_disk + vae_disk;
-    for (component, bytes) in [
-        ("text_encoder", te_disk),
-        ("transformer", dit_disk),
-        ("vae", vae_disk),
-    ] {
-        crate::test_fixture_disk::set_sparse_valid_safetensor(
-            &root.join(component).join("model.safetensors"),
-            bytes,
-        )
-        .expect("valid structural fixture for the provider's strict header reader");
-    }
-    std::fs::write(
-        root.join("text_encoder").join("config.json"),
-        r#"{"dtype":"bfloat16","quantization_config":{"quant_method":"mxfp4"}}"#,
-    )
-    .expect("mxfp4 marker");
-    let spec = LoadSpec::new(WeightsSource::Dir(root.to_path_buf()));
-    let (dense_total, dense_te, dense_headroom) = spec_component_bytes("lens_turbo", &spec);
-    let expected_te = (30.07 * BYTES_PER_GIB).ceil() as u64;
-    assert_eq!(dense_te, expected_te);
-    assert_eq!(dense_total, expected_te + dit_disk + vae_disk);
-    assert_eq!(dense_headroom, HeadroomAllowance::LENS_DENSE);
-    // sc-16195: a bare measured transient carries NO OS reserve, so the request estimator
-    // must leave the whole allowance in its area term for this path.
-    assert_eq!(dense_headroom.os_reserve_gb, 0.0);
-    for engine_id in ["lens", "lens_turbo"] {
-        let plan = MlxRequestPlan::for_spec_and_manifest(engine_id, engine_id, &spec, None, None);
-        assert_eq!(plan.fixed_reserve_bytes, gib_to_bytes(2.0));
-        assert_eq!(
-            plan.activation_headroom_bytes,
-            gib_to_bytes(2.0 + LENS_DENSE_HEADROOM_GB),
-            "{engine_id} dense/MXFP4 must preserve the format-aware 29.88 GiB activation fallback"
-        );
-    }
-
-    std::fs::write(
-        root.join("text_encoder").join("config.json"),
-        r#"{"dtype":"bfloat16"}"#,
-    )
-    .expect("bf16 marker");
-    let (bf16_total, bf16_te, bf16_headroom) = spec_component_bytes("lens_turbo", &spec);
-    assert_eq!(
-        (bf16_total, bf16_te),
-        (disk_total, te_disk),
-        "bf16-on-disk has no MXFP4 materialization delta"
-    );
-    assert_eq!(
-        bf16_headroom,
-        HeadroomAllowance::LENS_DENSE,
-        "the Lens activation transient remains architecture-specific even without a weight upcast"
-    );
-
-    std::fs::write(
-            root.join("text_encoder").join("config.json"),
-            // The re-hosted q4/q8 configs retain this inherited MXFP4 marker. The load-bearing MLX
-            // affine marker must win, or the fit gate would inflate the already-packed experts.
-            r#"{"quantization":{"bits":8,"group_size":64},"quantization_config":{"quant_method":"mxfp4"}}"#,
-        )
-        .expect("packed marker with inherited MXFP4 metadata");
-    let (packed_total, packed_te, packed_headroom) = spec_component_bytes("lens_turbo", &spec);
-    assert_eq!((packed_total, packed_te), (disk_total, te_disk));
-    assert_eq!(packed_headroom, HeadroomAllowance::GENERIC);
-    for engine_id in ["lens", "lens_turbo"] {
-        let plan = MlxRequestPlan::for_spec_and_manifest(engine_id, engine_id, &spec, None, None);
-        assert_eq!(plan.fixed_reserve_bytes, gib_to_bytes(2.0));
-        assert_eq!(
-            plan.activation_headroom_bytes,
-            gib_to_bytes(16.0),
-            "{engine_id} packed q4/q8 must preserve the generic 14 GiB activation fallback"
-        );
-    }
 }
 
 #[test]
@@ -13205,12 +12547,25 @@ fn spec_adapter_bytes_distinguish_additive_and_folded_loads() {
 
     let additive = LoadSpec::new(WeightsSource::Dir(weights.clone()))
         .with_adapters(vec![adapter_spec.clone()]);
-    assert_eq!(spec_component_bytes("mage_flow", &additive).0, 1_250);
-    assert_eq!(
-        MlxRequestPlan::for_spec_and_manifest("mage_flow", "mage_flow", &additive, None, None)
+    // SW-7101: MiniMax-H3-Image installs every LoRA as a forward-time residual, dense or packed,
+    // so the gate prices the adapter bytes on top of the weights.
+    for spec in [
+        additive.clone(),
+        additive.clone().with_quant(gen_core::Quant::Q8),
+    ] {
+        assert_eq!(spec_component_bytes("minimax_h3_image", &spec).0, 1_250);
+        assert_eq!(
+            MlxRequestPlan::for_spec_and_manifest(
+                "minimax_h3_image",
+                "minimax_h3_image",
+                &spec,
+                None,
+                None
+            )
             .folded_adapter_bytes,
-        250
-    );
+            250
+        );
+    }
 
     let dense_wan = LoadSpec::new(WeightsSource::Dir(weights.clone()))
         .with_quant(gen_core::Quant::Q4)
@@ -13244,8 +12599,7 @@ fn spec_adapter_bytes_distinguish_additive_and_folded_loads() {
     );
 }
 
-/// sc-15154: a split-layout tier's staged co-requisites are part of what it loads. Mage-Flow's
-/// per-tier dir holds the DiT alone; the shared text encoder and VAE must still count.
+/// A split-layout tier still counts staged components outside the transformer directory.
 #[test]
 fn a_staged_component_counts_toward_the_tier_that_loads_it() {
     let root_guard = tempfile::Builder::new()
@@ -13266,36 +12620,17 @@ fn a_staged_component_counts_toward_the_tier_that_loads_it() {
 
     // Nothing staged — the pre-fix reading, and still correct for a flat snapshot.
     let bare = LoadSpec::new(WeightsSource::Dir(tier.clone()));
-    assert_eq!(spec_component_bytes("mage_flow_edit", &bare).0, 3_000);
+    assert_eq!(spec_component_bytes("split_layout_fixture", &bare).0, 3_000);
 
     // Staged the way the load stages them.
     let staged = bare
         .clone()
         .with_component("text_encoder", WeightsSource::Dir(te))
         .with_component("vae", WeightsSource::Dir(vae));
-    let (total, te_bytes, _) = spec_component_bytes("mage_flow_edit", &staged);
-    println!(
-        "mage_flow_edit split tier: bare total={} staged total={total} staged te={te_bytes}",
-        spec_component_bytes("mage_flow_edit", &bare).0
-    );
     assert_eq!(
-        total, 9_000,
+        spec_component_bytes("split_layout_fixture", &staged).0,
+        9_000,
         "the staged text encoder and VAE are weights this tier holds resident"
-    );
-    // The TEXT-ENCODER split comes from the provider's own footprint at the pinned inference
-    // revision, which must likewise resolve the STAGED dir and not `<tier>/text_encoder`. A zero
-    // here would collapse the sequential schedule's `max(te, rest)` onto the whole model and
-    // silently over-reject, so it is asserted rather than inferred from the total.
-    //
-    // macOS ONLY: the MLX media registry — and therefore any provider footprint — is compiled in
-    // on macOS alone. Off-macOS `footprint()` yields `None`, `resolve_text_encoder_bytes` falls
-    // back to the diffusers `text_encoder*` subdir scan of the TIER dir, and that is correctly 0
-    // here. The `total` assertions above are registry-free and hold on every platform, which is
-    // what this test is really for.
-    #[cfg(target_os = "macos")]
-    assert_eq!(
-        te_bytes, 5_000,
-        "mage_flow's per-component footprint must follow the staged component dirs"
     );
 
     // A component that resolves INSIDE the weights dir was already counted by the scan, so it
@@ -13303,7 +12638,7 @@ fn a_staged_component_counts_toward_the_tier_that_loads_it() {
     let flat_te = write(tier.join("text_encoder"), 700);
     let flat = LoadSpec::new(WeightsSource::Dir(tier))
         .with_component("text_encoder", WeightsSource::Dir(flat_te));
-    assert_eq!(spec_component_bytes("mage_flow_edit", &flat).0, 3_700);
+    assert_eq!(spec_component_bytes("split_layout_fixture", &flat).0, 3_700);
 }
 
 #[test]
@@ -13633,7 +12968,7 @@ fn imported_file_plan_prices_consumed_companions_not_replaced_snapshot_transform
 #[cfg(target_os = "macos")]
 #[test]
 fn engine_supports_sequential_is_derived_from_the_registered_capability() {
-    // The earlier-wired families (sdxl / z-image / qwen / lens / krea) still resolve true — proving
+    // The earlier-wired families (sdxl / z-image / qwen / krea) still resolve true — proving
     // dropping the hardcoded allowlist introduced no regression for the already-covered engines.
     for id in [
         "sdxl",
@@ -13646,8 +12981,6 @@ fn engine_supports_sequential_is_derived_from_the_registered_capability() {
         "qwen_image_2_1_turbo",
         "qwen_image_edit",
         "qwen_image_control",
-        "lens",
-        "lens_turbo",
         "krea_2_turbo",
         "krea_2_raw",
         "krea_2_edit",
@@ -13685,9 +13018,6 @@ fn engine_supports_sequential_is_derived_from_the_registered_capability() {
         "anima_base",
         "anima_aesthetic",
         "anima_turbo",
-        "boogu_image",
-        "boogu_image_turbo",
-        "boogu_image_edit",
     ] {
         assert!(
             engine_supports_sequential(id),
@@ -13792,6 +13122,9 @@ fn engine_engages_staged_residency_is_derived_from_the_registered_capability() {
         // FLUX 3 Image Klein (sc-26234): the same staged shape — tower, drop, then DiT + AE.
         "flux3_klein",
         "flux3_klein_base",
+        // MiniMax-H3-Image (SW-7100): text encoder, then DiT, then VAE, never co-resident
+        // (the descriptor sets unconditionally_engages_staged_residency).
+        "minimax_h3_image",
         "z_image",
         "z_image_control",
         "z_image_turbo",
@@ -13801,8 +13134,6 @@ fn engine_engages_staged_residency_is_derived_from_the_registered_capability() {
         "qwen_image_2_1_turbo",
         "qwen_image_edit",
         "qwen_image_control",
-        "lens",
-        "lens_turbo",
         "krea_2_turbo",
         "krea_2_raw",
         "krea_2_edit",
@@ -13827,13 +13158,11 @@ fn engine_engages_staged_residency_is_derived_from_the_registered_capability() {
         "chroma1_hd",
         "ideogram_4",
         "ideogram_4_turbo",
+        "ideogram_4_6_dev",
         "kolors",
         "anima_base",
         "anima_aesthetic",
         "anima_turbo",
-        "boogu_image",
-        "boogu_image_turbo",
-        "boogu_image_edit",
         "bernini",
         "bernini_renderer",
         "krea_realtime_14b",
@@ -13844,6 +13173,10 @@ fn engine_engages_staged_residency_is_derived_from_the_registered_capability() {
         "wan2_2_ti2v_5b",
         "wan2_2_vace_fun_14b",
         "wan_vace",
+        // SW-F398: MOSS-Image and Supra2-IMG now declare selectable staged residency on MLX.
+        "moss_image_base",
+        "moss_image_sft",
+        "supra2_img",
     ];
     for id in swept {
         assert!(
@@ -13905,31 +13238,9 @@ fn engine_engages_staged_residency_is_derived_from_the_registered_capability() {
 /// loop does not demand a sweep entry for them. This is an OBSERVED fact about each descriptor,
 /// read back from `engine_engages_staged_residency` in that same test, not a claim that the
 /// provider never stages anything.
-///
-/// That distinction matters for the six Mage engines. The generated matrix publishes their
-/// `staged_residency` cells as `Anchored`, which folds to "implemented" in the census — but it
-/// does so from MEASURED ANCHORS, not from this predicate, which the generator consults only to
-/// choose between `Implemented` and `Missing`. So the matrix and this list do not disagree:
-/// Mage has evidence and no advertised capability bit. Whether `mlx-gen-mage`'s descriptor
-/// SHOULD advertise one is a real question about that provider and predates sc-24108, which
-/// added this loop; it is recorded here rather than silently absorbed.
 #[cfg(target_os = "macos")]
-const ENGINES_WITHOUT_A_STAGED_RESIDENCY_CAPABILITY: &[&str] = &[
-    "mage_flow",
-    "mage_flow_base",
-    "mage_flow_edit",
-    "mage_flow_edit_base",
-    "mage_flow_edit_turbo",
-    "mage_flow_turbo",
-    // sc-26325: native MOSS accepts resident/eager loading and advertises neither staging bit.
-    "moss_image_base",
-    "moss_image_sft",
-    "sensenova_u1_8b",
-    "sensenova_u1_8b_fast",
-    // sc-24213: Supra2-IMG loads resident and eager; its loader refuses sequential offload and
-    // deferred materialization, so the descriptor advertises neither staging bit.
-    "supra2_img",
-];
+const ENGINES_WITHOUT_A_STAGED_RESIDENCY_CAPABILITY: &[&str] =
+    &["sensenova_u1_8b", "sensenova_u1_8b_fast"];
 
 /// An id with no registered generator is never sequential-capable (the safe default: never select a
 /// residency policy the provider won't honor) — a cross-platform invariant.
@@ -14012,8 +13323,7 @@ fn production_residency_policies_materialize_each_provider_under_its_bound_shape
 }
 
 /// Candle's sc-12130 twin of the macOS registry sweep above. These are the generic generator ids that
-/// reach the Candle fit gate after route diversion. Krea edit is now true because sc-12129 landed;
-/// the bespoke pose-control provider is not a registered generator and remains outside this gate.
+/// reach the Candle fit gate after route diversion, including the registered Krea pose generator.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
 fn candle_sequential_capability_is_derived_from_the_registered_descriptor() {
@@ -14028,13 +13338,13 @@ fn candle_sequential_capability_is_derived_from_the_registered_descriptor() {
         "krea_2_turbo",
         "krea_2_raw",
         "krea_2_edit",
+        "krea_2_turbo_control",
     ] {
         assert!(
             engine_supports_sequential(id),
             "{id}: wired Candle provider must advertise sequential residency"
         );
     }
-    assert!(!engine_supports_sequential("krea_2_turbo_control"));
 }
 
 #[test]
@@ -14105,10 +13415,11 @@ fn sequential_overflow_rejects_only_a_genuine_staged_overflow() {
 #[test]
 fn too_big_error_names_model_budget_and_optional_staged() {
     // Plain resident reject (non-staging provider): no staged note.
-    let WorkerError::InvalidPayload(resident) = too_big_error("qwen-image", 46.0, 16.0, None)
+    let WorkerError::AdmissionRefused(resident) = too_big_error("qwen-image", 46.0, 16.0, None)
     else {
-        panic!("expected InvalidPayload");
+        panic!("expected AdmissionRefused");
     };
+    let resident = resident.message;
     assert!(
         resident.contains("qwen-image"),
         "names the model: {resident}"
@@ -14121,9 +13432,11 @@ fn too_big_error_names_model_budget_and_optional_staged() {
         "no staged note when not attempted: {resident}"
     );
     // Staged reject: the message also names the one-at-a-time requirement.
-    let WorkerError::InvalidPayload(staged) = too_big_error("sdxl", 46.0, 16.0, Some(24.0)) else {
-        panic!("expected InvalidPayload");
+    let WorkerError::AdmissionRefused(staged) = too_big_error("sdxl", 46.0, 16.0, Some(24.0))
+    else {
+        panic!("expected AdmissionRefused");
     };
+    let staged = staged.message;
     assert!(
         staged.contains("one component at a time"),
         "names the staged path: {staged}"
@@ -14403,10 +13716,10 @@ fn reported_q4_requests_credit_the_implemented_memory_ladder() {
     let prompt = std::env::var("SC23584_PROMPT")
             .unwrap_or_else(|_| "A cinematic frame of a woman in a red raincoat holding a red umbrella standing in the middle of a neon street on a rainy night".to_owned());
     let negative_prompt = std::env::var("SC23584_NEGATIVE_PROMPT").unwrap_or_default();
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(
-        include_str!("../../../../config/manifests/builtin.models.jsonc"),
-    ))
-    .unwrap();
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let hub = std::env::var_os("HF_HUB_CACHE")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -14550,8 +13863,8 @@ fn reported_q4_requests_credit_the_implemented_memory_ladder() {
         if std::env::var("SC23648_DIAG_ROUTE").is_ok_and(|route| route == id) {
             // Diagnostic on the development host's real capacity, independent of the emulated
             // admission budget. Exercise only the provider's advertised staging/decode knobs.
-            mlx_rs::memory::clear_cache();
-            mlx_rs::memory::reset_peak_memory();
+            crate::inference_runtime::mlx::clear_cache();
+            crate::inference_runtime::mlx::reset_peak_memory();
             let generator = crate::inference_runtime::load(id, &spec).unwrap();
             let request = gen_core::GenerationRequest {
                 prompt: prompt.clone(),
@@ -14578,24 +13891,24 @@ fn reported_q4_requests_credit_the_implemented_memory_ladder() {
                     ) {
                         phase_peaks.push((
                             format!("{event:?}"),
-                            mlx_rs::memory::get_peak_memory(),
-                            mlx_rs::memory::get_active_memory(),
+                            (crate::inference_runtime::mlx::peak_memory_bytes() as usize),
+                            (crate::inference_runtime::mlx::active_memory_bytes() as usize),
                         ));
-                        mlx_rs::memory::reset_peak_memory();
+                        crate::inference_runtime::mlx::reset_peak_memory();
                     }
                 })
                 .unwrap();
             phase_peaks.push((
                 "complete".to_owned(),
-                mlx_rs::memory::get_peak_memory(),
-                mlx_rs::memory::get_active_memory(),
+                (crate::inference_runtime::mlx::peak_memory_bytes() as usize),
+                (crate::inference_runtime::mlx::active_memory_bytes() as usize),
             ));
             eprintln!("SC23648 diagnostic phases {id}: {phase_peaks:?}");
 
             eprintln!(
                 "SC23648 diagnostic {id}: {:?}, final decode-phase peak {} bytes",
                 std::mem::discriminant(&output),
-                mlx_rs::memory::get_peak_memory()
+                (crate::inference_runtime::mlx::peak_memory_bytes() as usize)
             );
         }
         assert!(
@@ -14689,14 +14002,10 @@ fn reported_q4_requests_credit_the_implemented_memory_ladder() {
                 if std::env::var("SC23584_RENDER")
                     .is_ok_and(|route| route == "all" || route == id) =>
             {
-                mlx_rs::memory::clear_cache();
-                mlx_rs::memory::reset_peak_memory();
+                crate::inference_runtime::mlx::clear_cache();
+                crate::inference_runtime::mlx::reset_peak_memory();
                 let generator = crate::inference_runtime::load(id, &spec).unwrap();
                 for index in 0..count {
-                    let mut scope = generator
-                        .begin_memory_strategy_request(&evaluation.context)
-                        .unwrap()
-                        .unwrap();
                     let mut request = gen_core::GenerationRequest {
                         prompt: prompt.clone(),
                         negative_prompt: (!negative_prompt.is_empty())
@@ -14709,8 +14018,13 @@ fn reported_q4_requests_credit_the_implemented_memory_ladder() {
                         memory: Some(evaluation.memory),
                         ..Default::default()
                     };
-                    scope.configure_request(&mut request).unwrap();
+                    let mut handle = generator
+                        .prepare_memory_execution(&request, &evaluation.context, None)
+                        .unwrap()
+                        .unwrap();
+                    handle.apply_to_request(&mut request).unwrap();
                     let output = generator.generate(&request, &mut |_| {}).unwrap();
+                    handle.finish(gen_core::MemoryRunOutcome::Complete).unwrap();
                     let gen_core::GenerationOutput::Images(images) = output else {
                         panic!("expected images")
                     };
@@ -14720,7 +14034,7 @@ fn reported_q4_requests_credit_the_implemented_memory_ladder() {
                         .pixels
                         .iter()
                         .any(|pixel| *pixel != images[0].pixels[0]));
-                    let peak = mlx_rs::memory::get_peak_memory() as u64;
+                    let peak = (crate::inference_runtime::mlx::peak_memory_bytes() as usize) as u64;
                     eprintln!("SC23584 {id} sequential item {index}: cold-inclusive active peak {peak} bytes");
                     assert!(
                         peak <= gib_to_bytes(6.0),
@@ -15161,11 +14475,12 @@ fn mochi_gate_admits_a_short_clip_and_rejects_a_long_one_on_the_same_mac() {
 #[test]
 fn mochi_too_big_error_names_model_budget_and_the_clip_length_lever() {
     let mac_64 = Some(MlxMemoryBudget { total_gb: 64.0 });
-    let Some(WorkerError::InvalidPayload(message)) =
+    let Some(WorkerError::AdmissionRefused(refusal)) =
         mochi_fit_error("mochi_1", MOCHI_Q4_RESIDENT_BYTES, 151, 848, 480, mac_64)
     else {
-        panic!("expected an InvalidPayload rejection");
+        panic!("expected an AdmissionRefused rejection");
     };
+    let message = refusal.message;
     assert!(message.contains("mochi_1"), "names the model: {message}");
     assert!(
         message.contains("unified memory"),
@@ -15896,11 +15211,7 @@ mod adaln_exclusion_reaches_the_estimate_floor {
     #[cfg(native_lane)]
     #[test]
     fn the_h3_eviction_figures_are_the_pinned_engines_own() {
-        use platform_runtime::providers::minimax_h3::memory_strategy as h3;
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        use runtime_cuda as platform_runtime;
-        #[cfg(target_os = "macos")]
-        use runtime_macos as platform_runtime;
+        use crate::inference_runtime::memory_helpers::minimax_h3::memory_strategy as h3;
 
         assert_eq!(TEXT_ENCODER_BYTES, h3::TEXT_ENCODER_BYTES);
         assert_eq!(DIT_BF16_BYTES, h3::DIT_BF16_BYTES);
@@ -16044,18 +15355,467 @@ fn the_packaged_z_image_mlx_cell_prices_rung_four_below_rung_two_from_the_contra
         "rung 4 {rung_4:?} must price below rung 2 {rung_2:?}"
     );
 
-    // The mutation: the pre-c6d6a4db whole-directory decoder floors the cell again.
+    // The mutation: a decoder leg overstated past what the measurement allows floors the cell
+    // again. Shape, not a pinned measurement (gate teardown): the overstated decoder is the
+    // measured conditioning level's whole headroom over the text encoder and DiT PLUS the
+    // reference-encoder auxiliary folded back in, so it contradicts every re-capture by exactly
+    // `overlay_bytes`. (The sw-f287 re-capture's conditioning level now clears the literal
+    // whole-`vae/` sum, so a fixed whole-directory figure no longer contradicts it.)
+    let measured = anchor.phase_active_peak_bytes.conditioning;
+    let overstated_decoder =
+        measured - facts.conditioning_bytes - facts.transformer_bytes + facts.overlay_bytes;
     let whole_vae = crate::video_admission::anchor_component_bytes(gen_core::MemoryAssetFacts {
-        base_bytes: facts.base_bytes + facts.overlay_bytes,
-        decoder_bytes: facts.decoder_bytes + facts.overlay_bytes,
+        base_bytes: facts.conditioning_bytes + facts.transformer_bytes + overstated_decoder,
+        decoder_bytes: overstated_decoder,
         overlay_bytes: 0,
         ..facts
     });
+    assert!(whole_vae.total() > measured);
     assert!(
         anchor
             .derive_mlx_image_phase_peaks(request, whole_vae)
             .is_none(),
         "folding the reference encoder back into decoder_bytes must refuse — otherwise this \
              test would pass with or without the split it exists to pin"
+    );
+}
+
+/// SW-F363: the real MLX fit gate prices a matching MiniMax-H3-Image request from the PACKAGED
+/// `minimax_h3_image` q4 anchor — a staged render, admissible because the engine stages every
+/// request (`enginesThatAlwaysStage.mlx`) — at the core law's STAGED-regime peak, ahead of the
+/// weights+headroom floor; a LoRA request keeps the floor (the anchor is overlay-free). Weights-free:
+/// the fixture contract is renamed to the provider, and the store is the shipped one.
+#[test]
+fn the_packaged_minimax_h3_image_anchor_prices_the_mlx_ladder() {
+    use crate::memory_strategy::CandidateBasis;
+    use sceneworks_core::memory_anchor::{
+        AnchorBackend, AnchorMlxImageDeriveRequest, ArchitectureFacts, ImageDeriveRequest,
+        RequestRegime,
+    };
+
+    let mut generator = fixture_generator();
+    let contract = generator.contract.as_mut().expect("fixture contract");
+    contract.provider_id = "minimax_h3_image".to_owned();
+    contract.load_shape = gen_core::LoadShape::EagerMaterialization;
+    generator.descriptor.id = "minimax_h3_image";
+    let plan = MlxRequestPlan {
+        engine_id: "minimax_h3_image",
+        model_id: "minimax_h3_image".to_owned(),
+        ..fixture_plan()
+    };
+    let geometry = MemoryGeometry {
+        width: 2048,
+        height: 2048,
+        batch: 1,
+        frames: 1,
+        reference_count: 0,
+    };
+    let components = crate::video_admission::anchor_component_bytes(
+        generator.contract.as_ref().expect("contract").asset_facts,
+    );
+    let anchor = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .expect("the packaged anchor store")
+        .image_anchor_for("minimax_h3_image", AnchorBackend::Mlx, "q4")
+        .expect("the packaged minimax_h3_image q4 MLX anchor");
+    assert!(anchor.measured_regime.staged && anchor.staged_residency_unconditional);
+    let expected = anchor
+        .derive_mlx_image_phase_peaks(
+            AnchorMlxImageDeriveRequest {
+                width: geometry.width,
+                height: geometry.height,
+            },
+            components,
+        )
+        .expect("the staged anchor prices the request");
+    assert_eq!(
+        Some(expected),
+        anchor.derive_phase_peaks(
+            &ImageDeriveRequest::new(geometry.width, geometry.height, RequestRegime::staged()),
+            components,
+            ArchitectureFacts::default(),
+        ),
+        "the staged composition, never the co-resident one"
+    );
+
+    let contract = generator.contract.as_ref().expect("contract");
+    let (peak, anchor_id) =
+        mlx_image_anchor_derived_peak(contract, &plan, "text_to_image", None, geometry)
+            .expect("the gate selects the packaged anchor");
+    assert_eq!(anchor_id, anchor.id);
+    assert_eq!(peak, expected.peak_bytes());
+
+    let ladder = synthesize_estimate_ladder(
+        contract,
+        &plan,
+        "text_to_image",
+        None,
+        geometry,
+        false,
+        None,
+        &[],
+    );
+    assert!(!ladder.estimates.is_empty());
+    for estimate in &ladder.estimates {
+        assert_eq!(
+            estimate.basis,
+            CandidateBasis::EstimateAnchorDerived {
+                lane: crate::memory_strategy::AnchorDerivationLane::Image,
+            },
+            "{:?}",
+            estimate.selection.strategy
+        );
+        assert_eq!(
+            estimate.evidence.predicted_peak_bytes,
+            expected.peak_bytes(),
+            "{:?}",
+            estimate.selection.strategy
+        );
+    }
+    assert!(
+        mlx_image_anchor_derived_peak(contract, &plan, "text_to_image", Some("lora"), geometry)
+            .is_none(),
+        "an overlay-free anchor never prices a LoRA request"
+    );
+}
+
+/// SW-F363: the floor arm's activation residue (`mlx_image_anchor_activation_residue`, called with
+/// no engaged rungs as the ladder's third tier calls it) prices the packaged always-staging
+/// `minimax_h3_image` q4 anchor at the STAGED regime; with the always-staging fact cleared the
+/// same staged anchor would describe a lane that can run co-resident, and it refuses.
+#[test]
+fn the_minimax_h3_image_floor_residue_is_the_staged_regime_and_only_on_an_always_staging_lane() {
+    use sceneworks_core::memory_anchor::{AnchorBackend, ImageDeriveRequest, RequestRegime};
+
+    let mut generator = fixture_generator();
+    let contract = generator.contract.as_mut().expect("fixture contract");
+    contract.provider_id = "minimax_h3_image".to_owned();
+    contract.load_shape = gen_core::LoadShape::EagerMaterialization;
+    let contract = generator.contract.as_ref().expect("contract");
+    let plan = MlxRequestPlan {
+        engine_id: "minimax_h3_image",
+        model_id: "minimax_h3_image".to_owned(),
+        ..fixture_plan()
+    };
+    let geometry = MemoryGeometry {
+        width: 2048,
+        height: 2048,
+        batch: 1,
+        frames: 1,
+        reference_count: 0,
+    };
+    let facts = crate::video_admission::architecture_facts_from_contract(contract);
+    let packaged = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .expect("the packaged anchor store")
+        .clone();
+    let anchor = packaged
+        .image_anchor_for("minimax_h3_image", AnchorBackend::Mlx, "q4")
+        .expect("the packaged minimax_h3_image q4 MLX anchor")
+        .clone();
+    let expected = anchor
+        .derive_phase_activation_residues(
+            &ImageDeriveRequest::new(geometry.width, geometry.height, RequestRegime::staged()),
+            crate::video_admission::anchor_component_bytes(contract.asset_facts),
+            facts,
+        )
+        .expect("the staged regime prices the request");
+    let residue = |store| {
+        with_injected_image_anchor_store(store, || {
+            mlx_image_anchor_activation_residue(
+                contract,
+                &plan,
+                "text_to_image",
+                None,
+                geometry,
+                &[],
+                gen_core::MemoryStrategyParameters::default(),
+                facts,
+            )
+        })
+    };
+    assert_eq!(
+        residue(packaged.clone()),
+        Some((
+            expected
+                .conditioning
+                .max(expected.denoise)
+                .max(expected.decode),
+            anchor.id.clone()
+        ))
+    );
+
+    let mut coresident_lane = packaged;
+    for row in &mut coresident_lane.anchors {
+        if row.model_id == "minimax_h3_image" {
+            row.staged_residency_unconditional = false;
+        }
+    }
+    assert_eq!(residue(coresident_lane), None);
+}
+
+#[test]
+fn phase_adapter_workspace_is_charged_to_measured_and_estimated_peaks() {
+    let bundle = fixture_bundle();
+    let generator = fixture_generator();
+    let plan = fixture_plan();
+    let inputs = fixture_inputs(1024, 1024);
+    let workspace = gib_to_bytes(1.5);
+    let evaluate = |plan: &MlxRequestPlan, budget, bundle| {
+        evaluate_request_with_budget_using_bundle(
+            &generator,
+            plan,
+            &inputs,
+            MemoryCacheState::Cold,
+            OffloadPolicy::Resident,
+            crate::execution_planner::WarmPolicyProposal::inert(plan.engine_id),
+            fixture_budget(budget),
+            gib_to_bytes(5.0),
+            0,
+            &[],
+            bundle,
+            None,
+        )
+    };
+    let staged = plan.clone().with_request_workspace(workspace);
+    assert!(evaluate(&plan, 8.0, Some(&bundle)).is_ok());
+    assert!(evaluate(&staged, 8.0, Some(&bundle)).is_err());
+    let measured = evaluate(&plan, 16.0, Some(&bundle)).unwrap();
+    let measured_with_workspace = evaluate(&staged, 16.0, Some(&bundle)).unwrap();
+    assert_eq!(
+        measured_with_workspace.context.predicted_peak_bytes,
+        measured.context.predicted_peak_bytes + workspace
+    );
+
+    let legacy = MlxRequestPlan {
+        calibration: MlxCalibrationConfig::Absent,
+        ..plan
+    };
+    let estimated = evaluate(&legacy, 16.0, None).unwrap();
+    let estimated_with_workspace =
+        evaluate(&legacy.with_request_workspace(workspace), 16.0, None).unwrap();
+    assert_eq!(
+        estimated_with_workspace.context.predicted_peak_bytes,
+        estimated.context.predicted_peak_bytes + workspace
+    );
+}
+
+#[test]
+fn pag_workspace_bytes_preserves_inert_admission_and_charges_active_pag_across_evidence_and_rungs()
+{
+    let bundle = fixture_bundle();
+    let generator = fixture_generator();
+    let plan = fixture_plan();
+    let base_inputs = fixture_inputs(1024, 1024);
+    let pag_surcharge = gib_to_bytes(1.5);
+    let mut pag_inputs = fixture_inputs(1024, 1024);
+    pag_inputs.pag_workspace_bytes = pag_surcharge;
+
+    // 1. Calibrated Evidence route at spacious 16 GiB budget: active PAG adds exact workspace bytes
+    let baseline_eval = evaluate_request_with_budget_using_bundle(
+        &generator,
+        &plan,
+        &base_inputs,
+        MemoryCacheState::Cold,
+        OffloadPolicy::Resident,
+        crate::execution_planner::WarmPolicyProposal::inert(plan.engine_id),
+        fixture_budget(16.0),
+        gib_to_bytes(5.0),
+        0,
+        &[],
+        Some(&bundle),
+        None,
+    )
+    .expect("baseline calibrated request admits");
+    let pag_eval = evaluate_request_with_budget_using_bundle(
+        &generator,
+        &plan,
+        &pag_inputs,
+        MemoryCacheState::Cold,
+        OffloadPolicy::Resident,
+        crate::execution_planner::WarmPolicyProposal::inert(plan.engine_id),
+        fixture_budget(16.0),
+        gib_to_bytes(5.0),
+        0,
+        &[],
+        Some(&bundle),
+        None,
+    )
+    .expect("spacious calibrated PAG request admits");
+    assert_eq!(
+        pag_eval.context.predicted_peak_bytes,
+        baseline_eval.context.predicted_peak_bytes + pag_surcharge,
+        "active PAG workspace bytes must add onto calibrated predicted peak"
+    );
+
+    // 2. At tight 8 GiB budget (5 GiB process limit after 3 GiB foreign reserve):
+    // inert/baseline (5.0 GiB) admits, while active PAG (6.5 GiB) refuses
+    evaluate_request_with_budget_using_bundle(
+        &generator,
+        &plan,
+        &base_inputs,
+        MemoryCacheState::Cold,
+        OffloadPolicy::Resident,
+        crate::execution_planner::WarmPolicyProposal::inert(plan.engine_id),
+        fixture_budget(8.0),
+        gib_to_bytes(5.0),
+        0,
+        &[],
+        Some(&bundle),
+        None,
+    )
+    .expect("baseline 5 GiB cell fits 8 GiB host boundary");
+    let rejected = evaluate_request_with_budget_using_bundle(
+        &generator,
+        &plan,
+        &pag_inputs,
+        MemoryCacheState::Cold,
+        OffloadPolicy::Resident,
+        crate::execution_planner::WarmPolicyProposal::inert(plan.engine_id),
+        fixture_budget(8.0),
+        gib_to_bytes(5.0),
+        0,
+        &[],
+        Some(&bundle),
+        None,
+    )
+    .expect_err("active PAG surcharge must push 5 GiB cell over 5 GiB process limit");
+    assert!(
+        rejected
+            .to_string()
+            .contains("smallest verified MLX host boundary"),
+        "unexpected refusal: {rejected}"
+    );
+
+    // 3. Legacy estimate ladder: active PAG adds exact workspace bytes onto estimated peak too
+    let legacy_plan = MlxRequestPlan {
+        calibration: MlxCalibrationConfig::Absent,
+        ..fixture_plan()
+    };
+    let total_peak = legacy_plan.generic_total_peak_bytes(request_geometry(&base_inputs));
+    let legacy_base = evaluate_request_with_budget_using_bundle(
+        &generator,
+        &legacy_plan,
+        &base_inputs,
+        MemoryCacheState::Cold,
+        OffloadPolicy::Resident,
+        crate::execution_planner::WarmPolicyProposal::inert(legacy_plan.engine_id),
+        fixture_budget(32.0),
+        total_peak,
+        0,
+        &[],
+        None,
+        None,
+    )
+    .expect("legacy baseline admits");
+    let legacy_pag = evaluate_request_with_budget_using_bundle(
+        &generator,
+        &legacy_plan,
+        &pag_inputs,
+        MemoryCacheState::Cold,
+        OffloadPolicy::Resident,
+        crate::execution_planner::WarmPolicyProposal::inert(legacy_plan.engine_id),
+        fixture_budget(32.0),
+        total_peak,
+        0,
+        &[],
+        None,
+        None,
+    )
+    .expect("legacy PAG admits on spacious host");
+    assert_eq!(
+        legacy_pag.context.predicted_peak_bytes,
+        legacy_base.context.predicted_peak_bytes + pag_surcharge,
+        "active PAG workspace bytes must add onto legacy estimate predicted peak"
+    );
+}
+
+/// Codex PR #3665 P2 regression: MLX minimum-override admission must carry `request_workspace_bytes`
+/// (including `inputs.pag_workspace_bytes`) so a budget between the base minimum and the
+/// PAG-surcharged minimum cannot bypass the memory refusal.
+#[test]
+fn mlx_minimum_override_carries_pag_request_workspace_bytes() {
+    let generator = fixture_generator();
+    let plan = fixture_plan();
+    let base_minimum_bytes = gib_to_bytes(8.0);
+    let pag_surcharge = gib_to_bytes(2.0);
+    let surcharged_minimum_bytes = base_minimum_bytes + pag_surcharge;
+    let total_peak = gib_to_bytes(24.0);
+
+    let mut pag_inputs = fixture_inputs(1024, 1024);
+    pag_inputs.pag_workspace_bytes = pag_surcharge;
+
+    let minimum = crate::admission::ComputedMinimum {
+        job_kind: crate::admission::MinimumJobKind::Image,
+        model_id: "fixture_model".to_owned(),
+        tier: "q4".to_owned(),
+        backend: "mlx".to_owned(),
+        domain: crate::admission::BudgetDomain::UnifiedMemory,
+        minimum_bytes: base_minimum_bytes,
+        basis: crate::admission::EvidenceBasis::Measured,
+        source_anchor_id: Some("fixture:mlx:q4:optimized".to_owned()),
+        optimized_strategy: MemoryStrategy::BoundedDecode,
+        optimized_parameters: gen_core::MemoryStrategyParameters::default(),
+        reserve_rule: crate::admission::MinimumReserveRule::BackendDefault,
+        exact_replay_pinned: false,
+        unpriced_overlay: false,
+    };
+
+    // Budget = 9 GiB effective (11 GiB total - 2 GiB reserve): strictly above base minimum (8 GiB)
+    // but below PAG-surcharged minimum (10 GiB). Must REFUSE.
+    let between_budget = MemoryBudget {
+        total_bytes: gib_to_bytes(11.0),
+        committed_bytes: 0,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: gib_to_bytes(2.0),
+    };
+    let refused = evaluate_request_with_budget_using_bundle_and_minimum(
+        &generator,
+        &plan,
+        &pag_inputs,
+        MemoryCacheState::Cold,
+        OffloadPolicy::Resident,
+        crate::execution_planner::WarmPolicyProposal::inert(plan.engine_id),
+        between_budget,
+        total_peak,
+        0,
+        &[],
+        None,
+        None,
+        Some(&minimum),
+        None,
+    );
+    assert!(
+        refused.is_err(),
+        "budget between base minimum (8 GiB) and PAG-surcharged minimum (10 GiB) must refuse"
+    );
+
+    // Budget = 10 GiB + 1 B effective (12 GiB + 1 B total - 2 GiB reserve): covers base + PAG.
+    // Must ADMIT via minimum override with admitted/predicted peak equal to base + PAG.
+    let covering_budget = MemoryBudget {
+        total_bytes: gib_to_bytes(12.0) + 1,
+        committed_bytes: 0,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: gib_to_bytes(2.0),
+    };
+    let admitted = evaluate_request_with_budget_using_bundle_and_minimum(
+        &generator,
+        &plan,
+        &pag_inputs,
+        MemoryCacheState::Cold,
+        OffloadPolicy::Resident,
+        crate::execution_planner::WarmPolicyProposal::inert(plan.engine_id),
+        covering_budget,
+        total_peak,
+        0,
+        &[],
+        None,
+        None,
+        Some(&minimum),
+        None,
+    )
+    .expect("budget covering base minimum + PAG workspace must admit");
+    assert_eq!(admitted.admitted_peak_bytes, surcharged_minimum_bytes);
+    assert_eq!(
+        admitted.context.predicted_peak_bytes,
+        surcharged_minimum_bytes
     );
 }

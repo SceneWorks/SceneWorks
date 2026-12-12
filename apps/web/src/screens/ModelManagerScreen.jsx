@@ -1,7 +1,13 @@
 import { useStableActions } from "./modelManager/memo.js";
+import { cachedModelCatalog } from "../portableModelFacts.js";
 import { ModelCard } from "./modelManager/ModelCard.jsx";
 import { LoraRow } from "./modelManager/LoraRow.jsx";
 import { LoraImportPanel } from "./modelManager/LoraImportPanel.jsx";
+import { RefModImport } from "../components/RefModImport.jsx";
+import { RefModLibrary } from "../components/RefModLibrary.jsx";
+import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
+import { useStudioLaunchOnce } from "../hooks/useStudioLaunchOnce.js";
+import { completedRefModJobsKey, refModMatches } from "../refMods.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { installJobStatusLabel } from "../yue2Policy.js";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
@@ -11,7 +17,7 @@ import { ModelComponentDetails } from "../components/ModelComponentDetails.jsx";
 import { ImportedCheckpointSurface } from "../components/ImportedCheckpointSurface.jsx";
 import { licenseComponentForModel } from "../data/bundledLicenses.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
-import { WAN_MOE_PAIRED_LORA_MODEL_IDS, terminalStatuses } from "../constants.js";
+import { terminalStatuses } from "../constants.js";
 import { hasPresentCredential, loadCredentials } from "../credentials.js";
 import {
   extractFamilies,
@@ -23,7 +29,12 @@ import {
   presetLoras,
 } from "../presetUtils.js";
 import { useAppContext } from "../context/AppContext.js";
-import { DEFAULT_MAC_CAPABILITIES, macModelBlock } from "../macGating.js";
+import {
+  DEFAULT_CAPABILITIES,
+  modelBlock,
+  servedBackend,
+  wanPairedLoraAvailable,
+} from "../modelEligibility.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { formatBytes, formatTierBytes, downloadSizeText } from "../formatting.js";
 import {
@@ -48,16 +59,12 @@ import {
   requiresLicenseAcknowledgment,
 } from "../licenseAcknowledgment.js";
 import { hostMemoryGbForBackend } from "../hostMemory.js";
-import { tierLabel } from "../quantTier.js";
-import {
-  blanketFloorGb,
-  lightestInstallableTier,
-  suggestTier,
-  tierFits,
-  sdxlCudaMemoryEstimate,
-} from "../tierSuggestion.js";
+import { endpointEstimate, memoryLane, suggestTier, tierFits, tierLabel } from "../quantTier.js";
 import { RETIRED_MODEL_CAPABILITIES, capabilityLabel } from "../modelCapabilities.js";
 import { CheckpointImportPanel } from "../components/CheckpointImportPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { modelsHelp } from "./modelManager/models.help.js";
 import {
   describeRefusal,
   fetchLibraryRoots,
@@ -267,8 +274,8 @@ function deleteResultText(result, name) {
 // highest first) so the panel lists the biggest/best at the top. `suggestTier` already orders on
 // this basis; we surface the same order to the user. Each entry is the raw `variants[]` object.
 // "training" (sc-8797) is the extra flat-diffusers LoRA-training-base artifact a tiered model can
-// host (lens on macOS); it renders last so the quant tiers stay the visual focus. It is not in
-// tierSuggestion's fidelity list, so it is never the suggested/preselected download.
+// host; it renders last so the quant tiers stay the visual focus. It is not in
+// API-served suggestion order, so it is never the suggested/preselected download.
 const TIER_DISPLAY_ORDER = ["bf16", "q8", "q4", "training"];
 
 function orderedMatrixVariants(model) {
@@ -383,7 +390,7 @@ function ModelTierDownloadPanel({
           // (e.g. bf16 on a small Mac) is flagged. Advisory only — SUGGEST-NEVER-WITHHOLD (epic 8506
           // decision 1) keeps every tier's checkbox enabled regardless.
           const overBudget = !tierFits(variant, unifiedMemoryGb, { backend, model });
-          const endpoint = sdxlCudaMemoryEstimate(model, tier, backend);
+          const endpoint = endpointEstimate(model, tier, backend);
           // A torn tier: the cache holds SOME of this tier's declared files but not all. Distinct from
           // both "installed" and "not installed" (sc-12279).
           const incomplete = !installed && variant.cacheState === "incomplete";
@@ -519,6 +526,11 @@ function ModelTierDownloadPanel({
           );
         })}
       </ul>
+      {variants.some((variant) => !tierFits(variant, unifiedMemoryGb, { backend, model })) ? (
+        <p className="helper-copy">
+          <HelpLink anchor="warnings-before-you-start" topic="memory-admission">What “may exceed memory” means</HelpLink>
+        </p>
+      ) : null}
       <div className="model-tier-actions">
         <button
           type="button"
@@ -587,6 +599,7 @@ export function ModelManagerScreen() {
     token = "",
     loras,
     models,
+    modelCatalogStatus,
     jobAction,
     setActiveView,
     deleteLora: deleteLoraAction,
@@ -597,11 +610,19 @@ export function ModelManagerScreen() {
     createModelConvertJob,
     createLoraImportJob,
     updateLora,
+    promoteLora: promoteLoraAction,
     fetchLoraEmbeddedTags,
     createModelImportJob,
     presets: recipePresets = [],
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
+    studioLaunch,
+    sendRefModToVideo,
+    sendRefModToImage,
+    openRefModCreation,
   } = useAppContext();
+  const staleCatalog = modelCatalogStatus === "error" ? cachedModelCatalog() : null;
+  const staleCatalogAgeMinutes = Number.isFinite(staleCatalog?.savedAt)
+    ? Math.max(0, Math.floor((Date.now() - staleCatalog.savedAt) / 60000)) : null;
   // Third-party LyCORIS now applies on every MLX provider (epic 3641), so the LyCORIS upload is no
   // longer Mac-gated.
   const onCancelJob = (job) => jobAction(job, "cancel");
@@ -661,6 +682,8 @@ export function ModelManagerScreen() {
   const [loraEditError, setLoraEditError] = useState("");
   const [deletingItem, setDeletingItem] = useState("");
   const [deleteMessage, setDeleteMessage] = useState({ tone: "neutral", text: "" });
+  const [promotingLora, setPromotingLora] = useState("");
+  const promotionGuardRef = useRef(false);
   // Resolved-model hot cache (epic 19703, sc-19711). ONE status read backs every card's local-copy
   // block: on mount, after each keep/remove, and — only while the store is still working on an
   // entry — on a bounded cadence, so a copy in flight visibly converges instead of freezing at
@@ -678,12 +701,26 @@ export function ModelManagerScreen() {
   // action outcome cannot clobber a standing explanation, and vice versa.
   // Tabbed interface (epic 10309): the active tab, the tab to restore when a search
   // clears, and the persistent search query. Every model now renders as an always-open
-  // card, so the old per-row expand state is gone. Tabs: image | video | utility | lora,
+  // card, so the old per-row expand state is gone. Tabs: image | video | utility | lora | refmod,
   // plus a transient "search" tab that only exists while `search` is non-empty.
-  const [activeTab, setActiveTab] = useState("image");
+  // Back from Help returns to this tab (E4); the search tab exists only with its query, so not
+  // to that one.
+  const restoredTab = useRestoredSubView(modelsHelp, "tab");
+  const [activeTab, setActiveTab] = useState(restoredTab && restoredTab !== "search" ? restoredTab : "image");
   const [checkpointRepairRequest, setCheckpointRepairRequest] = useState(null);
   const [prevTab, setPrevTab] = useState("image");
   const [search, setSearch] = useState("");
+  // "Manage RefMods" in a studio opens this page on its RefMods tab.
+  useStudioLaunchOnce(
+    studioLaunch,
+    (launch) => launch.view === "Models" && Boolean(launch.tab),
+    (launch) => {
+      setSearch("");
+      setActiveTab(launch.tab);
+    },
+  );
+  const projectId = activeProject?.id ?? "";
+  const refModCatalog = useRefModCatalog({ token, refreshKey: completedRefModJobsKey(jobs), projectId });
   // Typing into search auto-switches to the transient Search Results tab (remembering the
   // tab we came from); clearing it restores that tab. Clicking a tab just sets it.
   const handleSearchChange = (event) => {
@@ -698,7 +735,7 @@ export function ModelManagerScreen() {
     }
   };
   const hostMemory = useHostMemory();
-  const memoryBackend = macCapabilities?.macGatingActive ? "mlx" : "candle";
+  const memoryBackend = servedBackend(macCapabilities);
   const unifiedMemoryGb = hostMemoryGbForBackend(hostMemory, memoryBackend);
   // "Update" orchestration for convert-at-install models (epic 10285): re-download the newer
   // source checkpoint, then auto-fire the re-convert once that download completes. Maps a model id
@@ -730,7 +767,7 @@ export function ModelManagerScreen() {
     : [];
   const showBaseModelSelect = Boolean(baseModelFamily && baseModelOptions.length);
   const ltxBaseModelRequired = importForm.family === "ltx-video";
-  const isMoeBaseModel = WAN_MOE_PAIRED_LORA_MODEL_IDS.has(importForm.baseModel);
+  const isMoeBaseModel = wanPairedLoraAvailable(baseModelOptions.find((model) => model.id === importForm.baseModel));
   const showSecondaryFileSlot = isMoeBaseModel && importForm.mode === "file";
   const moeMissingSecondary = showSecondaryFileSlot && Boolean(importForm.file) && !importForm.secondaryFile;
 
@@ -1192,7 +1229,6 @@ export function ModelManagerScreen() {
       RETIRED_MODEL_CAPABILITIES={RETIRED_MODEL_CAPABILITIES}
       audioCapabilityChips={audioCapabilityChips}
       availabilityBadge={availabilityBadge}
-      blanketFloorGb={blanketFloorGb}
       cacheBusyKey={localCopies.some((entry) => entry.cacheKey === cacheBusyKey) ? cacheBusyKey : ""}
       cacheConvergenceStalled={cacheConvergenceStalled && localCopies.some(isTransitionalEntry)}
       cacheEligibilityBadge={cacheEligibilityBadge}
@@ -1216,13 +1252,13 @@ export function ModelManagerScreen() {
       isTransitionalEntry={isTransitionalEntry}
       licenseAcknowledged={licenseAcks[model.id] === true}
       licenseComponentForModel={licenseComponentForModel}
-      lightestInstallableTier={lightestInstallableTier}
       linkedCorrection={linkedCorrection}
       linkedStatus={linkedStatus}
       localCopiesEnabled={localCopiesEnabled}
       macCapabilities={macCapabilities}
-      macModelBlock={macModelBlock}
+      modelBlock={modelBlock}
       memoryBackend={memoryBackend}
+      memoryLane={memoryLane}
       mlxStatusText={mlxStatusText}
       localCopies={localCopies}
       cacheKnown={Boolean(modelCache) && !modelCache.error}
@@ -1327,6 +1363,8 @@ export function ModelManagerScreen() {
       onDownloadLora={onDownloadLora}
       onOpenQueue={stable.onOpenQueue}
       onUpdateLora={onUpdateLora}
+      onPromoteLora={promoteLoraAction ? stable.promoteLora : undefined}
+      promoting={promotingLora === loraEditKey(lora)}
       saveEditLora={stable.saveEditLora}
       savingLora={isEditing && savingLora}
       setLoraEditDraft={setLoraEditDraft}
@@ -1336,10 +1374,30 @@ export function ModelManagerScreen() {
     />;
   }
 
+  async function promoteLora(lora) {
+    if (!promoteLoraAction || promotionGuardRef.current) return;
+    promotionGuardRef.current = true;
+    try {
+      if (!(await appConfirm({
+        title: "Promote LoRA to global?",
+        message: `Make “${lora.name ?? lora.id}” available in every workspace? Its adapter files will be copied to the global library.`,
+        confirmLabel: "Promote to global", cancelLabel: "Cancel",
+      }))) return;
+      setPromotingLora(loraEditKey(lora));
+      await promoteLoraAction(lora);
+      setDeleteMessage({ tone: "success", text: "LoRA promoted to global. It is now available in every workspace." });
+    } catch (error) {
+      setDeleteMessage({ tone: "error", text: error.message });
+    } finally {
+      promotionGuardRef.current = false;
+      setPromotingLora("");
+    }
+  }
+
   const stable = useStableActions({
     onCancelJob, onResumeDownloadJob, onFreshDownloadJob, onDownloadVariant, onOpenQueue,
     deleteModel, deleteModelVariant, deleteLora, handleUpdateModel, relinkLinkedModel, rescanLinkedModel,
-    removeLocalCopy, toggleKeepLocalCopy, startEditLora, cancelEditLora, saveEditLora, importLora,
+    removeLocalCopy, toggleKeepLocalCopy, startEditLora, cancelEditLora, saveEditLora, importLora, promoteLora,
   });
 
   // --- Tabbed interface derivation (epic 10309) ---
@@ -1348,6 +1406,7 @@ export function ModelManagerScreen() {
   // When search is cleared but the transient Search tab is still nominally active, fall back
   // to the tab we came from (handleSearchChange normally does this; this guards other paths).
   const effectiveTab = activeTab === "search" && !hasSearch ? prevTab || "image" : activeTab;
+  useHelpSubView(modelsHelp, { tab: effectiveTab });
 
   // Family filter applies to models via their LoRA-compatibility families (the same union the
   // dropdown is built from) and to LoRAs via matchesFamily — so a selected token never hides
@@ -1414,7 +1473,15 @@ export function ModelManagerScreen() {
       ),
     [hasSearch, query, visibleLoras],
   );
-  const searchTotalCount = searchModelMatches.length + searchLoraMatches.length;
+  // A RefMod has no family of its own: it belongs to the families of the models that take RefMods.
+  const visibleRefMods =
+    familyFilter === "all" ||
+    models.some((model) => model.limits?.maxRefMods && modelLoraFamilies(model).includes(familyFilter))
+      ? refModCatalog.refMods
+      : [];
+  const searchRefModMatches = visibleRefMods.filter((refMod) => refModMatches(refMod, query));
+  const refModImportJobs = jobs.filter((job) => job.type === "ref_mod_import" && job.status !== "completed");
+  const searchTotalCount = searchModelMatches.length + searchLoraMatches.length + searchRefModMatches.length;
 
   // Tab definitions — counts are TOTALS per type (not the filtered view). The transient Search
   // Results tab is appended only while a search is active; its badge is the live match count.
@@ -1422,16 +1489,18 @@ export function ModelManagerScreen() {
     const definitions = [
       ...MODEL_TAB_TYPES.map(([type, label]) => [type, label, modelTypeCounts[type]]),
       ["lora", "LoRAs", loras.length],
+      ["refmod", "RefMods", refModCatalog.refMods.length],
     ];
     if (hasSearch) {
       definitions.push(["search", "⌕ Search Results", searchTotalCount]);
     }
     return definitions;
-  }, [hasSearch, loras.length, modelTypeCounts, searchTotalCount]);
+  }, [hasSearch, loras.length, modelTypeCounts, refModCatalog.refMods.length, searchTotalCount]);
 
   const isSearchTab = effectiveTab === "search";
   const isLoraTab = effectiveTab === "lora";
-  const isModelTab = !isSearchTab && !isLoraTab;
+  const isRefModTab = effectiveTab === "refmod";
+  const isModelTab = !isSearchTab && !isLoraTab && !isRefModTab;
 
   // A model type panel: an accent Recommended band (when any recommended match) over an
   // "All {type} models" grid of the rest. Both filtered by the active search + family.
@@ -1507,13 +1576,29 @@ export function ModelManagerScreen() {
     );
   }
 
-  // The transient Search Results tab: cross-type model matches grouped by type, then a LoRA
-  // section using the shared row. Only non-empty groups render.
+  function renderRefMods(refMods, emptyLabel) {
+    return (
+      <RefModLibrary
+        emptyLabel={emptyLabel}
+        error={refModCatalog.error}
+        onReuseRecipe={openRefModCreation}
+        onUse={sendRefModToVideo}
+        onUseInImage={sendRefModToImage}
+        refMods={refMods}
+        reload={refModCatalog.reload}
+        status={refModCatalog.status}
+        token={token}
+      />
+    );
+  }
+
+  // The transient Search Results tab: cross-type model matches grouped by type, then the LoRAs and
+  // RefMods that match, in their own rows. Only non-empty groups render.
   function renderSearchTabPanel() {
     const groups = MODEL_TAB_TYPES
       .map(([type, label]) => ({ label, items: modelGroupsByType[type].activeModels }))
       .filter((group) => group.items.length > 0);
-    const isEmpty = groups.length === 0 && searchLoraMatches.length === 0;
+    const isEmpty = searchTotalCount === 0;
     return (
       <div className="models-tab-panel">
         {groups.map((group) => (
@@ -1534,13 +1619,28 @@ export function ModelManagerScreen() {
             <div className="lora-list">{searchLoraMatches.map((lora) => renderLoraRow(lora))}</div>
           </div>
         ) : null}
-        {isEmpty ? <div className="models-empty">No models or LoRAs match &ldquo;{search}&rdquo;.</div> : null}
+        {searchRefModMatches.length ? (
+          <div className="models-section">
+            <div className="models-section-heading">
+              <h3>RefMods</h3>
+              <span>{searchRefModMatches.length}</span>
+            </div>
+            {renderRefMods(searchRefModMatches)}
+          </div>
+        ) : null}
+        {isEmpty ? <div className="models-empty">No models, LoRAs or RefMods match &ldquo;{search}&rdquo;.</div> : null}
       </div>
     );
   }
 
   return (
     <section className="page-frame models-surface">
+      {staleCatalog?.entries.length ? (
+        <aside className="inline-warning" role="status">
+          <p>Server unavailable. Model availability saved on this device {staleCatalogAgeMinutes === null ? "at an unknown time" : `${staleCatalogAgeMinutes} minutes ago`} is for reference only; reconnect to check current options and installation.</p>
+          <p>{staleCatalog.entries.slice(0, 12).map((entry) => `${entry.name ?? entry.id}: ${entry.installState ?? "unknown"}`).join(" · ")}{staleCatalog.entries.length > 12 ? ` · ${staleCatalog.entries.length - 12} more cached models` : ""}</p>
+        </aside>
+      ) : null}
       {licenseAckError ? <p role="alert" className="inline-warning">{licenseAckError}</p> : null}
       <WorkPanel>
         <div className="models-tabbar">
@@ -1680,7 +1780,53 @@ export function ModelManagerScreen() {
             ) : localLoraImportJobs.length ? null : loras.length && familyFilter !== "all" ? (
               <div className="models-empty">No user LoRAs match {familyFilter}.</div>
             ) : (
-              <div className="models-empty">No user LoRAs yet — import one above.</div>
+              <div className="models-empty">
+                No user LoRAs yet — import one above.{" "}
+                <HelpLink anchor="import-lora" topic="models">How to import a LoRA</HelpLink>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {isRefModTab ? (
+        <div className="models-tab-panel">
+          <div className="models-accent-band">
+            <div className="models-accent-band-head">
+              <span className="models-accent-dot" aria-hidden="true" />
+              <p className="eyebrow">Import RefMods</p>
+              <span className="models-accent-band-caption">Add MiniMax-H3 RefMods from files, a folder, Hugging Face or a URL</span>
+            </div>
+            <RefModImport alwaysOpen projectId={projectId} reload={refModCatalog.reload} token={token} />
+          </div>
+          {refModImportJobs.length ? (
+            <div className="lora-import-progress">
+              <strong>RefMod imports in progress</strong>
+              <div className="local-job-stack">
+                {refModImportJobs.map((job) => (
+                  <WorkerProgressCard job={job} key={job.id} onCancel={onCancelJob} onOpenQueue={stable.onOpenQueue} />
+                ))}
+              </div>
+            </div>
+          ) : null}
+          <div className="models-section">
+            <div className="models-section-heading">
+              <h3>Saved RefMods</h3>
+              <span>{visibleRefMods.length}</span>
+              {openRefModCreation ? (
+                <button className="refmod-text-button" onClick={() => openRefModCreation()} type="button">
+                  Create one in Training Studio
+                </button>
+              ) : null}
+            </div>
+            {renderRefMods(
+              visibleRefMods,
+              refModCatalog.refMods.length ? `No RefMods match ${familyFilter}.` : (
+                <>
+                  No RefMods yet — import one above, or create one in Training Studio.{" "}
+                  <HelpLink anchor="import-refmods" topic="models">How to import RefMods</HelpLink>
+                </>
+              ),
             )}
           </div>
         </div>

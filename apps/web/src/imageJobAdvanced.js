@@ -1,8 +1,9 @@
-import { isMossImage, isMossEdit, mossWireOptions, mossAccelerated, buildMossEditJobAdvanced } from "./mossImage.js";
+import { isIdeogram46, ideogram46Advanced } from "./ideogram46.js";
+import { isMossImage, isMossEdit, mossWireOptions, mossAccelerated, mossFourStep, mossFlowSampling, buildMossEditJobAdvanced } from "./mossImage.js";
 import { buildStructuredPromptRecipe } from "./ideogramCaption.js";
-import { tierQuantize, isConvRotTier, isNvfp4Tier, isFp8rTier } from "./quantTier.js";
+import { tierQuantize, isConvRotTier, isNvfp4Tier, isFp8rTier, isW4a8Tier, sourcePrecisionLabel } from "./quantTier.js";
 import { modelSupportsAlphaOutput } from "./qwenAlpha.js";
-import { isFlux3LayoutModel } from "./flux3Layout.js";
+import { isFlux3ImageModel } from "./modelEligibility.js";
 
 // sc-8854 (F-052): pure builder for the Image Studio job's `advanced` payload. Extracted
 // verbatim from ImageStudio.submit() — the ~110-line object literal that assembled the
@@ -19,7 +20,6 @@ import { isFlux3LayoutModel } from "./flux3Layout.js";
 export function buildImageJobAdvanced(state) {
   const {
     resolution,
-    model,
     flux3Layout,
     flux3ReferenceIds,
     // Structured-prompt recipe round-trip (sc-6147).
@@ -37,6 +37,23 @@ export function buildImageJobAdvanced(state) {
     // caption-overflow policy (`"default"` = the checkpoint's own).
     cfgInterval,
     captionOverflow,
+    // SW-7106: MiniMax-H3-Image's sampler block, already resolved by the studio (null for every
+    // other model).
+    h3ImageSampler,
+    // SW-7180: Perturbed-Attention Guidance block (`{ scale, layers?, start?, stop?, adaptiveScale? }`),
+    // already resolved by the studio (`null` / `undefined` when off or unsupported).
+    pag,
+    nag,
+    // SW-6942: Two-phase low-resolution start recipe (`{ version: 1, k, scale }`), already resolved
+    // by the studio (`null` / `undefined` when off or unsupported).
+    lowResStart,
+    // SW-7048: Versioned chained denoise pass specification (`{ version: 1, passes: [...] }`),
+    // already resolved by the studio (`null` / `undefined` when off or unsupported).
+    chainedDenoisePasses,
+    // SW-7444 / OPT-17: explicit user opt-in diffusion step caching (`{ enabled: true, strategy,
+    // threshold?, firstStepsToKeep?, lastStepsToKeep?, maxConsecutiveSkips? }`), already resolved
+    // by the studio (`null` / `undefined` when off or unsupported).
+    stepCache,
     // Step / guidance overrides.
     stepsOverride,
     guidanceOverride,
@@ -47,6 +64,9 @@ export function buildImageJobAdvanced(state) {
     defaultTextEncoderId,
     // Flash attention (sc-3674).
     flashAttn,
+    // SW-6132: lossy CUDA attention opt-in (`{ int8 }` / `{ sol: { topkRatio } }`), already resolved
+    // by the studio (`null` / `undefined` when off, unsupported, or not on candle).
+    lossyAttention,
     // Caption upsampling (sc-6135).
     promptEnhance,
     enhancePrompt,
@@ -55,9 +75,9 @@ export function buildImageJobAdvanced(state) {
     // from an alpha-capable model can never leak onto one that would refuse it.
     selectedModel,
     transparentBackground,
-    // Boogu precision (sc-6568) + quant-tier A/B (sc-8515).
-    precisionToggle,
-    bf16Precision,
+    // Generation quant-tier selection.
+
+
     showTierPicker,
     quantTier,
     tierExplicit,
@@ -80,6 +100,7 @@ export function buildImageJobAdvanced(state) {
     // img2img reference-guided generation (epic 8588 slice A, sc-8593).
     supportsImg2img,
     img2imgReferenceAssetId,
+    imageReferenceDetails,
     img2imgStrength,
     // Krea "text style" tap-reweight gain (sc-11878).
     supportsTextStyle,
@@ -109,14 +130,23 @@ export function buildImageJobAdvanced(state) {
     multiPhaseActive,
     phases,
   } = state;
+  const selectablePrecision = !sourcePrecisionLabel(selectedModel);
+  const { enhancePrompt: ideogramEnhancePrompt, enhanceMaxTokens, enhanceTemperature, ideogram46 } =
+    isIdeogram46(selectedModel ?? state.model) ? ideogram46Advanced(state.ideogram46) : {};
 
-  const moss = isMossImage(state.model ?? selectedModel?.id);
-  const mossEdit = isMossEdit(state.model ?? selectedModel?.id, mode);
+  const moss = isMossImage(selectedModel ?? state.model);
+  const mossEdit = isMossEdit(selectedModel ?? state.model, mode);
   const editAdvanced = mossEdit ? buildMossEditJobAdvanced(state) : null;
-  const dmd = moss && mossAccelerated(state.mossImage);
-  const effectiveSteps = dmd ? state.mossDmdSteps ?? 8 : stepsOverride;
+  const dmd = moss && !mossEdit && mossAccelerated(state.mossImage);
+  const flowTurbo = dmd && mossFlowSampling(state.mossImage);
+  const effectiveSteps = dmd ? state.mossDmdSteps ?? (mossFourStep(state.mossImage) ? 4 : 8) : stepsOverride;
   return {
     ...(appearance ? { appearance, appearancePrompt: appearanceUserPrompt ?? "", appearanceNegativePrompt: appearanceUserNegative ?? "", ...(appearanceUserPromptBatch?.length ? { appearancePromptBatch: appearanceUserPromptBatch } : {}) } : {}),
+    ...(!flowTurbo && pag ? { pag } : {}),
+    ...(nag ? { nag } : {}),
+    ...(lowResStart ? { lowResStart } : {}),
+    ...(chainedDenoisePasses ? { chainedDenoisePasses } : {}),
+    ...(stepCache ? { stepCache } : {}),
     ...(mossEdit ? {
       resolution,
       mossImage: editAdvanced.mossImage,
@@ -132,7 +162,7 @@ export function buildImageJobAdvanced(state) {
     ...(moss ? { mossImage: mossWireOptions(state.mossImage) } : {}),
     ...(dmd && state.mossOrdinarySettings ? { mossOrdinarySettings: state.mossOrdinarySettings } : {}),
     resolution,
-    ...(isFlux3LayoutModel(model) && flux3Layout?.boxes?.length ? {
+    ...(isFlux3ImageModel(selectedModel) && flux3Layout?.boxes?.length ? {
       // Preserve the original document and current attachment order, never a rounded table.
       flux3_layout: flux3Layout,
       flux3_reference_ids: flux3ReferenceIds ?? [],
@@ -155,8 +185,8 @@ export function buildImageJobAdvanced(state) {
     // Configurable sampler / scheduler (epic 1753). Worker registry
     // falls back to model-native when given "default", so emitting the
     // values unconditionally is safe — invalid values are ignored.
-    ...(!dmd && sampler && sampler !== "default" ? { sampler } : {}),
-    ...(!dmd && scheduler && scheduler !== "default" ? { scheduler } : {}),
+    ...((!dmd || flowTurbo) && sampler && sampler !== "default" ? { sampler } : {}),
+    ...((!dmd || flowTurbo) && scheduler && scheduler !== "default" ? { scheduler } : {}),
     // Guidance method (epic 7434). "cfg" is the engine-standard no-op, so it is
     // omitted — keeping existing recipes byte-identical; only a non-default
     // method (CFG++) rides the payload. The worker N3-falls an unadvertised
@@ -175,6 +205,8 @@ export function buildImageJobAdvanced(state) {
       : {}),
     // Caption-overflow policy (sc-25681): "default" (the checkpoint's own) is omitted.
     ...(captionOverflow && captionOverflow !== "default" ? { captionOverflow } : {}),
+    // MiniMax-H3-Image sampler (SW-7106): only a model offering it carries the block.
+    ...(h3ImageSampler ? { h3ImageSampler } : {}),
     // Step / guidance overrides — empty string means "use the model
     // default", which the worker reads off MODEL_TARGETS.
     ...(effectiveSteps !== "" && Number.isFinite(Number(effectiveSteps))
@@ -195,18 +227,15 @@ export function buildImageJobAdvanced(state) {
     // when `advanced.flashAttn` is absent, so the default-on case adds nothing to the payload.
     // Only the candle (Windows/CUDA) SDXL backend reads it; every other backend ignores it.
     ...(moss || flashAttn ? {} : { flashAttn: false }),
+    // SW-6132: only an explicit opt-in rides the request; absent is the exact attention path.
+    ...(lossyAttention ? { lossyAttention } : {}),
     // FLUX.2-dev caption upsampling (sc-6135): emitted only when the model declares the
     // toggle AND it's on (off-by-default; the worker/engine ignore it for other models).
-    ...(promptEnhance && enhancePrompt ? { enhancePrompt: true } : {}),
-    // Boogu precision (sc-6568): emit mlxQuantize:0 (full-precision bf16) only when the model
-    // exposes the precision toggle AND bf16 is selected; the default Q8 emits nothing (the
-    // worker reads manifest mlx.quantize and fetches the `<variant>-bf16/` subfolder on demand).
-    // `!showTierPicker` is a defensive guard: Boogu downloads via `base/`-style subfolder globs
-    // (no `downloads[].variant` keys), so `hasVariantMatrix` — and therefore `showTierPicker` —
-    // is always false for the precisionToggle set; the two controls are disjoint. The guard
-    // makes that invariant load-bearing so a future manifest change can never emit both
-    // mlxQuantize spreads for one model (the tier picker below would win the object-spread
-    // race, but we never render/emit both).
+    ...(ideogram46 ? { enhancePrompt: ideogramEnhancePrompt } : promptEnhance && enhancePrompt ? { enhancePrompt: true } : {}),
+    // Keep the authored keys visible to the workflow-share allow-list audit.
+    ...(enhanceMaxTokens !== undefined ? { enhanceMaxTokens } : {}),
+    ...(enhanceTemperature !== undefined ? { enhanceTemperature } : {}),
+    ...(ideogram46 ? { ideogram46 } : {}),
     // Transparency (sc-24113). Emits `transparentBackground: true` ONLY for a genuine request on
     // an alpha-capable model; an opaque render puts nothing new on the wire, so every existing
     // lane's payload stays byte-identical.
@@ -222,15 +251,13 @@ export function buildImageJobAdvanced(state) {
     ...(transparentBackground && modelSupportsAlphaOutput(selectedModel)
       ? { transparentBackground: true }
       : {}),
-    ...(precisionToggle && bf16Precision && !showTierPicker ? { mlxQuantize: 0 } : {}),
     // Quant-tier A/B (sc-8515) + on-disk tier fidelity (sc-12090): send the resolved tier's
     // mlxQuantize (bf16→0, q8→8, q4→4) whenever the tier state maps to a known quant value —
     // NOT only when the picker is shown. A single installed tier hides the picker, but the tier
     // the state resolved (e.g. q4-only) must still ride the payload so the worker budgets/loads
     // that tier instead of defaulting to q8 against a tier the user never downloaded (#1516). A
-    // non-matrix model keeps `quantTier` empty (`tierQuantize("") === null`), so this stays
-    // disjoint from the Boogu precisionToggle above — no `showTierPicker` guard needed.
-    ...(tierQuantize(quantTier) !== null
+    // non-matrix model keeps `quantTier` empty (`tierQuantize("") === null`), so no tier is emitted.
+    ...(selectablePrecision && tierQuantize(quantTier) !== null
       ? {
           mlxQuantize: tierQuantize(quantTier),
           // sc-10733: mark a DELIBERATE per-(screen, model) tier pick (`tierExplicit` — a persisted
@@ -246,7 +273,7 @@ export function buildImageJobAdvanced(state) {
     // Instead send a distinct `convRot: true` the worker maps to the ConvRot LoadSpec construction
     // (weights = Dir(bf16 snapshot) + text_encoder = File(convrot DiT)). Emitted only when the picker
     // is shown AND the picked tier is int8-convrot — disjoint from the mlxQuantize spread above.
-    ...(showTierPicker && isConvRotTier(quantTier) ? { convRot: true } : {}),
+    ...(selectablePrecision && !isIdeogram46(selectedModel ?? state.model) && showTierPicker && isConvRotTier(quantTier) ? { convRot: true } : {}),
     // NVFP4 tier (sc-11042, epic 11037): like int8-convrot, NVFP4 is NOT a bits-based quant — E2M1
     // elements + FP8-E4M3 block scales, ~4.5 effective bits/weight — so it can't ride `mlxQuantize`
     // (its `tierQuantize` is null, so the spread above omits it and mlxQuantize stays out of the
@@ -258,9 +285,11 @@ export function buildImageJobAdvanced(state) {
     // Emitted ONLY when the picker is shown AND the user explicitly picked nvfp4 — disjoint from both
     // spreads above. This is the SC#5 opt-in at the payload layer: absent this deliberate pick no
     // request ever carries the label, so no q4 render can be silently upgraded to NVFP4 on Blackwell.
-    // FP8R must identify even a single installed tier (including Simple's hidden picker).
-    // Unlike the legacy NVFP4 opt-in, omitting it would request a different dense format.
-    ...(isFp8rTier(quantTier) || ((showTierPicker || tierExplicit) && isNvfp4Tier(quantTier))
+    // FP8R and W4A8 (SW-6135) must identify even a single installed tier (including Simple's hidden
+    // picker). Unlike the legacy NVFP4 opt-in, omitting either would request a different format.
+    ...(selectablePrecision &&
+      ((isIdeogram46(selectedModel ?? state.model) && ["fp8","nf4","int8-convrot"].includes(quantTier)) || isFp8rTier(quantTier) || isW4a8Tier(quantTier) ||
+        ((showTierPicker || tierExplicit) && isNvfp4Tier(quantTier)))
       ? { quantTier } : {}),
     // PiD decoder (epic 7840, sc-7851): emit usePid:true only when the toggle is shown
     // (model PiD-eligible AND checkpoint installed) AND on. The worker swaps the native
@@ -301,6 +330,9 @@ export function buildImageJobAdvanced(state) {
     ...(supportsImg2img && img2imgReferenceAssetId
       ? { strength: img2imgStrength }
       : {}),
+    // Display context survives deletion while the job waits in the queue.
+    ...(mode === "text_to_image" && supportsImg2img && img2imgReferenceAssetId && imageReferenceDetails?.assetId === img2imgReferenceAssetId
+      ? { imageReference: imageReferenceDetails } : {}),
     // Krea "text style" tap-reweight gain (sc-11878): emit advanced.textStyleGain only when the model
     // declares the control AND it's off the 1.0 no-op default — keeps existing recipes byte-identical.
     // The worker clamps to [0.25, 1.75]; candle-gen-krea reweights the Qwen3-VL taps (Krea-only).

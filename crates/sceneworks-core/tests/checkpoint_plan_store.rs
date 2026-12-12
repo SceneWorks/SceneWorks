@@ -715,6 +715,128 @@ fn same_size_replacement_inside_verification_window_refuses_without_persistence(
     assert!(!resolved.layers[0].rehashed);
 }
 
+/// `resolve_hashing_only` resolves a trusted layer without reading it, and refuses, without reading
+/// a byte or refreshing the stamp, a layer that would need a hash the caller does not permit. A
+/// permitted hash then refreshes the stamp exactly as `resolve` does.
+#[test]
+fn resolve_hashing_only_never_reads_a_layer_it_may_not_hash() {
+    let fx = fixture("hashing-only");
+    let file = fx.library_dir.join("kreamania.safetensors");
+    write_krea_native_file(&file, 0x3c);
+    let root = fx.store.approve_root(&fx.library_dir).unwrap();
+    let settled_store = settled(&fx.store);
+    let compiled = settled_store
+        .compile_linked(&root.root_id, "kreamania.safetensors")
+        .unwrap();
+    let never = |_: &Path| false;
+
+    // Trusted stamp: resolves with no hash, even though no hash is permitted.
+    let trusted = settled_store
+        .resolve_hashing_only(&compiled.checkpoint_id, &never)
+        .unwrap();
+    assert!(!trusted.layers[0].rehashed);
+
+    // A new entry with the same bytes (a re-copy) moves the stamp. Not permitted: refused, nothing
+    // read, nothing refreshed — a second refusal proves the stamp was not quietly re-blessed.
+    let bytes = fs::read(&file).unwrap();
+    let staging = fx.library_dir.join("kreamania.safetensors.staging");
+    fs::write(&staging, &bytes).unwrap();
+    fs::rename(&staging, &file).unwrap();
+    for _ in 0..2 {
+        assert!(settled_store
+            .resolve_hashing_only(&compiled.checkpoint_id, &never)
+            .is_err());
+    }
+
+    // Permitted for exactly this file: hashed once, stamp refreshed, then trusted again.
+    let only_this = |path: &Path| path == file;
+    let rehashed = settled_store
+        .resolve_hashing_only(&compiled.checkpoint_id, &only_this)
+        .unwrap();
+    assert!(rehashed.layers[0].rehashed);
+    let again = settled_store
+        .resolve_hashing_only(&compiled.checkpoint_id, &never)
+        .unwrap();
+    assert!(
+        !again.layers[0].rehashed,
+        "the permitted hash refreshed the stamp"
+    );
+}
+
+/// The digest an import proved for a layer seals that layer for loading without reading it again,
+/// and only while the store still trusts the layer's stamp: a changed file attests nothing.
+#[test]
+fn a_trusted_layer_seals_for_load_without_reading_and_a_changed_one_attests_nothing() {
+    let fx = fixture("attest");
+    let file = fx.library_dir.join("kreamania.safetensors");
+    write_krea_native_file(&file, 0x5a);
+    let root = fx.store.approve_root(&fx.library_dir).unwrap();
+    let store = settled(&fx.store);
+    let compiled = store
+        .compile_linked(&root.root_id, "kreamania.safetensors")
+        .unwrap();
+    let canonical = fs::canonicalize(&file).unwrap();
+    let shared =
+        sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(&fx.data_dir);
+    assert!(shared.recorded(&canonical).is_none());
+    let resolved = store
+        .resolve_with_check(&compiled.checkpoint_id, &|| Ok(()))
+        .unwrap();
+    let layer = &resolved.layers[0];
+    let attestation = store
+        .attest_resolved_layer(&resolved, layer)
+        .expect("a trusted stamp attests the import's digest");
+    let expected = format!(
+        "sha256:{}",
+        layer
+            .layer
+            .source
+            .content_digest()
+            .unwrap()
+            .trim_start_matches("sha256:")
+    );
+    assert_eq!(
+        shared.recorded(&canonical).as_deref(),
+        Some(expected.as_str())
+    );
+    let admission_proof = shared
+        .attest_recorded(&canonical, &expected)
+        .expect("the loader can reuse the digest shared with API admission");
+    assert_eq!(
+        admission_proof.content_sha256(),
+        attestation.content_sha256()
+    );
+    let mut work = Vec::new();
+    let pin = gen_core::PinnedWeightsFile::pin_attested_with_progress(
+        &layer.path,
+        &attestation,
+        || Ok(()),
+        |progress| work.push((progress.acquisition, progress.hashed_bytes)),
+    )
+    .unwrap();
+    assert_eq!(
+        work,
+        vec![(gen_core::runtime::ArtifactSealAcquisition::Attested, 0)],
+        "the seal redeems the import's proof without hashing"
+    );
+    let sealed = pin
+        .require_content_sha256_hex()
+        .expect("attested pin carries content sha256");
+    assert_eq!(sealed, sha256_hex(&fs::read(&file).unwrap()));
+
+    // Same size, different bytes: the stamp no longer names this entry, so nothing is attested.
+    let mut bytes = fs::read(&file).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(&file, &bytes).unwrap();
+    assert!(shared.attest_recorded(&canonical, &expected).is_none());
+    assert!(
+        store.attest_resolved_layer(&resolved, layer).is_none(),
+        "a changed layer must be read, never attested"
+    );
+}
+
 #[test]
 fn resolve_verifies_stamps_and_refuses_drifted_or_missing_sources() {
     let fx = fixture("resolve");

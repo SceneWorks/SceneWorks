@@ -1,5 +1,6 @@
 use super::adapters::resolve_adapters;
 use super::admit_conditioning_paths;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::conditioning::load_reference_image;
 use super::conditioning::non_empty;
 use super::conditioning::resolve_character_image_likeness_source;
@@ -14,19 +15,18 @@ use super::pid::resolve_pid_weights;
 use super::resolve_seed;
 use super::sampling::curated_image_menu;
 use super::sampling::normalize_sampling_knob;
-use super::sampling::read_advanced_sampling_knobs;
-use super::sampling::resolve_advanced_or_manifest_f32;
-use super::sampling::resolve_advanced_or_manifest_u32;
-use super::standard_tier_subdir;
+use super::sampling::read_resolved_image_sampling_knobs;
+use super::sampling::resolved_option_or_manifest_f32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items_scored;
-use super::stream::start_gen_stream;
+use super::stream::start_gen_stream_with_cancel;
+use super::GenerationOutput;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
 use super::PulidFlux;
 use super::PulidFluxPaths;
 use super::PulidFluxRequest;
-use crate::advanced;
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
@@ -64,7 +64,7 @@ const PULID_CANDLE_MODEL: &str = "pulid_flux_dev";
 /// ungated `SceneWorks/flux1-dev-mlx` quant-matrix turnkey — the SAME repo `flux_dev` uses — so the
 /// candle PuLID lane consumes the packed q4/q8 + bf16 tiers instead of the gated dense BFL checkpoint
 /// (the candle twin of the MLX repoint, sc-9947). The tier subdir is resolved by
-/// [`resolve_pulid_candle_base`] via [`standard_tier_subdir`]; `candle_gen_pulid`'s `FluxRefBackbone`
+/// [`resolve_pulid_candle_base`] via `standard_tier_subdir`; `candle_gen_pulid`'s `FluxRefBackbone`
 /// packed-detects whichever tier landed.
 const PULID_CANDLE_FLUX_REPO: &str = "SceneWorks/flux1-dev-mlx";
 /// The PuLID-FLUX adapter (IDFormer + the 20 PerceiverAttention CA blocks). Public repo.
@@ -123,12 +123,13 @@ fn pulid_memory_ladder_eligible(request: &ImageRequest, use_pid: bool) -> bool {
 /// App-managed model paths do not have to be named `q4`/`q8`, so directory basenames are never tier
 /// evidence; the packed transformer config is authoritative.
 fn pulid_memory_tier_key(paths: &PulidFluxPaths) -> WorkerResult<&'static str> {
-    let tier = runtime_cuda::providers::pulid::memory_strategy::resolved_numeric_tier(paths)
+    let tier =
+        crate::inference_runtime::cuda::memory_helpers::pulid::memory_strategy::resolved_numeric_tier(
+            paths,
+        )
         .map_err(|error| {
-            WorkerError::Engine(format!(
-                "PuLID-FLUX numeric tier resolution failed: {error}"
-            ))
-        })?;
+        crate::generation_error("PuLID-FLUX numeric tier resolution failed", error)
+    })?;
     match (tier.precision, tier.quant) {
         (gen_core::Precision::Bf16, Some(gen_core::Quant::Q4)) => Ok("q4"),
         (gen_core::Precision::Bf16, Some(gen_core::Quant::Q8)) => Ok("q8"),
@@ -142,7 +143,7 @@ fn pulid_memory_tier_key(paths: &PulidFluxPaths) -> WorkerResult<&'static str> {
 /// Resolve the FLUX.1-dev backbone snapshot for candle PuLID-FLUX: an explicit `modelPath` dir
 /// (advanced or manifest) wins (used verbatim — an app-managed override picks its own layout), else the
 /// HF cache snapshot for the manifest `repo` (default `SceneWorks/flux1-dev-mlx`) descended into the
-/// selected quant-matrix **tier subdir** via [`standard_tier_subdir`] (sc-10103): `bf16/` when the
+/// selected quant-matrix **tier subdir** via `standard_tier_subdir` (sc-10103): `bf16/` when the
 /// request opts out of quant, `q8/` for Q8, else `q4/`. `candle_gen_pulid`'s `FluxRefBackbone`
 /// packed-detects whichever tier landed (or a dense BFL snapshot for a legacy `modelPath`). `None` means
 /// the base is not present locally, so the candle lane refuses the job and no fallback is attempted. Mirrors
@@ -151,19 +152,17 @@ fn resolve_pulid_candle_base(
     request: &ImageRequest,
     settings: &Settings,
 ) -> WorkerResult<Option<PathBuf>> {
-    if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
-        .map(str::to_owned)
-    {
+    if let Some(path) = super::artifact_resolution::model_path_override(request) {
         return resolve_app_managed_model_dir(settings, &path, "PuLID-FLUX modelPath").map(Some);
     }
     let repo = crate::payload::trimmed_string(request.model_manifest_entry.get("repo"))
         .unwrap_or(PULID_CANDLE_FLUX_REPO);
-    Ok(huggingface_snapshot_dir(&settings.data_dir, repo)
-        .map(|root| standard_tier_subdir(&root, request)))
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
+        repo,
+        huggingface_snapshot_dir(&settings.data_dir, repo),
+    ))
 }
 
 /// True when this is a candle-eligible PuLID-FLUX job: the `pulid_flux_dev` model in `character_image`
@@ -179,13 +178,13 @@ pub(super) fn pulid_candle_available(request: &ImageRequest, settings: &Settings
 
 /// Resolve PuLID denoise steps: `advanced.steps` (clamped 1..=80) → manifest `steps` → 30.
 fn pulid_candle_steps(request: &ImageRequest) -> u32 {
-    resolve_advanced_or_manifest_u32(request, "steps", PULID_CANDLE_DEFAULT_STEPS, 1..=80)
+    resolved_option_or_manifest_u32(request, "steps", PULID_CANDLE_DEFAULT_STEPS, 1..=80)
 }
 
 /// Resolve PuLID guidance: `advanced.guidanceScale` → manifest `guidanceScale` → 4.0 (the FLUX.1-dev
 /// guidance-distilled CFG the distilled single forward consumes).
 fn pulid_candle_guidance(request: &ImageRequest) -> f32 {
-    resolve_advanced_or_manifest_f32(
+    resolved_option_or_manifest_f32(
         request,
         "guidanceScale",
         PULID_CANDLE_DEFAULT_GUIDANCE,
@@ -196,8 +195,8 @@ fn pulid_candle_guidance(request: &ImageRequest) -> f32 {
 /// The PuLID identity-strength knob → the provider's `id_weight` (0.0 = the no-id ablation = plain
 /// FLUX). Torch/MLX clamp band 0.0–3.0 (the upstream gradio slider), default 1.0.
 fn pulid_candle_id_weight(request: &ImageRequest) -> f32 {
-    advanced::f32_clamped(
-        &request.advanced,
+    super::sampling::resolved_f32_clamped(
+        request,
         "idWeight",
         PULID_CANDLE_DEFAULT_ID_WEIGHT,
         0.0..=3.0,
@@ -308,7 +307,7 @@ fn pulid_candle_raw_settings(
     guidance: f32,
     id_weight: f32,
 ) -> JsonObject {
-    let mut raw = request.advanced.clone();
+    let mut raw = request.effective_advanced_wire();
     raw.insert("realModelInference".to_owned(), Value::Bool(true));
     raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
     raw.insert("pulidFlux".to_owned(), Value::Bool(true));
@@ -320,6 +319,73 @@ fn pulid_candle_raw_settings(
         Value::String(PULID_CANDLE_ENGINE.to_owned()),
     );
     raw
+}
+
+/// The per-output request numerics of one PuLID-FLUX job. The pre-load planner and the render build
+/// each output's request from this one source, so the plan is compiled from the request it runs.
+struct PulidRequests {
+    width: u32,
+    height: u32,
+    steps: u32,
+    guidance: f32,
+    id_weight: f32,
+    sampler: Option<String>,
+    scheduler: Option<String>,
+    scheduler_shift: Option<f32>,
+    pag: Option<gen_core::PagConfig>,
+    /// PiD opt-in (sc-8044): in lockstep with the `with_pid` load.
+    use_pid: bool,
+}
+
+impl PulidRequests {
+    fn request(
+        &self,
+        seed: i64,
+        prompt: String,
+        preview: &gen_core::PreviewSink,
+        cancel: &gen_core::CancelFlag,
+    ) -> PulidFluxRequest {
+        PulidFluxRequest {
+            prompt,
+            width: self.width,
+            height: self.height,
+            steps: self.steps as usize,
+            guidance: self.guidance,
+            id_weight: self.id_weight,
+            seed: seed as u64,
+            sampler: self.sampler.clone(),
+            scheduler: self.scheduler.clone(),
+            scheduler_shift: self.scheduler_shift,
+            pag: self.pag.clone(),
+            preview: preview.clone(),
+            use_pid: self.use_pid,
+            cancel: cancel.clone(),
+        }
+    }
+}
+
+/// Compile every output's render plan before any weights open (SW-6936): each plan binds the
+/// reference, the request and the resolved load contract, so a request the provider refuses (a
+/// load contract without the overlay it needs, a mixed overlay, an unsupported request) fails the job
+/// here with a payload error instead of after the load.
+fn plan_pulid_outputs(
+    paths: &PulidFluxPaths,
+    spec: &gen_core::LoadSpec,
+    requests: &PulidRequests,
+    work: Vec<(i64, String)>,
+    reference: &Image,
+    cancel: &gen_core::CancelFlag,
+) -> WorkerResult<Vec<gen_core::RenderPlan>> {
+    work.into_iter()
+        .map(|(seed, prompt)| {
+            // Preview never shapes the trajectory; the live sink is bound at generation time.
+            let req = requests.request(seed, prompt, &gen_core::PreviewSink::default(), cancel);
+            crate::inference_runtime::cuda::calibration::pulid::compile_pulid_plan(
+                paths, spec, &req, reference,
+            )
+            .map_err(|error| super::render::preload_plan_error("PuLID-FLUX", error))
+        })
+        .collect()
 }
 
 /// Real candle PuLID-FLUX generation: resolve the reference + weights on the async side, then load the
@@ -338,6 +404,13 @@ pub(super) async fn generate_candle_pulid_stream(
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
+    request
+        .reject_low_res_start("PuLID-FLUX")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_chained_denoise_passes("PuLID-FLUX")
+        .map_err(WorkerError::InvalidPayload)?;
+    let pag = super::sampling::resolve_bespoke_pag(request)?;
     let flux_base = resolve_pulid_candle_base(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("PuLID-FLUX base (FLUX.1-dev) not found".to_owned())
     })?;
@@ -355,7 +428,15 @@ pub(super) async fn generate_candle_pulid_stream(
         reference_id,
         project_path,
     )?;
-    let (adapter, eva, face_dir) = ensure_pulid_candle_weights(api, settings, job).await?;
+    let mut _portable_face_lease = None;
+    let (adapter, eva, face_dir) = if request.portable_aux.has_paths() {
+        let (adapter, eva, face_dir, lease) =
+            crate::portable_aux_sources::bound_pulid_weights_typed(&request.portable_aux)?;
+        _portable_face_lease = Some(lease);
+        (adapter, eva, face_dir)
+    } else {
+        ensure_pulid_candle_weights(api, settings, job).await?
+    };
 
     // Identity-likeness scoring (epic 4406, sc-4411 plain With-Character): the candle PuLID-FLUX lane
     // serves the single-identity `character_image` path (one identity image per seed) and has no
@@ -374,6 +455,7 @@ pub(super) async fn generate_candle_pulid_stream(
         api,
         settings,
         job,
+        &request.portable_aux,
         score_likeness,
         "PuLID-FLUX face-stack staging failed; likeness scores omitted",
     )
@@ -389,7 +471,7 @@ pub(super) async fn generate_candle_pulid_stream(
     // time-shift `mu`). Read + N3-normalize against the shared curated menu. N1: unset ⇒ `None` ⇒ the
     // native euler-over-native-schedule default runs byte-exact.
     let (curated_samplers, curated_schedulers) = curated_image_menu();
-    let (sampler, scheduler, scheduler_shift) = read_advanced_sampling_knobs(&request.advanced);
+    let (sampler, scheduler, scheduler_shift) = read_resolved_image_sampling_knobs(request);
     let sampler = normalize_sampling_knob(
         sampler,
         &curated_samplers,
@@ -446,42 +528,79 @@ pub(super) async fn generate_candle_pulid_stream(
     };
     let tier = pulid_memory_tier_key(&contract_paths)?;
     let pulid_contract =
-        runtime_cuda::providers::pulid::memory_strategy::provider_contract(&contract_paths)
-            .map_err(|error| {
-                WorkerError::Engine(format!("PuLID-FLUX memory contract failed: {error}"))
-            })?;
+        crate::inference_runtime::cuda::memory_helpers::pulid::memory_strategy::provider_contract(
+            &contract_paths,
+        )
+        .map_err(|error| crate::generation_error("PuLID-FLUX memory contract failed", error))?;
     let runtime_overlay_bytes = pulid_contract.asset_facts.overlay_bytes;
-    let strategy_spec = gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(flux_base.clone()))
-        .with_offload_policy(gen_core::OffloadPolicy::Sequential)
-        .with_load_shape(gen_core::LoadShape::DeferredMaterialization);
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let mut strategy_spec =
+        gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(flux_base.clone()))
+            .with_adapters(adapters.clone())
+            .with_offload_policy(gen_core::OffloadPolicy::Sequential)
+            .with_load_shape(gen_core::LoadShape::DeferredMaterialization);
+    strategy_spec.identity = Some(gen_core::IdentityWeights {
+        encoder: Some(gen_core::WeightsSource::File(adapter.clone())),
+        eva: Some(gen_core::WeightsSource::File(eva.clone())),
+        face_dir: Some(gen_core::WeightsSource::Dir(face_dir.clone())),
+    });
+    strategy_spec.pid = pid_weights.clone();
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let predicted_peak = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
         &request.model_manifest_entry,
         tier,
         runtime_overlay_bytes,
     );
-    let artifact_is_certified =
-        candle_certified_artifact_path("flux1_dev", settings, &flux_base, tier)
-            && candle_certified_hf_artifact_path(
-                settings,
-                PULID_CANDLE_ADAPTER_REPO,
-                PULID_CANDLE_ADAPTER_REVISION,
-                Path::new(PULID_CANDLE_ADAPTER_FILE),
-                &adapter,
-            )
-            && candle_certified_hf_artifact_path(
-                settings,
-                PULID_CANDLE_MLX_REPO,
-                PULID_CANDLE_MLX_REVISION,
-                Path::new(PULID_CANDLE_EVA_FILE),
-                &eva,
-            )
-            && candle_artifact_path_matches(
-                &face_dir,
-                &settings.data_dir.join("cache").join("pulid-flux"),
-            );
+    let artifact_is_certified = candle_certified_artifact_path(
+        "flux1_dev",
+        settings,
+        &flux_base,
+        tier,
+        &request.model_manifest_entry,
+    ) && candle_certified_hf_artifact_path(
+        settings,
+        PULID_CANDLE_ADAPTER_REPO,
+        PULID_CANDLE_ADAPTER_REVISION,
+        Path::new(PULID_CANDLE_ADAPTER_FILE),
+        &adapter,
+    ) && candle_certified_hf_artifact_path(
+        settings,
+        PULID_CANDLE_MLX_REPO,
+        PULID_CANDLE_MLX_REVISION,
+        Path::new(PULID_CANDLE_EVA_FILE),
+        &eva,
+    ) && candle_artifact_path_matches(
+        &face_dir,
+        &settings.data_dir.join("cache").join("pulid-flux"),
+    );
+    let pag_workspace_bytes =
+        crate::execution_planner::pag_workspace_bytes(width, height, 1, steps, None, pag.as_ref());
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier,
+        width,
+        height,
+        1,
+        1,
+        runtime_overlay_bytes.saturating_add(pag_workspace_bytes),
+        "character_image",
+        exact_replay_pin.is_some(),
+    );
+    let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+    let live_budget_bytes = raw_budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
     let memory_evaluation = if pulid_memory_ladder_eligible(request, use_pid) {
-        crate::candle_memory_strategy::evaluate_shared_bespoke_image(
+        crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_pag_and_minimum(
             "pulid_flux",
             PULID_CANDLE_MODEL,
             &strategy_spec,
@@ -501,20 +620,33 @@ pub(super) async fn generate_candle_pulid_stream(
             false,
             false,
             raw_budget,
-            raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
+            reserve_gb,
             predicted_peak,
             runtime_overlay_bytes,
             gen_core::MemoryCacheState::Cold,
             pulid_contract,
             crate::candle_memory_strategy::PULID_FLUX_REQUEST_EVIDENCE_REVISION,
+            pag_workspace_bytes,
+            cell_minimum.as_ref(),
         )?
     } else {
         None
     };
+    if let Some(warning) = crate::admission::image::below_minimum_warning_for_candle_budget(
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+        sceneworks_core::admission::MemoryWarningPhase::Claim,
+    ) {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     if let Some(evaluation) = &memory_evaluation {
-        raw_settings.insert(
-            "memoryStrategy".to_owned(),
-            Value::String(format!("{:?}", evaluation.context.selection.strategy)),
+        sceneworks_core::admission::stamp_memory_strategy_rung(
+            &mut raw_settings,
+            evaluation.context.selection.strategy,
+            "candle",
+            None,
+            Some(evaluation.context.predicted_peak_bytes),
         );
         raw_settings.insert(
             "memoryEvidenceRevision".to_owned(),
@@ -522,7 +654,19 @@ pub(super) async fn generate_candle_pulid_stream(
         );
     }
     let memory_context = memory_evaluation.map(|evaluation| evaluation.context);
-    let load_memory_context = memory_context.clone();
+    let requests = PulidRequests {
+        width,
+        height,
+        steps,
+        guidance,
+        id_weight,
+        sampler,
+        scheduler,
+        scheduler_shift,
+        pag,
+        use_pid,
+    };
+    let planning_work = work.clone();
 
     // Conditioning-overlay VRAM admission (sc-16069, epic 15448) — the FLUX.1-dev base held co-resident
     // with PuLID's whole identity stack: the ID adapter, the EVA-CLIP vision tower, the BiSeNet face
@@ -534,21 +678,29 @@ pub(super) async fn generate_candle_pulid_stream(
         let mut overlays = vec![adapter.as_path(), eva.as_path(), face_dir.as_path()];
         overlays.extend(crate::conditioning_fit::pid_paths(pid_weights.as_ref()));
         overlays.extend(adapters.iter().map(|adapter| adapter.path.as_path()));
-        admit_conditioning_paths(
+        if let Some(warning) = admit_conditioning_paths(
             settings,
             "PuLID-FLUX",
             "face-identity encoder stack",
             &flux_base,
             &overlays,
+            cell_minimum.as_ref(),
+            exact_replay_pin.as_ref(),
         )
-        .await?;
+        .await?
+        {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
     }
 
-    let (cancel, rx, blocking) = start_gen_stream(
+    // Admitted `LaneHooks` compatibility bridge (`SW-7058`): pending `inference` adding
+    // `memory_strategy_contract()` / admitted `load_with_memory_context` to `PulidFluxGenerator`,
+    // execute through `PulidFlux::load_with_memory_context_spec` + `generate_with_memory_context*`.
+    let (cancel, rx, blocking) = start_gen_stream_with_cancel(
         job.id.clone(),
         "pulid_flux",
         0,
-        move || {
+        move |planning_cancel| {
             let paths = PulidFluxPaths {
                 flux_base,
                 pulid_weights: adapter,
@@ -556,86 +708,138 @@ pub(super) async fn generate_candle_pulid_stream(
                 face_dir,
                 adapters,
             };
-            let model = match load_memory_context.as_ref() {
-                Some(context) => PulidFlux::load_with_memory_context(&paths, context.clone()),
-                None => PulidFlux::load(&paths),
+            let plans = plan_pulid_outputs(
+                &paths,
+                &strategy_spec,
+                &requests,
+                planning_work,
+                &reference,
+                planning_cancel,
+            )?;
+            if planning_cancel.is_cancelled() {
+                return Err(WorkerError::Canceled(
+                    "PuLID-FLUX generation canceled before load".into(),
+                ));
             }
-            .map_err(|error| WorkerError::Engine(format!("PuLID-FLUX load failed: {error}")))?;
+            let model = match memory_context.as_ref() {
+                Some(context) => PulidFlux::load_with_memory_context_spec(
+                    &paths,
+                    context.clone(),
+                    &strategy_spec,
+                ),
+                None => PulidFlux::load_with_memory_spec(
+                    &paths,
+                    gen_core::GenerationMemory::default(),
+                    &strategy_spec,
+                ),
+            }
+            .map_err(|error| crate::generation_error("PuLID-FLUX load failed", error))?;
             // Attach the optional PiD decoder (sc-8044): `Some` only when opted in AND snapshots cached.
             let model = match &pid_weights {
                 Some(pid) => model.with_pid(pid).map_err(|error| {
-                    WorkerError::Engine(format!("PuLID-FLUX PiD decoder load failed: {error}"))
+                    crate::generation_error("PuLID-FLUX PiD decoder load failed", error)
                 })?,
                 None => model,
             };
+            // Guard the loaded model BEFORE anything below can exit with `?` (a poisoned scorer build
+            // included): a classified fault then forgets it instead of running its destructor.
+            let model = crate::DeviceOwned::new(model);
             // Build the per-job identity-likeness scorer ONCE here (on the blocking thread where the
             // `!Send` face stack is allowed), embedding the source identity face a single time and
             // reusing it across every output (sc-4411 caching AC). `None` ⇒ non-fatal staging /
             // construction failure ⇒ scores omitted; the generation still renders.
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some(source)) => {
-                    crate::face_likeness::build_face_likeness_scorer(dir, source)
+                    crate::face_likeness::build_face_likeness_scorer(dir, source)?
                 }
                 _ => None,
             };
-            Ok((model, reference, scorer))
+            Ok((model, reference, plans, scorer, memory_context, requests))
         },
-        move |(model, reference, scorer), tx, cancel| {
+        move |(model, reference, plans, scorer, memory_context, requests), tx, cancel| {
             drive_gen_items_scored(
-                tx,
+                tx.clone(),
                 work,
-                move |_index, (seed, prompt), preview, on_progress| {
+                move |index, (seed, prompt), preview, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let req = PulidFluxRequest {
-                        prompt,
-                        width,
-                        height,
-                        steps: steps as usize,
-                        guidance,
-                        id_weight,
-                        seed: seed as u64,
-                        sampler: sampler.clone(),
-                        scheduler: scheduler.clone(),
-                        scheduler_shift,
-                        preview: preview.clone(),
-                        // PiD opt-in (sc-8044): in lockstep with the `with_pid` load above.
-                        use_pid,
-                        cancel: cancel.clone(),
-                    };
+                    let req = requests.request(seed, prompt, &preview, &cancel);
+                    let render_plan = plans.get(index).ok_or_else(|| {
+                        WorkerError::Engine(format!(
+                            "PuLID-FLUX: no pre-load render plan for output {index}"
+                        ))
+                    })?;
                     let generated = match memory_context.as_ref() {
-                        Some(context) => model.generate_with_memory_context(
+                        Some(context) => model.generate_with_memory_context_with_execution_report(
                             context,
                             &req,
                             &reference,
+                            render_plan,
                             &mut *on_progress,
                         ),
-                        None => model.generate(&req, &reference, &mut *on_progress),
+                        None => model.generate_with_execution_report(
+                            &req,
+                            &reference,
+                            render_plan,
+                            &mut *on_progress,
+                        ),
                     };
-                    let out = match generated {
-                        Ok(out) => out,
+                    let completed = match generated {
+                        Ok(completed) => completed,
+                        // A poisoned process keeps its fatal class even when cancellation raced it.
+                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
+                            return Err(super::render::generation_error(
+                                "PuLID-FLUX generation failed",
+                                error,
+                            ));
+                        }
                         Err(_) if cancel.is_cancelled() => return Ok(None),
                         Err(error) => {
-                            return Err(WorkerError::Engine(format!(
-                                "PuLID-FLUX generation failed: {error}"
-                            )));
+                            return Err(super::render::generation_error(
+                                "PuLID-FLUX generation failed",
+                                error,
+                            ));
                         }
                     };
+                    let out = match completed.generation.output {
+                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
+                            images.remove(0)
+                        }
+                        _ => {
+                            return Err(WorkerError::Engine(
+                                "PuLID-FLUX returned an incomplete image".into(),
+                            ))
+                        }
+                    };
+                    let mut facts = crate::JsonObject::new();
+                    facts.insert(
+                        "workerExecutionReport".into(),
+                        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
+                    );
+                    super::lane_controls::record_pag_execution_report(
+                        &mut facts,
+                        completed.generation.pag.as_ref(),
+                    );
+                    let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     // Score this finished image against the cached source embedding (sc-4411). The Image
                     // build + pixel clone is paid ONLY when a scorer exists; a non-frontal / no-face result
                     // records an honest detected:false N/A, `None` scorer ⇒ field omitted.
-                    let face_likeness = scorer.as_ref().and_then(|scorer| {
-                        crate::face_likeness::score_generated_image(
-                            Some(scorer),
-                            &Image {
-                                width: out.width,
-                                height: out.height,
-                                pixels: out.pixels.clone(),
-                            },
-                            Some(likeness_source_ref.as_str()),
-                        )
-                    });
+                    let face_likeness = scorer
+                        .as_ref()
+                        .map(|scorer| {
+                            crate::face_likeness::score_generated_image(
+                                Some(scorer),
+                                &Image {
+                                    width: out.width,
+                                    height: out.height,
+                                    pixels: out.pixels.clone(),
+                                },
+                                Some(likeness_source_ref.as_str()),
+                            )
+                        })
+                        .transpose()?
+                        .flatten();
                     Ok(Some((
                         seed,
                         out.width,
@@ -670,6 +874,80 @@ pub(super) async fn generate_candle_pulid_stream(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn conditional_base_prefers_external_model_path_then_the_selected_tier() {
+        super::super::render::flux1_conditional_route_tests::assert_conditional_base_resolution(
+            "PuLID-FLUX (Candle)",
+            json!({
+                "projectId": "p", "model": "pulid_flux_dev", "prompt": "a portrait", "count": 1,
+                "mode": "character_image", "referenceAssetId": "asset_1"
+            }),
+            PULID_CANDLE_FLUX_REPO,
+            resolve_pulid_candle_base,
+        );
+    }
+
+    /// SW-6936: a load contract the provider refuses fails while compiling the pre-load plans, as a
+    /// payload error the job reports, before any weights open.
+    #[test]
+    fn preload_plan_refusals_are_payload_errors_before_load() {
+        let root = tempfile::tempdir().expect("pulid fixture");
+        let base = root.path().join("base");
+        let paths = PulidFluxPaths {
+            flux_base: base.clone(),
+            pulid_weights: root.path().join("pulid.safetensors"),
+            eva_weights: root.path().join("eva.safetensors"),
+            face_dir: root.path().join("face"),
+            adapters: Vec::new(),
+        };
+        let requests = PulidRequests {
+            width: 512,
+            height: 512,
+            steps: 20,
+            guidance: 4.0,
+            id_weight: 1.0,
+            sampler: None,
+            scheduler: None,
+            scheduler_shift: None,
+            pag: None,
+            use_pid: false,
+        };
+        let reference = Image {
+            width: 64,
+            height: 64,
+            pixels: vec![0; 64 * 64 * 3],
+        };
+        let identity = gen_core::IdentityWeights {
+            encoder: Some(gen_core::WeightsSource::File(paths.pulid_weights.clone())),
+            eva: Some(gen_core::WeightsSource::File(paths.eva_weights.clone())),
+            face_dir: Some(gen_core::WeightsSource::Dir(paths.face_dir.clone())),
+        };
+        let base_spec = gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(base.clone()));
+        let mut mixed = base_spec
+            .clone()
+            .with_control(gen_core::WeightsSource::File(paths.pulid_weights.clone()));
+        mixed.identity = Some(identity);
+        for (case, spec) in [
+            ("missing identity overlay", base_spec),
+            ("mixed identity + control", mixed),
+        ] {
+            match plan_pulid_outputs(
+                &paths,
+                &spec,
+                &requests,
+                vec![(7, "a portrait".to_owned())],
+                &reference,
+                &gen_core::CancelFlag::new(),
+            ) {
+                Err(WorkerError::InvalidPayload(message)) => assert!(
+                    message.contains("cannot compile render plan before load"),
+                    "{case}: {message}"
+                ),
+                other => panic!("{case}: expected a pre-load payload refusal, got {other:?}"),
+            }
+        }
+    }
 
     fn request(loras: Value) -> ImageRequest {
         ImageRequest::from_payload(

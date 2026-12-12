@@ -1,16 +1,29 @@
 use super::*;
-use crate::dto::{VectorSampling, MAX_VECTOR_WALL_TIME_MS};
+use crate::dto::VectorSampling;
 
-pub(super) async fn create_generation_job_with_binding(
+#[derive(Default)]
+pub(crate) struct GenerationJobAdmission {
+    pub(crate) initial_status: Option<JobStatus>,
+    pub(crate) download_binding: Option<Value>,
+    pub(crate) job_id: Option<String>,
+    pub(crate) from_image_editor: bool,
+}
+
+pub(crate) async fn create_generation_job_with_binding(
     state: AppState,
     job_type: JobType,
     project_id: Option<String>,
     project_name: Option<String>,
     mut payload: JsonObject,
     requested_gpu: String,
-    admission: (Option<JobStatus>, Option<Value>),
+    admission: GenerationJobAdmission,
 ) -> Result<JobSnapshot, ApiError> {
-    let (initial_status, mut download_binding) = admission;
+    let GenerationJobAdmission {
+        initial_status,
+        mut download_binding,
+        job_id,
+        from_image_editor,
+    } = admission;
     model_sources::ensure_runtime_model_sources(&state, &job_type, &mut payload).await?;
     // sc-26687 / sc-26690: freeze the server-trusted provenance of the checkpoint this job
     // admitted, in the SAME transaction that enqueues it, so a later re-import or rescan cannot
@@ -47,6 +60,12 @@ pub(super) async fn create_generation_job_with_binding(
         .get("modelManifestEntry")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
+    if let Some(kind) = sceneworks_core::request_validation::kind_for_job(&job_type) {
+        let facts = sceneworks_core::request_validation::facts_for_job(&job_type, &payload);
+        sceneworks_core::request_validation::validate(kind, &payload, &facts)
+            .map_err(ApiError::from)?;
+    }
+    admit_lossy_attention_enqueue(&state, &job_type, &payload)?;
     validate_expected_imported_model_reference(&payload, entry, model_provenance.as_ref())?;
     // Freeze the admitted selection for retry/duplicate too, including requests that were not
     // themselves replays. A later same-id catalog rebind must not change their weights.
@@ -56,8 +75,44 @@ pub(super) async fn create_generation_job_with_binding(
     if let Some(binding) = download_binding.as_mut().and_then(Value::as_object_mut) {
         binding.insert("payload".to_owned(), json!(payload));
     }
+    // SW-7417 (MMA-1 / E4): compute the catalog-only minimum against host capacity BEFORE
+    // `capture_portable_model_binding` touches any installed model file. Never refuses; attaches
+    // any below-capacity warning to the created job record and submit response.
+    let memory_warning =
+        crate::jobs::evaluate_submit_memory_warning(&state, &job_type, &payload, &requested_gpu)
+            .await?;
+    let portable_binding =
+        if let Some((_, parent_binding)) = vector_replay_raster_source(&state, &payload).await? {
+            let frozen = serde_json::from_value(parent_binding).map_err(|error| {
+                ApiError::bad_request(format!("Invalid recorded vector source binding: {error}"))
+            })?;
+            Some(
+                crate::portable_admission::derive_vector_raster_child_binding(
+                    &state,
+                    &job_type,
+                    &payload,
+                    &requested_gpu,
+                    &frozen,
+                )
+                .await?,
+            )
+        } else {
+            crate::portable_admission::capture_portable_model_binding(
+                &state,
+                &job_type,
+                &payload,
+                &requested_gpu,
+            )
+            .await?
+        }
+        .map(|binding| {
+            serde_json::to_value(binding).map_err(|error| {
+                ApiError::internal(format!("Serialize portable model binding: {error}"))
+            })
+        })
+        .transpose()?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        store.create_job_with_download_binding(
+        store.create_job_with_portable_binding_once(
             CreateJob {
                 job_type,
                 project_id,
@@ -68,14 +123,18 @@ pub(super) async fn create_generation_job_with_binding(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status,
+                memory_warning,
             },
             model_provenance.as_ref(),
             download_binding.as_ref(),
+            portable_binding.as_ref(),
+            job_id.as_deref(),
+            from_image_editor,
         )
     })
     .await?;
-    publish(&state, "job.updated", &job);
-    publish_queue(&state).await?;
+    publish(&state, "job.updated", &public_job_snapshot(job.clone()));
+    request_queue_publish(&state);
     Ok(job)
 }
 
@@ -123,6 +182,58 @@ pub(crate) fn enqueue_backend(state: &AppState) -> &'static str {
     }
 }
 
+/// SW-6132: the lossy attention kernels (`advanced.lossyAttention`: INT8 QK / Sol-Attn) exist only
+/// in the candle (CUDA) runtime. On an MLX host no worker can ever claim such a job, so it is a
+/// typed 400 at enqueue rather than a job queued forever or rendered on the exact path.
+/// `active_backend` comes from [`enqueue_backend`].
+pub(crate) fn refuse_lossy_attention_off_candle(
+    active_backend: &str,
+    payload: &JsonObject,
+) -> Result<(), ApiError> {
+    if active_backend != "candle"
+        && sceneworks_core::options::lossy_attention::payload_requests_lossy_attention(payload)
+    {
+        let model = payload
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or("this model");
+        return Err(ApiError::from(
+            sceneworks_core::options::lossy_attention::mlx_refusal(model),
+        ));
+    }
+    Ok(())
+}
+
+/// The backend the lossy-attention guard judges against: [`enqueue_backend`]'s answer, read through
+/// the `Settings::host_os` seam (sc-19570; production fills it with `std::env::consts::OS`) so the
+/// MLX branch is exercised by tests on every host.
+pub(crate) fn lossy_attention_enqueue_backend(state: &AppState) -> &'static str {
+    if state.settings.host_os != "macos" || state.settings.candle_required {
+        "candle"
+    } else {
+        "mlx"
+    }
+}
+
+/// SW-6132: THE enqueue guard for `advanced.lossyAttention`, called by every path that writes a job
+/// (generation creates through [`create_generation_job_with_binding`], the generic
+/// `POST /api/v1/jobs`, retry and duplicate, the replayed vector raster child): no worker on an MLX
+/// host can claim the option, and a standalone engine-named job (upscale / restoration) is judged by
+/// its engine (`sceneworks_core::lossy_attention`). Model-catalog admission stays in the shared
+/// request validation.
+pub(crate) fn admit_lossy_attention_enqueue(
+    state: &AppState,
+    job_type: &JobType,
+    payload: &JsonObject,
+) -> Result<(), ApiError> {
+    refuse_lossy_attention_off_candle(lossy_attention_enqueue_backend(state), payload)?;
+    if sceneworks_core::lossy_attention::is_standalone_job(job_type) {
+        sceneworks_core::lossy_attention::standalone_lossy_attention(job_type, payload)
+            .map_err(ApiError::from)?;
+    }
+    Ok(())
+}
+
 /// Validate `advanced.decoder` against the descriptor-derived options on the exact post-preset model
 /// row. This is an enqueue-time fail-closed gate: z48/video/unknown models have no compatible option,
 /// and a soft donor that is not installed cannot produce a job that will fail later on the worker.
@@ -134,30 +245,27 @@ pub(crate) fn validate_selected_decoder_for_manifest(
     job_payload: &JsonObject,
     model_manifest_entry: &Value,
 ) -> Result<(), ApiError> {
-    let Some(raw) = job_payload
-        .get("advanced")
-        .and_then(Value::as_object)
-        .and_then(|advanced| advanced.get("decoder"))
-    else {
-        return Ok(());
-    };
-    let decoder_id = match raw {
-        Value::Null => return Ok(()),
-        Value::String(value) if value.trim().is_empty() || value == "native" => return Ok(()),
-        Value::String(value) => value.as_str(),
-        _ => {
+    let route_options =
+        sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(job_payload);
+    let decoder_id = match &route_options.decoder {
+        sceneworks_core::resolved_options::RouteField::Absent
+        | sceneworks_core::resolved_options::RouteField::Null => return Ok(()),
+        sceneworks_core::resolved_options::RouteField::Valid(value)
+            if value.trim().is_empty() || value == "native" =>
+        {
+            return Ok(());
+        }
+        sceneworks_core::resolved_options::RouteField::Valid(value) => value.as_str(),
+        sceneworks_core::resolved_options::RouteField::Invalid => {
             return Err(ApiError::bad_request(
                 "advanced.decoder must be a decoder id string (or 'native')",
             ))
         }
     };
-    if job_payload
-        .get("advanced")
-        .and_then(Value::as_object)
-        .and_then(|advanced| advanced.get("usePid"))
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
+    if matches!(
+        route_options.use_pid,
+        sceneworks_core::resolved_options::RouteField::Valid(true)
+    ) {
         return Err(ApiError::bad_request(
             "advanced.decoder cannot be combined with advanced.usePid; select exactly one decoder",
         ));
@@ -198,9 +306,11 @@ pub(crate) fn validate_selected_decoder_for_manifest(
 
 pub(crate) async fn create_image_job(
     State(state): State<AppState>,
-    ApiJson(payload): ApiJson<ImageJobRequest>,
+    ApiJson(mut payload): ApiJson<ImageJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     validate_image_job(&payload)?;
+    payload.tags = sceneworks_core::options::asset_tags::normalize_asset_tags(&payload.tags)
+        .map_err(ApiError::bad_request)?;
     let job_type = if payload.mode == "edit_image" {
         JobType::ImageEdit
     } else {
@@ -210,22 +320,10 @@ pub(crate) async fn create_image_job(
     let project_id = Some(payload.project_id.clone());
     let project_name = payload.project_name.clone();
     let mut job_payload = to_json_object(&payload)?;
-    if let Some(advanced) = job_payload.remove("mossImageAdvanced") {
-        let map = job_payload
-            .entry("advanced".to_owned())
-            .or_insert_with(|| json!({}))
-            .as_object_mut()
-            .ok_or_else(|| ApiError::bad_request("advanced must be an object"))?;
-        if map
-            .insert(sceneworks_core::moss_image_advanced::KEY.into(), advanced)
-            .is_some()
-        {
-            return Err(ApiError::bad_request(
-                "supply mossImageAdvanced once, not at both request boundaries",
-            ));
-        }
-    }
+    sceneworks_core::moss_image_advanced::normalize_carrier(&mut job_payload)
+        .map_err(ApiError::bad_request)?;
     job_payload.remove("requestedGpu");
+    job_payload.remove("fromImageEditor");
     if payload.recipe_preset_id.is_none() {
         job_payload.remove("recipePresetId");
     }
@@ -240,6 +338,9 @@ pub(crate) async fn create_image_job(
     // no-op for a web request (which sends the already-composed prompt + presetPromptResolvedClientSide
     // and no top-level styleId), so a web-composed prompt is never double-folded.
     crate::styles::apply_style_to_image_payload(&state, &payload, &mut job_payload).await?;
+    // Strip prompt directives before caption expansion and prompt-batch/negative-prompt gates.
+    // Resolve them at the ordinary LoRA gate, preserving request-validation error precedence.
+    let prompt_loras = crate::loras::prompt_directives::take_from_payload(&mut job_payload);
     // Prompt enhancement is route-specific, so validate the canonical post-preset model rather
     // than trusting the DTO's pre-expansion model. This is also where client attempts to forge the
     // worker-owned report block are refused.
@@ -264,12 +365,23 @@ pub(crate) async fn create_image_job(
         .to_owned();
     // The shared canonicalizer reads the final payload and also owns retry/duplicate, so no
     // alternate image boundary can retain caller-supplied manifest metadata.
-    let mut model_manifest_entry =
+    let mut model_manifest_entry = if let Some((frozen_raster, _)) =
+        vector_replay_raster_source(&state, &job_payload).await?
+    {
+        if frozen_raster.get("id").and_then(Value::as_str) != Some(model_id.as_str()) {
+            return Err(ApiError::bad_request(
+                "Recorded vector raster source differs from the replayed model",
+            ));
+        }
+        job_payload.insert("modelManifestEntry".into(), frozen_raster.clone());
+        frozen_raster
+    } else {
         crate::jobs::canonicalize_image_model_payload(&state, &job_type, &mut job_payload)
             .await?
             .ok_or_else(|| {
                 ApiError::internal("image model canonicalization returned no catalog entry")
-            })?;
+            })?
+    };
     // Overlay the authored text-encoder selection onto the canonical entry and re-stamp it, so the
     // worker sees the resolved encoder rather than the catalog default. The decoder gate then runs
     // against the same server-owned entry.
@@ -297,12 +409,36 @@ pub(crate) async fn create_image_job(
             .map_err(ApiError::bad_request)?
             .asset_ids
             .is_empty()
+    } else if model_id == sceneworks_core::image_request::ideogram46::ID {
+        let ids = sceneworks_core::image_request::ideogram46::reference_ids(&job_payload)
+            .map_err(ApiError::bad_request)?;
+        if !ids.is_empty() {
+            validate_ideogram46_geometry(
+                state.clone(),
+                payload.project_id.clone(),
+                &job_payload,
+                ids,
+            )
+            .await?;
+            if sceneworks_core::image_request::ideogram46::requested_size(&job_payload)
+                .map_err(ApiError::bad_request)?
+                .is_none()
+            {
+                job_payload.insert("width".into(), Value::from(0));
+                job_payload.insert("height".into(), Value::from(0));
+            }
+            true
+        } else {
+            false
+        }
     } else {
         false
     };
     if let Some(entry) = model_manifest_entry.as_object() {
+        sceneworks_core::source_precision::canonicalize_for_entry(&mut job_payload, entry, None)?;
         sceneworks_core::image_request::validate_image_request_payload(&job_payload, entry)
             .map_err(ApiError::bad_request)?;
+        crate::models::ensure_run_license_acknowledged(&state, entry).await?;
         let (default_width, default_height) =
             image_default_resolution(entry).unwrap_or((1024, 1024));
         // Preserve omitted sides through storage/retry. The worker derives their actual canvas
@@ -349,11 +485,20 @@ pub(crate) async fn create_image_job(
         // top-level `hiresFix`, so the second pass never ran AND the worker's refusals never fired —
         // a POST for a model that should refuse it returned 201 and failed later (or rendered
         // without the pass). Judged against the FINAL payload (post-preset, with the resolved
-        // dimensions above) and the server-owned manifest entry, and off `from_payload` so the API
-        // and the worker parse the request exactly the same way. Read after the width/height/count
-        // defaults because the 4096-target check needs the resolved geometry.
+        // dimensions above) and the server-owned manifest entry. Bind the same effective typed
+        // options the worker consumes after shared validation; the authored payload stays intact
+        // for persistence. Read after the width/height/count defaults because the 4096-target
+        // check needs the resolved geometry.
         {
-            let request = sceneworks_core::image_request::ImageRequest::from_payload(&job_payload);
+            admit_lossy_attention_enqueue(&state, &job_type, &job_payload)?;
+            let resolved =
+                sceneworks_core::request_validation::resolve_request("image", &job_payload, entry)
+                    .map_err(ApiError::from)?;
+            let request = sceneworks_core::image_request::ImageRequest::from_resolved(
+                &job_payload,
+                resolved.as_payload(),
+            )
+            .map_err(|error| ApiError::bad_request(error.to_string()))?;
             let family = entry
                 .get("family")
                 .and_then(Value::as_str)
@@ -497,15 +642,23 @@ pub(crate) async fn create_image_job(
                     .get("count")
                     .and_then(Value::as_u64)
                     .unwrap_or(1);
-                if let Some(message) = sceneworks_core::admission_geometry::refuse_over_envelope(
-                    &model_id,
-                    entry,
-                    width,
-                    height,
-                    u32::try_from(reference_count).unwrap_or(u32::MAX),
-                    u32::try_from(batch).unwrap_or(u32::MAX),
-                ) {
-                    return Err(ApiError::bad_request(message));
+                let domain = if cfg!(target_os = "macos") {
+                    sceneworks_core::admission::BudgetDomain::UnifiedMemory
+                } else {
+                    sceneworks_core::admission::BudgetDomain::DeviceVram
+                };
+                if let sceneworks_core::admission::AdmissionDecision::Refuse(refusal) =
+                    sceneworks_core::admission::AdmissionPipeline::admit_geometry_envelope(
+                        &model_id,
+                        entry,
+                        width,
+                        height,
+                        u32::try_from(reference_count).unwrap_or(u32::MAX),
+                        u32::try_from(batch).unwrap_or(u32::MAX),
+                        domain,
+                    )
+                {
+                    return Err(ApiError::from(refusal));
                 }
             }
         }
@@ -545,6 +698,7 @@ pub(crate) async fn create_image_job(
         &mut job_payload,
         false,
         Some(&catalogs),
+        Some(prompt_loras),
     )
     .await?;
     // Resolve a selected control overlay id → its installed `.safetensors` path (sc-10165, B4), so a
@@ -557,6 +711,17 @@ pub(crate) async fn create_image_job(
     )
     .await?;
     validate_imported_submission(&state, &model_id, &job_payload)?;
+    // SW-7367: the same RefMod gate a video submission passes, for every image model: one that takes
+    // none refuses them, and MiniMax-H3-Image checks each file, pins it and counts its reference
+    // slots. The lock is held until this job is queued, so no RefMod it pins is replaced or deleted
+    // in between.
+    let _refmod_lock = crate::refmods::lock_ref_mods_for_render(&job_payload).await;
+    let ref_mod_entry = model_manifest_entry
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    crate::refmods::validate_image_ref_mods(&state, &mut job_payload, &model_id, &ref_mod_entry)
+        .await?;
     if payload.seed.is_none() {
         // `job_payload["count"]` is the resolved count — the block above writes the model's declared
         // `defaults.count` whenever the caller named none, so the seed batch matches what actually
@@ -593,14 +758,18 @@ pub(crate) async fn create_image_job(
     // Create in `pending_caption` when an async caption is pending, else the default `queued`. The
     // POST returns 201 immediately either way — it never waits on the expansion (sc-9120).
     let initial_status = caption_request.as_ref().map(|_| JobStatus::PendingCaption);
-    let job = create_generation_job_with_status(
+    let job = create_generation_job_with_binding(
         state.clone(),
         job_type,
         project_id,
         project_name,
         job_payload,
         requested_gpu,
-        initial_status,
+        GenerationJobAdmission {
+            initial_status,
+            from_image_editor: payload.from_image_editor.unwrap_or_default(),
+            ..Default::default()
+        },
     )
     .await?;
     // Kick off the async expansion + promotion AFTER the job row exists. The watcher always leaves the
@@ -612,85 +781,9 @@ pub(crate) async fn create_image_job(
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
 }
 
-const MIN_VECTOR_SVG_BYTES: u32 = 1_024;
-const MAX_VECTOR_SVG_BYTES: u32 = 256 * 1_024;
 fn validate_vector_request(payload: &VectorRequest) -> Result<(), ApiError> {
-    if payload.project_id.trim().is_empty() {
-        return Err(ApiError::bad_request("projectId is required"));
-    }
-    validate_model_id(&payload.model)?;
-    let prompt = payload.prompt.trim();
-    if prompt.chars().count() > MAX_PROMPT_CHARS {
-        return Err(ApiError::bad_request(format!(
-            "prompt must not exceed {MAX_PROMPT_CHARS} characters"
-        )));
-    }
-    match payload.mode {
-        VectorMode::ImageToSvg => {
-            if payload
-                .source_asset_id
-                .as_deref()
-                .is_none_or(|id| id.trim().is_empty())
-            {
-                return Err(ApiError::bad_request(
-                    "sourceAssetId is required for image_to_svg",
-                ));
-            }
-        }
-        VectorMode::TextToSvg => {
-            if prompt.is_empty() {
-                return Err(ApiError::bad_request("prompt is required for text_to_svg"));
-            }
-            if payload.source_asset_id.is_some() {
-                return Err(ApiError::bad_request(
-                    "sourceAssetId is not accepted for text_to_svg",
-                ));
-            }
-        }
-    }
-    let sampling = &payload.sampling;
-    if !sampling.temperature.is_finite() || !(0.0..=2.0).contains(&sampling.temperature) {
-        return Err(ApiError::bad_request(
-            "sampling.temperature must be between 0 and 2",
-        ));
-    }
-    if !sampling.top_p.is_finite() || !(0.0 < sampling.top_p && sampling.top_p <= 1.0) {
-        return Err(ApiError::bad_request(
-            "sampling.topP must be greater than 0 and at most 1",
-        ));
-    }
-    if sampling.top_k > 1_000 {
-        return Err(ApiError::bad_request("sampling.topK must be at most 1000"));
-    }
-    if !sampling.repetition_penalty.is_finite()
-        || !(0.1..=2.0).contains(&sampling.repetition_penalty)
-    {
-        return Err(ApiError::bad_request(
-            "sampling.repetitionPenalty must be between 0.1 and 2",
-        ));
-    }
-    if sampling.repetition_context > 32_768 {
-        return Err(ApiError::bad_request(
-            "sampling.repetitionContext must be at most 32768",
-        ));
-    }
-    let budget = &payload.detail_budget;
-    if !(16..=32_768).contains(&budget.max_new_tokens) {
-        return Err(ApiError::bad_request(
-            "detailBudget.maxNewTokens must be between 16 and 32768",
-        ));
-    }
-    if !(MIN_VECTOR_SVG_BYTES..=MAX_VECTOR_SVG_BYTES).contains(&budget.max_svg_bytes) {
-        return Err(ApiError::bad_request(format!(
-            "detailBudget.maxSvgBytes must be between {MIN_VECTOR_SVG_BYTES} and {MAX_VECTOR_SVG_BYTES}"
-        )));
-    }
-    if !(1_000..=MAX_VECTOR_WALL_TIME_MS).contains(&budget.max_wall_time_ms) {
-        return Err(ApiError::bad_request(format!(
-            "detailBudget.maxWallTimeMs must be between 1000 and {MAX_VECTOR_WALL_TIME_MS}"
-        )));
-    }
-    Ok(())
+    sceneworks_core::request_validation::shape::validate_vector_request(payload)
+        .map_err(ApiError::from)
 }
 
 fn validate_vector_model_manifest(
@@ -698,36 +791,10 @@ fn validate_vector_model_manifest(
     mode: VectorMode,
     manifest: &Value,
 ) -> Result<(), ApiError> {
-    if manifest.get("type").and_then(Value::as_str) != Some("vector") {
-        return Err(ApiError::bad_request(format!(
-            "Model {model_id} is not a vector model (type: \"vector\" required)"
-        )));
-    }
-    let adapter = manifest
-        .get("adapter")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|adapter| !adapter.is_empty())
-        .ok_or_else(|| {
-            ApiError::bad_request(format!(
-                "Model {model_id} has no declared vector provider adapter"
-            ))
-        })?;
-    let supported = manifest
-        .get("capabilities")
-        .and_then(Value::as_array)
-        .is_some_and(|capabilities| {
-            capabilities
-                .iter()
-                .any(|capability| capability.as_str() == Some(mode.as_str()))
-        });
-    if !supported {
-        return Err(ApiError::bad_request(format!(
-            "Model {model_id} provider {adapter} does not declare the {} capability; the request was not queued",
-            mode.as_str()
-        )));
-    }
-    Ok(())
+    sceneworks_core::request_validation::shape::validate_vector_model_manifest(
+        model_id, mode, manifest,
+    )
+    .map_err(ApiError::from)
 }
 
 fn validate_vector_model_availability(
@@ -792,39 +859,68 @@ fn validate_vector_provider_request(
     payload: &VectorRequest,
     model: &Value,
 ) -> Result<(), ApiError> {
-    let vector = model.get("vector").and_then(Value::as_object);
-    if payload.mode == VectorMode::ImageToSvg
-        && !payload.prompt.trim().is_empty()
-        && vector
-            .and_then(|value| value.get("acceptsTextGuidance"))
-            .and_then(Value::as_bool)
-            == Some(false)
+    sceneworks_core::request_validation::shape::validate_vector_provider_request(payload, model)
+        .map_err(ApiError::from)
+}
+
+/// SW-6060: a MiniMax-H3 continuation whose source clip's recorded size does not match the render
+/// canvas's aspect ratio is refused before anything is queued — the engine cover-crops the guide,
+/// so the shot would reframe at the seam. The rule is shared with the worker, which re-checks the
+/// decoded frames (`h3_composition::minimax_h3_guide_aspect_error`). A clip this project does not
+/// hold, or one with no recorded size, is left to the worker, which resolves the real media.
+async fn validate_minimax_h3_continuation_aspect(
+    state: &AppState,
+    project_id: &str,
+    model_id: &str,
+    job_payload: &serde_json::Map<String, Value>,
+) -> Result<(), ApiError> {
+    if !sceneworks_core::options::h3_composition::is_minimax_h3_catalog_model(model_id)
+        || job_payload.get("mode").and_then(Value::as_str) != Some("extend_clip")
     {
-        return Err(ApiError::bad_request(format!(
-            "Model {} does not accept text guidance for image_to_svg",
-            payload.model
-        )));
+        return Ok(());
     }
-    for (field, requested) in [
-        (
-            "maxNewTokens",
-            u64::from(payload.detail_budget.max_new_tokens),
-        ),
-        (
-            "maxSvgBytes",
-            u64::from(payload.detail_budget.max_svg_bytes),
-        ),
-        ("maxWallTimeMs", payload.detail_budget.max_wall_time_ms),
-    ] {
-        if let Some(limit) = vector
-            .and_then(|value| value.get(field))
+    let Some(clip_id) = job_payload
+        .get("sourceClipAssetId")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return Ok(());
+    };
+    let dimension = |key: &str| {
+        job_payload
+            .get(key)
             .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+    };
+    let (Some(canvas_width), Some(canvas_height)) = (dimension("width"), dimension("height"))
+    else {
+        return Ok(());
+    };
+    let project = project_id.to_owned();
+    let Ok(asset) = project_call(state.clone(), move |store| {
+        store.get_asset(&project, &clip_id)
+    })
+    .await
+    else {
+        return Ok(());
+    };
+    let size = |key: &str| {
+        asset
+            .pointer(&format!("/file/{key}"))
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+    };
+    if let (Some(width), Some(height)) = (size("width"), size("height")) {
+        if let Some(message) =
+            sceneworks_core::options::h3_composition::minimax_h3_guide_aspect_error(
+                model_id,
+                width,
+                height,
+                canvas_width,
+                canvas_height,
+            )
         {
-            if requested > limit {
-                return Err(ApiError::bad_request(format!(
-                    "detailBudget.{field} exceeds the selected provider limit of {limit}"
-                )));
-            }
+            return Err(ApiError::bad_request(message));
         }
     }
     Ok(())
@@ -881,7 +977,7 @@ async fn validate_vector_source_asset(
 /// request order is more useful than reporting whichever read finished first.
 /// Retry/duplicate revalidate the exact authored reference slots against the owning job project,
 /// not a project id the payload patch can replace. No native or model code runs in the API.
-pub(crate) async fn validate_flux3_reference_payload(
+pub(crate) async fn validate_owned_reference_payload(
     state: AppState,
     project_id: Option<&str>,
     payload: &JsonObject,
@@ -890,23 +986,49 @@ pub(crate) async fn validate_flux3_reference_payload(
         .get("model")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if !sceneworks_core::image_request::flux3::is_model(model) {
+    let ids = if model == sceneworks_core::image_request::ideogram46::ID {
+        sceneworks_core::image_request::ideogram46::validate(payload)
+            .map_err(ApiError::bad_request)?;
+        sceneworks_core::image_request::ideogram46::reference_ids(payload)
+            .map_err(ApiError::bad_request)?
+    } else if sceneworks_core::image_request::flux3::is_model(model) {
+        sceneworks_core::image_request::flux3::parse(payload)
+            .map_err(ApiError::bad_request)?
+            .asset_ids
+    } else {
         return Ok(());
-    }
-    let references =
-        sceneworks_core::image_request::flux3::parse(payload).map_err(ApiError::bad_request)?;
-    if references.asset_ids.is_empty() {
+    };
+    if ids.is_empty() {
         return Ok(());
     }
     let project_id = project_id
         .filter(|id| !id.is_empty())
-        .ok_or_else(|| ApiError::bad_request("FLUX.3 references require an owning projectId"))?;
+        .ok_or_else(|| ApiError::bad_request("Image references require an owning projectId"))?;
     if payload.get("projectId").and_then(Value::as_str) != Some(project_id) {
         return Err(ApiError::bad_request(
-            "FLUX.3 reference payload projectId must match the owning job project",
+            "Reference payload projectId must match the owning job project",
         ));
     }
-    validate_ordered_image_references(state, project_id.to_owned(), references.asset_ids).await
+    if model == sceneworks_core::image_request::ideogram46::ID {
+        validate_ideogram46_geometry(state, project_id.to_owned(), payload, ids).await
+    } else {
+        validate_ordered_image_references(state, project_id.to_owned(), ids).await
+    }
+}
+
+async fn validate_ideogram46_geometry(
+    state: AppState,
+    project: String,
+    payload: &JsonObject,
+    ids: Vec<String>,
+) -> Result<(), ApiError> {
+    let requested = sceneworks_core::image_request::ideogram46::requested_size(payload)
+        .map_err(ApiError::bad_request)?
+        .unwrap_or((0, 0));
+    let sizes = validate_reference_assets(state, project, ids, true).await?;
+    sceneworks_core::image_request::ideogram46_geometry(requested, &sizes)
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    Ok(())
 }
 
 pub(crate) async fn validate_ordered_image_references(
@@ -914,14 +1036,40 @@ pub(crate) async fn validate_ordered_image_references(
     project_id: String,
     asset_ids: Vec<String>,
 ) -> Result<(), ApiError> {
+    validate_reference_assets(state, project_id, asset_ids, false).await?;
+    Ok(())
+}
+
+async fn validate_reference_assets(
+    state: AppState,
+    project_id: String,
+    asset_ids: Vec<String>,
+    read_dimensions: bool,
+) -> Result<Vec<(u32, u32)>, ApiError> {
+    let mut sizes = Vec::new();
     for (index, asset_id) in asset_ids.iter().enumerate() {
         let ordinal = index + 1;
         let project = project_id.clone();
         let id = asset_id.clone();
-        let (asset, media_exists) = project_call(state.clone(), move |store| {
+        let (asset, raster, media_exists, dimensions) = project_call(state.clone(), move |store| {
             let asset = store.get_asset(&project, &id)?;
             let media_path = store.resolve_asset_media_path(&project, &id)?;
-            Ok((asset, media_path.is_file()))
+            let raster = sceneworks_core::contracts::is_raster_image_asset(
+                asset
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                asset
+                    .pointer("/file/mimeType")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            );
+            let dimensions = if raster && read_dimensions {
+                sceneworks_core::media_convert::raster_dimensions(&media_path)
+            } else {
+                None
+            };
+            Ok((asset, raster, media_path.is_file(), dimensions))
         })
         .await
         .map_err(|_| {
@@ -929,15 +1077,7 @@ pub(crate) async fn validate_ordered_image_references(
                 "reference {ordinal} ({asset_id}) is not an asset of this project"
             ))
         })?;
-        let media_type = asset
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let mime = asset
-            .pointer("/file/mimeType")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if !sceneworks_core::contracts::is_raster_image_asset(media_type, mime) {
+        if !raster {
             return Err(ApiError::bad_request(format!(
                 "reference {ordinal} ({asset_id}) must name a raster image owned by projectId"
             )));
@@ -946,6 +1086,13 @@ pub(crate) async fn validate_ordered_image_references(
             return Err(ApiError::bad_request(format!(
                 "reference {ordinal} ({asset_id}) media is missing from its project"
             )));
+        }
+        if read_dimensions {
+            sizes.push(dimensions.ok_or_else(|| {
+                ApiError::bad_request(format!(
+                    "Cannot read dimensions for reference {ordinal} ({asset_id})"
+                ))
+            })?);
         }
         // Dimensions are checked only when the asset records them. An absent pair is NOT an error:
         // the record is written by several ingest paths and an older asset may predate the field,
@@ -967,7 +1114,7 @@ pub(crate) async fn validate_ordered_image_references(
             }
         }
     }
-    Ok(())
+    Ok(sizes)
 }
 
 /// Create a typed Vector Studio job. The API resolves all caller-owned identifiers and model
@@ -1040,6 +1187,192 @@ enum VectorWorkflowReplayRelation<'a> {
     },
 }
 
+struct VectorReplayChild {
+    job: JobSnapshot,
+    binding: Value,
+    provenance: Option<Value>,
+    download_binding: Option<Value>,
+}
+
+struct VectorReplaySource {
+    parent: JobSnapshot,
+    binding: Value,
+    child: Option<VectorReplayChild>,
+}
+
+/// The newly created vector parent carries its original raster slot on replay. Read this
+/// server-owned carrier and frozen envelope before the typed image route consults current catalog
+/// defaults; a mutable publisher ref may have moved since the first workflow was admitted.
+async fn vector_replay_raster_source(
+    state: &AppState,
+    payload: &JsonObject,
+) -> Result<Option<(Value, Value)>, ApiError> {
+    let Some(parent_id) = payload.get("workflowParentId").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let parent_id = parent_id.to_owned();
+    store_call(state.clone(), move |store, _timeout| {
+        let parent = store.get_job(&parent_id)?;
+        if parent.source_job_id.is_none() && parent.duplicate_of_job_id.is_none() {
+            return Ok(None);
+        }
+        sceneworks_core::request_validation::reject_retired_image_job(
+            &parent.job_type,
+            &parent.payload,
+        )
+        .map_err(JobsStoreError::RetiredModel)?;
+        let raster = parent
+            .payload
+            .get("modelManifestEntries")
+            .and_then(Value::as_array)
+            .and_then(|entries| entries.first())
+            .cloned()
+            .ok_or_else(|| {
+                JobsStoreError::InvalidStatus(
+                    "recorded vector workflow has no frozen raster carrier".into(),
+                )
+            })?;
+        let binding = store.portable_model_binding(&parent_id)?.ok_or_else(|| {
+            JobsStoreError::InvalidStatus(
+                "recorded vector workflow has no frozen source binding".into(),
+            )
+        })?;
+        Ok(Some((raster, binding)))
+    })
+    .await
+}
+
+async fn vector_replay_source(
+    state: &AppState,
+    relation: VectorWorkflowReplayRelation<'_>,
+) -> Result<Option<VectorReplaySource>, ApiError> {
+    let original_id = match relation {
+        VectorWorkflowReplayRelation::Fresh => return Ok(None),
+        VectorWorkflowReplayRelation::Retry { source_job_id, .. } => source_job_id,
+        VectorWorkflowReplayRelation::Duplicate {
+            duplicate_of_job_id,
+        } => duplicate_of_job_id,
+    }
+    .to_owned();
+    store_call(state.clone(), move |store, _timeout| {
+        let parent = store.get_job(&original_id)?;
+        sceneworks_core::request_validation::reject_retired_image_job(
+            &parent.job_type,
+            &parent.payload,
+        )
+        .map_err(JobsStoreError::RetiredModel)?;
+        let binding = store.portable_model_binding(&original_id)?.ok_or_else(|| {
+            JobsStoreError::InvalidStatus("vector workflow has no frozen source binding".into())
+        })?;
+        let child = parent
+            .payload
+            .get("workflow")
+            .and_then(|workflow| workflow.get("childJobId"))
+            .and_then(Value::as_str)
+            .map(|child_id| {
+                let job = store.get_job(child_id)?;
+                sceneworks_core::request_validation::reject_retired_image_job(
+                    &job.job_type,
+                    &job.payload,
+                )
+                .map_err(JobsStoreError::RetiredModel)?;
+                let binding = store.portable_model_binding(child_id)?.ok_or_else(|| {
+                    JobsStoreError::InvalidStatus(
+                        "vector raster child has no frozen source binding".into(),
+                    )
+                })?;
+                Ok::<VectorReplayChild, JobsStoreError>(VectorReplayChild {
+                    job,
+                    binding,
+                    provenance: store.model_provenance(child_id)?,
+                    download_binding: store.download_binding(child_id)?,
+                })
+            })
+            .transpose()?;
+        Ok(Some(VectorReplaySource {
+            parent,
+            binding,
+            child,
+        }))
+    })
+    .await
+}
+
+async fn enqueue_replayed_vector_raster_child(
+    state: &AppState,
+    source: &VectorReplayChild,
+    parent_id: &str,
+    workflow_id: &str,
+    requested_gpu: &str,
+) -> Result<JobSnapshot, ApiError> {
+    if !matches!(
+        source.job.job_type,
+        JobType::ImageGenerate | JobType::ImageEdit
+    ) {
+        return Err(ApiError::bad_request(
+            "Recorded vector raster child has an invalid job type",
+        ));
+    }
+    let mut payload = source.job.payload.clone();
+    payload.insert(
+        "workflowParentId".into(),
+        Value::String(parent_id.to_owned()),
+    );
+    payload.insert("workflowId".into(), Value::String(workflow_id.to_owned()));
+    let frozen: sceneworks_core::model_artifacts::portable_binding::PortableJobBinding =
+        serde_json::from_value(source.binding.clone()).map_err(|error| {
+            ApiError::bad_request(format!("Invalid recorded raster source binding: {error}"))
+        })?;
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        state,
+        &source.job.job_type,
+        &payload,
+        requested_gpu,
+    )
+    .await?;
+    crate::portable_admission::validate_frozen_replay_binding(
+        state,
+        &source.job.job_type,
+        &payload,
+        requested_gpu,
+        &frozen,
+    )
+    .await?;
+    admit_lossy_attention_enqueue(state, &source.job.job_type, &payload)?;
+    let job = store_call(state.clone(), {
+        let job_type = source.job.job_type.clone();
+        let project_id = source.job.project_id.clone();
+        let project_name = source.job.project_name.clone();
+        let requested_gpu = requested_gpu.to_owned();
+        let provenance = source.provenance.clone();
+        let download_binding = source.download_binding.clone();
+        let binding = source.binding.clone();
+        move |store, _timeout| {
+            store.create_job_with_portable_binding(
+                CreateJob {
+                    job_type,
+                    project_id,
+                    project_name,
+                    payload,
+                    requested_gpu,
+                    source_job_id: None,
+                    duplicate_of_job_id: None,
+                    attempts: 1,
+                    initial_status: None,
+                    memory_warning,
+                },
+                provenance.as_ref(),
+                download_binding.as_ref(),
+                Some(&binding),
+            )
+        }
+    })
+    .await?;
+    publish(state, "job.updated", &public_job_snapshot(job.clone()));
+    request_queue_publish(state);
+    Ok(job)
+}
+
 fn typed_vector_workflow_error(code: &'static str, detail: impl Into<String>) -> ApiError {
     ApiError::typed(
         StatusCode::CONFLICT,
@@ -1052,13 +1385,47 @@ fn typed_vector_workflow_error(code: &'static str, detail: impl Into<String>) ->
 /// Exactly one immutable primary artifact identity is required. Imported/path-backed rows and
 /// multi-revision tier sets deliberately fail closed: a prompt workflow must be replayable without
 /// guessing which bytes the first stage meant.
+///
+/// SW-7285: the identity is read off the primary rows THIS host installs, from the repository of
+/// its default primary row. A family whose packed tiers are platform-split onto a Candle-native
+/// twin ships its q4/q8 from `<x>-candle` off-Mac while bf16 stays on `<x>-mlx`; the prompt
+/// workflow's raster stage always loads the default tier, so the twin's tier set is the identity
+/// and the other repository's dense tier is not a competing claim. A tier set that disagrees with
+/// itself (two revisions in one repository, a mutable ref, no primary) still refuses.
 pub(crate) fn authoritative_workflow_revision(model: &Value) -> Result<String, ApiError> {
-    let primary_downloads = model
+    authoritative_workflow_revision_on(model, std::env::consts::OS)
+}
+
+pub(crate) fn authoritative_workflow_revision_on(
+    model: &Value,
+    os: &str,
+) -> Result<String, ApiError> {
+    let visible = model
         .get("downloads")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter(|download| download.get("coRequisite").and_then(Value::as_bool) != Some(true))
+        .filter(|download| {
+            download
+                .get("platforms")
+                .and_then(Value::as_array)
+                .is_none_or(|platforms| platforms.iter().any(|platform| platform == os))
+        })
+        .collect::<Vec<_>>();
+    let mut defaults = visible
+        .iter()
+        .filter(|download| download.get("default").and_then(Value::as_bool) == Some(true));
+    let default_repo = match (defaults.next(), defaults.next()) {
+        (Some(default), None) => default.get("repo").and_then(Value::as_str),
+        _ => None,
+    };
+    let primary_downloads = visible
+        .into_iter()
+        .filter(|download| {
+            default_repo
+                .is_none_or(|repo| download.get("repo").and_then(Value::as_str) == Some(repo))
+        })
         .collect::<Vec<_>>();
     let revisions = primary_downloads
         .iter()
@@ -1162,6 +1529,56 @@ async fn create_vector_prompt_workflow_internal(
     payload: VectorPromptWorkflowRequest,
     relation: VectorWorkflowReplayRelation<'_>,
 ) -> Result<JobSnapshot, ApiError> {
+    let replay_source = vector_replay_source(&state, relation).await?;
+    if replay_source.is_some() {
+        // Keep the original byte identity, while rechecking whether today's server still permits
+        // the same logical stages. A removed/disabled model cannot be revived by its old carrier.
+        let current_raster = crate::models::find_model_by_id(&state, &payload.raster_model)
+            .await?
+            .ok_or_else(|| {
+                ApiError::bad_request("Recorded raster model is no longer registered")
+            })?;
+        if current_raster.get("type").and_then(Value::as_str) != Some("image")
+            || current_raster.get("usable").and_then(Value::as_bool) == Some(false)
+            || !current_raster
+                .get("capabilities")
+                .and_then(Value::as_array)
+                .is_some_and(|capabilities| {
+                    capabilities
+                        .iter()
+                        .any(|capability| capability.as_str() == Some("text_to_image"))
+                })
+        {
+            return Err(typed_vector_workflow_error(
+                "vector_workflow_raster_unsupported",
+                "Recorded raster model is no longer authorized for text_to_image.",
+            ));
+        }
+        let current_vector = crate::models::find_model_by_id(&state, &payload.vector_model)
+            .await?
+            .ok_or_else(|| {
+                ApiError::bad_request("Recorded vector model is no longer registered")
+            })?;
+        validate_vector_model_manifest(
+            &payload.vector_model,
+            VectorMode::ImageToSvg,
+            &current_vector,
+        )?;
+        if current_vector.get("usable").and_then(Value::as_bool) == Some(false) {
+            return Err(typed_vector_workflow_error(
+                "vector_workflow_vector_unclaimable",
+                "Recorded vector model is no longer usable.",
+            ));
+        }
+        for current in [&current_raster, &current_vector] {
+            if let Some(entry) = current.as_object() {
+                crate::models::ensure_inherited_component_licenses_acknowledged(
+                    &state, entry, false,
+                )
+                .await?;
+            }
+        }
+    }
     let raster_request: ImageJobRequest = serde_json::from_value(json!({
         "projectId": payload.project_id,
         "projectName": payload.project_name,
@@ -1178,14 +1595,51 @@ async fn create_vector_prompt_workflow_internal(
     .map_err(|error| ApiError::bad_request(format!("Invalid raster stage: {error}")))?;
     validate_image_job(&raster_request)?;
 
-    let raster_model = crate::models::find_model_by_id(&state, &payload.raster_model)
-        .await?
-        .unwrap_or_else(|| json!({}));
-    let vector_model = crate::models::find_model_by_id(&state, &payload.vector_model)
-        .await?
-        .unwrap_or_else(|| json!({}));
-    let raster_revision =
-        validate_raster_workflow_model(&state, &payload.raster_model, &raster_model)?;
+    let raster_model = if let Some(source) = &replay_source {
+        source
+            .parent
+            .payload
+            .get("modelManifestEntries")
+            .and_then(Value::as_array)
+            .and_then(|entries| entries.first())
+            .or_else(|| {
+                source
+                    .child
+                    .as_ref()
+                    .and_then(|child| child.job.payload.get("modelManifestEntry"))
+            })
+            .cloned()
+            .ok_or_else(|| ApiError::bad_request("Recorded raster stage has no model carrier"))?
+    } else {
+        crate::models::find_model_by_id(&state, &payload.raster_model)
+            .await?
+            .unwrap_or_else(|| json!({}))
+    };
+    let vector_model = if let Some(source) = &replay_source {
+        source
+            .parent
+            .payload
+            .get("modelManifestEntry")
+            .cloned()
+            .ok_or_else(|| ApiError::bad_request("Recorded vector parent has no model carrier"))?
+    } else {
+        crate::models::find_model_by_id(&state, &payload.vector_model)
+            .await?
+            .unwrap_or_else(|| json!({}))
+    };
+    sceneworks_core::request_validation::validate(
+        "vectorPrompt",
+        &to_json_object(&payload)?,
+        json!({"raster":raster_model,"vector":vector_model})
+            .as_object()
+            .unwrap(),
+    )
+    .map_err(ApiError::from)?;
+    let raster_revision = if replay_source.is_some() {
+        authoritative_workflow_revision(&raster_model)?
+    } else {
+        validate_raster_workflow_model(&state, &payload.raster_model, &raster_model)?
+    };
     let vector_revision = authoritative_workflow_revision(&vector_model)?;
     validate_workflow_revision(
         "raster",
@@ -1215,11 +1669,13 @@ async fn create_vector_prompt_workflow_internal(
     };
     validate_vector_request(&pending_vector_request)?;
     validate_vector_provider_request(&pending_vector_request, &vector_model)?;
-    validate_vector_model_availability(
-        &payload.vector_model,
-        enqueue_backend(&state),
-        &vector_model,
-    )?;
+    if replay_source.is_none() {
+        validate_vector_model_availability(
+            &payload.vector_model,
+            enqueue_backend(&state),
+            &vector_model,
+        )?;
+    }
 
     let parent_id = format!("job_{}", uuid::Uuid::new_v4().simple());
     let workflow_id = format!("vwf_{}", uuid::Uuid::new_v4().simple());
@@ -1227,6 +1683,12 @@ async fn create_vector_prompt_workflow_internal(
     parent_payload.remove("requestedGpu");
     parent_payload.remove("sourceAssetId");
     parent_payload.insert("modelManifestEntry".to_owned(), vector_model.clone());
+    // The parent is durable before its raster child is enqueued. Freeze both stage sources here,
+    // so a child-creation failure can still retry the original raster revision after HEAD drifts.
+    parent_payload.insert(
+        "modelManifestEntries".to_owned(),
+        Value::Array(vec![raster_model.clone()]),
+    );
     parent_payload.insert(
         "workflow".to_owned(),
         json!({
@@ -1266,14 +1728,56 @@ async fn create_vector_prompt_workflow_internal(
             duplicate_of_job_id,
         } => (None, Some(duplicate_of_job_id.to_owned()), 1),
     };
+    let memory_warning = crate::jobs::evaluate_submit_memory_warning(
+        &state,
+        &JobType::VectorGenerate,
+        &parent_payload,
+        &payload.requested_gpu,
+    )
+    .await?;
+    let portable_binding = if let Some(source) = &replay_source {
+        let frozen: sceneworks_core::model_artifacts::portable_binding::PortableJobBinding =
+            serde_json::from_value(source.binding.clone()).map_err(|error| {
+                ApiError::bad_request(format!("Invalid recorded vector source binding: {error}"))
+            })?;
+        crate::portable_admission::validate_frozen_replay_binding(
+            &state,
+            &JobType::VectorGenerate,
+            &parent_payload,
+            &payload.requested_gpu,
+            &frozen,
+        )
+        .await?;
+        Some(source.binding.clone())
+    } else {
+        crate::portable_admission::capture_portable_model_binding(
+            &state,
+            &JobType::VectorGenerate,
+            &parent_payload,
+            &payload.requested_gpu,
+        )
+        .await?
+        .map(|binding| {
+            serde_json::to_value(binding).map_err(|error| {
+                ApiError::internal(format!("Serialize portable model binding: {error}"))
+            })
+        })
+        .transpose()?
+    };
+    if portable_binding.is_none() {
+        return Err(ApiError::bad_request(
+            "The vector workflow has no complete portable model source binding.",
+        ));
+    }
     let parent = store_call(state.clone(), {
         let parent_id = parent_id.clone();
         let project_id = payload.project_id.clone();
         let project_name = payload.project_name.clone();
         let requested_gpu = payload.requested_gpu.clone();
         let parent_payload = parent_payload.clone();
+        let portable_binding = portable_binding.clone();
         move |store, _timeout| {
-            store.create_job_with_id(
+            store.create_job_with_id_and_portable_binding(
                 parent_id,
                 CreateJob {
                     job_type: JobType::VectorGenerate,
@@ -1285,19 +1789,38 @@ async fn create_vector_prompt_workflow_internal(
                     duplicate_of_job_id,
                     attempts,
                     initial_status: Some(JobStatus::PendingWorkflow),
+                    memory_warning,
                 },
+                portable_binding.as_ref(),
             )
         }
     })
     .await?;
-    publish(&state, "job.updated", &parent);
-    publish_queue(&state).await?;
+    publish(&state, "job.updated", &public_job_snapshot(parent.clone()));
+    request_queue_publish(&state);
 
     let mut child_request = raster_request;
     child_request.workflow_parent_id = Some(parent_id.clone());
     child_request.workflow_id = Some(workflow_id.clone());
-    let child = match create_image_job(State(state.clone()), ApiJson(child_request)).await {
-        Ok((_status, Json(child))) => child,
+    let child_result = if let Some(source) = replay_source
+        .as_ref()
+        .and_then(|source| source.child.as_ref())
+    {
+        enqueue_replayed_vector_raster_child(
+            &state,
+            source,
+            &parent_id,
+            &workflow_id,
+            &payload.requested_gpu,
+        )
+        .await
+    } else {
+        create_image_job(State(state.clone()), ApiJson(child_request))
+            .await
+            .map(|(_, Json(child))| child)
+    };
+    let child = match child_result {
+        Ok(child) => child,
         Err(error) => {
             let _ = store_call(state.clone(), {
                 let parent_id = parent_id.clone();
@@ -1495,7 +2018,7 @@ async fn terminate_vector_prompt_parent(
     .await?;
     if transition.changed {
         publish(state, "job.updated", &transition.job);
-        publish_queue(state).await?;
+        request_queue_publish(state);
     }
     Ok(transition.job)
 }
@@ -1664,7 +2187,7 @@ async fn run_vector_prompt_workflow_coordinator(
                         .await?;
                         if transition.changed {
                             publish(state, "job.updated", &transition.job);
-                            publish_queue(state).await?;
+                            request_queue_publish(state);
                         } else {
                             let _ = cleanup_named_vector_prompt_intermediate(
                                 state,
@@ -1802,10 +2325,18 @@ pub(crate) fn validate_imported_submission(
     {
         return Ok(());
     }
-    let has_material_control = payload
-        .get("advanced")
-        .and_then(Value::as_object)
-        .is_some_and(sceneworks_core::jobs_store::imported_control_intent_is_material);
+    let route_options =
+        sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(payload);
+    let has_material_control =
+        sceneworks_core::jobs_store::imported_control_intent_is_material_with_facts(&route_options);
+    let poses_present = matches!(
+        route_options.poses,
+        sceneworks_core::resolved_options::RouteField::Valid(count) if count > 0
+    );
+    let phases_present = matches!(
+        route_options.phases,
+        sceneworks_core::resolved_options::RouteField::Valid(count) if count > 0
+    );
     let backend = enqueue_backend(state);
     let candle_required = backend == "candle";
     let family = entry
@@ -1819,30 +2350,11 @@ pub(crate) fn validate_imported_submission(
     ) {
         return Ok(());
     }
-    let feature = if has_material_control
-        && !payload
-            .get("advanced")
-            .and_then(Value::as_object)
-            .and_then(|advanced| advanced.get("poses"))
-            .and_then(Value::as_array)
-            .is_some_and(|values| !values.is_empty())
-    {
+    let feature = if has_material_control && !poses_present {
         "control image/mode without a supported Pose request"
-    } else if payload
-        .get("advanced")
-        .and_then(Value::as_object)
-        .and_then(|advanced| advanced.get("poses"))
-        .and_then(Value::as_array)
-        .is_some_and(|values| !values.is_empty())
-    {
+    } else if poses_present {
         "strict-pose control"
-    } else if payload
-        .get("advanced")
-        .and_then(Value::as_object)
-        .and_then(|advanced| advanced.get("phases"))
-        .and_then(Value::as_array)
-        .is_some_and(|values| !values.is_empty())
-    {
+    } else if phases_present {
         "multi-phase denoise"
     } else if payload.get("mode").and_then(Value::as_str) == Some("edit_image") {
         "image edit"
@@ -1891,25 +2403,7 @@ pub(crate) async fn create_vqa_job(
 }
 
 pub(crate) fn validate_vqa_job(payload: &VqaJobRequest) -> Result<(), ApiError> {
-    if payload.project_id.is_empty() {
-        return Err(ApiError::bad_request("projectId is required"));
-    }
-    if payload.source_asset_id.trim().is_empty() {
-        return Err(ApiError::bad_request("sourceAssetId is required"));
-    }
-    let question = payload.question.trim();
-    if question.is_empty() || question.chars().count() > MAX_PROMPT_CHARS {
-        return Err(ApiError::bad_request(format!(
-            "question must be between 1 and {MAX_PROMPT_CHARS} characters"
-        )));
-    }
-    validate_prompt_extras("", &payload.advanced)?;
-    if !(16..=2048).contains(&payload.max_new_tokens) {
-        return Err(ApiError::bad_request(
-            "maxNewTokens must be between 16 and 2048",
-        ));
-    }
-    Ok(())
+    sceneworks_core::request_validation::shape::validate_vqa_job(payload).map_err(ApiError::from)
 }
 
 pub(crate) async fn create_interleave_job(
@@ -1935,31 +2429,8 @@ pub(crate) async fn create_interleave_job(
 }
 
 pub(crate) fn validate_interleave_job(payload: &InterleaveJobRequest) -> Result<(), ApiError> {
-    if payload.project_id.is_empty() {
-        return Err(ApiError::bad_request("projectId is required"));
-    }
-    if payload.prompt.trim().is_empty() || payload.prompt.chars().count() > MAX_PROMPT_CHARS {
-        return Err(ApiError::bad_request(format!(
-            "prompt must be between 1 and {MAX_PROMPT_CHARS} characters"
-        )));
-    }
-    validate_prompt_extras("", &payload.advanced)?;
-    // Upstream interleave_gen caps the run at 10 generated images.
-    if !(1..=10).contains(&payload.max_images) {
-        return Err(ApiError::bad_request("maxImages must be between 1 and 10"));
-    }
-    if payload
-        .source_asset_ids
-        .iter()
-        .any(|id| id.trim().is_empty())
-    {
-        return Err(ApiError::bad_request(
-            "sourceAssetIds must not contain blank ids",
-        ));
-    }
-    validate_dimension(payload.width, "width", MAX_IMAGE_DIMENSION)?;
-    validate_dimension(payload.height, "height", MAX_IMAGE_DIMENSION)?;
-    Ok(())
+    sceneworks_core::request_validation::shape::validate_interleave_job(payload)
+        .map_err(ApiError::from)
 }
 
 /// Request-scoped, lazily-memoized snapshot of the model and LoRA catalogs (sc-8819,
@@ -2056,12 +2527,16 @@ pub(crate) async fn apply_recipe_preset_to_image_payload(
     // MOSS's model-specific controls survive headless preset expansion. Presence wins, including
     // explicit OFF; never inherit an enabled preset over a caller's deliberate ordinary request.
     if let Some(moss) = preset.get("defaults").and_then(|d| d.get("mossImage")) {
+        let authored =
+            sceneworks_core::resolved_options::AppearanceAuthoredInputs::from_payload_syntax(
+                job_payload,
+            );
         let advanced = job_payload
             .entry("advanced".to_owned())
             .or_insert_with(|| json!({}))
             .as_object_mut()
             .ok_or_else(|| ApiError::bad_request("advanced must be an object"))?;
-        if !advanced.contains_key("mossImage") {
+        if !authored.moss_image_present {
             advanced.insert("mossImage".to_owned(), moss.clone());
             if moss
                 .get("acceleration")
@@ -2075,6 +2550,60 @@ pub(crate) async fn apply_recipe_preset_to_image_payload(
                     advanced
                         .entry("steps".to_owned())
                         .or_insert_with(|| steps.clone());
+                }
+            }
+        }
+    }
+    // SW-7106: a preset's MiniMax-H3-Image sampler survives headless expansion onto the preset's
+    // own model. A caller's explicit block wins, and another model never inherits it.
+    if let Some(sampler) = preset.get("defaults").and_then(|d| d.get("h3ImageSampler")) {
+        let same_model = preset.get("model").and_then(Value::as_str)
+            == job_payload.get("model").and_then(Value::as_str);
+        if same_model {
+            let advanced = job_payload
+                .entry("advanced".to_owned())
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .ok_or_else(|| ApiError::bad_request("advanced must be an object"))?;
+            advanced
+                .entry(sceneworks_core::image_sampling_controls::H3_IMAGE_SAMPLER_KEY.to_owned())
+                .or_insert_with(|| sampler.clone());
+        }
+    }
+    // Studio/replay seed the form themselves, so omission preserves explicit guidance-off choices.
+    // Headless requests inherit a model-scoped attention-guidance block only when absent.
+    if !payload.preset_loras_resolved_client_side.unwrap_or(false) {
+        use sceneworks_core::options::nag::{validate_standalone_nag_value, NAG_KEY};
+        let same_model = preset.get("model").and_then(Value::as_str)
+            == job_payload.get("model").and_then(Value::as_str);
+        if let Some(defaults) = preset.get("defaults").filter(|_| same_model) {
+            for key in ["pag", NAG_KEY] {
+                let Some(value) = defaults.get(key).filter(|v| !v.is_null()) else {
+                    continue;
+                };
+                let advanced = job_payload
+                    .entry("advanced".to_owned())
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .ok_or_else(|| ApiError::bad_request("advanced must be an object"))?;
+                let effective = advanced
+                    .entry(key.to_owned())
+                    .or_insert_with(|| value.clone());
+                if key != NAG_KEY {
+                    continue;
+                }
+                let Some(guidance) = defaults.get("guidanceScale").filter(|v| !v.is_null()) else {
+                    continue;
+                };
+                // The saved scale belongs to the active NAG preset. An active NAG override can
+                // keep that scale, while explicit guidance (including null) or NAG off wins.
+                let active = |value: &Value| {
+                    validate_standalone_nag_value(value).is_ok_and(|nag| nag.is_active())
+                };
+                if active(value) && active(effective) {
+                    advanced
+                        .entry("guidanceScale".to_owned())
+                        .or_insert_with(|| guidance.clone());
                 }
             }
         }
@@ -2289,104 +2818,12 @@ fn normalize_ltx25_generation_controls(
     job_payload: &mut JsonObject,
     model_manifest_entry: &Value,
 ) -> Result<bool, ApiError> {
-    const KEYS: [&str; 6] = [
-        "vaeDecoder",
-        "autoDuration",
-        "autoDurationMinSeconds",
-        "autoDurationMaxSeconds",
-        "temporalUpsampleRounds",
-        // `transformerVariant` is read only by `ltx25_transformer_variant`, on the 2.5 arm. It
-        // belongs in this list for the same reason `vaeDecoder` does: on any other family it is a
-        // control the UI shows and nothing reads.
-        "transformerVariant",
-    ];
-    /// The legacy LTX guider knobs. LTX-2.5 has no reader for any of them — distilled guidance is
-    /// baked in and the dev checkpoint uses its fixed native video/audio guider parameters — so
-    /// they are inert in exactly the way `guidanceScale` is, and get the same refusal rather than
-    /// being accepted and silently dropped.
-    const DEAD_GUIDANCE_KEYS: [&str; 4] = [
-        "guidanceScale",
-        "videoCfgGuidanceScale",
-        "videoStgGuidanceScale",
-        "videoRescaleScale",
-    ];
-    let advanced = job_payload
-        .get("advanced")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let carries_ltx25_control = KEYS.iter().any(|key| advanced.contains_key(*key));
-    if model_id != "ltx_2_5" {
-        if carries_ltx25_control {
-            return Err(ApiError::bad_request(format!(
-                "LTX-2.5 transformer-variant, decoder, auto-duration, and temporal-upsample controls are not supported by {model_id}"
-            )));
-        }
-        return Ok(false);
-    }
-
-    if let Some(key) = DEAD_GUIDANCE_KEYS
-        .iter()
-        .find(|key| advanced.contains_key(**key))
-    {
-        return Err(ApiError::bad_request(format!(
-            "LTX-2.5 does not accept advanced.{key}; distilled guidance is baked in and \
-             the dev checkpoint uses its fixed native video/audio guider parameters"
-        )));
-    }
-
-    requested_ltx25_vae_decoder(&advanced).map_err(ApiError::bad_request)?;
-    requested_temporal_upsample_rounds(&advanced).map_err(ApiError::bad_request)?;
-
-    let explicit_duration = job_payload
-        .get("duration")
-        .and_then(Value::as_f64)
-        .is_some();
-    let auto_enabled = match advanced.get("autoDuration") {
-        None => false,
-        Some(Value::Bool(value)) => *value,
-        Some(_) => {
-            return Err(ApiError::bad_request(
-                "advanced.autoDuration must be a boolean when present",
-            ))
-        }
-    };
-    if explicit_duration && auto_enabled {
-        if let Some(advanced) = job_payload
-            .get_mut("advanced")
-            .and_then(Value::as_object_mut)
-        {
-            for key in [
-                "autoDuration",
-                "autoDurationMinSeconds",
-                "autoDurationMaxSeconds",
-            ] {
-                advanced.remove(key);
-            }
-        }
-        return Ok(false);
-    }
-
-    let Some(range) = requested_auto_duration(&advanced).map_err(ApiError::bad_request)? else {
-        return Ok(false);
-    };
-    if range.min_seconds < 1.0 || range.max_seconds > 30.0 {
-        return Err(ApiError::bad_request(
-            "advanced auto-duration min/max seconds must stay between 1 and 30",
-        ));
-    }
-    let entry = model_manifest_entry
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    if let Some(message) = duration_limit_error(model_id, range.min_seconds, &entry)
-        .or_else(|| duration_limit_error(model_id, range.max_seconds, &entry))
-    {
-        return Err(ApiError::bad_request(format!(
-            "Auto-duration range is outside the model's supported duration window. {message}"
-        )));
-    }
-    Ok(true)
+    sceneworks_core::video_request::normalize_ltx25_generation_controls(
+        model_id,
+        job_payload,
+        model_manifest_entry,
+    )
+    .map_err(ApiError::from)
 }
 
 #[cfg(test)]
@@ -2557,6 +2994,8 @@ pub(crate) async fn create_video_job(
         .await?;
     }
 
+    let prompt_loras = crate::loras::prompt_directives::take_from_payload(&mut job_payload);
+
     // Resolve the model manifest entry here so the GPU worker never re-parses
     // builtin/user.models.jsonc itself — Rust owns manifest parsing/merging
     // (story 1653). An unknown model resolves to {}, matching the worker's
@@ -2576,13 +3015,19 @@ pub(crate) async fn create_video_job(
         .to_owned();
     let model_manifest_entry = resolve_model_manifest_entry(&state, &model_id).await?;
     ensure_expected_imported_model_reference(&state, &job_payload, &model_manifest_entry)?;
-    let auto_duration_active =
-        normalize_ltx25_generation_controls(&model_id, &mut job_payload, &model_manifest_entry)?;
     // Do not advertise or enqueue the paired source layout until the pinned inference descriptor
     // records it. The worker implementation is deliberately source-ready ahead of that pin, but a
     // direct API client must not be able to send additional references to an older engine that
     // cannot consume them. The catalog flag is absent today and will be set only with the paired
     // descriptor/pin evidence.
+    if let Some(entry) = model_manifest_entry.as_object() {
+        sceneworks_core::source_precision::canonicalize_for_entry(&mut job_payload, entry, None)?;
+        sceneworks_core::request_validation::validate("video", &job_payload, entry)
+            .map_err(ApiError::from)?;
+    }
+    admit_lossy_attention_enqueue(&state, &job_type, &job_payload)?;
+    let auto_duration_active =
+        normalize_ltx25_generation_controls(&model_id, &mut job_payload, &model_manifest_entry)?;
     validate_video_reference_asset_ids_payload(&job_payload, &model_manifest_entry)?;
     validate_selected_decoder_for_manifest(
         enqueue_backend(&state),
@@ -2632,9 +3077,8 @@ pub(crate) async fn create_video_job(
             }
         }
     }
-    sceneworks_core::video_request::VideoRequest::from_payload(&job_payload)
-        .h3_veda_settings()
-        .map_err(ApiError::bad_request)?;
+    // The portable validator above checks Veda using the selected H3 recipe. The worker
+    // resolves the same bound wire against its final step schedule before model load.
     // The model's declared `limits.hardMinSteps` AND `limits.steps`, enforced at enqueue (sc-19426,
     // sc-19502 — one call, because `steps_limit_error` owns both). A FOURTH axis: the
     // three gates around it bound how long the clip is and how much conditioning media it carries,
@@ -2718,7 +3162,20 @@ pub(crate) async fn create_video_job(
         ) {
             return Err(ApiError::bad_request(message));
         }
+        // RefMods follow the resolved model's declared cap, including imported H3 checkpoints.
+        if let Some(message) = sceneworks_core::refmod::ref_mod_limit_error(
+            &model_id,
+            payload.ref_mod_ids.len(),
+            entry,
+        ) {
+            return Err(ApiError::bad_request(message));
+        }
     }
+    // SW-6056: every selected RefMod must be in the catalog and its file must pass the engine's
+    // artifact validation before anything is queued. SW-6062: the lock is held until this job is
+    // queued, so no RefMod it pins is replaced or deleted in between.
+    let _refmod_lock = crate::refmods::lock_ref_mods_for_render(&job_payload).await;
+    crate::refmods::validate_video_ref_mods(&state, &mut job_payload).await?;
     if let Some(entry) = model_manifest_entry.as_object() {
         let fps = resolve_fps(job_payload.get("fps"), entry);
         if let Some(message) = fps_limit_error(&model_id, fps, entry) {
@@ -2746,6 +3203,8 @@ pub(crate) async fn create_video_job(
             job_payload.insert("height".to_owned(), Value::from(default_height));
         }
     }
+    validate_minimax_h3_continuation_aspect(&state, &payload.project_id, &model_id, &job_payload)
+        .await?;
     job_payload.insert("modelManifestEntry".to_owned(), model_manifest_entry);
     // sc-26691. A fresh request takes the engine's own `match` when it names no resize mode, and
     // the persisted job SAYS so: the only job payload that may then lack the key is one written
@@ -2763,6 +3222,7 @@ pub(crate) async fn create_video_job(
         &mut job_payload,
         false,
         Some(&catalogs),
+        Some(prompt_loras),
     )
     .await?;
     // **THE NO-LANE GATE (sc-19504).** Last, on the payload actually about to be enqueued, so it
@@ -2926,6 +3386,10 @@ pub(crate) async fn create_audio_job(
     // Segmented-song / ICL / tier fields vs the model's declared capabilities (sc-19384): an ICL
     // mode on a non-`_icl` checkpoint (or a missing one on an `_icl` checkpoint) is a validation
     // error here, not a failed job.
+    if let Some(entry) = model_manifest_entry.as_object() {
+        sceneworks_core::request_validation::validate("audio", &job_payload, entry)
+            .map_err(ApiError::from)?;
+    }
     crate::validate_audio_job_for_model(&payload, &model_manifest_entry)?;
     job_payload.insert("modelManifestEntry".to_owned(), model_manifest_entry);
     // Voice Clone (sc-13411 C4): the two-call chain runs a SECOND model — the base TTS (Kokoro) whose
@@ -3198,11 +3662,22 @@ mod plan_backed_video_enqueue_tests {
 
     /// An app whose catalog holds ONE imported `wan-video` model. `import_plan` is spliced in
     /// verbatim so the control case can drop it and change nothing else.
-    fn app_with_imported_wan(temp_dir: &tempfile::TempDir, import_plan: &str) -> axum::Router {
+    fn app_with_imported_wan(
+        temp_dir: &tempfile::TempDir,
+        import_plan: &str,
+    ) -> (axum::Router, crate::AppState) {
         if !import_plan.is_empty() {
             use sceneworks_core::checkpoint_import::{
                 CheckpointContainerV1, ImportLayerV1, ImportPlanV1, SourceLocatorV1,
             };
+            let library = temp_dir.path().join("wan-library");
+            std::fs::create_dir_all(&library).unwrap();
+            std::fs::write(library.join("model.safetensors"), b"wan-fixture").unwrap();
+            let root = sceneworks_core::checkpoint_plan_store::CheckpointPlanStore::open(
+                &test_settings(temp_dir).data_dir,
+            )
+            .approve_root(&library)
+            .unwrap();
             let plan = ImportPlanV1::new(
                 format!("checkpoint-plan-{}", "3".repeat(64)),
                 "wan-video",
@@ -3212,9 +3687,9 @@ mod plan_backed_video_enqueue_tests {
                     target_path: "model.safetensors".into(),
                     container: CheckpointContainerV1::Safetensors,
                     source: SourceLocatorV1::linked(
-                        "root-wan-fixture",
+                        &root.root_id,
                         "model.safetensors",
-                        "a".repeat(64),
+                        sceneworks_core::hashing::sha256_bytes(b"wan-fixture"),
                     )
                     .unwrap(),
                 }],
@@ -3236,7 +3711,66 @@ mod plan_backed_video_enqueue_tests {
                 }}"#
             ),
         );
-        create_app(test_settings(temp_dir)).expect("app creates")
+        let (app, state) = create_app_with_state(test_settings(temp_dir)).expect("app creates");
+        if !import_plan.is_empty() {
+            use sceneworks_core::jobs_store::RegisterWorker;
+            use sceneworks_core::model_artifacts::portable_binding::{
+                portable_file_ledger_sha256, PortableArtifactFile, PortableSourceClaim,
+                PortableSourceProvenance,
+            };
+            let files = vec![PortableArtifactFile {
+                relative_path: "artifact".into(),
+                size_bytes: b"wan-fixture".len() as u64,
+                sha256: format!(
+                    "sha256:{}",
+                    sceneworks_core::hashing::sha256_bytes(b"wan-fixture")
+                ),
+            }];
+            let source_id = sceneworks_core::portable_sources::registered_digest_claim_id(
+                "model-bytes",
+                "imported_wan_2_2_abc123",
+                None,
+                &portable_file_ledger_sha256(&files).unwrap(),
+            )
+            .unwrap();
+            let claim = PortableSourceClaim::new(
+                source_id,
+                PortableSourceProvenance::OperatorOverride,
+                files,
+            )
+            .unwrap();
+            for (worker_id, gpu_id, platform) in [
+                ("wan-plan-mlx", "mlx", "macos"),
+                ("wan-plan-candle-linux", "cuda:0", "linux"),
+                ("wan-plan-candle-windows", "cuda:1", "windows"),
+            ] {
+                let mut capabilities = vec![
+                    sceneworks_core::contracts::WorkerCapability::Gpu,
+                    sceneworks_core::contracts::WorkerCapability::VideoGenerate,
+                ];
+                if gpu_id != "mlx" {
+                    capabilities.push(sceneworks_core::contracts::WorkerCapability::Unknown(
+                        "candle".into(),
+                    ));
+                }
+                state
+                    .jobs_store
+                    .register_worker_with_portable_sources(
+                        RegisterWorker {
+                            worker_id: worker_id.into(),
+                            gpu_id: gpu_id.into(),
+                            gpu_name: None,
+                            capabilities,
+                            loaded_models: vec![],
+                            utilization: None,
+                        },
+                        Some(platform),
+                        Some(std::slice::from_ref(&claim)),
+                    )
+                    .unwrap();
+            }
+        }
+        (app, state)
     }
 
     const IMPORT_PLAN: &str = r#","importPlan": { "checkpointId": "ckpt_wan_abc123" }"#;
@@ -3250,7 +3784,7 @@ mod plan_backed_video_enqueue_tests {
     #[tokio::test]
     async fn a_plan_backed_wan_checkpoint_enqueues_a_text_to_video_job() {
         let temp_dir = tempfile::tempdir().expect("temp dir creates");
-        let app = app_with_imported_wan(&temp_dir, IMPORT_PLAN);
+        let (app, state) = app_with_imported_wan(&temp_dir, IMPORT_PLAN);
         create_project(&app).await;
 
         let (status, job) = request(
@@ -3270,6 +3804,20 @@ mod plan_backed_video_enqueue_tests {
         // Not merely accepted — still QUEUED after `fail_job_if_platform_unreachable` has run, so
         // the row is genuinely waiting for a worker rather than terminal-failed on the way out.
         assert_eq!(job["status"], "queued", "{job}");
+        let frozen = state
+            .jobs_store
+            .portable_model_binding(job["id"].as_str().unwrap())
+            .unwrap()
+            .expect("checkpoint job has a private portable binding");
+        let frozen: sceneworks_core::model_artifacts::portable_binding::PortableJobBinding =
+            serde_json::from_value(frozen).unwrap();
+        let plan = frozen.routes.values().next().unwrap().models[0]
+            .checkpoint_plan
+            .as_ref()
+            .expect("trusted checkpoint plan is frozen");
+        assert_eq!(plan.family, "wan-video");
+        assert_eq!(plan.layers[0].target_path, "model.safetensors");
+        assert!(!serde_json::to_string(plan).unwrap().contains("wan-library"));
         // The plan identity the worker's Wan lane resolves through is on the enqueued payload.
         assert_eq!(
             job["payload"]["modelManifestEntry"]["importPlan"]["checkpointId"],
@@ -3287,7 +3835,7 @@ mod plan_backed_video_enqueue_tests {
     #[tokio::test]
     async fn the_same_imported_wan_entry_without_a_plan_is_still_refused_by_the_no_lane_gate() {
         let temp_dir = tempfile::tempdir().expect("temp dir creates");
-        let app = app_with_imported_wan(&temp_dir, "");
+        let (app, _) = app_with_imported_wan(&temp_dir, "");
         create_project(&app).await;
 
         let (status, error) = request(
@@ -3319,7 +3867,7 @@ mod plan_backed_video_enqueue_tests {
     #[tokio::test]
     async fn a_plan_backed_wan_checkpoint_is_refused_on_a_mode_its_lane_does_not_serve() {
         let temp_dir = tempfile::tempdir().expect("temp dir creates");
-        let app = app_with_imported_wan(&temp_dir, IMPORT_PLAN);
+        let (app, _) = app_with_imported_wan(&temp_dir, IMPORT_PLAN);
         create_project(&app).await;
 
         let (status, error) = request(
@@ -3350,11 +3898,28 @@ mod plan_backed_video_enqueue_tests {
 #[cfg(test)]
 mod imported_minimax_h3_video_tests {
     use crate::tests::support::*;
-    use sceneworks_worker::minimax_h3_import_fixture::{
+    use sceneworks_core::minimax_h3_import_fixture::{
         stage_managed_minimax_h3_import, ManagedMiniMaxH3Import,
     };
+    use sceneworks_core::model_artifacts::portable_binding::{
+        canonical_authored_options_sha256, registered_digest_member_claim_id, PortableArtifactFile,
+        PortableCheckpointPlan, PortableJobBinding, PortableModelBinding, PortableSourceClaim,
+        PortableSourceIdentity, PortableSourceProvenance,
+    };
+    use sceneworks_core::model_artifacts::ArtifactMemberRole;
 
     const IMPORTED_ID: &str = "minimax_h3_custom";
+
+    fn pinned_component_metadata(selectors: &[String]) -> Vec<PortableArtifactFile> {
+        selectors
+            .iter()
+            .map(|selector| PortableArtifactFile {
+                relative_path: selector.replace('*', "fixture.safetensors").into(),
+                size_bytes: 1,
+                sha256: format!("sha256:{}", "a".repeat(64)),
+            })
+            .collect()
+    }
 
     /// E6/E8/E9: a fresh import captures real component contents BEFORE committing its plan.
     /// Retain the fixture's scoped source-library guard for the entire API request lifetime.
@@ -3371,7 +3936,10 @@ mod imported_minimax_h3_video_tests {
         imported
     }
 
-    fn app_with(temp_dir: &tempfile::TempDir, entry: Value) -> axum::Router {
+    fn app_and_state_with(
+        temp_dir: &tempfile::TempDir,
+        entry: Value,
+    ) -> (axum::Router, crate::AppState) {
         let config_dir = temp_dir.path().join("config/manifests");
         std::fs::create_dir_all(&config_dir).expect("manifest dir creates");
         let user_models = json!({ "schemaVersion": 1, "models": [entry] }).to_string();
@@ -3412,13 +3980,95 @@ mod imported_minimax_h3_video_tests {
             )
             .unwrap();
         }
-        create_app(test_settings(temp_dir)).expect("app creates")
+        let (app, state) = create_app_with_state(test_settings(temp_dir)).expect("app creates");
+        // The imported primary is real managed checkpoint bytes. The unrelated publisher
+        // companions need deterministic pinned metadata for this weights-free API route test.
+        *state.test_hooks.pinned_metadata_override.lock() =
+            Some(std::sync::Arc::new(|_, _, selectors| {
+                pinned_component_metadata(selectors)
+            }));
+        (app, state)
     }
 
-    async fn create_project(app: &axum::Router) {
+    fn app_with(temp_dir: &tempfile::TempDir, entry: Value) -> axum::Router {
+        app_and_state_with(temp_dir, entry).0
+    }
+
+    fn register_imported_h3_worker(state: &crate::AppState, entry: &Value) {
+        use sceneworks_core::contracts::WorkerCapability;
+        use sceneworks_core::jobs_store::RegisterWorker;
+
+        let slot = "modelManifestEntry";
+        let checkpoint_id = entry["importPlan"]["checkpointId"]
+            .as_str()
+            .expect("import checkpoint id");
+        let resolved = sceneworks_core::checkpoint_plan_store::CheckpointPlanStore::open(
+            &state.settings.data_dir,
+        )
+        .resolve(checkpoint_id)
+        .expect("trusted imported plan");
+        let members = crate::portable_admission::capture_local_model_entry(state, entry, slot)
+            .expect("exact managed local bytes");
+        let layer_prefix = format!("{slot}/importPlan/layers/");
+        let primary_layer = resolved.plan.layers.iter().find(|layer| {
+            !members.iter().any(|member| {
+                member.component_id.as_deref()
+                    == Some(format!("{layer_prefix}{}", layer.layer_id).as_str())
+            })
+        });
+        let plan = PortableCheckpointPlan::from_import_plan(
+            &resolved.plan,
+            primary_layer.map(|layer| layer.layer_id.clone()),
+        )
+        .expect("portable imported plan");
+        let binding = PortableModelBinding::new(
+            slot,
+            IMPORTED_ID,
+            "mlx",
+            "local",
+            None,
+            canonical_authored_options_sha256(&json!({})).expect("authored options hash"),
+            members,
+        )
+        .expect("portable model")
+        .with_checkpoint_plan(plan)
+        .expect("plan-backed portable model");
+        let claims = binding
+            .members
+            .iter()
+            .filter(|member| matches!(member.source, PortableSourceIdentity::Digest { .. }))
+            .map(|member| {
+                PortableSourceClaim::new(
+                    registered_digest_member_claim_id(&binding, member, &json!({}))
+                        .expect("logical source ID"),
+                    PortableSourceProvenance::OperatorOverride,
+                    member.files.clone(),
+                )
+                .expect("exact worker source claim")
+            })
+            .collect::<Vec<_>>();
+        state
+            .jobs_store
+            .register_worker_with_portable_sources(
+                RegisterWorker {
+                    worker_id: "imported-h3-worker".into(),
+                    gpu_id: "mlx".into(),
+                    gpu_name: None,
+                    capabilities: vec![WorkerCapability::Gpu, WorkerCapability::VideoGenerate],
+                    loaded_models: vec![],
+                    utilization: None,
+                },
+                Some("macos"),
+                Some(&claims),
+            )
+            .expect("worker advertises all imported bytes");
+    }
+
+    async fn create_project(app: &axum::Router) -> String {
         let (status, project) =
             crate::tests::support::create_project(app.clone(), &"Imported H3").await;
         assert_eq!(status, StatusCode::CREATED, "project create: {project}");
+        project["id"].as_str().expect("project id").to_owned()
     }
 
     async fn catalog_row(app: &axum::Router) -> Value {
@@ -3433,13 +4083,13 @@ mod imported_minimax_h3_video_tests {
             .expect("the imported entry is listed")
     }
 
-    async fn enqueue_t2v(app: &axum::Router) -> (StatusCode, Value) {
+    async fn enqueue_t2v(app: &axum::Router, project_id: &str) -> (StatusCode, Value) {
         request(
             app.clone(),
             "POST",
             "/api/v1/video/jobs",
             json!({
-                "projectId": "project-1",
+                "projectId": project_id,
                 "model": IMPORTED_ID,
                 "mode": "text_to_video",
                 "prompt": "a courier crosses a rain-lit square"
@@ -3457,6 +4107,7 @@ mod imported_minimax_h3_video_tests {
 
         assert_eq!(row["type"], "video");
         assert_eq!(row["catalogScope"], "user");
+        assert_eq!(row["limits"]["maxRefMods"], 8);
         assert_eq!(
             row["capabilities"],
             json!(["text_to_video", "image_to_video", "first_last_frame"])
@@ -3504,19 +4155,71 @@ mod imported_minimax_h3_video_tests {
     }
 
     #[tokio::test]
-    async fn a_public_request_for_the_imported_h3_entry_enqueues_with_its_binding() {
+    async fn an_imported_h3_request_with_ref_mods_enqueues_with_its_binding() {
+        use base64::Engine as _;
+        use sceneworks_core::refmod::fixtures::{small_meta, small_refmod};
+
         let temp_dir = tempfile::tempdir().expect("temp dir creates");
         let imported = imported_entry(&temp_dir, true);
-        let app = app_with(&temp_dir, Value::Object(imported.entry.clone()));
-        create_project(&app).await;
+        let (app, state) = app_and_state_with(&temp_dir, Value::Object(imported.entry.clone()));
+        register_imported_h3_worker(&state, &Value::Object(imported.entry.clone()));
+        let project_id = create_project(&app).await;
 
-        let (status, job) = enqueue_t2v(&app).await;
+        let bytes = small_refmod(Some(&small_meta("Rain", "a raincoat")), [1, 2, 4], "F16", 0);
+        let (status, ref_mod) = request(app.clone(), "POST", "/api/v1/ref-mods/import", json!({
+            "sources": [{"fileName": "rain.safetensors", "contentBase64": base64::engine::general_purpose::STANDARD.encode(bytes)}]
+        })).await;
+        assert_eq!(status, StatusCode::CREATED, "{ref_mod}");
+        let id = ref_mod["imported"][0]["id"]
+            .as_str()
+            .expect("imported RefMod");
+        let artifact_hash = ref_mod["imported"][0]["artifactSha256"]
+            .as_str()
+            .expect("published RefMod digest");
+        let body = json!({
+            "projectId": project_id, "model": IMPORTED_ID, "mode": "text_to_video",
+            "prompt": "a courier crosses a rain-lit square",
+            "refModIds": [{"id": id, "strength": 0.8, "options": {"copies": 2}}],
+            "refModComposition": {"retention": 0.7}
+        });
+        let mut keyframe_draft = body.clone();
+        keyframe_draft["mode"] = json!("image_to_video");
+        keyframe_draft["sourceAssetId"] = json!("first");
+        keyframe_draft["width"] = json!(1344);
+        keyframe_draft["height"] = json!(768);
+        keyframe_draft["duration"] = json!(5.1667);
+        keyframe_draft["fps"] = json!(24);
+        let (status, preview) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/video/ref-mods/compose",
+            keyframe_draft,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        assert_eq!(preview["refModTokens"], 4);
+        assert_eq!(
+            preview["totalTokens"], 1012,
+            "42 × 24 keyframe tokens and 4 RefMod tokens"
+        );
+
+        let (status, job) = request(app, "POST", "/api/v1/video/jobs", body.clone()).await;
         assert_eq!(status, StatusCode::CREATED, "enqueue answered: {job}");
         assert_eq!(job["type"], "video_generate");
         assert_eq!(job["status"], "queued", "{job}");
         // The request names the IMPORTED id — no builtin id anywhere — and the worker receives the
         // plan identity and binding it resolves through.
         assert_eq!(job["payload"]["model"], IMPORTED_ID);
+        assert_eq!(job["payload"]["refModIds"][0]["id"], id);
+        assert_eq!(
+            job["payload"]["refModIds"][0]["artifactSha256"],
+            artifact_hash
+        );
+        assert_eq!(job["payload"]["refModIds"][0]["options"]["copies"], 2);
+        assert_eq!(
+            job["payload"]["refModComposition"],
+            body["refModComposition"]
+        );
         let entry = &job["payload"]["modelManifestEntry"];
         assert_eq!(
             entry["importPlan"]["checkpointId"],
@@ -3529,6 +4232,43 @@ mod imported_minimax_h3_video_tests {
         // The base partition's surface resolved the request: its 24 fps and its default canvas.
         assert_eq!(job["payload"]["fps"], 24);
         assert_eq!(job["payload"]["width"], 1344);
+        let binding =
+            sceneworks_core::jobs_store::JobsStore::new(test_settings(&temp_dir).jobs_db_path)
+                .portable_model_binding(job["id"].as_str().expect("job id"))
+                .expect("binding read")
+                .expect("portable binding persisted");
+        let binding: PortableJobBinding = serde_json::from_value(binding).expect("typed binding");
+        assert!(
+            !binding.routes.is_empty(),
+            "at least one native route is bound"
+        );
+        for route in binding.routes.values() {
+            let model = route
+                .models
+                .iter()
+                .find(|model| model.model_id == IMPORTED_ID)
+                .expect("imported model slot");
+            assert!(
+                model.checkpoint_plan.is_some(),
+                "trusted import plan is frozen"
+            );
+            assert!(
+                model
+                    .members
+                    .iter()
+                    .any(|member| member.role == ArtifactMemberRole::Primary
+                        && matches!(member.source, PortableSourceIdentity::Digest { .. })),
+                "local primary is bound by exact bytes"
+            );
+            assert!(
+                model
+                    .members
+                    .iter()
+                    .any(|member| member.role == ArtifactMemberRole::CoRequisite
+                        && matches!(member.source, PortableSourceIdentity::Revision { .. })),
+                "publisher companions remain pinned revisions"
+            );
+        }
     }
 
     #[tokio::test]
@@ -3536,13 +4276,36 @@ mod imported_minimax_h3_video_tests {
         let temp_dir = tempfile::tempdir().expect("temp dir creates");
         let imported = imported_entry(&temp_dir, false);
         let app = app_with(&temp_dir, Value::Object(imported.entry.clone()));
-        create_project(&app).await;
+        let project_id = create_project(&app).await;
 
-        let (status, error) = enqueue_t2v(&app).await;
+        let (status, error) = enqueue_t2v(&app, &project_id).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "answered: {error}");
         assert!(
             error.to_string().contains("no backend implements it"),
             "the no-lane gate must be what refused it: {error}"
         );
+    }
+}
+
+#[cfg(test)]
+mod lossy_attention_enqueue_tests {
+    use super::refuse_lossy_attention_off_candle;
+    use serde_json::json;
+
+    /// SW-6132: an MLX host refuses a lossy attention opt-in at enqueue (no worker could claim it);
+    /// a candle host passes it on to the catalog-driven validation.
+    #[test]
+    fn only_the_candle_backend_enqueues_a_lossy_attention_opt_in() {
+        let lossy =
+            json!({ "model": "krea_2_turbo", "advanced": { "lossyAttention": { "int8": {} } } });
+        let plain = json!({ "model": "krea_2_turbo", "advanced": {} });
+        let empty = json!({ "model": "krea_2_turbo", "advanced": { "lossyAttention": {} } });
+        let lossy = lossy.as_object().unwrap();
+        assert!(refuse_lossy_attention_off_candle("candle", lossy).is_ok());
+        let refused = refuse_lossy_attention_off_candle("mlx", lossy).unwrap_err();
+        assert_eq!(refused.status, axum::http::StatusCode::BAD_REQUEST);
+        assert!(refused.detail.contains("CUDA"), "{}", refused.detail);
+        assert!(refuse_lossy_attention_off_candle("mlx", plain.as_object().unwrap()).is_ok());
+        assert!(refuse_lossy_attention_off_candle("mlx", empty.as_object().unwrap()).is_ok());
     }
 }

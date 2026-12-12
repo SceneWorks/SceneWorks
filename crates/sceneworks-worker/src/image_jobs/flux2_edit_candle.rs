@@ -15,28 +15,27 @@ use super::mlx_model;
 use super::pid::pid_effective_dims;
 use super::pid::pid_output_tier;
 use super::pid::resolve_pid_weights;
-use super::sampling::resolve_advanced_or_manifest_f32;
-use super::sampling::resolve_advanced_or_manifest_u32;
+use super::sampling::resolved_option_or_manifest_f32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items_reported;
 use super::stream::start_gen_stream;
 use super::CandleBaseEvidence;
 use super::Flux2Edit;
 use super::Flux2EditPaths;
 use super::Flux2EditRequest;
+use super::GenerationOutput;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
 use super::PromptEnhance;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 
 pub(super) fn flux2_edit_adapter_source_bytes(
     adapters: &[gen_core::AdapterSpec],
@@ -131,11 +130,13 @@ pub(super) fn flux2_edit_candle_mode(request: &ImageRequest) -> bool {
 /// ordinary character/reference edits; any non-empty or malformed pose carrier must stay off this
 /// lane so the control route can consume it or the worker can reject it explicitly.
 fn flux2_edit_candle_pose_carrier_is_absent_or_empty(request: &ImageRequest) -> bool {
-    match request.advanced.get("poses") {
-        None | Some(Value::Null) => true,
-        Some(Value::Array(poses)) => poses.is_empty(),
-        Some(_) => false,
-    }
+    request
+        .resolved_advanced
+        .as_ref()
+        .expect("image options must be resolved")
+        .poses
+        .as_ref()
+        .is_none_or(|poses| poses.value.is_empty())
 }
 
 /// Resolve the FLUX.2 base snapshot through the **shared** [`resolve_weights_dir`] — the same resolver
@@ -193,20 +194,19 @@ pub(super) fn flux2_edit_candle_available(request: &ImageRequest, settings: &Set
 /// Resolve denoise steps: `advanced.steps` (clamped 1..=50) → manifest `steps` → the family default
 /// (klein 4 / dev 28).
 fn flux2_edit_candle_steps(request: &ImageRequest, default: u32) -> u32 {
-    resolve_advanced_or_manifest_u32(request, "steps", default, 1..=50)
+    resolved_option_or_manifest_u32(request, "steps", default, 1..=50)
 }
 
 /// Resolve guidance: `advanced.guidanceScale` → manifest `guidanceScale` → the family default
 /// (klein 1.0 / dev 4.0), clamped.
 fn flux2_edit_candle_guidance(request: &ImageRequest, default: f32) -> f32 {
-    if let Some(value) = request.advanced.get("trueCfgScale").and_then(|value| {
-        value
-            .as_f64()
-            .or_else(|| value.as_str()?.trim().parse().ok())
-    }) {
+    if let Some(value) = request
+        .authored_advanced_f64("trueCfgScale")
+        .or_else(|| request.authored_advanced_f64("guidanceScale"))
+    {
         return (value as f32).clamp(0.0, 30.0);
     }
-    resolve_advanced_or_manifest_f32(request, "guidanceScale", default, 0.0..=30.0)
+    resolved_option_or_manifest_f32(request, "guidanceScale", default, 0.0..=30.0)
 }
 
 /// Reference asset ids for a FLUX.2 edit, in order. The multi-image picker (sc-6211) sends the plural
@@ -246,32 +246,6 @@ pub(super) fn flux2_edit_candle_reference_ids(request: &ImageRequest) -> Vec<Str
 // the same helper the macOS FLUX.2 edit lane and the candle Z-Image edit lane use. Its pad/outpaint
 // arm rides `gen_core::imageops::contain_box`, so an off-aspect Image-Edit source letterboxes with
 // exactly the geometry any outpaint mask would, with no per-lane rounding drift.
-
-/// Flat telemetry recorded on candle FLUX.2 edit assets (parity with the macOS FLUX.2 edit recipe keys).
-fn flux2_edit_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    quant_bits: Option<i64>,
-    reference_count: usize,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
-    raw.insert("referenceCount".to_owned(), json!(reference_count));
-    raw.insert(
-        "editEngine".to_owned(),
-        Value::String(FLUX2_EDIT_CANDLE_ENGINE.to_owned()),
-    );
-    raw
-}
 
 /// Load the FLUX.2 edit reference set: the `N ∈ [1, 5]` reference images (plural `referenceAssetIds`,
 /// else the single `sourceAssetId` — [`flux2_edit_candle_reference_ids`]), each pre-fit to the render
@@ -320,6 +294,11 @@ pub(super) async fn generate_candle_flux2_edit_stream(
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
+    request
+        .reject_chained_denoise_passes("FLUX.2 edit")
+        .map_err(WorkerError::InvalidPayload)?;
+    let _ = super::sampling::resolve_bespoke_pag(request)?;
+    super::sampling::reject_bespoke_step_cache(request, "Candle FLUX.2-dev edit")?;
     let flux2_base = resolve_flux2_edit_candle_base(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("FLUX.2 base not found".to_owned()))?;
     if !flux2_edit_candle_mode(request) {
@@ -334,28 +313,15 @@ pub(super) async fn generate_candle_flux2_edit_stream(
     // requests before sequential offload/decode/attention/block choices are evaluated. Siblings
     // remain executable through the resident legacy path, but use `Ungateable` evidence so code
     // sharing cannot falsely certify entry-specific CUDA calibration.
-    if request.model != "flux2_klein_9b" {
-        let evidence = match request.model.as_str() {
-            "flux2_klein_9b_kv" => CandleBaseEvidence::Ungateable(
-                "the KV catalog entry has no entry-specific CUDA peak or calibration row",
-            ),
-            "flux2_klein_9b_true_v2" => CandleBaseEvidence::Ungateable(
-                "the local True V2 converted fine-tune has no CUDA calibration row",
-            ),
-            _ => CandleBaseEvidence::Catalog,
-        };
-        admit_candle_base(
-            request,
-            settings,
-            &flux2_base,
-            "FLUX.2 edit",
-            evidence,
-            adapter_source_bytes,
-            false,
-        )
-        .await?;
-    }
     let is_dev = is_flux2_edit_candle_dev(&request.model);
+    let steps = flux2_edit_candle_steps(
+        request,
+        if is_dev {
+            FLUX2_EDIT_CANDLE_DEV_STEPS
+        } else {
+            FLUX2_EDIT_CANDLE_DEFAULT_STEPS
+        },
+    );
     // Per-generation PiD decode (epic 7840, sc-8044) + output tier (sc-10054), resolved BEFORE the
     // references are loaded/fit so a 2K tier sizes the effective base and the edit references land at THAT
     // base (references + latent stay aligned). `use_pid`/`with_pid` stay paired below.
@@ -367,6 +333,33 @@ pub(super) async fn generate_candle_flux2_edit_stream(
         use_pid,
         pid_output_tier(request),
     );
+    let pag_workspace_bytes = crate::execution_planner::request_pag_workspace_bytes(
+        request, width, height, 1, steps, None,
+    );
+    if request.model != "flux2_klein_9b" {
+        let evidence = match request.model.as_str() {
+            "flux2_klein_9b_kv" => CandleBaseEvidence::Ungateable(
+                "the KV catalog entry has no entry-specific CUDA peak or calibration row",
+            ),
+            "flux2_klein_9b_true_v2" => CandleBaseEvidence::Ungateable(
+                "the local True V2 converted fine-tune has no CUDA calibration row",
+            ),
+            _ => CandleBaseEvidence::Catalog,
+        };
+        let (_, warning) = admit_candle_base(
+            request,
+            settings,
+            &flux2_base,
+            "FLUX.2 edit",
+            evidence,
+            adapter_source_bytes.saturating_add(pag_workspace_bytes),
+            false,
+        )
+        .await?;
+        if let Some(warning) = warning {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
+    }
     let references = load_flux2_edit_references(request, project_path, settings, width, height)?;
 
     // Since sc-10222 `flux2_base` is the RESOLVED tier subdir (`q4/`/`q8/`/`bf16/`), so the tier the
@@ -404,42 +397,89 @@ pub(super) async fn generate_candle_flux2_edit_stream(
         attach_manifest_text_encoder(unattached_strategy_spec, memory_provider, request, settings)?;
     let strategy_spec = attached_strategy_spec.into_load_spec();
     let mut generation_memory = gen_core::GenerationMemory::default();
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    // Fresh post-evict VRAM probe (SW-7060): `admit_candle_base` above may have evicted the
+    // resident generator, so bypass the 1s `nvidia-smi` heartbeat cache.
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget_fresh(&settings.gpu_id)
+        .await
+        .ok();
     let predicted_peak = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
         &request.model_manifest_entry,
         tier,
         adapter_source_bytes,
     );
-    let memory_evaluation = crate::candle_memory_strategy::evaluate_shared_image(
-        memory_provider,
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
         &request.model,
-        &strategy_spec,
-        candle_certified_artifact_path(memory_provider, settings, &flux2_base, tier),
         &request.model_manifest_entry,
+        "candle",
         tier,
+        width,
+        height,
+        1,
+        references.len() as u32,
+        adapter_source_bytes.saturating_add(pag_workspace_bytes),
         &request.mode,
-        None,
-        gen_core::MemoryGeometry {
-            width,
-            height,
-            batch: 1,
-            frames: 1,
-            reference_count: references.len() as u32,
-        },
-        true,
-        use_pid,
-        false,
-        false,
-        raw_budget,
-        raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
-        predicted_peak,
-        adapter_source_bytes,
-        gen_core::MemoryCacheState::Cold,
-    )?;
+        exact_replay_pin.is_some(),
+    );
+    let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+    let live_budget_bytes = raw_budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
+    let memory_evaluation =
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
+            memory_provider,
+            &request.model,
+            &strategy_spec,
+            candle_certified_artifact_path(
+                memory_provider,
+                settings,
+                &flux2_base,
+                tier,
+                &request.model_manifest_entry,
+            ),
+            &request.model_manifest_entry,
+            tier,
+            &request.mode,
+            None,
+            gen_core::MemoryGeometry {
+                width,
+                height,
+                batch: 1,
+                frames: 1,
+                reference_count: references.len() as u32,
+            },
+            true,
+            use_pid,
+            false,
+            false,
+            raw_budget,
+            reserve_gb,
+            predicted_peak,
+            adapter_source_bytes,
+            gen_core::MemoryCacheState::Cold,
+            None,
+            None,
+            pag_workspace_bytes,
+            None,
+            cell_minimum.as_ref(),
+        )?;
     if request.model == "flux2_klein_9b" && memory_evaluation.is_none() {
         return Err(WorkerError::InvalidPayload(
             "no exact verified memory strategy fits this FLUX.2 Klein reference request".to_owned(),
         ));
+    }
+    if let Some(warning) = crate::admission::image::below_minimum_warning_for_candle_budget(
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+        sceneworks_core::admission::MemoryWarningPhase::Claim,
+    ) {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
     }
     if let Some(evaluation) = &memory_evaluation {
         generation_memory = evaluation.memory.unwrap_or_default();
@@ -448,14 +488,6 @@ pub(super) async fn generate_candle_flux2_edit_stream(
         .as_ref()
         .map(|evaluation| evaluation.context.clone());
     let sampling = super::sampling::explicit_sampling_request(request);
-    let steps = flux2_edit_candle_steps(
-        request,
-        if is_dev {
-            FLUX2_EDIT_CANDLE_DEV_STEPS
-        } else {
-            FLUX2_EDIT_CANDLE_DEFAULT_STEPS
-        },
-    );
     let guidance = flux2_edit_candle_guidance(
         request,
         if is_dev {
@@ -467,20 +499,24 @@ pub(super) async fn generate_candle_flux2_edit_stream(
     let repo = flux2_edit_candle_repo(request);
     // `pid_weights`/`use_pid`/`width`/`height` were resolved above (ahead of the reference fit) so the
     // PiD output tier (sc-10054) could size the effective base; `use_pid`/`with_pid` stay in lockstep.
-    let mut raw_settings = flux2_edit_candle_raw_settings(
+    let mut raw_settings = super::sampling::edit_raw_settings(
         request,
         &repo,
         steps,
-        guidance,
-        quant_bits,
-        references.len(),
+        Some(guidance),
+        Some(quant_bits),
+        FLUX2_EDIT_CANDLE_ENGINE,
+        Some(references.len()),
     );
     // Mark PiD output on the sidecar (NSCLv1 NC flows to PiD output); record whether PiD actually ran.
     raw_settings.insert("usePid".to_owned(), Value::Bool(use_pid));
     if let Some(evaluation) = &memory_evaluation {
-        raw_settings.insert(
-            "memoryStrategy".to_owned(),
-            Value::String(format!("{:?}", evaluation.context.selection.strategy)),
+        sceneworks_core::admission::stamp_memory_strategy_rung(
+            &mut raw_settings,
+            evaluation.context.selection.strategy,
+            "candle",
+            None,
+            Some(evaluation.context.predicted_peak_bytes),
         );
     }
 
@@ -488,7 +524,10 @@ pub(super) async fn generate_candle_flux2_edit_stream(
     let work = candle_conditioned_edit_work(request);
     let total = work.len();
     let negative = request.negative_prompt.clone();
-    let enhance = PromptEnhance::from_advanced(&request.model, &request.advanced)?;
+    let enhance = PromptEnhance::from_resolved(request)?;
+    // Admitted `LaneHooks` compatibility bridge (`SW-7058`): pending `inference` adding
+    // `memory_strategy_contract()` / admitted `load_with_memory_context` to `Flux2EditGenerator`,
+    // execute through `Flux2Edit::load_with_memory_context` + `generate_with_memory_context*`.
     let (cancel, rx, blocking) = start_gen_stream(
         job.id.clone(),
         "flux2_edit",
@@ -525,21 +564,23 @@ pub(super) async fn generate_candle_flux2_edit_stream(
                     ),
                 }
             }
-            .map_err(|error| WorkerError::Engine(format!("FLUX.2 edit load failed: {error}")))?;
+            .map_err(|error| crate::generation_error("FLUX.2 edit load failed", error))?;
             // Attach the optional PiD decoder (sc-8044): `Some` only when opted in AND snapshots cached.
             let model = match &pid_weights {
                 Some(pid) => model.with_pid(pid).map_err(|error| {
-                    WorkerError::Engine(format!("FLUX.2 edit PiD decoder load failed: {error}"))
+                    crate::generation_error("FLUX.2 edit PiD decoder load failed", error)
                 })?,
                 None => model,
             };
             Ok((model, references, memory_context))
         },
         move |(model, references, memory_context), tx, cancel| {
+            // A typed fault classified mid-run must not let the model destructor touch the device.
+            let model = crate::DeviceOwned::new(model);
             drive_gen_items_reported(
-                tx,
+                tx.clone(),
                 work,
-                move |_index, (seed, prompt), preview, prompt_enhancement, on_progress| {
+                move |index, (seed, prompt), preview, prompt_enhancement, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
@@ -549,10 +590,11 @@ pub(super) async fn generate_candle_flux2_edit_stream(
                         width,
                         height,
                         steps: steps as usize,
-                        sampler: sampling.sampler.clone(),
-                        scheduler: sampling.scheduler.clone(),
+                        sampler: sampling.sampler.as_deref().map(str::to_owned),
+                        scheduler: sampling.scheduler.as_deref().map(str::to_owned),
                         scheduler_shift: sampling.scheduler_shift,
                         guidance,
+                        pag: sampling.features.pag.clone(),
                         seed: seed as u64,
                         // PiD opt-in (sc-8044): in lockstep with the `with_pid` load above.
                         use_pid,
@@ -568,23 +610,55 @@ pub(super) async fn generate_candle_flux2_edit_stream(
                         cancel: cancel.clone(),
                     };
                     let result = match memory_context.as_ref() {
-                        Some(context) => model.generate_with_memory_context(
+                        Some(context) => model.generate_with_memory_context_with_execution_report(
                             context,
                             &req,
                             &references,
                             &mut *on_progress,
                         ),
-                        None => model.generate(&req, &references, &mut *on_progress),
+                        None => model.generate_with_execution_report(
+                            &req,
+                            &references,
+                            &mut *on_progress,
+                        ),
                     };
-                    let out = match result {
-                        Ok(out) => out,
+                    let completed = match result {
+                        Ok(completed) => completed,
+                        // A poisoned process keeps its fatal class even when cancellation raced it.
+                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
+                            return Err(super::render::generation_error(
+                                "FLUX.2 edit generation failed",
+                                error,
+                            ));
+                        }
                         Err(_) if cancel.is_cancelled() => return Ok(None),
                         Err(error) => {
-                            return Err(WorkerError::Engine(format!(
-                                "FLUX.2 edit generation failed: {error}"
-                            )));
+                            return Err(crate::generation_error(
+                                "FLUX.2 edit generation failed",
+                                error,
+                            ));
                         }
                     };
+                    let out = match completed.generation.output {
+                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
+                            images.remove(0)
+                        }
+                        _ => {
+                            return Err(WorkerError::Engine(
+                                "FLUX.2 edit returned an incomplete image".into(),
+                            ))
+                        }
+                    };
+                    let mut facts = crate::JsonObject::new();
+                    facts.insert(
+                        "workerExecutionReport".into(),
+                        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
+                    );
+                    super::lane_controls::record_pag_execution_report(
+                        &mut facts,
+                        completed.generation.pag.as_ref(),
+                    );
+                    let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     Ok(Some((seed, out.width, out.height, out.pixels)))
                 },
             )
@@ -625,11 +699,39 @@ mod tests {
                 json!({ "guidanceScale": guidance }),
             );
         }
-        ImageRequest::from_payload(value.as_object().expect("image request object"))
+        let payload = value.as_object().expect("image request object");
+        ImageRequest::from_resolved(payload, payload).expect("resolved image request")
     }
 
     #[test]
     fn guidance_prefers_true_cfg_then_guidance_manifest_and_default() {
+        let authored = json!({
+            "projectId": "p", "model": "flux2_klein_9b_edit", "mode": "edit_image",
+            "advanced": { "guidanceScale": 2.0 }
+        });
+        let effective = json!({
+            "projectId": "p", "model": "flux2_klein_9b_edit", "mode": "edit_image",
+            "advanced": { "trueCfgScale": 4.0, "guidanceScale": 2.0 }
+        });
+        let resolved = ImageRequest::from_resolved(
+            authored.as_object().unwrap(),
+            effective.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(flux2_edit_candle_guidance(&resolved, 1.0), 2.0);
+        let omitted = json!({
+            "projectId": "p", "model": "flux2_klein_9b_edit", "mode": "edit_image"
+        });
+        let effective = json!({
+            "projectId": "p", "model": "flux2_klein_9b_edit", "mode": "edit_image",
+            "advanced": { "trueCfgScale": 4.0 }
+        });
+        let resolved = ImageRequest::from_resolved(
+            omitted.as_object().unwrap(),
+            effective.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(flux2_edit_candle_guidance(&resolved, 1.0), 1.0);
         assert_eq!(
             flux2_edit_candle_guidance(
                 &request(

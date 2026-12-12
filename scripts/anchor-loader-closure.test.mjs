@@ -542,8 +542,13 @@ test("a `#[path]` override resolves the module to the file it names", { skip }, 
 function packagedStore() {
   const store = JSON.parse(readFileSync(path.join(root, "config/memory-anchors.json"), "utf8"));
   // sc-22738: the stamp walks anchors AND measured lower bounds — both carry a currency key keyed
-  // to their own measurement revision — so both kinds' corpora must be read here.
-  const stampable = [...store.anchors, ...(store.exceededBounds ?? [])];
+  // to their own measurement revision — so both kinds' corpora must be read here. SW-F363: so do
+  // the regime anchors (`stampAnchorStore` walks them too).
+  const stampable = [
+    ...store.anchors,
+    ...(store.regimeAnchors ?? []),
+    ...(store.exceededBounds ?? []),
+  ];
   const corpora = new Map();
   for (const anchor of stampable) {
     const cited = anchor.source.path;
@@ -594,6 +599,11 @@ test("every packaged anchor's key is the derivation at ITS OWN measurement revis
     "re-run: node scripts/anchor-loader-closure.mjs --repo <clone> --stamp-anchors",
   );
   assert.ok(store.exceededBounds.length > 0, "the packaged store carries a measured lower bound");
+  assert.deepEqual(
+    (stamped.regimeAnchors ?? []).map((anchor) => anchor.source),
+    (store.regimeAnchors ?? []).map((anchor) => anchor.source),
+    "re-run: node scripts/anchor-loader-closure.mjs --repo <clone> --stamp-anchors",
+  );
 
   // No UNATTESTED anchor reads current unless its own measurement revision derives the
   // pin's digest. Current and historical populations are both legitimate: the real-source
@@ -619,13 +629,69 @@ test("every packaged anchor's key is the derivation at ITS OWN measurement revis
   }
 });
 
+function attestationTestSubject({ store, corpora, attestations }) {
+  const packagedAttested = store.anchors.filter((anchor) => attestations.has(anchor.id));
+  if (packagedAttested.length > 0) {
+    return {
+      attested: packagedAttested,
+      attestations,
+      entry: attestations.get(packagedAttested[0].id),
+      storeForStamp: store,
+    };
+  }
+  // When every previously-attested anchor has been freshly re-captured, config/anchor-currency-attestations.json
+  // is empty by design. Synthesize an attestation over a packaged historical anchor whose measured revision
+  // differs from PIN (and whose closure digest moved between measuredRevision and PIN) so every stamping,
+  // mismatch-refusal, and schema-validation invariant remains covered without carrying stale entries.
+  const candidate = store.anchors.find((anchor) => {
+    const measured = anchorMeasurementRevision(anchor, corpora.get(anchor.source.path));
+    const declaredAtPin = config.models[`${anchor.modelId}:${anchor.backend}`]?.digest;
+    return measured !== PIN && declaredAtPin && anchor.source.loaderClosureDigest !== declaredAtPin;
+  });
+  assert.ok(
+    candidate,
+    "needs either a checked-in attested anchor or a packaged historical anchor whose closure moved before PIN",
+  );
+  const measuredRevision = anchorMeasurementRevision(candidate, corpora.get(candidate.source.path));
+  const entry = {
+    anchorId: candidate.id,
+    measuredRevision,
+    attestedRevision: PIN,
+    attestedAt: "2026-12-11",
+    story: "sw-f398-synthetic-fixture",
+    class: "accounting-only",
+    why: "synthetic attestation fixture exercising currency attestation invariants when no checked-in attestations remain",
+    witness: "synthetic test fixture",
+    filesChangedSinceMeasurement: [
+      { path: "crates/contracts/gen-core/src/lib.rs", class: "accounting-only" },
+    ],
+  };
+  return {
+    attested: [candidate],
+    attestations: indexCurrencyAttestations({ attestations: [entry] }),
+    entry,
+    storeForStamp: { ...store, anchors: [candidate], regimeAnchors: [], exceededBounds: [] },
+  };
+}
+
 test("an ATTESTED anchor's key is the derivation at the attested revision, carried with its justification (sc-22667)", { skip }, (t) => {
-  const { store, corpora, declared, revisions, attestations } = packagedStore();
+  const pkg = packagedStore();
+  const { declared, corpora, revisions } = pkg;
   if (!requireRevisions(t, revisions)) return;
-  const attested = store.anchors.filter((anchor) => attestations.has(anchor.id));
-  assert.ok(attested.length > 0, "the packaged store must carry an attested anchor for this case");
-  const { store: withAttestations, report } = stampAnchorStore({ repo, store, declared, corpora, attestations });
-  const { store: withoutAttestations } = stampAnchorStore({ repo, store, declared, corpora });
+  const { attested, attestations, storeForStamp } = attestationTestSubject(pkg);
+  const { store: withAttestations, report } = stampAnchorStore({
+    repo,
+    store: storeForStamp,
+    declared,
+    corpora,
+    attestations,
+  });
+  const { store: withoutAttestations } = stampAnchorStore({
+    repo,
+    store: storeForStamp,
+    declared,
+    corpora,
+  });
   for (const anchor of attested) {
     const attestation = attestations.get(anchor.id);
     const now = withAttestations.anchors.find((entry) => entry.id === anchor.id);
@@ -658,10 +724,10 @@ test("an ATTESTED anchor's key is the derivation at the attested revision, carri
 });
 
 test("an attestation whose measurement revision no longer matches the record is refused (sc-22667)", () => {
-  const { store, corpora, attestations } = packagedStore();
-  const anchor = store.anchors.find((entry) => attestations.has(entry.id));
-  assert.ok(anchor, "needs an attested packaged anchor");
-  const entry = attestations.get(anchor.id);
+  const pkg = packagedStore();
+  const { corpora } = pkg;
+  const { attested, attestations, entry } = attestationTestSubject(pkg);
+  const [anchor] = attested;
   const moved = new Map([[anchor.id, { ...entry, measuredRevision: "0".repeat(40) }]]);
   assert.throws(
     () => anchorCurrencyRevision(anchor, corpora.get(anchor.source.path), moved),
@@ -680,8 +746,7 @@ test("an attestation whose measurement revision no longer matches the record is 
 
 test("an attestation without its justification, or of its own measurement revision, is refused (sc-22667)", () => {
   const config = JSON.parse(readFileSync(path.join(root, ANCHOR_CURRENCY_ATTESTATIONS_PATH), "utf8"));
-  assert.ok(config.attestations.length > 0);
-  const [entry] = config.attestations;
+  const entry = config.attestations[0] ?? attestationTestSubject(packagedStore()).entry;
   const doctored = (patch) => ({ attestations: [{ ...entry, ...patch }] });
   for (const field of ["why", "witness", "class", "attestedAt", "story"]) {
     assert.throws(
@@ -906,7 +971,10 @@ test("an engineId the anchor plan does not measure that model under is refused",
   // about ABSENCE, so it is driven from the shipped plan with one lane's rows removed — asserted to
   // have been present, so the removal is real and the case cannot go vacuous a third time.
   const withoutLane = Object.fromEntries(
-    Object.entries(plan).filter(([key]) => !(key.startsWith("sdxl:") && key.endsWith(":candle"))),
+    Object.entries(plan).filter(([key]) => {
+      const parts = key.split(":");
+      return !(parts[0] === "sdxl" && parts[2] === "candle");
+    }),
   );
   assert.ok(
     Object.keys(plan).length > Object.keys(withoutLane).length,

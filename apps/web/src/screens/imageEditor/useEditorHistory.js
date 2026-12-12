@@ -142,6 +142,8 @@ export function useEditorHistory({
                 opacity: sl.opacity,
                 blendMode: sl.blendMode,
                 transform: { ...sl.transform },
+                deAi: sl.deAi,
+                replacesLayerIds: sl.replacesLayerIds,
               });
             } else {
               const { image, objectUrl } = await blobToImage(sl.blob);
@@ -206,5 +208,5 @@ export function useEditorHistory({
       restore: restoreSnapshot,
     });
   }, [aiOpRef, captureSnapshot, restoreSnapshot, syncHistoryFlags, workingRef]);
-  return { historyFlags, checkpoint, resetHistory, undo, redo };
+  return { historyFlags, isRestoringRef, checkpoint, resetHistory, undo, redo };
 }

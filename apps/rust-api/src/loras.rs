@@ -1,5 +1,7 @@
 use super::*;
 
+pub(crate) mod prompt_directives;
+
 pub(crate) async fn list_loras(
     State(state): State<AppState>,
     Query(query): Query<LorasQuery>,
@@ -238,7 +240,13 @@ pub(crate) async fn delete_lora(
                     .join("manifests")
                     .join("user.loras.jsonc"),
             ),
-            vec![state.settings.data_dir.join("loras")],
+            vec![
+                state.settings.data_dir.join("loras"),
+                state
+                    .settings
+                    .data_dir
+                    .join(crate::scope_transfers::PROMOTED_LORA_DIR),
+            ],
             state.settings.data_dir.clone(),
         ),
         "project" => {
@@ -1037,6 +1045,33 @@ pub(crate) fn normalize_lora_entry(
                 && lora_is_huggingface(&lora_snapshot),
         ),
     );
+    // Record LoRA weight size on the catalog entry (SW-7418 / E2): preserve an explicit manifest
+    // or source sizeBytes, or record the installed adapter file size when present on disk. Never
+    // invent a size when absent so admission treats unrecorded overlays as unpriced.
+    let recorded_size = object
+        .get("sizeBytes")
+        .and_then(Value::as_u64)
+        .filter(|size| *size > 0)
+        .or_else(|| {
+            object
+                .get("source")
+                .and_then(Value::as_object)
+                .and_then(|source| source.get("sizeBytes"))
+                .and_then(Value::as_u64)
+                .filter(|size| *size > 0)
+        })
+        .or_else(|| {
+            if install_state == "installed" {
+                installed_path
+                    .as_deref()
+                    .and_then(sceneworks_core::safetensors::safetensors_dir_size_bytes)
+            } else {
+                None
+            }
+        });
+    if let Some(size_bytes) = recorded_size {
+        object.insert("sizeBytes".to_owned(), json!(size_bytes));
+    }
     Ok(lora)
 }
 
@@ -1164,6 +1199,10 @@ pub(crate) async fn queue_lora_import_job(
             None,
             vec![
                 state.settings.data_dir.join("loras"),
+                state
+                    .settings
+                    .data_dir
+                    .join(crate::scope_transfers::PROMOTED_LORA_DIR),
                 project_path.join("loras"),
             ],
         )
@@ -1178,8 +1217,20 @@ pub(crate) async fn queue_lora_import_job(
             "loras".to_owned(),
             None,
             None,
-            vec![state.settings.data_dir.join("loras")],
+            vec![
+                state.settings.data_dir.join("loras"),
+                state
+                    .settings
+                    .data_dir
+                    .join(crate::scope_transfers::PROMOTED_LORA_DIR),
+            ],
         )
+    };
+    let _workspace_guard = match project_id.as_deref() {
+        Some(project_id) => {
+            Some(crate::scope_transfers::lock_training_workspace(&state, project_id).await?)
+        }
+        None => None,
     };
     // Resolve the family before the id: a local file's architecture is detected from
     // its safetensors header and reconciled against any user-declared family so the id
@@ -1192,10 +1243,7 @@ pub(crate) async fn queue_lora_import_job(
     let mut adapter_metadata = AdapterFileMetadata::default();
     if let Some(local_source) = payload.source_path.clone() {
         let secondary_source = payload.secondary_source_path.clone();
-        let h3_expected = payload
-            .family
-            .as_deref()
-            .is_some_and(|family| canonical_lora_family(family) == "minimax-h3");
+        let expected_family = payload.family.as_deref().map(canonical_lora_family);
         let (local_source, detected, declared) = tokio::task::spawn_blocking(move || {
             validate_import_source_path(&local_source, &source_roots)?;
             // A paired Wan A14B MoE upload (sc-1991) carries a second low-noise
@@ -1203,7 +1251,7 @@ pub(crate) async fn queue_lora_import_job(
             if let Some(secondary_source) = secondary_source.as_deref() {
                 validate_import_source_path(secondary_source, &source_roots)?;
             }
-            inspect_lora_source_for_family(&local_source, h3_expected)
+            inspect_lora_source_for_family(&local_source, expected_family.as_deref())
                 .map(|(detected, declared)| (local_source, detected, declared))
         })
         .await
@@ -1228,6 +1276,9 @@ pub(crate) async fn queue_lora_import_job(
     // Mint the id (see `derive_lora_id`): explicit caller id wins, else a
     // family-scoped `<family>_<slug>` so folders never collide across families.
     let lora_id = derive_lora_id(payload.lora_id.as_deref(), &name, payload.family.as_deref());
+    if project_id.is_some() {
+        crate::scope_transfers::ensure_lora_not_promoted(&state, &lora_id).await?;
+    }
     let target_name = safe_download_dir(&lora_id);
     let target_dir = loras_base_dir.join(&target_name);
     let source_path = format!("{path_prefix}/{target_name}");
@@ -1487,34 +1538,51 @@ pub(crate) async fn validate_job_lora_compatibility(
     job_payload: &mut JsonObject,
     allow_inline_loras: bool,
 ) -> Result<(), ApiError> {
-    validate_job_lora_compatibility_with(state, project_id, job_payload, allow_inline_loras, None)
-        .await
+    validate_job_lora_compatibility_with(
+        state,
+        project_id,
+        job_payload,
+        allow_inline_loras,
+        None,
+        None,
+    )
+    .await
 }
 
 /// `validate_job_lora_compatibility` with an optional caller-supplied catalog snapshot
 /// (sc-8819). When `snapshot` is `Some`, the model and LoRA catalogs it exposes are reused
 /// instead of re-running the per-model/per-LoRA filesystem install-state probes; the
 /// validation result is identical to the `None` path.
+/// `directives` carries tags stripped before prompt validation/caption expansion by typed routes.
 pub(crate) async fn validate_job_lora_compatibility_with(
     state: &AppState,
     project_id: Option<&str>,
     job_payload: &mut JsonObject,
     allow_inline_loras: bool,
     snapshot: Option<&JobCatalogSnapshot>,
+    directives: Option<Vec<prompt_directives::Directive>>,
 ) -> Result<(), ApiError> {
-    let Some(loras) = job_payload
+    let directives =
+        directives.unwrap_or_else(|| prompt_directives::take_from_payload(job_payload));
+    let loras = job_payload
         .get("loras")
         .and_then(Value::as_array)
-        .filter(|loras| !loras.is_empty())
         .cloned()
-    else {
+        .unwrap_or_default();
+    if loras.is_empty() && directives.is_empty() {
         return Ok(());
-    };
+    }
     let model_id = job_payload
         .get("model")
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::bad_request("Model is required for LoRA compatibility"))?;
     let model_id = model_id.to_owned();
+    let mode = job_payload
+        .get("mode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|mode| !mode.is_empty())
+        .map(str::to_owned);
     let models = match snapshot {
         Some(snapshot) => Arc::new(snapshot.models(state).await?.to_vec()),
         None => Arc::new(model_catalog(state).await?),
@@ -1527,14 +1595,24 @@ pub(crate) async fn validate_job_lora_compatibility_with(
     // disk (validate_lora_safetensors_header) inline. Run it on the blocking pool so a
     // slow/network volume can't stall a tokio worker thread on the job-creation path.
     let normalized = tokio::task::spawn_blocking(move || {
-        validate_lora_specs_for_model(
+        let mut normalized = validate_lora_specs_for_model_in_mode(
             models.as_slice(),
             catalog_loras.as_slice(),
             &model_id,
             &loras,
             allow_inline_loras,
             "LoRA",
-        )
+            mode.as_deref(),
+        )?;
+        prompt_directives::append_resolved(
+            models.as_slice(),
+            catalog_loras.as_slice(),
+            &model_id,
+            mode.as_deref(),
+            &directives,
+            &mut normalized,
+        );
+        Ok::<_, ApiError>(normalized)
     })
     .await
     .map_err(|err| {
@@ -1551,6 +1629,30 @@ pub(crate) fn validate_lora_specs_for_model(
     attached_loras: &[Value],
     allow_inline_loras: bool,
     lora_label: &str,
+) -> Result<Vec<Value>, ApiError> {
+    validate_lora_specs_for_model_in_mode(
+        models,
+        catalog_loras,
+        model_id,
+        attached_loras,
+        allow_inline_loras,
+        lora_label,
+        None,
+    )
+}
+
+/// [`validate_lora_specs_for_model`] for a request whose generation `mode` is known. The mode only
+/// matters to the declared-partition gate on a `hybrid` MiniMax-H3 import, which serves both
+/// partitions and so must be narrowed to the one this request will run (see
+/// `sceneworks_core::minimax_h3_import::entry_adapter_partition_models`).
+pub(crate) fn validate_lora_specs_for_model_in_mode(
+    models: &[Value],
+    catalog_loras: &[Value],
+    model_id: &str,
+    attached_loras: &[Value],
+    allow_inline_loras: bool,
+    lora_label: &str,
+    mode: Option<&str>,
 ) -> Result<Vec<Value>, ApiError> {
     if attached_loras.is_empty() {
         return Ok(Vec::new());
@@ -1621,6 +1723,24 @@ pub(crate) fn validate_lora_specs_for_model(
         let inspected =
             validate_lora_safetensors_header_for_model(lora_id, inspected_lora, model_id)?;
         let header = inspected.as_ref().map(|(header, _)| header.clone());
+        if model_id == sceneworks_core::training::ideogram::BASE_ID {
+            let (header, file) = inspected.as_ref().ok_or_else(|| {
+                ApiError::bad_request(format!(
+                    "LoRA {lora_id} requires an installed safetensors file."
+                ))
+            })?;
+            sceneworks_core::lora_family::validate_ideogram_46_adapter_header(header)
+                .map_err(ApiError::bad_request)?;
+            if lora_base_model(lora).is_some_and(|base| {
+                sceneworks_core::model_family::exact_identity(&base)
+                    != Some(sceneworks_core::model_family::IDEOGRAM_4_6_DEV)
+            }) {
+                return Err(ApiError::bad_request(format!(
+                    "LoRA {lora_id} records a base other than Ideogram 4.6 Dev."
+                )));
+            }
+            normalized_lora["installedPath"] = json!(file);
+        }
         if matches!(model_id, "flux3_klein" | "flux3_klein_base") {
             if let Some((_, file)) = &inspected {
                 // Bind forwarding to the exact entry just inspected, including a legacy scan
@@ -1637,6 +1757,11 @@ pub(crate) fn validate_lora_specs_for_model(
             })?;
         }
         if let Some(detected_family) = header.as_ref().and_then(detect_lora_family) {
+            sceneworks_core::request_validation::reject_retired_image_identity(
+                "loras",
+                &detected_family,
+            )
+            .map_err(crate::jobs::retired_model_error)?;
             // `model_families` are normalized (via `model_lora_families` →
             // `normalize_lora_family`, `_`→`-`), but `detect_lora_family` returns the catalog/
             // trainer-verbatim token (e.g. `krea_2`, underscore — chosen so import-time
@@ -1756,7 +1881,20 @@ pub(crate) fn validate_lora_specs_for_model(
             normalized_lora["weight"] = json!(weight);
         }
         let declared_model_ids = lora_model_ids(lora);
-        if !declared_model_ids.is_empty() && !declared_model_ids.iter().any(|id| id == model_id) {
+        // An imported MiniMax-H3 finetune keeps its own id but renders as the partition it
+        // declares, so it answers for that partition's adapters too — without this every turbo
+        // file is refused on every finetune.
+        let partition_models = model
+            .as_object()
+            .map(|entry| {
+                sceneworks_core::minimax_h3_import::entry_adapter_partition_models(entry, mode)
+            })
+            .unwrap_or_default();
+        if !declared_model_ids.is_empty()
+            && !declared_model_ids
+                .iter()
+                .any(|id| id == model_id || partition_models.contains(&id.as_str()))
+        {
             return Err(ApiError::bad_request(format!(
                 "LoRA {lora_id} is declared for model {}, not {model_id}. These are separate \
                  partitions of the same model family, so the adapter would attach and fold \
@@ -1824,6 +1962,25 @@ pub(crate) fn validate_lora_specs_for_model(
                 }
             }
         }
+        // Forward the catalog record's recorded size onto the normalized job LoRA entry so
+        // minimum-memory admission adds the adapter's recorded size without touching model files
+        // (SW-7418 / E2 / AC3). When absent on the catalog record, leave it absent (unpriced).
+        if let Some(size_bytes) = lora
+            .get("sizeBytes")
+            .and_then(Value::as_u64)
+            .filter(|size| *size > 0)
+            .or_else(|| {
+                lora.pointer("/source/sizeBytes")
+                    .and_then(Value::as_u64)
+                    .filter(|size| *size > 0)
+            })
+        {
+            normalized_lora["sizeBytes"] = json!(size_bytes);
+        } else if catalog_backed {
+            if let Some(object) = normalized_lora.as_object_mut() {
+                object.remove("sizeBytes");
+            }
+        }
         normalized_loras.push(normalized_lora);
     }
     Ok(normalized_loras)
@@ -1886,8 +2043,10 @@ fn validate_lora_safetensors_header_for_model(
     };
     // Preserve legacy family-assignment semantics for non-safetensors file formats. FLUX3
     // inspects the selected bytes (including trusted HF extensionless blobs) unconditionally.
-    if !matches!(model, "flux3_klein" | "flux3_klein_base")
-        && path.is_file()
+    if !matches!(
+        model,
+        "flux3_klein" | "flux3_klein_base" | sceneworks_core::training::ideogram::BASE_ID
+    ) && path.is_file()
         && !sceneworks_core::lora_family::is_safetensors_file(&path)
     {
         return Ok(None);
@@ -2015,15 +2174,22 @@ pub(crate) fn detect_family_from_local_path(source_path: &str) -> Result<Option<
 pub(crate) fn inspect_lora_source(
     source_path: &str,
 ) -> Result<(Option<String>, AdapterFileMetadata), ApiError> {
-    inspect_lora_source_for_family(source_path, false)
+    inspect_lora_source_for_family(source_path, None)
 }
 
 fn inspect_lora_source_for_family(
     source_path: &str,
-    h3_expected: bool,
+    expected_family: Option<&str>,
 ) -> Result<(Option<String>, AdapterFileMetadata), ApiError> {
+    let ideogram_46_expected =
+        expected_family == Some(sceneworks_core::model_family::IDEOGRAM_4_6_DEV);
     let path = FsPath::new(source_path);
     let Some(safetensors_path) = first_safetensors_path(path) else {
+        if ideogram_46_expected {
+            return Err(ApiError::bad_request(
+                "Ideogram 4.6 Dev requires a transformer LoRA safetensors file.",
+            ));
+        }
         return Ok((None, AdapterFileMetadata::default()));
     };
     let header = read_safetensors_header(&safetensors_path).map_err(|error| match error {
@@ -2041,12 +2207,21 @@ fn inspect_lora_source_for_family(
         ))
         }
     })?;
-    validate_minimax_h3_trainer_header(&header, h3_expected).map_err(|error| {
-        ApiError::bad_request(format!(
-            "Unsupported MiniMax-H3 adapter namespace or layout: {error}"
-        ))
-    })?;
-    Ok((detect_lora_family(&header), read_adapter_metadata(&header)))
+    validate_minimax_h3_trainer_header(&header, expected_family == Some("minimax-h3")).map_err(
+        |error| {
+            ApiError::bad_request(format!(
+                "Unsupported MiniMax-H3 adapter namespace or layout: {error}"
+            ))
+        },
+    )?;
+    let family = detect_lora_family(&header);
+    if ideogram_46_expected
+        || family.as_deref() == Some(sceneworks_core::model_family::IDEOGRAM_4_6_DEV)
+    {
+        sceneworks_core::lora_family::validate_ideogram_46_adapter_header(&header)
+            .map_err(ApiError::bad_request)?;
+    }
+    Ok((family, read_adapter_metadata(&header)))
 }
 
 /// Applies the import-time family policy: confident detection rejects a
@@ -2071,6 +2246,10 @@ pub(crate) fn reconcile_lora_family(
     // Shared policy + canonicalization: spelling variants of one family (Krea 2's
     // `krea2`/`krea-2`/`krea_2`) reconcile instead of being rejected, and the result
     // is the canonical stored token.
+    for family in supplied.iter().chain(detected.iter()) {
+        sceneworks_core::request_validation::reject_retired_image_identity("family", family)
+            .map_err(crate::jobs::retired_model_error)?;
+    }
     reconcile_detected_family(supplied, detected).map_err(|mismatch| {
         ApiError::bad_request(format!(
             "LoRA file appears to be a {} model, but family was declared as {}. Re-import with family {} or pick a different file.",
@@ -2278,7 +2457,13 @@ fn lora_huggingface_requested_file(lora: &Value, data_dir: &FsPath) -> Option<Pa
 }
 
 fn lora_huggingface_receipted_file(lora: &Value, data_dir: &FsPath) -> Option<PathBuf> {
-    let (repo, _, _) = lora_huggingface_source(lora)?;
+    let (repo, requested_file, requested_revision) = lora_huggingface_source(lora)?;
+    // A pinned catalog row is an immutable source declaration. Older unpinned rows may still
+    // surface a receipted prior version as stale so the catalog can offer an update.
+    let pinned = requested_revision.len() == 40
+        && requested_revision
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit());
     let id = lora.get("id").and_then(Value::as_str)?;
     let marker = data_dir
         .join("loras")
@@ -2300,6 +2485,17 @@ fn lora_huggingface_receipted_file(lora: &Value, data_dir: &FsPath) -> Option<Pa
         let Some(revision) = receipt.get("snapshotRevision").and_then(Value::as_str) else {
             continue;
         };
+        if pinned
+            && (revision != requested_revision
+                || requested_file.is_none_or(|file| {
+                    !receipt
+                        .get("resolvedFiles")
+                        .and_then(Value::as_array)
+                        .is_some_and(|files| files.iter().any(|value| value.as_str() == Some(file)))
+                }))
+        {
+            continue;
+        }
         let Ok((_, snapshot)) = resolver.discover_source_snapshot(repo, Some(revision)) else {
             continue;
         };
@@ -2307,6 +2503,9 @@ fn lora_huggingface_receipted_file(lora: &Value, data_dir: &FsPath) -> Option<Pa
             continue;
         };
         for file in files.iter().filter_map(Value::as_str) {
+            if pinned && Some(file) != requested_file {
+                continue;
+            }
             if sceneworks_core::model_artifacts::ArtifactFile::new(file).is_err() {
                 continue;
             }
@@ -2550,6 +2749,50 @@ mod huggingface_receipt_tests {
         assert_eq!(
             normalized["installedPath"],
             snapshot.join("v1.1.safetensors").display().to_string()
+        );
+    }
+
+    #[test]
+    fn pinned_hf_lora_receipt_selects_only_its_declared_revision_and_file() {
+        let _env = isolate_hf_cache();
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path();
+        let repo = "author/pinned";
+        let revision = "1111111111111111111111111111111111111111";
+        let stale_revision = "2222222222222222222222222222222222222222";
+        let root = huggingface_repo_cache_path(data_dir, repo)
+            .unwrap()
+            .join("snapshots");
+        let selected = root.join(revision).join("selected.safetensors");
+        let alternate = root.join(revision).join("alternate.safetensors");
+        let stale = root.join(stale_revision).join("selected.safetensors");
+        for path in [&selected, &alternate, &stale] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"adapter").unwrap();
+        }
+        let lora = json!({"id":"pinned","source":{
+            "provider":"huggingface","repo":repo,"revision":revision,"file":"selected.safetensors"
+        }});
+        let receipt = data_dir.join("loras/pinned/.sceneworks-download-complete.json");
+        std::fs::create_dir_all(receipt.parent().unwrap()).unwrap();
+        let write_receipt = |snapshot_revision: &str, file: &str| {
+            std::fs::write(
+                &receipt,
+                json!({"repo":repo,
+                    "snapshotRevision":snapshot_revision,"resolvedFiles":[file]
+                })
+                .to_string(),
+            )
+            .unwrap();
+        };
+        write_receipt(stale_revision, "selected.safetensors");
+        assert_eq!(lora_huggingface_receipted_file(&lora, data_dir), None);
+        write_receipt(revision, "alternate.safetensors");
+        assert_eq!(lora_huggingface_receipted_file(&lora, data_dir), None);
+        write_receipt(revision, "selected.safetensors");
+        assert_eq!(
+            lora_huggingface_receipted_file(&lora, data_dir),
+            Some(selected)
         );
     }
 
@@ -3767,6 +4010,53 @@ mod base_model_gating_tests {
     }
 
     #[test]
+    fn converted_comfy_h3_with_trainer_metadata_imports_and_passes_preflight() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_minimax_h3_trainer_lora(tmp.path(), "community.comfy.safetensors", |header| {
+            header["__metadata__"]
+                .as_object_mut()
+                .unwrap()
+                .remove("ss_h3_lora_token_refiner");
+            let converted = header
+                .iter()
+                .filter(|(key, _)| *key != "__metadata__" && !key.ends_with(".alpha"))
+                .map(|(key, value)| {
+                    let key = key
+                        .replace("lora_unet_blocks_", "diffusion_model.blocks.")
+                        .replace("_attn_qkv_proj", ".attn.qkv_proj")
+                        .replace("_attn_out_proj", ".attn.out_proj")
+                        .replace("_mlp_fc1", ".mlp.fc1")
+                        .replace("_mlp_fc2", ".mlp.fc2")
+                        .replace(".lora_down.weight", ".lora_A.weight")
+                        .replace(".lora_up.weight", ".lora_B.weight");
+                    (key, value.clone())
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(converted.len(), 400);
+            header.retain(|key, _| key == "__metadata__");
+            header.extend(converted);
+        });
+        let path = tmp.path().join("community.comfy.safetensors");
+        let (family, metadata) = inspect_lora_source(path.to_str().unwrap()).unwrap();
+        assert_eq!(family.as_deref(), Some("minimax-h3"));
+        assert_eq!((metadata.rank, metadata.alpha), (Some(16), Some(16.0)));
+        validate_lora_specs_for_model(
+            &minimax_h3_model_fixture(),
+            &[],
+            "minimax_h3",
+            &[json!({
+                "id": "minimax_h3_community_comfy",
+                "installState": "installed",
+                "installedPath": path,
+                "families": ["minimax-h3"],
+            })],
+            true,
+            "LoRA",
+        )
+        .expect("converted trainer metadata must pass generation preflight");
+    }
+
+    #[test]
     fn trainer_namespace_is_classified_at_import_and_accepted_by_h3_preflight() {
         let tmp = tempfile::tempdir().unwrap();
         write_minimax_h3_trainer_lora(tmp.path(), "community.safetensors", |_| {});
@@ -3795,6 +4085,40 @@ mod base_model_gating_tests {
     }
 
     #[test]
+    fn unstamped_partial_h3_kohya_lora_imports_and_passes_h3_preflight() {
+        // The MMH3-CelShadingStyle-V1 layout: an MLP-only blocks 30..40 subset with no trainer
+        // stamps. Inference installs it through its generic kohya route (SW-7096).
+        let tmp = tempfile::tempdir().unwrap();
+        write_minimax_h3_trainer_lora(tmp.path(), "cel.safetensors", |header| {
+            header.retain(|key, _| {
+                key == "__metadata__"
+                    || (30..=40)
+                        .any(|block| key.starts_with(&format!("lora_unet_blocks_{block}_mlp_fc")))
+            });
+            header.insert("__metadata__".to_owned(), json!({ "comment": "filler" }));
+        });
+        let path = tmp.path().join("cel.safetensors");
+        inspect_lora_source_for_family(path.to_str().unwrap(), Some("minimax-h3"))
+            .expect("an unstamped partial H3 kohya LoRA imports when declared H3");
+        inspect_lora_source(path.to_str().unwrap())
+            .expect("an unstamped partial H3 kohya LoRA imports without a declared family");
+        validate_lora_specs_for_model(
+            &minimax_h3_model_fixture(),
+            &[],
+            "minimax_h3",
+            &[json!({
+                "id": "minimax_h3_cel",
+                "installState": "installed",
+                "installedPath": path,
+                "families": ["minimax-h3"],
+            })],
+            true,
+            "LoRA",
+        )
+        .expect("an unstamped partial H3 kohya LoRA passes generation preflight");
+    }
+
+    #[test]
     fn malformed_or_unsupported_h3_trainer_namespaces_fail_actionably_before_generation() {
         let partial = tempfile::tempdir().unwrap();
         write_minimax_h3_trainer_lora(partial.path(), "partial.safetensors", |header| {
@@ -3811,7 +4135,7 @@ mod base_model_gating_tests {
         let unsupported = tempfile::tempdir().unwrap();
         use std::io::Write;
         let header = serde_json::to_vec(&json!({
-            "lora_unet_transformer_blocks_0_attn_to_q.lora_down.weight": {
+            "lora_unet_transformer_blocks_0_attn_bogus.lora_down.weight": {
                 "dtype": "F16", "shape": [16, 5376], "data_offsets": [0, 0]
             }
         }))
@@ -3823,8 +4147,9 @@ mod base_model_gating_tests {
             .unwrap()
             .write_all(&bytes)
             .unwrap();
-        let local_error = inspect_lora_source_for_family(path.to_str().unwrap(), true)
-            .expect_err("a local import declared as H3 must reject an unknown namespace");
+        let local_error =
+            inspect_lora_source_for_family(path.to_str().unwrap(), Some("minimax-h3"))
+                .expect_err("a local import declared as H3 must reject an unknown namespace");
         assert!(
             format!("{local_error:?}").contains("unsupported MiniMax-H3 adapter namespace"),
             "{local_error:?}"
@@ -3860,10 +4185,11 @@ mod base_model_gating_tests {
     /// (the model declarations) and `minimax_h3_turbo_loras_are_registered_and_sha_pinned` (the LoRA
     /// entries), which do read the embedded manifests. Keep these fixtures in step with them by hand.
     ///
-    /// It also pins that detection reports `minimax-h3` — before sc-18725 it reported `None`, which
-    /// let the file through this gate by ACCIDENT (the detected-family check is skipped on `None`)
-    /// while leaving a user-imported copy family-less and hidden by the web picker's fail-closed
-    /// rule.
+    /// It also pins what detection reports for this key space. sc-18725 made it `minimax-h3`;
+    /// SW-7101 (E26) made it `None` again, deliberately: MiniMax-H3-Image is the same DiT key space
+    /// (blocks and refiner), so the file's keys cannot tell an H3 adapter from an H3-Image one. The
+    /// DECLARED family is what admits it here — and what refuses it on `minimax_h3_image`, and an
+    /// H3-Image adapter on H3, which the last arms prove.
     #[test]
     fn minimax_h3_turbo_lora_passes_the_submit_gate_on_both_partitions() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3871,14 +4197,14 @@ mod base_model_gating_tests {
             tmp.path(),
             "minimax_h3_fl2v_turbo_8step_v1.0_bf16.safetensors",
         );
-        // The fixture is only meaningful if it really detects as minimax-h3 — pin that, so a change
-        // in the detector turns into a clear failure here rather than a vacuous pass.
+        // The shared H3 / H3-Image key space is inconclusive by design — pin that, so a change in
+        // the detector turns into a clear failure here rather than a silent cross-filing.
         let header = read_safetensors_header(
             &tmp.path()
                 .join("minimax_h3_fl2v_turbo_8step_v1.0_bf16.safetensors"),
         )
         .unwrap();
-        assert_eq!(detect_lora_family(&header).as_deref(), Some("minimax-h3"));
+        assert_eq!(detect_lora_family(&header), None);
 
         let models = vec![
             json!({
@@ -3910,6 +4236,36 @@ mod base_model_gating_tests {
             .unwrap_or_else(|error| {
                 panic!("the turbo accelerator must be accepted on {model_id}: {error:?}")
             });
+        }
+
+        // Family isolation (SW-7101): the same file declared for H3 is refused on H3-Image, and
+        // declared for H3-Image it is refused on H3 and accepted on H3-Image.
+        let mut models = models;
+        models.push(json!({
+            "id": "minimax_h3_image",
+            "family": "minimax-h3-image",
+            "loraCompatibility": { "families": ["minimax-h3-image"] }
+        }));
+        let image_lora = json!({
+            "id": "minimax_h3_image_style",
+            "installState": "installed",
+            "installedPath": tmp.path().to_str().unwrap(),
+            "families": ["minimax-h3-image"],
+        });
+        for (model_id, lora, accepted) in [
+            ("minimax_h3_image", &lora, false),
+            ("minimax_h3", &image_lora, false),
+            ("minimax_h3_image", &image_lora, true),
+        ] {
+            let result = validate_lora_specs_for_model(
+                &models,
+                &[],
+                model_id,
+                std::slice::from_ref(lora),
+                true,
+                "LoRA",
+            );
+            assert_eq!(result.is_ok(), accepted, "{} on {model_id}", lora["id"]);
         }
     }
 
@@ -4003,6 +4359,79 @@ mod base_model_gating_tests {
                 "LoRA",
             )
             .unwrap_or_else(|error| panic!("must be accepted on its own partition: {error:?}"));
+        }
+    }
+
+    /// An imported MiniMax-H3 finetune keeps its own model id, so the exact-id gate above refused
+    /// every turbo adapter on it. It now answers for the partition it declares — and a `hybrid`
+    /// narrows to the partition the request's mode runs, so the cross-partition refusal still holds.
+    #[test]
+    fn an_imported_h3_finetune_accepts_its_declared_partition_adapters() {
+        use sceneworks_core::minimax_h3_import::{
+            MINIMAX_H3_ASSEMBLY_SCHEMA_VERSION, MINIMAX_H3_IMPORT_FAMILY,
+            MINIMAX_H3_IMPORT_SOURCE_SHAPE,
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        write_minimax_h3_turbo_lora(
+            tmp.path(),
+            "minimax_h3_ref2v_turbo_4step_v0.1_bf16.safetensors",
+        );
+        let import = |id: &str, base: &str, partition: &str| {
+            json!({
+                "id": id, "family": MINIMAX_H3_IMPORT_FAMILY,
+                "importSourceShape": MINIMAX_H3_IMPORT_SOURCE_SHAPE,
+                "baseModel": base, "minimaxH3Partition": partition,
+                "loraCompatibility": { "families": ["minimax-h3"] },
+                "importPlan": {"checkpointId": format!("managed/{id}"), "assembly": {
+                    "schemaVersion": MINIMAX_H3_ASSEMBLY_SCHEMA_VERSION, "partition": partition
+                }}
+            })
+        };
+        let models = vec![
+            import("ft_fl2va", "minimax_h3", "fl2va"),
+            import("ft_ref2va", "minimax_h3_ref", "ref2va"),
+            import("ft_hybrid", "minimax_h3", "hybrid"),
+        ];
+        let lora = |id: &str, partition: &str| {
+            json!({
+                "id": id,
+                "installState": "installed",
+                "installedPath": tmp.path().to_str().unwrap(),
+                "families": ["minimax-h3"],
+                "modelIds": [partition],
+            })
+        };
+        let fl2v = lora("minimax_h3_turbo_8step", "minimax_h3");
+        let ref2v = lora("minimax_h3_ref2v_turbo_4step", "minimax_h3_ref");
+        for (lora, model_id, mode, accepted) in [
+            (&fl2v, "ft_fl2va", None, true),
+            (&fl2v, "ft_fl2va", Some("text_to_video"), true),
+            (&ref2v, "ft_fl2va", None, false),
+            (&ref2v, "ft_ref2va", Some("reference_to_video"), true),
+            (&fl2v, "ft_ref2va", None, false),
+            // A hybrid serves both partitions; the request's mode decides which one it runs.
+            (&fl2v, "ft_hybrid", None, true),
+            (&ref2v, "ft_hybrid", None, true),
+            (&fl2v, "ft_hybrid", Some("first_last_frame"), true),
+            (&ref2v, "ft_hybrid", Some("first_last_frame"), false),
+            (&ref2v, "ft_hybrid", Some("reference_to_video"), true),
+            (&fl2v, "ft_hybrid", Some("reference_to_video"), false),
+        ] {
+            let result = validate_lora_specs_for_model_in_mode(
+                &models,
+                &[],
+                model_id,
+                std::slice::from_ref(lora),
+                true,
+                "LoRA",
+                mode,
+            );
+            assert_eq!(
+                result.is_ok(),
+                accepted,
+                "{} on {model_id} ({mode:?}): {result:?}",
+                lora["id"]
+            );
         }
     }
 
@@ -4317,56 +4746,6 @@ mod base_model_gating_tests {
             }
         }
         keys
-    }
-
-    /// sc-14057 + sc-10214: a Mage adapter gets its own family-scoped folder, so a Mage and a
-    /// Qwen-Image LoRA sharing one display name can never co-mingle in a single record dir (the
-    /// collision that made the header inspector arbitrate non-deterministically).
-    #[test]
-    fn mage_flow_imports_into_a_family_scoped_folder() {
-        assert_eq!(
-            derive_lora_id(None, "Realism Engine", Some("mage-flow")),
-            "mage_flow_realism_engine"
-        );
-        // The inference trainer's own `mage_flow` spelling canonicalizes to the same folder.
-        assert_eq!(
-            derive_lora_id(None, "Realism Engine", Some("mage_flow")),
-            "mage_flow_realism_engine"
-        );
-        for sibling in ["qwen-image", "z-image", "krea_2"] {
-            assert_ne!(
-                derive_lora_id(None, "Realism Engine", Some("mage-flow")),
-                derive_lora_id(None, "Realism Engine", Some(sibling)),
-                "mage-flow must not share a folder with {sibling}"
-            );
-        }
-    }
-
-    /// The cross-family guard, exercised on the pair that actually looks alike: a Mage folder
-    /// rejects an incoming Qwen-Image import (and vice versa), while a same-family re-import is
-    /// still allowed.
-    #[test]
-    fn a_mage_folder_rejects_a_foreign_family_reimport() {
-        let tmp = tempfile::tempdir().unwrap();
-        write_adapter(
-            &tmp.path().join("mage.safetensors"),
-            r#"{"format":"pt"}"#,
-            &mage_lora_keys(),
-        );
-        assert_eq!(
-            conflicting_folder_family(tmp.path(), "qwen-image")
-                .unwrap()
-                .as_deref(),
-            Some("mage-flow")
-        );
-        assert_eq!(
-            conflicting_folder_family(tmp.path(), "mage-flow").unwrap(),
-            None
-        );
-        assert_eq!(
-            conflicting_folder_family(tmp.path(), "mage_flow").unwrap(),
-            None
-        );
     }
 
     /// The import inspector returns the detected family AND what the file declares about itself,

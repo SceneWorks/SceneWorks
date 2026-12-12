@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
 use gen_core::core_llm::{
-    Content, ImageRef, LoadSpec as TextLoadSpec, Message, ModelRequirements, Role, Sampling,
-    StarVectorFinishReason, StarVectorOutput, StarVectorRequest, StarVectorStreamEvent,
-    StarVectorTier, TextLlmRequest,
+    Content, ImageRef, Message, Role, Sampling, StarVectorFinishReason, StarVectorOutput,
+    StarVectorRequest, StarVectorStreamEvent, TextLlmRequest,
 };
 use resvg::usvg;
 use serde::{Deserialize, Serialize};
@@ -26,7 +26,6 @@ mod svg_sanitize;
 use svg_sanitize::*;
 
 const MAX_PREVIEW_DIMENSION: u32 = 2_048;
-const VECTOR_RENDERER_VERSION: &str = "resvg-0.45";
 const TERMINAL_COMPARISON_SIZE: u32 = 512;
 const CANCEL_MESSAGE: &str = "Vector generation canceled before publication.";
 const STARVECTOR_ADAPTER_ID: &str = "starvector";
@@ -162,7 +161,6 @@ struct StarVectorModelIdentity {
     model_id: &'static str,
     repository: &'static str,
     revision: &'static str,
-    tier: StarVectorTier,
     mlx_provider_id: &'static str,
     candle_provider_id: &'static str,
 }
@@ -172,7 +170,6 @@ const STARVECTOR_MODELS: &[StarVectorModelIdentity] = &[
         model_id: "starvector_1b",
         repository: "starvector/starvector-1b-im2svg",
         revision: "380ab95d25a8e9ab1dc825debe238b4953ae13b9",
-        tier: StarVectorTier::OneB,
         mlx_provider_id: "mlx-starvector-1b",
         candle_provider_id: "candle-starvector-1b",
     },
@@ -183,7 +180,6 @@ const STARVECTOR_MODELS: &[StarVectorModelIdentity] = &[
         model_id: "starvector_8b",
         repository: "starvector/starvector-8b-im2svg",
         revision: "518beea8dcb5f7a37c5911e92d1d62a76beee7f9",
-        tier: StarVectorTier::EightB,
         mlx_provider_id: "mlx-starvector-8b",
         candle_provider_id: "candle-starvector-8b",
     },
@@ -254,67 +250,8 @@ pub(crate) struct VectorProviderRequest {
     pub(crate) detail_budget: VectorDetailBudget,
 }
 
-/// Build the flat vector asset fact consumed by the API's generated-asset
-/// persistence boundary. Kept public for the API contract test: the test must
-/// exercise the exact producer shape rather than a hand-written approximation.
 #[doc(hidden)]
-#[allow(clippy::too_many_arguments)]
-pub fn build_vector_asset_fact(
-    asset_id: &str,
-    generation_set_id: &str,
-    width: u32,
-    height: u32,
-    created_at: &str,
-    mode: &str,
-    model: &str,
-    adapter: &str,
-    prompt: &str,
-    source_asset_id: Option<&str>,
-    sampling: Value,
-    detail_budget: Value,
-    workflow: Option<Value>,
-) -> Value {
-    let title: String = prompt.chars().take(56).collect();
-    let title = title.trim();
-    let display_name = format!(
-        "{} #1",
-        if title.is_empty() {
-            "Generated vector"
-        } else {
-            title
-        }
-    );
-    json!({
-        "assetId": asset_id,
-        "type": "vector",
-        "mediaPath": format!("assets/images/{generation_set_id}/{asset_id}/vector.svg"),
-        "mimeType": "image/svg+xml",
-        "width": width,
-        "height": height,
-        "displayName": display_name,
-        "createdAt": created_at,
-        "mode": mode,
-        "model": model,
-        "adapter": adapter,
-        "prompt": prompt,
-        "negativePrompt": "",
-        "sourceAssetId": source_asset_id,
-        "sampling": sampling,
-        "detailBudget": detail_budget,
-        "sanitizerVersion": VECTOR_SANITIZER_VERSION,
-        "rendererVersion": VECTOR_RENDERER_VERSION,
-        "workflow": workflow,
-        "count": 1,
-        "normalizedWidth": width,
-        "normalizedHeight": height,
-        "preview": {
-            "path": format!("assets/images/{generation_set_id}/{asset_id}/preview.png"),
-            "mimeType": "image/png",
-            "width": width,
-            "height": height,
-        },
-    })
-}
+pub use sceneworks_core::vector_asset::build_vector_asset_fact;
 
 /// Injected multimodal text-provider seam. Implementations must poll `cancel` while decoding and
 /// emit only UTF-8 source fragments. Production uses [`NativeStarVectorProvider`]; tests inject
@@ -332,6 +269,17 @@ pub(crate) trait MultimodalVectorProviderAdapter: Send + Sync {
         progress: tokio::sync::watch::Sender<u32>,
         on_source: &mut dyn FnMut(&str, u32) -> WorkerResult<()>,
     ) -> WorkerResult<()>;
+
+    fn generate_svg_with_execution_report(
+        &self,
+        request: &VectorProviderRequest,
+        cancel: &gen_core::CancelFlag,
+        progress: tokio::sync::watch::Sender<u32>,
+        on_source: &mut dyn FnMut(&str, u32) -> WorkerResult<()>,
+    ) -> WorkerResult<gen_core::core_llm::ExecutionIdentity> {
+        self.generate_svg(request, cancel, progress, on_source)?;
+        Ok(gen_core::core_llm::ExecutionIdentity::provider_default())
+    }
 
     /// Native StarVector providers record their typed terminal outcome here.  The normal worker
     /// path deliberately does not depend on it; the post-pin campaign alone requests it.
@@ -372,6 +320,7 @@ struct NativeStarVectorProvider {
     backend: &'static str,
     inference_provider_id: &'static str,
     weights_dir: PathBuf,
+    offload_policy: gen_core::OffloadPolicy,
     terminal_outcome: Arc<Mutex<Option<TerminalProviderOutcome>>>,
     kv_cache: Arc<Mutex<Option<crate::llm_kv_cache::KvCacheRecord>>>,
 }
@@ -419,28 +368,56 @@ impl NativeStarVectorProvider {
                 "selected StarVector model does not bind exact {backend} provider {inference_provider_id}"
             )));
         }
-        let weights_dir = crate::model_jobs::huggingface_receipt_weights_dir_at_revision(
-            &settings.data_dir,
-            identity.repository,
-            identity.revision,
-            Some(identity.model_id),
-            Some("default"),
-        )
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(format!(
-                "vector_model_unavailable: exact receipt-backed snapshot {}@{} is missing or unproven",
-                identity.repository, identity.revision
-            ))
-        })?;
+        let weights_dir = starvector_trusted_weights_dir(settings, identity)?;
         Ok(Self {
             identity: *identity,
             backend,
             inference_provider_id,
             weights_dir,
+            offload_policy: gen_core::OffloadPolicy::Resident,
             terminal_outcome: Arc::new(Mutex::new(None)),
             kv_cache: Arc::new(Mutex::new(None)),
         })
     }
+
+    fn with_offload_policy(mut self, offload_policy: gen_core::OffloadPolicy) -> Self {
+        self.offload_policy = offload_policy;
+        self
+    }
+}
+
+/// Build the StarVector generator `LoadSpec` honoring the admitted residency policy (`SW-7428` /
+/// `OPT-1`).
+pub(crate) fn starvector_load_spec(
+    weights_dir: &Path,
+    offload_policy: gen_core::OffloadPolicy,
+) -> gen_core::LoadSpec {
+    gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(weights_dir.to_path_buf()))
+        .with_offload_policy(offload_policy)
+}
+
+fn starvector_trusted_weights_dir(
+    settings: &Settings,
+    identity: &StarVectorModelIdentity,
+) -> WorkerResult<PathBuf> {
+    settings
+        .verified_revision_source(identity.model_id, identity.repository, identity.revision)
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            crate::model_jobs::huggingface_receipt_weights_dir_at_revision(
+                &settings.data_dir,
+                identity.repository,
+                identity.revision,
+                Some(identity.model_id),
+                Some("default"),
+            )
+        })
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload(format!(
+                "vector_model_unavailable: exact receipt-backed or verified portable snapshot {}@{} is missing or unproven",
+                identity.repository, identity.revision
+            ))
+        })
 }
 
 impl MultimodalVectorProviderAdapter for NativeStarVectorProvider {
@@ -459,77 +436,63 @@ impl MultimodalVectorProviderAdapter for NativeStarVectorProvider {
         progress: tokio::sync::watch::Sender<u32>,
         on_source: &mut dyn FnMut(&str, u32) -> WorkerResult<()>,
     ) -> WorkerResult<()> {
+        self.generate_svg_with_execution_report(request, cancel, progress, on_source)
+            .map(|_| ())
+    }
+
+    fn generate_svg_with_execution_report(
+        &self,
+        request: &VectorProviderRequest,
+        cancel: &gen_core::CancelFlag,
+        progress: tokio::sync::watch::Sender<u32>,
+        on_source: &mut dyn FnMut(&str, u32) -> WorkerResult<()>,
+    ) -> WorkerResult<gen_core::core_llm::ExecutionIdentity> {
         let source_path = request.source_path.as_deref().ok_or_else(|| {
             WorkerError::InvalidPayload("image_to_svg source path is missing".to_owned())
         })?;
-        let image = crate::prompt_refine_jobs::load_caption_image_ref(source_path)?;
-        let text_cancel = gen_core::core_llm::CancelFlag::new();
-        if cancel.is_cancelled() {
-            text_cancel.cancel();
-        }
-        let typed_request = native_starvector_request(request, image, text_cancel.clone())?;
-        let spec = TextLoadSpec::dense(self.weights_dir.to_string_lossy().into_owned());
-        let requirements = ModelRequirements::from_request(&typed_request.text_request);
-        let expected_provider_id = self.inference_provider_id.to_owned();
-        let identity = self.identity;
-        let expected_tier = identity.tier;
-        let backend = self.backend;
-        let cancel = cancel.clone();
-        let load_context = format!(
-            "{backend} StarVector provider {} load failed",
-            self.inference_provider_id
-        );
+        let image_ref = crate::prompt_refine_jobs::load_caption_image_ref(source_path)?;
+        let image = gen_core::Image {
+            width: image_ref.width,
+            height: image_ref.height,
+            pixels: image_ref.pixels,
+        };
+        let gen_request = starvector_generation_request(request, image, cancel.clone())?;
+        let spec = starvector_load_spec(&self.weights_dir, self.offload_policy);
         let started = Instant::now();
+        let identity = self.identity;
+        let backend = self.backend;
+        let inference_provider_id = self.inference_provider_id;
         let kv_cache = self.kv_cache.clone();
-        let generation = mirror_vector_cancel(cancel, text_cancel, || {
-            tokio::runtime::Handle::current().block_on(crate::refine_model_cache::with_cached_refiner(
+        let load_context = format!(
+            "{} StarVector generator {} load failed",
+            self.backend, self.identity.model_id
+        );
+        let (source, terminal, execution) = tokio::runtime::Handle::current().block_on(
+            crate::generator_cache::with_cached_generator(
+                identity.model_id,
                 spec,
-                requirements,
                 load_context,
-                move |model| {
-                    if model.descriptor().id != expected_provider_id {
-                        return Err(WorkerError::Engine(format!(
-                            "StarVector model-first resolution selected {}, expected {expected_provider_id}",
-                            model.descriptor().id
-                        )));
-                    }
-                    let provider = model.as_starvector_provider().ok_or_else(|| {
-                        WorkerError::Engine(format!(
-                            "text provider {expected_provider_id} exposes no typed StarVector view"
-                        ))
-                    })?;
-                    if provider.starvector_descriptor().tier != expected_tier {
-                        return Err(WorkerError::Engine(format!(
-                            "text provider {expected_provider_id} exposes the wrong StarVector tier"
-                        )));
-                    }
-                    let (output, events) = decode_native_starvector(
-                        provider, &typed_request, &progress, backend, &kv_cache,
-                    )?;
-                    let terminal = TerminalProviderOutcome {
-                        finish_reason: terminal_finish_reason(output.finish_reason),
-                        generated_tokens: output.generated_tokens,
-                        generated_bytes: output.generated_bytes,
-                        latency_seconds: started.elapsed().as_secs_f64(),
-                        provider_id: expected_provider_id.clone(),
-                        model_id: identity.model_id,
-                        model_repository: identity.repository,
-                        model_revision: identity.revision,
+                move |generator| {
+                    generate_via_registered_vector_route(
+                        generator,
+                        identity,
                         backend,
-                    };
-                    let source = validate_native_starvector_generation(output, events)?;
-                    Ok((source, terminal))
+                        inference_provider_id,
+                        &gen_request,
+                        &progress,
+                        started,
+                        &kv_cache,
+                    )
                 },
-            ))
-        })?;
-        let (source, terminal) = generation;
+            ),
+        )?;
         *self.terminal_outcome.lock().map_err(|_| {
             WorkerError::Engine("StarVector terminal outcome lock poisoned".to_owned())
         })? = Some(terminal);
-        for (text, index) in source {
-            on_source(&text, index)?;
+        if let Some(svg) = source {
+            on_source(&svg, 0)?;
         }
-        Ok(())
+        Ok(execution)
     }
 
     fn terminal_outcome(&self) -> Option<TerminalProviderOutcome> {
@@ -541,16 +504,212 @@ impl MultimodalVectorProviderAdapter for NativeStarVectorProvider {
     }
 }
 
+/// Build the typed [`gen_core::GenerationRequest`] for a registered `Modality::Vector` StarVector
+/// generator route (`SW-6983`, `REG-6`, `PIPE-12`), applying the worker's default KV-compression
+/// policy.
+fn starvector_generation_request(
+    request: &VectorProviderRequest,
+    image: gen_core::Image,
+    cancel: gen_core::CancelFlag,
+) -> WorkerResult<gen_core::GenerationRequest> {
+    starvector_generation_request_with_policy(
+        request,
+        image,
+        cancel,
+        crate::llm_kv_cache::worker_default_policy(),
+    )
+}
+
+fn starvector_generation_request_with_policy(
+    request: &VectorProviderRequest,
+    image: gen_core::Image,
+    cancel: gen_core::CancelFlag,
+    kv_compression: gen_core::core_llm::KvCompressionPolicy,
+) -> WorkerResult<gen_core::GenerationRequest> {
+    if request.mode != VectorMode::ImageToSvg || !request.prompt.trim().is_empty() {
+        return Err(WorkerError::InvalidPayload(
+            "native StarVector requires image-only conditioning".to_owned(),
+        ));
+    }
+    let max_svg_bytes = usize::try_from(request.detail_budget.max_svg_bytes)
+        .map_err(|_| WorkerError::InvalidPayload("maxSvgBytes does not fit usize".to_owned()))?;
+    if max_svg_bytes == 0 || max_svg_bytes > MAX_SVG_BYTES {
+        return Err(WorkerError::InvalidPayload(format!(
+            "native StarVector maxSvgBytes must be 1..={MAX_SVG_BYTES}"
+        )));
+    }
+    let mut gen_request = gen_core::GenerationRequest {
+        prompt: String::new(),
+        conditioning: vec![gen_core::Conditioning::Reference {
+            image,
+            strength: None,
+        }],
+        seed: request.sampling.seed,
+        cancel,
+        ..Default::default()
+    };
+    gen_request.extensions.vector = Some(gen_core::VectorExtension {
+        max_new_tokens: Some(request.detail_budget.max_new_tokens),
+        max_svg_bytes: Some(max_svg_bytes),
+        max_wall_time_ms: Some(request.detail_budget.max_wall_time_ms),
+        temperature: Some(request.sampling.temperature),
+        top_p: Some(request.sampling.top_p),
+        top_k: Some(request.sampling.top_k),
+        repetition_penalty: Some(request.sampling.repetition_penalty),
+        repetition_context: Some(request.sampling.repetition_context),
+        // Worker renders and atomically publishes intrinsic + comparison PNG previews.
+        render_preview: false,
+        preview_max_dimension: None,
+        // Preserve bounded-limit outcomes as typed VectorOutput so normal jobs fail closed while
+        // terminal campaigns can record bounded evidence without publishing partial SVG.
+        allow_non_publishable: true,
+        // sc-20682: the worker-wide compressed-KV opt-in (off unless the operator enabled it).
+        kv_compression: Some(kv_compression),
+    });
+    Ok(gen_request)
+}
+
+fn map_vector_output_finish_reason(output: &gen_core::VectorOutput) -> WorkerResult<&'static str> {
+    match output.terminal.provider_finish_reason.as_deref() {
+        Some("complete_root") => Ok("complete_root"),
+        Some("eos") => Ok("eos"),
+        Some("token_limit") => Ok("token_limit"),
+        Some("byte_limit") => Ok("byte_limit"),
+        Some("wall_time_limit") => Ok("wall_time_limit"),
+        Some("cancelled") => Ok("cancelled"),
+        None => Ok(match output.finish_reason {
+            gen_core::VectorFinishReason::Stop => "complete_root",
+            gen_core::VectorFinishReason::Length => "token_limit",
+            gen_core::VectorFinishReason::Canceled => "cancelled",
+        }),
+        Some(other) => Err(WorkerError::Engine(format!(
+            "unknown StarVector terminal finish reason `{other}`"
+        ))),
+    }
+}
+
+/// Drive a registered `Modality::Vector` [`gen_core::Generator`] route (`starvector_1b` /
+/// `starvector_8b`), mapping progress ticks, MLX decode cache bounds, typed
+/// [`gen_core::GenerationOutput::Vector`] metadata, and KV-cache telemetry into worker vector job
+/// state (`REG-6`).
+#[allow(clippy::too_many_arguments)]
+fn generate_via_registered_vector_route(
+    generator: &dyn gen_core::Generator,
+    identity: StarVectorModelIdentity,
+    backend: &'static str,
+    inference_provider_id: &'static str,
+    gen_request: &gen_core::GenerationRequest,
+    progress: &tokio::sync::watch::Sender<u32>,
+    started: Instant,
+    kv_cache: &Mutex<Option<crate::llm_kv_cache::KvCacheRecord>>,
+) -> WorkerResult<(
+    Option<String>,
+    TerminalProviderOutcome,
+    gen_core::core_llm::ExecutionIdentity,
+)> {
+    let descriptor = generator.descriptor();
+    if descriptor.id != identity.model_id {
+        return Err(WorkerError::Engine(format!(
+            "StarVector registry resolution selected {}, expected {}",
+            descriptor.id, identity.model_id
+        )));
+    }
+    if descriptor.modality != gen_core::Modality::Vector {
+        return Err(WorkerError::Engine(format!(
+            "StarVector route {} declared non-vector modality {:?}",
+            descriptor.id, descriptor.modality
+        )));
+    }
+    let policy = gen_request
+        .extensions
+        .vector
+        .as_ref()
+        .and_then(|ext| ext.kv_compression)
+        .unwrap_or_default();
+    let mut cache_bound = crate::mlx_decode_cache::DecodeCacheBound::mlx();
+    let generation = generator.generate_with_execution_report(gen_request, &mut |event| {
+        if let gen_core::Progress::Step { current, total } = event {
+            cache_bound.note_event();
+            record_vector_token_progress(progress, current, total);
+        }
+    });
+    let record = crate::llm_kv_cache::KvCacheRecord::of_gen_core(
+        backend,
+        policy,
+        &generation,
+        |completed| match completed.generation.output.as_ref() {
+            Some(gen_core::GenerationOutput::Vector(vector_out)) => {
+                vector_out.terminal.kv_cache.as_ref()
+            }
+            _ => None,
+        },
+    );
+    *kv_cache.lock().map_err(|_| {
+        WorkerError::Engine("StarVector KV-cache record lock poisoned".to_owned())
+    })? = Some(record);
+    let completed = generation.map_err(|error| match error {
+        gen_core::Error::Canceled => WorkerError::Canceled(CANCEL_MESSAGE.to_owned()),
+        other => crate::classify_engine_error("native StarVector generation failed", other),
+    })?;
+    let vector_out = match completed.generation.output {
+        Some(gen_core::GenerationOutput::Vector(vector_out)) => vector_out,
+        other => {
+            return Err(WorkerError::Engine(format!(
+                "StarVector generator {} returned non-vector output: {other:?}",
+                descriptor.id
+            )));
+        }
+    };
+    let finish_reason = map_vector_output_finish_reason(&vector_out)?;
+    let generated_tokens = u32::try_from(vector_out.generated_tokens).unwrap_or(u32::MAX);
+    let generated_bytes = vector_out
+        .terminal
+        .generated_bytes
+        .unwrap_or(vector_out.svg.len());
+    let provider_id = vector_out
+        .terminal
+        .provider_id
+        .clone()
+        .unwrap_or_else(|| inference_provider_id.to_owned());
+    let terminal = TerminalProviderOutcome {
+        finish_reason,
+        generated_tokens,
+        generated_bytes,
+        latency_seconds: started.elapsed().as_secs_f64(),
+        provider_id,
+        model_id: identity.model_id,
+        model_repository: identity.repository,
+        model_revision: identity.revision,
+        backend,
+    };
+    let source = if terminal.publishable() {
+        if vector_out.svg.trim().is_empty() {
+            return Err(WorkerError::Engine(
+                "native StarVector completed without a publishable SVG".to_owned(),
+            ));
+        }
+        Some(vector_out.svg)
+    } else {
+        None
+    };
+    Ok((source, terminal, completed.execution))
+}
+
 /// Decode one SVG on the typed StarVector `provider`, publishing its token progress, and keep the
 /// decode's KV-cache record in `kv_cache` whichever way it ends — completed, or refused, canceled
 /// or failed by the engine (sc-20682, sc-20688).
+#[cfg(test)]
 fn decode_native_starvector(
     provider: &dyn gen_core::core_llm::StarVectorProvider,
     typed_request: &StarVectorRequest,
     progress: &tokio::sync::watch::Sender<u32>,
     backend: &'static str,
     kv_cache: &Mutex<Option<crate::llm_kv_cache::KvCacheRecord>>,
-) -> WorkerResult<(StarVectorOutput, Vec<StarVectorStreamEvent>)> {
+) -> WorkerResult<(
+    StarVectorOutput,
+    Vec<StarVectorStreamEvent>,
+    gen_core::core_llm::ExecutionIdentity,
+)> {
     // sc-24029: StarVector decodes on the same resident `TextLlm` with the same
     // per-token-growing KV cache. `Progress` is the decode's per-token event, so
     // counting its arrivals bounds the cache the same way, and this callback is used
@@ -563,7 +722,7 @@ fn decode_native_starvector(
     // terminal clear fires when this function returns.
     let mut cache_bound = crate::mlx_decode_cache::DecodeCacheBound::mlx();
     let mut events = Vec::new();
-    let generation = provider.generate_svg(typed_request, &mut |event| {
+    let generation = provider.generate_svg_with_execution_report(typed_request, &mut |event| {
         if let StarVectorStreamEvent::Progress { generated_tokens } = &event {
             cache_bound.note_event();
             // Only counters leave this private source boundary. A watch channel
@@ -581,15 +740,16 @@ fn decode_native_starvector(
         backend,
         typed_request.text_request.kv_compression,
         &generation,
-        |output| output.kv_cache.as_ref(),
+        |completed| completed.output.kv_cache.as_ref(),
     );
     *kv_cache.lock().map_err(|_| {
         WorkerError::Engine("StarVector KV-cache record lock poisoned".to_owned())
     })? = Some(record);
-    let output = generation.map_err(classify_starvector_error)?;
-    Ok((output, events))
+    let completed = generation.map_err(classify_starvector_error)?;
+    Ok((completed.output, events, completed.execution))
 }
 
+#[cfg(test)]
 const fn terminal_finish_reason(reason: StarVectorFinishReason) -> &'static str {
     match reason {
         StarVectorFinishReason::CompleteRoot => "complete_root",
@@ -673,6 +833,7 @@ fn active_starvector_backend(settings: &Settings) -> WorkerResult<&'static str> 
     }
 }
 
+#[cfg(test)]
 fn native_starvector_request(
     request: &VectorProviderRequest,
     image: ImageRef,
@@ -729,44 +890,18 @@ fn native_starvector_request(
     ))
 }
 
-/// Mirror the worker queue's established generation cancel flag into core-llm's independent flag
-/// while a cached text provider loads and decodes. The monitor owns no model and is joined before
-/// return; it exists only because the two tensor-free contracts intentionally use distinct flag
-/// types.
-fn mirror_vector_cancel<R>(
-    source: gen_core::CancelFlag,
-    target: gen_core::core_llm::CancelFlag,
-    run: impl FnOnce() -> WorkerResult<R>,
-) -> WorkerResult<R> {
-    let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    std::thread::scope(|scope| {
-        let finished_for_monitor = finished.clone();
-        let target_for_monitor = target.clone();
-        let monitor = scope.spawn(move || {
-            while !finished_for_monitor.load(std::sync::atomic::Ordering::Acquire) {
-                if source.is_cancelled() {
-                    target_for_monitor.cancel();
-                    break;
-                }
-                std::thread::park_timeout(Duration::from_millis(10));
-            }
-        });
-        let result = run();
-        finished.store(true, std::sync::atomic::Ordering::Release);
-        monitor.thread().unpark();
-        let _ = monitor.join();
-        result
-    })
-}
-
+#[cfg(test)]
 fn classify_starvector_error(error: gen_core::core_llm::Error) -> WorkerError {
     if matches!(error, gen_core::core_llm::Error::Canceled) {
         WorkerError::Canceled(CANCEL_MESSAGE.to_owned())
     } else {
-        WorkerError::Engine(format!("native StarVector generation failed: {error}"))
+        crate::llm_admission_refusal("native StarVector generation failed", &error).unwrap_or_else(
+            || WorkerError::Engine(format!("native StarVector generation failed: {error}")),
+        )
     }
 }
 
+#[cfg(test)]
 fn validate_native_starvector_generation(
     output: StarVectorOutput,
     events: Vec<StarVectorStreamEvent>,
@@ -865,6 +1000,7 @@ fn manifest_declares_mode(payload: &VectorJobPayload) -> bool {
 struct CollectedSvgSource {
     source: Option<String>,
     terminal: Option<TerminalProviderOutcome>,
+    execution: Option<gen_core::core_llm::ExecutionIdentity>,
 }
 
 fn record_vector_token_progress(
@@ -875,44 +1011,409 @@ fn record_vector_token_progress(
     progress.send_modify(|previous| *previous = (*previous).max(count.min(maximum)));
 }
 
-/// Poll a single latest counter at most four times a second. The heartbeat runner remains
-/// responsible for cancellation and task ownership while publication is pending.
-async fn with_vector_progress<R, G, P, F>(
+/// Route-resolution input for `JobType::VectorGenerate` on the shared [`crate::generation_lane::GenerationLane`]
+/// (`SW-7058`, `LANE-4`, `PIPE-12`).
+struct VectorRouteContext {
+    model_id: String,
+    backend: String,
+    mode: VectorMode,
+    adapter_label: String,
+}
+
+struct VectorRouteResolver;
+
+impl crate::generation_lane::RouteResolver<VectorRouteContext> for VectorRouteResolver {
+    fn resolve(
+        &self,
+        request: &VectorRouteContext,
+        model_spec: Option<&'static sceneworks_core::registry::ModelSpec>,
+    ) -> WorkerResult<crate::generation_lane::GenerationRouteTarget> {
+        let engine_id = model_spec
+            .and_then(|spec| spec.routes.get(&request.backend))
+            .map(|route| route.id.clone())
+            .unwrap_or_else(|| request.model_id.clone());
+        Ok(crate::generation_lane::GenerationRouteTarget {
+            model_id: request.model_id.clone(),
+            engine_id,
+            backend: request.backend.clone(),
+            route_name: request.mode.as_str().to_owned(),
+            adapter_label: request.adapter_label.clone(),
+            expected_outputs: 1,
+            render_plan_mode: crate::generation_lane::RenderPlanMode::Direct,
+            uses_shared_generator_cache: true,
+        })
+    }
+}
+
+/// Shared `OutputSink` adapter for `JobType::VectorGenerate` driven by
+/// [`crate::generation_lane::consumer::consume_stream_events`] (`SW-7058`, `LANE-4`).
+///
+/// Polls the bounded monotonic token counter on `StreamSupervisor`'s periodic progress tick while
+/// `StreamSupervisor` owns heartbeats, cancel polling, shutdown checks, and bounded producer join.
+struct VectorOutputSink<P, C> {
     progress: tokio::sync::watch::Receiver<u32>,
     maximum: u32,
+    reported: u32,
     cancel: gen_core::CancelFlag,
-    generation: G,
-    mut publish: P,
-) -> WorkerResult<R>
+    publish: P,
+    on_cancel: C,
+    asset_writes: Vec<Value>,
+}
+
+impl<P, PFut, C, CFut> crate::generation_lane::OutputSink for VectorOutputSink<P, C>
 where
-    G: std::future::Future<Output = WorkerResult<R>>,
-    P: FnMut(u32, u32) -> F,
-    F: std::future::Future<Output = WorkerResult<()>>,
+    P: FnMut(u32, u32) -> PFut + Send,
+    PFut: std::future::Future<Output = WorkerResult<()>> + Send,
+    C: FnMut(String) -> CFut + Send,
+    CFut: std::future::Future<Output = WorkerResult<()>> + Send,
 {
-    tokio::pin!(generation);
-    let mut interval = tokio::time::interval(Duration::from_millis(250));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut reported = 0;
-    loop {
-        tokio::select! {
-            result = &mut generation => return result,
-            _ = interval.tick() => {
-                let count = (*progress.borrow()).min(maximum);
-                if count <= reported || cancel.is_cancelled() { continue; }
-                if let Err(error) = publish(count, maximum).await {
-                    // A progress POST failure cannot detach ongoing decode. Keep polling the
-                    // heartbeat/owned task while cooperative cancel unwinds, with its usual bound.
-                    cancel.cancel();
-                    let _ = tokio::time::timeout(
-                        crate::progress::CANCEL_JOIN_GRACE + crate::progress::CANCEL_JOIN_ABANDON,
-                        &mut generation,
-                    ).await;
-                    return Err(error);
-                }
-                reported = count;
+    fn on_progress_tick(&mut self) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+        Box::pin(async move {
+            let count = (*self.progress.borrow()).min(self.maximum);
+            if count <= self.reported || self.cancel.is_cancelled() {
+                return Ok(());
             }
+            (self.publish)(count, self.maximum).await?;
+            self.reported = count;
+            Ok(())
+        })
+    }
+
+    fn on_progress(
+        &mut self,
+        _update: crate::generation_lane::ProgressUpdate,
+    ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn stage_output(
+        &mut self,
+        input: crate::generation_lane::StagedOutputInput,
+    ) -> crate::generation_lane::BoxFuture<
+        '_,
+        WorkerResult<crate::generation_lane::StagedOutputArtifact>,
+    > {
+        Box::pin(async move {
+            match input {
+                crate::generation_lane::StagedOutputInput::PrewrittenAsset {
+                    index,
+                    fact,
+                    output,
+                } => {
+                    let fact_val = Value::Object(fact);
+                    self.asset_writes.push(fact_val.clone());
+                    Ok(crate::generation_lane::StagedOutputArtifact {
+                        index,
+                        fact: fact_val,
+                        output,
+                    })
+                }
+                crate::generation_lane::StagedOutputInput::ImagePixels { .. } => Err(
+                    WorkerError::Engine("vector output sink received raw image pixels".to_owned()),
+                ),
+            }
+        })
+    }
+
+    fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn on_canceled(
+        &mut self,
+        message: &str,
+    ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+        let message = message.to_owned();
+        Box::pin(async move { (self.on_cancel)(message).await })
+    }
+
+    fn asset_writes(&self) -> &[Value] {
+        &self.asset_writes
+    }
+}
+
+/// Terminal publication boundary for `JobType::VectorGenerate` (`SW-7058` / `SW-7059`).
+struct VectorAttemptPublisher<'a> {
+    api: &'a ApiClient,
+    job_id: &'a str,
+    result_payload: Option<JsonObject>,
+    stager: Option<crate::generation_lane::staging::SharedAttemptStager>,
+}
+
+impl crate::generation_lane::AttemptPublisher for VectorAttemptPublisher<'_> {
+    fn attempt_id(&self) -> Option<String> {
+        self.stager.as_ref().map(|stager| {
+            stager
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .attempt_id()
+                .to_owned()
+        })
+    }
+
+    fn build_execution_receipt<'a>(
+        &'a self,
+        asset_writes: &'a [Value],
+    ) -> crate::generation_lane::BoxFuture<
+        'a,
+        WorkerResult<Option<sceneworks_core::execution_receipt::WorkerExecutionReceipt>>,
+    > {
+        Box::pin(async move {
+            // Non-publishable typed terminal outcomes (bounded generation limit / campaign
+            // sanitizer rejection) carry zero asset writes and emit no publication receipt.
+            if asset_writes.is_empty() {
+                return Ok(None);
+            }
+            let stager = self.stager.clone();
+            let writes = asset_writes.to_vec();
+            let verified = crate::load_progress::spawn_blocking(move || {
+                if let Some(stager) = stager {
+                    stager
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .verify_and_hash_manifest(&writes)
+                } else {
+                    Ok(writes
+                        .iter()
+                        .filter_map(|fact| {
+                            fact.get("assetId")
+                                .and_then(Value::as_str)
+                                .map(|id| (id.to_owned(), String::new()))
+                        })
+                        .collect())
+                }
+            })
+            .await
+            .map_err(|error| crate::task_join_error("verify staged vector manifest", error))??;
+
+            let (artifact_ids, artifact_sha256): (Vec<String>, Vec<String>) =
+                verified.into_iter().unzip();
+            let artifact_sha256 = if artifact_sha256.iter().all(|h| h.len() == 64) {
+                artifact_sha256
+            } else {
+                Vec::new()
+            };
+            let execution = asset_writes
+                .first()
+                .and_then(|fact| fact.get("workerExecutionReport"))
+                .cloned()
+                .unwrap_or_else(|| {
+                    serde_json::to_value(gen_core::generator::ExecutionIdentity::provider_default())
+                        .expect("provider default execution identity serializes")
+                });
+            Ok(Some(
+                sceneworks_core::execution_receipt::WorkerExecutionReceipt {
+                    version: sceneworks_core::execution_receipt::EXECUTION_RECEIPT_VERSION,
+                    execution,
+                    outputs: vec![sceneworks_core::execution_receipt::OutputExecutionBinding {
+                        output_index: 0,
+                        execution: None,
+                        artifact_ids,
+                        artifact_sha256,
+                        stages: Vec::new(),
+                    }],
+                    stages: Vec::new(),
+                    low_res_start: None,
+                    chained_denoise_passes: None,
+                },
+            ))
+        })
+    }
+
+    fn commit_completed<'a>(
+        &'a mut self,
+        receipt: &'a crate::generation_lane::TerminalReceipt,
+    ) -> crate::generation_lane::BoxFuture<'a, WorkerResult<()>> {
+        Box::pin(async move {
+            let mut terminal = progress_payload(
+                JobStatus::Completed,
+                ProgressStage::Completed,
+                1.0,
+                &receipt.message,
+                None,
+                self.result_payload.clone(),
+                None,
+            );
+            let has_claim = crate::progress::EXECUTION_CLAIM_CAPABILITY
+                .try_with(|capability| capability.is_some())
+                .unwrap_or(false);
+            if has_claim {
+                if let Some(execution_receipt) = &receipt.execution_receipt {
+                    terminal.extra.insert(
+                        "executionReceipt".to_owned(),
+                        serde_json::to_value(execution_receipt).map_err(WorkerError::Json)?,
+                    );
+                }
+            }
+            match crate::progress::update_job_terminal_with_redelivery(
+                self.api,
+                self.job_id,
+                terminal,
+            )
+            .await
+            {
+                Ok(_) => {
+                    if let Some(stager) = &self.stager {
+                        stager
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .mark_committed();
+                    }
+                    Ok(())
+                }
+                Err(err) if crate::generation_lane::staging::is_cancel_requested_conflict(&err) => {
+                    crate::generation_lane::staging::finalize_cancel_barrier_conflict(
+                        self.api,
+                        self.job_id,
+                        self.stager.as_ref(),
+                        progress_payload(
+                            JobStatus::Canceled,
+                            ProgressStage::Canceled,
+                            1.0,
+                            CANCEL_MESSAGE,
+                            None,
+                            None,
+                            None,
+                        ),
+                    )
+                    .await;
+                    Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()))
+                }
+                Err(err) => {
+                    if let Some(stager) = &self.stager {
+                        crate::generation_lane::staging::handle_terminal_commit_error(stager, &err);
+                    }
+                    Err(err)
+                }
+            }
+        })
+    }
+
+    fn on_abort<'a>(
+        &'a mut self,
+        _reason: &'a crate::generation_lane::AttemptAbortReason,
+    ) -> crate::generation_lane::BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Some(stager) = &self.stager {
+                let _ = stager
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .cleanup();
+            }
+        })
+    }
+}
+
+/// Drive a vector decode producer through the shared `StreamSupervisor`-backed consumer
+/// (`SW-7058`, `LANE-4`), polling bounded monotonic token progress on `watchdog.progress_tick_interval`
+/// while guaranteeing cooperative cancel + bounded join on any error or cancel signal.
+#[allow(clippy::too_many_arguments)]
+async fn consume_vector_stream<Ctrl, P, PFut, C, CFut>(
+    rx: tokio::sync::mpsc::Receiver<crate::generation_lane::consumer::StreamEvent>,
+    progress_rx: tokio::sync::watch::Receiver<u32>,
+    maximum: u32,
+    cancel: gen_core::CancelFlag,
+    producer: tokio::task::JoinHandle<WorkerResult<()>>,
+    watchdog: crate::generation_lane::WatchdogPolicy,
+    control: &mut Ctrl,
+    publish: P,
+    on_cancel: C,
+) -> WorkerResult<crate::generation_lane::GenerationExecutionReport>
+where
+    Ctrl: crate::stream_supervision::StreamControl + ?Sized,
+    P: FnMut(u32, u32) -> PFut + Send,
+    PFut: std::future::Future<Output = WorkerResult<()>> + Send,
+    C: FnMut(String) -> CFut + Send,
+    CFut: std::future::Future<Output = WorkerResult<()>> + Send,
+{
+    let config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
+        1,
+        watchdog,
+        CANCEL_MESSAGE,
+    );
+    let mut sink = VectorOutputSink {
+        progress: progress_rx,
+        maximum,
+        reported: 0,
+        cancel: cancel.clone(),
+        publish,
+        on_cancel,
+        asset_writes: Vec::new(),
+    };
+    match crate::generation_lane::consumer::consume_stream_events(
+        config,
+        rx,
+        cancel,
+        producer,
+        control,
+        &mut sink,
+        crate::mlx_worker_recovery::global(),
+    )
+    .await?
+    {
+        crate::generation_lane::consumer::StreamConsumeOutcome::Completed(report) => Ok(report),
+        crate::generation_lane::consumer::StreamConsumeOutcome::Canceled { message, .. } => {
+            Err(WorkerError::Canceled(message))
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn commit_vector_terminal(
+    api: &ApiClient,
+    job_id: &str,
+    mut lane_plan: crate::generation_lane::GenerationLanePlan,
+    message: String,
+    asset_writes: Vec<Value>,
+    output: Option<crate::generation_lane::TypedGenerationOutput>,
+    result_payload: JsonObject,
+    stager: Option<crate::generation_lane::staging::SharedAttemptStager>,
+) -> WorkerResult<()> {
+    use crate::generation_lane::AttemptPublisher as _;
+    let mut publisher = VectorAttemptPublisher {
+        api,
+        job_id,
+        result_payload: Some(result_payload),
+        stager,
+    };
+    let execution_receipt = match publisher.build_execution_receipt(&asset_writes).await {
+        Ok(receipt) => receipt,
+        Err(err) => {
+            let reason = crate::generation_lane::AttemptAbortReason::Failed {
+                error: err.to_string(),
+            };
+            publisher.on_abort(&reason).await;
+            return Err(err);
+        }
+    };
+    lane_plan
+        .stages
+        .push(crate::generation_lane::GenerationStage::BuildReceipt);
+    lane_plan
+        .stages
+        .push(crate::generation_lane::GenerationStage::CommitTerminal);
+    let receipt = crate::generation_lane::TerminalReceipt {
+        job_id: lane_plan.job_id.clone(),
+        attempt_id: publisher.attempt_id(),
+        message,
+        warnings: Vec::new(),
+        asset_writes: asset_writes.clone(),
+        execution_receipt,
+        report: crate::generation_lane::GenerationExecutionReport {
+            outputs: output.into_iter().collect(),
+            asset_writes,
+            ..Default::default()
+        },
+        stages: lane_plan.stages,
+    };
+    if let Err(err) = publisher.commit_completed(&receipt).await {
+        let reason = crate::generation_lane::AttemptAbortReason::Failed {
+            error: err.to_string(),
+        };
+        publisher.on_abort(&reason).await;
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn vector_token_progress(count: u32, maximum: u32) -> ProgressRequest {
@@ -985,7 +1486,7 @@ fn collect_svg_source(
         .map_err(|_| WorkerError::InvalidPayload("maxSvgBytes does not fit usize".to_owned()))?;
     let mut source = String::new();
     let mut previous_source_index = None;
-    let generated = provider.generate_svg(request, cancel, progress, &mut |fragment, index| {
+    let generated = provider.generate_svg_with_execution_report(request, cancel, progress, &mut |fragment, index| {
         if cancel.is_cancelled() {
             return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
         }
@@ -1019,7 +1520,7 @@ fn collect_svg_source(
     if let Some(record) = provider.kv_cache_record() {
         record.emit(job_id);
     }
-    generated?;
+    let execution = generated?;
     if cancel.is_cancelled() {
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }
@@ -1033,6 +1534,7 @@ fn collect_svg_source(
                 return Ok(CollectedSvgSource {
                     source: None,
                     terminal: Some(terminal.clone()),
+                    execution: None,
                 });
             }
             return match terminal.finish_reason {
@@ -1060,6 +1562,7 @@ fn collect_svg_source(
     Ok(CollectedSvgSource {
         source: Some(source),
         terminal,
+        execution: Some(execution),
     })
 }
 
@@ -1070,15 +1573,18 @@ pub(crate) async fn run_vector_job(
 ) -> WorkerResult<()> {
     let payload: VectorJobPayload = serde_json::from_value(Value::Object(job.payload.clone()))
         .map_err(|error| WorkerError::InvalidPayload(format!("invalid VectorRequest: {error}")))?;
-    if let Some(error) = crate::vector_admission::vector_admission_error(
+    let admission = crate::vector_admission::vector_admission_check(
         &payload.model_manifest_entry,
+        &job.payload,
         &settings.gpu_id,
     )
     .await
-    {
-        return Err(WorkerError::InvalidPayload(error));
+    .map_err(WorkerError::InvalidPayload)?;
+    if let Some(warning) = admission.warning {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
     }
-    let provider = NativeStarVectorProvider::resolve(settings, &payload)?;
+    let provider = NativeStarVectorProvider::resolve(settings, &payload)?
+        .with_offload_policy(admission.offload_policy);
     run_vector_job_with_provider(api, settings, job, Arc::new(provider)).await
 }
 
@@ -1116,6 +1622,28 @@ pub(crate) async fn run_vector_job_with_provider(
     // installable before the feature train permanently pins the matching native providers, but a
     // queued/stale job must never make an unavailable backend look claimed.
     ensure_provider_available(provider.as_ref())?;
+    let backend = active_starvector_backend(settings)
+        .unwrap_or("injected")
+        .to_owned();
+    let watchdog = crate::generation_lane::WatchdogPolicy::for_settings(settings)
+        .with_progress_tick(Duration::from_millis(250));
+    let route_ctx = VectorRouteContext {
+        model_id: payload.model.clone(),
+        backend,
+        mode: payload.mode,
+        adapter_label: provider.provider_id().to_owned(),
+    };
+    let mut lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        &payload.model,
+        &route_ctx,
+        &VectorRouteResolver,
+        watchdog,
+    )?;
+    lane_plan
+        .stages
+        .push(crate::generation_lane::GenerationStage::DirectExecution);
     let store = ProjectStore::new(settings.data_dir.clone(), "worker");
     let project = store.get_project(&payload.project_id)?;
     let project_path = PathBuf::from(project.path);
@@ -1179,38 +1707,54 @@ pub(crate) async fn run_vector_job_with_provider(
     let blocking_provider = provider.clone();
     let blocking_request = request.clone();
     let (progress_tx, progress_rx) = tokio::sync::watch::channel(0);
+    let (stream_tx, stream_rx) =
+        tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(16);
+    let collected_slot: Arc<Mutex<Option<CollectedSvgSource>>> = Arc::new(Mutex::new(None));
+    let blocking_collected = collected_slot.clone();
     let blocking_job_id = job.id.clone();
     let task = crate::load_progress::spawn_blocking(move || {
-        collect_svg_source(
+        // Hold the stream sender for the full decode duration so StreamSupervisor keeps
+        // polling heartbeats, cancel checks, and 250ms token-progress ticks until decode exits.
+        let _keep_stream_open = stream_tx;
+        let collected = collect_svg_source(
             &blocking_job_id,
             blocking_provider.as_ref(),
             &blocking_request,
             &blocking_cancel,
             progress_tx,
-        )
+        )?;
+        *blocking_collected.lock().map_err(|_| {
+            WorkerError::Engine("vector collected output lock poisoned".to_owned())
+        })? = Some(collected);
+        Ok(())
     });
-    let generation = run_blocking_with_heartbeat(
-        api,
-        settings,
-        &job.id,
-        Some(cancel.clone()),
-        CANCEL_MESSAGE,
-        "vector provider stream",
-        no_cancel_ack(),
-        task,
-    );
-    let collected = with_vector_progress(
+    lane_plan
+        .stages
+        .push(crate::generation_lane::GenerationStage::ConsumeStream);
+    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, &job.id);
+    let _stream_report = consume_vector_stream(
+        stream_rx,
         progress_rx,
         request.detail_budget.max_new_tokens,
         cancel,
-        generation,
+        task,
+        watchdog,
+        &mut control,
         |count, maximum| async move {
             update_job(api, &job.id, vector_token_progress(count, maximum))
                 .await
                 .map(|_| ())
         },
+        |message| async move { mark_job_canceled(api, &job.id, &message).await },
     )
     .await?;
+    let collected = collected_slot
+        .lock()
+        .map_err(|_| WorkerError::Engine("vector collected output lock poisoned".to_owned()))?
+        .take()
+        .ok_or_else(|| {
+            WorkerError::Engine("vector producer exited without delivering output".to_owned())
+        })?;
     let source_raster = match request.source_path.as_deref() {
         Some(path) => Some((path.to_owned(), tokio::fs::read(path).await?)),
         None => None,
@@ -1248,18 +1792,16 @@ pub(crate) async fn run_vector_job_with_provider(
         .as_object()
         .cloned()
         .expect("terminal evidence result is an object");
-        update_job(
+        commit_vector_terminal(
             api,
             &job.id,
-            progress_payload(
-                JobStatus::Completed,
-                ProgressStage::Completed,
-                1.0,
-                "Native vector provider reached a bounded terminal outcome without publication.",
-                None,
-                Some(result),
-                None,
-            ),
+            lane_plan,
+            "Native vector provider reached a bounded terminal outcome without publication."
+                .to_owned(),
+            Vec::new(),
+            None,
+            result,
+            None,
         )
         .await?;
         return Ok(());
@@ -1347,18 +1889,16 @@ pub(crate) async fn run_vector_job_with_provider(
             .as_object()
             .cloned()
             .expect("terminal rejection result is an object");
-            update_job(
+            commit_vector_terminal(
                 api,
                 &job.id,
-                progress_payload(
-                    JobStatus::Completed,
-                    ProgressStage::Completed,
-                    1.0,
-                    "Native vector output was rejected by the SVG sanitizer without publication.",
-                    None,
-                    Some(result),
-                    None,
-                ),
+                lane_plan,
+                "Native vector output was rejected by the SVG sanitizer without publication."
+                    .to_owned(),
+                Vec::new(),
+                None,
+                result,
+                None,
             )
             .await?;
             return Ok(());
@@ -1370,19 +1910,62 @@ pub(crate) async fn run_vector_job_with_provider(
     let created_at = now_rfc3339();
     let asset_id = fresh_asset_id();
     let generation_set_id = format!("genset_{}", uuid::Uuid::new_v4().simple());
-    let base = project_path
-        .join("assets")
-        .join("images")
-        .join(&generation_set_id);
-    let staging = base.join(format!(".{asset_id}.tmp"));
-    let published = base.join(&asset_id);
-    let svg_path = staging.join("vector.svg");
-    let preview_path = staging.join("preview.png");
-    let comparison_path = staging.join("comparison-512.png");
-    let transcript_path = staging.join("provider-terminal.json");
+    // SW-7059 (APP-5 / §4.4): stage vector.svg, preview.png, and any companion metadata privately
+    // under `<project>/.staging/attempts/<job_id>/<attempt_id>/` rather than public `assets/images/`.
+    // The API promotes all staged files atomically before indexing `project.db` after terminal commit.
+    let attempt_stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
+    let public_base_rel = format!("assets/images/{generation_set_id}/{asset_id}");
+    let svg_target_rel = format!("{public_base_rel}/vector.svg");
+    let preview_target_rel = format!("{public_base_rel}/preview.png");
+    let comparison_target_rel = format!("{public_base_rel}/comparison-512.png");
+    let transcript_target_rel = format!("{public_base_rel}/provider-terminal.json");
+
+    let (staged_svg_rel, svg_path) = attempt_stager
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .prepare_staged_target(&svg_target_rel)?;
+    let (staged_preview_rel, preview_path) = attempt_stager
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .prepare_staged_target(&preview_target_rel)?;
+    let mut staged_companions = vec![sceneworks_core::attempt_staging::StagedCompanionFile {
+        staged_path: staged_preview_rel,
+        target_path: preview_target_rel,
+    }];
+    let comparison_path = if terminal_campaign {
+        let (staged_rel, abs_path) = attempt_stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .prepare_staged_target(&comparison_target_rel)?;
+        staged_companions.push(sceneworks_core::attempt_staging::StagedCompanionFile {
+            staged_path: staged_rel,
+            target_path: comparison_target_rel,
+        });
+        Some(abs_path)
+    } else {
+        None
+    };
+    let transcript_path = if collected.terminal.is_some() {
+        let (staged_rel, abs_path) = attempt_stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .prepare_staged_target(&transcript_target_rel)?;
+        staged_companions.push(sceneworks_core::attempt_staging::StagedCompanionFile {
+            staged_path: staged_rel,
+            target_path: transcript_target_rel,
+        });
+        Some(abs_path)
+    } else {
+        None
+    };
 
     let publish_result: WorkerResult<()> = async {
-        tokio::fs::create_dir_all(&staging).await?;
         tokio::fs::write(&svg_path, canonical.svg.as_bytes()).await?;
         render_preview(
             &canonical.svg,
@@ -1391,29 +1974,36 @@ pub(crate) async fn run_vector_job_with_provider(
             &preview_path,
         )
         .await?;
-        if terminal_campaign {
+        if let Some(comparison_path) = &comparison_path {
             render_preview_with_size(
                 &canonical.svg,
                 canonical.width,
                 canonical.height,
-                &comparison_path,
+                comparison_path,
                 Some(TERMINAL_COMPARISON_SIZE),
             )
             .await?;
         }
-        if let Some(terminal) = &collected.terminal {
-            tokio::fs::write(&transcript_path, terminal_transcript_bytes(terminal)?).await?;
+        if let (Some(terminal), Some(transcript_path)) = (&collected.terminal, &transcript_path) {
+            tokio::fs::write(transcript_path, terminal_transcript_bytes(terminal)?).await?;
         }
         check_cancel(api, &job.id, CANCEL_MESSAGE).await?;
-        tokio::fs::rename(&staging, &published).await?;
         Ok(())
     }
     .await;
     if publish_result.is_err() {
-        let _ = tokio::fs::remove_dir_all(&staging).await;
+        let _ = attempt_stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .cleanup();
     }
     publish_result?;
 
+    let published = project_path
+        .join("assets")
+        .join("images")
+        .join(&generation_set_id)
+        .join(&asset_id);
     let terminal_evidence = if terminal_campaign {
         let terminal = collected.terminal.as_ref().ok_or_else(|| {
             WorkerError::Engine(
@@ -1424,10 +2014,12 @@ pub(crate) async fn run_vector_job_with_provider(
         let preview_disk_path = published.join("preview.png");
         let comparison_disk_path = published.join("comparison-512.png");
         let transcript_disk_path = published.join("provider-terminal.json");
-        let canonical_bytes = tokio::fs::read(&canonical_disk_path).await?;
-        let preview_bytes = tokio::fs::read(&preview_disk_path).await?;
-        let comparison_bytes = tokio::fs::read(&comparison_disk_path).await?;
-        let transcript_bytes = tokio::fs::read(&transcript_disk_path).await?;
+        let canonical_bytes = tokio::fs::read(&svg_path).await?;
+        let preview_bytes = tokio::fs::read(&preview_path).await?;
+        let comparison_bytes =
+            tokio::fs::read(comparison_path.as_deref().expect("comparison staged")).await?;
+        let transcript_bytes =
+            tokio::fs::read(transcript_path.as_deref().expect("transcript staged")).await?;
         Some(add_source_raster_evidence(
             terminal_result(
                 terminal,
@@ -1445,7 +2037,7 @@ pub(crate) async fn run_vector_job_with_provider(
         None
     };
 
-    let fact = build_vector_asset_fact(
+    let mut fact = build_vector_asset_fact(
         &asset_id,
         &generation_set_id,
         canonical.width,
@@ -1460,21 +2052,40 @@ pub(crate) async fn run_vector_job_with_provider(
         json!(payload.detail_budget),
         payload.workflow.clone(),
     );
+    {
+        let object = fact.as_object_mut().expect("vector fact is an object");
+        object.insert(
+            sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+            Value::String(staged_svg_rel),
+        );
+        object.insert(
+            sceneworks_core::attempt_staging::STAGED_COMPANIONS_KEY.to_owned(),
+            serde_json::to_value(&staged_companions).map_err(WorkerError::Json)?,
+        );
+        if let Some(execution) = collected.execution {
+            object.insert(
+                "workerExecutionReport".into(),
+                serde_json::to_value(execution).map_err(WorkerError::Json)?,
+            );
+        }
+    }
+    let svg_bytes = canonical.svg.len();
+    let asset_writes = vec![fact];
     let mut result = json!({
         "generationSetId": generation_set_id,
         "expectedCount": 1,
         "adapter": provider.provider_id(),
-        "model": fact["model"],
+        "model": asset_writes[0]["model"],
         "generationSet": {
             "id": generation_set_id,
-            "mode": fact["mode"],
-            "model": fact["model"],
-            "prompt": fact["prompt"],
+            "mode": asset_writes[0]["mode"],
+            "model": asset_writes[0]["model"],
+            "prompt": asset_writes[0]["prompt"],
             "negativePrompt": "",
             "count": 1,
             "createdAt": created_at,
         },
-        "assetWrites": [fact],
+        "assetWrites": asset_writes.clone(),
     })
     .as_object()
     .cloned()
@@ -1482,18 +2093,18 @@ pub(crate) async fn run_vector_job_with_provider(
     if let Some(terminal_evidence) = terminal_evidence {
         result.insert("terminalEvidence".to_owned(), terminal_evidence);
     }
-    update_job(
+    commit_vector_terminal(
         api,
         &job.id,
-        progress_payload(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Vector SVG stored with a PNG preview.",
-            None,
-            Some(result),
-            None,
-        ),
+        lane_plan,
+        "Vector SVG stored with a PNG preview.".to_owned(),
+        asset_writes,
+        Some(crate::generation_lane::TypedGenerationOutput::Vector {
+            svg_bytes,
+            has_preview: true,
+        }),
+        result,
+        Some(attempt_stager),
     )
     .await?;
     Ok(())

@@ -1,6 +1,5 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::krea_model_subdir;
-use super::conditioning::parse_poses;
 use super::conditioning::pose_entries;
 use super::conditioning::resolve_control_identity_source;
 use super::conditioning::resolve_text_style_gain;
@@ -8,10 +7,9 @@ use super::conditioning::stage_likeness;
 use super::events::consume_gen_events;
 use super::load_spec::attach_manifest_text_encoder;
 use super::load_spec::attach_selected_decoder;
-use super::metrics::lora_label;
 use super::quantization::resolve_quant;
 use super::resolve_seed;
-use super::sampling::resolve_advanced_or_manifest_u32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items_scored;
 use super::stream::start_cached_gen_stream;
 use super::strict_control::build_control_conditioning;
@@ -28,13 +26,13 @@ use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
+use super::ImageOutputTarget;
 use super::ImagePlan;
 use super::ImageRequest;
 use super::LoadSpec;
 use super::Progress;
 use super::Quant;
 use super::WeightsSource;
-use crate::advanced;
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
@@ -130,7 +128,6 @@ pub(super) fn krea_control_memory_inputs(
     width: u32,
     height: u32,
     source_mode: &str,
-    adapter_count: usize,
 ) -> crate::mlx_fit_gate::MlxRequestInputs {
     // Character Studio labels this job `character_image`, while the ordinary image route labels it
     // `image_generation`. Neither label changes what this provider executes: Krea pose control
@@ -150,7 +147,6 @@ pub(super) fn krea_control_memory_inputs(
         count: 1,
         mode: "text_to_image".to_owned(),
         overlay: Some("control:1".to_owned()),
-        adapter_count,
         has_reference: KREA_CONTROL_REFERENCE_COUNT > 0,
         reference_count: KREA_CONTROL_REFERENCE_COUNT,
         use_pid: false,
@@ -159,6 +155,7 @@ pub(super) fn krea_control_memory_inputs(
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes: 0,
     }
 }
 
@@ -220,10 +217,15 @@ pub(super) fn resolve_krea_control_base(
         }
     }
     if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
+        .advanced_text("modelPath")
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .or_else(|| {
+            request
+                .model_manifest_entry
+                .get("modelPath")
+                .and_then(crate::payload::trimmed_value_str)
+        })
         .map(str::to_owned)
     {
         return resolve_app_managed_model_dir(settings, &path, "Krea control modelPath").map(Some);
@@ -270,15 +272,30 @@ pub(super) fn resolve_krea_control_base(
 /// `advanced.poses`, not edit mode, whose dense base resolves locally. The MLX mirror of
 /// `krea_control_candle_available`; the overlay weights are NOT part of the gate (resolved on first use).
 pub(super) fn krea_control_available(request: &ImageRequest, settings: &Settings) -> bool {
+    krea_control_available_with_pose_count(request, settings, pose_entries(request).len())
+}
+
+pub(super) fn krea_control_available_resolved(
+    execution: &super::conditioning::ResolvedImageExecution,
+    settings: &Settings,
+) -> bool {
+    krea_control_available_with_pose_count(execution, settings, execution.pose_source_count())
+}
+
+fn krea_control_available_with_pose_count(
+    request: &ImageRequest,
+    settings: &Settings,
+    pose_count: usize,
+) -> bool {
     is_krea_control_model(&request.model)
         && request.mode != "edit_image"
-        && !pose_entries(request).is_empty()
+        && pose_count > 0
         && matches!(resolve_krea_control_base(request, settings), Ok(Some(_)))
 }
 
 /// Resolve denoise steps: `advanced.steps` (clamped 1..=50) → manifest `steps` → default (8).
 pub(super) fn krea_control_steps(request: &ImageRequest) -> u32 {
-    resolve_advanced_or_manifest_u32(request, "steps", KREA_CONTROL_DEFAULT_STEPS, 1..=50)
+    resolved_option_or_manifest_u32(request, "steps", KREA_CONTROL_DEFAULT_STEPS, 1..=50)
 }
 
 /// The (repo, filename) of the hosted MLX overlay — `advanced.controlWeights.{repo,filename}` overrides
@@ -288,15 +305,15 @@ pub(super) fn krea_control_steps(request: &ImageRequest) -> u32 {
 pub(super) fn krea_control_overlay_repo_file(
     request: &ImageRequest,
 ) -> WorkerResult<(String, String)> {
-    let cw = request
-        .advanced
-        .get("controlWeights")
-        .and_then(Value::as_object);
+    let cw = super::strict_control::resolved_control_weights(request);
     let pick = |key: &str, default: &str| {
-        cw.and_then(|m| m.get(key))
-            .and_then(crate::payload::trimmed_value_str)
-            .unwrap_or(default)
-            .to_owned()
+        cw.and_then(|fields| match key {
+            "repo" => fields.repo.valid_trimmed(),
+            "filename" => fields.filename.valid_trimmed(),
+            _ => None,
+        })
+        .unwrap_or(default)
+        .to_owned()
     };
     let repo = pick("repo", KREA_CONTROL_OVERLAY_REPO);
     let file = safe_weight_filename(
@@ -311,12 +328,8 @@ pub(super) fn krea_control_overlay_repo_file(
 /// routes hand this exact entry to `pin_app_managed_model_file`; canonicalizing first would erase the
 /// symlink/path-component identity the prepared token must retain (sc-18306).
 pub(super) fn krea_control_payload_overlay_raw_path(request: &ImageRequest) -> Option<PathBuf> {
-    request
-        .advanced
-        .get("controlWeights")
-        .and_then(Value::as_object)
-        .and_then(|cw| cw.get("path"))
-        .and_then(crate::payload::trimmed_value_str)
+    super::strict_control::resolved_control_weights(request)
+        .and_then(|fields| fields.path.valid_trimmed())
         .map(PathBuf::from)
 }
 
@@ -343,7 +356,8 @@ pub(super) fn krea_control_payload_overlay_path(
 }
 
 /// Resolve the MLX control-branch overlay the `KreaTurboControl` provider loads, downloading on first use.
-/// Order (most specific wins): the `SCENEWORKS_CONTROLNET_KREA` env → an `advanced.controlWeights.path`
+/// Order (most specific wins): the verified portable strict-control path, then the
+/// `SCENEWORKS_CONTROLNET_KREA` env → an `advanced.controlWeights.path`
 /// (a studio-trained / registered LOCAL overlay the API resolved, B4/sc-10165) → an
 /// `advanced.controlWeights.{repo,filename}` hosted override / the default published MLX overlay, fetched
 /// into the app cache. The MLX twin of the candle `ensure_krea_control_weights`.
@@ -353,11 +367,12 @@ pub(super) async fn ensure_krea_control_weights(
     job: &JobSnapshot,
     request: &ImageRequest,
 ) -> WorkerResult<(PathBuf, bool)> {
-    if let Ok(p) = std::env::var(KREA_CONTROL_WEIGHTS_ENV) {
-        let p = PathBuf::from(p.trim());
-        if p.is_file() {
-            return Ok((p, false));
-        }
+    let env_override = std::env::var(KREA_CONTROL_WEIGHTS_ENV).ok();
+    if let Some(path) = crate::portable_aux_sources::selected_krea_control_override_typed(
+        &request.portable_aux,
+        env_override.as_deref(),
+    )? {
+        return Ok((path, false));
     }
     if let Some(p) = krea_control_payload_overlay_path(settings, request)? {
         if p.is_file() {
@@ -405,7 +420,7 @@ fn krea_control_raw_settings(
     control_scale: f32,
     pose_count: usize,
 ) -> JsonObject {
-    let mut raw = request.advanced.clone();
+    let mut raw = request.effective_advanced_wire();
     raw.insert("realModelInference".to_owned(), Value::Bool(true));
     raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
     raw.insert("numInferenceSteps".to_owned(), json!(steps));
@@ -417,18 +432,7 @@ fn krea_control_raw_settings(
         "controlEngine".to_owned(),
         Value::String(KREA_CONTROL_ENGINE_ID.to_owned()),
     );
-    // User LoRA labels applied on top of the pose control branch (mlx-gen sc-11720) — mirrors the candle
-    // twin's `loras` field so the control-lane asset records what rode alongside the pose lock. Omitted
-    // when no LoRA was requested (the sc-4408 omit-when-absent contract).
-    let loras: Vec<Value> = request
-        .loras
-        .iter()
-        .filter_map(lora_label)
-        .map(Value::String)
-        .collect();
-    if !loras.is_empty() {
-        raw.insert("loras".to_owned(), Value::Array(loras));
-    }
+    super::sampling::attach_lora_labels(request, &mut raw);
     raw
 }
 
@@ -489,18 +493,20 @@ pub(super) fn krea_control_generate_one(
         scheduler: sampling.scheduler.clone(),
         scheduler_shift: sampling.scheduler_shift,
         conditioning,
-        text_style_gain,
         preview,
         cancel: cancel.clone(),
         ..Default::default()
     };
+    if let Some(gain) = text_style_gain {
+        request.extensions.krea_mut().text_style_gain = Some(gain);
+    }
     let output = crate::memory_strategy::generate_with_scope(
         generator,
         &mut request,
         memory_evaluation.map(|evaluation| &evaluation.context),
         on_progress,
     )
-    .map_err(|error| WorkerError::Engine(format!("Krea control generation failed: {error}")))?;
+    .map_err(|error| crate::generation_error("Krea control generation failed", error))?;
     match output {
         GenerationOutput::Images(mut images) => {
             let image = images.pop().ok_or_else(|| {
@@ -525,11 +531,21 @@ pub(super) async fn generate_krea_control_stream(
     settings: &Settings,
     job: &JobSnapshot,
     plan: &ImagePlan,
-    project_path: &Path,
-    backend: &str,
+    execution: &super::conditioning::ResolvedImageExecution,
+    target: ImageOutputTarget<'_>,
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
+    let ImageOutputTarget {
+        project_path,
+        backend,
+    } = target;
     let request = &plan.request;
+    request
+        .reject_active_pag("Krea pose control")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_active_nag("Krea pose control")
+        .map_err(WorkerError::InvalidPayload)?;
     let weights_dir = resolve_krea_control_base(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload(
             "Krea 2 Turbo base (krea/Krea-2-Turbo) weights not found".to_owned(),
@@ -545,8 +561,8 @@ pub(super) async fn generate_krea_control_stream(
     let adapters = resolve_adapters(request, settings)?;
 
     let steps = krea_control_steps(request);
-    let control_scale = advanced::f32_clamped(
-        &request.advanced,
+    let control_scale = super::sampling::resolved_f32_clamped(
+        request,
         "controlScale",
         KREA_CONTROL_DEFAULT_SCALE,
         0.0..=KREA_CONTROL_SCALE_CAP,
@@ -564,7 +580,7 @@ pub(super) async fn generate_krea_control_stream(
     let user_control = resolve_user_control_map(request, settings, project_path)?;
     let control_source = resolve_control_source(request, settings, project_path)?;
 
-    let poses = parse_poses(request);
+    let poses = execution.poses().to_vec();
     let count = poses.len();
     let raw_settings = krea_control_raw_settings(request, &repo, steps, control_scale, count);
     // Strict pose shares one seed across the set so noise-derived attributes (hair, wardrobe, lighting)
@@ -580,6 +596,7 @@ pub(super) async fn generate_krea_control_stream(
         api,
         settings,
         job,
+        &request.portable_aux,
         likeness_source.is_some(),
         "pose-set face-stack staging failed; likeness scores omitted",
     )
@@ -595,7 +612,6 @@ pub(super) async fn generate_krea_control_stream(
     // The base runs at the `mlxQuantize`-selected tier (sc-11730); the pose overlay rides it bf16. User
     // LoRA/LoKr adapters (resolved above) install additively on the base DiT (mlx-gen sc-11720).
     let (quant, _quant_bits) = resolve_quant(request, Some(&weights_dir));
-    let adapter_count = adapters.len();
     let spec = attach_selected_decoder(
         krea_control_spec(weights_dir, control_weights, quant, adapters),
         KREA_CONTROL_ENGINE_ID,
@@ -623,13 +639,34 @@ pub(super) async fn generate_krea_control_stream(
         Some(&request.model_manifest_entry),
         calibration_provenance,
     );
-    let memory_inputs = krea_control_memory_inputs(width, height, &request.mode, adapter_count);
+    let memory_inputs = krea_control_memory_inputs(width, height, &request.mode);
     let spec = attached_spec.into_load_spec();
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let tier_label = memory_plan.tier_label();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        tier_label,
+        width,
+        height,
+        1,
+        1,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
     let (cancel, rx, blocking) = start_cached_gen_stream(
         job.id.clone(),
         KREA_CONTROL_ENGINE_ID,
         0,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         "Krea control load failed".to_owned(),
         move |generator, tx, cancel| {
             let user_control = user_control.as_ref();
@@ -638,7 +675,7 @@ pub(super) async fn generate_krea_control_stream(
             // face stack lives here); the source identity is embedded once and reused across every pose.
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some((source, _))) => {
-                    crate::face_likeness::build_face_likeness_scorer(dir, source)
+                    crate::face_likeness::build_face_likeness_scorer(dir, source)?
                 }
                 _ => None,
             };
@@ -659,7 +696,7 @@ pub(super) async fn generate_krea_control_stream(
                 // `Control` is the only conditioning.
                 let conditioning =
                     build_control_conditioning(control, control_kind.clone(), control_scale, None);
-                let memory_evaluation = crate::mlx_fit_gate::evaluate_request(
+                let memory_evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
                     generator,
                     &memory_plan,
                     &memory_inputs,
@@ -670,7 +707,24 @@ pub(super) async fn generate_krea_control_stream(
                     // declines the proposal it was handed; this one is inert by construction.
                     crate::execution_planner::WarmPolicyProposal::inert(KREA_CONTROL_ENGINE_ID),
                     0,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
                 )?;
+                if let Some(warning) =
+                    crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                        &memory_evaluation,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )
+                {
+                    crate::progress::spawn_report_memory_warning(
+                        &run_warning_runtime,
+                        run_warning_api.clone(),
+                        run_warning_settings.clone(),
+                        run_warning_job_id.clone(),
+                        warning,
+                    );
+                }
                 cache_state = gen_core::MemoryCacheState::Warm;
                 let (out_w, out_h, pixels) = krea_control_generate_one(
                     generator,
@@ -687,17 +741,21 @@ pub(super) async fn generate_krea_control_stream(
                     on_progress,
                     Some(&memory_evaluation),
                 )?;
-                let face_likeness = scorer.as_ref().and_then(|scorer| {
-                    crate::face_likeness::score_generated_image(
-                        Some(scorer),
-                        &Image {
-                            width: out_w,
-                            height: out_h,
-                            pixels: pixels.clone(),
-                        },
-                        likeness_source_ref.as_deref(),
-                    )
-                });
+                let face_likeness = scorer
+                    .as_ref()
+                    .map(|scorer| {
+                        crate::face_likeness::score_generated_image(
+                            Some(scorer),
+                            &Image {
+                                width: out_w,
+                                height: out_h,
+                                pixels: pixels.clone(),
+                            },
+                            likeness_source_ref.as_deref(),
+                        )
+                    })
+                    .transpose()?
+                    .flatten();
                 Ok(Some((seed, out_w, out_h, pixels, face_likeness)))
             })
         },

@@ -80,27 +80,27 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { readFile, writeFile, mkdir, cp, rm, realpath, stat, readdir, open } from "node:fs/promises";
+import { readFile, writeFile, mkdir, mkdtemp, cp, rm, realpath, stat, lstat, readlink, readdir, open } from "node:fs/promises";
 
 import { stripJsoncComments } from "./lib/jsonc.mjs";
+import { stripTestOnlyItems } from "./rung4-contract-prerequisites.mjs";
+import { projectBuiltinMemoryEvidence, readBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
 import { FLUX3_CHECKPOINTS, flux3Conversion as nativeFlux3Conversion, bindResourceCaseInputs } from "./lib/flux3-resource-contract.mjs";
 import { hashArtifactInventory, listCachedArtifactFiles } from "./hash-artifact-inventory.mjs";
 import { createHash } from "node:crypto";
 // ONE spelling of the refusal signature, shared with the arm that records it (sc-22738). The runner
 // classifies a failure by it and the harness re-checks the same stderr before writing a bound, so a
 // second transcription here would be a way for the two to disagree about what a refusal even is.
-import { metalSubmissionsIgnored } from "./memory-calibration-harness.mjs";
+import { metalSubmissionsIgnored, parseAnchorKey, plannedAnchorStrategy } from "./memory-calibration-harness.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const PLAN_PATH = "config/memory-calibration-plan.json";
 export const MANIFEST_PATH = "config/manifests/builtin.models.jsonc";
-export const MATRIX_PATH = "docs/generated/memory-matrix.json";
 export const ADAPTER_LIB_PATH = "crates/sceneworks-memory-adapter/src/lib.rs";
 export const PACKAGED_SOURCES_PATH = "crates/sceneworks-core/src/memory_anchor.rs";
 export const ANCHOR_STORE_PATH = "config/memory-anchors.json";
 export const ANCHOR_LOADER_CONFIG_PATH = "config/anchor-loader-closures.json";
 export const PROVIDER_CLOSURE_CONFIG_PATH = "config/inference-provider-closures.json";
-export const MATRIX_MD_PATH = "docs/generated/memory-matrix.md";
 /** A well-formed but meaningless key the extractor accepts for a NEW anchor; `--stamp-anchors`
  *  re-derives every key at its record's own revision right after, before anything is committed. */
 export const SEED_DIGEST = "0".repeat(64);
@@ -220,9 +220,15 @@ export const SDXL_COMPONENTS = Object.freeze([
  * exactly the repositories `classifyAnchor` probes for the same cell — a component this lane never
  * opens is neither a `weights_missing` reason nor a `--download-missing` fetch.
  */
-export function requiredComponentsFor(family, backend) {
+export function requiredComponentsFor(family, backend, tier) {
   if (!Array.isArray(family?.components)) return [];
-  return family.components.filter((component) => (component.arms ?? [backend]).includes(backend));
+  // SW-7100: a component may also be scoped to `tiers` — MiniMax-H3-Image stages MiniMax-H3's text
+  // encoder from a DIFFERENT repository at bf16 than at q4/q8. Without a tier, every lane component.
+  return family.components.filter(
+    (component) =>
+      (component.arms ?? [backend]).includes(backend)
+      && (tier === undefined || (component.tiers ?? [tier]).includes(tier)),
+  );
 }
 
 /** The ONE upstream repository all three Iris-3B task routes load from (sc-25690). */
@@ -872,10 +878,388 @@ function readableRuntimeCondition(condition) {
   });
 }
 
+function stripContractQualifiers(text) {
+  return text.replace(/(?:crate::)?(?:mlx_gen|candle_gen|gen_core)::/g, "");
+}
+
+function runtimeSupport(reason) {
+  return { runtime: true, reason };
+}
+
+function structFieldMap(fieldsText, sourcePath, kind, resolveBase = null) {
+  const fields = new Map();
+  let baseExpr = null;
+  for (const entry of rustValues(fieldsText)) {
+    const colon = entry.indexOf(":");
+    if (colon === -1) {
+      if (entry.startsWith("..")) {
+        if (!resolveBase) {
+          return unreadable(sourcePath, `${kind} uses functional update syntax "..base"`);
+        }
+        baseExpr = entry.slice(2).trim();
+        continue;
+      }
+      fields.set(entry.trim(), entry.trim());
+      continue;
+    }
+    fields.set(entry.slice(0, colon).trim(), entry.slice(colon + 1).trim());
+  }
+  if (baseExpr !== null) {
+    const baseFields = resolveBase(baseExpr);
+    for (const [k, v] of baseFields.entries()) {
+      if (!fields.has(k)) fields.set(k, v);
+    }
+  }
+  return fields;
+}
+
+function routeEnumSupport(expr, prefix, mapping, runtimeVariants, sourcePath, fieldName) {
+  const cleaned = stripContractQualifiers(expr).trim();
+  const variantMatch = new RegExp(`^${prefix}::(\\w+)([\\s\\S]*)$`).exec(cleaned);
+  if (!variantMatch) return null;
+  const variant = variantMatch[1];
+  if (Object.hasOwn(mapping, variant)) return mapping[variant];
+  if (runtimeVariants.has(variant)) return runtimeSupport(`${fieldName} mode ${variant}`);
+  return unreadable(sourcePath, `unrecognised ${prefix}::${variant}`);
+}
+
+function parseIfElseRuntimeBranch(expr, prefix, knownVariants, sourcePath, fieldName) {
+  let depth = 0;
+  let condEnd = -1;
+  for (let i = 2; i < expr.length; i += 1) {
+    const ch = expr[i];
+    if (ch === "(" || ch === "[") depth += 1;
+    else if (ch === ")" || ch === "]") depth -= 1;
+    else if (ch === "{" && depth === 0) {
+      condEnd = i;
+      break;
+    }
+  }
+  if (condEnd === -1) return unreadable(sourcePath, `${fieldName}: if with no block`);
+  const condition = expr.slice(2, condEnd).trim();
+  const thenBody = braceBody(expr, condEnd);
+  if (thenBody === null) return unreadable(sourcePath, `${fieldName}: unbalanced then-block`);
+  const afterThen = expr.slice(condEnd + 1 + thenBody.length + 1);
+  if (!/^\s*else\s*\{/.test(afterThen)) {
+    return unreadable(sourcePath, `${fieldName}: if has no plain else block`);
+  }
+  const elseBody = braceBody(afterThen, 0);
+  if (elseBody === null) return unreadable(sourcePath, `${fieldName}: unbalanced else-block`);
+  if (!readableRuntimeCondition(condition)) {
+    return unreadable(sourcePath, `${fieldName}: unsupported runtime condition "${condition}"`);
+  }
+  for (const branch of [thenBody, elseBody]) {
+    const cleaned = stripContractQualifiers(branch).trim();
+    const m = new RegExp(`^${prefix}::(\\w+)`).exec(cleaned);
+    if (!m || !knownVariants.has(m[1])) {
+      return unreadable(sourcePath, `${fieldName}: unrecognised branch "${cleaned.slice(0, 60)}"`);
+    }
+  }
+  return runtimeSupport(`${fieldName} gated on runtime condition ${condition}`);
+}
+
+function isStructLiteralOpen(text, matchIndex) {
+  const before = text.slice(Math.max(0, matchIndex - 64), matchIndex).replace(/(?:[A-Za-z_]\w*::)+\s*$/, "").trimEnd();
+  if (before.endsWith("->") || /\bstruct$/.test(before) || /\bimpl(?:\s*<[^>]*>)?$/.test(before)) {
+    return false;
+  }
+  return true;
+}
+
+function parseRouteMemoryContractSpecs(rawSource, sourcePath) {
+  const production = stripRustComments(stripTestOnlyItems(rawSource));
+  const specMatcher = /\bRouteMemoryContractSpec\s*\{/g;
+  const specs = [];
+  const mutatesStagedResidency = /\.staged_residency\s*=/.test(production);
+  const overridesStreamable = /\bstreamable_override\s*:/.test(production);
+
+  const resolveSpecBase = (baseExpr, seen = new Set()) => {
+    const fnCall = /^(\w+)\s*\(\s*\)$/.exec(baseExpr);
+    if (!fnCall) {
+      return unreadable(sourcePath, `RouteMemoryContractSpec base "..${baseExpr}" is not a zero-arg file-local helper`);
+    }
+    const name = fnCall[1];
+    if (seen.has(name)) return unreadable(sourcePath, `cyclic RouteMemoryContractSpec helper ${name}`);
+    const helper = new RegExp(`\\bfn\\s+${name}\\s*\\(\\s*\\)\\s*->[^{]*RouteMemoryContractSpec\\s*\\{`).exec(production);
+    if (!helper) {
+      return unreadable(sourcePath, `RouteMemoryContractSpec base "..${name}()" not defined in ${sourcePath}`);
+    }
+    const helperBody = braceBody(production, helper.index);
+    if (helperBody === null) return unreadable(sourcePath, `fn ${name} has unbalanced body`);
+    const baseMatch = /\bRouteMemoryContractSpec\s*\{/.exec(helperBody);
+    if (!baseMatch) return unreadable(sourcePath, `fn ${name} body has no RouteMemoryContractSpec literal`);
+    const baseFieldsText = braceBody(helperBody, baseMatch.index);
+    if (baseFieldsText === null) return unreadable(sourcePath, `fn ${name} has unbalanced RouteMemoryContractSpec literal`);
+    const next = new Set(seen).add(name);
+    return structFieldMap(baseFieldsText, sourcePath, "RouteMemoryContractSpec", (expr) => resolveSpecBase(expr, next));
+  };
+
+  const resolveLocalBinding = (expr, beforeText) => {
+    if (!/^[a-z_]\w*$/.test(expr)) return expr;
+    const fnMatches = [...beforeText.matchAll(/\bfn\s+\w+[^{]*\{/g)];
+    const fnScope = fnMatches.length ? beforeText.slice(fnMatches[fnMatches.length - 1].index) : beforeText;
+    const decl = new RegExp(`\\blet\\s+${expr}\\s*(?::[^=]+)?=\\s*`).exec(fnScope);
+    if (!decl) return expr;
+    const initStart = decl.index + decl[0].length;
+    const init = scanTo(fnScope, initStart, ";");
+    return init ? init.trim() : expr;
+  };
+
+  for (let match = specMatcher.exec(production); match; match = specMatcher.exec(production)) {
+    if (!isStructLiteralOpen(production, match.index)) continue;
+    const fieldsBody = braceBody(production, match.index);
+    if (fieldsBody === null) {
+      return unreadable(sourcePath, "unbalanced RouteMemoryContractSpec { … }");
+    }
+    const prefixBeforeSpec = production.slice(0, match.index);
+    const fields = structFieldMap(fieldsBody, sourcePath, "RouteMemoryContractSpec", resolveSpecBase);
+    for (const fieldName of ["staged_residency", "codec", "attention", "block_stack"]) {
+      const val = fields.get(fieldName);
+      if (val) fields.set(fieldName, resolveLocalBinding(val, prefixBeforeSpec));
+    }
+    const residentOnlyRaw = fields.get("resident_only");
+    if (residentOnlyRaw !== "true" && residentOnlyRaw !== "false") {
+      return unreadable(
+        sourcePath,
+        `RouteMemoryContractSpec resident_only=${JSON.stringify(residentOnlyRaw)} is neither true nor false`,
+      );
+    }
+    const residentOnly = residentOnlyRaw === "true";
+
+    const resolveStaged = () => {
+      if (residentOnly) return "Missing";
+      if (mutatesStagedResidency) return runtimeSupport("runtime .staged_residency override");
+      const raw = fields.get("staged_residency");
+      if (!raw) return unreadable(sourcePath, "RouteMemoryContractSpec omits staged_residency");
+      const cleaned = stripContractQualifiers(raw).trim();
+      const staticOrRuntime = routeEnumSupport(
+        cleaned,
+        "RouteStagedResidencyMode",
+        {
+          Unconditional: "Implemented",
+          Unsupported: "Missing",
+          StructurallyNotApplicable: "StructurallyNotApplicable",
+        },
+        new Set([
+          "FromResidencySurface",
+          "FromResidencySurfaceUnlessAdapters",
+          "UnconditionalUnlessAdapters",
+          "WhenSpecLoadShape",
+          "WhenSequentialAndEagerWithControl",
+        ]),
+        sourcePath,
+        "staged_residency",
+      );
+      if (staticOrRuntime) return staticOrRuntime;
+      if (/^if\b/.test(cleaned)) {
+        return parseIfElseRuntimeBranch(
+          cleaned,
+          "RouteStagedResidencyMode",
+          new Set([
+            "Unconditional",
+            "Unsupported",
+            "StructurallyNotApplicable",
+            "FromResidencySurface",
+            "FromResidencySurfaceUnlessAdapters",
+            "UnconditionalUnlessAdapters",
+            "WhenSpecLoadShape",
+            "WhenSequentialAndEagerWithControl",
+          ]),
+          sourcePath,
+          "staged_residency",
+        );
+      }
+      return unreadable(sourcePath, `unreadable staged_residency "${raw.slice(0, 60)}"`);
+    };
+
+    const stagedOutcome = resolveStaged();
+
+    const resolveCodec = () => {
+      if (residentOnly) return "Missing";
+      const raw = fields.get("codec");
+      if (!raw) return unreadable(sourcePath, "RouteMemoryContractSpec omits codec");
+      const cleaned = stripContractQualifiers(raw).trim();
+      if (/^if\b/.test(cleaned)) {
+        return parseIfElseRuntimeBranch(
+          cleaned,
+          "RouteCodecMemorySpec",
+          new Set(["Missing", "DecodeGeometryPolicyOnly", "StructurallyNotApplicable", "TilingSupported"]),
+          sourcePath,
+          "codec",
+        );
+      }
+      if (/^RouteCodecMemorySpec::TilingSupported\s*\{/.test(cleaned)) {
+        const inner = braceBody(cleaned, 0);
+        if (inner === null) return unreadable(sourcePath, "unbalanced RouteCodecMemorySpec::TilingSupported");
+        const codecFields = structFieldMap(inner, sourcePath, "RouteCodecMemorySpec::TilingSupported");
+        const cleanBaseOnly = codecFields.get("clean_base_only");
+        const requiresStaged = codecFields.get("requires_staged_residency");
+        const absentWhen = codecFields.get("absent_when_component");
+        if (
+          cleanBaseOnly !== "false" ||
+          (requiresStaged !== "false" && stagedOutcome !== "Implemented") ||
+          absentWhen !== "None"
+        ) {
+          return runtimeSupport("codec tiling depends on spec overlays, stage gating, or components");
+        }
+        return "Implemented";
+      }
+      const simple = routeEnumSupport(
+        cleaned,
+        "RouteCodecMemorySpec",
+        {
+          Missing: "Missing",
+          DecodeGeometryPolicyOnly: "Missing",
+          StructurallyNotApplicable: "StructurallyNotApplicable",
+        },
+        new Set(),
+        sourcePath,
+        "codec",
+      );
+      if (typeof simple === "string") return simple;
+      return unreadable(sourcePath, `unreadable codec "${raw.slice(0, 60)}"`);
+    };
+
+    const resolveAttention = () => {
+      if (residentOnly) return "Missing";
+      const raw = fields.get("attention");
+      if (!raw) return unreadable(sourcePath, "RouteMemoryContractSpec omits attention");
+      const cleaned = stripContractQualifiers(raw).trim();
+      if (/^if\b/.test(cleaned)) {
+        return parseIfElseRuntimeBranch(
+          cleaned,
+          "RouteAttentionMemorySpec",
+          new Set(["Missing", "StructurallyNotApplicable", "Chunked"]),
+          sourcePath,
+          "attention",
+        );
+      }
+      if (/^RouteAttentionMemorySpec::Chunked\s*\{/.test(cleaned)) {
+        const inner = braceBody(cleaned, 0);
+        if (inner === null) return unreadable(sourcePath, "unbalanced RouteAttentionMemorySpec::Chunked");
+        const attnFields = structFieldMap(inner, sourcePath, "RouteAttentionMemorySpec::Chunked");
+        const cleanBaseOnly = attnFields.get("clean_base_only");
+        const requiresStaged = attnFields.get("requires_staged_residency");
+        if (
+          cleanBaseOnly !== "false" ||
+          (requiresStaged !== "false" && stagedOutcome !== "Implemented")
+        ) {
+          return runtimeSupport("attention chunking depends on spec overlays or staged residency");
+        }
+        return "Implemented";
+      }
+      const simple = routeEnumSupport(
+        cleaned,
+        "RouteAttentionMemorySpec",
+        {
+          Missing: "Missing",
+          StructurallyNotApplicable: "StructurallyNotApplicable",
+        },
+        new Set(),
+        sourcePath,
+        "attention",
+      );
+      if (typeof simple === "string") return simple;
+      return unreadable(sourcePath, `unreadable attention "${raw.slice(0, 60)}"`);
+    };
+
+    const resolveBlockStack = () => {
+      if (residentOnly) return "Missing";
+      const raw = fields.get("block_stack");
+      if (!raw) return unreadable(sourcePath, "RouteMemoryContractSpec omits block_stack");
+      const cleaned = stripContractQualifiers(raw).trim();
+      if (/^if\b/.test(cleaned)) {
+        return parseIfElseRuntimeBranch(
+          cleaned,
+          "RouteBlockStackMemorySpec",
+          new Set(["Unsupported", "EagerOnly", "StructurallyNotApplicable", "Streamable", "StreamableWhenMarkerFile"]),
+          sourcePath,
+          "block_stack",
+        );
+      }
+      const streamableVariant = /^RouteBlockStackMemorySpec::(Streamable|StreamableWhenMarkerFile)\s*\{/.exec(cleaned);
+      if (streamableVariant) {
+        const inner = braceBody(cleaned, 0);
+        if (inner === null) {
+          return unreadable(sourcePath, `unbalanced RouteBlockStackMemorySpec::${streamableVariant[1]}`);
+        }
+        const blkFields = structFieldMap(inner, sourcePath, `RouteBlockStackMemorySpec::${streamableVariant[1]}`);
+        const withheld = blkFields.get("withheld_reason");
+        if (streamableVariant[1] === "Streamable" && withheld && withheld !== "None") {
+          if (/^Some\s*\(/.test(withheld)) return "Missing";
+          return runtimeSupport(`block_stack withheld_reason=${withheld}`);
+        }
+        const reqDeferred = blkFields.get("requires_deferred_materialization");
+        const reqSeq = stripContractQualifiers(blkFields.get("requires_sequential_offload") ?? "").trim();
+        const overlayPolicy = stripContractQualifiers(blkFields.get("overlay_policy") ?? "").trim();
+        const denseOnly = blkFields.get("dense_only");
+        if (
+          streamableVariant[1] === "StreamableWhenMarkerFile" ||
+          overridesStreamable ||
+          reqDeferred !== "false" ||
+          reqSeq !== "RouteWindowSequentialOffload::None" ||
+          overlayPolicy !== "RouteWindowOverlayPolicy::AllowAny" ||
+          denseOnly !== "false"
+        ) {
+          return runtimeSupport("block_stack streamability depends on load_shape, policy, overlays, tier, or runtime facts");
+        }
+        return "Implemented";
+      }
+      const simple = routeEnumSupport(
+        cleaned,
+        "RouteBlockStackMemorySpec",
+        {
+          Unsupported: "Missing",
+          EagerOnly: "Missing",
+          StructurallyNotApplicable: "StructurallyNotApplicable",
+        },
+        new Set(),
+        sourcePath,
+        "block_stack",
+      );
+      if (typeof simple === "string") return simple;
+      return unreadable(sourcePath, `unreadable block_stack "${raw.slice(0, 60)}"`);
+    };
+
+    specs.push({
+      resident: "Implemented",
+      staged_residency: stagedOutcome,
+      bounded_decode: resolveCodec(),
+      bounded_attention: resolveAttention(),
+      bounded_transformer_residency: resolveBlockStack(),
+    });
+  }
+
+  if (specs.length === 0) return null;
+  return (rung) => {
+    const outcomes = specs.map((spec) => spec[rung]);
+    const runtime = outcomes.find((o) => typeof o === "object" && o?.runtime);
+    if (runtime) {
+      throw new RuntimeDependentStrategySupport(
+        `${sourcePath} declares ${rung} behind a runtime condition (${runtime.reason}) that depends on selector/runtime facts, `
+          + "so its support is not a static source constant.",
+      );
+    }
+    const distinct = new Set(outcomes);
+    if (distinct.size !== 1) {
+      throw new RuntimeDependentStrategySupport(
+        `${sourcePath} declares multiple routes whose ${rung} support differs across route specs (${[...distinct].join(", ")}), `
+          + "so its support is behind a runtime condition over route selection.",
+      );
+    }
+    return [...distinct][0];
+  };
+}
+
 export function parseDeclaredStrategySupport(rawSource, sourcePath) {
   const source = stripRustComments(rawSource);
   const field = /\bstrategies:/.exec(source);
-  if (!field) return null;
+  if (!field) {
+    if (/\bRouteMemoryContractSpec\s*\{/.test(source)) {
+      return parseRouteMemoryContractSpecs(rawSource, sourcePath);
+    }
+    return null;
+  }
   const valueStart = field.index + field[0].length;
   const value = scanTo(source, valueStart, ",}") ?? source.slice(valueStart);
   const { body, bindings } = declaredStrategyBody(source, value, sourcePath);
@@ -969,7 +1353,25 @@ export async function readDeclaredStrategySupport(
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
     throw error;
   }
-  return parseDeclaredStrategySupport(source, entry);
+  const parsed = parseDeclaredStrategySupport(source, entry);
+  if (parsed !== null) return parsed;
+  const cleaned = stripRustComments(stripTestOnlyItems(source));
+  if (entry.endsWith("/memory_strategy.rs") && /\bmod\s+contract\s*;/.test(cleaned)) {
+    const contractEntry = entry.replace(/\.rs$/, "/contract.rs");
+    try {
+      const contractSource = await readFile(path.join(inferenceRepo, contractEntry), "utf8");
+      const contractParsed = parseDeclaredStrategySupport(contractSource, contractEntry);
+      if (contractParsed !== null) return contractParsed;
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+    }
+  }
+  if (/\bcandle_gen_flux::memory_strategy::reference_backbone_contract_spec\s*\(/.test(cleaned)) {
+    const fluxEntry = "crates/media/candle-gen/candle-gen-flux/src/memory_strategy.rs";
+    const fluxSource = await readFile(path.join(inferenceRepo, fluxEntry), "utf8");
+    return parseDeclaredStrategySupport(fluxSource, fluxEntry);
+  }
+  return null;
 }
 
 /**
@@ -988,6 +1390,35 @@ export const QWEN_EDIT_LIGHTNING_LORA = Object.freeze({
   revision: "d74eba145674fd7e31b949324e148e21e7118abd",
   file: "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
 });
+
+/**
+ * The community LoRA the MiniMax-H3-Image `:lora` regime rows install (SW-F363): a ComfyUI-layout
+ * file (`diffusion_model.blocks.*`, fused qkv, no alpha), 155 MB at rank 16 — the inference repo's
+ * `minimax-h3-image-community-lora-tanaami` row in `release/real-weight-models.toml`, at the same
+ * revision and file. It is not a manifest download: a user installs a LoRA, so the capture is handed
+ * its snapshot through its own `SCENEWORKS_MINIMAX_H3_IMAGE_LORA_*` family, exactly as the Qwen edit
+ * Lightning distill is. `protocol::MINIMAX_H3_IMAGE_LORA_*` names the same three values and a test
+ * binds the two, because a drift would send the capture at a file the arm refuses after the load.
+ */
+export const MINIMAX_H3_IMAGE_COMMUNITY_LORA = Object.freeze({
+  env: "MINIMAX_H3_IMAGE_LORA",
+  repo: "syntaxdiffusion/tanaami-style-h3-image-lora",
+  revision: "3804b381526a3e537c7961942ba4861a831b2d39",
+  file: "tanaami_h3_image_lora_2000.safetensors",
+});
+
+/**
+ * The second root one plan row needs that the manifest does not ship: a member's `sideArtifact`
+ * (keyed by model id — the Qwen edit Lightning distill), else the family's `overlayArtifact` for the
+ * overlay the ROW declares (keyed by overlay — SW-F363's `:lora` regime rows). An overlay-free row
+ * never resolves an overlay artifact.
+ */
+export function sideArtifactFor(family, row) {
+  const member = family?.sideArtifact?.[row.modelId];
+  if (member) return member;
+  if (!row.overlay || row.overlay === "none") return undefined;
+  return family?.overlayArtifact?.[row.overlay];
+}
 
 /**
  * The converter-written marker every SenseNova `_fast` rehost tier subdir carries (sc-22734). Both
@@ -1090,25 +1521,6 @@ export function requiredFilesFor(declaration, tier) {
 }
 
 /**
- * The shared Mage-Flow text-encoder + VAE rehost (sc-22733). Declared once and referenced by all six
- * Mage family rows: it is the SAME repository and the SAME revision for every variant and both
- * lanes, and both adapters read it through one `SCENEWORKS_MAGE_FLOW_COMPONENTS_*` family. The
- * revision is NOT pinned here — it is read from the manifest's own `coRequisite` download rows, so
- * a components re-host lands by editing the manifest alone.
- */
-export const MAGE_COMPONENTS = Object.freeze({
-  env: "MAGE_FLOW_COMPONENTS",
-  repo: "SceneWorks/Mage-Flow-Components-mlx",
-});
-
-/**
- * The two component ids both Mage engines advertise, in descriptor order. Bound to the adapter's own
- * `MAGE_COMPONENT_TEXT_ENCODER` / `MAGE_COMPONENT_VAE` constants by a test, so the directories this
- * script probes are the ones the adapters actually stage.
- */
-export const MAGE_COMPONENT_IDS = Object.freeze(["text_encoder", "vae"]);
-
-/**
  * One row per provider arm an adapter implements, mirroring `match provider` in
  * crates/sceneworks-memory-adapter/src/bin/{mlx,candle}.rs and the env families the runbook lists
  * under "Adapter environment".
@@ -1143,6 +1555,8 @@ export const MAGE_COMPONENT_IDS = Object.freeze(["text_encoder", "vae"]);
  * `sideArtifact` is a second root a family member needs that the MANIFEST does not ship — today only
  * the Qwen edit Lightning distill LoRA, which the worker fetches lazily at a pinned revision. It is
  * keyed by model id because it belongs to one member of a shared-provider family, not to the family.
+ * `overlayArtifact` is the same kind of root keyed by the OVERLAY a plan row declares instead
+ * (SW-F363: the community LoRA a `:lora` regime row installs). See `sideArtifactFor`.
  *
  * Rows are keyed by PROVIDER by default; sc-22734 adds MODEL-keyed rows (which must declare their
  * `provider`) for the case where several catalog models ride one engine id but ship their own
@@ -1195,6 +1609,9 @@ export async function prepareFlux3ResourceCases(cases, { root }) {
   return prepared;
 }
 
+/** The three tensor components a packed DiT turnkey carries inside each `<tier>/` root. */
+export const PACKED_DIT_COMPONENTS = Object.freeze(["text_encoder", "transformer", "vae"]);
+
 export const PROVIDER_FAMILIES = Object.freeze({
   flux3_klein_base: {
     env: "FLUX3_KLEIN", repo: FLUX3_BASE_REPOSITORY, arms: ["mlx", "candle"],
@@ -1221,16 +1638,21 @@ export const PROVIDER_FAMILIES = Object.freeze({
     arms: ["mlx", "candle"],
     sideArtifact: { qwen_image_edit_2511_lightning: QWEN_EDIT_LIGHTNING_LORA },
   },
-  z_image_turbo: { env: "Z_IMAGE", repo: "SceneWorks/z-image-turbo-mlx", arms: ["mlx", "candle"] },
+  // SW-6138: every member of these four families packs its text encoder, transformer and VAE
+  // as `<tier>/{text_encoder,transformer,vae}/` (verified against the pinned rehosts), and both
+  // lanes open all three. Without the declaration a tier root holding only `transformer/` (a
+  // fetch that stopped after its first glob, run 46124090866) classified `runnable` and the
+  // capture died inside the engine's contract read on the missing encoder (`os error 2`).
+  z_image_turbo: { env: "Z_IMAGE", repo: "SceneWorks/z-image-turbo-mlx", arms: ["mlx", "candle"], requiredTensorComponents: PACKED_DIT_COMPONENTS },
   // The undistilled base is a distinct engine provider (`z_image`) with its own artifact family
   // (sc-22724). Never the Turbo env: a base plan satisfied by Turbo weights re-labels Turbo's peaks.
-  z_image: { env: "Z_IMAGE_BASE", repo: "SceneWorks/z-image-mlx", arms: ["mlx", "candle"] },
-  krea_2_turbo: { env: "KREA", repo: "SceneWorks/krea-2-turbo-mlx", arms: ["mlx", "candle"] },
+  z_image: { env: "Z_IMAGE_BASE", repo: "SceneWorks/z-image-mlx", arms: ["mlx", "candle"], requiredTensorComponents: PACKED_DIT_COMPONENTS },
+  krea_2_turbo: { env: "KREA", repo: "SceneWorks/krea-2-turbo-mlx", arms: ["mlx", "candle"], requiredTensorComponents: PACKED_DIT_COMPONENTS },
   // sc-22735. The UNDISTILLED Krea 2 base is a separate engine provider (`krea_2_raw`) served by
   // the same two crates as Turbo (`mlx-gen-krea` / `candle-gen-krea`) off its OWN tiered rehost, so
   // it gets its own env family: a raw plan satisfied by Turbo weights would re-label Turbo's peaks
   // as the true-CFG base model's, the `z_image` / `z_image_turbo` split for the same reason.
-  krea_2_raw: { env: "KREA_RAW", repo: "SceneWorks/krea-2-raw-mlx", arms: ["mlx", "candle"] },
+  krea_2_raw: { env: "KREA_RAW", repo: "SceneWorks/krea-2-raw-mlx", arms: ["mlx", "candle"], requiredTensorComponents: PACKED_DIT_COMPONENTS },
   // sc-22735. The VIDEO member of the family, and MLX-ONLY: `mlx-gen-krea-realtime` is the only
   // engine that registers it, the worker's video route table has no candle arm for it, and every
   // manifest download is `platforms: ["macos"]`. The tier root is the `<tier>/` subdir of the one
@@ -1343,29 +1765,6 @@ export const PROVIDER_FAMILIES = Object.freeze({
       ],
     },
   },
-  // The Mage-Flow family (sc-22733). SIX registered engine providers whose catalog ids are
-  // identical to their engine ids (worker `engines.rs` MODEL_TABLE), each with its OWN tiered
-  // rehost — so six rows rather than one shared family. What they DO share is the text encoder and
-  // the VAE: those are bit-identical across all six variants and are hosted once in
-  // `SceneWorks/Mage-Flow-Components-mlx`, which every Mage manifest entry declares as per-tier
-  // `coRequisite` downloads. Both engines resolve that split through `LoadSpec::components`
-  // (`mlx-gen-mage` `resolve_component_dirs`, `candle-gen-mage` `resolved_component_dirs`), so a
-  // Mage anchor binds TWO roots: the variant's tier root and the components SNAPSHOT (the tier is
-  // the first path element INSIDE it, which is why `components` resolves the snapshot rather than a
-  // tier root).
-  ...Object.fromEntries(
-    [
-      ["mage_flow", "MAGE_FLOW", "SceneWorks/Mage-Flow"],
-      ["mage_flow_base", "MAGE_FLOW_BASE", "SceneWorks/Mage-Flow-Base"],
-      ["mage_flow_turbo", "MAGE_FLOW_TURBO", "SceneWorks/Mage-Flow-Turbo"],
-      ["mage_flow_edit", "MAGE_FLOW_EDIT", "SceneWorks/Mage-Flow-Edit"],
-      ["mage_flow_edit_base", "MAGE_FLOW_EDIT_BASE", "SceneWorks/Mage-Flow-Edit-Base"],
-      ["mage_flow_edit_turbo", "MAGE_FLOW_EDIT_TURBO", "SceneWorks/Mage-Flow-Edit-Turbo"],
-    ].map(([provider, env, repo]) => [
-      provider,
-      { env, repo, arms: ["mlx", "candle"], components: MAGE_COMPONENTS },
-    ]),
-  ),
   // The SD3.5 family (sc-22730). Three DISTINCT engine providers, each with its own tiered rehost
   // and therefore its own env family — unlike `z_image_edit`/`pulid_flux`, none of them is an alias
   // for another's backbone, so serving one from another's artifact would re-label that route's
@@ -1384,11 +1783,27 @@ export const PROVIDER_FAMILIES = Object.freeze({
   // what `lanes` expresses; `tiered: false` is why the root carries no `<tier>` component.
   sana_1600m: {
     env: "SANA", repo: "SceneWorks/Sana_1600M_1024px_mlx", arms: ["mlx", "candle"],
-    lanes: { candle: { env: "SANA_DENSE", repo: "Efficient-Large-Model/Sana_1600M_1024px_diffusers", tiered: false } },
+    lanes: {
+      candle: {
+        env: "SANA_DENSE",
+        repo: "Efficient-Large-Model/Sana_1600M_1024px_diffusers",
+        tiered: false,
+        includeDotfiles: true,
+        requiredTierFiles: [".gitattributes"],
+      },
+    },
   },
   sana_sprint_1600m: {
     env: "SANA_SPRINT", repo: "SceneWorks/Sana_Sprint_1.6B_1024px_mlx", arms: ["mlx", "candle"],
-    lanes: { candle: { env: "SANA_SPRINT_DENSE", repo: "Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers", tiered: false } },
+    lanes: {
+      candle: {
+        env: "SANA_SPRINT_DENSE",
+        repo: "Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers",
+        tiered: false,
+        includeDotfiles: true,
+        requiredTierFiles: [".gitattributes"],
+      },
+    },
   },
   // The three Chroma1 routes (sc-22731). Separate receipt/evidence domains (SC-20788) over three
   // separate rehosts, so three env families — never one shared `CHROMA1`, which would let a Flash
@@ -1436,8 +1851,12 @@ export const PROVIDER_FAMILIES = Object.freeze({
         // same directory — declaring them twice would only duplicate the reason string.
         bf16: {
           env: "MINIMAX_H3_UPSTREAM", repo: "MiniMaxAI/MiniMax-H3", layout: "flat",
-          requiredTierFiles: MINIMAX_TIER_DIT_FILES,
+          // `candle-gen-minimax-h3` requires `transformer_ref/` per task (ref2va only), and the
+          // upstream dense `MiniMaxAI/MiniMax-H3` snapshot ships only `transformer/config.json`.
+          requiredTierFiles: ["transformer/config.json"],
         },
+        // q4/q8 are the Candle-native GGML twin (`SceneWorks/minimax-h3-candle`): derived from the
+        // manifest's windows/linux rows by `candleTwinRepo` (SW-7285), never declared here.
       },
     },
     // The reference entry stages the tier tree at EVERY tier, on both lanes, because
@@ -1446,6 +1865,51 @@ export const PROVIDER_FAMILIES = Object.freeze({
     // Dropping the base entry's candle-bf16 override is therefore not a tidy-up: it is the whole
     // difference between the two entries' artifact axes.
     variants: { minimax_h3_ref: { artifacts: undefined } },
+  },
+  // MiniMax-H3-Image (SW-7100, feature SW-F363). The load ROOT on every tier is the upstream
+  // `MiniMaxAI/MiniMax-H3-Image` snapshot (`vae_diffusers/`, `tokenizer/`), whose own
+  // `transformer_diffusers/` IS the bf16 tier — hence the flat bf16 override bound through the
+  // upstream env family. `q8`/`q4` are the `<tier>/` subdirs of the SceneWorks re-host, published at
+  // a pinned revision (`SceneWorks/minimax-h3-image-mlx`) and resolved like any other tier row.
+  // The text encoder is MiniMax-H3's OWN, at the same tier, from a different repository
+  // per tier — the worker's `image_jobs::minimax_h3_image::text_encoder_dir` — so it is a
+  // tier-scoped component whose env names the encoder directory itself. Both lanes load the same
+  // roots. The text encoder is probed as a directory only: the macOS bf16 row deliberately omits
+  // shard 13, so its own index would report a mirror the engine loads as incomplete.
+  minimax_h3_image: {
+    env: "MINIMAX_H3_IMAGE", repo: "SceneWorks/minimax-h3-image-mlx", arms: ["mlx", "candle"],
+    // SW-F363: the `:lora` regime rows install one pinned community LoRA through LoadSpec adapters.
+    overlayArtifact: { lora: MINIMAX_H3_IMAGE_COMMUNITY_LORA },
+    tiers: {
+      bf16: {
+        env: "MINIMAX_H3_IMAGE_UPSTREAM", repo: "MiniMaxAI/MiniMax-H3-Image", layout: "flat",
+        requiredTierFiles: ["transformer_diffusers/config.json"],
+      },
+    },
+    requiredTierFiles: ["transformer_diffusers/config.json"],
+    upstream: {
+      env: "MINIMAX_H3_IMAGE_UPSTREAM", repo: "MiniMaxAI/MiniMax-H3-Image",
+      requiredFiles: ["vae_diffusers/config.json", "tokenizer/tokenizer.json"],
+      // The engine loads from this snapshot root; a q8/q4 tier contributes its DiT as a component.
+      rootsLoad: "transformer_diffusers",
+    },
+    components: [
+      {
+        env: "SCENEWORKS_MINIMAX_H3_IMAGE_COMPONENT_TEXT_ENCODER", repo: "SceneWorks/minimax-h3-mlx",
+        arms: ["mlx"],
+        tiers: ["q4", "q8"], subdirByTier: { q4: "q4/text_encoder", q8: "q8/text_encoder" },
+      },
+      // Off-Mac the packed encoder is MiniMax-H3's Candle-native GGML tier (macOS keeps the MLX one).
+      {
+        env: "SCENEWORKS_MINIMAX_H3_IMAGE_COMPONENT_TEXT_ENCODER", repo: "SceneWorks/minimax-h3-candle",
+        arms: ["candle"],
+        tiers: ["q4", "q8"], subdirByTier: { q4: "q4/text_encoder", q8: "q8/text_encoder" },
+      },
+      {
+        env: "SCENEWORKS_MINIMAX_H3_IMAGE_COMPONENT_TEXT_ENCODER", repo: "MiniMaxAI/MiniMax-H3",
+        tiers: ["bf16"], subdir: "text_encoder",
+      },
+    ],
   },
   // The harness prepares and binds the LTX-2.5 snapshot itself (`--ltx25-snapshot-root`), for
   // whichever lane the plan routes: BOTH engine ids below are served from the same public snapshot,
@@ -1483,11 +1947,11 @@ export const PROVIDER_FAMILIES = Object.freeze({
   // The engine id equals the catalog model id for all five, so the family key, the plan row's
   // `provider` and the anchor key's modelId are the same token.
   kolors: { env: "KOLORS", repo: "SceneWorks/kolors-mlx", arms: ["mlx", "candle"] },
-  lens: { env: "LENS", repo: "SceneWorks/lens-mlx", arms: ["mlx", "candle"], requiredTensorComponents: ["text_encoder", "transformer", "vae"] },
-  // Its OWN rehost at its OWN revision, split from base Lens the way `flux1_schnell` is split from
-  // `flux1_dev`: a turbo plan satisfied by base weights would re-label the base model's peaks.
-  lens_turbo: { env: "LENS_TURBO", repo: "SceneWorks/lens-turbo-mlx", arms: ["mlx", "candle"], requiredTensorComponents: ["text_encoder", "transformer", "vae"] },
-  // Ideogram is the only shipped family whose tiers do NOT all come from one repository, which is
+  ideogram_4_6_dev: {
+    env: "IDEOGRAM46", repo: "ideogram-ai/Ideogram-4.6-dev", arms: ["mlx", "candle"],
+    ideogram46: true,
+  },
+  // The original Ideogram family whose tiers do NOT all come from one repository, which is
   // what `tiers` exists for: `q4`/`q8` are the packed `SceneWorks/ideogram-4-mlx` turnkey, and
   // `bf16` is the separate `SceneWorks/ideogram-4` repo at a separate revision (worker
   // `image_jobs/base.rs` `IDEOGRAM_BF16_REPO`, and the manifest's own third `downloads[]` entry).
@@ -1580,7 +2044,7 @@ export const PROVIDER_FAMILIES = Object.freeze({
   // than per lane, which is why `familyArtifact` exists: each route ships a `SceneWorks/…-mlx`
   // rehost on macOS and a separate `SceneWorks/…-candle` rehost on Windows/Linux, and the candle
   // rehosts carry `q4` and `q8` ONLY — the candle dense leg is the upstream `Wan-AI/…-Diffusers`
-  // checkpoint, which the manifest ships with no pinned revision and with the weights at the
+  // checkpoint, which the manifest pins separately and keeps at the
   // snapshot ROOT rather than under a `bf16/` subtree (`layout: "flat"`).
   //
   // One env family per (route, lane, layout), never one shared `WAN22`: the three routes are three
@@ -1593,7 +2057,7 @@ export const PROVIDER_FAMILIES = Object.freeze({
     env: "WAN22_TI2V_5B_MLX", repo: "SceneWorks/wan2.2-ti2v-5b-mlx", arms: ["mlx", "candle"],
     artifacts: {
       candle: {
-        "*": { env: "WAN22_TI2V_5B_CANDLE", repo: "SceneWorks/wan2.2-ti2v-5b-candle" },
+        "*": { env: "WAN22_TI2V_5B_CANDLE", repo: "SceneWorks/wan2.2-ti2v-5b-candle-ggml" },
         bf16: { env: "WAN22_TI2V_5B_DENSE", repo: "Wan-AI/Wan2.2-TI2V-5B-Diffusers", layout: "flat" },
       },
     },
@@ -1605,7 +2069,7 @@ export const PROVIDER_FAMILIES = Object.freeze({
     env: "WAN22_T2V_A14B_MLX", repo: "SceneWorks/wan2.2-t2v-a14b-mlx", arms: ["mlx", "candle"],
     artifacts: {
       candle: {
-        "*": { env: "WAN22_T2V_A14B_CANDLE", repo: "SceneWorks/wan2.2-t2v-a14b-candle" },
+        "*": { env: "WAN22_T2V_A14B_CANDLE", repo: "SceneWorks/wan2.2-t2v-a14b-candle-ggml" },
         bf16: { env: "WAN22_T2V_A14B_DENSE", repo: "Wan-AI/Wan2.2-T2V-A14B-Diffusers", layout: "flat" },
       },
     },
@@ -1617,7 +2081,7 @@ export const PROVIDER_FAMILIES = Object.freeze({
     env: "WAN22_I2V_A14B_MLX", repo: "SceneWorks/wan2.2-i2v-a14b-mlx", arms: ["mlx", "candle"],
     artifacts: {
       candle: {
-        "*": { env: "WAN22_I2V_A14B_CANDLE", repo: "SceneWorks/wan2.2-i2v-a14b-candle" },
+        "*": { env: "WAN22_I2V_A14B_CANDLE", repo: "SceneWorks/wan2.2-i2v-a14b-candle-ggml" },
         bf16: { env: "WAN22_I2V_A14B_DENSE", repo: "Wan-AI/Wan2.2-I2V-A14B-Diffusers", layout: "flat" },
       },
     },
@@ -1770,9 +2234,20 @@ export function providerFamily(provider, modelId, families = PROVIDER_FAMILIES) 
 }
 
 export function anchorParts(key) {
-  const match = /^([a-z][a-z0-9_]*):(q4|q8|bf16|fp8r|nvfp4):(mlx|candle)$/.exec(key);
-  if (!match) fail(`not an anchor key: ${key}`);
-  return { modelId: match[1], tier: match[2], backend: match[3] };
+  try {
+    return parseAnchorKey(key);
+  } catch {
+    fail(`not an anchor key: ${key}`);
+  }
+}
+
+/**
+ * The plan key a RECORD (or a store row) answers for: its cell, plus the regime it was captured as
+ * (`target.anchorRegime`, SW-F363). A base-row record carries no regime and keys on its cell, so a
+ * regime capture can never mark its base row captured or current, nor the reverse.
+ */
+export function recordAnchorKey(modelId, tier, backend, regime = null) {
+  return `${modelId}:${tier}:${backend}${regime ? `:${regime}` : ""}`;
 }
 
 /** `--adapter` is a binary path, or a JSON array command (the way the harness fixtures are driven). */
@@ -1894,7 +2369,9 @@ export async function readPlan(root = ROOT) {
 
 export async function readManifestModels(root = ROOT) {
   const body = await readFile(path.join(root, MANIFEST_PATH), "utf8");
-  return JSON.parse(stripJsoncComments(body)).models;
+  const manifest = JSON.parse(stripJsoncComments(body));
+  const evidence = await readBuiltinMemoryEvidence(root);
+  return projectBuiltinMemoryEvidence(manifest, evidence).models;
 }
 
 export async function readDeclaredLanes(root = ROOT) {
@@ -1909,15 +2386,51 @@ export async function readDeclaredProviders(root = ROOT) {
 }
 
 export async function readMatrixCurrency(root = ROOT) {
-  let matrix;
-  try {
-    matrix = JSON.parse(await readFile(path.join(root, MATRIX_PATH), "utf8"));
-  } catch {
-    return new Map();
-  }
   const current = new Map();
-  for (const anchor of matrix.anchors ?? []) {
-    current.set(`${anchor.modelId}:${anchor.tier}:${anchor.backend}`, anchor.current === true);
+  let store;
+  let closures;
+  try {
+    store = JSON.parse(await readFile(path.join(root, ANCHOR_STORE_PATH), "utf8"));
+    closures = JSON.parse(await readFile(path.join(root, ANCHOR_LOADER_CONFIG_PATH), "utf8"));
+  } catch {
+    return current;
+  }
+  for (const anchor of store.anchors ?? []) {
+    if (!anchor.modelId || !anchor.tier || !anchor.backend) continue;
+    const declared = closures.models?.[`${anchor.modelId}:${anchor.backend}`]?.digest;
+    current.set(
+      `${anchor.modelId}:${anchor.tier}:${anchor.backend}`,
+      declared !== undefined && declared === anchor.source?.loaderClosureDigest,
+    );
+  }
+  return current;
+}
+
+/**
+ * Currency of the REGIME anchors (SW-F363), keyed like their plan rows
+ * (`<modelId>:<tier>:<backend>:<regime>`). They are not matrix anchors — the matrix publishes the
+ * cell's derivation anchor only — so `readMatrixCurrency` cannot see them; they live in the store's
+ * `regimeAnchors`, and their currency is the same rule a measured lower bound's is
+ * (`readExceededBounds`): the row's stamped `source.loaderClosureDigest` against the digest
+ * `config/anchor-loader-closures.json` carries for its `(modelId, backend)` at the pin.
+ */
+export async function readRegimeAnchorCurrency(root = ROOT) {
+  const current = new Map();
+  let store;
+  let closures;
+  try {
+    store = JSON.parse(await readFile(path.join(root, ANCHOR_STORE_PATH), "utf8"));
+    closures = JSON.parse(await readFile(path.join(root, ANCHOR_LOADER_CONFIG_PATH), "utf8"));
+  } catch {
+    return current;
+  }
+  for (const anchor of store.regimeAnchors ?? []) {
+    if (!anchor.modelId || !anchor.tier || !anchor.backend || !anchor.regime) continue;
+    const declared = closures.models?.[`${anchor.modelId}:${anchor.backend}`]?.digest;
+    current.set(
+      recordAnchorKey(anchor.modelId, anchor.tier, anchor.backend, anchor.regime),
+      declared !== undefined && declared === anchor.source?.loaderClosureDigest,
+    );
   }
   return current;
 }
@@ -1944,9 +2457,20 @@ export async function readTaskRouteCurrency(root = ROOT) {
   let providers;
   let campaigns;
   try {
-    const matrix = JSON.parse(await readFile(path.join(root, MATRIX_PATH), "utf8"));
-    ids = new Set((matrix.summary?.taskRouteEntries ?? []).map((entry) => entry.id));
+    const manifest = JSON.parse(
+      stripJsoncComments(await readFile(path.join(root, MANIFEST_PATH), "utf8")),
+    );
     providers = JSON.parse(await readFile(path.join(root, PROVIDER_CLOSURE_CONFIG_PATH), "utf8")).providers ?? {};
+    const providerIds = new Set(
+      Object.keys(providers)
+        .map((key) => key.split(":")[1])
+        .filter(Boolean),
+    );
+    ids = new Set(
+      (manifest.models ?? [])
+        .filter((model) => model.type === "utility" && providerIds.has(model.id))
+        .map((model) => model.id),
+    );
     campaigns = await readdir(path.join(root, "docs/calibration"), { withFileTypes: true });
   } catch {
     return current;
@@ -2014,7 +2538,8 @@ export async function readExceededBounds(root = ROOT) {
     if (!bound.modelId || !bound.tier || !bound.backend) continue;
     const declared = closures.models?.[`${bound.modelId}:${bound.backend}`]?.digest;
     const current = declared !== undefined && declared === bound.source?.loaderClosureDigest;
-    const key = `${bound.modelId}:${bound.tier}:${bound.backend}`;
+    // SW-F363: a regime row's stop classifies that regime row, never its cell's base row.
+    const key = recordAnchorKey(bound.modelId, bound.tier, bound.backend, bound.regime);
     // A cell can carry more than one bound (stops at more than one geometry, or a stale stop
     // beside the current one that superseded it at a wider geometry). The cell is `exceeded_current`
     // if ANY of them is current — the adapter's seam consults only the current bounds, so this
@@ -2074,15 +2599,44 @@ export function tierVariantDownload(models, modelId, repo, tier) {
  *   `SceneWorks/…-candle` rehost on `["windows","linux"]`, so the two lanes load DIFFERENT
  *   repositories at different revisions, and
  * * the candle rehosts ship `q4` and `q8` only — the candle bf16 leg is the UPSTREAM
- *   `Wan-AI/Wan2.2-*-Diffusers` checkpoint, which the manifest ships with NO pinned revision and
- *   with the weights at the snapshot root rather than under a `bf16/` subtree.
+ *   `Wan-AI/Wan2.2-*-Diffusers` checkpoint, pinned separately, with weights at the snapshot root
+ *   rather than under a `bf16/` subtree.
  *
  * A row therefore declares `artifacts[backend][tier]`, or `artifacts[backend]["*"]` for a whole
  * lane; anything an override omits falls back to the row itself. `layout: "flat"` marks the second
  * shape above — probing `<snapshot>/bf16` there would report `weights_missing` for a cell that is
  * staged, which is the wrong answer in the direction that hides work.
  */
-export function familyArtifact(family, backend, tier) {
+/** The packed tiers a Candle-native twin may replace (SW-7285); bf16 keeps its family's source. */
+export const PLATFORM_SPLIT_TIERS = Object.freeze(["q4", "q8"]);
+
+/**
+ * The Candle-native twin repository the manifest installs for `tier` of `modelId` on a Candle host,
+ * or `undefined` (SW-7285). The same rule as the Rust `platform_tier_source`: a packed tier whose
+ * primary row visible on windows/linux is PLATFORM-SCOPED (declares `platforms` that exclude some
+ * OS), published (not `pendingArtifact`) and names a repository other than `baseRepo`. An untwinned
+ * family — unscoped or every-OS rows, or rows from `baseRepo` itself — answers `undefined`, so its
+ * artifact stays exactly the family row.
+ */
+export function candleTwinRepo(models, modelId, tier, baseRepo) {
+  if (!PLATFORM_SPLIT_TIERS.includes(tier)) return undefined;
+  const model = (models ?? []).find((entry) => entry.id === modelId);
+  for (const os of ["windows", "linux"]) {
+    const row = (model?.downloads ?? []).find(
+      (download) => download.variant === tier && !download.coRequisite
+        && (!Array.isArray(download.platforms) || download.platforms.includes(os)),
+    );
+    if (!row) continue;
+    const platforms = row.platforms;
+    const split = Array.isArray(platforms)
+      && !["macos", "windows", "linux"].every((name) => platforms.includes(name));
+    if (split && row.pendingArtifact !== true && row.repo && row.repo !== baseRepo) return row.repo;
+    return undefined;
+  }
+  return undefined;
+}
+
+export function familyArtifact(family, backend, tier, { models, modelId } = {}) {
   // Two override shapes stack, narrowest last:
   //
   // * `lanes[backend]` (sc-22731) — a whole lane loads a different repository, and `tiered: false`
@@ -2114,6 +2668,12 @@ export function familyArtifact(family, backend, tier) {
   // `subdir` (sc-25690) is the third shape: the load root is ONE named folder of the snapshot that
   // is not the tier — an Iris task export (`depth/`, `upscaler/`).
   const layout = merged.layout ?? (merged.subdir ? "subdir" : merged.tiered === false ? "flat" : "tiered");
+  // SW-7285: a Candle cell of a packed tier the manifest platform-splits onto a Candle twin binds
+  // the twin (same env, same tier layout) — unless the row already overrides that cell explicitly.
+  if (backend === "candle" && models && modelId && override === undefined) {
+    const twin = candleTwinRepo(models, modelId, tier, merged.repo);
+    if (twin) return { ...merged, repo: twin, layout };
+  }
   return { ...merged, layout };
 }
 
@@ -2319,6 +2879,42 @@ async function hasComponentWeights(root) {
   return false;
 }
 
+// Validate a single `.safetensors` file by reading only its 8-byte length prefix and JSON tensor
+// header (not the tensor payload). Returns `null` when the file is well-formed and its declared
+// payload ends at the file's byte size, or a short reason describing the truncation/corruption.
+export async function validateSafetensorsHeader(filePath) {
+  let file;
+  try {
+    file = await open(filePath, "r");
+    const size = (await file.stat()).size;
+    const prefix = Buffer.alloc(8);
+    if ((await file.read(prefix, 0, 8, 0)).bytesRead !== 8) return "missing header";
+    const length = Number(prefix.readBigUInt64LE());
+    if (!Number.isSafeInteger(length) || length < 2 || length > 16 * 1024 * 1024 || length + 8 > size) {
+      return "invalid header length";
+    }
+    const bytes = Buffer.alloc(length);
+    if ((await file.read(bytes, 0, length, 8)).bytesRead !== length) return "truncated header";
+    const header = JSON.parse(bytes.toString("utf8"));
+    if (!header || typeof header !== "object" || Array.isArray(header)) return "invalid header";
+    const tensors = Object.entries(header).filter(([key]) => key !== "__metadata__");
+    if (tensors.length === 0) return "no tensors";
+    let end = 0;
+    for (const [, tensor] of tensors) {
+      const offsets = tensor?.data_offsets;
+      if (!Array.isArray(offsets) || offsets.length !== 2 || !offsets.every(Number.isSafeInteger)
+          || offsets[0] < 0 || offsets[1] < offsets[0]) return "invalid tensor offsets";
+      end = Math.max(end, offsets[1]);
+    }
+    if (8 + length + end !== size) return `declares ${8 + length + end} bytes, found ${size}`;
+    return null;
+  } catch (error) {
+    return error?.message ?? String(error);
+  } finally {
+    await file?.close();
+  }
+}
+
 // SenseNova can have a config-only tier or a finalized but truncated blob. Read only
 // the tensor header here: this is an inexpensive completeness check, not a content hash.
 export async function incompleteTierWeights(root) {
@@ -2327,36 +2923,47 @@ export async function incompleteTierWeights(root) {
   if (weights.length === 0) return ["*.safetensors (no weights)"];
   const incomplete = [];
   for (const name of weights) {
-    let file;
-    try {
-      file = await open(path.join(root, name), "r");
-      const size = (await file.stat()).size;
-      const prefix = Buffer.alloc(8);
-      if ((await file.read(prefix, 0, 8, 0)).bytesRead !== 8) throw new Error("missing header");
-      const length = Number(prefix.readBigUInt64LE());
-      if (!Number.isSafeInteger(length) || length < 2 || length > 16 * 1024 * 1024 || length + 8 > size) {
-        throw new Error("invalid header length");
-      }
-      const bytes = Buffer.alloc(length);
-      if ((await file.read(bytes, 0, length, 8)).bytesRead !== length) throw new Error("truncated header");
-      const header = JSON.parse(bytes.toString("utf8"));
-      const tensors = Object.entries(header).filter(([key]) => key !== "__metadata__");
-      if (tensors.length === 0) throw new Error("no tensors");
-      let end = 0;
-      for (const [, tensor] of tensors) {
-        const offsets = tensor?.data_offsets;
-        if (!Array.isArray(offsets) || offsets.length !== 2 || !offsets.every(Number.isSafeInteger)
-            || offsets[0] < 0 || offsets[1] < offsets[0]) throw new Error("invalid tensor offsets");
-        end = Math.max(end, offsets[1]);
-      }
-      if (8 + length + end !== size) throw new Error(`declares ${8 + length + end} bytes, found ${size}`);
-    } catch (error) {
-      incomplete.push(`${name} (${error.message})`);
-    } finally {
-      await file?.close();
-    }
+    const reason = await validateSafetensorsHeader(path.join(root, name));
+    if (reason) incomplete.push(`${name} (${reason})`);
   }
   return incomplete;
+}
+
+/**
+ * Walk `root` (or only the explicit `files` list under `root` for shared-root families such as
+ * `iris_3b`) and validate the header of every `.safetensors` file found.
+ *
+ * Returns `{ relative, absolute, reason }[]` sorted by `relative`. An empty tree or one with no
+ * `.safetensors` files returns `[]` (presence is enforced by `requiredTierFiles` /
+ * `incompleteTierWeights`). Dot-directories are skipped, matching `missingIndexedShards`.
+ */
+export async function corruptSafetensorsInTree(root, { files = null } = {}) {
+  const corrupt = [];
+  if (Array.isArray(files)) {
+    for (const relative of [...files].sort((a, b) => a.localeCompare(b))) {
+      if (!relative.endsWith(".safetensors")) continue;
+      const absolute = path.join(root, relative);
+      const reason = await validateSafetensorsHeader(absolute);
+      if (reason) corrupt.push({ relative, absolute, reason });
+    }
+    return corrupt;
+  }
+  const visit = async (dir) => {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name.startsWith(".")) continue;
+      const child = path.join(dir, entry.name);
+      if (entry.isDirectory()) { await visit(child); continue; }
+      if (!entry.name.endsWith(".safetensors")) continue;
+      const reason = await validateSafetensorsHeader(child);
+      if (reason) {
+        corrupt.push({ relative: path.relative(root, child), absolute: child, reason });
+      }
+    }
+  };
+  await visit(root);
+  return corrupt;
 }
 
 /**
@@ -2484,13 +3091,138 @@ async function classifyFlux3Anchor(row, parts, models, hubs) {
   row.env.SCENEWORKS_FLUX3_KLEIN_REVISION = revision;
   row.env.SCENEWORKS_FLUX3_KLEIN_ROOT = root;
   row.env.SCENEWORKS_FLUX3_KLEIN_ORIGINAL_ROOT = original;
+  row.env.SCENEWORKS_ADAPTER_REPOSITORY = repository;
+  row.env.SCENEWORKS_ADAPTER_REVISION = revision;
+  row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = root;
+  row.env.SCENEWORKS_ADAPTER_COMPONENT_ORIGINAL = original;
+  row.env.SCENEWORKS_ADAPTER_COMPONENT_TEXT_ENCODER = path.join(original, "text_encoder");
+  row.env.SCENEWORKS_ADAPTER_COMPONENT_AUTOENCODER = path.join(original, "ae.safetensors");
   row.artifact = { repository: repository, resolvedRevision: revision, variant: tier };
+  return row;
+}
+
+const IDEOGRAM46_NAMED_COMPONENTS = {
+  fp8: "IDEOGRAM_4_6_FP8_SNAPSHOT",
+  nf4: "IDEOGRAM_4_6_NF4_SNAPSHOT",
+  "int8-convrot": "IDEOGRAM_4_6_CONVROT_SNAPSHOT",
+};
+
+// Resolve only actual shipped primary rows, with the original BF16 root supplying the stock
+// tokenizer and shared components. A colocated component is not a second calibration cell.
+function ideogram46Source(modelEntries, row) {
+  const matchesPlatform = entry => !entry.platforms
+    || entry.platforms.includes(row.backend === "mlx" ? "macos" : "windows")
+    || (row.backend === "candle" && entry.platforms.includes("linux"));
+  const entries = modelEntries.find(model => model.id === "ideogram_4_6_dev")?.downloads
+    ?.filter(matchesPlatform) ?? [];
+  const primary = entries.filter(entry => !entry.coRequisite);
+  const exact = tier => {
+    const candidates = primary.filter(entry => entry.variant === tier
+      && typeof entry.repo === "string" && /^[0-9a-f]{40}$/.test(entry.revision ?? ""));
+    return candidates.length === 1 ? candidates[0] : null;
+  };
+  const original = exact("bf16");
+  const companion = entries.filter(entry => entry.coRequisite && entry.variant === row.tier
+    && entry.repo === original?.repo && entry.revision === original?.revision);
+  return {
+    original: Object.hasOwn(IDEOGRAM46_NAMED_COMPONENTS, row.tier)
+      ? (companion.length === 1 ? companion[0] : null)
+      : original,
+    selected: exact(row.tier),
+  };
+}
+
+async function classifyIdeogram46Anchor(row, models, hubs, affineRoots) {
+  const { original, selected } = ideogram46Source(models, row);
+  if (!original || !selected || row.provider !== row.modelId) {
+    return { ...row, status: "harness_unsupported", reason: "no exact primary Ideogram 4.6 tier for this backend" };
+  }
+  const snapshot = async (entry, label) => {
+    const expected = snapshotPath(hubs[0], entry.repo, entry.revision);
+    const root = await firstExistingDirectory(hubs.map(hub => snapshotPath(hub, entry.repo, entry.revision)));
+    row.roots.push({ label, path: root ?? expected });
+    if (!root || !Array.isArray(entry.files) || entry.files.length === 0) return null;
+    for (const name of entry.files) {
+      if (!(await isFile(path.join(root, name)))) return null;
+    }
+    return { label, root, files: entry.files, trustedRoot: path.dirname(path.dirname(root)) };
+  };
+
+  const base = await snapshot(original, "bf16-source");
+  if (!base) return { ...row, status: "weights_missing", reason: "the pinned Ideogram 4.6 BF16 source files are incomplete" };
+  row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = base.root;
+  const component = Object.hasOwn(IDEOGRAM46_NAMED_COMPONENTS, row.tier)
+    ? IDEOGRAM46_NAMED_COMPONENTS[row.tier] : null;
+  const sources = [base];
+  if (component) {
+    if (row.backend !== "candle") {
+      return { ...row, status: "harness_unsupported", reason: "Ideogram publisher weight dialects require Candle/CUDA" };
+    }
+    const native = await snapshot(selected, component);
+    if (!native) return { ...row, status: "weights_missing", reason: `the pinned ${row.tier} publisher snapshot is incomplete` };
+    row.env[`SCENEWORKS_ADAPTER_COMPONENT_${component}`] = native.root;
+    sources.push(native);
+  } else if (row.tier === "q4" || row.tier === "q8") {
+    const derivation = selected.localDerivation;
+    if (selected.repo !== original.repo || selected.revision !== original.revision
+        || derivation?.fromVariant !== "bf16"
+        || derivation?.conversion !== `ideogram-4-6-affine-cpu-g64-v1-${row.tier}`
+        || derivation?.weightsFile !== "ideogram-affine-pack.json"
+        || !Number.isSafeInteger(derivation?.weightsBytes) || derivation.weightsBytes < 1
+        || !/^[0-9a-f]{64}$/.test(derivation?.weightsSha256 ?? "")) {
+      return { ...row, status: "harness_unsupported", reason: "no pinned Ideogram affine derivation manifest" };
+    }
+    row.affineProvision = { source: base.root, tier: row.tier };
+    const setting = `SCENEWORKS_IDEOGRAM46_${row.backend.toUpperCase()}_${row.tier.toUpperCase()}_ROOT`;
+    const configured = affineRoots?.get(row.tier) ?? process.env[setting];
+    const root = configured ? await firstExistingDirectory([configured]) : null;
+    row.roots.push({ label: "native affine package", path: root ?? `(${setting} unset)` });
+    if (!root) {
+      return { ...row, status: "weights_missing", reason: `a live campaign derives the package from installed BF16, or set ${setting}` };
+    }
+    const manifest = path.join(root, derivation.weightsFile);
+    const validManifest = await stat(manifest).then(async info => info.isFile()
+      && info.size === derivation.weightsBytes
+      && createHash("sha256").update(await readFile(manifest)).digest("hex") === derivation.weightsSha256
+    ).catch(() => false);
+    if (!validManifest) {
+      return { ...row, status: "weights_missing", reason: "Ideogram affine manifest is missing or differs from its catalog pin" };
+    }
+    for (const name of ["text_encoder", "transformer"]) {
+      const componentRoot = path.join(root, row.tier, name);
+      if (!await firstExistingDirectory([componentRoot])) {
+        return { ...row, status: "weights_missing", reason: `native affine package is missing ${row.tier}/${name}` };
+      }
+      row.env[`SCENEWORKS_ADAPTER_COMPONENT_${name.toUpperCase()}`] = componentRoot;
+    }
+    row.env.SCENEWORKS_ADAPTER_COMPONENT_IDEOGRAM_4_6_AFFINE_PACK = root;
+    sources.push({ label: "native-affine", root });
+  }
+  row.env.SCENEWORKS_ADAPTER_REPOSITORY = selected.repo;
+  row.env.SCENEWORKS_ADAPTER_REVISION = selected.revision;
+  row.tierRoot = sources.at(-1).root;
+  row.ideogram46Inventory = sources;
+  row.artifact = { repository: selected.repo, resolvedRevision: selected.revision, variant: row.tier };
   return row;
 }
 
 // Existing families keep their byte-for-byte inventory semantics. FLUX3's split
 // packages additionally bind the external components actually opened by the loader.
 export async function hashAnchorInventory(row) {
+  if (row.modelId === "ideogram_4_6_dev" && row.ideogram46Inventory) {
+    const hash = createHash("sha256").update("sceneworks-ideogram46-inventory-v1\0");
+    let bytes = 0;
+    let files = 0;
+    for (const source of row.ideogram46Inventory) {
+      const inventory = await hashArtifactInventory(source.root, {
+        includeFiles: source.files, trustedRoot: source.trustedRoot,
+      });
+      hash.update(`${source.label}\0${inventory.bytes}\0${inventory.files}\0${inventory.sha256}\n`);
+      bytes += inventory.bytes;
+      files += inventory.files;
+    }
+    return { root: row.tierRoot, files, bytes, sha256: hash.digest("hex") };
+  }
   const packageOptions = row.inventoryFiles
     ? { includeFiles: row.inventoryFiles, trustedRoot: path.dirname(path.dirname(row.tierRoot)) }
     : {};
@@ -2535,10 +3267,15 @@ export async function hashAnchorInventory(row) {
   return { root: row.tierRoot, files, bytes, sha256: hash.digest("hex") };
 }
 
-export async function classifyAnchor(key, planned, { models, backend, hubs, current, captured, bounds = new Map(), declaredLanes, declaredProviders, sdxlRoutes = null, wanMlxSealed = null, families = PROVIDER_FAMILIES }) {
+export async function classifyAnchor(key, planned, { models, backend, hubs, current, captured, bounds = new Map(), declaredLanes, declaredProviders, sdxlRoutes = null, wanMlxSealed = null, families = PROVIDER_FAMILIES, affineRoots }) {
   const parts = anchorParts(key);
   const row = {
     key, ...parts, provider: planned.provider, status: "runnable", reason: null, env: {}, roots: [],
+    // SW-F363: what this row RENDERS beyond its cell — the overlay it loads, its load shape and the
+    // one composition (rung, engaged set, exact parameters) `planAnchor` will send — so `--dry-run`
+    // states it for every row and the overlay artifact below can be resolved from the row alone.
+    overlay: planned.overlay, loadShape: planned.loadShape,
+    strategy: plannedAnchorStrategy(planned, parts.backend),
     // sc-22738: an arm that emits a provider `sourceCapture` is the one that needs the raw-log pair
     // and the capture-dir environment. Defaulted here so no early-return row can reach
     // `measureAnchor` with the flag undefined; both terminal paths below set it from the family.
@@ -2624,9 +3361,24 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   }
   if (current.get(key) === true) row.current = true;
 
+  if (family.ideogram46) return classifyIdeogram46Anchor(row, models, hubs, affineRoots);
   if (family.flux3) return classifyFlux3Anchor(row, parts, models, hubs);
 
   if (family.ltx25) {
+    // SW-7285: off-Mac the packed q4/q8 LTX-2.5 tiers install from the Candle-native GGML twin, while
+    // the enhancer and the official dev refinement LoRA stay in the MLX bundle. Such a cell binds TWO
+    // snapshots: the bundle (`--ltx25-snapshot-root`) and the twin's tier tree
+    // (`--ltx25-tier-snapshot-root`), and its artifact identity is the twin's.
+    const twin = backend === "candle" ? candleTwinRepo(models, parts.modelId, parts.tier, family.repo) : undefined;
+    let tierArtifact = null;
+    if (twin) {
+      const twinDownload = tierVariantDownload(models, parts.modelId, twin, parts.tier);
+      if (!twinDownload) return { ...row, status: "weights_missing", reason: `the manifest ships no ${twin} ${parts.tier} row` };
+      const twinSnapshot = await firstExistingDirectory(hubs.map((hub) => snapshotPath(hub, twin, twinDownload.revision)));
+      row.roots.push({ label: "ltx25 tier snapshot", path: twinSnapshot ?? snapshotPath(hubs[0], twin, twinDownload.revision) });
+      if (!twinSnapshot) return { ...row, status: "weights_missing", reason: `no ${twin}@${twinDownload.revision.slice(0, 8)} snapshot on this host` };
+      tierArtifact = { root: twinSnapshot, repository: twin, revision: twinDownload.revision };
+    }
     const download = tierDownload(models, parts.modelId, family.repo, parts.tier);
     const snapshot = await firstExistingDirectory(hubs.map((hub) => snapshotPath(hub, family.repo, download.revision)));
     row.roots.push({ label: "ltx25 snapshot", path: snapshot ?? snapshotPath(hubs[0], family.repo, download.revision) });
@@ -2645,7 +3397,36 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
         reason: `${family.repo} snapshot ${snapshot} is missing ${missingSnapshot.join(", ")}, which the ${backend} arm opens beside the load root`,
       };
     }
+    // Check the nested tier directory (`distilled/<tier>`) inside the resolved tier snapshot: a
+    // snapshot that already carries `distilled/q4` exists on disk, so probing only the snapshot
+    // root falsely marks `q8` or `bf16` runnable and prevents `--download-missing` from fetching
+    // the missing tier.
+    const tierBase = tierArtifact?.root ?? snapshot;
+    const tierRepo = tierArtifact?.repository ?? family.repo;
+    const tierDir = path.join(tierBase, "distilled", parts.tier);
+    if (!(await firstExistingDirectory([tierDir])) || !(await directoryHasFiles(tierDir))) {
+      return {
+        ...row, status: "weights_missing",
+        reason: `${tierRepo} snapshot ${tierBase} is missing distilled/${parts.tier}, which the ${backend} arm opens as this tier's weights`,
+      };
+    }
+    const missingLtx25Shards = await missingIndexedShards(tierDir);
+    if (missingLtx25Shards.length > 0) {
+      return {
+        ...row, status: "weights_missing",
+        reason: `${tierRepo} snapshot ${tierBase} is missing ${missingLtx25Shards.join(", ")}, which its own safetensors shard index names beside it; the mirror is partial and --download-missing resumes it`,
+      };
+    }
+    const corruptLtx25Weights = await corruptSafetensorsInTree(tierDir);
+    if (corruptLtx25Weights.length > 0) {
+      return {
+        ...row, status: "weights_missing",
+        corruptFiles: corruptLtx25Weights.map((entry) => entry.absolute),
+        reason: `${tierRepo} snapshot ${tierBase} has corrupt safetensors weights in distilled/${parts.tier}: ${corruptLtx25Weights.map((entry) => `${entry.relative} (${entry.reason})`).join(", ")}; --download-missing unlinks and re-fetches corrupt blobs`,
+      };
+    }
     row.ltx25SnapshotRoot = snapshot;
+    if (tierArtifact) row.ltx25TierSnapshotRoot = tierArtifact.root;
     row.sourceCapture = backend === "mlx" && family.sourceCapture === true;
     row.physical = backend === "mlx" && family.physical === true;
     // sc-22738: the weights identity a footprint hard stop would be bound against. It is the
@@ -2653,8 +3434,8 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     // run attests nothing — so it names exactly the snapshot the row resolved above. LTX-2.5 rows
     // carry no inventory digest because the harness seals the snapshot itself.
     row.artifact = {
-      repository: family.repo,
-      resolvedRevision: download.revision,
+      repository: tierArtifact?.repository ?? family.repo,
+      resolvedRevision: tierArtifact?.revision ?? download.revision,
       variant: parts.tier,
     };
     return row;
@@ -2663,7 +3444,7 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   // The artifact is resolved per (lane, tier), not per family: SANA's two lanes load different
   // repositories (sc-22731) and a Wan 2.2 candle bf16 cell loads the upstream Diffusers checkpoint
   // rather than the packed rehost its q4/q8 siblings live in (sc-22736).
-  const artifact = familyArtifact(family, backend, parts.tier);
+  const artifact = familyArtifact(family, backend, parts.tier, { models, modelId: parts.modelId });
   const resolved = await resolveArtifactRoot(models, parts.modelId, parts.tier, artifact, hubs);
   row.roots.push({
     label: artifact.layout === "flat" ? "snapshot root" : artifact.layout === "subdir" ? "task root" : "tier root",
@@ -2676,6 +3457,9 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   row.env[`SCENEWORKS_${artifact.env}_REPOSITORY`] = artifact.repo;
   row.env[`SCENEWORKS_${artifact.env}_REVISION`] = resolved.revision;
   row.env[`SCENEWORKS_${artifact.env}_ROOT`] = tierRoot;
+  row.env.SCENEWORKS_ADAPTER_REPOSITORY = artifact.repo;
+  row.env.SCENEWORKS_ADAPTER_REVISION = resolved.revision;
+  row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = tierRoot;
   row.tierRoot = tierRoot;
   // sc-25690: a root that is SHARED with other artifacts (the Iris generation backbone lives at the
   // snapshot root beside the `depth/` and `upscaler/` task exports) inventories only its own
@@ -2713,8 +3497,10 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   if (family.validateTierWeights) {
     const incomplete = await incompleteTierWeights(tierRoot);
     if (incomplete.length > 0) {
+      const corrupt = await corruptSafetensorsInTree(tierRoot, { files: family.inventoryFiles });
       return {
         ...row, status: "weights_missing",
+        ...(corrupt.length > 0 ? { corruptFiles: corrupt.map((entry) => entry.absolute) } : {}),
         reason: `tier root ${tierRoot} has incomplete weights: ${incomplete.join(", ")}; existing corrupt blobs require repair before capture`,
       };
     }
@@ -2726,6 +3512,18 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     return {
       ...row, status: "weights_missing",
       reason: `tier root ${tierRoot} is missing ${missingShards.join(", ")}, which its own safetensors shard index names beside it; the mirror is partial and --download-missing resumes it`,
+    };
+  }
+  // A finalized-looking snapshot can still carry a truncated or corrupt `.safetensors` blob (e.g.
+  // `realvisxl:bf16` text_encoder or `iris_3b:bf16` model.safetensors failing safetensors offset
+  // validation at load). Validate every `.safetensors` header under the tier root so
+  // `--download-missing` unlinks the corrupt blob and re-fetches it before booking a capture.
+  const corruptTierWeights = await corruptSafetensorsInTree(tierRoot, { files: family.inventoryFiles });
+  if (corruptTierWeights.length > 0) {
+    return {
+      ...row, status: "weights_missing",
+      corruptFiles: corruptTierWeights.map((entry) => entry.absolute),
+      reason: `tier root ${tierRoot} has corrupt safetensors weights: ${corruptTierWeights.map((entry) => `${entry.relative} (${entry.reason})`).join(", ")}; --download-missing unlinks and re-fetches corrupt blobs`,
     };
   }
   if (family.bundle) {
@@ -2760,19 +3558,49 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
   // "gemma", …)`). Absent is `weights_missing` for the same reason a missing tier root is: the
   // load cannot open, and calling the cell `runnable` would send an operator to book a capture
   // that fails on its text encoder.
+  // SW-7285: when the tier root is a Candle-native twin (a different repository), the sibling is not
+  // in the twin's snapshot — it stays in the family's own re-host (LTX-2.3's Gemma encoder in
+  // `SceneWorks/ltx-2.3-mlx`) at that co-requisite row's pin, and the adapter is handed that
+  // identity separately so it validates each root against the repository it actually came from.
+  const siblingHome = artifact.repo === family.repo ? null : family.repo;
   for (const sibling of family.siblingRoots ?? []) {
-    const siblingRoot = await firstExistingDirectory([path.join(path.dirname(resolved.root), sibling.dir)]);
+    let base = path.dirname(resolved.root);
+    let label = `${artifact.repo}@${resolved.revision.slice(0, 8)}/${parts.tier}`;
+    if (siblingHome) {
+      const home = tierDownloadRows(models, parts.modelId, siblingHome, parts.tier)
+        .find((download) => /^[0-9a-f]{40}$/.test(download.revision ?? ""));
+      if (!home) {
+        return { ...row, status: "weights_missing", reason: `the manifest ships no pinned ${siblingHome} ${sibling.dir}/ for ${parts.modelId}` };
+      }
+      base = (await firstExistingDirectory(hubs.map((hub) => snapshotPath(hub, siblingHome, home.revision))))
+        ?? snapshotPath(hubs[0], siblingHome, home.revision);
+      label = `${siblingHome}@${home.revision.slice(0, 8)}`;
+      row.env[`SCENEWORKS_${sibling.env}_REPOSITORY`] = siblingHome;
+      row.env[`SCENEWORKS_${sibling.env}_REVISION`] = home.revision;
+    }
+    const siblingRoot = await firstExistingDirectory([path.join(base, sibling.dir)]);
     row.roots.push({
       label: `${sibling.dir} root`,
-      path: siblingRoot ?? path.join(path.dirname(resolved.root), sibling.dir),
+      path: siblingRoot ?? path.join(base, sibling.dir),
     });
     if (!siblingRoot) {
       return {
         ...row, status: "weights_missing",
-        reason: `no ${sibling.dir}/ beside ${artifact.repo}@${resolved.revision.slice(0, 8)}/${parts.tier} on this host`,
+        reason: `no ${sibling.dir}/ beside ${label} on this host`,
+      };
+    }
+    const corruptSibling = await corruptSafetensorsInTree(siblingRoot);
+    if (corruptSibling.length > 0) {
+      return {
+        ...row, status: "weights_missing",
+        corruptFiles: corruptSibling.map((entry) => entry.absolute),
+        reason: `${sibling.dir}/ root ${siblingRoot} has corrupt safetensors weights: ${corruptSibling.map((entry) => `${entry.relative} (${entry.reason})`).join(", ")}; --download-missing unlinks and re-fetches corrupt blobs`,
       };
     }
     row.env[`SCENEWORKS_${sibling.env}_ROOT`] = siblingRoot;
+    const siblingComponent = sibling.dir.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+    if (siblingComponent) row.env[`SCENEWORKS_ADAPTER_COMPONENT_${siblingComponent}`] = siblingRoot;
+    if (sibling.env.endsWith("_TEXT_ENCODER")) row.env.SCENEWORKS_ADAPTER_TEXT_ENCODER_ROOT = siblingRoot;
   }
   if (family.upstream) {
     const upstream = tierDownload(models, parts.modelId, family.upstream.repo, parts.tier);
@@ -2799,21 +3627,46 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
         reason: `${family.upstream.repo} snapshot ${upstreamRoot} is missing ${missingUpstream.join(", ")}, which the pinned loader opens under the snapshot root`,
       };
     }
+    const corruptUpstream = await corruptSafetensorsInTree(upstreamRoot);
+    if (corruptUpstream.length > 0) {
+      return {
+        ...row, status: "weights_missing",
+        corruptFiles: corruptUpstream.map((entry) => entry.absolute),
+        reason: `${family.upstream.repo} snapshot ${upstreamRoot} has corrupt safetensors weights: ${corruptUpstream.map((entry) => `${entry.relative} (${entry.reason})`).join(", ")}; --download-missing unlinks and re-fetches corrupt blobs`,
+      };
+    }
     row.env[`SCENEWORKS_${family.upstream.env}_REPOSITORY`] = family.upstream.repo;
     row.env[`SCENEWORKS_${family.upstream.env}_REVISION`] = upstream.revision;
     row.env[`SCENEWORKS_${family.upstream.env}_ROOT`] = upstreamRoot;
+    // A family whose engine loads FROM the upstream snapshot and takes the tier's DiT as a staged
+    // component (MiniMax-H3-Image, as the worker's `image_jobs::minimax_h3_image` re-roots it):
+    // the load root is the upstream snapshot and the tier directory's DiT is the component.
+    if (family.upstream.rootsLoad && row.tierRoot && path.resolve(row.tierRoot) !== path.resolve(upstreamRoot)) {
+      row.env.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = upstreamRoot;
+      const ditComponent = family.upstream.rootsLoad;
+      row.env[`SCENEWORKS_ADAPTER_COMPONENT_${ditComponent.toUpperCase()}`] = path.join(row.tierRoot, ditComponent);
+    }
   }
   // sc-22729: the caller-staged SDXL components. Their revisions come from the model's own
   // corequisite downloads, which are exactly the revisions `candle-gen-sdxl` validates against.
   // sc-22738: only on the lane whose engine opens them (`requiredComponentsFor`). An MLX SDXL cell
   // was reported `weights_missing` for a CLIP-bigG / fp16-fix-VAE snapshot that `mlx-gen-sdxl`
   // never reads — it declares `required_components: &[]` and loads both out of its own tier root.
-  for (const component of requiredComponentsFor(family, backend)) {
+  for (const component of requiredComponentsFor(family, backend, parts.tier)) {
     const download = tierDownload(models, parts.modelId, component.repo, parts.tier);
-    const root = await firstExistingDirectory(hubs.map((hub) => snapshotPath(hub, component.repo, download.revision)));
-    row.roots.push({ label: `component ${component.env}`, path: root ?? snapshotPath(hubs[0], component.repo, download.revision) });
+    // SW-7100: `subdir` binds ONE folder of the component snapshot (MiniMax-H3's `<tier>/text_encoder`)
+    // rather than the snapshot itself, which is the directory the worker stages as the component.
+    const subdir = component.subdirByTier?.[parts.tier] ?? component.subdir;
+    const expected = snapshotPath(hubs[0], component.repo, download.revision, ...(subdir ? [subdir] : []));
+    const root = await firstExistingDirectory(
+      hubs.map((hub) => snapshotPath(hub, component.repo, download.revision, ...(subdir ? [subdir] : []))),
+    );
+    row.roots.push({ label: `component ${component.env}`, path: root ?? expected });
     if (!root) {
-      return { ...row, status: "weights_missing", reason: `no ${component.repo}@${download.revision.slice(0, 8)} snapshot on this host` };
+      return {
+        ...row, status: "weights_missing",
+        reason: `no ${component.repo}@${download.revision.slice(0, 8)}${subdir ? `/${subdir}` : ""} snapshot on this host`,
+      };
     }
     // sc-25690: a component that declares the `files` its engine opens in it by name is checked for
     // them and for every shard its own index names — a config-only or half-fetched text encoder is
@@ -2833,66 +3686,17 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
         };
       }
     }
+    const corruptComponent = await corruptSafetensorsInTree(root);
+    if (corruptComponent.length > 0) {
+      return {
+        ...row, status: "weights_missing",
+        corruptFiles: corruptComponent.map((entry) => entry.absolute),
+        reason: `${component.repo} snapshot ${root} has corrupt safetensors weights: ${corruptComponent.map((entry) => `${entry.relative} (${entry.reason})`).join(", ")}; --download-missing unlinks and re-fetches corrupt blobs`,
+      };
+    }
     row.env[component.env] = root;
-  }
-  // The shared component snapshot a split-layout family stages its text encoder and VAE from
-  // (sc-22733, Mage-Flow). Unlike `upstream`, this root is a co-requisite the MANIFEST ships, and
-  // unlike the tier root above it is the SNAPSHOT: the tier is the first path element inside it,
-  // and the adapters join `<tier>/text_encoder` and `<tier>/vae` themselves. Absent is
-  // `weights_missing` — a Mage load whose components are not staged cannot open at all, because the
-  // variant rehost carries no `text_encoder/` or `vae/` sibling for the loader to fall back to.
-  if (family.components && !Array.isArray(family.components)) {
-    // The components are declared PER TIER (one co-requisite row per component per tier), so the
-    // row for THIS tier is what says the tier's text encoder and VAE are shipped at all. No row is
-    // `weights_missing` — the cell is planned and the arm exists, the host merely cannot bind the
-    // artifact — never a thrown error that aborts the whole `--list` (sc-22733 review).
-    const download = (models.find((entry) => entry.id === parts.modelId)?.downloads ?? []).find(
-      (row) => row.repo === family.components.repo && row.coRequisite && row.variant === parts.tier,
-    );
-    if (!download) {
-      row.roots.push({ label: "components snapshot", path: `$SCENEWORKS_${family.components.env}_ROOT` });
-      return {
-        ...row, status: "weights_missing",
-        reason: `manifest ${parts.modelId} declares no ${family.components.repo} components row for tier ${parts.tier}`,
-      };
-    }
-    const root = await firstExistingDirectory(
-      hubs.map((hub) => snapshotPath(hub, family.components.repo, download.revision)),
-    );
-    row.roots.push({
-      label: "components snapshot",
-      path: root ?? snapshotPath(hubs[0], family.components.repo, download.revision),
-    });
-    if (!root) {
-      return {
-        ...row, status: "weights_missing",
-        reason: `no ${family.components.repo}@${download.revision.slice(0, 8)} snapshot on this host`,
-      };
-    }
-    // The tier's own two component directories, not just the snapshot: a partially-fetched
-    // components mirror is exactly as unloadable as an absent one, and reporting the cell
-    // `runnable` would send an operator to book a capture that cannot open its text encoder.
-    const missing = [];
-    for (const component of MAGE_COMPONENT_IDS) {
-      const componentRoot = path.join(root, parts.tier, component);
-      // A config-only directory is not a staged encoder/VAE. The loader opens
-      // safetensors directly here; otherwise --download-missing never repairs it.
-      if (!(await hasComponentWeights(componentRoot))) {
-        missing.push(`${parts.tier}/${component}`);
-      }
-      for (const shard of await missingIndexedShards(componentRoot)) {
-        missing.push(`${parts.tier}/${component}/${shard}`);
-      }
-    }
-    if (missing.length > 0) {
-      return {
-        ...row, status: "weights_missing",
-        reason: `${family.components.repo} snapshot ${root} is missing ${missing.join(", ")}`,
-      };
-    }
-    row.env[`SCENEWORKS_${family.components.env}_REPOSITORY`] = family.components.repo;
-    row.env[`SCENEWORKS_${family.components.env}_REVISION`] = download.revision;
-    row.env[`SCENEWORKS_${family.components.env}_ROOT`] = root;
+    const componentMatch = /_COMPONENT_([A-Z0-9_]+)$/.exec(component.env);
+    if (componentMatch) row.env[`SCENEWORKS_ADAPTER_COMPONENT_${componentMatch[1]}`] = root;
   }
   // An identity stack the worker fetches on first use rather than declaring as a manifest download
   // has nothing for the harness to resolve, so the operator stages it and names it here. An unset
@@ -2917,9 +3721,10 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     }
     row.env[name] = root;
   }
-  // A member-specific artifact the manifest does not ship (the Qwen edit Lightning distill LoRA):
-  // its repository and revision are pinned in the family row, so the root is the snapshot itself.
-  const side = family.sideArtifact?.[parts.modelId];
+  // A member-specific artifact the manifest does not ship (the Qwen edit Lightning distill LoRA), or
+  // the overlay artifact this row's declared overlay installs (SW-F363): its repository and revision
+  // are pinned in the family row, so the root is the snapshot itself.
+  const side = sideArtifactFor(family, row);
   if (side) {
     const sideRoot = await firstExistingDirectory(hubs.map((hub) => snapshotPath(hub, side.repo, side.revision)));
     row.roots.push({ label: "side artifact", path: sideRoot ?? snapshotPath(hubs[0], side.repo, side.revision) });
@@ -2936,12 +3741,24 @@ export async function classifyAnchor(key, planned, { models, backend, hubs, curr
     if (side.file && !(await isFile(path.join(sideRoot, side.file)))) {
       return {
         ...row, status: "weights_missing",
-        reason: `${side.repo} snapshot ${sideRoot} is missing ${side.file}, which the adapter arm attaches as this member's distill LoRA`,
+        reason: `${side.repo} snapshot ${sideRoot} is missing ${side.file}, which the adapter arm attaches as this row's LoRA`,
       };
     }
     row.env[`SCENEWORKS_${side.env}_REPOSITORY`] = side.repo;
     row.env[`SCENEWORKS_${side.env}_REVISION`] = side.revision;
     row.env[`SCENEWORKS_${side.env}_ROOT`] = sideRoot;
+    const adapterPath = side.file ? path.join(sideRoot, side.file) : sideRoot;
+    row.env.SCENEWORKS_ADAPTER_ADAPTERS_JSON = JSON.stringify([
+      {
+        path: adapterPath,
+        scale: side.scale ?? 1.0,
+        kind: side.kind ?? "lora",
+        role: side.role ?? "lora",
+        name: side.env,
+        repository: side.repo,
+        revision: side.revision,
+      },
+    ]);
   }
   row.sourceCapture = backend === "mlx" && family.sourceCapture === true;
   row.physical = backend === "mlx" && family.physical === true;
@@ -3043,15 +3860,15 @@ export function tierDownloadRows(models, modelId, repo, tier, platform = manifes
  * `familyArtifact` resolves; the `upstream` root; the caller-staged `components` in both their array
  * (SDXL — lane-filtered by `requiredComponentsFor`, so a lane whose engine never opens a co-requisite
  * is never asked to fetch it) and object (Mage-Flow) shapes; and the member's `sideArtifact`.
- * `siblingRoots` need no entry: a sibling lives INSIDE the artifact's own snapshot at the same
- * revision, so the tier root's co-requisite rows already carry its globs.
+ * `siblingRoots` need no entry while a sibling lives INSIDE the artifact's own snapshot at the same
+ * revision, so the tier root's co-requisite rows already carry its globs; a Candle-twin tier root
+ * (SW-7285) adds the family's own re-host for the sibling's co-requisite rows.
  *
  * Two things are deliberately NOT fetchable, and are reported rather than guessed at:
  *
- *   - a repository the manifest ships with NO pinned revision (the upstream Wan 2.2 / SVD Diffusers
- *     checkpoints). `--revision` is ALWAYS the pinned revision here; falling back to `main` would
- *     fetch whatever the branch points at today, which is not the artifact the anchor prices — and
- *     pinning a manifest download REMOVES `refs/main` from the mirror in the first place;
+ *   - a repository the manifest ships with NO pinned revision. `--revision` is ALWAYS the pinned
+ *     revision here; falling back to `main` would fetch whatever the branch points at today,
+ *     which is not the artifact the anchor prices;
  *   - a `bundle` / `stagedEnv` root (PuLID's identity bundle, the InstantID stack), which is a
  *     pre-staged directory named by an operator env var and not a hub repository at all.
  */
@@ -3062,18 +3879,46 @@ export function anchorDownloadTargets(row, models, { families = PROVIDER_FAMILIE
   if (!family) return { targets, unfetchable: [`no artifact family declares ${row.modelId} on provider ${row.provider}`] };
 
   const repositories = [];
-  if (family.ltx25) repositories.push({ label: "ltx25 snapshot", repo: family.repo });
-  else repositories.push({ label: "tier root", repo: familyArtifact(family, row.backend, row.tier).repo });
-  if (family.upstream) repositories.push({ label: "upstream root", repo: family.upstream.repo });
-  for (const component of requiredComponentsFor(family, row.backend)) {
-    repositories.push({ label: `component ${component.env}`, repo: component.repo });
+  if (family.ideogram46) {
+    const { original, selected } = ideogram46Source(models, row);
+    if (!original || !selected) {
+      return { targets, unfetchable: ["no exact primary Ideogram 4.6 tier for this backend"] };
+    }
+    // The native affine package is derived separately from its pinned HF origin.
+    const entries = selected.repo === original.repo && selected.revision === original.revision
+      ? [original] : [original, selected];
+    for (const entry of entries) {
+      targets.push({ label: entry.variant, repo: entry.repo, revision: entry.revision,
+        include: entry.files, estimatedBytes: entry.estimatedSizeBytes });
+    }
+    return { targets, unfetchable };
   }
-  if (family.components && !Array.isArray(family.components)) {
-    repositories.push({ label: "components snapshot", repo: family.components.repo });
+  if (family.ltx25) {
+    repositories.push({ label: "ltx25 snapshot", repo: family.repo });
+    // SW-7285: a Candle q4/q8 cell's tier tree lives in the twin (see `classifyAnchor`).
+    const twin = row.backend === "candle" ? candleTwinRepo(models, row.modelId, row.tier, family.repo) : undefined;
+    if (twin) repositories.push({ label: "ltx25 tier snapshot", repo: twin });
+  }
+  else {
+    const artifact = familyArtifact(family, row.backend, row.tier, { models, modelId: row.modelId });
+    repositories.push({
+      label: "tier root",
+      repo: artifact.repo,
+      includeDotfiles: artifact.includeDotfiles === true,
+    });
+    // SW-7285: a twin tier root does not carry the family's sibling (LTX-2.3's `gemma/`); fetch it
+    // from the family's own re-host, which is where `classifyAnchor` probes it.
+    if ((family.siblingRoots ?? []).length > 0 && artifact.repo !== family.repo) {
+      repositories.push({ label: "sibling root", repo: family.repo });
+    }
+  }
+  if (family.upstream) repositories.push({ label: "upstream root", repo: family.upstream.repo });
+  for (const component of requiredComponentsFor(family, row.backend, row.tier)) {
+    repositories.push({ label: `component ${component.env}`, repo: component.repo });
   }
 
   const seen = new Set();
-  for (const { label, repo } of repositories) {
+  for (const { label, repo, includeDotfiles = false } of repositories) {
     const rows = tierDownloadRows(models, row.modelId, repo, row.tier, platform);
     if (rows.length === 0) {
       unfetchable.push(`the manifest declares no ${repo} download for ${row.modelId}:${row.tier}`);
@@ -3109,14 +3954,21 @@ export function anchorDownloadTargets(row, models, { families = PROVIDER_FAMILIE
       seen.add(`${repo}@${revision}`);
       // `whole` means at least one row of this repository ships no `files` predicate, so the
       // download IS the snapshot; passing the other rows' globs would fetch strictly less.
-      targets.push({ label, repo, revision, include: entry.whole ? [] : entry.include, estimatedBytes: entry.estimatedBytes });
+      targets.push({
+        label,
+        repo,
+        revision,
+        include: entry.whole ? [] : entry.include,
+        estimatedBytes: entry.estimatedBytes,
+        ...(includeDotfiles ? { includeDotfiles: true } : {}),
+      });
     }
   }
 
   // Not a manifest download: the member's own pinned side artifact (the Qwen edit Lightning distill
-  // LoRA), whose repository, revision and file the family row pins because the worker fetches it
-  // lazily rather than declaring it.
-  const side = family.sideArtifact?.[row.modelId];
+  // LoRA) or the row's overlay artifact (SW-F363), whose repository, revision and file the family
+  // row pins because neither is a catalog download.
+  const side = sideArtifactFor(family, row);
   if (side && !seen.has(`${side.repo}@${side.revision}`)) {
     seen.add(`${side.repo}@${side.revision}`);
     targets.push({
@@ -3163,7 +4015,9 @@ export const HF_DOTFILE_EXCLUDES = Object.freeze(["*/.*", ".*"]);
 export function hfDownloadArgv(target, cacheRoot, glob = null) {
   const argv = ["download", target.repo, "--revision", target.revision];
   if (glob !== null) argv.push("--include", glob);
-  for (const pattern of HF_DOTFILE_EXCLUDES) argv.push("--exclude", pattern);
+  if (!target.includeDotfiles) {
+    for (const pattern of HF_DOTFILE_EXCLUDES) argv.push("--exclude", pattern);
+  }
   argv.push("--cache-dir", cacheRoot);
   return argv;
 }
@@ -3194,6 +4048,59 @@ export function hfDownloadArgvs(target, cacheRoot) {
   return target.include.map((glob) => hfDownloadArgv(target, cacheRoot, glob));
 }
 
+/**
+ * One hub `--include` pattern as the CLI applies it: Python `fnmatch` over the repo-relative POSIX
+ * path, where `*` also crosses `/` (so `q4/*` selects `q4/text_encoder/model.safetensors`).
+ */
+export function hubGlobRegExp(glob) {
+  let source = "";
+  for (let index = 0; index < glob.length; index += 1) {
+    const char = glob[index];
+    if (char === "*") source += ".*";
+    else if (char === "?") source += ".";
+    else if (char === "[") {
+      const end = glob.indexOf("]", index + 1);
+      if (end === -1) { source += "\\["; continue; }
+      let body = glob.slice(index + 1, end);
+      if (body.startsWith("!")) body = `^${body.slice(1)}`;
+      source += `[${body.replace(/\\/g, "\\\\")}]`;
+      index = end;
+    } else source += char.replace(/[.+^${}()|\\/]/g, "\\$&");
+  }
+  return new RegExp(`^${source}$`, "s");
+}
+
+/** Every regular file (symlinks followed) under `root`, as a POSIX path relative to it. */
+async function snapshotRelativeFiles(root) {
+  const files = [];
+  const visit = async (dir, prefix) => {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const child = path.join(dir, entry.name);
+      const info = await stat(child).catch(() => null);
+      if (info?.isDirectory()) await visit(child, relative);
+      else if (info?.isFile()) files.push(relative);
+    }
+  };
+  await visit(root, "");
+  return files;
+}
+
+/**
+ * The globs of one fetch that matched no file in the staged snapshot. A whole-snapshot fetch (no
+ * globs) is checked as one pattern that any file satisfies.
+ */
+export async function unlandedGlobs(snapshot, globs) {
+  const files = await snapshotRelativeFiles(snapshot);
+  const patterns = globs.length > 0 ? globs : ["*"];
+  return patterns.filter((glob) => {
+    const pattern = hubGlobRegExp(glob);
+    return !files.some((file) => pattern.test(file));
+  });
+}
+
 /** Files and bytes under one staged snapshot, for the per-anchor log line. */
 async function snapshotFileStats(root) {
   let files = 0;
@@ -3215,6 +4122,110 @@ async function snapshotFileStats(root) {
 }
 
 /**
+ * SW-6138: the waits between attempts of one hub fetch (ms): 30 s doubling to 8 min, six attempts
+ * and about 15.5 minutes in all. Bounded, so a host that is rate-limited for an hour fails the
+ * anchor by name rather than holding the walk.
+ */
+export const HF_FETCH_BACKOFF_MS = Object.freeze([30_000, 60_000, 120_000, 240_000, 480_000]);
+
+/** Hub CLI output naming a failure worth retrying: a rate limit, a server error or a network fault. */
+export const HF_TRANSIENT_PATTERN = /\b429\b|too many requests|rate.?limit|\b50[0234]\b|internal server error|bad gateway|service unavailable|gateway time-?out|connection ?error|connection (?:reset|aborted|refused)|read ?timed? ?out|timed out|temporary failure in name resolution|remote end closed|cannot reach the hub|offline mode|we cannot find the appropriate snapshot/i;
+
+export function hubFailureIsTransient(text) {
+  return HF_TRANSIENT_PATTERN.test(String(text ?? ""));
+}
+
+/** The last few non-empty lines of hub CLI output, for a one-line reason. */
+export function hubOutputTail(text, lines = 3) {
+  return String(text ?? "").split("\n").map((line) => line.trim()).filter(Boolean).slice(-lines).join(" | ").slice(0, 400);
+}
+
+/**
+ * One hub CLI invocation, falling through to the next CLI spelling only when one is MISSING. The
+ * child alone gets `HF_DEBUG=1` (huggingface_hub's verbose logging and full tracebacks), so a
+ * failure carries the hub's own reason rather than a bare exit code.
+ */
+export async function runHubFetch(clis, argv, { runCommand = run, env = process.env } = {}) {
+  let lastError = null;
+  for (const cli of clis) {
+    try {
+      const { stdout = "", stderr = "" } = (await runCommand(cli, argv, { env: { ...env, HF_DEBUG: "1" } })) ?? {};
+      return { ok: true, output: `${stdout}\n${stderr}` };
+    } catch (error) {
+      lastError = error;
+      if (error?.code !== "ENOENT") break;
+    }
+  }
+  if (!lastError || lastError.code === "ENOENT") {
+    return { ok: false, missingCli: true, transient: false, output: "", reason: failureReason(lastError ?? new Error("no Hugging Face CLI on PATH")) };
+  }
+  const output = `${lastError.stdout ?? ""}\n${lastError.stderr ?? ""}\n${lastError.message ?? ""}`;
+  return { ok: false, transient: hubFailureIsTransient(output), output, reason: failureReason(lastError) };
+}
+
+function isInsideDirectory(parent, child) {
+  const relative = path.relative(parent, child);
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+/**
+ * Unlink verified-corrupt `.safetensors` snapshot entries (and their target HF cache blob under
+ * `<cacheRoot>/models--.../blobs/`) before re-running `hf download`.
+ *
+ * Each path is re-validated immediately before removal so a sibling anchor row in the same run
+ * (for example `:optimized` sharing a snapshot with its resident row) never unlinks a file that an
+ * earlier fetch already repaired. Paths outside `cacheRoot` are refused.
+ */
+export async function unlinkCorruptSafetensors(corruptFiles, cacheRoot, {
+  log = (line) => process.stdout.write(`${line}\n`),
+  key = "",
+} = {}) {
+  if (!Array.isArray(corruptFiles) || corruptFiles.length === 0 || !cacheRoot) return [];
+  const resolvedCacheRoot = await realpath(cacheRoot).catch(() => path.resolve(cacheRoot));
+  const cacheRootAbs = path.resolve(cacheRoot);
+  const removedSnapshots = [];
+  for (const filePath of new Set(corruptFiles)) {
+    const absPath = path.resolve(filePath);
+    const parentReal = await realpath(path.dirname(absPath)).catch(() => null);
+    if (!isInsideDirectory(cacheRootAbs, absPath) && !(parentReal && isInsideDirectory(resolvedCacheRoot, parentReal))) {
+      log(`download: ${key} refusing to unlink corrupt file outside cacheRoot ${cacheRoot}: ${filePath}`);
+      continue;
+    }
+    let linkStat;
+    try {
+      linkStat = await lstat(absPath);
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw error;
+    }
+    const validationError = await validateSafetensorsHeader(absPath);
+    if (validationError === null) continue;
+    let blobToRemove = null;
+    if (linkStat.isSymbolicLink()) {
+      const target = await realpath(absPath).catch(async () => {
+        const raw = await readlink(absPath).catch(() => null);
+        return raw ? path.resolve(path.dirname(absPath), raw) : null;
+      });
+      if (target && isInsideDirectory(resolvedCacheRoot, target)) {
+        const relParts = path.relative(resolvedCacheRoot, target).split(path.sep);
+        if (relParts.length === 3 && relParts[0].startsWith("models--") && relParts[1] === "blobs") {
+          blobToRemove = target;
+        }
+      }
+    }
+    await rm(absPath, { force: true });
+    removedSnapshots.push(absPath);
+    if (blobToRemove) await rm(blobToRemove, { force: true });
+    const rel = path.relative(cacheRootAbs, absPath);
+    log(
+      `download: ${key} unlinked corrupt safetensors ${rel}`
+      + `${blobToRemove ? ` (+ blob ${path.basename(blobToRemove)})` : ""} (${validationError})`,
+    );
+  }
+  return removedSnapshots;
+}
+
+/**
  * Fetch every snapshot one `weights_missing` anchor needs into `cacheRoot`, one at a time.
  *
  * Serial on purpose: these are multi-GB transfers on a runner whose link is the bottleneck (the
@@ -3233,11 +4244,15 @@ export async function fetchAnchorSnapshots(row, models, {
   env = process.env,
   runCommand = run,
   clis = HF_CLI_CANDIDATES,
+  sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
 } = {}) {
   const { targets, unfetchable } = anchorDownloadTargets(row, models, { families, platform });
   if (targets.length === 0) {
     return { fetched: [], failed: unfetchable.length > 0 ? unfetchable.join("; ") : "nothing to fetch", unfetchable };
   }
+  const unlinkedSnapshots = dryRun
+    ? []
+    : await unlinkCorruptSafetensors(row.corruptFiles, cacheRoot, { log, key: row.key });
   const fetched = [];
   for (const target of targets) {
     if (dryRun) {
@@ -3249,34 +4264,68 @@ export async function fetchAnchorSnapshots(row, models, {
       fetched.push({ ...target, dryRun: true });
       continue;
     }
-    let lastError = null;
-    let ran = true;
-    // One invocation per glob — see `hfDownloadArgvs`. Every one of them must land: a target whose
-    // second glob failed is exactly as unloadable as one whose first did.
-    for (const argv of hfDownloadArgvs(target, cacheRoot)) {
-      let landed = false;
-      for (const cli of clis) {
-        try {
-          await runCommand(cli, argv, { env });
-          landed = true;
-          break;
-        } catch (error) {
-          lastError = error;
-          // Only a MISSING cli falls through to the next spelling; a real download failure is the
-          // answer, not a reason to run a second tool.
-          if (error?.code !== "ENOENT") break;
-        }
-      }
-      if (!landed) { ran = false; break; }
-    }
-    if (!ran) {
-      return {
-        fetched,
-        failed: `${target.repo}@${target.revision.slice(0, 8)}: ${failureReason(lastError ?? new Error("no Hugging Face CLI on PATH"))}`,
-        unfetchable,
-      };
-    }
     const staged = snapshotPath(cacheRoot, target.repo, target.revision);
+    const stagedAbs = path.resolve(staged);
+    const unlinkedInTarget = unlinkedSnapshots
+      .filter((filePath) => isInsideDirectory(stagedAbs, filePath))
+      .map((filePath) => ({
+        absolute: filePath,
+        relativePosix: path.relative(stagedAbs, filePath).split(path.sep).join("/"),
+      }));
+    // One invocation per glob -- see `hfDownloadArgvs`. Every one of them must land: a target whose
+    // second glob failed is exactly as unloadable as one whose first did.
+    //
+    // SW-6138 (run 46124090866): a zero exit is not a landed fetch. For a commit-hash revision,
+    // huggingface_hub's `snapshot_download` answers a failed Hub API call -- a 429 rate limit, a 5xx,
+    // a dropped connection -- by RETURNING the existing local snapshot folder unchanged, so a
+    // snapshot already holding another tier "succeeds" with nothing fetched: krea_2_turbo landed
+    // `q4/transformer/*` and none of its five later globs, and z_image_turbo's `q4/*` landed nothing,
+    // every invocation exiting 0, on a host that was uploading models at the time. So each glob is
+    // checked for a landed file right after its invocation, and a transient failure (that silent
+    // no-op, or a non-zero exit whose output names a 429/5xx/connection fault) is retried with
+    // bounded exponential backoff (`HF_FETCH_BACKOFF_MS`). The fetch child alone runs with
+    // `HF_DEBUG=1`, so the hub's own reason is in the output this quotes.
+    for (const [index, argv] of hfDownloadArgvs(target, cacheRoot).entries()) {
+      const glob = target.include[index] ?? null;
+      const globPattern = glob === null ? null : hubGlobRegExp(glob);
+      const expectedRepairs = unlinkedInTarget.filter(
+        (entry) => globPattern === null || globPattern.test(entry.relativePosix),
+      );
+      let outcome = null;
+      for (let attempt = 1; attempt <= HF_FETCH_BACKOFF_MS.length + 1; attempt += 1) {
+        outcome = await runHubFetch(clis, argv, { runCommand, env });
+        if (outcome.missingCli) break;
+        const unlanded = outcome.ok ? await unlandedGlobs(staged, glob === null ? [] : [glob]) : [];
+        const stillMissingRepairs = [];
+        if (outcome.ok && unlanded.length === 0) {
+          for (const entry of expectedRepairs) {
+            if (!(await isFile(entry.absolute))) stillMissingRepairs.push(entry.relativePosix);
+          }
+        }
+        if (outcome.ok && unlanded.length === 0 && stillMissingRepairs.length === 0) break;
+        if (outcome.ok) {
+          outcome = {
+            ok: false, transient: true, output: outcome.output,
+            reason: unlanded.length > 0
+              ? `the hub CLI exited 0 but no file matching ${unlanded.join(" ")} is under ${staged}; huggingface_hub returns an existing snapshot unchanged when its Hub API call fails`
+              : `the hub CLI exited 0 but unlinked corrupt weight(s) ${stillMissingRepairs.join(", ")} did not re-land under ${staged}; huggingface_hub returns an existing snapshot unchanged when its Hub API call fails`,
+          };
+        }
+        if (!outcome.transient || attempt > HF_FETCH_BACKOFF_MS.length) break;
+        const wait = HF_FETCH_BACKOFF_MS[attempt - 1];
+        log(`download: ${row.key} ${target.repo}@${target.revision.slice(0, 8)} ${glob ?? "(whole snapshot)"}: transient hub failure on attempt ${attempt}/${HF_FETCH_BACKOFF_MS.length + 1} (${outcome.reason}${outcome.output ? `; hub said: ${hubOutputTail(outcome.output)}` : ""}); retrying in ${Math.round(wait / 1000)}s`);
+        await sleep(wait);
+      }
+      if (!outcome.ok) {
+        return {
+          fetched,
+          failed: `${target.repo}@${target.revision.slice(0, 8)}: ${outcome.reason}`
+            + `${outcome.transient ? ` (still failing after ${HF_FETCH_BACKOFF_MS.length + 1} attempts with backoff; check this host's Hub rate limit, connectivity and free space on ${cacheRoot})` : ""}`
+            + `${outcome.output ? `; hub said: ${hubOutputTail(outcome.output)}` : ""}`,
+          unfetchable,
+        };
+      }
+    }
     const stats = await snapshotFileStats(staged);
     log(`download: ${row.key} ${target.repo}@${target.revision.slice(0, 8)} ${stats.files} files, ${stats.bytes} bytes`);
     fetched.push({ ...target, ...stats });
@@ -3485,7 +4534,10 @@ export async function capturedInCampaign(root, campaignDir) {
     for (const record of bundle.records ?? []) {
       const target = record.target ?? {};
       if (target.modelId && target.tier && record.backend) {
-        captured.set(`${target.modelId}:${target.tier}:${record.backend}`, `${campaignDir}/${name}`);
+        captured.set(
+          recordAnchorKey(target.modelId, target.tier, record.backend, target.anchorRegime),
+          `${campaignDir}/${name}`,
+        );
       }
     }
   }
@@ -3550,7 +4602,9 @@ export function stopProcessTree(child, signal, { detached = false, platform = pr
  */
 export function run(command, args, { cwd = ROOT, env = process.env, log = null, detached = false, input = null, timeoutMs = null } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, metalLeaseChildOptions({ cwd, env, stdio: [input === null ? "ignore" : "pipe", "pipe", "pipe"], detached }));
+    // windowsHide: on Windows a `detached` child gets its own console, which Windows Terminal
+    // opens as a visible window for every capture attempt; the capture needs no console window.
+    const child = spawn(command, args, metalLeaseChildOptions({ cwd, env, stdio: [input === null ? "ignore" : "pipe", "pipe", "pipe"], detached, windowsHide: true }));
     if (input !== null) child.stdin.end(input);
     let stdout = "";
     let stderr = "";
@@ -4232,9 +5286,12 @@ export async function extractSeedingNewAnchors(exec, root, log, limit = 8) {
       // sc-22738: a measured lower bound is seeded into ITS OWN array. The extractor reads the
       // currency key out of whichever array the row lives in, so seeding a bound among the anchors
       // would leave the extractor still refusing it on the next attempt and burn the retry budget.
+      // SW-F363: and a regime anchor (`regime:`-prefixed id) into `regimeAnchors`, for the same reason.
       const rows = match[1].startsWith("exceeded:")
         ? (store.exceededBounds ??= [])
-        : store.anchors;
+        : match[1].startsWith("regime:")
+          ? (store.regimeAnchors ??= [])
+          : store.anchors;
       if (rows.some((row) => row.id === match[1])) throw error;
       rows.push({ id: match[1], source: { loaderClosureDigest: SEED_DIGEST } });
       await writeFile(storePath, `${JSON.stringify(store, null, 2)}\n`);
@@ -4374,17 +5431,474 @@ export function failureReason(error) {
       .split("\n").map((line) => line.trim()).filter(Boolean)
       .join(" ").slice(0, FAILURE_REASON_LIMIT) || "unknown failure";
   }
-  const lines = stderr
+  // SW-F363 (campaign run 43794810762): Node prints a thrown error's own properties AFTER its stack
+  // as an object literal whose opening brace ends the LAST STACK FRAME (`    at fn (file) {`), then
+  // `  errno: -28,` … `}` — nested `[cause]:` errors, `details: { … }` and arrays included. Four
+  // `ingest_failed` rows quoted the bare `}`. So the literal is stripped from the RAW lines first —
+  // before frames are filtered, or its opening brace would be filtered with them and the depth count
+  // would never close — and when one was stripped, the reason is the error's own header line plus
+  // any continuation of its message (an AssertionError's `1 !== 2`), not whatever came last.
+  const raw = stderr
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line && !/^(at |Node\.js v)/.test(line));
+    .filter((line) => line && !/^Node\.js v/.test(line));
+  const stripped = withoutTrailingLiteral(raw);
+  const lines = stripped.filter((line) => !/^at /.test(line) && !/^\.\.\. \d+ lines? matching /.test(line));
   // sc-22738, the SECOND half of the same defect. Reading from the end fixed the ordering, and
   // then `protocol::fail` was taught to defer its informational notes until AFTER the failure
   // line — so the last line became the sc-22414 coherence tally again, this time by construction.
   // Informational lines are not outcomes: skip them and quote the last line that is one. Falling
   // back to the last line overall keeps a stderr that is ONLY notes from reporting nothing.
   const outcome = lines.filter((line) => !INFORMATIONAL_LINE_PATTERN.test(line));
-  return ((outcome.at(-1) ?? lines.at(-1)) ?? "unknown failure").slice(0, FAILURE_REASON_LIMIT);
+  if (stripped.length !== raw.length) {
+    const header = outcome.findLastIndex((line) => /^(?:[A-Z][A-Za-z]*)?Error\b/.test(line));
+    if (header !== -1) return outcome.slice(header).join(" ").slice(0, FAILURE_REASON_LIMIT);
+  }
+  return ((outcome.at(-1) ?? lines.at(-1) ?? raw.at(-1)) ?? "unknown failure").slice(0, FAILURE_REASON_LIMIT);
+}
+
+/**
+ * `lines` minus a trailing object/array literal (see `failureReason`), balanced from its closing
+ * line back to the line whose trailing `{`/`[` opens it; that line's other text is kept. Unchanged
+ * when the last line does not close a literal, or the literal never balances.
+ */
+export function withoutTrailingLiteral(lines) {
+  if (lines.length === 0 || !/^[\]})]+[,;]?$/.test(lines.at(-1))) return lines;
+  let depth = 0;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index];
+    depth += (line.match(/[\]}]/g) ?? []).length - (line.match(/[[{]/g) ?? []).length;
+    if (depth <= 0) {
+      const opener = line.replace(/[[{]\s*$/, "").trim();
+      return opener ? [...lines.slice(0, index), opener] : lines.slice(0, index);
+    }
+  }
+  return lines;
+}
+
+/** How many trailing stderr lines of a failed ingest the walk prints into the step log. */
+export const INGEST_STDERR_TAIL_LINES = 60;
+
+/**
+ * The last `limit` lines of a failed child's stderr (or its message when it had none), for the
+ * job's step log. SW-F363: the per-anchor log lives in the work dir — an artifact — and the
+ * one-line summary row cannot hold a multi-line error, so without this the CI log carried nothing
+ * but the summary for four `ingest_failed` rows.
+ */
+export function stderrTail(error, limit = INGEST_STDERR_TAIL_LINES) {
+  const text = String(error?.stderr ?? "").trim() || String(error?.message ?? "unknown failure");
+  return text.split("\n").slice(-limit).join("\n");
+}
+
+/**
+ * Owner rule (no job requires an idle GPU): a Candle CUDA capture may share its card with a resident
+ * co-tenant -- the desktop app holding a loaded model, say. The engine's in-process probe measures
+ * peak - stable baseline, which is this capture's own footprint only while the co-tenant stays
+ * put. So the walker brackets every capture: a baseline window of the card BEFORE the adapter starts
+ * and another AFTER it exits (neither includes our process). If the co-tenant moved in between, the
+ * peak may hold someone else's allocation: the attempt is discarded and retried, and after
+ * `CO_TENANT_ATTEMPTS` moved attempts the cell is refused rather than committed with a bad number.
+ */
+export const CO_TENANT_WINDOW = Object.freeze({ samples: 5, intervalMs: 200 });
+export const CO_TENANT_MAX_SHIFT_MIB = 256;
+export const CO_TENANT_ATTEMPTS = 3;
+/** WDDM can keep charging an exited process's memory for a few seconds (MOSS allows 30 s). */
+export const CO_TENANT_SETTLE_MS = 30_000;
+const NVIDIA_SMI_TIMEOUT_MS = 30_000;
+
+/**
+ * The physical GPU a Candle capture renders on, or `null` when the walker cannot bracket it. Only a
+ * PCI-bus-ordered single index names the same card to CUDA and to `nvidia-smi -i`.
+ */
+export function coTenantGpu(row, env) {
+  if (anchorParts(row.key).backend !== "candle" || env.CUDA_DEVICE_ORDER !== "PCI_BUS_ID") return null;
+  const device = String(env.CUDA_VISIBLE_DEVICES ?? "").trim();
+  return /^\d+$/.test(device) ? device : null;
+}
+
+/**
+ * One baseline window of the card's device-level `memory.used` (MiB), plus the pure-compute ("C")
+ * processes `nvidia-smi pmon` reports on it -- a co-tenant that starts or exits across a capture is
+ * named even when its memory happens to return to the same level.
+ */
+export async function sampleCardBaseline(gpu, { env = process.env, runCommand = run, sleep = (ms) => new Promise((done) => setTimeout(done, ms)) } = {}) {
+  const samples = [];
+  for (let index = 0; index < CO_TENANT_WINDOW.samples; index += 1) {
+    if (index) await sleep(CO_TENANT_WINDOW.intervalMs);
+    const { stdout } = await runCommand("nvidia-smi", ["-i", gpu, "--query-gpu=memory.used", "--format=csv,noheader,nounits"], { env, timeoutMs: NVIDIA_SMI_TIMEOUT_MS });
+    const value = Number(String(stdout).trim());
+    if (!Number.isInteger(value) || value < 0) throw new Error(`unreadable memory.used for GPU ${gpu}: ${String(stdout).trim()}`);
+    samples.push(value);
+  }
+  const { stdout: pmon } = await runCommand("nvidia-smi", ["pmon", "-i", gpu, "-c", "1", "-s", "um"], { env, timeoutMs: NVIDIA_SMI_TIMEOUT_MS });
+  const compute = String(pmon).split("\n").map((line) => line.trim().split(/\s+/))
+    .filter((fields) => fields.length >= 3 && /^\d+$/.test(fields[1]) && fields[2] === "C").map((fields) => Number(fields[1]));
+  return { samples, min: Math.min(...samples), max: Math.max(...samples), compute: [...new Set(compute)].sort((a, b) => a - b) };
+}
+
+/**
+ * The after-capture window, re-taken until the exited adapter's memory has left the counter (its
+ * min is back within the limit of the before window) or `CO_TENANT_SETTLE_MS` runs out.
+ */
+export async function settledCardBaseline(gpu, before, { sample = sampleCardBaseline, env, clock = Date.now, sleep = (ms) => new Promise((done) => setTimeout(done, ms)) } = {}) {
+  const started = clock();
+  for (;;) {
+    const after = await sample(gpu, { env });
+    if (after.min - before.min <= CO_TENANT_MAX_SHIFT_MIB || clock() - started >= CO_TENANT_SETTLE_MS) return after;
+    await sleep(1_000);
+  }
+}
+
+/** How often the walker reads per-process GPU activity while a Candle capture runs. */
+export const CO_TENANT_POLL_MS = 2_000;
+/** The adapter's own process as `nvidia-smi pmon` truncates its command name. */
+const ADAPTER_COMMAND_PREFIX = "memory-cand";
+
+/** Rows of `nvidia-smi pmon -s um`, columns located by the `# gpu pid type ...` header. */
+export function parsePmon(text) {
+  const lines = String(text).split("\n").map((line) => line.trim()).filter(Boolean);
+  const header = lines.find((line) => /^#\s*gpu\b/.test(line));
+  if (!header) return null;
+  const columns = header.replace(/^#\s*/, "").split(/\s+/);
+  const at = (name) => columns.indexOf(name);
+  if (at("pid") < 0 || at("type") < 0 || at("sm") < 0 || at("mem") < 0) return null;
+  return lines.filter((line) => !line.startsWith("#")).map((line) => line.split(/\s+/))
+    .filter((fields) => /^\d+$/.test(fields[at("pid")] ?? ""))
+    .map((fields) => ({
+      pid: Number(fields[at("pid")]), type: fields[at("type")], sm: fields[at("sm")], mem: fields[at("mem")],
+      ...(at("fb") >= 0 ? { fb: fields[at("fb")] } : {}),
+      command: at("command") >= 0 ? fields.slice(at("command")).join(" ") : "",
+    }));
+}
+
+/**
+ * What a co-tenant is doing, from one pmon row. pmon prints `-` for a process it took no
+ * utilization sample of -- an idle context -- so `-` is idle, NOT unreadable (SW-6138, owner rule:
+ * "you don't need a completely pristine GPU, you just need it to fit"). A number above zero is
+ * activity.
+ */
+export function coTenantIsActive(row) {
+  const busy = (value) => /^\d+$/.test(String(value ?? "")) && Number(value) > 0;
+  return busy(row.sm) || busy(row.mem);
+}
+
+/** A pmon `fb` (MiB) or apps `used_memory` reading as a number, or `null` where the driver has none. */
+export function mibReading(value) {
+  const match = /^(\d+)(?:\s*MiB)?$/.exec(String(value ?? "").trim());
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Codex review (PR #3435): equal before/after windows cannot certify a capture -- a resident
+ * co-tenant can allocate and free VRAM in the middle of it, and the device-wide peak then holds its
+ * memory. So while the capture runs, every pure-compute ("C") process other than our adapter must be
+ * one that was already resident, must not be computing, and must keep the memory it held at
+ * admission (`residentFb`, MiB, where the driver reports one). An IDLE resident co-tenant -- the
+ * desktop app holding a context, pmon `-` or 0 -- is recorded and admitted (SW-6138). A new compute
+ * process, measurable activity, a co-tenant whose memory moves, or unreadable pmon output means the
+ * peak cannot be attributed to the adapter: the attempt is discarded and retried. Graphics/C+G
+ * desktop clients are not judged.
+ */
+export function coTenantActivity(rows, resident, residentFb = new Map(), limit = CO_TENANT_MAX_SHIFT_MIB) {
+  if (rows === null) return ["nvidia-smi pmon output unreadable; the peak cannot be attributed to the adapter"];
+  const reasons = [];
+  for (const row of rows) {
+    if (row.type !== "C" || row.command.startsWith(ADAPTER_COMMAND_PREFIX)) continue;
+    if (!resident.includes(row.pid)) {
+      reasons.push(`compute process ${row.pid} (${row.command || "unnamed"}) appeared during the capture`);
+      continue;
+    }
+    if (coTenantIsActive(row)) {
+      reasons.push(`co-tenant ${row.pid} (${row.command || "unnamed"}) was active during the capture (sm ${row.sm}%, mem ${row.mem}%)`);
+    }
+    const admitted = residentFb.get(row.pid);
+    const now = mibReading(row.fb);
+    if (admitted != null && now != null && Math.abs(now - admitted) > limit) {
+      reasons.push(`co-tenant ${row.pid} (${row.command || "unnamed"}) memory moved ${admitted} -> ${now} MiB during the capture`);
+    }
+  }
+  return reasons;
+}
+
+/** Poll per-process activity for the whole capture; `stop()` returns the distinct reasons seen. */
+export function monitorCoTenants(gpu, resident, { env = process.env, runCommand = run, pollMs = CO_TENANT_POLL_MS, residentFb = new Map() } = {}) {
+  const reasons = new Set();
+  let running = true;
+  let wake = null;
+  const loop = (async () => {
+    while (running) {
+      try {
+        const { stdout } = await runCommand("nvidia-smi", ["pmon", "-i", gpu, "-c", "1", "-s", "um"], { env, timeoutMs: NVIDIA_SMI_TIMEOUT_MS });
+        for (const reason of coTenantActivity(parsePmon(stdout), resident, residentFb)) reasons.add(reason);
+      } catch (error) {
+        reasons.add(`nvidia-smi pmon failed during the capture: ${error.message}`);
+      }
+      if (!running) break;
+      await new Promise((done) => { wake = done; setTimeout(done, pollMs); });
+    }
+  })();
+  return { stop: async () => { running = false; wake?.(); await loop; return [...reasons]; } };
+}
+
+/** Why the co-tenant baseline moved across a capture, or `null` when it held. */
+export function coTenantShift(before, after, limit = CO_TENANT_MAX_SHIFT_MIB) {
+  const reasons = [];
+  for (const [name, window] of [["before", before], ["after", after]]) {
+    if (window.max - window.min > limit) reasons.push(`${name} window unstable (${window.min}-${window.max} MiB)`);
+  }
+  const shift = after.min - before.min;
+  if (Math.abs(shift) > limit) reasons.push(`baseline moved ${shift > 0 ? "+" : ""}${shift} MiB (${before.min} -> ${after.min} MiB, allowed ${limit})`);
+  const named = (list) => (list ?? []).join(",") || "none";
+  if (named(before.compute) !== named(after.compute)) reasons.push(`pure-compute co-tenants changed (${named(before.compute)} -> ${named(after.compute)})`);
+  return reasons.length ? reasons.join("; ") : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// SW-6138: admission by FIT, not by an empty card
+// ---------------------------------------------------------------------------------------------
+//
+// Owner rule (2026-11-28): "You don't need a completely pristine GPU, you just need it to fit."
+// A Candle capture is admitted onto a shared card when the card's FREE memory covers the anchor's
+// requirement plus the Candle lane's dedicated-VRAM reserve, and no co-tenant is computing. An idle
+// co-tenant -- a compute context with no measurable SM/memory activity (pmon `-` or 0), such as the
+// open desktop app -- never blocks; it is recorded in the capture evidence (`coTenantCensus`) so a
+// measurement taken beside it is auditable. This is the same rule the CI lease applies
+// (`scripts/ci/windows_cuda_execution.py` `shared_decision`, rule b8b59242). The during-capture
+// bracket (`coTenantShift`, `coTenantActivity`) still discards an attempt in which a co-tenant
+// computed, appeared, or moved its memory.
+
+/**
+ * The Candle lane's dedicated-VRAM allocator/context reserve in MiB:
+ * `sceneworks_core::memory_anchor::DEDICATED_VRAM_ALLOCATOR_SLACK_GB` (2.0), read as GiB so the
+ * reserve never rounds down. Bound to the Rust declaration by a test.
+ */
+export const CO_TENANT_RESERVE_MIB = 2048;
+/**
+ * With no requirement estimate for a cell, fit cannot be computed, so the card must be close to
+ * empty: at most this much of it in use. Matches `observedOperatingConditions.foreignProcessLimitBytes`.
+ */
+export const CO_TENANT_UNKNOWN_REQUIREMENT_MAX_USED_MIB = 2048;
+/** The same busy-device ceiling the CI lease uses (`SHARED_MAX_UTILIZATION_PERCENT`). */
+export const CO_TENANT_MAX_UTILIZATION_PERCENT = 30;
+/** How long a cell waits for an active co-tenant to go idle, or for memory to free, before refusing. */
+export const CO_TENANT_ADMISSION_WAIT_MS = 15 * 60_000;
+export const CO_TENANT_ADMISSION_POLL_MS = 30_000;
+
+/**
+ * One census of the card: its total/used/free memory and utilization, and every pure-compute
+ * co-tenant with its pid, full name, memory and pmon activity. Graphics/C+G desktop contexts are
+ * not co-tenants here (they hold no compute work); our own adapter is excluded by name.
+ */
+export async function cardCensus(gpu, { env = process.env, runCommand = run, clock = () => new Date() } = {}) {
+  const { stdout: device } = await runCommand("nvidia-smi", ["-i", gpu, "--query-gpu=memory.total,memory.used,memory.free,utilization.gpu", "--format=csv,noheader,nounits"], { env, timeoutMs: NVIDIA_SMI_TIMEOUT_MS });
+  const [totalMiB, usedMiB, freeMiB, utilizationPercent] = String(device).trim().split(",").map((field) => Number(field.trim()));
+  if (![totalMiB, usedMiB, freeMiB].every(Number.isInteger) || totalMiB <= 0) {
+    throw new Error(`unreadable memory census for GPU ${gpu}: ${String(device).trim()}`);
+  }
+  const { stdout: pmon } = await runCommand("nvidia-smi", ["pmon", "-i", gpu, "-c", "1", "-s", "um"], { env, timeoutMs: NVIDIA_SMI_TIMEOUT_MS });
+  const rows = parsePmon(pmon);
+  if (rows === null) throw new Error(`unreadable nvidia-smi pmon census for GPU ${gpu}`);
+  const names = await gpuComputeProcesses({ runCommand, env: { ...env, CUDA_VISIBLE_DEVICES: gpu } });
+  const appsMemory = new Map();
+  try {
+    const { stdout } = await runCommand("nvidia-smi", ["-i", gpu, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"], { env, timeoutMs: NVIDIA_SMI_TIMEOUT_MS });
+    for (const line of String(stdout).split("\n")) {
+      const [pid, used] = line.split(",").map((field) => field.trim());
+      if (/^\d+$/.test(pid ?? "")) appsMemory.set(Number(pid), mibReading(used));
+    }
+  } catch { /* per-process memory is optional evidence; the card's free memory decides fit */ }
+  const coTenants = rows
+    .filter((row) => row.type === "C" && !row.command.startsWith(ADAPTER_COMMAND_PREFIX))
+    .map((row) => {
+      const fbMiB = mibReading(row.fb);
+      const named = names.get(row.pid);
+      return {
+        pid: row.pid,
+        type: row.type,
+        name: named ? named.replace(/ \([^)]*\)$/, "") : (row.command || "unnamed"),
+        usedMiB: appsMemory.get(row.pid) ?? fbMiB,
+        sm: row.sm,
+        mem: row.mem,
+        active: coTenantIsActive(row),
+      };
+    });
+  return {
+    observedAt: clock().toISOString(),
+    gpu,
+    totalMiB,
+    usedMiB,
+    freeMiB,
+    utilizationPercent: Number.isFinite(utilizationPercent) ? utilizationPercent : null,
+    coTenants,
+    residentFb: new Map(rows.filter((row) => row.type === "C" && mibReading(row.fb) != null).map((row) => [row.pid, mibReading(row.fb)])),
+  };
+}
+
+/**
+ * What the cell needs on the card, in bytes, and where the figure comes from: the largest packaged
+ * anchor envelope for this exact (model, tier, backend) cell -- a measurement at the plan's own
+ * geometry -- else the manifest's measured per-tier VRAM, else its minimum memory. `null` when none
+ * exists (a never-measured cell of a model with no published figure).
+ */
+export function captureRequirement(row, { store, models }) {
+  const parts = anchorParts(row.key);
+  const allAnchors = [...(store?.anchors ?? []), ...(store?.regimeAnchors ?? [])]
+    .filter((anchor) => anchor.modelId === parts.modelId && anchor.tier === parts.tier && anchor.backend === parts.backend);
+  const matchesRegime = (anchor, regime) => {
+    if (anchor.regime === regime) return true;
+    if (regime === "optimized") return anchor.anchorRole === "optimized" || anchor.anchorRole === "resident_and_optimized";
+    if (regime === "resident") return anchor.anchorRole === "resident" || anchor.anchorRole === "resident_and_optimized";
+    return false;
+  };
+  const matching = parts.regime
+    ? allAnchors.filter((anchor) => matchesRegime(anchor, parts.regime))
+    : allAnchors.filter((anchor) => !anchor.regime && anchor.anchorRole !== "resident");
+  // A second resident size has no anchor of its own until measured; its nearest measurement is the
+  // cell's resident anchor (the same composition at a smaller size), not the cell's other regimes.
+  const residentForLarge = parts.regime === "resident_large" && matching.length === 0
+    ? allAnchors.filter((anchor) => matchesRegime(anchor, "resident"))
+    : [];
+  // Never block an `:optimized` capture with a much larger resident/interim envelope when no
+  // optimized anchor has been measured yet; fall through to the manifest minimum instead.
+  const anchors = matching.length > 0
+    ? matching
+    : residentForLarge.length > 0 ? residentForLarge : (parts.regime === "optimized" ? [] : allAnchors);
+  const envelope = Math.max(0, ...anchors.map((anchor) => anchor.overallAllocatorEnvelopeBytes ?? 0));
+  // `remeasure`: the figure is this cell's own earlier measurement of the composition being
+  // captured, so an implausible value must not block the capture that replaces it.
+  const remeasure = matching.length > 0 || residentForLarge.length > 0;
+  if (envelope > 0) return { bytes: envelope, source: `packaged ${row.key} anchor envelope`, remeasure };
+  const lane = (models ?? []).find((entry) => entry.id === parts.modelId)?.[parts.backend];
+  const tierGb = parts.regime === "optimized" ? null : lane?.vramGbByTier?.[parts.tier];
+  if (Number.isFinite(tierGb) && tierGb > 0) return { bytes: Math.round(tierGb * 1e9), source: `manifest ${parts.backend}.vramGbByTier.${parts.tier}` };
+  if (Number.isFinite(lane?.minMemoryGb) && lane.minMemoryGb > 0) return { bytes: Math.round(lane.minMemoryGb * 1e9), source: `manifest ${parts.backend}.minMemoryGb` };
+  return { bytes: null, source: "no packaged anchor or manifest memory figure" };
+}
+
+/** The pure admission rule over one census: `{ admitted, reasons, requiredMiB }`. */
+export function coTenantAdmission(census, requirement, { reserveMiB = CO_TENANT_RESERVE_MIB } = {}) {
+  const reasons = [];
+  for (const tenant of census.coTenants) {
+    if (tenant.active) reasons.push(`co-tenant ${tenant.pid} (${tenant.name}) is computing (sm ${tenant.sm}%, mem ${tenant.mem}%)`);
+  }
+  if (census.utilizationPercent != null && census.utilizationPercent > CO_TENANT_MAX_UTILIZATION_PERCENT) {
+    reasons.push(`card busy: utilization ${census.utilizationPercent}% > ${CO_TENANT_MAX_UTILIZATION_PERCENT}%`);
+  }
+  let requiredMiB = null;
+  const estimateMiB = requirement?.bytes ? Math.ceil(requirement.bytes / 2 ** 20) + reserveMiB : null;
+  // A cell's OWN earlier measurement that exceeds the whole card cannot be met by waiting for
+  // co-tenants, and it is the very figure this capture replaces: fit is then unknown, so it is
+  // admitted exactly as a cell with no estimate is, only on a near-empty card. Any other estimate
+  // above the card still refuses (a cell that can never fit is not attempted).
+  const unattainable = requirement?.remeasure === true && estimateMiB !== null && Number.isFinite(census.totalMiB) && estimateMiB > census.totalMiB;
+  if (estimateMiB !== null && !unattainable) {
+    requiredMiB = estimateMiB;
+    if (census.freeMiB < requiredMiB) {
+      reasons.push(`does not fit: free ${census.freeMiB} MiB < required ${requiredMiB} MiB (${requirement.source} + ${reserveMiB} MiB reserve)`);
+    }
+  } else if (census.usedMiB > CO_TENANT_UNKNOWN_REQUIREMENT_MAX_USED_MIB) {
+    const why = unattainable
+      ? `the ${estimateMiB} MiB estimate (${requirement.source} + ${reserveMiB} MiB reserve) exceeds the ${census.totalMiB} MiB card`
+      : `no requirement estimate (${requirement?.source ?? "none"})`;
+    reasons.push(`${why}, so the card must be near empty: ${census.usedMiB} MiB used > ${CO_TENANT_UNKNOWN_REQUIREMENT_MAX_USED_MIB} MiB`);
+  }
+  return { admitted: reasons.length === 0, reasons, requiredMiB };
+}
+
+/**
+ * Census and decide until the card admits the cell or `waitMs` runs out. A wait prints when it
+ * starts and on every poll, naming why, so an active co-tenant is never a silent stall.
+ */
+export async function admitCard(gpu, requirement, { census = cardCensus, env, clock = Date.now, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), waitMs = CO_TENANT_ADMISSION_WAIT_MS, pollMs = CO_TENANT_ADMISSION_POLL_MS, say = (line) => process.stdout.write(`${line}\n`) } = {}) {
+  const started = clock();
+  for (;;) {
+    const observed = await census(gpu, { env });
+    const decision = coTenantAdmission(observed, requirement);
+    if (decision.admitted) return { ...decision, census: observed };
+    const waited = clock() - started;
+    if (waited >= waitMs) return { ...decision, census: observed };
+    say(`    waiting for GPU ${gpu} to admit the capture (${Math.round(waited / 1000)}s): ${decision.reasons.join("; ")}`);
+    await sleep(pollMs);
+  }
+}
+
+/** The census as it is recorded on every captured record (`coTenantCensus`, schema v1). */
+export function coTenantCensusRecord(admission, requirement) {
+  const { census } = admission;
+  return {
+    schemaVersion: 1,
+    gpu: census.gpu,
+    observedAt: census.observedAt,
+    totalBytes: census.totalMiB * 2 ** 20,
+    usedBytes: census.usedMiB * 2 ** 20,
+    freeBytes: census.freeMiB * 2 ** 20,
+    utilizationPercent: census.utilizationPercent,
+    requirementBytes: requirement?.bytes ?? null,
+    requirementSource: requirement?.source ?? "none",
+    reserveBytes: CO_TENANT_RESERVE_MIB * 2 ** 20,
+    admission: "fits",
+    coTenants: census.coTenants.map((tenant) => ({
+      pid: tenant.pid,
+      name: tenant.name,
+      type: tenant.type,
+      usedBytes: tenant.usedMiB == null ? null : tenant.usedMiB * 2 ** 20,
+      sm: tenant.sm,
+      mem: tenant.mem,
+      active: tenant.active,
+    })),
+  };
+}
+
+/** Write the admission census onto every record of a captured bundle, before it is checked. */
+export async function recordCoTenantCensus(bundlePath, censusRecord) {
+  const bundle = JSON.parse(await readFile(bundlePath, "utf8"));
+  for (const record of bundle.records ?? []) record.coTenantCensus = censusRecord;
+  await writeFile(bundlePath, `${JSON.stringify(bundle, null, 2)}\n`);
+}
+
+/**
+ * Walk the runnable anchors in order: one `measure(row)` per cell, each result pushed and the
+ * summary rewritten after every cell. A cell's failure is its result (`measureAnchor` returns
+ * `capture_failed` and friends rather than throwing), so one bad cell never abandons the rest; only
+ * `state.halt` (a proven-contaminated host, a Metal refusal) or an interrupt stops the walk.
+ */
+export async function walkAnchors(runnable, {
+  measure,
+  state,
+  results = [],
+  contamination = { streak: 0, signature: null, processes: null },
+  writeSummary = async () => {},
+  listProcesses = gpuComputeProcesses,
+  say = (line) => process.stdout.write(line),
+}) {
+  for (const row of runnable) {
+    if (state.halt) break;
+    if (state.stopRequested) { results.push({ key: row.key, status: "not_started", reason: "interrupted" }); continue; }
+    say(`\n=== ${row.key} (${results.length + 1}/${runnable.length}) ${new Date().toISOString()}\n`);
+    const result = await measure(row);
+    // sc-22738: name the foreign process, and stop once the host has proved itself contaminated.
+    const contaminating = contaminationPids(result.reason);
+    if (contaminating) {
+      // Queried once per contaminated STREAK, not once per cell: the process set does not change
+      // between two refusals four seconds apart, and this runs while the GPU is otherwise idle.
+      contamination.processes ??= await listProcesses();
+      result.reason = nameContaminatingProcesses(result.reason, contaminating, contamination.processes);
+      const signature = contaminating.join(",");
+      contamination.streak = signature === contamination.signature ? contamination.streak + 1 : 1;
+      contamination.signature = signature;
+      if (contamination.streak >= CONTAMINATION_ABORT_STREAK) {
+        state.halt = contaminatedHostHalt(contaminating, contamination.processes);
+      }
+    } else {
+      contamination.streak = 0;
+      contamination.signature = null;
+      contamination.processes = null;
+    }
+    results.push(result);
+    say(`--- ${row.key}: ${result.status}${result.reason ? ` (${result.reason})` : ""} in ${result.seconds}s\n`);
+    await writeSummary();
+  }
+  return results;
 }
 
 export async function measureAnchor(row, context) {
@@ -4413,7 +5927,7 @@ export async function measureAnchor(row, context) {
   state.metalRefusedLast = null;
   // sc-22738: the Dockerfile moves with the packaged-source list, on BOTH commit paths — an embed
   // the image does not copy is a red `platform-review-contracts` suite on a commit already made.
-  const touched = [ANCHOR_STORE_PATH, MATRIX_PATH, MATRIX_MD_PATH, PACKAGED_SOURCES_PATH, DOCKERFILE_PATH];
+  const touched = [ANCHOR_STORE_PATH, PACKAGED_SOURCES_PATH, DOCKERFILE_PATH];
   const exec = (command, commandArgs, options = {}) => run(command, commandArgs, { cwd: root, ...options });
   const gitAt = (gitArgs) => git(gitArgs, root);
   const created = [];
@@ -4489,12 +6003,11 @@ export async function measureAnchor(row, context) {
         "scripts/anchor-loader-closure.mjs", "--repo", path.resolve(args.inferenceRepo), "--stamp-anchors",
       ], { log });
       const stamped = JSON.parse(await readFile(path.join(root, ANCHOR_STORE_PATH), "utf8"));
-      const seeded = [...stamped.anchors, ...(stamped.exceededBounds ?? [])]
+      const seeded = [...stamped.anchors, ...(stamped.regimeAnchors ?? []), ...(stamped.exceededBounds ?? [])]
         .some((entry) => entry.source?.loaderClosureDigest === SEED_DIGEST);
       if (seeded) {
         fail("a seeded placeholder currency key survived --stamp-anchors; refusing to commit it");
       }
-      await exec(process.execPath, ["scripts/generate-memory-matrix.mjs"], { log });
 
       // sc-22738: nothing over the staging ceiling reaches the index, whatever put it there.
       await assertStageable(root, [...touched, ...created]);
@@ -4517,6 +6030,11 @@ export async function measureAnchor(row, context) {
       } catch (rollbackError) {
         state.halt = `rollback failed for ${row.key}: ${rollbackError.message}`;
       }
+      // SW-F363: the step log is the only window a CI run gives into an ingest failure.
+      process.stdout.write(
+        `--- ${row.key}: ingest failed (${subject}); last ${INGEST_STDERR_TAIL_LINES} stderr lines:\n`
+          + `${stderrTail(error)}\n--- end ${row.key} ingest stderr\n`,
+      );
       return finish("ingest_failed", failureReason(error));
     }
   };
@@ -4531,6 +6049,7 @@ export async function measureAnchor(row, context) {
   ];
   if (row.sourceCapture) captureArgs.push("--raw-log-dir", rawLogDir, "--source-path-prefix", campaignPrefix);
   if (row.ltx25SnapshotRoot) captureArgs.push("--ltx25-snapshot-root", row.ltx25SnapshotRoot);
+  if (row.ltx25TierSnapshotRoot) captureArgs.push("--ltx25-tier-snapshot-root", row.ltx25TierSnapshotRoot);
   const watchdogEvents = path.join(workDir, "logs", `${slug}-watchdog.jsonl`);
   const providerStderrFile = path.join(workDir, "logs", `${slug}-provider-stderr.txt`);
   // The host's Metal wired ceiling as THIS anchor's probe read it, kept for the refusal arm below:
@@ -4544,7 +6063,41 @@ export async function measureAnchor(row, context) {
   // behind the guard's deadline; everywhere else it is the only thing that can end a wedge. See
   // `probeTimeoutMs` for the run it was written for.
   const timeoutMs = probeTimeoutMs(budgetMinutes, guarded);
+  const cardGpu = (context.coTenantGpu ?? coTenantGpu)(row, env);
+  let coTenantRefusal = null;
+  // SW-6138: admit by FIT. The cell waits (bounded) for an active co-tenant to go idle or for memory
+  // to free, then refuses by name; an idle co-tenant is recorded and never blocks.
+  let admission = null;
+  let requirement = null;
+  if (cardGpu !== null) {
+    // An unreadable store or manifest leaves the requirement unknown, which the rule handles
+    // conservatively (near-empty card only); it never turns into an admission.
+    // Codex P2 on #3538: the census (nvidia-smi) can time out or return unreadable output. That is
+    // a failure of THIS cell's admission, never of the walk: it is caught here, reported by name as
+    // `capture_failed`, and never admits (fail closed). Uncaught, it escaped `measureAnchor` and
+    // abandoned every remaining cell without reaching the summary.
+    try {
+      requirement = captureRequirement(row, {
+        store: await readFile(path.join(root, ANCHOR_STORE_PATH), "utf8").then(JSON.parse).catch(() => null),
+        models: context.models ?? await readManifestModels(root).catch(() => []),
+      });
+      admission = await (context.admitCard ?? admitCard)(cardGpu, requirement, { env });
+    } catch (error) {
+      log.write(`card admission GPU ${cardGpu}: census failed -> REFUSED: ${failureReason(error)}\n`);
+      return finish("capture_failed", `GPU ${cardGpu} admission census failed, so the capture was not admitted: ${failureReason(error)}`.slice(0, FAILURE_REASON_LIMIT));
+    }
+    const tenants = admission.census.coTenants.map((tenant) => `${tenant.pid} ${tenant.name} ${tenant.usedMiB ?? "N/A"} MiB sm ${tenant.sm} mem ${tenant.mem}`).join("; ") || "none";
+    log.write(`card admission GPU ${cardGpu}: free ${admission.census.freeMiB}/${admission.census.totalMiB} MiB, required ${admission.requiredMiB ?? "unknown"} MiB (${requirement.source}), co-tenants: ${tenants}${admission.admitted ? " -> admitted" : ` -> REFUSED: ${admission.reasons.join("; ")}`}\n`);
+    if (!admission.admitted) {
+      return finish("capture_failed", `GPU ${cardGpu} did not admit the capture within ${Math.round(CO_TENANT_ADMISSION_WAIT_MS / 60_000)} min: ${admission.reasons.join("; ")}`.slice(0, FAILURE_REASON_LIMIT));
+    }
+  }
   try {
+    for (let attempt = 1; ; attempt += 1) {
+    const before = cardGpu === null ? null : await (context.sampleCardBaseline ?? sampleCardBaseline)(cardGpu, { env });
+    const monitor = cardGpu === null ? null : (context.monitorCoTenants ?? monitorCoTenants)(cardGpu, before.compute ?? [], { env, residentFb: admission?.census.residentFb ?? new Map() });
+    let activity = [];
+    try {
     await withMetalExecutionLease(budgetMinutes * 60, async () => {
     if (guarded) {
       // sc-22738: every Darwin capture runs inside the footprint hard stop, with ceilings derived
@@ -4563,6 +6116,20 @@ export async function measureAnchor(row, context) {
       await exec(process.execPath, captureArgs, { env, log, detached: true, timeoutMs });
     }
     });
+    } finally {
+      // Stopped on every path, so a failed capture never leaves the poller running.
+      if (monitor) activity = await monitor.stop();
+    }
+    if (cardGpu === null) break;
+    const after = await (context.settledCardBaseline ?? settledCardBaseline)(cardGpu, before, { sample: context.sampleCardBaseline ?? sampleCardBaseline, env });
+    const shift = [coTenantShift(before, after), ...activity].filter(Boolean).join("; ") || null;
+    log.write(`co-tenant bracket GPU ${cardGpu} attempt ${attempt}: before ${JSON.stringify(before.samples)} after ${JSON.stringify(after.samples)}${shift ? ` MOVED: ${shift}` : " held"}\n`);
+    if (!shift) break;
+    process.stdout.write(`--- ${row.key}: co-tenant changed the card during attempt ${attempt}/${CO_TENANT_ATTEMPTS} (${shift})${attempt < CO_TENANT_ATTEMPTS ? "; discarding it and retrying" : ""}\n`);
+    if (attempt >= CO_TENANT_ATTEMPTS) { coTenantRefusal = shift; break; }
+    await rm(captureOutput, { force: true });
+    if (row.sourceCapture) await rm(rawLogDir, { recursive: true, force: true });
+    }
   } catch (error) {
     // A hard stop is recorded in the guard's event log, not on stderr: name it on the row.
     const hardStop = await watchdogHardStop(watchdogEvents);
@@ -4707,15 +6274,29 @@ export async function measureAnchor(row, context) {
       message:
         `chore(${args.campaign}): record the ${row.key} ${refused ? "Metal refusal" : "footprint hard stop"} as a measured bound\n\n` +
         `Captured by scripts/measure-memory-catalog.mjs at inference ${inferencePin}. ` +
-        `${cause}. Evidence: ${exceededEvidenceRelative}; anchor store, currency stamp and ` +
-        "matrix regenerated.",
+        `${cause}. Evidence: ${exceededEvidenceRelative}; anchor store and currency stamp ` +
+        "regenerated.",
     });
   }
 
+  if (coTenantRefusal) {
+    return finish("capture_failed", `co-tenant changed the card in all ${CO_TENANT_ATTEMPTS} attempts, so the peak would be contaminated: ${coTenantRefusal}`.slice(0, FAILURE_REASON_LIMIT));
+  }
+  // SW-6138: every record carries the census it was admitted under, so a peak measured beside an
+  // idle app is auditable from the committed evidence alone.
+  if (admission) await recordCoTenantCensus(captureOutput, coTenantCensusRecord(admission, requirement));
   // 2. check the raw bundle before touching the tree.
   const sourceRoot = row.sourceCapture ? ["--source-root", rawLogDir] : [];
   try {
     await exec(process.execPath, [HARNESS, "check", "--input", captureOutput, ...sourceRoot], { log });
+    if (row.modelId === "ideogram_4_6_dev") {
+      const { records } = JSON.parse(await readFile(captureOutput, "utf8"));
+      const [record] = records;
+      if (records.length !== 1 || !["runtime_complete", "complete"].includes(record.status)) {
+        const blockers = record?.diagnostics?.blockers?.join("; ");
+        fail(blockers || "Ideogram 4.6 anchor did not complete a measured render");
+      }
+    }
   } catch (error) {
     return finish("check_failed", failureReason(error));
   }
@@ -4732,7 +6313,7 @@ export async function measureAnchor(row, context) {
     message:
       `chore(${args.campaign}): measure ${row.key} memory anchor\n\n` +
       `Captured by scripts/measure-memory-catalog.mjs at inference ${inferencePin}. ` +
-      `Evidence: ${evidenceRelative}; anchor store, currency stamp and matrix regenerated.`,
+      `Evidence: ${evidenceRelative}; anchor store and currency stamp regenerated.`,
   });
 }
 
@@ -4744,7 +6325,11 @@ export async function planRun(args, root = ROOT) {
   const plan = await readPlan(root);
   const models = await readManifestModels(root);
   // sc-25690: store anchors first, then the task-route cells the store cannot carry.
-  const current = new Map([...(await readTaskRouteCurrency(root)), ...(await readMatrixCurrency(root))]);
+  const current = new Map([
+    ...(await readTaskRouteCurrency(root)),
+    ...(await readMatrixCurrency(root)),
+    ...(await readRegimeAnchorCurrency(root)),
+  ]);
   const campaign = args.campaign ?? `catalog-${new Date().toISOString().slice(0, 10)}`;
   const campaignDir = `docs/calibration/${campaign}`;
   const captured = await capturedInCampaign(root, campaignDir);
@@ -4768,7 +6353,7 @@ export async function planRun(args, root = ROOT) {
   for (const model of args.models ?? []) {
     if (!keys.some((key) => anchorParts(key).modelId === model)) fail(`--model ${model} matches no plan anchor`);
   }
-  const context = { models, backend: args.backend, hubs, current, captured, bounds, declaredLanes, declaredProviders, sdxlRoutes, wanMlxSealed };
+  const context = { models, backend: args.backend, hubs, current, captured, bounds, declaredLanes, declaredProviders, sdxlRoutes, wanMlxSealed, affineRoots: args.affineRoots };
   // Everything the classifier states about one row AFTER `classifyAnchor` returns it, so a
   // re-classification following a fetch reaches exactly the same status a first pass would have.
   const settle = (row) => {
@@ -4804,7 +6389,7 @@ export async function planRun(args, root = ROOT) {
   // `weights_missing` rows need, then asks the classifier again. Nothing else is touched: a
   // `runnable` row is never re-fetched, and a row refused for any other reason (no adapter arm, an
   // undeclared lane, an exceeded bound) is not a weights problem and gets no download.
-  if (args.downloadMissing) {
+  if (args.downloadMissing && rows.some(row => row.status === "weights_missing" && !row.affineProvision)) {
     // The FIRST --hf-cache root is the destination, because that is the root the operator named
     // for this box; with no --hf-cache at all it is whatever `hubRoots()` puts first, which is the
     // HF env convention and the same place the CLI would write on its own.
@@ -4818,28 +6403,43 @@ export async function planRun(args, root = ROOT) {
         `::warning title=Hugging Face CLI missing::${DOWNLOAD_UNAVAILABLE_REASON}\n`,
       );
     }
+    let fetchedAny = false;
     for (const [index, row] of rows.entries()) {
       if (row.status !== "weights_missing") continue;
+      if (row.affineProvision) continue; // The exact BF16 source is already on this host.
       if (!args.dryRun && !cli) {
         row.reason = `${row.reason} (download unavailable: ${DOWNLOAD_UNAVAILABLE_REASON})`;
         continue;
       }
-      const missingReason = row.reason;
+      let activeRow = row;
+      if (!args.dryRun && fetchedAny) {
+        const refreshed = settle(await classifyAnchor(row.key, plan.anchors[row.key], context));
+        if (refreshed.status !== "weights_missing") {
+          rows[index] = refreshed;
+          continue;
+        }
+        activeRow = refreshed;
+      }
+      const missingReason = activeRow.reason;
       // The CLI is the one the probe above already answered with (sc-22738). Passing it matters now
       // that a multi-glob target is several invocations: without it every one of them would re-walk
       // the candidate list and pay an ENOENT for a spelling this box is already known not to have.
-      const outcome = await fetchAnchorSnapshots(row, models, {
+      const outcome = await fetchAnchorSnapshots(activeRow, models, {
         cacheRoot, dryRun: args.dryRun, ...(cli ? { clis: [cli] } : {}),
+        // A test seam only (no CLI flag): the backoff's waits, so a retried fetch is not 15 minutes.
+        ...(args.fetchSleep ? { sleep: args.fetchSleep } : {}),
       });
+      if (outcome.fetched.length > 0) fetchedAny = true;
       if (outcome.failed) {
-        row.reason = `${missingReason} (download failed: ${outcome.failed})`;
+        activeRow.reason = `${missingReason} (download failed: ${outcome.failed})`;
+        rows[index] = activeRow;
         continue;
       }
-      for (const note of outcome.unfetchable) process.stdout.write(`download: ${row.key} not fetchable: ${note}\n`);
+      for (const note of outcome.unfetchable) process.stdout.write(`download: ${activeRow.key} not fetchable: ${note}\n`);
       // A dry run states what it WOULD fetch and changes no classification: nothing landed, so
       // re-classifying could only report the same missing root a second time.
       if (args.dryRun) continue;
-      const reclassified = settle(await classifyAnchor(row.key, plan.anchors[row.key], context));
+      const reclassified = settle(await classifyAnchor(activeRow.key, plan.anchors[activeRow.key], context));
       if (reclassified.status === "weights_missing") {
         reclassified.reason = `${reclassified.reason} (after --download-missing fetched ${outcome.fetched.length} snapshot(s))`;
       }
@@ -4849,15 +6449,62 @@ export async function planRun(args, root = ROOT) {
   return { plan, rows, campaign, campaignDir, campaignPrefix: campaignDir, hubs };
 }
 
+/** One `--dry-run` line: the strategy, parameters, overlay and load shape a row is captured at. */
+export function dryRunCompositionLine(row) {
+  const strategy = row.strategy ?? { rung: "?", engagedRungs: [], parameters: {} };
+  return `strategy=${strategy.rung} engaged=[${strategy.engagedRungs.join(",")}] `
+    + `parameters=${JSON.stringify(strategy.parameters ?? {})} overlay=${row.overlay ?? "?"} `
+    + `loadShape=${row.loadShape ?? "?"}${row.regime ? ` regime=${row.regime}` : ""}`;
+}
+
 function table(rows, columns) {
   const widths = columns.map((column) => Math.max(column.length, ...rows.map((row) => String(row[column] ?? "").length)));
   const line = (cells) => cells.map((cell, index) => String(cell ?? "").padEnd(widths[index])).join("  ").trimEnd();
   return [line(columns), line(widths.map((width) => "-".repeat(width))), ...rows.map((row) => line(columns.map((column) => row[column])))].join("\n");
 }
 
+/** Derive each required tier once, outside the artifact upload directory. */
+export async function provisionIdeogram46Campaign(rows, args, invoke = run) {
+  if (args.dryRun || args.list) return null;
+  const pending = new Map(rows
+    .filter(row => canProvisionIdeogramAffine(row, args.skipCurrent))
+    .map(row => [row.affineProvision.tier, row.affineProvision.source]));
+  if (!pending.size) return null;
+  const [command, ...argv] = providerCommand(args.adapter);
+  const scratch = await mkdtemp(path.join(path.dirname(await realpath(args.workDir)), "ideogram-affine-"));
+  const roots = new Map();
+  const failures = new Map();
+  for (const [tier, source] of pending) {
+    const destination = path.join(scratch, tier);
+    process.stdout.write(`provision: deriving Ideogram 4.6 ${tier} on CPU in private campaign storage\n`);
+    try {
+      const { stdout } = await invoke(command, argv, {
+        input: JSON.stringify({ action: "provision_ideogram46_affine", tier, source, destination }),
+      });
+      const receipt = JSON.parse(stdout);
+      if (receipt.tier !== tier || receipt.verified !== true) {
+        throw new Error("adapter returned no verified affine pack receipt");
+      }
+      roots.set(tier, destination);
+    } catch (error) {
+      failures.set(tier, failureReason(error));
+    }
+  }
+  return { scratch, roots, failures };
+}
+
+function missingIdeogramAffine(row) {
+  return row.status === "weights_missing" && row.modelId === "ideogram_4_6_dev"
+    && (row.tier === "q4" || row.tier === "q8");
+}
+
+function canProvisionIdeogramAffine(row, skipCurrent) {
+  return missingIdeogramAffine(row) && Boolean(row.affineProvision) && !(skipCurrent && row.current);
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
-  const { rows, campaign, campaignDir, campaignPrefix, hubs } = await planRun(args);
+  let { rows, campaign, campaignDir, campaignPrefix, hubs } = await planRun(args);
 
   if (args.list) {
     process.stdout.write(`${table(rows, ["key", "status", "reason"])}\n`);
@@ -4887,8 +6534,14 @@ export async function main(argv = process.argv.slice(2)) {
 
   process.stdout.write(`campaign ${campaign} → ${campaignDir}\nhub roots: ${hubs.join(", ")}\n`);
   process.stdout.write(`${table(rows, ["key", "status", "reason"])}\n\n`);
-  const runnable = rows.filter((row) => row.status === "runnable");
   if (args.dryRun) {
+    // SW-F363: the composition EVERY listed row is captured at — runnable or not — so a regime row
+    // reads as a different render of its cell rather than a duplicate key, on any host.
+    for (const row of rows) process.stdout.write(`${row.key}: ${dryRunCompositionLine(row)}\n`);
+    process.stdout.write("\n");
+    const runnable = rows.filter(row => row.status === "runnable");
+    const affine = new Set(rows.filter(row => canProvisionIdeogramAffine(row, args.skipCurrent)).map(row => row.tier));
+    for (const tier of affine) process.stdout.write(`would derive Ideogram 4.6 ${tier} on CPU from installed BF16 after preflight\n`);
     for (const row of runnable) {
       process.stdout.write(`${row.key}\n  sourceCapture=${row.sourceCapture} physical=${row.physical} ltx25=${Boolean(row.ltx25SnapshotRoot)} budget=${probeBudgetMinutes(row, args.probeBudgetMinutes)}m\n`);
       for (const root of row.roots) process.stdout.write(`  ${root.label}: ${root.path}\n`);
@@ -4899,8 +6552,30 @@ export async function main(argv = process.argv.slice(2)) {
     return;
   }
   if (preflight.length > 0) fail(`preflight:\n- ${preflight.join("\n- ")}`);
+  const provisioned = await provisionIdeogram46Campaign(rows, args);
+  try {
+    if (provisioned) {
+      ({ rows } = await planRun({ ...args, downloadMissing: false, affineRoots: provisioned.roots }));
+    }
+    await executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned });
+  } finally {
+    if (provisioned) await rm(provisioned.scratch, { recursive: true, force: true });
+  }
+}
+
+async function executeCampaign(rows, args, { inferencePin, campaign, campaignDir, campaignPrefix, provisioned }) {
+  const provisioningFailures = rows.flatMap(row => {
+    if (args.skipCurrent && row.current) return [];
+    if (!missingIdeogramAffine(row) || (!args.downloadMissing && !row.affineProvision)) return [];
+    const failure = provisioned?.failures.get(row.tier);
+    const reason = failure ?? row.reason;
+    process.stderr.write(`provision: ${row.key} unavailable: ${reason}\n`);
+    return [{ key: row.key, status: "weights_missing", seconds: 0, reason }];
+  });
+  const runnable = rows.filter(row => row.status === "runnable");
   if (runnable.length === 0) {
     process.stdout.write("nothing runnable on this host for this backend\n");
+    if (provisioningFailures.length) process.exitCode = 2;
     return;
   }
 
@@ -4914,38 +6589,18 @@ export async function main(argv = process.argv.slice(2)) {
   process.on("SIGINT", onInterrupt);
   process.on("SIGTERM", onInterrupt);
 
-  const results = [];
+  const results = [...provisioningFailures];
   // sc-22738: the consecutive-contamination discriminator, over ATTEMPTS rather than over the run.
   const contamination = { streak: 0, signature: null, processes: null };
   const summaryPath = path.join(args.workDir, `summary-${stamp()}.json`);
   const writeSummary = () => writeFile(summaryPath, JSON.stringify({ campaign, backend: args.backend, inferencePin, results, commits: state.commits, rows }, null, 2));
-  for (const row of runnable) {
-    if (state.halt) break;
-    if (state.stopRequested) { results.push({ key: row.key, status: "not_started", reason: "interrupted" }); continue; }
-    process.stdout.write(`\n=== ${row.key} (${results.length + 1}/${runnable.length}) ${new Date().toISOString()}\n`);
-    const result = await measureAnchor(row, { args, inferencePin, campaignDir, campaignPrefix, workDir: args.workDir, state });
-    // sc-22738: name the foreign process, and stop once the host has proved itself contaminated.
-    const contaminating = contaminationPids(result.reason);
-    if (contaminating) {
-      // Queried once per contaminated STREAK, not once per cell: the process set does not change
-      // between two refusals four seconds apart, and this runs while the GPU is otherwise idle.
-      contamination.processes ??= await gpuComputeProcesses();
-      result.reason = nameContaminatingProcesses(result.reason, contaminating, contamination.processes);
-      const signature = contaminating.join(",");
-      contamination.streak = signature === contamination.signature ? contamination.streak + 1 : 1;
-      contamination.signature = signature;
-      if (contamination.streak >= CONTAMINATION_ABORT_STREAK) {
-        state.halt = contaminatedHostHalt(contaminating, contamination.processes);
-      }
-    } else {
-      contamination.streak = 0;
-      contamination.signature = null;
-      contamination.processes = null;
-    }
-    results.push(result);
-    process.stdout.write(`--- ${row.key}: ${result.status}${result.reason ? ` (${result.reason})` : ""} in ${result.seconds}s\n`);
-    await writeSummary();
-  }
+  await walkAnchors(runnable, {
+    measure: (row) => measureAnchor(row, { args, inferencePin, campaignDir, campaignPrefix, workDir: args.workDir, state }),
+    state,
+    results,
+    contamination,
+    writeSummary,
+  });
   await writeSummary();
   process.stdout.write(`\n${table(results, ["key", "status", "seconds", "reason"])}\n`);
   process.stdout.write(`\ncommits: ${state.commits.length ? state.commits.join(" ") : "none"}\nsummary: ${summaryPath}\n`);

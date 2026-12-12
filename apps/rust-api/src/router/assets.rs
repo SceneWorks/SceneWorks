@@ -3,6 +3,20 @@ use super::*;
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route(
+            "/api/v1/projects/:project_id/ai-analysis/submissions/:request_id/cancel",
+            post(image_ai_analysis::cancel_submission),
+        )
+        .route(
+            "/api/v1/projects/:project_id/ai-analysis/jobs",
+            post(image_ai_analysis::create_job).layer(DefaultBodyLimit::max(
+                image_ai_analysis::MAX_MULTIPART_BYTES,
+            )),
+        )
+        .route(
+            "/api/v1/projects/:project_id/ai-analysis/jobs/:job_id/diagnostics/:kind",
+            get(image_ai_analysis::get_diagnostic),
+        )
+        .route(
             "/api/v1/projects/:project_id/assets",
             get(list_assets)
                 .post(import_asset)
@@ -21,6 +35,12 @@ pub(super) fn routes() -> Router<AppState> {
         .route(
             "/api/v1/workflows/inspect",
             post(inspect_workflow).layer(DefaultBodyLimit::max(max_inspect_multipart_body_bytes())),
+        )
+        // Empty Trash: purge many assets per request (one OS-trash call per batch). A
+        // static segment beside `:asset_id`; asset ids are `asset_<hex>`, never `purge`.
+        .route(
+            "/api/v1/projects/:project_id/assets/purge",
+            post(purge_assets),
         )
         .route(
             "/api/v1/projects/:project_id/assets/:asset_id",

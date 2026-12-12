@@ -307,10 +307,20 @@ export function verifyMiddleware() {
       res.on("error", entry.close);
       return;
     }
-    if (path === "/api/v1/health") return json(200, { status: "ok", authRequired: false });
+    if (path === "/api/v1/options/validate" && method === "POST") {
+      if (body?.validatorSchemaVersion !== 1 || !Array.isArray(body.requests)) return json(400, { detail: "Invalid preview request" });
+      return json(200, { validatorSchemaVersion: 1, results: body.requests.map((payload) =>
+        body.kind === "image" && (payload.advanced?.steps === 0 || payload.steps === 0)
+          ? { ok: false, refusal: { code: "invalid_generation_option", field: "advanced.steps", detail: "steps must be positive", context: {} } }
+          : { ok: true, resolved: payload }) });
+    }
+    if (path === "/api/v1/health") return json(200, {
+      status: "ok", authRequired: false, optionsValidatorSchemaVersion: 1,
+    });
     if (path === "/api/v1/access") return json(200, { authRequired: false });
     if (path === "/api/v1/jobs/events/ticket") return json(200, { ticket: "stream-ticket" });
     if (path === "/api/v1/files/ticket") return json(200, { ticket: "media-ticket" });
+    if (path === "/api/v1/ui-preferences/private") return json(200, { promptBuilderSessions: {} });
     if (path === "/api/v1/ui-preferences") {
       if (method === "PUT") return json(200, body ?? {});
       return json(200, {
@@ -357,6 +367,7 @@ export function verifyMiddleware() {
     if (path === "/api/v1/workers") return json(200, []);
     if (path === "/api/v1/recipe-presets") return json(200, []);
     if (path === "/api/v1/prompt-batches") return json(200, []);
+    if (path === "/api/v1/prompt-builds") return json(200, []);
     if (path === "/api/v1/projects/project-1/characters") return json(200, []);
     if (/^\/api\/v1\/projects\/[^/]+\/person-tracks$/.test(path)) return json(200, []);
     if (path === "/api/v1/model-cache") {

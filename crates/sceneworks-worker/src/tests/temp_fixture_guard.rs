@@ -31,9 +31,10 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ),
     (
         "src/video_jobs/minimax_h3.rs",
-        1,
+        2,
         "production: the Ref2VA reference-clip work dir (extracted frames + the clip's own \
-         soundtrack) for a real render, removed by the arm on EVERY exit including the refusals",
+         soundtrack) and the continuation guide-clip work dir (the source tail + its soundtrack, \
+         SW-6060) for a real render, each removed by the arm on EVERY exit including the refusals",
     ),
     (
         "src/video_jobs/reference_audio.rs",

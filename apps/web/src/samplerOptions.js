@@ -9,6 +9,7 @@
 export const SAMPLER_LABELS = {
   default: "Model default",
   euler: "Euler",
+  er_sde: "ER-SDE",
   euler_ancestral: "Euler ancestral",
   heun: "Heun (2nd-order)",
   dpmpp_2m: "DPM++ (2M)",
@@ -21,11 +22,14 @@ export const SAMPLER_LABELS = {
 export const SCHEDULER_LABELS = {
   default: "Model default",
   normal: "Normal",
+  moss_training_grid: "MOSS training grid",
   simple: "Simple (uniform)",
   karras: "Karras",
   exponential: "Exponential",
   sgm_uniform: "SGM uniform",
   beta: "Beta",
+  // SW-7224: ComfyUI-ppm's `beta_1_1`, the beta scheduler at alpha = beta = 1 (MiniMax-H3-Image).
+  beta_1_1: "Beta 1/1 (α = β = 1)",
   ddim_uniform: "DDIM uniform",
 };
 
@@ -60,6 +64,7 @@ const SCHEDULER_ORDER = [
   "exponential",
   "sgm_uniform",
   "beta",
+  "beta_1_1",
   "ddim_uniform",
 ];
 const GUIDANCE_METHOD_ORDER = ["cfg", "cfg_rescale", "apg", "cfg_pp"];
@@ -191,21 +196,34 @@ export function maxStepsForModel(model) {
   return Math.max(BASE_MAX_STEPS, stepsDefaultFromModel(model) ?? 0);
 }
 
-// Is the negative prompt inert for this model at this guidance (sc-25679)? A model declaring
-// `image.negativePromptRequiresGuidance` treats the negative prompt as the CFG unconditional, so at
-// guidance 1.0 (CFG off) its engine refuses one. `guidanceOverride` is the Studio's raw override
-// ("" = use the model default). Absent declaration = never inert.
-export function negativePromptInertAtGuidance(model, guidanceOverride) {
-  if (model?.image?.negativePromptRequiresGuidance !== true) return false;
-  return guidanceIsOff(model, guidanceOverride);
+// The ONE step count a model runs, or `null` when steps are a real control (SW-7100). A model whose
+// declared `limits.hardMinSteps` equals its `limits.hardMaxSteps` has no step choice — MiniMax-H3-
+// Image's distilled sampler has one output head per step, so six is the only legal count — and the
+// studios hide the Steps control and leave the step count to the model default rather than offer
+// a field whose every other value the API refuses.
+export function fixedStepsForModel(model) {
+  const min = model?.limits?.hardMinSteps;
+  const max = model?.limits?.hardMaxSteps;
+  return Number.isInteger(min) && min > 0 && min === max ? min : null;
 }
 
-// Is classifier-free guidance OFF at this override (sc-25681)? Exactly 1.0 — the override, or the
-// model default when the override is cleared — is CFG off (the engines' `uses_cfg` test).
-export function guidanceIsOff(model, guidanceOverride) {
+// Is the negative prompt inert for this model at this guidance (sc-25679)? A model declaring
+// `image.negativePromptRequiresGuidance` treats the negative prompt as the CFG unconditional, so at
+// the model's CFG-off guidance its engine refuses one. `guidanceOverride` is the Studio's raw override
+// ("" = use the model default). Absent declaration = never inert.
+export function negativePromptInertAtGuidance(model, guidanceOverride, guidance) {
+  if (model?.image?.negativePromptRequiresGuidance !== true) return false;
+  return guidanceIsOff(model, guidanceOverride, guidance);
+}
+
+// An explicit override wins over a cleared field's default. Alternate sampling regimes can
+// supply their own default and off value without changing the model's ordinary guidance.
+export function guidanceIsOff(model, guidanceOverride, {
+  defaultValue = guidanceDefaultFromModel(model),
+  offValue = model?.image?.guidanceOffValue ?? 1,
+} = {}) {
   const override = guidanceOverride === "" || guidanceOverride == null ? Number.NaN : Number(guidanceOverride);
-  const effective = Number.isFinite(override) ? override : guidanceDefaultFromModel(model);
-  return effective === (model?.image?.guidanceOffValue ?? 1);
+  return (Number.isFinite(override) ? override : defaultValue) === offValue;
 }
 
 // sc-24215: a model with ONE native size (`limits.minDimension === limits.maxDimension`,
@@ -218,13 +236,17 @@ export function nativeResolutionHint(model) {
     : null;
 }
 
-// sc-24215: `image.maxPromptTokens` — the engine reads that many prompt tokens and truncates the
-// rest (never refused; the image records a `prompt_truncated` warning).
-export function promptTokenLimitHint(model) {
+// sc-24215: `image.maxPromptTokens` — the engine reads that many prompt tokens for text-to-image.
+// What it does with more is `image.promptOverflow` (SW-7163): `truncate` (the default; the image
+// records a `prompt_truncated` warning) or `refuse` (Krea 2 fails the render with a length error).
+// It is the text-to-image limit only (Krea 2's edit encodes with a far larger one), so no hint in
+// another mode.
+export function promptTokenLimitHint(model, mode = "text_to_image") {
   const tokens = model?.image?.maxPromptTokens;
-  return Number.isInteger(tokens) && tokens > 0
-    ? `${model.name} reads up to ${tokens} prompt tokens; anything longer is truncated and the image is flagged.`
-    : null;
+  if (!(Number.isInteger(tokens) && tokens > 0) || mode !== "text_to_image") return null;
+  return model.image.promptOverflow === "refuse"
+    ? `${model.name} reads up to ${tokens.toLocaleString("en-US")} prompt tokens; a longer prompt is refused.`
+    : `${model.name} reads up to ${tokens} prompt tokens; anything longer is truncated and the image is flagged.`;
 }
 
 // The patch-grid hint (sc-25681): `image.patchGridVisibleBelow` (Iris-3B, 1024) — informational,

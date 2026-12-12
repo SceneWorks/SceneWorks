@@ -11,7 +11,6 @@ use super::artifact_resolution::ZIMAGE_MLX_TURNKEY_REPO;
 #[cfg(not(target_os = "macos"))]
 use super::artifact_resolution::ZIMAGE_MLX_TURNKEY_REVISION;
 use super::quantization::tier_key_from_resolved_dir;
-use super::requested_decoder_id;
 use super::AdapterSpec;
 #[cfg(all(test, target_os = "macos"))]
 use super::Generator;
@@ -19,7 +18,6 @@ use super::ImageRequest;
 use super::LoadSpec;
 use super::Quant;
 use super::WeightsSource;
-use crate::advanced;
 use crate::JsonObject;
 #[cfg(any(
     all(not(target_os = "macos"), feature = "backend-candle"),
@@ -37,6 +35,7 @@ pub(super) fn candle_certified_artifact_path(
     settings: &Settings,
     weights_dir: &Path,
     tier: &str,
+    manifest_entry: &JsonObject,
 ) -> bool {
     let (repo, revision) = match engine_id {
         "z_image" | "z_image_turbo" => (ZIMAGE_MLX_TURNKEY_REPO, ZIMAGE_MLX_TURNKEY_REVISION),
@@ -68,7 +67,21 @@ pub(super) fn candle_certified_artifact_path(
         }
         _ => return false,
     };
-    candle_certified_hf_artifact_path(settings, repo, revision, Path::new(tier), weights_dir)
+    // SW-7285: a packed tier the catalog platform-splits onto a Candle twin is certified against
+    // the twin row this OS installs (same tier subdir), never the MLX re-host's pin.
+    // The FLUX.1 engine ids predate the catalog's `flux_dev` / `flux_schnell` ids.
+    let catalog_id = match engine_id {
+        "flux1_dev" => "flux_dev",
+        "flux1_schnell" => "flux_schnell",
+        other => other,
+    };
+    let (repo, revision) =
+        crate::platform_tier_roots::tier_source(manifest_entry, catalog_id, tier, repo)
+            .map_or_else(
+                || (repo.to_owned(), revision.to_owned()),
+                |source| (source.repo, source.revision),
+            );
+    candle_certified_hf_artifact_path(settings, &repo, &revision, Path::new(tier), weights_dir)
 }
 
 /// The numeric tier key the SHARED memory selector binds a request to.
@@ -92,22 +105,8 @@ pub(crate) fn candle_shared_memory_tier<'a>(engine_id: &str, gate_tier: &'a str)
     }
 }
 
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-fn is_mage_engine(engine_id: &str) -> bool {
-    matches!(
-        engine_id,
-        "mage_flow_base"
-            | "mage_flow"
-            | "mage_flow_turbo"
-            | "mage_flow_edit_base"
-            | "mage_flow_edit"
-            | "mage_flow_edit_turbo"
-    )
-}
-
 /// Certify the complete artifact identity consumed by one registered image load. Most providers
-/// are self-contained, so their identity is the tier directory alone. Mage is split: its DiT lives
-/// in the model-specific snapshot while the text encoder and VAE live in a shared pinned snapshot.
+/// are self-contained, so their identity is the tier directory alone.
 /// Optimized evidence is admissible only when every descriptor-required component matches the
 /// exact manifest repo, revision, tier, and subdirectory that the eventual provider load receives.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -127,15 +126,35 @@ pub(crate) fn candle_certified_load_spec(
                 manifest_entry,
                 engine_id,
             );
-    if !is_mage_engine(engine_id) && !declaration_owned {
-        return candle_certified_artifact_path(engine_id, settings, weights_dir, tier);
+    if !declaration_owned {
+        return candle_certified_artifact_path(
+            engine_id,
+            settings,
+            weights_dir,
+            tier,
+            manifest_entry,
+        );
     }
     let Some(downloads) = manifest_entry.get("downloads").and_then(Value::as_array) else {
         return false;
     };
+    // SW-7285: a platform-split packed tier carries one row per host (the macOS MLX re-host and
+    // its off-Mac Candle twin), so only the rows this OS installs are candidates; an unscoped row
+    // applies everywhere.
+    let installs_here = |download: &Value| {
+        download
+            .get("platforms")
+            .and_then(Value::as_array)
+            .is_none_or(|platforms| {
+                platforms.iter().any(|platform| {
+                    platform.as_str() == Some(crate::platform_tier_roots::worker_os())
+                })
+            })
+    };
     let certify = |component_id: Option<&str>, actual: &Path| {
         let mut matches = downloads.iter().filter(|download| {
-            download.get("provider").and_then(Value::as_str) == Some("huggingface")
+            installs_here(download)
+                && download.get("provider").and_then(Value::as_str) == Some("huggingface")
                 && (download.get("variant").and_then(Value::as_str) == Some(tier)
                     || (component_id.is_some() && download.get("variant").is_none()))
                 && download.get("componentId").and_then(Value::as_str) == component_id
@@ -184,7 +203,7 @@ pub(crate) fn candle_certified_load_spec(
     // change and sc-20799) reports every such route uncertified, which silently strips its
     // receipt-priced admission down to resident-only.
     let descriptor = crate::inference_runtime::media_descriptor(engine_id);
-    if !is_mage_engine(engine_id) && descriptor.is_none() {
+    if descriptor.is_none() {
         return spec.components.is_empty()
             && (spec.text_encoder.is_none() || spec.validate_prepared_file_pins().is_ok())
             && certify(None, weights_dir);
@@ -339,7 +358,9 @@ pub(super) fn seal_sdxl_endpoint_load_spec(
     for file in expected {
         let pin = gen_core::PinnedWeightsFile::pin(&actual[&file.path])
             .map_err(|error| crate::classify_engine_error("SDXL endpoint load pin", error))?;
-        let digest = sceneworks_core::hashing::hex(pin.content_sha256());
+        let digest = pin
+            .require_content_sha256_hex()
+            .map_err(|error| crate::classify_engine_error("SDXL endpoint load pin", error))?;
         if pin.target_fingerprint().size != file.bytes || digest != file.sha256 {
             return Ok(false);
         }
@@ -611,6 +632,24 @@ pub(crate) fn candle_artifact_path_matches(actual: &Path, expected: &Path) -> bo
     }
 }
 
+/// Substitute a resolved Krea 2 W4A8 tier into a Krea Turbo load spec (SW-6135) — the ONE place
+/// every Krea route that can run the tier (generic t2i/img2img/Hires, Kontext edit) builds it: the
+/// W4A8 transformer becomes the primary `weights` FILE (the inference native-file route detects the
+/// tier from the file header and builds its projections through `W4A8Linear`), and the dense bf16
+/// base that supplied `weights` moves to the `base_snapshot` component for the tokenizer, Qwen3-VL
+/// text encoder, VAE and transformer config. The load quant stays `None`: a W4A8 transformer is never
+/// requantized. Every other field (adapters, encoder receipt, residency) is kept, so the selector
+/// and the eventual provider load inspect the same spec.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn krea_w4a8_load_spec(mut spec: LoadSpec, base_dir: &Path, dit: &Path) -> LoadSpec {
+    spec.weights = WeightsSource::File(dit.to_path_buf());
+    spec.quantize = None;
+    spec.with_component(
+        gen_core::BASE_SNAPSHOT_COMPONENT,
+        WeightsSource::Dir(base_dir.to_path_buf()),
+    )
+}
+
 pub(super) fn load_spec(
     weights_dir: PathBuf,
     quant: Option<Quant>,
@@ -667,10 +706,10 @@ pub(crate) fn attach_manifest_text_encoder(
     request: &ImageRequest,
     settings: &Settings,
 ) -> WorkerResult<ManifestTextEncoderAttachedSpec> {
-    crate::text_encoder_selection::prepare_selected_text_encoder(
+    crate::text_encoder_selection::prepare_selected_text_encoder_id(
         spec,
         engine_id,
-        &request.advanced,
+        request.advanced_text("textEncoderModel"),
         &request.model_manifest_entry,
         settings,
     )
@@ -680,10 +719,9 @@ pub(crate) fn attach_manifest_text_encoder(
 /// Whether the request carries a non-default authored encoder id. Kept beside the attachment seam
 /// so bespoke File routes make the same default/invalid-shape decision as registry routes.
 pub(crate) fn has_authored_text_encoder(request: &ImageRequest) -> WorkerResult<bool> {
-    match request.advanced.get("textEncoderModel") {
-        None => Ok(false),
-        Some(Value::String(id)) if id == "default" => Ok(false),
-        Some(Value::String(id)) if !id.trim().is_empty() => Ok(true),
+    match request.advanced_text("textEncoderModel") {
+        None | Some("default") => Ok(false),
+        Some(id) if !id.trim().is_empty() => Ok(true),
         Some(_) => Err(WorkerError::InvalidPayload(
             "advanced.textEncoderModel must be a non-empty string option id returned by GET /api/v1/models"
                 .to_owned(),
@@ -781,6 +819,12 @@ pub(super) fn attach_required_components(
     manifest_entry: &JsonObject,
     settings: &Settings,
 ) -> WorkerResult<LoadSpec> {
+    // MiniMax-H3-Image (SW-7100): its components are OPTIONAL in the descriptor (the engine falls
+    // back to the snapshot's own copies), but SceneWorks never installs those copies — the tier's
+    // DiT and MiniMax-H3's text encoder are always staged, independent of the linked descriptor.
+    if super::minimax_h3_image::is_model(model_id) {
+        return super::minimax_h3_image::attach_components(spec, manifest_entry, settings);
+    }
     let Some(descriptor) = crate::inference_runtime::media_descriptor(model_id) else {
         return Ok(spec);
     };
@@ -834,9 +878,9 @@ fn selected_decoder_option(
 pub(super) fn validate_selected_decoder_request(
     engine_id: &str,
     decoder_id: &str,
-    advanced: &JsonObject,
+    request: &ImageRequest,
 ) -> WorkerResult<gen_core::DecoderOption> {
-    if advanced::flag(advanced, "usePid") {
+    if request.advanced_bool("usePid").unwrap_or(false) {
         return Err(WorkerError::InvalidPayload(
             "advanced.decoder cannot be combined with advanced.usePid; select exactly one decoder"
                 .to_owned(),
@@ -853,22 +897,34 @@ pub(super) fn attach_selected_decoder_unprepared(
     request: &ImageRequest,
     settings: &Settings,
 ) -> WorkerResult<LoadSpec> {
-    let Some(decoder_id) = requested_decoder_id(&request.advanced)? else {
+    let Some(decoder_id) = request
+        .advanced_text("decoder")
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != "native")
+    else {
         return Ok(spec);
     };
-    let option = validate_selected_decoder_request(engine_id, decoder_id, &request.advanced)?;
+    let option = validate_selected_decoder_request(engine_id, decoder_id, request)?;
     let manifest = Value::Object(request.model_manifest_entry.clone());
-    let source = crate::model_jobs::resolve_optional_component(
-        &manifest,
-        option.component_id,
-        settings,
-    )
-    .ok_or_else(|| {
-        WorkerError::InvalidPayload(format!(
-            "decoder '{}' needs its standalone pinned component '{}' to be installed; install or repair this model before generating",
-            option.label, option.component_id
-        ))
-    })?;
+    let source = if request.portable_aux.has_paths() {
+        let path = request
+            .portable_aux
+            .path(option.component_id)
+            .map(std::path::Path::to_path_buf)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(format!(
+                    "portable decoder '{}' source is not bound",
+                    option.component_id
+                ))
+            })?;
+        WeightsSource::File(path)
+    } else {
+        crate::model_jobs::resolve_optional_component(&manifest, option.component_id, settings)
+            .ok_or_else(|| WorkerError::InvalidPayload(format!(
+                "decoder '{}' needs its standalone pinned component '{}' to be installed; install or repair this model before generating",
+                option.label, option.component_id
+            )))?
+    };
     Ok(spec.with_component(option.component_id, source))
 }
 
@@ -880,10 +936,14 @@ pub(super) fn selected_decoder_component_pin(
     request: &ImageRequest,
     settings: &Settings,
 ) -> WorkerResult<Option<gen_core::PinnedWeightsFile>> {
-    let Some(decoder_id) = requested_decoder_id(&request.advanced)? else {
+    let Some(decoder_id) = request
+        .advanced_text("decoder")
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != "native")
+    else {
         return Ok(None);
     };
-    let option = validate_selected_decoder_request(engine_id, decoder_id, &request.advanced)?;
+    let option = validate_selected_decoder_request(engine_id, decoder_id, request)?;
     let source = spec.components.get(option.component_id).ok_or_else(|| {
         WorkerError::InvalidPayload(format!(
             "decoder '{}' component '{}' was not staged",
@@ -1015,7 +1075,7 @@ pub(super) fn load_control_engine(
     spec: &LoadSpec,
 ) -> WorkerResult<Box<dyn Generator>> {
     crate::inference_runtime::load(engine_id, spec)
-        .map_err(|error| WorkerError::Engine(format!("{engine_id} load failed: {error}")))
+        .map_err(|error| crate::generation_error(&format!("{engine_id} load failed"), error))
 }
 
 #[cfg(native_lane)]
@@ -1032,8 +1092,3 @@ mod chroma_load_seal_tests;
 #[cfg(test)]
 #[path = "tests/ideogram_load_seal_tests.rs"]
 mod ideogram_load_seal_tests;
-
-#[cfg(native_lane)]
-#[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
-#[path = "tests/mage_artifact_certification_tests.rs"]
-mod mage_artifact_certification_tests;

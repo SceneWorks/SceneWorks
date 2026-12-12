@@ -82,20 +82,47 @@ fn minimax_h3_candle_surface_is_user_routed_per_partition() {
             "referenceAssetIds": ["reference"]
         }))
     ));
+    // SW-6060: the reference checkpoint also serves text-only (zero-strength comparisons),
+    // keyframes beside references, and continuation with references.
     for payload in [
         json!({ "mode": "reference_to_video" }),
-        json!({ "mode": "text_to_video", "referenceAssetIds": ["reference"] }),
         json!({
             "mode": "reference_to_video",
             "referenceAssetIds": ["reference"],
-            "sourceAssetId": "base-keyframe"
+            "sourceAssetId": "keyframe"
         }),
+        json!({
+            "mode": "extend_clip",
+            "sourceClipAssetId": "clip",
+            "referenceAssetIds": ["reference"]
+        }),
+    ] {
+        assert!(video_request_candle_eligible(
+            "minimax_h3_ref",
+            &object(payload)
+        ));
+    }
+    for payload in [
+        json!({ "mode": "text_to_video", "referenceAssetIds": ["reference"] }),
+        json!({ "mode": "reference_to_video", "referenceAudioAssetIds": ["voice"] }),
+        json!({ "mode": "extend_clip" }),
     ] {
         assert!(!video_request_candle_eligible(
             "minimax_h3_ref",
             &object(payload)
         ));
     }
+    // RefMods compose on the base checkpoint; native references never do.
+    assert!(video_request_candle_eligible(
+        "minimax_h3",
+        &object(
+            json!({ "mode": "extend_clip", "sourceClipAssetId": "clip", "refModIds": [{ "id": "rm" }] })
+        )
+    ));
+    assert!(!video_request_candle_eligible(
+        "minimax_h3",
+        &object(json!({ "mode": "text_to_video", "referenceAssetIds": ["reference"] }))
+    ));
     assert!(
         CANDLE_VIDEO_ROUTED_MODELS.contains(&"minimax_h3"),
         "the base executor route must advertise the user-facing Candle capability"
@@ -176,6 +203,98 @@ fn gpu_worker_with_status(capabilities: &[&str], status: &str) -> WorkerSnapshot
 const CANDLE_CAPS: &[&str] = &["gpu", "image_generate", "image_edit", "candle"];
 // Synthetic generic descriptor used to exercise the non-candle branch; production has no fallback.
 const TORCH_CAPS: &[&str] = &["gpu", "image_generate", "image_edit", "image_detail"];
+
+#[test]
+fn builtin_krea_raw_candle_claim_requires_pure_noise_and_an_explicit_phase_list() {
+    let worker = gpu_worker(CANDLE_CAPS);
+    let payload = json!({
+        "model": "krea_2_raw", "mode": "text_to_image",
+        "loras": [{"id": "darkbrush", "weight": 1.0}],
+        "advanced": {"mlxQuantize": 4, "phases": [
+            {"steps": 3, "guidance": 0},
+            {"steps": "4", "guidance": "1.0", "loras": [{"index": "0", "weight": "0.75"}]},
+            {"steps": 3, "guidance": 0}
+        ]}
+    });
+    for tier in [json!(null), json!(0), json!(4), json!(8)] {
+        let mut accepted = payload.clone();
+        accepted["advanced"]["mlxQuantize"] = tier;
+        let job = image_generate_job(accepted);
+        assert_eq!(
+            image_job_candle_lane(&job),
+            Some(CandleImageLane::KreaMultiPhase)
+        );
+        assert!(worker_supports_job(&worker, &job));
+        assert!(!worker_supports_job(
+            &gpu_worker_with_status(CANDLE_CAPS, "unhealthy"),
+            &job
+        ));
+    }
+    assert_eq!(
+        image_job_candle_lane(&image_edit_job(payload.clone())),
+        None
+    );
+
+    for (field, values) in [
+        (
+            "/model",
+            vec![json!("krea_2_turbo"), json!("krea_2_raw_custom")],
+        ),
+        ("/mode", vec![json!("edit_image"), json!("image_to_image")]),
+        ("/advanced/phases", vec![json!([]), json!({})]),
+        ("/advanced/mlxQuantize", vec![json!("bogus")]),
+    ] {
+        for value in values {
+            let mut refused = payload.clone();
+            *refused.pointer_mut(field).unwrap() = value;
+            assert_eq!(
+                image_job_candle_lane(&image_generate_job(refused.clone())),
+                None,
+                "{refused}"
+            );
+        }
+    }
+    for (field, value) in [
+        ("sourceAssetId", json!("source")),
+        ("referenceAssetId", json!("reference")),
+        ("referenceAssetIds", json!(["reference"])),
+        ("maskAssetId", json!("mask")),
+        ("characterId", json!("character")),
+        ("hiresFix", json!({"enabled": true})),
+        ("variant", json!("int8-convrot")),
+    ] {
+        let mut refused = payload.clone();
+        refused[field] = value;
+        assert_eq!(
+            image_job_candle_lane(&image_generate_job(refused.clone())),
+            None,
+            "{refused}"
+        );
+    }
+    for (field, value) in [
+        ("poses", json!([{"id": "pose", "keypoints": []}])),
+        ("controlMode", json!("canny")),
+        ("usePid", json!(true)),
+        ("lowResStart", json!({"version": 1, "k": 1})),
+        ("quantTier", json!("fp8r")),
+        ("convRot", json!(true)),
+    ] {
+        let mut refused = payload.clone();
+        refused["advanced"][field] = value;
+        assert_eq!(
+            image_job_candle_lane(&image_generate_job(refused.clone())),
+            None,
+            "{refused}"
+        );
+    }
+
+    let mut ordinary = payload;
+    ordinary["advanced"]["phases"] = Value::Null;
+    assert_eq!(
+        image_job_candle_lane(&image_generate_job(ordinary)),
+        Some(CandleImageLane::TextToImage)
+    );
+}
 
 #[test]
 fn moss_edit_candle_named_lane_and_claim_share_ordered_reference_contract() {
@@ -307,11 +426,10 @@ fn candle_image_dispatch_reports_named_lane_and_preserves_precedence() {
             CandleImageLane::ZImageIdentity,
             CandleImageLane::IdeogramEdit,
             CandleImageLane::IdeogramImg2Img,
-            CandleImageLane::BooguEdit,
-            CandleImageLane::MageEdit,
             CandleImageLane::Flux3Reference,
             CandleImageLane::QwenImage21Edit,
-            CandleImageLane::BooguImg2Img,
+            CandleImageLane::Ideogram46Reference,
+            CandleImageLane::MinimaxH3ImageEdit,
             CandleImageLane::KreaEdit,
             CandleImageLane::BerniniEdit,
             CandleImageLane::SdxlIpAdapter,
@@ -388,10 +506,6 @@ fn candle_image_dispatch_reports_named_lane_and_preserves_precedence() {
             reference("ideogram_4_turbo"),
             CandleImageLane::IdeogramImg2Img,
         ),
-        (edit("boogu_image_edit"), CandleImageLane::BooguEdit),
-        (edit("mage_flow_edit_base"), CandleImageLane::MageEdit),
-        (edit("mage_flow_edit"), CandleImageLane::MageEdit),
-        (edit("mage_flow_edit_turbo"), CandleImageLane::MageEdit),
         // sc-24110: Qwen-Image 2.1 reference / local editing. `qwen_image_2_1` is ALSO a candle
         // txt2img id, so both the edit shape and the Character-Studio reference shape must be
         // claimed by this bespoke lane before the generic gate can refuse them.
@@ -435,11 +549,6 @@ fn candle_image_dispatch_reports_named_lane_and_preserves_precedence() {
                 "referenceAssetIds": ["ref_1", "ref_2"]
             }),
             CandleImageLane::QwenImage21Edit,
-        ),
-        (reference("boogu_image"), CandleImageLane::BooguImg2Img),
-        (
-            reference("boogu_image_turbo"),
-            CandleImageLane::BooguImg2Img,
         ),
         (edit("krea_2_raw"), CandleImageLane::KreaEdit),
         (edit("krea_2_turbo"), CandleImageLane::KreaEdit),
@@ -968,6 +1077,9 @@ fn imported_krea_family_plain_single_file_job_is_candle_eligible() {
         json!({ "mode": "edit_image", "sourceAssetId": "source_1" }),
         json!({ "mode": "edit_image", "referenceAssetIds": ["scene_1", "person_1"] }),
         json!({ "loras": [{ "id": "adapter_1" }] }),
+        json!({ "advanced": { "poses": [{ "id": "pose_1" }] } }),
+        json!({ "mode": "character_image", "characterId": "character_1",
+            "referenceAssetId": "reference_1", "advanced": { "poses": [{ "id": "pose_1" }] } }),
         json!({
             "mode": "edit_image",
             "sourceAssetId": "source_1",
@@ -990,10 +1102,7 @@ fn imported_krea_family_plain_single_file_job_is_candle_eligible() {
         );
     }
 
-    // Real structural gaps remain fail-closed: a plural reference outside edit, mask/character,
-    // strict pose (the checked-in candle facts register no `pose` import route), an explicit
-    // control map, and a bare non-edit source are not consumed by this lane and must never be
-    // silently flattened to txt2img.
+    // Unsupported conditioning combinations remain fail-closed rather than dropping inputs.
     let mut unsupported_shapes = Vec::new();
     for extra in [
         json!({ "mode": "edit_image" }),
@@ -1002,7 +1111,7 @@ fn imported_krea_family_plain_single_file_job_is_candle_eligible() {
         json!({ "sourceAssetId": "source_1" }),
         json!({ "maskAssetId": "mask_1" }),
         json!({ "characterId": "character_1" }),
-        json!({ "advanced": { "poses": [{ "id": "pose_1" }] } }),
+        json!({ "advanced": { "poses": [{ "id": "pose_1" }], "controlMode": "canny" } }),
         json!({
             "sourceAssetId": "source_1",
             "advanced": { "poses": [{ "id": "pose_1" }] }
@@ -1049,25 +1158,17 @@ fn imported_krea_family_plain_single_file_job_is_candle_eligible() {
     }))));
 }
 
-/// A strict-pose set on an imported Krea 2 checkpoint is served on MLX (the pose control branch
-/// folds onto the file-loaded DiT) but NOT on candle: the checked-in candle provider facts register
-/// no `pose` import route for `krea_2`, and none of its routes advertise `control` conditioning, so
-/// the exact provider lookup refuses. This pins the shape of that asymmetry so the candle refusal
-/// stays a LOUD, terminal, named gap rather than a job that silently never routes:
-///   * `image_job_is_candle_eligible` is false, so no candle worker ever claims it — the claim gate
-///     and the resolved imported-provider registration agree;
-///   * `candle_supported` returns `Err(reason)`, which is what makes the enforce sweep
-///     (`fail_unsupported_candle_jobs`) fail it terminally with a named feature instead of routing
-///     it to the grace-window "no candle worker yet" sweep, where it would sit queued forever.
-///
-/// The MLX half of the same payload is asserted alongside it, so a future change that quietly drops
-/// the imported pose surface on BOTH backends cannot pass this test by making the candle half green.
+/// Character Studio's Krea fine-tune pose job must be claimable on both native backends.
+/// The pose branch consumes the imported transformer; the character id retains result association.
 #[test]
-fn imported_krea_pose_is_mlx_only_and_candle_refuses_it_terminally() {
+fn imported_krea_character_pose_is_claimable_on_both_native_backends() {
     let pose = json!({
         "projectId": "project_1",
         "model": "kreamania_variant4",
         "prompt": "a woman in a red jacket",
+        "mode": "character_image",
+        "characterId": "character_1",
+        "referenceAssetId": "reference_1",
         "advanced": { "poses": [{ "id": "pose_1" }] },
         "modelManifestEntry": {
             "family": "krea_2",
@@ -1082,16 +1183,11 @@ fn imported_krea_pose_is_mlx_only_and_candle_refuses_it_terminally() {
         "MLX serves the imported pose set through the native control entrypoint"
     );
     assert!(
-        !image_job_is_candle_eligible(&job),
-        "no candle krea_2 pose import route is registered, so it must not claim the job"
+        image_job_is_candle_eligible(&job),
+        "Candle serves the imported character pose through its native control entrypoint"
     );
 
-    let reason = candle_supported(&job)
-        .expect_err("an imported pose set must be a NAMED candle gap, not a silent never-route");
-    assert!(
-        !reason.feature.trim().is_empty() && !reason.detail.trim().is_empty(),
-        "the terminal failure must name the feature and explain it: {reason:?}"
-    );
+    assert!(candle_supported(&job).is_ok());
 }
 
 #[test]
@@ -1248,6 +1344,43 @@ fn sana_candle_txt2img_and_single_reference_img2img_route_to_candle() {
     }
 }
 
+/// SW-7190: routing judges the tier admission selects, so a top-level `variant` is bound over
+/// the precision carriers before any route reads them. A route that refuses `convRot: true` refuses
+/// `variant: "int8-convrot"`, one that refuses a packed bit count refuses a packed variant (and
+/// still serves the dense one over a packed carrier), and a tier picked from the bit count (the
+/// Qwen control weights) follows the variant.
+#[test]
+fn routing_reads_the_top_level_variant_admission_selects() {
+    for model in ["sana_1600m", "sana_sprint_1600m"] {
+        let eligible = |payload: Value| image_request_candle_eligible(model, &object(payload));
+        for served in [
+            json!({ "prompt": "p" }),
+            json!({ "prompt": "p", "variant": "bf16" }),
+            json!({ "prompt": "p", "variant": "BF16", "advanced": { "mlxQuantize": 4, "convRot": true } }),
+        ] {
+            assert!(eligible(served.clone()), "{model}: {served}");
+        }
+        for refused in [
+            json!({ "prompt": "p", "variant": "int8-convrot" }),
+            json!({ "prompt": "p", "variant": "INT8-ConvRot", "advanced": { "convRot": false } }),
+            json!({ "prompt": "p", "variant": "q4", "advanced": { "mlxQuantize": 0 } }),
+        ] {
+            assert!(!eligible(refused.clone()), "{model}: {refused}");
+        }
+    }
+    let control_tier =
+        |payload: Value| crate::control_weights::selected_qwen_control_tier(&object(payload));
+    assert_eq!(control_tier(json!({ "variant": "q4" })), "q4");
+    assert_eq!(
+        control_tier(json!({ "variant": "bf16", "advanced": { "mlxQuantize": 8 } })),
+        "bf16"
+    );
+    assert_eq!(
+        control_tier(json!({ "advanced": { "mlxQuantize": 4 } })),
+        "q4"
+    );
+}
+
 #[test]
 fn sana_absent_reference_carrier_routes_plain_txt2img_to_candle() {
     // sc-20525: EVERY real SANA text-to-image submission was enforce-failed `candle_unsupported`
@@ -1256,7 +1389,7 @@ fn sana_absent_reference_carrier_routes_plain_txt2img_to_candle() {
     // lands in that arm, and `null` is exactly how the API normalizes every unset optional asset
     // carrier before the job is stored. So the normal absent-carrier encoding was classified as a
     // malformed conditioning shape and the job never reached the txt2img lane. The gate now shares
-    // `has_nonempty_or_malformed_string` with `sana_has_unsupported_carrier`, which is the same fix
+    // `has_nonempty_or_malformed_string` with the Candle SANA carrier gate, which is the same fix
     // the MLX twin already carries (sc-19712 F-1) and the same convention the worker uses (a blank
     // asset id is treated as absent).
     for model in ["sana_1600m", "sana_sprint_1600m"] {
@@ -1698,125 +1831,6 @@ fn bernini_candle_txt2img_and_i2i_route_to_candle() {
                 "advanced": { "mlxQuantize": bits }
             }))
         ));
-    }
-}
-
-#[test]
-fn boogu_text_to_image_and_edit_route_to_candle() {
-    // sc-7524 (epic 6831): the candle parity of `boogu_text_to_image_and_edit_route_to_mlx`. The
-    // three Boogu ids are in `CANDLE_ROUTED_MODELS`; Base + Turbo are pure txt2img (the generic gate),
-    // and `boogu_image_edit`'s `edit_image` shape routes via the bespoke `boogu_edit_candle_eligible`
-    // branch (the source `Reference` is resolved in-lane by `generate_candle_stream`, like Ideogram).
-    for model in ["boogu_image", "boogu_image_turbo", "boogu_image_edit"] {
-        // Plain txt2img → the generic gate (the edit checkpoint can also T2I, mirroring MLX).
-        assert!(
-            image_request_candle_eligible(model, &object(json!({ "prompt": "a red panda" }))),
-            "{model} plain txt2img must be candle-eligible"
-        );
-    }
-    // Edit (source instruction) is the Edit checkpoint's capability ONLY.
-    let edit_payload =
-        |model: &str| json!({ "model": model, "mode": "edit_image", "sourceAssetId": "asset_1" });
-    // `boogu_image_edit` + edit_image + source → the bespoke branch claims it for candle.
-    assert!(boogu_edit_candle_eligible(&object(edit_payload(
-        "boogu_image_edit"
-    ))));
-    assert!(image_job_is_candle_eligible(&image_edit_job(edit_payload(
-        "boogu_image_edit"
-    ))));
-    // The generic txt2img gate still rejects the edit_image family (the bespoke lane handles it).
-    assert!(!image_request_candle_eligible(
-        "boogu_image_edit",
-        &object(edit_payload("boogu_image_edit"))
-    ));
-    // Base / Turbo do NOT edit — an edit_image job on them is not candle-eligible (no edit lane; the
-    // generic gate rejects edit_image and the boogu edit branch is gated to `boogu_image_edit`).
-    assert!(!image_job_is_candle_eligible(&image_edit_job(
-        edit_payload("boogu_image")
-    )));
-    assert!(!image_job_is_candle_eligible(&image_edit_job(
-        edit_payload("boogu_image_turbo")
-    )));
-    // sc-7645: the multi-image picker sends plural `referenceAssetIds` (no `sourceAssetId`) — the
-    // bespoke branch still claims it for candle (the Boogu DiT packs up to 5 references).
-    assert!(boogu_edit_candle_eligible(&object(json!({
-        "model": "boogu_image_edit", "mode": "edit_image",
-        "referenceAssetIds": ["a", "b"]
-    }))));
-    // `edit_image` WITHOUT a source → nothing to edit → not this lane.
-    assert!(!boogu_edit_candle_eligible(&object(json!({
-        "model": "boogu_image_edit", "mode": "edit_image"
-    }))));
-    // An empty plural list with no `sourceAssetId` is also nothing to edit.
-    assert!(!boogu_edit_candle_eligible(&object(json!({
-        "model": "boogu_image_edit", "mode": "edit_image", "referenceAssetIds": []
-    }))));
-    // sc-9607/sc-9983: a Q8/Q4 tier-select now STAYS on candle (boogu is in CANDLE_QUANT_MODELS — the
-    // packed q4/q8 turnkeys load off-Mac, the `mlxQuantize` value picks the subdir). A LoRA still
-    // defers (boogu advertises no inference LoRA on candle).
-    for model in ["boogu_image", "boogu_image_turbo", "boogu_image_edit"] {
-        assert!(
-            image_request_candle_eligible(
-                model,
-                &object(json!({ "prompt": "x", "advanced": { "mlxQuantize": 8 } }))
-            ),
-            "{model} Q8 tier-select should stay on candle"
-        );
-        assert!(
-            image_request_candle_eligible(
-                model,
-                &object(json!({ "prompt": "x", "advanced": { "mlxQuantize": 4 } }))
-            ),
-            "{model} Q4 tier-select should stay on candle"
-        );
-        assert!(
-            !image_request_candle_eligible(
-                model,
-                &object(json!({ "loras": [{ "name": "x", "path": "/x.safetensors" }] }))
-            ),
-            "{model} with a LoRA must defer to torch (no candle inference LoRA)"
-        );
-    }
-}
-
-#[test]
-fn boogu_base_and_turbo_img2img_route_to_candle() {
-    // sc-11786 (epic 8588): a `boogu_image` / `boogu_image_turbo` job in a non-edit mode with a
-    // `referenceAssetId` is now the REGISTRY img2img path — the candle Base/Turbo generators advertise
-    // `Reference` and VAE-encode it into the reduced-schedule denoise. Branched before the txt2img gate
-    // (which rejects any `referenceAssetId`), disjoint from the `boogu_image_edit` instruction-edit lane.
-    for model in ["boogu_image", "boogu_image_turbo"] {
-        let img2img = json!({
-            "model": model,
-            "referenceAssetId": "asset_1",
-            "advanced": { "strength": 0.6 }
-        });
-        assert!(
-            image_job_is_candle_eligible(&image_generate_job(img2img.clone())),
-            "{model} img2img (referenceAssetId, non-edit) must be candle-eligible (sc-11786)"
-        );
-        // The eligibility predicate: a non-edit reference is img2img; an `edit_image` reference is NOT
-        // (that is the `boogu_image_edit` instruction-edit lane, a different engine id).
-        assert!(boogu_img2img_candle_eligible(&object(json!({
-            "model": model, "referenceAssetId": "asset_1"
-        }))));
-        assert!(!boogu_img2img_candle_eligible(&object(json!({
-            "model": model, "mode": "edit_image", "referenceAssetId": "asset_1"
-        }))));
-        // A blank/absent reference is plain txt2img, not img2img.
-        assert!(!boogu_img2img_candle_eligible(&object(json!({
-            "model": model, "referenceAssetId": "  "
-        }))));
-        assert!(!boogu_img2img_candle_eligible(&object(
-            json!({ "model": model })
-        )));
-    }
-    // Base/Turbo carry NO separate edit lane, so an `edit_image` job on them stays ineligible (the
-    // img2img branch is gated to a non-edit mode; the edit branch is gated to `boogu_image_edit`).
-    for model in ["boogu_image", "boogu_image_turbo"] {
-        assert!(!image_job_is_candle_eligible(&image_edit_job(json!({
-            "model": model, "mode": "edit_image", "sourceAssetId": "asset_1"
-        }))));
     }
 }
 
@@ -2276,14 +2290,10 @@ fn qwen_image_2_1_declares_each_lanes_tier_surface_without_merging_them() {
         &object(json!({ "prompt": "x", "advanced": { "mlxQuantize": 4 } }))
     ));
 
-    let manifest: Value = serde_json::from_str(&crate::jsonc::strip_jsonc_comments(
-        crate::builtin_manifests::BUILTIN_MANIFESTS
-            .iter()
-            .find(|(name, _)| *name == "builtin.models.jsonc")
-            .expect("builtin.models.jsonc embedded")
-            .1,
-    ))
-    .expect("builtin.models.jsonc parses");
+    // The production projection, with typed memory evidence merged in (SW-7031), so the
+    // no-measured-ladder assertion below reads the facts a consumer actually receives.
+    let manifest = crate::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+        .expect("builtin.models.jsonc parses");
     let entry = manifest["models"]
         .as_array()
         .expect("models array")
@@ -2295,24 +2305,39 @@ fn qwen_image_2_1_declares_each_lanes_tier_surface_without_merging_them() {
     // The INSTALL axis: exactly three tiers, each a distinct `variant`, and the two packed ones
     // come from the SceneWorks re-host while bf16 stays the upstream snapshot (the converter
     // refuses to emit a bf16 tier — it IS the released snapshot).
-    let tiers: Vec<(&str, &str)> = downloads
-        .iter()
-        .map(|download| {
-            (
-                download["variant"].as_str().expect("every row is a tier"),
-                download["repo"].as_str().expect("repo"),
-            )
-        })
-        .collect();
-    assert_eq!(
-        tiers,
-        vec![
-            ("bf16", "Qwen/Qwen-Image-2.1"),
-            ("q8", "SceneWorks/qwen-image-2-1-mlx"),
-            ("q4", "SceneWorks/qwen-image-2-1-mlx"),
-        ],
-        "three tiers, densest first; bf16 upstream and the packed pair from the re-host"
-    );
+    // SW-7285: the packed pair is platform-split — the MLX re-host on macOS, its Candle-native GGML
+    // twin on Windows/Linux — so each OS installs exactly one row per tier.
+    for (os, packed) in [
+        ("macos", "SceneWorks/qwen-image-2-1-mlx"),
+        ("windows", "SceneWorks/qwen-image-2-1-candle"),
+        ("linux", "SceneWorks/qwen-image-2-1-candle"),
+    ] {
+        let tiers: Vec<(&str, &str)> = downloads
+            .iter()
+            .filter(|download| {
+                download["platforms"].as_array().is_none_or(|platforms| {
+                    platforms
+                        .iter()
+                        .any(|platform| platform.as_str() == Some(os))
+                })
+            })
+            .map(|download| {
+                (
+                    download["variant"].as_str().expect("every row is a tier"),
+                    download["repo"].as_str().expect("repo"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            tiers,
+            vec![
+                ("bf16", "Qwen/Qwen-Image-2.1"),
+                ("q8", packed),
+                ("q4", packed),
+            ],
+            "{os}: three tiers, densest first; bf16 upstream and the packed pair from the re-host"
+        );
+    }
 
     // …and all three are installable OFF-MAC. "The same three tiers on both backends" is only a
     // meaningful claim if the candle route can obtain each of them: with `platforms: ["macos"]` on
@@ -2510,55 +2535,6 @@ fn sdxl_family_quant_and_lora_stay_on_candle() {
             ),
             "{model} with a LoRA should stay on candle (sc-10767)"
         );
-    }
-}
-
-#[test]
-fn lens_quant_and_lora_stay_on_the_candle_lane() {
-    // sc-5126: Lens / Lens-Turbo advertise Q4/Q8 + LoRA/LoKr, so — UNLIKE the sc-3675/sc-5096
-    // families — a quant request or a LoRA stays on candle; the lane maps both into the LoadSpec.
-    for model in ["lens", "lens_turbo"] {
-        assert!(
-            image_request_candle_eligible(
-                model,
-                &object(json!({ "advanced": { "mlxQuantize": 8 } }))
-            ),
-            "{model} Q8 request should stay on candle"
-        );
-        assert!(
-            image_request_candle_eligible(
-                model,
-                &object(json!({ "advanced": { "mlxQuantize": 4 } }))
-            ),
-            "{model} Q4 request should stay on candle"
-        );
-        assert!(
-            image_request_candle_eligible(
-                model,
-                &object(json!({ "loras": [{ "name": "x", "path": "/x.safetensors" }] }))
-            ),
-            "{model} with a LoRA should stay on candle"
-        );
-    }
-}
-
-#[test]
-fn lens_conditioning_shapes_fall_back_to_torch() {
-    // Lens is pure T2I (the port has no img2img/edit/reference/ControlNet), so every conditioning
-    // shape is refused and remains queued — quant/LoRA being allowed does not widen this.
-    let cases = [
-        json!({ "mode": "edit_image", "sourceAssetId": "a" }),
-        json!({ "referenceAssetId": "a" }),
-        json!({ "maskAssetId": "m" }),
-        json!({ "advanced": { "poses": [{ "id": "pose_1" }] } }),
-    ];
-    for model in ["lens", "lens_turbo"] {
-        for case in &cases {
-            assert!(
-                !image_request_candle_eligible(model, &object(case.clone())),
-                "{model} conditioning shape must fall back to torch: {case}"
-            );
-        }
     }
 }
 
@@ -5211,18 +5187,20 @@ fn quant_message_split_did_not_move_the_routing_decision() {
     }
 }
 
-/// A user LoRA on a candle family with no adapter lane is its own cause — not a "conditioned
-/// shape". `boogu_image` is quant-capable but adapter-less (`CANDLE_QUANT_MODELS`, not the
-/// quant+LoRA set), so the adapter half of the gate alone refuses it.
+/// A user LoRA has its own refusal on SenseNova-U1, whose Candle lane supports packed tiers
+/// and has no inference adapter route.
 #[test]
 fn lora_on_a_candle_family_with_no_adapter_lane_is_named_separately() {
     let job = image_generate_job(json!({
         "projectId": "project_1",
-        "model": "boogu_image",
+        "model": "sensenova_u1_8b",
         "prompt": "a red fox",
         "mode": "text_to_image",
         "loras": [{ "id": "lora_1", "scale": 0.8 }]
     }));
+    let mut plain = job.clone();
+    plain.payload.remove("loras");
+    assert!(image_job_is_candle_eligible(&plain));
     assert!(
         !image_job_is_candle_eligible(&job),
         "routing is unchanged: an adapter-less family still refuses a LoRA"
@@ -5241,6 +5219,31 @@ fn lora_on_a_candle_family_with_no_adapter_lane_is_named_separately() {
         !message.contains("quant tier"),
         "the message must not blame a quant tier the payload never asked for: {message}"
     );
+}
+
+#[test]
+fn retired_image_models_have_no_backend_port_recommendation() {
+    for model in ["boogu_image", "lens_turbo", "mage_flow_edit"] {
+        let job = image_generate_job(json!({ "model": model, "prompt": "a red fox" }));
+        let expected = crate::model_family::retired_image_detail(model).unwrap();
+        let mut with_lossy_attention = job.clone();
+        with_lossy_attention.payload.insert(
+            "advanced".to_owned(),
+            json!({ "lossyAttention": { "int8": {} } }),
+        );
+        for result in [
+            candle_supported(&job),
+            mac_rust_supported(&job),
+            candle_supported(&with_lossy_attention),
+            mac_rust_supported(&with_lossy_attention),
+        ] {
+            let reason = result.expect_err("retired models cannot be routed");
+            assert_eq!(reason.model.as_deref(), Some(model));
+            assert_eq!(reason.feature, "retired model");
+            assert_eq!(reason.detail, expected);
+            assert!(reason.suggested_epic.is_none());
+        }
+    }
 }
 
 /// An edit/inpaint carrier on a family with no candle edit lane keeps a conditioning-flavored
@@ -5380,6 +5383,21 @@ fn phases_are_blamed_before_quant_because_the_gate_refuses_them_first() {
     );
 }
 
+#[test]
+fn builtin_krea_raw_phase_gap_describes_the_supported_lane() {
+    let mut payload = json!({
+        "model": "krea_2_raw",
+        "mode": "text_to_image",
+        "advanced": {"mlxQuantize": 4, "phases": [{"steps": 4}], "usePid": true}
+    });
+    let reason = candle_supported(&image_generate_job(payload.clone())).unwrap_err();
+    assert!(reason.feature.contains("Krea 2 Raw multi-phase"));
+    assert!(reason.detail.contains("from pure noise"));
+    assert!(reason.detail.contains("PiD"));
+    payload["advanced"]["usePid"] = json!(false);
+    assert!(candle_supported(&image_generate_job(payload)).is_ok());
+}
+
 /// Reviewer repro 2. The gate's reference-only-mode refusal applies ONLY to the families that
 /// reserve those modes for a specialized lane (flux2_* / qwen_image_edit* / sensenova_u1_8b*). On
 /// `flux_schnell` has no reserved `style_variations` mode and q4 is admitted, so the same payload
@@ -5460,7 +5478,7 @@ fn the_reported_cause_walks_the_gate_order_as_each_cause_is_peeled_off() {
             json!({
                 "prompt": "p",
                 "mode": "edit_image",
-                "sourceAssetId": "asset_1",
+                "maskAssetId": "asset_1",
                 "loras": [{ "id": "lora_1" }],
                 "advanced": {
                     "poses": [{ "id": "pose_1" }],
@@ -5473,7 +5491,7 @@ fn the_reported_cause_walks_the_gate_order_as_each_cause_is_peeled_off() {
             json!({
                 "prompt": "p",
                 "mode": "text_to_image",
-                "sourceAssetId": "asset_1",
+                "maskAssetId": "asset_1",
                 "loras": [{ "id": "lora_1" }],
                 "advanced": {
                     "poses": [{ "id": "pose_1" }],
@@ -5521,10 +5539,10 @@ fn the_reported_cause_walks_the_gate_order_as_each_cause_is_peeled_off() {
         }))
     ));
 
-    // `boogu_image` is the mirror family — quant-capable, adapter-less — so its peel is what pins
-    // the user-LoRA check's position between the carrier check and the pose check.
+    // SenseNova-U1 is quant-capable and has no adapter lane. It pins the LoRA check between the
+    // carrier and pose checks.
     let (feature, _) = candle_gap(
-        "boogu_image",
+        "sensenova_u1_8b",
         json!({
             "prompt": "p",
             "mode": "text_to_image",
@@ -5535,7 +5553,7 @@ fn the_reported_cause_walks_the_gate_order_as_each_cause_is_peeled_off() {
     );
     assert!(feature.contains("conditioning carrier"), "{feature}");
     let (feature, _) = candle_gap(
-        "boogu_image",
+        "sensenova_u1_8b",
         json!({
             "prompt": "p",
             "mode": "text_to_image",
@@ -5545,7 +5563,7 @@ fn the_reported_cause_walks_the_gate_order_as_each_cause_is_peeled_off() {
     );
     assert!(feature.contains("LoRA"), "{feature}");
     let (feature, _) = candle_gap(
-        "boogu_image",
+        "sensenova_u1_8b",
         json!({
             "prompt": "p",
             "mode": "text_to_image",
@@ -5821,7 +5839,7 @@ fn a_derivation_download_needs_the_audio_lane_and_an_ordinary_one_does_not() {
 
 /// sc-25680: Iris-3B routes to the generic Candle txt2img lane for plain text-to-image and refuses
 /// EXACTLY the list the MLX arm refuses (`iris_routes_plain_text_to_image_only` in the MLX tests) —
-/// the candle gate delegates to `iris_mlx_eligible`, and this pins both the delegation and the claim.
+/// the candle gate delegates to the resolved-facts Iris predicate, and this pins the claim.
 #[test]
 fn iris_routes_to_candle_for_plain_text_to_image_only() {
     use crate::jobs_store::routing::gaps::classify_candle_image_gap;
@@ -6110,6 +6128,116 @@ fn flux3_publisher_tiers_require_the_worker_device_marker() {
     }
 }
 
+/// SW-6135: a Krea 2 Turbo W4A8 job (by `advanced.quantTier` or top-level `variant`, generate or
+/// edit) requires the `w4a8` device marker, so an otherwise compatible pre-sm_80 worker leaves it
+/// queued for one whose GPU clears the floor. Other Krea tiers keep the job-type capability.
+#[test]
+fn krea_w4a8_jobs_require_the_w4a8_worker_marker() {
+    let generate = |payload: Value| image_generate_job(payload);
+    let edit = |payload: Value| {
+        let mut job = image_generate_job(payload);
+        job.job_type = JobType::ImageEdit;
+        job
+    };
+    let base = |extra: Value| {
+        let mut payload = json!({"model": "krea_2_turbo", "mode": "text_to_image", "prompt": "p"});
+        for (key, value) in extra.as_object().unwrap() {
+            payload[key] = value.clone();
+        }
+        payload
+    };
+    let with_marker = |marker: &'static str, job_cap: &'static str| {
+        let mut caps = CANDLE_CAPS.to_vec();
+        caps.push(job_cap);
+        caps.push(marker);
+        gpu_worker(&caps)
+    };
+    let without_marker = |job_cap: &'static str| {
+        let mut caps = CANDLE_CAPS.to_vec();
+        caps.push(job_cap);
+        gpu_worker(&caps)
+    };
+    for (job, job_cap) in [
+        (
+            generate(base(json!({"advanced": {"quantTier": "w4a8"}}))),
+            "image_generate",
+        ),
+        (
+            generate(base(json!({"variant": " W4A8 "}))),
+            "image_generate",
+        ),
+        (
+            edit(base(
+                json!({"mode": "edit_image", "sourceAssetId": "a", "variant": "w4a8"}),
+            )),
+            "image_edit",
+        ),
+    ] {
+        assert!(
+            !worker_supports_job(&without_marker(job_cap), &job),
+            "a pre-sm_80 worker must not claim {:?}",
+            job.payload
+        );
+        assert!(
+            worker_supports_job(&with_marker("w4a8", job_cap), &job),
+            "an sm_80+ worker claims {:?}",
+            job.payload
+        );
+        // Another tier's device marker does not stand in for this one.
+        assert!(!worker_supports_job(
+            &with_marker("int8_convrot", job_cap),
+            &job
+        ));
+    }
+    // Every other Krea tier, and a top-level variant that names another tier, needs no marker.
+    for extra in [
+        json!({}),
+        json!({"advanced": {"mlxQuantize": 4}}),
+        json!({"advanced": {"convRot": true}}),
+        json!({"variant": "q8", "advanced": {"quantTier": "w4a8"}}),
+    ] {
+        assert!(
+            worker_supports_job(
+                &without_marker("image_generate"),
+                &generate(base(extra.clone()))
+            ),
+            "{extra}"
+        );
+    }
+}
+
+/// SW-7102: a MiniMax-H3-Image prompt expansion the API froze to the NVFP4 tier needs BOTH the
+/// `prompt_refine` provider and the NVFP4 device marker, so neither a pre-Blackwell worker nor a
+/// Blackwell worker without the text provider claims it; every other tier (and every other refine
+/// task) needs only `prompt_refine`.
+#[test]
+fn an_nvfp4_prompt_expansion_requires_the_nvfp4_worker_marker() {
+    let refine = |payload: Value| {
+        let mut job = image_generate_job(payload);
+        job.job_type = JobType::PromptRefine;
+        job
+    };
+    let expand = |tier: &str| {
+        refine(json!({"task": "minimax_h3_image_expand", "prompt": "p", "peTier": tier}))
+    };
+    let plain = gpu_worker(&["gpu", "candle", "prompt_refine"]);
+    let blackwell = gpu_worker(&["gpu", "candle", "prompt_refine", "nvfp4"]);
+    // The NVFP4 marker comes from compute capability alone: a Blackwell worker without the
+    // linked text provider must not claim an expansion either.
+    let no_provider = gpu_worker(&["gpu", "candle", "nvfp4"]);
+    assert!(!worker_supports_job(&plain, &expand("nvfp4")));
+    assert!(!worker_supports_job(&no_provider, &expand("nvfp4")));
+    assert!(worker_supports_job(&blackwell, &expand("nvfp4")));
+    for tier in ["q4", "q8", "bf16"] {
+        assert!(worker_supports_job(&plain, &expand(tier)), "{tier}");
+    }
+    // `peTier` means nothing to another refine task.
+    assert!(worker_supports_job(
+        &plain,
+        &refine(json!({"task": "refine", "prompt": "p", "peTier": "nvfp4"}))
+    ));
+}
+
 /// sc-26235: one public request contract, two native lanes. Removing either the Candle catalog
 /// row or its family-specific refusal must fail this test.
 #[test]
@@ -6187,7 +6315,7 @@ fn flux3_candle_routes_base_distilled_and_lora_but_refuses_unimplemented_carrier
 
 /// sc-24214: Supra2-IMG routes to the generic Candle txt2img lane for plain 256x256 text-to-image and
 /// refuses EXACTLY the list the MLX arm refuses (`supra2_routes_plain_text_to_image_only` in the MLX
-/// tests) — the candle gate delegates to `supra2_mlx_eligible`, and this pins both the delegation and
+/// tests) — the candle gate delegates to the resolved-facts Supra2 predicate, and this pins the delegation and
 /// the claim. Same engine id on both lanes, so the off-Mac worker claims the very request a Mac does.
 #[test]
 fn supra2_routes_to_candle_for_plain_text_to_image_only() {
@@ -6287,4 +6415,99 @@ fn supra2_routes_to_candle_for_plain_text_to_image_only() {
         ),
         None
     );
+}
+
+/// SW-7100 / SW-7101: a MiniMax-H3-Image job routes to the Candle worker — text-to-image (with a
+/// tier carrier and LoRAs) on the generic txt2img lane, an ordered-reference edit (1..=16) on
+/// `CandleImageLane::MinimaxH3ImageEdit` — and the Candle lane refuses exactly the carriers the
+/// MLX arm refuses, named by the MiniMax-H3-Image check when no generic check owns them.
+#[test]
+fn minimax_h3_image_routes_to_candle_for_text_to_image() {
+    use crate::jobs_store::routing::gaps::classify_candle_image_gap;
+    use crate::jobs_store::routing::mlx::image_request_mlx_eligible;
+
+    assert!(CANDLE_ROUTED_MODELS.contains(&"minimax_h3_image"));
+    assert!(candle_family_serves_quant("minimax_h3_image"));
+    assert!(candle_family_serves_lora("minimax_h3_image"));
+    assert!(candle_family_serves_quant_lora("minimax_h3_image"));
+    let eligible =
+        |payload: Value| image_request_candle_eligible("minimax_h3_image", &object(payload));
+    let normalized = json!({
+        "model": "minimax_h3_image",
+        "mode": "text_to_image",
+        "sourceAssetId": null,
+        "referenceAssetId": null,
+        "maskAssetId": null,
+        "loras": [],
+        "hiresFix": { "enabled": false }
+    });
+    assert!(eligible(normalized));
+    assert!(eligible(
+        json!({ "model": "minimax_h3_image", "advanced": { "quantTier": "q4" } })
+    ));
+    assert!(eligible(json!({
+        "model": "minimax_h3_image",
+        "loras": [{ "id": "l", "weight": 0.8 }],
+        "advanced": { "mlxQuantize": 8 }
+    })));
+    let candle = gpu_worker(CANDLE_CAPS);
+    assert!(worker_supports_job(
+        &candle,
+        &image_generate_job(json!({ "model": "minimax_h3_image", "prompt": "a lighthouse" }))
+    ));
+    // The edit: claimed by its own lane, one to sixteen ordered references, LoRAs included.
+    for count in [1usize, 2, 16] {
+        let ids: Vec<String> = (1..=count).map(|i| format!("ref{i}")).collect();
+        let payload = json!({
+            "model": "minimax_h3_image",
+            "mode": "edit_image",
+            "prompt": "<Picture 1> wearing the hat from <Picture 2>",
+            "referenceAssetIds": ids,
+            "loras": [{ "id": "l", "weight": 0.8 }],
+        });
+        for job in [
+            image_edit_job(payload.clone()),
+            image_generate_job(payload.clone()),
+        ] {
+            assert_eq!(
+                image_job_candle_lane(&job),
+                Some(CandleImageLane::MinimaxH3ImageEdit),
+                "{payload}"
+            );
+            assert!(worker_supports_job(&candle, &job), "{payload}");
+        }
+    }
+    for refused in [
+        json!({ "mode": "image_to_image", "sourceAssetId": "a" }),
+        json!({ "mode": "edit_image", "referenceAssetIds": [""] }),
+        json!({ "controls": [{}] }),
+        json!({ "hiresFix": { "enabled": true } }),
+    ] {
+        let mut payload = refused.clone();
+        payload["model"] = json!("minimax_h3_image");
+        assert!(!eligible(payload.clone()), "candle must refuse {refused}");
+        assert!(
+            !image_request_mlx_eligible("minimax_h3_image", &object(payload.clone())),
+            "the MLX lane refuses {refused} too"
+        );
+        assert!(
+            !worker_supports_job(&candle, &image_generate_job(payload.clone())),
+            "the candle worker must not claim {refused}"
+        );
+        let reason = classify_candle_image_gap(&object(payload));
+        assert!(
+            !reason.feature.contains("unsupported image model"),
+            "{refused}: {reason:?}"
+        );
+    }
+    for h3_only in [
+        json!({ "model": "minimax_h3_image", "controls": [{}] }),
+        json!({ "model": "minimax_h3_image", "hiresFix": { "enabled": true } }),
+    ] {
+        assert_eq!(
+            candle_image_first_refusal("minimax_h3_image", &object(h3_only.clone())),
+            Some(CandleImageRefusal::MinimaxH3ImageSurface),
+            "{h3_only}"
+        );
+    }
 }

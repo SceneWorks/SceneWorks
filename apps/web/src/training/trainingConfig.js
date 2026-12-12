@@ -29,13 +29,12 @@ import {
   irisTaskOptionsSnapshot,
   irisTaskRequestKeys,
   irisTaskValidation,
-  microStepMultiple,
 } from "./irisTaskOptions.js";
 
 // Advanced keys a depth / restoration run refuses when present (previews are dataset items, no
 // prompt or sampler; the depth run is a full fine-tune).
 const IRIS_TASK_UNREAD_KEYS = [
-  "samplePrompts", "sampleSteps", "sampleGuidanceScale", "sampleCount", "timestepType", "timestepBias", "loraTargetModules",
+  "samplePrompts", "sampleSteps", "sampleGuidanceScale", "sampleCount", "timestepType", "timestepBias", "loraTargetModules", "captionDropoutRate",
 ];
 
 export const defaultGpuOptions = ["auto"];
@@ -483,7 +482,7 @@ export const optimizerLabels = {
 // (LyCORIS Kronecker) is offered only on targets whose `limits.networkTypes`
 // advertise it (epic 2193).
 // `full` is not an adapter at all (sc-14056): it trains every base weight and writes a fine-tuned
-// checkpoint. Only Mage-Flow targets advertise it in `limits.networkTypes`.
+// checkpoint. Targets advertise this through `limits.networkTypes`.
 export const networkTypeLabels = {
   lora: "LoRA",
   lokr: "LoKr (LyCORIS Kronecker)",
@@ -497,34 +496,81 @@ export const qualityPresetLabels = {
   conservative: "Conservative",
   low_vram: "Low VRAM",
 };
-// Versions of the ostris de-distill training adapter (Z-Image-Turbo only). The
-// worker maps these to the matching repo file; legacy "v2-default" normalizes to v2.
-export const trainingAdapterVersionOptions = ["v1", "v2"];
-// The one de-distill adapter repo the worker resolves (sceneworks_core training_adapter).
+// The de-distill training adapters the worker resolves, keyed by repo (sceneworks_core
+// training_adapter::TRAINING_ADAPTER_FAMILIES, sc-25213 / SW-F369). Each names its versions →
+// catalog model, the version a blank selection means, and the legacy spellings of that default
+// (the Z-Image presets' "v2-default"). The API binds each adapter to its own base's targets.
 export const ZIMAGE_TURBO_TRAINING_ADAPTER_REPO = "ostris/zimage_turbo_training_adapter";
-
-// The catalog model a draft's de-distill adapter selection needs installed (sc-25213), or null
-// when the draft names none. Mirrors the worker's mapping: v1 → the v1 file; v2, the presets'
-// legacy "v2-default" and blank → v2. An unknown repo/version maps to null here — the API
-// refuses it as a field error at submit, so there is nothing to offer for download.
-export function trainingAdapterModelId(configDraft) {
-  const repo = asText(configDraft?.trainingAdapterRepo).trim();
-  if (!repo) return null;
-  if (repo !== ZIMAGE_TURBO_TRAINING_ADAPTER_REPO) return null;
-  const version = asText(configDraft?.trainingAdapterVersion).trim().toLowerCase();
-  if (version === "v1") return "zimage_turbo_training_adapter_v1";
-  if (version === "" || version === "v2" || version === "v2-default") return "zimage_turbo_training_adapter_v2";
-  return null;
-}
-export const trainingAdapterVersionLabels = {
-  v1: "v1 — stable (smaller)",
-  v2: "v2 — experimental (heavier de-distill)",
+// MiniMax-H3-Image: ostris' adapter (the one ai-toolkit trains this model with) is the presets'
+// default; the Fizgig adapter stays selectable for drafts and presets that name it.
+export const MINIMAX_H3_OSTRIS_TRAINING_ADAPTER_REPO = "ostris/minimax_h3_training_adapter";
+export const MINIMAX_H3_IMAGE_TRAINING_ADAPTER_REPO = "ShootTheSound/Fizgig-MiniMax-H3-Image-Training-Adapter";
+export const trainingAdapters = {
+  [ZIMAGE_TURBO_TRAINING_ADAPTER_REPO]: {
+    feature: "Z-Image-Turbo LoRA training",
+    title:
+      "ostris de-distill adapter for the step-distilled Z-Image-Turbo base. Fused in for training, removed at inference. v1 is stable; v2 is a heavier, experimental de-distill.",
+    defaultVersion: "v2",
+    defaultAliases: ["v2-default"],
+    versions: {
+      v1: { modelId: "zimage_turbo_training_adapter_v1", label: "v1 — stable (smaller)" },
+      v2: { modelId: "zimage_turbo_training_adapter_v2", label: "v2 — experimental (heavier de-distill)" },
+    },
+  },
+  [MINIMAX_H3_OSTRIS_TRAINING_ADAPTER_REPO]: {
+    feature: "MiniMax-H3-Image LoRA training",
+    title:
+      "ostris de-distill adapter for the 6-step distilled MiniMax-H3-Image base — the one ai-toolkit trains this model with. Applied at strength 1.0 for training, removed at inference.",
+    defaultVersion: "v1",
+    defaultAliases: [],
+    versions: {
+      v1: { modelId: "minimax_h3_image_ostris_training_adapter_v1", label: "v1 — ostris / ai-toolkit (rank 16)" },
+    },
+  },
+  [MINIMAX_H3_IMAGE_TRAINING_ADAPTER_REPO]: {
+    feature: "MiniMax-H3-Image LoRA training",
+    title:
+      "Fizgig de-distill adapter for the 6-step distilled MiniMax-H3-Image base. Applied at strength 1.0 for training, removed at inference.",
+    defaultVersion: "v1",
+    defaultAliases: [],
+    versions: {
+      v1: { modelId: "minimax_h3_image_training_adapter_v1", label: "v1 — Fizgig (rank 16)" },
+    },
+  },
 };
+
+// The adapter a draft's trainingAdapterRepo names, or null (none, or a repo the worker does not
+// resolve — the API refuses that as a field error at submit).
+export function trainingAdapterFor(configDraft) {
+  const repo = asText(configDraft?.trainingAdapterRepo).trim();
+  return Object.hasOwn(trainingAdapters, repo) ? trainingAdapters[repo] : null;
+}
+
+// The versions the picker offers for the draft's adapter (empty when it names none).
+export function trainingAdapterVersionOptions(configDraft) {
+  return Object.keys(trainingAdapterFor(configDraft)?.versions ?? {});
+}
+
+// The catalog model a draft's de-distill adapter selection needs installed, or null when the draft
+// names none. Mirrors the worker's mapping: a listed version → its file; blank or a legacy default
+// spelling → the repo's default. An unknown repo/version maps to null here — the API refuses it as
+// a field error at submit, so there is nothing to offer for download.
+export function trainingAdapterModelId(configDraft) {
+  const adapter = trainingAdapterFor(configDraft);
+  if (!adapter) return null;
+  let version = asText(configDraft?.trainingAdapterVersion).trim().toLowerCase();
+  if (version === "" || adapter.defaultAliases.includes(version)) version = adapter.defaultVersion;
+  return Object.hasOwn(adapter.versions, version) ? adapter.versions[version].modelId : null;
+}
 
 function cloneJson(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
 }
 
+// The workflow's video/audio plan. Both LTX-2.5 trainers refuse any probability, temporal
+// boundary, spatial region or reference scale factor other than the workflow's own (SW-7507), so
+// those always come from the plan; only a condition's tensor key (which names the tensor in the
+// prepared dataset) carries over from `previousVideo` / `previousAudio`.
 export function ltx25WorkflowPlan(target, workflow, previousVideo = null, previousAudio = null) {
   const plans = target?.ui?.ltxWorkflowPlans ?? {};
   const canonical = plans[workflow] ?? plans[target?.defaults?.advanced?.ltxWorkflow];
@@ -535,7 +581,7 @@ export function ltx25WorkflowPlan(target, workflow, previousVideo = null, previo
       isGenerated: next.isGenerated,
       conditions: next.conditions.map((entry) => {
         const old = previous?.conditions?.find((candidate) => candidate?.type === entry.type);
-        return old ? { ...entry, ...old, type: entry.type } : { ...entry };
+        return Object.hasOwn(old ?? {}, "tensorKey") ? { ...entry, tensorKey: old.tensorKey } : { ...entry };
       }),
     };
   };
@@ -633,6 +679,31 @@ function ltxModalitySnapshot(modality) {
 
 export function rangeOptions(limits, key) {
   return Array.isArray(limits?.[key]) ? limits[key] : [];
+}
+
+// SW-7103: the base-model tier a MiniMax-H3-Image run trains over (`advanced.baseTier`). Offered
+// only on targets that advertise `limits.baseTiers`; "auto" trains the densest installed tier.
+export const baseTierLabels = {
+  auto: "Auto (densest installed)",
+  bf16: "bf16 (full precision)",
+  q8: "Q8 (8-bit, frozen)",
+  q4: "Q4 (4-bit, frozen)",
+};
+
+export function baseTierLabel(value) {
+  return baseTierLabels[value] ?? value;
+}
+
+// The `advanced.baseTier` a snapshot sends: the draft's choice where the target advertises tiers,
+// otherwise nothing (no other target takes the key, and the API refuses it there).
+export function baseTierSnapshot(target, draftValue) {
+  if (!rangeOptions(target?.limits, "baseTiers").length) return undefined;
+  return asText(draftValue).trim() || "auto";
+}
+
+// Whether an optimizer name is Prodigy, the only optimizer `optimizerDCoef` applies to (SW-7507).
+export function isProdigyOptimizer(value) {
+  return ["prodigy", "prodigyopt"].includes(asText(value).trim().toLowerCase().replace(/[^a-z0-9]/g, ""));
 }
 
 export function optimizerLabel(value) {
@@ -777,13 +848,18 @@ export function configDraftFromTarget(target, dataset, gpuOptions, triggerPhrase
     rank: numericDraft(defaults.rank),
     alpha: numericDraft(defaults.alpha),
     networkType: asText(advanced.networkType || "lora"),
+    // SW-7103: MiniMax-H3-Image's base tier ("auto" = densest installed); ignored elsewhere.
+    baseTier: asText(advanced.baseTier || "auto"),
     // LoKr block-decomposition factor; -1 = auto. Only consumed when networkType
     // is lokr (the worker ignores it otherwise).
     decomposeFactor: numericDraft(advanced.decomposeFactor ?? -1),
     // Line-separated literal native target paths. Empty means the native all-projection
     // default; no aliases or case folding occur in the Studio.
     loraTargetModules: loraTargetModulesDraft(advanced.loraTargetModules),
+    captionDropoutRate: numericDraft(advanced.modelOptions?.caption_dropout_rate),
     optimizer: asText(defaults.optimizer),
+    // Prodigy's d_coef (SW-7507): empty = the trainer default of 1. A preset may seed it.
+    optimizerDCoef: numericDraft(advanced.optimizerDCoef),
     learningRate: numericDraft(defaults.learningRate),
     weightDecay: numericDraft(advanced.weightDecay),
     lrScheduler: asText(advanced.lrScheduler || "constant"),
@@ -1069,6 +1145,7 @@ export function configValidation(
   // basic grid (steps, saveEvery) or the Advanced disclosure (the rest, including
   // batchSize and gradientAccumulation as of sc-10689) — so every error names a field
   // the user can reach and clear, which is the epic's premise (10644 R5).
+  // Rust checks target-advertised ranges and resolution choices after this draft becomes a request.
   for (const [field, label] of [
     ["rank", "Rank"],
     ["alpha", "Alpha"],
@@ -1082,12 +1159,8 @@ export function configValidation(
     const value = numberFromDraft(configDraft[field]);
     if (!value || value <= 0) {
       issues.push(issue.error(field, `${label} must be greater than zero`));
-    } else if ((["rank", "steps", "resolution", "batchSize", "gradientAccumulation", "saveEvery"].includes(field) || (field === "alpha" && Array.isArray(selectedTarget?.limits?.alpha))) && (!Number.isSafeInteger(value) || value > 0xffffffff)) {
+    } else if (["rank", "steps", "resolution", "batchSize", "gradientAccumulation", "saveEvery"].includes(field) && (!Number.isSafeInteger(value) || value > 0xffffffff)) {
       issues.push(issue.error(field, `${label} must be a whole number no greater than 4294967295`));
-    } else if (Array.isArray(selectedTarget?.limits?.[field]) && ["rank", "alpha", "steps", "batchSize"].includes(field) && (value < selectedTarget.limits[field][0] || value > selectedTarget.limits[field][1])) {
-      issues.push(issue.error(field, `${label} must be between ${selectedTarget.limits[field][0]} and ${selectedTarget.limits[field][1]}`));
-    } else if (field === "resolution" && Array.isArray(selectedTarget?.limits?.resolutions) && !selectedTarget.limits.resolutions.includes(value)) {
-      issues.push(issue.error(field, `${label} must be one of ${selectedTarget.limits.resolutions.join(", ")}`));
     } else if (field === "alpha" && selectedTarget?.kernel === "moss_image_lora") {
       const nativeAlpha = Math.fround(value);
       if (!Number.isFinite(nativeAlpha) || nativeAlpha <= 0) {
@@ -1101,6 +1174,13 @@ export function configValidation(
       issues.push(issue.error("seed", "Seed must be zero or a positive whole number"));
     } else if (Number.isNaN(seed)) {
       issues.push(issue.error("seed", "This browser cannot represent that seed exactly; choose a smaller integer or submit the exact i64 through the API"));
+    }
+  }
+  // Prodigy's d_coef: optional; when set, a positive finite number (the trainer refuses others).
+  if (isProdigyOptimizer(configDraft.optimizer) && String(configDraft.optimizerDCoef ?? "").trim()) {
+    const dCoef = numberFromDraft(configDraft.optimizerDCoef);
+    if (!Number.isFinite(dCoef) || dCoef <= 0 || !Number.isFinite(Math.fround(dCoef))) {
+      issues.push(issue.error("optimizerDCoef", "Prodigy d_coef must be a number greater than 0"));
     }
   }
   // Weight noising: optional, but when set it must sit inside the API's bound (same max, E6),
@@ -1197,31 +1277,14 @@ export function configValidation(
       ),
     );
   }
-  // Micro-step fields (Iris, sc-25685): the trainer lands checkpoints, previews and the warmup on
-  // optimizer-step boundaries, so each must be a whole number of accumulation windows. The API
-  // refuses the same request with a typed `NotMultipleOf` 400.
-  // A restoration step is a generator window plus a critic window: multiples of 2 × accumulation.
-  const microStepFields = selectedTarget?.limits?.microStepFields;
-  const accumulation = numberFromDraft(configDraft.gradientAccumulation);
-  const multiple = Number.isInteger(accumulation) ? microStepMultiple(selectedTarget, accumulation) : 0;
-  if (Array.isArray(microStepFields) && multiple > 1) {
-    const unit = multiple === accumulation
-      ? `the gradient accumulation (${accumulation})`
-      : `2 × the gradient accumulation (${multiple}) — one step is a generator window plus a critic window`;
-    for (const field of microStepFields) {
-      const value = numberFromDraft(configDraft[field]);
-      if (value !== null && value % multiple !== 0) {
-        issues.push(issue.error(field, `${microStepFieldLabels[field] ?? optionLabel(field)} must be a multiple of ${unit}`));
-      }
+  // Rust checks micro-step alignment and the target's sample-count range after serialization.
+  for (const field of selectedTarget?.limits?.microStepFields ?? []) {
+    if (String(configDraft[field] ?? "").trim() && numberFromDraft(configDraft[field]) === null) {
+      issues.push(issue.error(field, `${optionLabel(field)} must be a number`));
     }
   }
-  const sampleCountRange = selectedTarget?.limits?.sampleCount;
-  if (Array.isArray(sampleCountRange) && sampleCountRange.length === 2) {
-    const sampleCount = numberFromDraft(configDraft.sampleCount);
-    const [min, max] = sampleCountRange.map(Number);
-    if (sampleCount !== null && (!Number.isInteger(sampleCount) || sampleCount < min || sampleCount > max)) {
-      issues.push(issue.error("sampleCount", `Sample count must be a whole number between ${min} and ${max}`));
-    }
+  if (String(configDraft.sampleCount ?? "").trim() && numberFromDraft(configDraft.sampleCount) === null) {
+    issues.push(issue.error("sampleCount", "Sample count must be a number"));
   }
   if (objective === "generation") {
     issues.push(...irisValidation(configDraft));
@@ -1243,36 +1306,29 @@ export function configValidation(
     if (!workflows.includes(configDraft.ltxWorkflow)) {
       issues.push(issue.error("ltxWorkflow", "Choose a supported LTX-2.5 workflow"));
     }
-    const missingPrepared = (activeDataset?.items ?? []).filter(
-      (item) => !String(item?.ltxPreparedBundlePath ?? "").trim(),
+    const clipBuild = activeDataset?.catalogMaterialization;
+    const preparesSavedClips =
+      activeDataset?.modality === "video" && clipBuild?.mode === "kept-local-videos" &&
+      clipBuild?.videoProfile?.target === "ltx25" &&
+      ["t2v_lora", "i2v_lora"].includes(configDraft.ltxWorkflow) &&
+      ![configDraft.ltxVideo, configDraft.ltxAudio].some((modality) =>
+        modality?.conditions?.some((condition) => String(condition?.tensorKey ?? "").trim()),
+      );
+    const missingPrepared = (activeDataset?.items ?? []).filter((item) =>
+      !String(item?.ltxPreparedBundlePath ?? "").trim() &&
+      !(preparesSavedClips && item?.videoSource?.hasAudio === true &&
+        clipBuild?.selectedRecordIds?.includes(item.id) && item?.contentHash),
     );
     if (missingPrepared.length) {
       issues.push(issue.error(null, `Attach an LTX prepared bundle to all ${missingPrepared.length} unprepared dataset item(s).`));
     }
-    for (const modality of [configDraft.ltxVideo, configDraft.ltxAudio].filter(Boolean)) {
+    // Every other condition value is the workflow's own (ltx25WorkflowPlan); the tensor key is the
+    // one the user edits.
+    const ltxPlan = ltx25WorkflowPlan(selectedTarget, configDraft.ltxWorkflow, configDraft.ltxVideo, configDraft.ltxAudio);
+    for (const modality of [ltxPlan?.video, ltxPlan?.audio].filter(Boolean)) {
       for (const condition of modality.conditions ?? []) {
-        const probability = Number(condition.probability);
-        if (!Number.isFinite(probability) || probability < 0 || probability > 1) {
-          issues.push(issue.error("ltxWorkflow", "LTX condition probability must be between 0 and 1"));
-        }
         if (["mask", "reference"].includes(condition.type) && !String(condition.tensorKey ?? "").trim()) {
           issues.push(issue.error("ltxWorkflow", `${optionLabel(condition.type)} conditions require a tensor key`));
-        }
-        if (["prefix", "suffix"].includes(condition.type) && Number(condition.temporalBoundary) <= 0) {
-          issues.push(issue.error("ltxWorkflow", "LTX temporal boundaries must be greater than zero"));
-        }
-        if (condition.type === "spatialCrop") {
-          const region = Array.isArray(condition.spatialRegion)
-            ? condition.spatialRegion.map(Number)
-            : String(condition.spatialRegion ?? "").split(",").map((part) => Number(part.trim()));
-          if (region.length !== 4 || region.some((value) => !Number.isFinite(value)) || region[2] <= region[0] || region[3] <= region[1]) {
-            issues.push(issue.error("ltxWorkflow", "LTX spatial regions require y1,x1,y2,x2 with positive area"));
-          }
-        }
-        for (const scale of [condition.spatialScaleFactor, condition.temporalScaleFactor]) {
-          if (scale !== undefined && scale !== "" && Number(scale) <= 0) {
-            issues.push(issue.error("ltxWorkflow", "LTX condition scale factors must be greater than zero"));
-          }
         }
       }
     }
@@ -1280,13 +1336,6 @@ export function configValidation(
   }
   return issues;
 }
-
-const microStepFieldLabels = {
-  steps: "Steps",
-  saveEvery: "Checkpoint cadence",
-  sampleEvery: "Sample cadence",
-  lrWarmupSteps: "LR warmup steps",
-};
 
 export function samplePromptsFromTrigger(triggerWord) {
   const trigger = String(triggerWord ?? "").trim() || "the trained subject";
@@ -1355,6 +1404,7 @@ export function trainingConfigSnapshot({ activeDataset, configDraft, selectedPre
     ...defaultAdvanced,
     ...(selectedTarget?.family === "flux3" ? { flux3: flux3Value(configDraft.flux3) } : {}),
     networkType,
+    baseTier: baseTierSnapshot(selectedTarget, configDraft.baseTier),
     // LoKr factor only matters for lokr; omit it otherwise so lora jobs stay clean.
     decomposeFactor: networkType === "lokr" ? numberFromDraft(configDraft.decomposeFactor) : undefined,
     // Explicit edits override preset defaults, including an empty module list (all)
@@ -1363,7 +1413,15 @@ export function trainingConfigSnapshot({ activeDataset, configDraft, selectedPre
       loraTargetModules: loraTargetModulesSnapshot(configDraft.loraTargetModules),
       cacheLatents: configDraft.cacheLatents !== false,
       cacheTextEmbeddings: configDraft.cacheTextEmbeddings !== false,
+      modelOptions: {
+        ...(defaultAdvanced.modelOptions ?? {}),
+        ...(String(configDraft.captionDropoutRate ?? "").trim()
+          ? { caption_dropout_rate: numberFromDraft(configDraft.captionDropoutRate) }
+          : {}),
+      },
     } : {}),
+    // Prodigy's d_coef travels only with Prodigy (every other trainer refuses it); empty = default.
+    optimizerDCoef: isProdigyOptimizer(configDraft.optimizer) ? numberFromDraft(configDraft.optimizerDCoef) : undefined,
     weightDecay: numberFromDraft(configDraft.weightDecay),
     lrScheduler: asText(configDraft.lrScheduler).trim() || "constant",
     lrWarmupSteps: numberFromDraft(configDraft.lrWarmupSteps),

@@ -3,6 +3,32 @@
 use super::*;
 
 impl ProjectStore {
+    /// Keep both workspace locks in a stable order across the filesystem and index update.
+    pub fn move_training_dataset(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        destination_project_id: &str,
+        expected_version: u32,
+    ) -> ProjectStoreResult<TrainingDataset> {
+        if project_id == destination_project_id {
+            return Err(ProjectStoreError::BadRequest(
+                "Choose another workspace".to_owned(),
+            ));
+        }
+        let source = self.find_project_path(project_id)?;
+        let destination = self.find_project_path(destination_project_id)?;
+        let (_first_guard, _second_guard) =
+            crate::store_util::lock_two_project_files(&source, &destination);
+        TrainingDatasetStore::new(source).move_dataset(
+            project_id,
+            dataset_id,
+            &destination,
+            destination_project_id,
+            expected_version,
+        )
+    }
+
     pub fn list_training_datasets(
         &self,
         project_id: &str,
@@ -35,6 +61,27 @@ impl ProjectStore {
             items,
             extra,
             idempotency_key,
+            None,
+        )
+    }
+
+    pub fn create_training_dataset_from_protected_source(
+        &self,
+        project_id: &str,
+        input: TrainingDatasetCreateInput,
+        items: Vec<ExternalTrainingDatasetItemInput>,
+        extra: ExtraFields,
+        idempotency_key: &str,
+        source: &Path,
+    ) -> ProjectStoreResult<(TrainingDataset, bool)> {
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        TrainingDatasetStore::new(project_path).create_dataset_from_external(
+            project_id,
+            input,
+            items,
+            extra,
+            idempotency_key,
+            Some(source),
         )
     }
 
@@ -188,6 +235,31 @@ impl ProjectStore {
         TrainingDatasetStore::new(project_path).update_dataset(project_id, dataset_id, input)
     }
 
+    /// Add items after a dataset's current ones under the project lock (the Asset Library's
+    /// "add to dataset" action), so it cannot interleave with an editor save.
+    pub fn append_training_dataset_items(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        input: TrainingDatasetAppendItemsInput,
+    ) -> ProjectStoreResult<TrainingDatasetAppendItemsResult> {
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        TrainingDatasetStore::new(project_path).append_dataset_items(project_id, dataset_id, input)
+    }
+
+    /// Run the catalog's registered-source check only for a save that would remove owned media.
+    pub fn update_training_dataset_with_video_removal_check(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        input: TrainingDatasetUpdateInput,
+        check: impl FnOnce(&Path) -> ProjectStoreResult<()>,
+    ) -> ProjectStoreResult<TrainingDataset> {
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        TrainingDatasetStore::new(project_path.canonicalize()?)
+            .update_dataset_with_video_removal_check(project_id, dataset_id, input, check)
+    }
+
     /// Finalize an empty import against its observed revision under the same
     /// project lock as materialization and the dataset write.
     pub fn finalize_training_dataset_import(
@@ -238,6 +310,18 @@ impl ProjectStore {
             item_id,
             source_path,
         )
+    }
+
+    /// Detach a dataset item's LTX prepared bundle and delete the file installed for it (SW-7468).
+    pub fn remove_ltx_prepared_bundle(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        item_id: &str,
+    ) -> ProjectStoreResult<TrainingDataset> {
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        TrainingDatasetStore::new(project_path)
+            .remove_ltx_prepared_bundle(project_id, dataset_id, item_id)
     }
 
     /// Install or remove an Iris training sidecar of a dataset item (sc-25687 / sc-25688).
@@ -414,6 +498,18 @@ impl ProjectStore {
             item_id,
             source_path,
         )
+    }
+
+    /// Remove one image's subject mask, generated or uploaded (SW-7468). Locked wrapper over
+    /// [`TrainingDatasetStore::remove_subject_mask`].
+    pub fn remove_training_dataset_subject_mask(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        item_id: &str,
+    ) -> ProjectStoreResult<crate::training_subject_masks::SubjectMaskReport> {
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        TrainingDatasetStore::new(project_path).remove_subject_mask(project_id, dataset_id, item_id)
     }
 
     /// A dataset's subject-mask coverage (sc-2126). Locked wrapper over

@@ -299,8 +299,8 @@ fn aggregate(
 #[cfg(test)]
 mod harness {
     use super::*;
+    use crate::inference_runtime::mlx::utilities::face::FaceAnalysis;
     use gen_core::{Image, LoadSpec, WeightsSource};
-    use runtime_macos::providers::face::FaceAnalysis;
 
     use crate::image_jobs::{INSTANTID_ARCFACE_FILE, INSTANTID_SCRFD_FILE};
 
@@ -474,18 +474,20 @@ mod harness {
             )
         };
         let bundle = face_bundle_dir();
-        let scrfd =
-            runtime_macos::media::weights::Weights::from_file(bundle.join(INSTANTID_SCRFD_FILE))
-                .expect("load SCRFD weights");
-        let arcface =
-            runtime_macos::media::weights::Weights::from_file(bundle.join(INSTANTID_ARCFACE_FILE))
-                .expect("load ArcFace weights");
+        let scrfd = crate::inference_runtime::mlx::media::weights::Weights::from_file(
+            bundle.join(INSTANTID_SCRFD_FILE),
+        )
+        .expect("load SCRFD weights");
+        let arcface = crate::inference_runtime::mlx::media::weights::Weights::from_file(
+            bundle.join(INSTANTID_ARCFACE_FILE),
+        )
+        .expect("load ArcFace weights");
         let fa = FaceAnalysis::load(&scrfd, &arcface).expect("load FaceAnalysis");
         // The independent identity network (sc-2124): same SCRFD, `w600k_r50` recognition. The
         // ArcFace loader reads the IResNet depth from the checkpoint keys, so iresnet50 loads
         // through the same seam as glintr100.
         let fa_r50 = face_r50_weights_path(std::env::var_os("FACE_R50_WEIGHTS")).map(|path| {
-            let w = runtime_macos::media::weights::Weights::from_file(&path)
+            let w = crate::inference_runtime::mlx::media::weights::Weights::from_file(&path)
                 .unwrap_or_else(|e| panic!("load FACE_R50_WEIGHTS {}: {e}", path.display()));
             FaceAnalysis::load(&scrfd, &w).expect("load w600k_r50 FaceAnalysis")
         });
@@ -641,7 +643,7 @@ mod harness {
 
         let bundle = face_bundle_dir();
         let load = |p: PathBuf| {
-            runtime_macos::media::weights::Weights::from_file(&p)
+            crate::inference_runtime::mlx::media::weights::Weights::from_file(&p)
                 .unwrap_or_else(|e| panic!("load {}: {e}", p.display()))
         };
         let scrfd = load(bundle.join(INSTANTID_SCRFD_FILE));

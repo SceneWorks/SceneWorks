@@ -1,3 +1,8 @@
+import { LOOP_UTILITY_NAME, loopTierInstalled, loopUtilityTier } from "../loopUtility.js";
+import { LoopUtilityTier } from "./LoopUtilityTier.jsx";
+import { PromptContentOptions } from "./PromptContentOptions.jsx";
+import { describerChoice, installedDescriberTiers, parseDescriberChoice, TIERED_DESCRIBERS } from "../tieredDescribers.js";
+import { useAppContextOptional } from "../context/AppContext.js";
 // Shared reference-image → prompt picker (epic 8203, sc-8208).
 //
 // Factored out of StructuredPromptBuilder so BOTH reference-image flows share one
@@ -13,7 +18,7 @@
 // the result to its own state). C1: the image is captioning-only — never sent to generation.
 
 import React, { useState } from "react";
-import { AssetPickerField, ImageEditSourcePickerField } from "./AssetPicker.jsx";
+import { ImageEditSourcePickerField } from "./AssetPicker.jsx";
 import { ModelAvailabilityGate } from "./ModelAvailabilityGate.jsx";
 import { useReferenceAspectSnap } from "../hooks/useReferenceAspectSnap.js";
 
@@ -45,6 +50,9 @@ export default function ReferenceCaptionPicker({
   gateDescription = "Download the vision captioner to turn a reference image into a prompt. It runs locally on the native worker; the image is only used to write the prompt.",
   // Reference-image caption gate (sc-8110).
   visionCaptionReady = true,
+  loopModel,
+  // The catalog entries the tiered describers' installed tiers are read from; the app's by default.
+  models: suppliedModels,
   visionCaptionOffers = [],
   visionCaptionDownloadJobs = [],
   onDownloadModel,
@@ -58,11 +66,25 @@ export default function ReferenceCaptionPicker({
   // consumers that don't opt in are byte-unaffected. `moodBoardMax` bounds the board (server also caps).
   showMoodBoard = false,
   moodBoardMax = 6,
+  showPromptOptions = false,
 }) {
   const [referenceAssetId, setReferenceAssetId] = useState("");
   const [moodBoardIds, setMoodBoardIds] = useState([]);
   const [busy, setBusy] = useState(false);
+  const app = useAppContextOptional();
+  const models = suppliedModels ?? app?.models;
+  // One option per installed tier of each tiered describer.
+  const tieredOptions = TIERED_DESCRIBERS.flatMap((describer) =>
+    installedDescriberTiers(describer, models?.find((entry) => entry.id === describer.id))
+      .map(([tier, label]) => ({ value: describerChoice(describer, tier), label: `${describer.name} — ${label}` })));
+  const [sourceChoice, setSourceChoice] = useState("default");
+  const useLoop = sourceChoice === "loop";
+  const tieredChoice = parseDescriberChoice(sourceChoice);
+  const [loopVariant, setLoopVariant] = useState(null);
+  const selectedTier = loopUtilityTier(loopModel, loopVariant);
+  const selectedReady = tieredChoice ? tieredOptions.some((option) => option.value === sourceChoice) : useLoop ? loopTierInstalled(loopModel, selectedTier) : visionCaptionReady;
   const [error, setError] = useState("");
+  const [promptExclusions, setPromptExclusions] = useState([]);
 
   // The extra mood-board picks, minus the primary (it is already the first image) and capped. This is
   // what actually augments the describe call; `referenceAssetId` stays the primary reference.
@@ -89,7 +111,7 @@ export default function ReferenceCaptionPicker({
   });
 
   async function handleCaption() {
-    if (typeof onCaption !== "function" || !referenceAssetId || busy) return;
+    if (typeof onCaption !== "function" || !referenceAssetId || busy || !selectedReady) return;
     setBusy(true);
     setError("");
     try {
@@ -98,7 +120,11 @@ export default function ReferenceCaptionPicker({
       const arg = moodBoardExtras.length > 0
         ? [referenceAssetId, ...moodBoardExtras]
         : referenceAssetId;
-      const result = await onCaption(arg);
+      const result = tieredChoice
+        ? await onCaption(arg, undefined, promptExclusions, { model: tieredChoice.describer.repo, variant: tieredChoice.tier })
+        : showPromptOptions && promptExclusions.length
+        ? await onCaption(arg, useLoop ? selectedTier : undefined, promptExclusions)
+        : useLoop ? await onCaption(arg, selectedTier) : await onCaption(arg);
       if (result) {
         onApply(result);
       } else {
@@ -113,8 +139,27 @@ export default function ReferenceCaptionPicker({
 
   return (
     <div className="structured-reference">
+      {loopModel || useLoop || tieredOptions.length || tieredChoice ? (
+        <label>
+          Caption model
+          <select disabled={busy} value={sourceChoice} onChange={(event) => {
+            setSourceChoice(event.target.value);
+            setError("");
+          }}>
+            <option value="default">Vision Captioner (Qwen3-VL-8B)</option>
+            {loopModel || useLoop ? <option value="loop">{LOOP_UTILITY_NAME}</option> : null}
+            {tieredChoice && !selectedReady ? <option value={sourceChoice}>{tieredChoice.describer.name} {tieredChoice.tier} — not installed</option> : null}
+            {tieredOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+      ) : null}
+      {tieredChoice && !selectedReady ? <p className="inline-warning" role="status">This {tieredChoice.describer.name} tier is no longer installed. Choose an installed tier or install it in the Model Manager.</p> : null}
+      {useLoop ? (
+        <LoopUtilityTier model={loopModel} tier={selectedTier} disabled={busy}
+          onChange={(tier) => { setLoopVariant(tier); setError(""); }} onDownload={onDownloadModel} />
+      ) : null}
       <ModelAvailabilityGate
-        ready={visionCaptionReady}
+        ready={Boolean(tieredChoice) || useLoop || visionCaptionReady}
         title={gateTitle}
         description={gateDescription}
         offers={visionCaptionOffers}
@@ -139,24 +184,30 @@ export default function ReferenceCaptionPicker({
         />
         {/* Mood board (epic 8588, sc-8595): add MORE reference images beyond the primary; the model
             synthesizes ONE prompt/caption from the aesthetic they share. Only once a primary is chosen
-            (it is the first image). The extras come from the project library (the primary picker keeps
-            import/characters). Capped at moodBoardMax − 1 extras; the server enforces the same ceiling. */}
-        {showMoodBoard && referenceAssetId ? (
-          <AssetPickerField
+            (it is the first image). Both pickers share project assets, uploads, and characters.
+            Capped at moodBoardMax − 1 extras; the server enforces the same ceiling. */}
+        {selectedReady && (showMoodBoard || useLoop || tieredChoice) && referenceAssetId ? (
+          <ImageEditSourcePickerField
             assets={referenceAssets.filter((asset) => asset.id !== referenceAssetId)}
             buttonLabel="Add mood-board images"
             changeLabel="Edit mood board"
+            characters={referenceCharacters}
             emptyLabel="Add more images to blend their style (optional)"
+            importAsset={importAsset}
             label="Mood board (optional)"
             multiple
             onChange={setMoodBoardIds}
+            projectId={projectId}
             values={moodBoardExtras}
           />
         ) : null}
         {/* Describe → prompt (epic 8203): the vision captioner turns the picked reference (or the whole
             mood board) into prompt text. img2img reference-guidance is a SEPARATE prompt-tool tile now
             (sc-10195), so this component is purely describe + mood board. */}
-        {visionCaptionReady ? (
+        {showPromptOptions ? (
+          <PromptContentOptions value={promptExclusions} onChange={setPromptExclusions} disabled={busy} />
+        ) : null}
+        {selectedReady ? (
           <button
             type="button"
             className="secondary-action"

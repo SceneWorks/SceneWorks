@@ -1,3 +1,4 @@
+import { upgradeCarrier } from "./requestUpgrade.js";
 // Durable store for the Simple studios' own knobs — model, prompt, resolution, duration,
 // LoRA picks (epic 15404's fields and whatever Simple grows next).
 //
@@ -66,7 +67,7 @@ function prune(map, touched) {
 }
 
 // Seed the localStorage instant-paint cache from the durable server copy on launch (App.jsx,
-// after GET /api/v1/ui-preferences). Without this, a relaunched desktop app reads an empty
+// after the token-gated GET /api/v1/ui-preferences/private). Without this, a relaunched desktop app reads an empty
 // cache — its origin, and therefore its localStorage, changed — and every studio would come
 // back on catalog defaults. The server map is authoritative; the cache only ever mirrors it.
 export function seedSimpleStudiosFromServer(map) {
@@ -82,7 +83,10 @@ export function seedSimpleStudiosFromServer(map) {
  */
 export function readSimpleStudioSnapshot(workspaceId) {
   const entry = readAll()[workspaceKey(workspaceId)];
-  return entry && typeof entry === "object" ? entry : {};
+  if (!entry || typeof entry !== "object") return {};
+  const upgraded = {};
+  for (const [studio, snapshot] of Object.entries(entry)) upgraded[studio] = upgradeCarrier(snapshot, "simpleSettings");
+  return upgraded;
 }
 
 /**
@@ -97,6 +101,8 @@ export function writeSimpleStudioSnapshot(workspaceId, snapshot) {
   if (!snapshot || typeof snapshot !== "object") {
     return;
   }
+  readSimpleStudioSnapshot(workspaceId); // Refuse writes over unreadable originals.
+  for (const value of Object.values(snapshot)) upgradeCarrier(value, "simpleSettings");
   const key = workspaceKey(workspaceId);
   const map = readAll();
   map[key] = snapshot;

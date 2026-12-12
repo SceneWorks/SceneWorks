@@ -20,12 +20,10 @@
  *
  * WHAT "STALE" MEANS HERE — the same predicate the runtime uses, not a lookalike
  *
- * A lane is `<backend>:<provider>`, keyed exactly as `config/inference-provider-closures.json`,
- * `memory-calibration-harness.mjs#evidenceSemantics` and `generate-memory-matrix.mjs#closureIsCurrent`
- * key it. A record or manifest calibration binding is stale when the closure digest it was captured
- * under differs from the live digest for its own lane. The live table is loaded through
- * `validatedInferenceClosures` (which moved here from the matrix generator at sc-22513), so the report and the
- * matrix cannot disagree about which lanes are current.
+ * A lane is `<backend>:<provider>`, keyed exactly as `config/inference-provider-closures.json`
+ * and `memory-calibration-harness.mjs#evidenceSemantics` key it. A record or manifest calibration
+ * binding is stale when the closure digest it was captured under differs from the live digest for
+ * its own lane. The live table is loaded through `validatedInferenceClosures`.
  *
  * TWO POPULATIONS, KEPT SEPARATE
  *
@@ -69,10 +67,10 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import { recordsNeedingDigest, stampManifest } from "./backfill-closure-digests.mjs";
+import { projectBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
 import { deriveMargins } from "./derive-ladder-margins.mjs";
 import { inferencePinFromCargo } from "./inference-closure-digest.mjs";
 import { stripJsoncComments } from "./lib/jsonc.mjs";
-import { rustFacadeSource } from "./lib/rust-facade-source.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -80,10 +78,11 @@ export const SOURCE_PATHS = Object.freeze({
   closures: "config/inference-provider-closures.json",
   evidence: "docs/generated/memory-calibration-evidence.json",
   manifest: "config/manifests/builtin.models.jsonc",
+  registryEvidence: "config/manifests/registry/evidence.json",
   cargo: "Cargo.toml",
   plan: "config/memory-calibration-plan.json",
-  mlxAdapter: "crates/sceneworks-memory-adapter/src/bin/mlx.rs",
-  candleAdapter: "crates/sceneworks-memory-adapter/src/bin/candle.rs",
+  mlxCapabilities: "config/engine-capabilities/sga/macos-mlx.json",
+  candleCapabilities: "config/engine-capabilities/sga/candle-cuda.json",
   controlWeights: "crates/sceneworks-core/src/control_weights.rs",
   yue2ProfilePlan: "config/yue2-memory-profile-plan.json",
 });
@@ -160,11 +159,7 @@ export function shippedControlOverlayProviders(source, manifest, label) {
 /**
  * The provider closure ledger, validated (sc-17774).
  *
- * Lived in `scripts/generate-memory-matrix.mjs` until sc-22513 collapsed the matrix onto the anchor
- * store — the ledger is no longer a matrix input, and this report is its only remaining consumer, so
- * the predicate moved here rather than being re-implemented or left exported from a module that does
- * not use it. Unchanged in behaviour: it fails closed on a ledger with no revision, an unusable
- * digest, or no providers at all.
+ * Fails closed on a ledger with no revision or an unusable digest.
  */
 export function validatedInferenceClosures(body) {
   const closures = JSON.parse(body);
@@ -199,9 +194,9 @@ export const MARGIN_SOURCE =
  * check the derivation rather than trust it.
  */
 export const CAPTURABILITY_SOURCE =
-  "provider-dispatch match arms parsed from crates/sceneworks-memory-adapter/src/bin/{mlx,candle}.rs" +
-  ' — every match block able to refuse with "five-rung calibration does not implement provider"; a' +
-  " provider is capturable only if EVERY such dispatch admits it";
+  "registered media routes (routes, feature_routes, transforms) from typed SGA capability exports " +
+  "config/engine-capabilities/sga/{macos-mlx,candle-cuda}.json (SW-7069: generic registered-route " +
+  "adapters capture every registered generator/feature/transform route)";
 
 export function laneOf(backend, provider) {
   return `${backend}:${provider}`;
@@ -238,490 +233,73 @@ export function recommendedMlxT2iLanes(manifest) {
     .sort((left, right) => left.modelId.localeCompare(right.modelId));
 }
 
-/*
- * CAPTURABILITY — derived from the adapter's own dispatch, never from a hand list (sc-18212)
- *
- * `candle:z_image` is declared in the closure table and carries 90 plan entries, yet
- * `crates/sceneworks-memory-adapter/src/bin/candle.rs` has no arm for it — no invocation of the
- * adapter can ever capture the lane. The first version of this report printed it under "declared but
- * never captured", which reads as pending measurement work: an operator following §3 of
- * docs/calibration-runbook.md would book a CUDA box for a capture that fails by design. The sc-18104
- * screening found the same declaration/reachability split on four candle lanes and one planned-but-
- * undeclared lane (`candle:qwen_image_edit`).
- *
- * The fix is a "capturable" signal derived from the SAME source of truth that decides whether the
- * adapter's `run()` can serve a provider: the dispatch `match` arms in the adapter binaries. Both
- * adapters refuse an unimplemented provider by name (sc-18104) with the shared phrase
- * "five-rung calibration does not implement provider", so every match block that can emit that
- * refusal IS a dispatch gate, and the union of its non-fallback arms is the provider set it admits.
- * A provider counts as capturable only if every such gate admits it (the candle adapter has two —
- * entry dispatch and generator loading — and a provider missing from either cannot complete a
- * capture). The one exception is a BESPOKE PRE-GATE (sc-22736): an arm the run entry routes to
- * BEFORE the shared gates — `if provider == LTX25_ID { return run_ltx25_capture(request); }`, or
- * `if matches!(provider, A | B) { return module::run(request); }` — never reaches those gates at
- * all, so the providers it names are capturable on that arm alone.
- *
- * sc-22737: the pre-gate scan is now EXHAUSTIVE over the run entry's pre-gate region rather than a
- * best-effort regex sweep. Ignoring a guard shape it did not recognize was silent and wrong in both
- * directions at once — four working candle lanes (`ltx_2_3_distilled`, `minimax_h3`, and the
- * SenseNova pair) read "uncapturable" because their guards spell `provider == A || provider == B`
- * and `if let Some(arm) = sc22737_video_arm(request)?`, neither of which the old sweep matched. An
- * unrecognized guard now THROWS: it is the only way an operator finds out the parser has fallen
- * behind the adapter instead of being told a shipped arm does not exist. `bespokePreGateProviders`
- * lists the four shapes read, including how the `if let` form follows the arm table to its ids.
- * Parsing the adapter source is the same discipline `generate-memory-matrix.mjs` applies
- * to `image_jobs/base.rs`: a hand-maintained provider list here would be a new false green, going
- * stale the day an arm is added or retired. Every anchor below throws rather than degrades — a
- * refactor that moves the dispatch out of reach must red the tests, not silently report nothing
- * uncapturable.
- */
-
-const DISPATCH_REFUSAL = "five-rung calibration does not implement provider";
-
-/** Skip a `"…"`, `r#"…"#` or `'c'` literal starting at `index`; returns the index after it. */
-function skipStringLike(text, index) {
-  const char = text[index];
-  if (char === '"') {
-    let i = index + 1;
-    while (i < text.length) {
-      if (text[i] === "\\") i += 2;
-      else if (text[i] === '"') return i + 1;
-      else i += 1;
-    }
-    return i;
-  }
-  if (char === "r" && !/[A-Za-z0-9_]/.test(text[index - 1] ?? " ")) {
-    const raw = /^r(#*)"/.exec(text.slice(index, index + 8));
-    if (raw) {
-      const close = `"${raw[1]}`;
-      const end = text.indexOf(close, index + raw[0].length);
-      return end === -1 ? text.length : end + close.length;
-    }
-  }
-  if (char === "'") {
-    // A char literal, not a lifetime: `'{'` must not unbalance a brace scan, `'static` must not
-    // swallow everything to the next apostrophe.
-    const literal = /^'(\\.|[^'\\])'/.exec(text.slice(index, index + 8));
-    if (literal) return index + literal[0].length;
-  }
-  return index;
-}
-
-/** Rust source with line comments and (nested) block comments removed; string literals preserved. */
-function stripRustComments(source) {
-  let out = "";
-  let i = 0;
-  while (i < source.length) {
-    // Strings first: a `//` inside a string literal (a URL, a glob) is not a comment.
-    const skipped = skipStringLike(source, i);
-    if (skipped !== i) {
-      out += source.slice(i, skipped);
-      i = skipped;
-      continue;
-    }
-    if (source.startsWith("//", i)) {
-      while (i < source.length && source[i] !== "\n") i += 1;
-      continue;
-    }
-    if (source.startsWith("/*", i)) {
-      let depth = 1;
-      i += 2;
-      while (i < source.length && depth > 0) {
-        if (source.startsWith("/*", i)) {
-          depth += 1;
-          i += 2;
-        } else if (source.startsWith("*/", i)) {
-          depth -= 1;
-          i += 2;
-        } else {
-          i += 1;
-        }
-      }
-      continue;
-    }
-    out += source[i];
-    i += 1;
-  }
-  return out;
-}
-
 /**
- * Comment-free Rust source with every `#[cfg(test)] mod … { … }` excised.
+ * The provider ids one generic registered-route adapter binary can capture, derived from its
+ * typed `sga.capabilities/2` capability export (`routes`, `feature_routes`, `transforms`).
  *
- * The MLX adapter's tests quote the refusal phrase verbatim (they pin the refusal-by-name behaviour
- * sc-18104 introduced), so leaving them in would hand the dispatch scan below a phantom dispatch
- * site whose "arms" are test scaffolding.
+ * `audio_routes` is intentionally excluded because audio models have no five-rung media contract
+ * and are captured by dedicated profile harnesses (e.g. YuE2).
+ *
+ * Fails closed on an unreadable, non-`sga.capabilities/2`, or empty capability export.
  */
-function stripTestModules(source) {
-  let out = source;
-  for (;;) {
-    const module = /#\[cfg\(test\)\]\s*mod\s+[A-Za-z0-9_]+\s*\{/.exec(out);
-    if (!module) return out;
-    let depth = 0;
-    let i = module.index + module[0].length - 1;
-    while (i < out.length) {
-      const skipped = skipStringLike(out, i);
-      if (skipped !== i) {
-        i = skipped;
-        continue;
-      }
-      if (out[i] === "{") depth += 1;
-      else if (out[i] === "}") {
-        depth -= 1;
-        if (depth === 0) {
-          i += 1;
-          break;
-        }
-      }
-      i += 1;
-    }
-    if (depth !== 0) {
-      throw new Error("unbalanced braces while excising a #[cfg(test)] module from an adapter source");
-    }
-    out = out.slice(0, module.index) + out.slice(i);
-  }
-}
-
-/** The `{ … }` body of the `match` starting at `matchStart`: `{ inner, end }` (end past the `}`). */
-function matchBlockBody(text, matchStart) {
-  let i = matchStart;
-  while (i < text.length && text[i] !== "{") i = Math.max(skipStringLike(text, i), i + 1);
-  let depth = 0;
-  const open = i;
-  while (i < text.length) {
-    const skipped = skipStringLike(text, i);
-    if (skipped !== i) {
-      i = skipped;
-      continue;
-    }
-    if (text[i] === "{") depth += 1;
-    else if (text[i] === "}") {
-      depth -= 1;
-      if (depth === 0) return { inner: text.slice(open + 1, i), end: i + 1 };
-    }
-    i += 1;
-  }
-  throw new Error("unbalanced braces while extracting an adapter dispatch match block");
-}
-
-/**
- * Top-level arms of a match body: `{ pattern, hasArrow }`. An arm ends at a depth-0 comma, or at
- * the depth-0 `}` that closes a block body — rustfmt drops the trailing comma after a braced arm,
- * so splitting on commas alone made a block-bodied arm swallow the NEXT arm's pattern (sc-22726).
- */
-function matchArms(inner) {
-  const arms = [];
-  let depth = 0;
-  let start = 0;
-  let arrow = -1;
-  let i = 0;
-  while (i < inner.length) {
-    const skipped = skipStringLike(inner, i);
-    if (skipped !== i) {
-      i = skipped;
-      continue;
-    }
-    const char = inner[i];
-    if ("([{".includes(char)) depth += 1;
-    else if (")]}".includes(char)) {
-      depth -= 1;
-      // A depth-0 `}` after the arrow closes a block body: the arm ends here whether or not a
-      // comma follows. Before the arrow it is a struct/brace PATTERN and the arm continues.
-      if (depth === 0 && char === "}" && arrow !== -1) {
-        arms.push({ pattern: inner.slice(start, arrow).trim(), hasArrow: true });
-        start = i + 1;
-        arrow = -1;
-      }
-    } else if (depth === 0 && char === "=" && inner[i + 1] === ">") {
-      if (arrow === -1) arrow = i;
-      i += 2;
-      continue;
-    } else if (depth === 0 && char === ",") {
-      arms.push({ pattern: inner.slice(start, arrow === -1 ? i : arrow).trim(), hasArrow: arrow !== -1 });
-      start = i + 1;
-      arrow = -1;
-    }
-    i += 1;
-  }
-  const tail = inner.slice(start, arrow === -1 ? inner.length : arrow).trim();
-  if (tail) arms.push({ pattern: tail, hasArrow: arrow !== -1 });
-  return arms.filter((arm) => arm.hasArrow);
-}
-
-/**
- * The provider ids one adapter binary can dispatch, parsed from its source (see the block comment
- * above). `label` names the source in every error so a red says which adapter moved.
- */
-export function adapterCapturableProviders(source, label) {
-  const cleaned = stripTestModules(stripRustComments(source));
-  const consts = new Map(
-    [...cleaned.matchAll(/\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*&str\s*=\s*"((?:\\.|[^"\\])*)"\s*;/g)].map(
-      (item) => [item[1], item[2]],
-    ),
-  );
-  const gates = [];
-  // Where each shared gate begins, and which function it lives in: `preGateRegion` needs both to
-  // decide how much of `fn run` executes BEFORE any gate.
-  const gateStarts = [];
-  const gateFns = [];
-  let from = 0;
-  for (;;) {
-    const refusal = cleaned.indexOf(DISPATCH_REFUSAL, from);
-    if (refusal === -1) break;
-    from = refusal + DISPATCH_REFUSAL.length;
-    const matchStart = cleaned.lastIndexOf("match ", refusal);
-    if (matchStart === -1) {
-      throw new Error(`${label}: the dispatch refusal phrase appears outside any match block`);
-    }
-    gateStarts.push(matchStart);
-    const owner = [...cleaned.slice(0, matchStart).matchAll(/^(?:pub(?:\([^)]*\))?\s+)?fn\s+([a-z_][A-Za-z0-9_]*)\s*\(/gm)].at(-1);
-    if (!owner) throw new Error(`${label}: a dispatch gate lives outside any top-level fn`);
-    gateFns.push(owner[1]);
-    const block = matchBlockBody(cleaned, matchStart);
-    if (block.end <= refusal) {
-      throw new Error(`${label}: the dispatch refusal phrase escaped its own match block`);
-    }
-    const providers = new Set();
-    for (const arm of matchArms(block.inner)) {
-      // An OR-pattern (`A | B => …`) is one arm serving several providers — the Candle FLUX.2 arm
-      // dispatches `FLUX2_DEV_ID | FLUX2_KLEIN_ID` (sc-22727), and the SenseNova arms dispatch
-      // `SENSENOVA_ID | SENSENOVA_FAST_ID` (sc-22734). Each alternative is then the same shape the
-      // single-pattern arms are, so split first and judge each half by the same rules; a `|` inside
-      // a string literal cannot reach here because a literal arm has no `|` outside its quotes, and
-      // a leading `|` (rustfmt's multi-line spelling) yields an empty alternative, which is dropped.
-      const alternatives = /^"((?:\\.|[^"\\])*)"$/.test(arm.pattern)
-        ? [arm.pattern]
-        : arm.pattern.split("|").map((part) => part.trim()).filter(Boolean);
-      for (const pattern of alternatives) {
-        const literal = /^"((?:\\.|[^"\\])*)"$/.exec(pattern);
-        if (literal) {
-          providers.add(literal[1]);
-        } else if (/^[A-Z][A-Z0-9_]*$/.test(pattern)) {
-          if (!consts.has(pattern)) {
-            throw new Error(`${label}: dispatch arm ${pattern} does not resolve to a &str const`);
+export function adapterCapturableProviders(capabilityExport, label = "sga capability export") {
+  const parsed =
+    typeof capabilityExport === "string"
+      ? (() => {
+          try {
+            return JSON.parse(capabilityExport);
+          } catch (error) {
+            throw new Error(`${label}: invalid JSON capability export: ${error.message}`);
           }
-          providers.add(consts.get(pattern));
-        } else if (!/^[a-z_][A-Za-z0-9_]*$/.test(pattern)) {
-          // Lower-case identifiers are the fallback binding of the refusal arm itself; anything
-          // else is a dispatch shape this parser has never seen and must not guess about.
-          throw new Error(`${label}: unrecognized dispatch arm pattern ${JSON.stringify(pattern)}`);
-        }
-      }
-    }
-    if (providers.size === 0) {
-      throw new Error(`${label}: a dispatch match block admits no provider at all`);
-    }
-    gates.push(providers);
+        })()
+      : capabilityExport;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${label}: capability export must be a JSON object`);
   }
-  if (gates.length === 0) {
+  if (parsed.schema_version !== "sga.capabilities/2") {
     throw new Error(
-      `${label}: no provider dispatch found — the anchor phrase ${JSON.stringify(DISPATCH_REFUSAL)} ` +
-        "has moved, so capturability can no longer be derived from this adapter",
+      `${label}: capability export must declare schema_version "sga.capabilities/2", got ${JSON.stringify(parsed.schema_version)}`,
     );
   }
-  const gated = gates.reduce((acc, gate) => new Set([...acc].filter((id) => gate.has(id))));
-  return [...new Set([...gated, ...bespokePreGateProviders(cleaned, consts, label, gateStarts, gateFns)])].sort();
-}
-
-/**
- * The function `main` routes the `"run"` action to, or `null` when the source declares no `main` at
- * all (a fragment, which has no binary entry and therefore no pre-gates).
- *
- * Derived rather than named, because WHICH function is the entry is the whole basis for saying a
- * dispatch runs before the gates: `run_qwen_provider` opens with a `return run_qwen_vae_probe(request)`
- * guard that looks exactly like a pre-gate and is not one — it is reached only THROUGH the gate.
- */
-export function runEntryName(cleaned, label) {
-  const main = /\bfn\s+main\s*\(\s*\)\s*\{/.exec(cleaned);
-  if (!main) return null;
-  const body = matchBlockBody(cleaned, main.index + main[0].length - 1).inner;
-  const arm = /"run"\s*=>\s*([a-z_][A-Za-z0-9_]*)\s*\(\s*&\s*request\s*\)/.exec(body);
-  if (!arm) {
-    throw new Error(
-      `${label}: fn main declares no "run" => <entry>(&request) arm, so the bespoke pre-gate scan has ` +
-        "no entry point to be exhaustive over",
-    );
-  }
-  return arm[1];
-}
-
-/**
- * The slice of the adapter's run entry that executes BEFORE any shared dispatch gate — the only
- * place a bespoke pre-gate can live, and therefore the only place this parser has to be exhaustive.
- *
- * The boundary is derived, not named: a gate is a `match` block carrying the refusal phrase, so the
- * region ends at whichever comes first inside `run` — such a block written into `run` itself (the
- * MLX adapter's one big `match provider`), or the first call to a function that contains one (the
- * Candle adapter's `plain_execution_path`). Everything after that point has already been refused or
- * admitted by a gate, so a dispatch there adds no capturability and is not scanned.
- */
-function preGateRegion(cleaned, label, gateStarts, gateFns) {
-  const entryName = runEntryName(cleaned, label);
-  if (entryName === null) return "";
-  const entry = new RegExp(String.raw`\bfn\s+${entryName}\s*\(`).exec(cleaned);
-  if (!entry) throw new Error(`${label}: main dispatches "run" to ${entryName}, which is not defined here`);
-  const { inner, end } = matchBlockBody(cleaned, entry.index + entry[0].length);
-  const bodyStart = end - 1 - inner.length;
-  let cut = inner.length;
-  for (const start of gateStarts) {
-    if (start >= bodyStart && start < end) cut = Math.min(cut, start - bodyStart);
-  }
-  for (const name of gateFns) {
-    if (name === "run") continue;
-    const call = new RegExp(`\\b${name}\\s*\\(`).exec(inner);
-    if (call) cut = Math.min(cut, call.index);
-  }
-  return inner.slice(0, cut);
-}
-
-/**
- * The providers a bespoke pre-gate routes before the shared dispatch gates (sc-22736, sc-22737) —
- * see the block comment above.
- *
- * Four guard shapes ship in the two adapter bins, and all four are read here:
- *
- *   - `if provider == <id> { return <call>(request); }` — LTX-2.5, PuLID, Qwen-Edit, InstantID;
- *   - `if provider == <id> || provider == <id> … { return <call>(request); }` — the SenseNova pair;
- *   - `if matches!(provider, <id> | <id> …) { return <module>::run(request); }` — Wan 2.2 + SCAIL-2;
- *   - `if let Some(<b>) = <helper>(request)? { return <call>(request, <b>); }` — sc-22737's video
- *     block, whose ids live in the `[Arm; N]` table the helper iterates. The table is FOLLOWED:
- *     each element const's `engine_id` field is resolved through the same `&str` const map the
- *     match arms use, so the ids stay derived from the adapter rather than transcribed here.
- *
- * FAIL CLOSED. Every top-level `if` in the pre-gate region whose block returns a dispatch call —
- * `return <path>(request …)`, as opposed to a `return Err(…)` refusal — must be one of those four.
- * A fifth shape THROWS: silently ignoring it is exactly the bug this function is fixing, and it
- * reads as "no adapter arm can serve this lane", which sends an operator to book a capture host for
- * a lane that is already implemented (or, worse, retires an arm as unreachable).
- */
-export function bespokePreGateProviders(cleaned, consts, label, gateStarts = [], gateFns = []) {
   const providers = new Set();
-  const resolve = (pattern) => {
-    const literal = /^"((?:\\.|[^"\\])*)"$/.exec(pattern);
-    if (literal) return literal[1];
-    if (/^[A-Z][A-Z0-9_]*$/.test(pattern)) {
-      if (!consts.has(pattern)) {
-        throw new Error(`${label}: bespoke dispatch on ${pattern} does not resolve to a &str const`);
-      }
-      return consts.get(pattern);
+  for (const section of ["routes", "feature_routes"]) {
+    const entries = parsed[section];
+    if (entries === undefined) continue;
+    if (!entries || typeof entries !== "object" || Array.isArray(entries)) {
+      throw new Error(`${label}: capability export section ${section} must be an object`);
     }
-    throw new Error(`${label}: unrecognized bespoke pre-gate pattern ${JSON.stringify(pattern)}`);
-  };
-  const region = preGateRegion(cleaned, label, gateStarts, gateFns);
-  const ID = String.raw`"(?:\\.|[^"\\])*"|[A-Z][A-Z0-9_]*`;
-  const CALL = String.raw`(?!Err\b|Ok\b)[A-Za-z_][A-Za-z0-9_:]*`;
-  // `return <path>(request);` — the whole guarded block, nothing else in it. `return Err(…)` is a
-  // refusal, and a call carrying MORE than the request is a validator, not a dispatch.
-  const DISPATCH = String.raw`return\s+${CALL}\s*\(\s*request\s*\)\s*;?`;
-  const guards = [
-    // `provider == A`, optionally `|| provider == B || …`.
-    {
-      re: new RegExp(String.raw`^if\s+provider\s*==\s*(${ID})((?:\s*\|\|\s*provider\s*==\s*(?:${ID}))*)\s*\{\s*${DISPATCH}\s*\}$`),
-      ids: (m) => [m[1], ...[...m[2].matchAll(new RegExp(String.raw`provider\s*==\s*(${ID})`, "g"))].map((x) => x[1])],
-    },
-    // `matches!(provider, A | B | …)`.
-    {
-      re: new RegExp(String.raw`^if\s+matches!\(\s*provider\s*,\s*([\s\S]+?)\s*,?\s*\)\s*\{\s*${DISPATCH}\s*\}$`),
-      ids: (m) => m[1].split("|").map((part) => part.trim()).filter(Boolean),
-    },
-    // `if let Some(<binding>) = <helper>(request)? { return <call>(request, <binding>); }` — the one
-    // shape whose dispatch carries a second argument, and only ever the guard's own binding.
-    {
-      re: new RegExp(String.raw`^if\s+let\s+Some\(\s*([a-z_][A-Za-z0-9_]*)\s*\)\s*=\s*([a-z_][A-Za-z0-9_]*)\s*\(\s*request\s*\)\s*\?\s*\{\s*return\s+${CALL}\s*\(\s*request\s*,\s*\1\s*\)\s*;?\s*\}$`),
-      ids: (m) => armTableEngineIds(cleaned, m[2], label),
-    },
-  ];
-  // A statement is a candidate pre-gate when it DISPATCHES: either the plain
-  // `return <call>(request);` shape, or an `if let Some(…)` whose block returns a call rather than
-  // an `Err`. Everything else in the region is ordinary code.
-  //
-  // The second alternative used to be a bare `^if\s+let\s+Some\(`, which is not the rule this
-  // function states: `return Err(…)` is a REFUSAL, not a dispatch, and a refusal names no provider
-  // for this report to read. sc-22738 added exactly such a pre-gate — the measured-lower-bound
-  // capture refusal, `if let Some(refusal) = exceeded_bound_capture_refusal_in(store, closures,
-  // request)? { return Err(refusal); }`, now inside the MLX adapter's `run_with` (the entry `run`
-  // tail-calls it, and `run_with` carries the gate, so the pre-gate region of `run` is empty and
-  // the report is unchanged) — and the over-broad candidate made it throw as an unreadable
-  // dispatch shape.
-  // Narrowed to what the doc comment above already says, so a refusal pre-gate is ordinary code.
-  const candidate = new RegExp(
-    String.raw`\{\s*${DISPATCH}\s*\}$|^if\s+let\s+Some\([\s\S]*\breturn\s+${CALL}\s*\(`,
-  );
-  for (const statement of topLevelIfStatements(region)) {
-    if (!candidate.test(statement)) continue;
-    const guard = guards.map((shape) => ({ shape, match: shape.re.exec(statement) })).find((hit) => hit.match);
-    if (!guard) {
-      throw new Error(
-        `${label}: a bespoke pre-gate in fn run returns a dispatch through a guard shape this parser ` +
-          `does not read — ${JSON.stringify(statement.replace(/\s+/g, " ").slice(0, 120))}. Teach ` +
-          "bespokePreGateProviders the shape; an unread pre-gate reports its lanes as uncapturable.",
-      );
+    for (const id of Object.keys(entries)) {
+      if (id) providers.add(id);
     }
-    for (const pattern of guard.shape.ids(guard.match)) providers.add(resolve(pattern));
   }
-  return providers;
-}
-
-/** Top-level `if …` statements of a function body, brace-balanced, in source order. */
-function topLevelIfStatements(body) {
-  const statements = [];
-  let i = 0;
-  while (i < body.length) {
-    const skipped = skipStringLike(body, i);
-    if (skipped !== i) { i = skipped; continue; }
-    if (/\bif$/.test(body.slice(0, i + 2).slice(-2)) && /^if\b/.test(body.slice(i))) {
-      // Only an `if` that STARTS a statement: preceded by `{`, `}` or `;` (whitespace aside).
-      const before = body.slice(0, i).replace(/\s+$/, "");
-      if (before === "" || "{};".includes(before.at(-1))) {
-        const open = body.indexOf("{", i);
-        if (open !== -1) {
-          const block = matchBlockBody(body, i);
-          statements.push(body.slice(i, block.end).trim());
-          i = block.end;
-          continue;
-        }
+  if (parsed.transforms !== undefined) {
+    if (!parsed.transforms || typeof parsed.transforms !== "object" || Array.isArray(parsed.transforms)) {
+      throw new Error(`${label}: capability export section transforms must be an object`);
+    }
+    if (parsed.transforms.image && typeof parsed.transforms.image === "object") {
+      for (const id of Object.keys(parsed.transforms.image)) {
+        if (id) providers.add(id);
+      }
+    } else {
+      for (const [id, value] of Object.entries(parsed.transforms)) {
+        if (id && id !== "audio" && value && typeof value === "object") providers.add(id);
       }
     }
-    i += 1;
   }
-  return statements;
-}
-
-/**
- * The provider ids the `[Arm; N]` table a pre-gate helper iterates names in its `engine_id` fields.
- *
- * `sc22737_video_arm` answers `Some` exactly for the engine ids in `SC22737_VIDEO_ARMS`, so those
- * ids ARE the pre-gate's provider set. Every step is derived off the adapter source and throws when
- * it cannot be: the helper, the table it iterates, the table's element consts, and each element's
- * `engine_id`.
- */
-function armTableEngineIds(cleaned, helper, label) {
-  const fn = new RegExp(String.raw`\bfn\s+${helper}\s*\(`).exec(cleaned);
-  if (!fn) throw new Error(`${label}: bespoke pre-gate calls ${helper}(request), which this file does not define`);
-  const body = matchBlockBody(cleaned, fn.index + fn[0].length).inner;
-  const tables = [...new Set([...body.matchAll(/\b([A-Z][A-Z0-9_]{2,})\s*\.\s*iter\s*\(/g)].map((m) => m[1]))];
-  if (tables.length !== 1) {
-    throw new Error(
-      `${label}: ${helper} iterates ${tables.length} const arm tables (${tables.join(", ") || "none"}); ` +
-        "this parser reads a pre-gate helper only when exactly one table decides which providers it serves",
-    );
-  }
-  const table = new RegExp(String.raw`\bconst\s+${tables[0]}\s*:\s*\[[^\]]*\]\s*=\s*\[([\s\S]*?)\]\s*;`).exec(cleaned);
-  if (!table) throw new Error(`${label}: ${helper} iterates ${tables[0]}, which is not a const array literal here`);
-  const elements = table[1].split(",").map((part) => part.trim()).filter(Boolean);
-  const ids = new Set();
-  for (const element of elements) {
-    if (!/^[A-Z][A-Z0-9_]*$/.test(element)) {
-      throw new Error(`${label}: ${tables[0]} names an element ${JSON.stringify(element)} this parser cannot resolve`);
+  if (parsed.trainers !== undefined) {
+    if (!parsed.trainers || typeof parsed.trainers !== "object" || Array.isArray(parsed.trainers)) {
+      throw new Error(`${label}: capability export section trainers must be an object`);
     }
-    const declaration = new RegExp(String.raw`\bconst\s+${element}\s*:[^=]*=\s*[A-Za-z_][A-Za-z0-9_]*\s*\{([\s\S]*?)\n\}\s*;`).exec(cleaned);
-    if (!declaration) throw new Error(`${label}: ${tables[0]} element ${element} is not a struct-literal const here`);
-    const engine = /\bengine_id\s*:\s*("(?:\\.|[^"\\])*"|[A-Z][A-Z0-9_]*)\s*,/.exec(declaration[1]);
-    if (!engine) throw new Error(`${label}: ${tables[0]} element ${element} declares no engine_id`);
-    ids.add(engine[1]);
+    for (const [id, entry] of Object.entries(parsed.trainers)) {
+      if (id && (entry?.modality === "image" || entry?.modality === "video")) {
+        providers.add(id);
+      }
+    }
   }
-  if (ids.size === 0) throw new Error(`${label}: ${tables[0]} names no engine id at all`);
-  return [...ids];
+  if (providers.size === 0) {
+    throw new Error(`${label}: capability export lists no capturable media routes`);
+  }
+  return [...providers].sort();
 }
 
 /**
@@ -902,14 +480,16 @@ export function buildStaleLaneReport({
   manifest,
   manifestBody,
   plan,
+  capabilityExports,
   adapterSources,
   controlWeightsSource,
   profileHarnessPlans = [],
   meta = {},
 }) {
-  if (typeof adapterSources?.mlx !== "string" || typeof adapterSources?.candle !== "string") {
+  const exportsByBackend = capabilityExports ?? adapterSources;
+  if (!exportsByBackend?.mlx || !exportsByBackend?.candle) {
     throw new Error(
-      "buildStaleLaneReport needs both adapter sources — capturability cannot be reported without them",
+      "buildStaleLaneReport needs both SGA capability exports — capturability cannot be reported without them",
     );
   }
   // Required, not defaulted: an absent source would silently collapse the overlay partition back
@@ -920,8 +500,8 @@ export function buildStaleLaneReport({
     SOURCE_PATHS.controlWeights,
   );
   const arms = {
-    mlx: adapterCapturableProviders(adapterSources.mlx, SOURCE_PATHS.mlxAdapter),
-    candle: adapterCapturableProviders(adapterSources.candle, SOURCE_PATHS.candleAdapter),
+    mlx: adapterCapturableProviders(exportsByBackend.mlx, SOURCE_PATHS.mlxCapabilities),
+    candle: adapterCapturableProviders(exportsByBackend.candle, SOURCE_PATHS.candleCapabilities),
   };
   // sc-23001: lanes a dedicated profile harness captures (YuE2). Capturable, but not by an arm.
   const harnesses = profileHarnessLanes(profileHarnessPlans);
@@ -1106,31 +686,31 @@ export async function loadSources(root = ROOT) {
     closuresBody,
     evidenceBody,
     manifestBody,
-    cargoBody,
+    registryEvidenceBody,
+    _cargoBody,
     planBody,
-    mlxAdapter,
-    candleAdapter,
+    mlxCapabilitiesBody,
+    candleCapabilitiesBody,
     controlWeightsSource,
     yue2ProfilePlanBody,
   ] = await Promise.all(
-      Object.entries(SOURCE_PATHS).map(([key, relative]) =>
-        key === "mlxAdapter" || key === "candleAdapter"
-          ? rustFacadeSource(path.join(root, relative))
-          : readFile(path.join(root, relative), "utf8")),
-    );
+    Object.values(SOURCE_PATHS).map((relative) => readFile(path.join(root, relative), "utf8")),
+  );
   const closures = JSON.parse(closuresBody);
   return {
-    // The SAME predicate the matrix generator applies, so the report and the matrix cannot disagree
-    // about which lanes are current. It no longer requires the table to be keyed to the live pin:
-    // `inferenceRevision` is the revision the digests were derived at, and demanding it equal the
-    // Cargo pin made every pin bump a forced re-derivation, which demoted every lane at once.
     liveDigests: validatedInferenceClosures(closuresBody),
     declarations: closures.providers,
     records: JSON.parse(evidenceBody).records,
-    manifest: JSON.parse(stripJsoncComments(manifestBody)),
-    manifestBody,
+    manifest: projectBuiltinMemoryEvidence(
+      JSON.parse(stripJsoncComments(manifestBody)),
+      JSON.parse(registryEvidenceBody),
+    ),
+    manifestBody: registryEvidenceBody,
     plan: JSON.parse(planBody),
-    adapterSources: { mlx: mlxAdapter, candle: candleAdapter },
+    capabilityExports: {
+      mlx: JSON.parse(mlxCapabilitiesBody),
+      candle: JSON.parse(candleCapabilitiesBody),
+    },
     controlWeightsSource,
     profileHarnessPlans: [JSON.parse(yue2ProfilePlanBody)],
     meta: { inferenceRevision: closures.inferenceRevision, digestVersion: closures.digestVersion },

@@ -394,7 +394,7 @@ fn copy_and_verify(
     // The only content-durability point for this file: flush through the very write handle that
     // produced the verified bytes. Publication never reopens staged files by path to flush them
     // again — that reopen is what a parent-junction swap could redirect (see `sync_tree`).
-    output.sync_all().map_err(|error| {
+    crate::fsutil::sync_file(&output).map_err(|error| {
         ResolvedCacheError::new(format!(
             "sync staged file {}: {error}",
             destination.display()
@@ -734,8 +734,9 @@ pub enum PromotionScheduleOutcome {
 /// world may legitimately have moved on by the time the worker went idle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PromotionDeclineReason {
-    /// The bundle cannot be held within the size limit without evicting entries that retention is
-    /// not allowed to evict, so promoting it would only be undone by the next sweep.
+    /// The bundle cannot be held within the size limit beside the entries retention keeps ahead of
+    /// a new source copy (`protected_bytes`), so promoting it would only be undone by the next
+    /// sweep.
     ExceedsSizeLimit {
         candidate_bytes: u64,
         protected_bytes: u64,
@@ -755,8 +756,9 @@ impl std::fmt::Display for PromotionDeclineReason {
                 max_bytes,
             } => write!(
                 formatter,
-                "promoting {candidate_bytes} bytes alongside {protected_bytes} unevictable bytes \
-                 would exceed the {max_bytes} byte resolved-cache limit"
+                "promoting {candidate_bytes} bytes alongside {protected_bytes} bytes retention \
+                 keeps ahead of a source copy would exceed the {max_bytes} byte resolved-cache \
+                 limit"
             ),
             Self::SourceUnavailable(detail) => {
                 write!(formatter, "promotion source is unavailable: {detail}")
@@ -920,11 +922,11 @@ impl ResolvedCachePromotionScheduler {
                 ));
             }
         };
-        // Admit only what retention could still hold. Sizing against the entries retention is
-        // FORBIDDEN to evict — pinned ones — is what stops promote-then-immediately-evict churn:
-        // an unpinned entry can lose its place to a fresher bundle, a pinned one never can, so a
-        // candidate that does not fit beside the pinned set can only ever be evicted straight back.
-        let protected_bytes = protected_bytes(store)?;
+        // Admit only what retention could still hold. Sizing against the entries retention keeps
+        // AHEAD of a new source copy is what stops promote-then-immediately-evict churn: a
+        // candidate that does not fit beside them can only ever be evicted straight back, and
+        // until it is, it pushes out entries that cost far more to rebuild than it does.
+        let protected_bytes = bytes_kept_ahead_of_a_copy(store)?;
         if protected_bytes.saturating_add(candidate_bytes) > self.policy.max_bytes {
             return Ok(Admission::Declined(
                 PromotionDeclineReason::ExceedsSizeLimit {
@@ -1001,16 +1003,27 @@ fn source_bundle_bytes(candidate: &PromotionCandidate) -> Result<u64, ResolvedCa
     Ok(total)
 }
 
-/// Bytes retention is not permitted to reclaim: pinned complete entries. Entries in flight or
-/// merely fresh are deliberately excluded — those CAN lose their place to a newer bundle, so
-/// counting them would refuse promotions the cache is able to hold.
-fn protected_bytes(store: &ResolvedCacheStore) -> Result<u64, ResolvedCacheError> {
+/// The bytes retention keeps ahead of a newly promoted source copy, all of them complete entries:
+///
+/// * pinned entries, which it never evicts;
+/// * derived entries, which size pressure takes only after every evictable source copy;
+/// * source copies whose source fails the stat-only reachability probe. Retention holds those as
+///   `SourceUnverified`, because removing one could destroy the only copy of its bytes.
+///
+/// Every other source copy is evictable and older than the candidate, so LRU takes it first, and
+/// it is not counted; nor are entries in flight, which can still lose their place. Counting only
+/// pins let a promoted copy of a model push that same model's saved runtime weights out of the
+/// cache, so the next load rebuilt them and the cache went back over its limit.
+fn bytes_kept_ahead_of_a_copy(store: &ResolvedCacheStore) -> Result<u64, ResolvedCacheError> {
     store
         .enumerate()?
         .into_iter()
         .filter_map(|entry| entry.metadata)
         .filter(|metadata| {
-            metadata.state == ResolvedCacheEntryState::Complete && metadata.effective_pin
+            metadata.state == ResolvedCacheEntryState::Complete
+                && (metadata.effective_pin
+                    || metadata.production.is_derived()
+                    || store.probe_source_reachable(metadata).is_err())
         })
         .try_fold(0_u64, |total, metadata| {
             total.checked_add(metadata.verified_bytes).ok_or_else(|| {

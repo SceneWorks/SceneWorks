@@ -31,6 +31,9 @@ echo "--- dry run ---"
 # reports a cell whose weights are absent as `weights_missing`; the dry run below is where an
 # operator reads which snapshots the walk will fetch first.
 DRY_RUN_ARGS=("${CATALOG_ARGS[@]}" --adapter "$ADAPTER" --dry-run)
+if [[ "${ARTIFACT_ONLY:-false}" == true ]]; then
+  DRY_RUN_ARGS+=(--no-commit)
+fi
 while IFS= read -r flag; do
   [[ -z "$flag" ]] && continue
   DRY_RUN_ARGS+=("$flag")

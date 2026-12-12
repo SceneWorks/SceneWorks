@@ -202,7 +202,7 @@ async fn iris_generation_training_needs_its_own_backbone_and_text_encoder() {
     let _env = iris_env("256");
     let temp_dir = tempfile::tempdir().unwrap();
     let settings = test_settings(&temp_dir);
-    let app = create_app(settings.clone()).unwrap();
+    let app = create_training_fixture_app(settings.clone()).unwrap();
     // The adapter-family guardrail is satisfied, and the repo-wide marker says "installed".
     seed_installed_training_base(&settings.data_dir, "iris_3b");
     let manifests = settings.config_dir.join("manifests");
@@ -251,7 +251,7 @@ async fn iris_generation_training_needs_its_own_backbone_and_text_encoder() {
     // The backbone without its encoder: a fresh data dir.
     let bare_dir = tempfile::tempdir().unwrap();
     let bare_settings = test_settings(&bare_dir);
-    let bare_app = create_app(bare_settings.clone()).unwrap();
+    let bare_app = create_training_fixture_app(bare_settings.clone()).unwrap();
     seed_installed_training_base(&bare_settings.data_dir, "iris_3b");
     std::fs::create_dir_all(bare_settings.config_dir.join("manifests")).unwrap();
     std::fs::copy(
@@ -300,7 +300,7 @@ async fn iris_submit_refuses_what_the_trainer_refuses() {
     let _env = iris_env("256");
     let temp_dir = tempfile::tempdir().unwrap();
     let settings = test_settings(&temp_dir);
-    let app = create_app(settings.clone()).unwrap();
+    let app = create_training_fixture_app(settings.clone()).unwrap();
     seed_iris_install(&settings);
     let project_id = project(&app).await;
     let dataset_id = dataset(&app, &project_id, one_item()).await;
@@ -425,7 +425,7 @@ async fn iris_submit_refuses_what_the_trainer_refuses() {
 #[tokio::test]
 async fn data_walk_reports_the_unused_tail_before_launch() {
     let temp_dir = tempfile::tempdir().unwrap();
-    let app = create_app(test_settings(&temp_dir)).unwrap();
+    let app = create_training_fixture_app(test_settings(&temp_dir)).unwrap();
     let (status, walk) = request(
         app.clone(),
         "GET",
@@ -471,18 +471,84 @@ pub(super) async fn complete(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": status,
-            "stage": status,
-            "progress": 1,
-            "message": "done",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": result
-        }),
+        with_remembered_attempt_claim(
+            json!({
+                "status": status,
+                "stage": status,
+                "progress": 1,
+                "message": "done",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": result
+            }),
+            job_id,
+        ),
     )
     .await;
     assert_eq!(code, StatusCode::OK, "{body}");
     body
+}
+
+/// Training Studio's saved runs flag each stopped Iris run with `irisResumable` from disk: a run
+/// with a complete checkpoint resumes from the Training Studio, one stopped before its first
+/// complete checkpoint (an incomplete step directory does not count) restarts by retry.
+#[tokio::test]
+async fn saved_runs_report_whether_a_stopped_iris_run_left_a_complete_checkpoint() {
+    let _env = iris_env("256");
+    let temp_dir = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temp_dir);
+    let app = create_training_fixture_app(settings.clone()).unwrap();
+    seed_iris_install(&settings);
+    let project_id = project(&app).await;
+    let dataset_id = dataset(&app, &project_id, one_item()).await;
+    let config = iris_target(&app).await["defaults"].clone();
+    let checkpoints = |job: &Value| {
+        let stem = job["payload"]["plan"]["output"]["fileName"]
+            .as_str()
+            .unwrap()
+            .trim_end_matches(".safetensors")
+            .to_owned();
+        private_training_output_dir(&settings.data_dir, job["id"].as_str().unwrap())
+            .join(format!("{stem}.checkpoints"))
+    };
+    let mut ids = Vec::new();
+    for (status, complete_checkpoint) in [("canceled", true), ("canceled", false)] {
+        let (_, job) = submit(&app, &project_id, &dataset_id, config.clone(), false).await;
+        let job_id = job["id"].as_str().unwrap().to_owned();
+        claim_training_job_as_mlx_worker(&app, &job_id).await;
+        let step = checkpoints(&job).join("step_00000002");
+        std::fs::create_dir_all(&step).unwrap();
+        if complete_checkpoint {
+            std::fs::write(step.join("state.json"), b"{}").unwrap();
+        }
+        complete(&app, &job_id, status, json!({})).await;
+        ids.push(job_id);
+    }
+    // A completed run is continued, not resumed: it carries no flag.
+    let (_, finished) = submit(&app, &project_id, &dataset_id, config.clone(), false).await;
+    let finished_id = finished["id"].as_str().unwrap().to_owned();
+    claim_training_job_as_mlx_worker(&app, &finished_id).await;
+    complete(&app, &finished_id, "completed", json!({})).await;
+    let (status, runs) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/projects/{project_id}/training/runs"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{runs}");
+    let flag = |id: &str| {
+        runs["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|job| job["id"] == id)
+            .unwrap_or_else(|| panic!("{id} is listed: {runs:#}"))
+            .get("irisResumable")
+            .cloned()
+    };
+    assert_eq!(flag(&ids[0]), Some(json!(true)));
+    assert_eq!(flag(&ids[1]), Some(json!(false)));
+    assert_eq!(flag(&finished_id), None);
 }
 
 /// S9a: one output id is one run. Every fresh submit mints its own output folder; a DUPLICATE
@@ -495,18 +561,13 @@ async fn an_iris_rerun_never_shares_an_output_with_another_run() {
     let _env = iris_env("256");
     let temp_dir = tempfile::tempdir().unwrap();
     let settings = test_settings(&temp_dir);
-    let app = create_app(settings.clone()).unwrap();
+    let app = create_training_fixture_app(settings.clone()).unwrap();
     seed_iris_install(&settings);
     let project_id = project(&app).await;
     let dataset_id = dataset(&app, &project_id, one_item()).await;
     let config = iris_target(&app).await["defaults"].clone();
-    let output_dir = |job: &Value| {
-        std::path::PathBuf::from(
-            job["payload"]["plan"]["output"]["outputDir"]
-                .as_str()
-                .unwrap(),
-        )
-    };
+    let output_dir =
+        |job: &Value| private_training_output_dir(&settings.data_dir, job["id"].as_str().unwrap());
     let output_id = |job: &Value| {
         job["payload"]["manifestEntry"]["id"]
             .as_str()
@@ -619,7 +680,7 @@ async fn iris_adapter_registers_with_task_identity_and_resumes() {
     let _env = iris_env("256");
     let temp_dir = tempfile::tempdir().unwrap();
     let settings = test_settings(&temp_dir);
-    let app = create_app(settings.clone()).unwrap();
+    let app = create_training_fixture_app(settings.clone()).unwrap();
     seed_iris_install(&settings);
     let project_id = project(&app).await;
     let dataset_id = dataset(
@@ -642,7 +703,7 @@ async fn iris_adapter_registers_with_task_identity_and_resumes() {
     );
     assert_eq!(job["payload"]["manifestEntry"]["irisTask"], "generation");
     let job_id = job["id"].as_str().unwrap().to_owned();
-    let output_dir = std::path::PathBuf::from(plan["output"]["outputDir"].as_str().unwrap());
+    let output_dir = private_training_output_dir(&settings.data_dir, &job_id);
     let file_name = plan["output"]["fileName"].as_str().unwrap().to_owned();
 
     claim_training_job_as_mlx_worker(&app, &job_id).await;
@@ -675,6 +736,126 @@ async fn iris_adapter_registers_with_task_identity_and_resumes() {
     assert_eq!(entry["networkType"], "lora");
     assert_eq!(entry["installState"], "installed");
 
+    // The completed-run action requires terminal state and allocates a separate adapter.
+    let continue_path = format!("/api/v1/training/jobs/{job_id}/continue");
+    let (status, refused) = request(
+        app.clone(),
+        "POST",
+        &continue_path,
+        json!({"additionalSteps":1000}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused.to_string().contains("completed step"), "{refused}");
+    let total = config["steps"].as_u64().unwrap();
+    let accumulation = config["gradientAccumulation"].as_u64().unwrap().max(1);
+    let terminal = output_dir.join(format!(
+        "{stem}.checkpoints/step_{:08}",
+        total / accumulation
+    ));
+    std::fs::create_dir_all(&terminal).unwrap();
+    std::fs::write(terminal.join("state.json"), b"{}").unwrap();
+    let (status, continued) = request(
+        app.clone(),
+        "POST",
+        &continue_path,
+        json!({"additionalSteps":1000}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{continued}");
+    assert_eq!(continued["sourceJobId"], job_id);
+    let next = private_training_payload(&settings.data_dir, continued["id"].as_str().unwrap());
+    assert_eq!(next["plan"]["config"]["steps"], total + 1000);
+    assert_eq!(
+        next["plan"]["config"]["advanced"]["resumeFromJobId"],
+        job_id
+    );
+    assert_ne!(next["plan"]["output"]["loraId"], plan["output"]["loraId"]);
+    assert_eq!(
+        next["plan"]["provenance"]["configSnapshot"],
+        next["plan"]["config"]
+    );
+    assert_eq!(
+        next["manifestEntry"]["provenance"]["configSnapshot"],
+        next["plan"]["config"]
+    );
+    assert_eq!(next["irisReceipts"]["parentRunJobId"], job_id);
+    assert_eq!(next["manifestEntry"]["irisReceipts"], next["irisReceipts"]);
+    assert_eq!(next["irisReceipts"]["dataset"]["id"], dataset_id);
+
+    // A completed continuation carries API-resolved paths in its stored config. A further
+    // continuation must validate its client options and resolve the immediate parent's checkpoint.
+    let continued_id = continued["id"].as_str().unwrap();
+    let continued_dir = private_training_output_dir(&settings.data_dir, continued_id);
+    let continued_terminal = continued_dir.join(format!(
+        "{stem}.checkpoints/step_{:08}",
+        (total + 1000) / accumulation
+    ));
+    claim_training_job_as_mlx_worker(&app, continued_id).await;
+    std::fs::create_dir_all(&continued_terminal).unwrap();
+    std::fs::write(continued_terminal.join("state.json"), b"{}").unwrap();
+    write_test_safetensors(&continued_dir.join(&file_name));
+    complete(
+        &app,
+        continued_id,
+        "completed",
+        json!({"stepsCompleted": total + 1000}),
+    )
+    .await;
+    let (_, continued_loras) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/loras?projectId={project_id}"),
+        Value::Null,
+    )
+    .await;
+    let registered = continued_loras
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == next["plan"]["output"]["loraId"])
+        .expect("the continued adapter is registered");
+    assert_eq!(registered["irisReceipts"], next["irisReceipts"]);
+    let (status, again) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/training/jobs/{continued_id}/continue"),
+        json!({"additionalSteps":1000}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{again}");
+    let latest = private_training_payload(&settings.data_dir, again["id"].as_str().unwrap());
+    assert_eq!(latest["plan"]["config"]["steps"], total + 2000);
+    assert_eq!(again["sourceJobId"], continued_id);
+    assert_eq!(latest["irisReceipts"]["parentRunJobId"], continued_id);
+    assert_eq!(
+        latest["manifestEntry"]["irisReceipts"],
+        latest["irisReceipts"]
+    );
+    assert_eq!(
+        std::path::Path::new(
+            latest["plan"]["config"]["advanced"]["iris"]["resume_from"]
+                .as_str()
+                .unwrap()
+        )
+        .canonicalize()
+        .unwrap(),
+        continued_terminal.canonicalize().unwrap()
+    );
+    assert_eq!(
+        latest["plan"]["config"]["advanced"]["resumeFromJobId"],
+        continued_id
+    );
+    assert_ne!(
+        latest["plan"]["output"]["loraId"],
+        next["plan"]["output"]["loraId"]
+    );
+    assert_eq!(
+        private_training_payload(&settings.data_dir, continued_id),
+        next,
+        "continuing again preserves its parent's resolved plan"
+    );
+
     // Resume: the second run names the first; SceneWorks hands the trainer its checkpoint root.
     let mut resume = config.clone();
     resume["advanced"]["resumeFromJobId"] = json!(job_id);
@@ -704,7 +885,8 @@ async fn iris_adapter_registers_with_task_identity_and_resumes() {
     );
     // Deleting the adapter deletes the run's checkpoints AND the one `.prior` sibling the trainer
     // retires a foreign run's checkpoints into (sc-25690), named by the engine contract.
-    let [root, prior] = sceneworks_worker::iris_run_checkpoint_dirs(&output_dir, &file_name);
+    let [root, prior] =
+        sceneworks_core::iris_training::iris_run_checkpoint_dirs(&output_dir, &file_name);
     for dir in [&root, &prior] {
         std::fs::create_dir_all(dir.join("step_00000004")).unwrap();
         std::fs::write(dir.join("step_00000004/state.json"), b"{}").unwrap();
@@ -732,7 +914,7 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
     let _env = iris_env("256");
     let temp_dir = tempfile::tempdir().unwrap();
     let settings = test_settings(&temp_dir);
-    let app = create_app(settings.clone()).unwrap();
+    let app = create_training_fixture_app(settings.clone()).unwrap();
     seed_iris_install(&settings);
     let project_id = project(&app).await;
     let dataset_id = dataset(&app, &project_id, one_item()).await;
@@ -746,7 +928,7 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
     let plan = &job["payload"]["plan"];
     assert_eq!(plan["target"]["outputKind"], "base_checkpoint");
     let job_id = job["id"].as_str().unwrap().to_owned();
-    let output_dir = std::path::PathBuf::from(plan["output"]["outputDir"].as_str().unwrap());
+    let output_dir = private_training_output_dir(&settings.data_dir, &job_id);
     assert!(output_dir.starts_with(settings.data_dir.join("models").join("finetunes")));
     let stem = plan["output"]["fileName"]
         .as_str()
@@ -765,7 +947,7 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
     std::fs::write(checkpoints.join("step_00000001/state.json"), b"{}").unwrap();
     // …and so does the one `.prior` sibling the trainer retires a foreign run's checkpoints into
     // (sc-25690), named by the engine contract.
-    let [_, prior] = sceneworks_worker::iris_run_checkpoint_dirs(
+    let [_, prior] = sceneworks_core::iris_training::iris_run_checkpoint_dirs(
         &output_dir,
         plan["output"]["fileName"].as_str().unwrap(),
     );
@@ -825,6 +1007,7 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
         .expect("the export is stored")
         .clone();
     assert_eq!(stored["trainedCheckpoint"]["engineModel"], "iris_3b");
+    assert_eq!(stored["provenance"]["trainingJobId"], json!(job_id));
     for key in [
         "loraCompatibility",
         "limits",
@@ -837,24 +1020,13 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
             "{key} is not snapshotted: {stored:#}"
         );
     }
-    let mut builtin: Value = serde_json::from_str(&crate::strip_jsonc_comments(include_str!(
-        "../../../../config/manifests/builtin.models.jsonc"
-    )))
-    .unwrap();
-    let engine = builtin["models"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|model| model["id"] == "iris_3b")
+    // The export follows its engine's CURRENT surface rather than a snapshot (the keys above are not
+    // stored). iris_3b is registered, so its surface is the compiled registry row; a config-dir
+    // rewrite of that row can no longer stand in for "the engine changed later". The live
+    // derivation is therefore asserted against the registered engine row itself, from a fresh app.
+    let engine = sceneworks_core::builtin_manifests::builtin_model_entry("iris_3b")
         .expect("the builtin iris_3b entry");
-    engine["loraCompatibility"] =
-        json!({ "families": ["iris", "later_family"], "types": ["lora"] });
-    std::fs::write(
-        manifests.join("builtin.models.jsonc"),
-        serde_json::to_vec_pretty(&builtin).unwrap(),
-    )
-    .unwrap();
-    let later_app = create_app(settings.clone()).unwrap();
+    let later_app = create_training_fixture_app(settings.clone()).unwrap();
     let (_, models) = request(later_app, "GET", "/api/v1/models", Value::Null).await;
     let later = models
         .as_array()
@@ -864,13 +1036,17 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
         .expect("the export is still a catalog model")
         .clone();
     assert_eq!(
-        later["loraCompatibility"]["families"],
-        json!(["iris", "later_family"]),
+        later["loraCompatibility"]["families"], engine["loraCompatibility"]["families"],
         "{later:#}"
     );
+    assert!(later["loraCompatibility"]["families"]
+        .as_array()
+        .is_some_and(|families| families.contains(&json!("iris"))));
 
     // Generate it: the job runs `iris_3b` on the export, with the generation install's entry (its
     // text-encoder co-requisite) and the user's pick kept for provenance.
+    super::iris_task_training::advertise_trained_source(&app, &model_id, &export, "image_generate")
+        .await;
     let (status, generation) = request(
         app.clone(),
         "POST",
@@ -892,9 +1068,9 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
     assert_eq!(payload["checkpointModelId"], json!(model_id));
     let worker_entry = &payload["modelManifestEntry"];
     assert_eq!(worker_entry["id"], "iris_3b");
-    assert_eq!(
-        worker_entry["modelPath"],
-        json!(export.canonicalize().unwrap().display().to_string())
+    assert!(
+        worker_entry["modelPath"].is_null(),
+        "the public job projection omits the local checkpoint path: {worker_entry}"
     );
     assert_eq!(
         worker_entry["trainedCheckpoint"]["modelId"],
@@ -919,12 +1095,48 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
         json!({ "payloadChanges": { "model": "sdxl" } }),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED, "{duplicate}");
-    let payload = &duplicate["payload"];
-    assert_eq!(payload["model"], "sdxl", "{payload:#}");
-    assert!(payload["checkpointModelId"].is_null(), "{payload:#}");
-    assert_eq!(payload["modelManifestEntry"]["id"], "sdxl", "{payload:#}");
+    assert_eq!(status, StatusCode::CONFLICT, "{duplicate}");
     // A plain duplicate of the aliased job still re-derives the checkpoint alias.
+    let connection = rusqlite::Connection::open(&settings.jobs_db_path).unwrap();
+    let original_claims: String = connection
+        .query_row(
+            "select claims_json from worker_source_claims where worker_id = 'test-iris-source-worker'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    connection
+        .execute(
+            "update jobs set portable_model_binding_json = null where id = ?1",
+            [&generation_id],
+        )
+        .unwrap();
+    let worker_copy = temp_dir.path().join("other-worker-root/trained-iris");
+    std::fs::create_dir_all(&worker_copy).unwrap();
+    for entry in std::fs::read_dir(&export).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), worker_copy.join(entry.file_name())).unwrap();
+        }
+    }
+    super::iris_task_training::advertise_trained_source(
+        &app,
+        &model_id,
+        &worker_copy,
+        "image_generate",
+    )
+    .await;
+    let copied_claims: String = connection
+        .query_row(
+            "select claims_json from worker_source_claims where worker_id = 'test-iris-source-worker'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        original_claims, copied_claims,
+        "worker copy must advertise the exact same portable ledger"
+    );
     let (status, replay) = request(
         app.clone(),
         "POST",
@@ -933,11 +1145,163 @@ async fn iris_full_export_registers_and_generates_through_the_iris_engine() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{replay}");
+    let binding: Option<String> = connection
+        .query_row(
+            "select portable_model_binding_json from jobs where id = ?1",
+            [replay["id"].as_str().unwrap()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(binding.is_some());
     assert_eq!(replay["payload"]["checkpointModelId"], json!(model_id));
     assert_eq!(
         replay["payload"]["modelManifestEntry"]["trainedCheckpoint"]["modelId"],
         json!(model_id)
     );
+    let trained_file = export.join("model.safetensors");
+    let original_bytes = std::fs::read(&trained_file).unwrap();
+    std::fs::write(&trained_file, vec![b'X'; original_bytes.len()]).unwrap();
+    let (altered_status, altered) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{generation_id}/duplicate"),
+        json!({"payloadChanges":{}}),
+    )
+    .await;
+    assert_eq!(altered_status, StatusCode::CONFLICT, "{altered}");
+    std::fs::remove_file(&trained_file).unwrap();
+    let (missing_status, missing) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{generation_id}/duplicate"),
+        json!({"payloadChanges":{}}),
+    )
+    .await;
+    assert_eq!(missing_status, StatusCode::BAD_REQUEST, "{missing}");
+    std::fs::write(&trained_file, original_bytes).unwrap();
+    let (claim_status, claimed) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/jobs/claim",
+        portable_test_worker_claim("test-iris-source-worker", TestPortableRoute::MlxMacos),
+    )
+    .await;
+    assert_eq!(claim_status, StatusCode::OK, "{claimed}");
+    let claimed_id = claimed["job"]["id"]
+        .as_str()
+        .expect("trained historical claim");
+    assert!(
+        claimed_id == generation_id || claimed_id == replay["id"].as_str().unwrap(),
+        "{claimed}"
+    );
+    let jobs_store = sceneworks_core::jobs_store::JobsStore::new(settings.jobs_db_path.clone());
+    let original = jobs_store.get_job(&generation_id).unwrap();
+    let old_carrier = jobs_store
+        .create_job(crate::CreateJob {
+            job_type: original.job_type.clone(),
+            project_id: original.project_id.clone(),
+            project_name: None,
+            payload: original.payload.clone(),
+            requested_gpu: original.requested_gpu.clone(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+            memory_warning: None,
+        })
+        .unwrap();
+    let old_id = old_carrier.id.as_str();
+    let user_catalog_path = manifests.join("user.models.jsonc");
+    let original_user_catalog = std::fs::read(&user_catalog_path).unwrap();
+    let mut replacement_catalog: Value = serde_json::from_str(&crate::strip_jsonc_comments(
+        &String::from_utf8(original_user_catalog.clone()).unwrap(),
+    ))
+    .unwrap();
+    let replacement_entry = replacement_catalog["models"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry["id"] == json!(model_id))
+        .unwrap();
+    replacement_entry["provenance"]["trainingJobId"] = json!("replacement-producer");
+    std::fs::write(&user_catalog_path, replacement_catalog.to_string()).unwrap();
+    let (replacement_status, replacement) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{old_id}/duplicate"),
+        json!({"payloadChanges":{}}),
+    )
+    .await;
+    assert_eq!(replacement_status, StatusCode::CONFLICT, "{replacement}");
+    let (replaced_claim_status, replaced_claim) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/jobs/claim",
+        portable_test_worker_claim("test-iris-source-worker", TestPortableRoute::MlxMacos),
+    )
+    .await;
+    assert_eq!(replaced_claim_status, StatusCode::OK, "{replaced_claim}");
+    assert_ne!(replaced_claim["job"]["id"], json!(old_id));
+    assert_eq!(
+        jobs_store.get_job(old_id).unwrap().status,
+        crate::JobStatus::Failed
+    );
+    let private_binding: Option<String> = connection
+        .query_row(
+            "select portable_model_binding_json from jobs where id = ?1",
+            [old_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(private_binding.is_none());
+    std::fs::write(&user_catalog_path, original_user_catalog).unwrap();
+
+    // Review finding 4: a historical carrier whose produced bytes are substituted or missing at
+    // CLAIM time fails with the reason. It must not stay queued forever as "no route provable yet".
+    for substituted in [true, false] {
+        let carrier = jobs_store
+            .create_job(crate::CreateJob {
+                job_type: original.job_type.clone(),
+                project_id: original.project_id.clone(),
+                project_name: None,
+                payload: original.payload.clone(),
+                requested_gpu: original.requested_gpu.clone(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: None,
+            })
+            .unwrap();
+        let bytes = std::fs::read(&trained_file).unwrap();
+        if substituted {
+            std::fs::write(&trained_file, vec![b'X'; bytes.len()]).unwrap();
+        } else {
+            std::fs::remove_file(&trained_file).unwrap();
+        }
+        let (status, claim) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/jobs/claim",
+            portable_test_worker_claim("test-iris-source-worker", TestPortableRoute::MlxMacos),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{claim}");
+        assert_ne!(claim["job"]["id"], json!(carrier.id), "{claim}");
+        let failed = jobs_store.get_job(&carrier.id).unwrap();
+        assert_eq!(
+            failed.status,
+            crate::JobStatus::Failed,
+            "substituted={substituted}: {failed:?}"
+        );
+        assert!(
+            failed.error.as_deref().is_some_and(
+                |error| error.starts_with("Historical model source could not be verified")
+            ),
+            "substituted={substituted}: {failed:?}"
+        );
+        std::fs::write(&trained_file, bytes).unwrap();
+    }
 
     // A client-authored `checkpointModelId` naming something that is not a trained checkpoint of
     // `model` is dropped: `model`'s own manifest is what resolves.
@@ -1006,7 +1370,7 @@ async fn a_failed_generation_export_registers_nothing_and_leaves_its_sources_unt
     let _env = iris_env("256");
     let temp_dir = tempfile::tempdir().unwrap();
     let settings = test_settings(&temp_dir);
-    let app = create_app(settings.clone()).unwrap();
+    let app = create_training_fixture_app(settings.clone()).unwrap();
     seed_iris_install(&settings);
     let project_id = project(&app).await;
     let dataset_id = dataset(&app, &project_id, one_item()).await;
@@ -1043,8 +1407,7 @@ async fn a_failed_generation_export_registers_nothing_and_leaves_its_sources_unt
             assert_eq!(code, StatusCode::CREATED, "{network}: {job}");
             let plan = &job["payload"]["plan"];
             let job_id = job["id"].as_str().unwrap().to_owned();
-            let output_dir =
-                std::path::PathBuf::from(plan["output"]["outputDir"].as_str().unwrap());
+            let output_dir = private_training_output_dir(&settings.data_dir, &job_id);
             let file_name = plan["output"]["fileName"].as_str().unwrap().to_owned();
             claim_training_job_as_mlx_worker(&app, &job_id).await;
             std::fs::create_dir_all(&output_dir).unwrap();
@@ -1112,7 +1475,7 @@ async fn a_canceled_run_registers_only_what_the_trainer_exported() {
     let _env = iris_env("256");
     let temp_dir = tempfile::tempdir().unwrap();
     let settings = test_settings(&temp_dir);
-    let app = create_app(settings.clone()).unwrap();
+    let app = create_training_fixture_app(settings.clone()).unwrap();
     seed_iris_install(&settings);
     let project_id = project(&app).await;
     let dataset_id = dataset(&app, &project_id, one_item()).await;
@@ -1134,7 +1497,7 @@ async fn a_canceled_run_registers_only_what_the_trainer_exported() {
     let (_, job) = submit(&app, &project_id, &dataset_id, config, false).await;
     let job_id = job["id"].as_str().unwrap().to_owned();
     let plan = &job["payload"]["plan"];
-    let output_dir = std::path::PathBuf::from(plan["output"]["outputDir"].as_str().unwrap());
+    let output_dir = private_training_output_dir(&settings.data_dir, &job_id);
     let file_name = plan["output"]["fileName"].as_str().unwrap().to_owned();
     claim_training_job_as_mlx_worker(&app, &job_id).await;
     std::fs::create_dir_all(&output_dir).unwrap();
@@ -1155,7 +1518,7 @@ async fn a_canceled_run_registers_only_what_the_trainer_exported() {
 async fn parquet_import_forwards_caption_field_columns() {
     let temp_dir = tempfile::tempdir().unwrap();
     let settings = test_settings(&temp_dir);
-    let app = create_app(settings.clone()).unwrap();
+    let app = create_training_fixture_app(settings.clone()).unwrap();
     let project_id = project(&app).await;
     let (_, dataset) = request(
         app.clone(),
@@ -1235,7 +1598,7 @@ async fn a_trained_iris_adapter_is_accepted_by_the_iris_image_job_gate() {
         json!({ "schemaVersion": 1, "models": [iris] }).to_string(),
     )
     .expect("builtin models writes");
-    let app = create_app(settings.clone()).unwrap();
+    let app = create_training_fixture_app(settings.clone()).unwrap();
     let project_id = project(&app).await;
     let dataset_id = dataset(&app, &project_id, one_item()).await;
     let target = iris_target(&app).await;
@@ -1250,7 +1613,7 @@ async fn a_trained_iris_adapter_is_accepted_by_the_iris_image_job_gate() {
     assert_eq!(status, StatusCode::CREATED, "{job}");
     let job_id = job["id"].as_str().unwrap().to_owned();
     let plan = &job["payload"]["plan"];
-    let output_dir = std::path::PathBuf::from(plan["output"]["outputDir"].as_str().unwrap());
+    let output_dir = private_training_output_dir(&settings.data_dir, &job_id);
     let file_name = plan["output"]["fileName"].as_str().unwrap().to_owned();
 
     claim_training_job_as_mlx_worker(&app, &job_id).await;
@@ -1284,6 +1647,51 @@ async fn a_trained_iris_adapter_is_accepted_by_the_iris_image_job_gate() {
         .as_str()
         .unwrap()
         .to_owned();
+
+    // The trained adapter is a local Digest source. Advertise its exact registered bytes from a
+    // job-capable worker before asking admission to freeze the generation closure.
+    let mut files = [file_name.as_str(), "training-config.json"]
+        .into_iter()
+        .map(|name| {
+            let path = output_dir.join(name);
+            sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile {
+                relative_path: name.into(),
+                size_bytes: std::fs::metadata(&path).unwrap().len(),
+                sha256: format!(
+                    "sha256:{}",
+                    sceneworks_core::hashing::sha256_file(&path).unwrap()
+                ),
+            }
+        })
+        .collect::<Vec<_>>();
+    files.sort();
+    let ledger =
+        sceneworks_core::model_artifacts::portable_binding::portable_file_ledger_sha256(&files)
+            .unwrap();
+    let claim_id = sceneworks_core::portable_sources::registered_digest_claim_id(
+        "lora", &lora_id, None, &ledger,
+    )
+    .unwrap();
+    let claim = sceneworks_core::model_artifacts::portable_binding::PortableSourceClaim::new(
+        claim_id,
+        sceneworks_core::model_artifacts::portable_binding::PortableSourceProvenance::OperatorOverride,
+        files,
+    )
+    .unwrap();
+    let mut registration = portable_test_worker_registration(
+        "test-iris-adapter-source-worker",
+        &["gpu", "mlx", "image_generate"],
+        TestPortableRoute::MlxMacos,
+    );
+    registration["portableSourceClaims"] = serde_json::to_value(vec![claim]).unwrap();
+    let (status, response) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/workers/register",
+        registration,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
 
     let (status, generation) = request(
         app.clone(),
@@ -1325,8 +1733,10 @@ fn iris_delete_paths_name_the_checkpoint_root_and_its_prior() {
         "source": { "provider": "training", "path": "loras/lora_abc" },
         "files": ["iris.style.safetensors"],
     });
-    let [root, prior] =
-        sceneworks_worker::iris_run_checkpoint_dirs(&lora_dir, "iris.style.safetensors");
+    let [root, prior] = sceneworks_core::iris_training::iris_run_checkpoint_dirs(
+        &lora_dir,
+        "iris.style.safetensors",
+    );
     assert_eq!(prior, lora_dir.join("iris.style.checkpoints.prior"));
     let paths = crate::loras::lora_artifact_paths(&adapter, data_dir);
     assert_eq!(paths, vec![lora_dir.clone(), root, prior]);
@@ -1341,7 +1751,7 @@ fn iris_delete_paths_name_the_checkpoint_root_and_its_prior() {
         "files": ["config.yaml", "model.safetensors", "empty_prompt.safetensors"],
     });
     let [root, prior] =
-        sceneworks_worker::iris_run_checkpoint_dirs(&run_dir, "depth.v2.safetensors");
+        sceneworks_core::iris_training::iris_run_checkpoint_dirs(&run_dir, "depth.v2.safetensors");
     assert_eq!(root, run_dir.join("depth.v2.checkpoints"));
     let paths = crate::models::model_artifact_paths(&export, data_dir);
     assert!(paths.contains(&root), "{paths:?}");

@@ -1,6 +1,7 @@
 import React from "react";
 import { AssetCard } from "../../components/assetPanels.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 export function ImageReviewPanel({
   localJobGroups,
@@ -15,12 +16,8 @@ export function ImageReviewPanel({
   return (
 <section className="review-panel">
             <div className="review-panel-head">
+              {/* The ⌘ ↵ shortcut is shown inside the Generate button now, not repeated here. */}
               <h2>Latest batch</h2>
-              <span className="kbd-hint">
-                <kbd>⌘</kbd>
-                <kbd>↵</kbd>
-                to generate
-              </span>
             </div>
             {localJobGroups.length ? (
               <div className="worker-progress-card-stack local-job-stack">
@@ -55,7 +52,9 @@ export function ImageReviewPanel({
                 </div>
               </div>
             ) : localJobGroups.length ? null : (
-              <div className="empty-panel">No fresh image batch</div>
+              <div className="empty-panel">
+                No fresh image batch <HelpLink anchor="latest-batch" topic="image-studio" />
+              </div>
             )}
           </section>
   );

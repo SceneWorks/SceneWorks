@@ -1,12 +1,17 @@
 import { emptyAppearance, normalizeAppearance } from "../../data/appearanceCatalog.js";
-import { DEFAULT_MOTION, LTX25_AUTO_DURATION_MIN_SECONDS, LTX25_AUTO_DURATION_MAX_SECONDS, amoralTextEncoderId, clampLtx25AutoDurationSeconds, clampLtx25TemporalUpsampleRounds } from "./videoTierHelpers.js";
+import { LTX25_AUTO_DURATION_MIN_SECONDS, LTX25_AUTO_DURATION_MAX_SECONDS, amoralTextEncoderId, clampLtx25AutoDurationSeconds, clampLtx25TemporalUpsampleRounds } from "./videoTierHelpers.js";
 import { useEffect } from "react";
 import { noPresetId } from "../../presetUtils.js";
 import { VIDEO_MODES } from "../../modelEligibility.js";
 import { recipeReferenceResize } from "../../minimaxH3ReferenceResize.js";
-import { quantizeTier } from "../../quantTier.js";
+import { quantizeTier, sourcePrecisionLabel } from "../../quantTier.js";
 import { finiteRecipeNumber, recipeLoraSelection, recipeRequestedResolution } from "../../recipeFields.js";
 import { restoreVedaSettings } from "../../vedaControls.js";
+import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
+import { stepCacheFromRecipe } from "../../stepCache.js";
+import { normalizeRefModSelections } from "../../videoModelLimits.js";
+import { normalizeRefModComposition } from "../../refModComposition.js";
+import { MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES } from "../../minimaxH3Composition.js";
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoRecipeReplay({
@@ -36,24 +41,19 @@ export function useVideoRecipeReplay({
   setSampler,
   setScheduler,
   setSchedulerShift,
-  setMotion,
-  setLtxPipeline,
-  setDistilledVariant,
   setTransformerVariant,
   setVaeDecoder,
   setAutoDuration,
   setAutoDurationMinSeconds,
   setAutoDurationMaxSeconds,
   setTemporalUpsampleRounds,
-  setPrecision,
   setEnhancePrompt,
+  setFlashAttn,
+  setLossyAttention,
+  setStepCache,
   setTextEncoderModel,
   model,
-  setQuantization,
   setLightning,
-  setLtxVideoCfg,
-  setLtxVideoStg,
-  setLtxVideoRescale,
   setVideoConditioningStrength,
   setBridgeRightVideoConditioningStrength,
   videoModels,
@@ -65,6 +65,10 @@ export function useVideoRecipeReplay({
   setSourceClipAssetIds,
   setReferenceAssetIds,
   setReferenceAudioAssetIds,
+  setRefModSelections,
+  setRefModComposition,
+  setH3AnchorFrames,
+  setH3TrimOverlap,
   setReferenceClipAssetId,
   setFitMode,
   setCharacterId,
@@ -166,9 +170,6 @@ export function useVideoRecipeReplay({
     setSampler(rawSettings.sampler ?? "default");
     setScheduler(rawSettings.scheduler ?? "default");
     setSchedulerShift(rawSettings.schedulerShift ?? "");
-    setMotion(rawSettings.motion ?? DEFAULT_MOTION);
-    setLtxPipeline(rawSettings.ltxPipeline ?? "auto");
-    setDistilledVariant(rawSettings.distilledVariant ?? "1.1");
     setTransformerVariant(rawSettings.transformerVariant ?? "distilled");
     setVaeDecoder(rawSettings.vaeDecoder === "diffusion" ? "diffusion" : "conv");
     setAutoDuration(rawSettings.autoDuration === true);
@@ -187,18 +188,19 @@ export function useVideoRecipeReplay({
     setTemporalUpsampleRounds(
       clampLtx25TemporalUpsampleRounds(rawSettings.temporalUpsampleRounds),
     );
-    setPrecision(rawSettings.precision ?? "fp8");
     setEnhancePrompt(rawSettings.enhancePrompt === true);
+    // SW-7276: only an explicit opt-out is recorded; absent means the default, on.
+    setFlashAttn?.(rawSettings.flashAttn !== false);
+    // SW-6132: the lossy attention opt-in is recorded as requested; absent means off.
+    setLossyAttention?.(lossyAttentionFromRecipe(rawSettings.lossyAttention));
+    // SW-7444 / OPT-17: diffusion step caching opt-in is restored when present; absent means off.
+    setStepCache?.(stepCacheFromRecipe(rawSettings.stepCache ?? rawSettings.step_cache));
     setTextEncoderModel(
       rawSettings.textEncoderModel ??
         (rawSettings.useUncensoredEnhancer === true ? amoralTextEncoderId : null),
       recipe.model && recipeModelAvailable ? recipe.model : model,
     );
-    setQuantization(rawSettings.quantization ?? "auto");
     setLightning(rawSettings.lightning ?? true);
-    setLtxVideoCfg(rawSettings.videoCfgGuidanceScale ?? "");
-    setLtxVideoStg(rawSettings.videoStgGuidanceScale ?? "");
-    setLtxVideoRescale(rawSettings.videoRescaleScale ?? "");
     setVideoConditioningStrength(rawSettings.videoConditioningStrength ?? "");
     setBridgeRightVideoConditioningStrength(rawSettings.bridgeRightVideoConditioningStrength ?? "");
 
@@ -207,7 +209,8 @@ export function useVideoRecipeReplay({
     // tier is selectable on the active backend. It deliberately does NOT write picker state here:
     // same-model q4/q8 SCAIL Candle replays used to escape the narrowed tier set through this setter,
     // then serialize no mlxQuantize and silently run bf16.
-    const recipeTier = quantizeTier(rawSettings.mlxQuantize);
+    const recipeTier = sourcePrecisionLabel(videoModels.find((item) => item.id === recipe.model))
+      ? null : quantizeTier(rawSettings.mlxQuantize);
     if (recipeTier) {
       const recipeTierModelId = recipe.model && recipeModelAvailable ? recipe.model : model;
       setRecipeTierRequest({
@@ -233,6 +236,19 @@ export function useVideoRecipeReplay({
     setReferenceAudioAssetIds(
       Array.isArray(settings.referenceAudioAssetIds) ? settings.referenceAudioAssetIds : [],
     );
+    // SW-6056: the recipe's saved RefMods and their strengths. A RefMod deleted since is left to
+    // the picker (which shows it as missing) and the server's catalog check.
+    setRefModSelections(normalizeRefModSelections(settings.refModIds));
+    // SW-6059: the recipe's composition (retention, axes, scramble seed, step curve). The
+    // per-RefMod options and the pinned artifact identities ride in `refModIds` above.
+    setRefModComposition?.(normalizeRefModComposition(settings.refModComposition));
+    // SW-6060: a MiniMax-H3 continuation's guide length and overlap trim ride `advanced`.
+    setH3AnchorFrames?.(
+      Number.isInteger(rawSettings.motionAnchorFrames) && rawSettings.motionAnchorFrames > 0
+        ? rawSettings.motionAnchorFrames
+        : MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
+    );
+    setH3TrimOverlap?.(rawSettings.trimOverlap !== false);
     setReferenceClipAssetId(settings.referenceClipAssetId ?? "");
     setFitMode(settings.fitMode ?? "crop");
     setCharacterId(settings.characterId ?? "");

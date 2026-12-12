@@ -1091,6 +1091,7 @@ fn synthetic_ffmpeg_success_args() -> Vec<String> {
 struct FfmpegLifecycleStubState {
     cancel_requested: bool,
     heartbeats: Arc<AtomicUsize>,
+    busy_heartbeat: Arc<tokio::sync::Notify>,
     progress: Arc<std::sync::Mutex<Vec<Value>>>,
 }
 
@@ -1099,14 +1100,23 @@ impl FfmpegLifecycleStubState {
         Self {
             cancel_requested,
             heartbeats: Arc::new(AtomicUsize::new(0)),
+            busy_heartbeat: Arc::default(),
             progress: Arc::new(std::sync::Mutex::new(Vec::new())),
         }
     }
 }
 
 async fn spawn_ffmpeg_lifecycle_stub(state: FfmpegLifecycleStubState) -> String {
-    async fn heartbeat_route(State(state): State<FfmpegLifecycleStubState>) -> Response {
+    use sceneworks_core::contracts::{WorkerHeartbeatRequest, WorkerStatus};
+
+    async fn heartbeat_route(
+        State(state): State<FfmpegLifecycleStubState>,
+        Json(heartbeat): Json<WorkerHeartbeatRequest>,
+    ) -> Response {
         state.heartbeats.fetch_add(1, Ordering::SeqCst);
+        if heartbeat.status == WorkerStatus::Busy && heartbeat.current_job_id.is_some() {
+            state.busy_heartbeat.notify_one();
+        }
         Json(worker_snapshot_json("test-worker")).into_response()
     }
     async fn job_route(
@@ -1191,21 +1201,43 @@ async fn ffmpeg_runner_job_context_timeout_keeps_heartbeat_and_is_typed() {
     let base_url = spawn_ffmpeg_lifecycle_stub(state.clone()).await;
     let mut settings = test_settings(base_url.clone(), None);
     settings.api_url = base_url;
+    settings.worker_id = "ffmpeg-timeout-worker".to_owned();
+    settings.heartbeat_seconds = 15;
     let api = ApiClient::new(&settings);
     let context = FfmpegContext::new(&api, &settings, "job-21742", "cancel fixture");
 
-    let error = run_ffmpeg_capture_stderr_with_timeout(
-        synthetic_ffmpeg_sleep_args(),
-        Some(context),
-        Duration::from_millis(250),
-    )
-    .await
-    .expect_err("a job-context FFmpeg child must hit the same deadline");
-
-    assert!(
-        state.heartbeats.load(Ordering::SeqCst) >= 1,
-        "the immediate lifecycle tick must preserve FFmpeg's Busy heartbeat"
-    );
+    // The sleeper is a single process so killing it also closes its pipes on Windows.
+    let args = if cfg!(windows) {
+        vec![
+            "powershell.exe".to_owned(),
+            "-NoProfile".to_owned(),
+            "-NonInteractive".to_owned(),
+            "-Command".to_owned(),
+            "Start-Sleep -Seconds 60".to_owned(),
+        ]
+    } else {
+        vec!["sleep".to_owned(), "60".to_owned()]
+    };
+    let deadline = Duration::from_secs(30);
+    let io_guard = Duration::from_secs(10);
+    let run = run_ffmpeg_capture_stderr_with_timeout(args, Some(context), deadline);
+    tokio::pin!(run);
+    // Let real loopback I/O complete before expiring the execution deadline. The guard is
+    // shorter than the heartbeat interval so only the immediate tick can satisfy the test.
+    tokio::select! {
+        result = &mut run => panic!("FFmpeg finished before sending a Busy heartbeat: {result:?}"),
+        received = tokio::time::timeout(io_guard, state.busy_heartbeat.notified()) => {
+            received.expect("the immediate lifecycle tick must send a Busy heartbeat");
+        }
+    }
+    tokio::time::pause();
+    tokio::time::advance(deadline).await;
+    // Reaping the real child uses real time.
+    tokio::time::resume();
+    let error = tokio::time::timeout(io_guard, run)
+        .await
+        .expect("the elapsed execution deadline must stop FFmpeg")
+        .expect_err("a job-context FFmpeg child must hit the same deadline");
     match error {
         WorkerError::Io(error) => assert_eq!(error.kind(), std::io::ErrorKind::TimedOut),
         other => panic!("expected a typed TimedOut I/O error, got {other:?}"),
@@ -1369,32 +1401,57 @@ fn ffmpeg_timeout_helper_child() {
     );
     std::fs::write(dir.join("started"), std::process::id().to_string())
         .expect("helper records its PID");
-    std::thread::sleep(Duration::from_secs(2));
-    std::fs::write(dir.join("completed"), b"late completion")
-        .expect("a live helper records completion");
+    // Beat until killed. The run is bounded well past the test's widest deadline, so a helper the
+    // lifecycle failed to kill still exits on its own instead of leaking past the suite.
+    let mut heartbeat = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("heartbeat"))
+        .expect("helper opens its heartbeat");
+    for _ in 0..1_200 {
+        std::io::Write::write_all(&mut heartbeat, b".").expect("a live helper beats");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
+
+/// The helper is a re-exec of this whole test binary, so its startup time is the runner's, not
+/// ours: under a loaded CI host it can exceed a one-second deadline before `main` even runs. A run
+/// whose deadline fired before the helper started proves nothing about killing a live child, so it
+/// is retried with a wider deadline rather than asserted on.
+const FFMPEG_TIMEOUT_HELPER_DEADLINES: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(5),
+    Duration::from_secs(20),
+];
 
 #[tokio::test]
 async fn ffmpeg_probe_timeout_kills_and_reaps_the_real_helper_process() {
-    let temp = tempdir().expect("tempdir creates");
-    let mut command = tokio::process::Command::new(std::env::current_exe().expect("test binary"));
-    command
-        .args([
-            "--exact",
-            "tests::ffmpeg_timeout_helper_child",
-            "--nocapture",
-        ])
-        .env(FFMPEG_TIMEOUT_HELPER_ENV, "1")
-        .env(FFMPEG_TIMEOUT_HELPER_DIR_ENV, temp.path());
+    let mut started = None;
+    for deadline in FFMPEG_TIMEOUT_HELPER_DEADLINES {
+        let temp = tempdir().expect("tempdir creates");
+        let mut command =
+            tokio::process::Command::new(std::env::current_exe().expect("test binary"));
+        command
+            .args([
+                "--exact",
+                "tests::ffmpeg_timeout_helper_child",
+                "--nocapture",
+            ])
+            .env(FFMPEG_TIMEOUT_HELPER_ENV, "1")
+            .env(FFMPEG_TIMEOUT_HELPER_DIR_ENV, temp.path());
 
-    let error = run_ffmpeg_probe_command_with_timeout(command, Duration::from_secs(1))
-        .await
-        .expect_err("the direct-probe lifecycle must time out its real child");
-    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
-    let pid = std::fs::read_to_string(temp.path().join("started"))
-        .expect("the helper started before the deadline")
-        .parse::<u32>()
-        .expect("helper PID parses");
+        let error = run_ffmpeg_probe_command_with_timeout(command, deadline)
+            .await
+            .expect_err("the direct-probe lifecycle must time out its real child");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        if let Ok(pid) = std::fs::read_to_string(temp.path().join("started")) {
+            started = Some((temp, pid));
+            break;
+        }
+    }
+    let (temp, pid) =
+        started.expect("the helper started before the widest deadline on at least one attempt");
+    let pid = pid.parse::<u32>().expect("helper PID parses");
 
     #[cfg(unix)]
     {
@@ -1411,10 +1468,14 @@ async fn ffmpeg_probe_timeout_kills_and_reaps_the_real_helper_process() {
     #[cfg(windows)]
     let _ = pid;
 
-    // Past the helper's own two-second completion point, it still cannot write: the timed-out child
-    // was killed rather than merely having its wait future dropped.
-    tokio::time::sleep(Duration::from_millis(2_200)).await;
-    assert!(!temp.path().join("completed").exists());
+    // A live helper appends every 50 ms; a killed one never beats again. Comparing two reads well
+    // apart proves the timed-out child was killed rather than merely having its wait future dropped.
+    let beats = || {
+        std::fs::metadata(temp.path().join("heartbeat")).map_or(0, |metadata| metadata.len())
+    };
+    let before = beats();
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    assert_eq!(beats(), before, "the timed-out helper PID {pid} kept running");
 }
 
 #[cfg(native_lane)]

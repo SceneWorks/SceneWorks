@@ -1,45 +1,46 @@
-import { candleTierModelIds, SCAIL2_CANDLE_PRODUCT_TIERS, TIER_SCREEN, videoExecutionTierModel, unavailableRecipeTierMessage } from "./videoTierHelpers.js";
+import { SCAIL2_CANDLE_PRODUCT_TIERS, TIER_SCREEN, videoExecutionTierModel, unavailableRecipeTierMessage } from "./videoTierHelpers.js";
+import { candleVideoTierPickerAvailable, servedBackend, videoModelServesMode } from "../../modelEligibility.js";
 import { useCallback, useEffect, useMemo } from "react";
 import { useQuantTierPicker } from "../../components/generationStudio.jsx";
-import { SCAIL2_MODEL_ID } from "../../videoStudioValidation.js";
-import { videoModelServesMode } from "../../modelEligibility.js";
-import { allPossibleTiers, installedTiers, tierLabel, tierPickerOptions, tierQuantize } from "../../quantTier.js";
-import { suggestTier } from "../../tierSuggestion.js";
+import { allPossibleTiers, installedTiers, sourcePrecisionLabel, suggestTier, tierLabel, tierPickerOptions, tierQuantize } from "../../quantTier.js";
 import { useHostMemory } from "../../hooks/useHostMemory.js";
 import { hostMemoryGbForBackend } from "../../hostMemory.js";
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoExecutionTier({
-  macGating,
   selectedModel,
   model,
   preferencesHydrated,
-  recipeTierRequest,
+  recipeTierRequest: savedRecipeTierRequest,
   videoModels,
   macVideoModels,
   mode,
   macCapabilities,
   setModel,
   setRecipeTierRequest,
-  setRecipeModelNotice,
-  supportsQuantization
+  setRecipeModelNotice
 }) {
-  // Sampler / scheduler menus declared by the model. Video Wan torch
-  // declares the full menu; sealed paths (LTX native, MLX) drop to
-  // default-only and the picker hides. Gated to the ACTIVE backend (epic 7114 P5):
-  // `macGating` is the worker `mlx_required` master switch, so the menu reflects the
-  // manifest's `mlx.limits` override on Mac/MLX and `candle.limits` on the candle build.
-  const activeBackend = macGating ? "mlx" : "candle";
+  // Sampler / scheduler menus and execution-tier lanes follow the active served backend.
+  const activeBackend = servedBackend(macCapabilities);
+  const fixedSource = Boolean(sourcePrecisionLabel(selectedModel));
+  const fixedRecipeSource = Boolean(savedRecipeTierRequest && sourcePrecisionLabel(
+    videoModels.find((item) => item.id === savedRecipeTierRequest.modelId),
+  ));
+  const recipeTierRequest = fixedRecipeSource ? null : savedRecipeTierRequest;
+  useEffect(() => {
+    if (fixedRecipeSource) setRecipeTierRequest(null);
+  }, [fixedRecipeSource, setRecipeTierRequest]);
 
   // The same hosted q4/q8/bf16 matrices drive both native video backends. Candle Wan tiers must use
-  // this explicit picker too: sending the unrelated Torch GGUF `advanced.quantization` field to the
-  // Candle worker would otherwise be ignored and silently replaced by its default tier.
+  // this explicit picker too: any `advanced.quantization` other than "auto" (a Torch GGUF overlay)
+  // makes the job ineligible for the Candle lane (video_eligibility.rs `torch_quant_requested`,
+  // jobs_store/routing/candle.rs), so it is refused at submit or never claimed by a worker.
   const nativeTierLane =
-    activeBackend === "mlx" ||
-    (activeBackend === "candle" && candleTierModelIds.has(selectedModel?.id));
+    !fixedSource && (activeBackend === "mlx" ||
+    (activeBackend === "candle" && candleVideoTierPickerAvailable(selectedModel)));
 
   const scail2CandleTierLane =
-    activeBackend === "candle" && selectedModel?.id === SCAIL2_MODEL_ID;
+    !fixedSource && activeBackend === "candle" && selectedModel?.family === "scail2" && selectedModel?.type === "video";
 
   // A Video Studio-only projection: retain the complete catalog object for every non-tier concern,
   // but narrow every tier vocabulary the shared picker understands. The original model object still
@@ -236,11 +237,9 @@ export function useVideoExecutionTier({
     }
   }, [recipeTierRequest, replayTierBlockMessage, model, selectedModel?.id, macVideoModels, baseExecutionTierBlockMessage, nativeTierLane, availableTiers, quantTier, setRecipeModelNotice, setRecipeTierRequest, handleTierChange]);
 
-  const showTorchQuantization = activeBackend !== "mlx" && !nativeTierLane && supportsQuantization;
-
   const selectedTierQuantize =
     nativeTierLane && availableTiers.includes(quantTier) ? tierQuantize(quantTier) : null;
 
   const tierHasMemoryRisk = showTierPicker && ["q8", "bf16"].includes(quantTier);
-  return { activeBackend, tierPickerItems, showTierPicker, quantTier, tierSwitching, handleExecutionTierChange, executionTierBlockMessage, canStartNewGenerationFromReplay, startNewGenerationLabel, handleStartNewGenerationFromReplay, showTorchQuantization, selectedTierQuantize, tierHasMemoryRisk };
+  return { activeBackend, tierPickerItems, showTierPicker, quantTier, tierSwitching, handleExecutionTierChange, executionTierBlockMessage, canStartNewGenerationFromReplay, startNewGenerationLabel, handleStartNewGenerationFromReplay, selectedTierQuantize, tierHasMemoryRisk };
 }

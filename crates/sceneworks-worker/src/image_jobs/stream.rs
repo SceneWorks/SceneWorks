@@ -11,91 +11,70 @@ use super::CancelFlag;
 use super::Generator;
 #[cfg(target_os = "macos")]
 use super::ImageRequest;
-use super::LoadPhase;
 use super::LoadSpec;
 use super::Progress;
 use crate::heartbeat_while_blocking;
 use crate::ApiClient;
 use crate::JsonObject;
 use crate::Settings;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-pub(super) enum GenEvent {
-    /// An output already encoded by its producing lane, persisted through shared assetWrites.
-    AssetWritten {
-        index: usize,
-        fact: JsonObject,
-    },
-    Step {
-        index: usize,
-        current: u32,
-        total: u32,
-    },
-    Decoding {
-        index: usize,
-    },
-    Upsampling {
-        index: usize,
-        tokens: u32,
-        max_tokens: u32,
-    },
-    Loading {
-        index: usize,
-        phase: LoadPhase,
-    },
-    /// One latent-resolution preview frame of image `index`'s developing render (epic 16624,
-    /// sc-16904). Forwarded from a [`gen_core::PreviewSink`] by [`preview_sink_for`]; engines
-    /// that don't emit previews simply never produce this variant.
-    Preview {
-        index: usize,
-        frame: gen_core::PreviewFrame,
-    },
-    /// Typed, provider-authored account of the prompt that actually reached image `index`'s
-    /// renderer. Only an active request-local sink can produce this event.
-    PromptEnhancement {
-        index: usize,
-        expected_prompt: String,
-        report: gen_core::PromptEnhancementReport,
-    },
-    /// The re-assembled three checkpoint facts of THIS load (sc-11045): the runtime handle only
-    /// answers `Generator::checkpoint_weight_facts()` after a materialization, which is strictly
-    /// after the route stamped its pre-load raw settings, so the producing lane rebuilds the fact
-    /// set on the blocking thread once the engine's receipt exists and sends the finished receipt
-    /// object here. Job-scoped rather than per-image: the consumer keeps the latest value
-    /// (publication is last-write-wins engine-side too) and applies it to every subsequent asset
-    /// write, replacing the pre-load `no-runtime-receipt` stamp. Lanes that hold no handle simply
-    /// never produce this variant.
-    //
-    // The producers today are the candle imported-Krea and checkpoint-plan lanes (the routes whose
-    // runtime handles answer `checkpoint_weight_facts()` at this pin), so builds without those
-    // lanes compile neither the variant nor its consumer arm. Candle tests retain both.
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    CheckpointWeightFacts {
-        facts: Value,
-    },
-    /// Per-image provenance facts of image `index` (sc-25681): the engine's non-fatal warnings and
-    /// the applied adapter stack (`lane_controls::image_facts`). Sent before that image's
-    /// [`GenEvent::Image`] on the same channel; the consumer merges the block into that image's
-    /// `rawAdapterSettings`. Lanes with nothing to report never produce it.
-    ImageFacts {
-        index: usize,
-        facts: JsonObject,
-    },
-    Image {
-        index: usize,
-        seed: Option<i64>,
-        width: u32,
-        height: u32,
-        pixels: Vec<u8>,
-        /// Pre-built `faceLikeness` sidecar block (epic 4406, sc-4409) for this image, or `None`
-        /// when the producing path did not score it. `consume_gen_events` inserts a `Some` block
-        /// verbatim into the per-image `rawAdapterSettings` under
-        /// [`face_likeness::FACE_LIKENESS_FACT_KEY`] — the omit-when-absent persistence seam, so a
-        /// path that doesn't score (every non-angle-set path) is untouched.
-        face_likeness: Option<JsonObject>,
-    },
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static FLUX_OWNER_TRACE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn trace_flux_owner(job_id: &str, engine_id: &str, phase: &'static str) {
+    if !matches!(engine_id, "flux1_dev" | "flux1_schnell") {
+        return;
+    }
+    tracing::info!(
+        event = "flux1_owner_turn",
+        job_id,
+        engine_id,
+        phase,
+        owner_thread = ?std::thread::current().id(),
+        sequence = FLUX_OWNER_TRACE_SEQUENCE.fetch_add(1, Ordering::Relaxed) + 1,
+    );
+}
+
+/// Image routes emit directly into the shared `StreamSupervisor`-backed event stream
+/// (`SW-7057` / `LANE-4`).
+pub(super) type GenEvent = crate::generation_lane::consumer::StreamEvent;
+
+/// Correlate directory and sharded loaders with the prepared backbone. Their generators also
+/// report text encoders and other companions, which may use the same source codec.
+#[cfg(native_lane)]
+pub(super) struct ImportedCheckpointPublisher {
+    entry: JsonObject,
+    primary: gen_core::PinnedWeightsFile,
+}
+
+#[cfg(native_lane)]
+impl ImportedCheckpointPublisher {
+    pub(super) fn new(entry: &JsonObject, primary: &gen_core::PinnedWeightsFile) -> Self {
+        Self {
+            entry: entry.clone(),
+            primary: primary.clone(),
+        }
+    }
+
+    pub(super) fn publish(&self, tx: &tokio::sync::mpsc::Sender<GenEvent>, model: &dyn Generator) {
+        self.publish_from(tx, || model.checkpoint_weight_facts_by_source());
+    }
+
+    pub(super) fn publish_from<I: IntoIterator<Item = gen_core::CheckpointWeightFacts>>(
+        &self,
+        tx: &tokio::sync::mpsc::Sender<GenEvent>,
+        available: impl FnOnce() -> I,
+    ) {
+        if let Some(facts) = crate::checkpoint_weight_facts_host::runtime_checkpoint_facts_for_pin(
+            &self.entry,
+            &self.primary,
+            available,
+        ) {
+            let _ = tx.blocking_send(GenEvent::CheckpointWeightFacts { facts });
+        }
+    }
 }
 
 pub(super) type GeneratedImage = (i64, u32, u32, Vec<u8>);
@@ -261,6 +240,15 @@ fn send_scored_generated_image(
     .is_ok()
 }
 
+/// Stop a multi-item driver once a typed process fault is latched (SW-7171): no further item may
+/// start GPU work, and the job fails with that fatal cause even if the fault was swallowed below.
+fn stop_on_process_fault() -> WorkerResult<()> {
+    match crate::latched_process_fault() {
+        Some(detail) => Err(WorkerError::ProcessPoisoned(detail)),
+        None => Ok(()),
+    }
+}
+
 pub(super) fn drive_gen_items<I, Item, F>(
     tx: tokio::sync::mpsc::Sender<GenEvent>,
     items: I,
@@ -276,12 +264,14 @@ where
     ) -> WorkerResult<Option<GeneratedImage>>,
 {
     for (index, item) in items.into_iter().enumerate() {
+        stop_on_process_fault()?;
         let _cache_release = RequestCacheRelease;
         let mut on_progress = |progress| send_gen_progress(&tx, index, progress);
         let Some(image) = generate(index, item, preview_sink_for(&tx, index), &mut on_progress)?
         else {
             break;
         };
+        stop_on_process_fault()?;
         if !send_generated_image(&tx, index, image) {
             break;
         }
@@ -315,6 +305,7 @@ where
     ) -> WorkerResult<Option<GeneratedImage>>,
 {
     for (index, item) in items.into_iter().enumerate() {
+        stop_on_process_fault()?;
         let _cache_release = RequestCacheRelease;
         let mut on_progress = |progress| send_gen_progress(&tx, index, progress);
         let Some(image) = generate(
@@ -327,6 +318,7 @@ where
         else {
             break;
         };
+        stop_on_process_fault()?;
         if !send_generated_image(&tx, index, image) {
             break;
         }
@@ -359,12 +351,14 @@ where
     ) -> WorkerResult<Option<ScoredGeneratedImage>>,
 {
     for (index, item) in items.into_iter().enumerate() {
+        stop_on_process_fault()?;
         let _cache_release = RequestCacheRelease;
         let mut on_progress = |progress| send_gen_progress(&tx, index, progress);
         let Some(image) = generate(index, item, preview_sink_for(&tx, index), &mut on_progress)?
         else {
             break;
         };
+        stop_on_process_fault()?;
         if !send_scored_generated_image(&tx, index, image) {
             break;
         }
@@ -391,6 +385,7 @@ where
     ) -> WorkerResult<Option<ScoredGeneratedImage>>,
 {
     for (index, item) in items.into_iter().enumerate() {
+        stop_on_process_fault()?;
         let _cache_release = RequestCacheRelease;
         let mut on_progress = |progress| send_gen_progress(&tx, index, progress);
         let Some(image) = generate(
@@ -403,6 +398,7 @@ where
         else {
             break;
         };
+        stop_on_process_fault()?;
         if !send_scored_generated_image(&tx, index, image) {
             break;
         }
@@ -441,6 +437,7 @@ where
             let _ = tx.blocking_send(GenEvent::ImageFacts { index, facts });
         }
         let image = (seed.wrapping_add(index as i64), width, height, pixels);
+        stop_on_process_fault()?;
         if !send_generated_image(&tx, index, image) {
             break;
         }
@@ -457,10 +454,12 @@ where
 #[cfg(target_os = "macos")]
 pub(super) fn release_gen_cache_between_items() {
     #[cfg(test)]
+    TEST_MLX_CACHE_RELEASE_ATTEMPTS.with(|attempts| attempts.set(attempts.get() + 1));
+    #[cfg(test)]
     if SUPPRESS_TEST_MLX_CACHE_RELEASE.with(std::cell::Cell::get) {
         return;
     }
-    mlx_rs::memory::clear_cache();
+    crate::inference_runtime::mlx::clear_cache();
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -470,6 +469,7 @@ std::thread_local! {
     /// ancillary release while still exercising the exact production item loop. Hardware tests do
     /// not enter this scope and continue to verify the real `clear_cache` behavior.
     static SUPPRESS_TEST_MLX_CACHE_RELEASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TEST_MLX_CACHE_RELEASE_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -496,8 +496,44 @@ struct RequestCacheRelease;
 
 impl Drop for RequestCacheRelease {
     fn drop(&mut self) {
-        release_gen_cache_between_items();
+        if crate::owner_device_cleanup_allowed() {
+            release_gen_cache_between_items();
+        }
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn typed_process_fault_skips_request_cache_release() {
+    without_mlx_cache_release_for_headless_test(|| {
+        TEST_MLX_CACHE_RELEASE_ATTEMPTS.with(|attempts| attempts.set(0));
+        drop(RequestCacheRelease);
+        assert_eq!(
+            TEST_MLX_CACHE_RELEASE_ATTEMPTS.with(std::cell::Cell::get),
+            1
+        );
+
+        let panic_result = std::panic::catch_unwind(|| {
+            let _guard = RequestCacheRelease;
+            panic!("owner panic");
+        });
+        assert!(panic_result.is_err());
+        assert_eq!(
+            TEST_MLX_CACHE_RELEASE_ATTEMPTS.with(std::cell::Cell::get),
+            1
+        );
+
+        let fatal = crate::classify_engine_error(
+            "generation failed",
+            gen_core::Error::ProcessPoisoned("device lost".into()),
+        );
+        assert!(matches!(fatal, WorkerError::ProcessPoisoned(_)));
+        drop(RequestCacheRelease);
+        assert_eq!(
+            TEST_MLX_CACHE_RELEASE_ATTEMPTS.with(std::cell::Cell::get),
+            1
+        );
+    });
 }
 
 // Shared by the macOS MLX paths and the Windows/CUDA candle InstantID lane (sc-5491): both load a
@@ -544,11 +580,53 @@ where
     (cancel, rx, blocking)
 }
 
+/// Bespoke routes compile their source-bound plans in the owner command before loading weights.
+/// The preparation closure receives the stream's actual cancellation flag.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn start_gen_stream_with_cancel<G, L, D>(
+    job_id: String,
+    engine_id: &'static str,
+    adapter_count: usize,
+    load: L,
+    drive: D,
+) -> (
+    CancelFlag,
+    tokio::sync::mpsc::Receiver<GenEvent>,
+    tokio::task::JoinHandle<WorkerResult<()>>,
+)
+where
+    L: FnOnce(&CancelFlag) -> WorkerResult<G> + Send + 'static,
+    D: FnOnce(G, tokio::sync::mpsc::Sender<GenEvent>, CancelFlag) -> WorkerResult<()>
+        + Send
+        + 'static,
+{
+    let cancel = CancelFlag::new();
+    let (tx, rx) = tokio::sync::mpsc::channel::<GenEvent>(64);
+    let blocking_cancel = cancel.clone();
+    let blocking = crate::load_progress::spawn_blocking(move || -> WorkerResult<()> {
+        emit_load_event(
+            "image_pipeline_load_start",
+            &job_id,
+            engine_id,
+            adapter_count,
+        );
+        let generator = load(&blocking_cancel)?;
+        emit_load_event(
+            "image_pipeline_load_complete",
+            &job_id,
+            engine_id,
+            adapter_count,
+        );
+        drive(generator, tx, blocking_cancel)
+    });
+    (cancel, rx, blocking)
+}
+
 pub(super) fn start_cached_gen_stream<D>(
     job_id: String,
     engine_id: &'static str,
     adapter_count: usize,
-    spec: LoadSpec,
+    spec: impl Into<crate::generator_cache::GeneratorRequestLoad>,
     load_error_context: String,
     drive: D,
 ) -> (
@@ -579,6 +657,58 @@ where
             warm_policy
                 .decline(crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory);
             drive(generator, tx, cancel)
+        },
+    )
+}
+
+/// Cached stream seam for bespoke routes that compile pre-load [`gen_core::RenderPlan`] state
+/// before loading weights on the cache owner thread and execute through a cached `dyn Generator`.
+#[cfg(native_lane)]
+#[allow(dead_code)]
+pub(super) fn start_cached_gen_stream_prepared<P, D>(
+    job_id: String,
+    engine_id: &'static str,
+    adapter_count: usize,
+    spec: LoadSpec,
+    load_error_context: String,
+    prepare: impl FnOnce(&CancelFlag) -> WorkerResult<P> + Send + 'static,
+    drive: D,
+) -> (
+    CancelFlag,
+    tokio::sync::mpsc::Receiver<GenEvent>,
+    tokio::task::JoinHandle<WorkerResult<()>>,
+)
+where
+    P: 'static,
+    D: FnOnce(
+            &dyn Generator,
+            P,
+            tokio::sync::mpsc::Sender<GenEvent>,
+            CancelFlag,
+        ) -> WorkerResult<()>
+        + Send
+        + 'static,
+{
+    start_cached_gen_stream_with_request_state_using_prepared(
+        job_id,
+        engine_id,
+        adapter_count,
+        spec,
+        load_error_context,
+        prepare,
+        crate::inference_runtime::load,
+        move |generator,
+              _cache_state,
+              _loaded_policy,
+              warm_policy: crate::execution_planner::WarmPolicyProposal,
+              _external_committed_bytes,
+              _provider_resident_bytes,
+              prepared,
+              tx,
+              cancel| {
+            warm_policy
+                .decline(crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory);
+            drive(generator, prepared, tx, cancel)
         },
     )
 }
@@ -623,6 +753,88 @@ where
         + Send
         + 'static,
 {
+    start_cached_gen_stream_after_cold_admission_with_placement(
+        job_id,
+        engine_id,
+        adapter_count,
+        spec,
+        load_error_context,
+        cold_admission,
+        move |generator, _, _, tx, cancel| drive(generator, tx, cancel),
+    )
+}
+
+/// The same cached cold-admission transaction, exposing the generator's loaded placement to a
+/// planned render.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn start_cached_gen_stream_after_cold_admission_with_placement<A, D>(
+    job_id: String,
+    engine_id: &'static str,
+    adapter_count: usize,
+    spec: LoadSpec,
+    load_error_context: String,
+    cold_admission: ColdLoadAdmission<A>,
+    drive: D,
+) -> (
+    CancelFlag,
+    tokio::sync::mpsc::Receiver<GenEvent>,
+    tokio::task::JoinHandle<WorkerResult<()>>,
+)
+where
+    A: FnOnce(u64) -> WorkerResult<()> + Send + 'static,
+    D: FnOnce(
+            &dyn Generator,
+            gen_core::MemoryCacheState,
+            crate::generator_cache::ExecutionPolicy,
+            tokio::sync::mpsc::Sender<GenEvent>,
+            CancelFlag,
+        ) -> WorkerResult<()>
+        + Send
+        + 'static,
+{
+    start_cached_gen_stream_after_cold_admission_with_placement_using(
+        job_id,
+        engine_id,
+        adapter_count,
+        spec,
+        load_error_context,
+        cold_admission,
+        crate::inference_runtime::load,
+        drive,
+    )
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+// Keep the ordinary stream arguments together; this seam adds only its loader factory.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn start_cached_gen_stream_after_cold_admission_with_placement_using<A, D>(
+    job_id: String,
+    engine_id: &'static str,
+    adapter_count: usize,
+    spec: LoadSpec,
+    load_error_context: String,
+    cold_admission: ColdLoadAdmission<A>,
+    load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
+        + Send
+        + 'static,
+    drive: D,
+) -> (
+    CancelFlag,
+    tokio::sync::mpsc::Receiver<GenEvent>,
+    tokio::task::JoinHandle<WorkerResult<()>>,
+)
+where
+    A: FnOnce(u64) -> WorkerResult<()> + Send + 'static,
+    D: FnOnce(
+            &dyn Generator,
+            gen_core::MemoryCacheState,
+            crate::generator_cache::ExecutionPolicy,
+            tokio::sync::mpsc::Sender<GenEvent>,
+            CancelFlag,
+        ) -> WorkerResult<()>
+        + Send
+        + 'static,
+{
     let ColdLoadAdmission {
         incoming_reclaimable_weight_bytes,
         admit: cold_admission,
@@ -643,9 +855,10 @@ where
             load_error_context,
             incoming_reclaimable_weight_bytes,
             cold_admission,
+            load_generator,
             move |generator,
-                  _cache_state,
-                  _loaded_policy,
+                  cache_state,
+                  loaded_policy,
                   warm_policy: crate::execution_planner::WarmPolicyProposal,
                   _external_committed_bytes,
                   _provider_resident_bytes| {
@@ -658,7 +871,7 @@ where
                     engine_id,
                     adapter_count,
                 );
-                drive(generator, tx, blocking_cancel)
+                drive(generator, cache_state, loaded_policy, tx, blocking_cancel)
             },
         )
         .await
@@ -679,7 +892,7 @@ pub(super) fn start_cached_gen_stream_with_request_state<D>(
     job_id: String,
     engine_id: &'static str,
     adapter_count: usize,
-    spec: LoadSpec,
+    spec: impl Into<crate::generator_cache::GeneratorRequestLoad>,
     load_error_context: String,
     drive: D,
 ) -> (
@@ -720,7 +933,7 @@ pub(super) fn start_cached_gen_stream_with_request_state_using<D>(
     job_id: String,
     engine_id: &'static str,
     adapter_count: usize,
-    spec: LoadSpec,
+    spec: impl Into<crate::generator_cache::GeneratorRequestLoad>,
     load_error_context: String,
     load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
         + Send
@@ -766,11 +979,68 @@ pub(super) struct CachedGeneratorFactory<L> {
     pub(super) load: L,
 }
 
+#[cfg(native_lane)]
+pub(super) type PreparedRenderPlans = Box<
+    dyn FnOnce(&gen_core::CancelFlag) -> WorkerResult<Vec<super::render::PreparedRender>> + Send,
+>;
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn start_cached_gen_stream_with_request_state_using_prepared<P, D>(
+    job_id: String,
+    engine_id: &'static str,
+    adapter_count: usize,
+    spec: impl Into<crate::generator_cache::GeneratorRequestLoad>,
+    load_error_context: String,
+    prepare: impl FnOnce(&CancelFlag) -> WorkerResult<P> + Send + 'static,
+    load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
+        + Send
+        + 'static,
+    drive: D,
+) -> (
+    CancelFlag,
+    tokio::sync::mpsc::Receiver<GenEvent>,
+    tokio::task::JoinHandle<WorkerResult<()>>,
+)
+where
+    P: 'static,
+    D: FnOnce(
+            &dyn Generator,
+            gen_core::MemoryCacheState,
+            crate::generator_cache::ExecutionPolicy,
+            crate::execution_planner::WarmPolicyProposal,
+            u64,
+            u64,
+            P,
+            tokio::sync::mpsc::Sender<GenEvent>,
+            CancelFlag,
+        ) -> WorkerResult<()>
+        + Send
+        + 'static,
+{
+    start_cached_gen_stream_with_request_state_using_owned_prepared(
+        job_id,
+        engine_id,
+        adapter_count,
+        spec,
+        load_error_context,
+        CachedGeneratorFactory {
+            cache: crate::generator_cache::GeneratorCacheHandle::global(),
+            load: load_generator,
+        },
+        prepare,
+        move |generator, state, policy, warm, external, resident, prepared, tx, cancel| {
+            drive(
+                generator, state, policy, warm, external, resident, prepared, tx, cancel,
+            )
+        },
+    )
+}
+
 pub(super) fn start_cached_gen_stream_with_request_state_using_owned<D, L>(
     job_id: String,
     engine_id: &'static str,
     adapter_count: usize,
-    spec: LoadSpec,
+    spec: impl Into<crate::generator_cache::GeneratorRequestLoad>,
     load_error_context: String,
     factory: CachedGeneratorFactory<L>,
     drive: D,
@@ -794,7 +1064,59 @@ where
         + Send
         + 'static,
 {
+    start_cached_gen_stream_with_request_state_using_owned_prepared(
+        job_id,
+        engine_id,
+        adapter_count,
+        spec,
+        load_error_context,
+        factory,
+        |_| Ok(()),
+        move |generator, state, policy, warm, external, resident, (), tx, cancel| {
+            drive(
+                generator, state, policy, warm, external, resident, tx, cancel,
+            )
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn start_cached_gen_stream_with_request_state_using_owned_prepared<P, D, L>(
+    job_id: String,
+    engine_id: &'static str,
+    adapter_count: usize,
+    spec: impl Into<crate::generator_cache::GeneratorRequestLoad>,
+    load_error_context: String,
+    factory: CachedGeneratorFactory<L>,
+    prepare: impl FnOnce(&CancelFlag) -> WorkerResult<P> + Send + 'static,
+    drive: D,
+) -> (
+    CancelFlag,
+    tokio::sync::mpsc::Receiver<GenEvent>,
+    tokio::task::JoinHandle<WorkerResult<()>>,
+)
+where
+    P: 'static,
+    L: FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>> + Send + 'static,
+    D: FnOnce(
+            &dyn Generator,
+            gen_core::MemoryCacheState,
+            crate::generator_cache::ExecutionPolicy,
+            crate::execution_planner::WarmPolicyProposal,
+            u64,
+            u64,
+            P,
+            tokio::sync::mpsc::Sender<GenEvent>,
+            CancelFlag,
+        ) -> WorkerResult<()>
+        + Send
+        + 'static,
+{
+    let load: crate::generator_cache::GeneratorRequestLoad = spec.into();
     let cancel = CancelFlag::new();
+    let prepare_cancel = cancel.clone();
+    let prepare_job_id = job_id.clone();
+    let drive_job_id = job_id.clone();
     let (tx, rx) = tokio::sync::mpsc::channel::<GenEvent>(64);
     let blocking_cancel = cancel.clone();
     let blocking = crate::load_progress::spawn(async move {
@@ -804,34 +1126,74 @@ where
             engine_id,
             adapter_count,
         );
-        crate::generator_cache::with_cached_generator_for_request_using_cache(
+        crate::generator_cache::with_cached_generator_for_request_using_cache_prepared(
             factory.cache,
             engine_id,
-            spec,
+            load,
             load_error_context,
+            move || {
+                trace_flux_owner(&prepare_job_id, engine_id, "prepare_begin");
+                let result = (|| {
+                    if prepare_cancel.is_cancelled() {
+                        return Err(crate::WorkerError::Canceled(
+                            "Image generation canceled before owner preparation.".to_owned(),
+                        ));
+                    }
+                    let prepared = prepare(&prepare_cancel)?;
+                    if prepare_cancel.is_cancelled() {
+                        return Err(crate::WorkerError::Canceled(
+                            "Image generation canceled before generator load.".to_owned(),
+                        ));
+                    }
+                    Ok(prepared)
+                })();
+                trace_flux_owner(
+                    &prepare_job_id,
+                    engine_id,
+                    if result.is_ok() {
+                        "prepare_end"
+                    } else {
+                        "prepare_failed"
+                    },
+                );
+                result
+            },
             factory.load,
             move |generator,
                   cache_state,
                   loaded_policy,
                   warm_policy,
                   external_committed_bytes,
-                  provider_resident_bytes| {
+                  provider_resident_bytes,
+                  prepared| {
+                trace_flux_owner(&drive_job_id, engine_id, "drive_begin");
                 emit_load_event(
                     "image_pipeline_load_complete",
                     &job_id,
                     engine_id,
                     adapter_count,
                 );
-                drive(
+                let result = drive(
                     generator,
                     cache_state,
                     loaded_policy,
                     warm_policy,
                     external_committed_bytes,
                     provider_resident_bytes,
+                    prepared,
                     tx,
                     blocking_cancel,
-                )
+                );
+                trace_flux_owner(
+                    &drive_job_id,
+                    engine_id,
+                    if result.is_ok() {
+                        "drive_end"
+                    } else {
+                        "drive_failed"
+                    },
+                );
+                result
             },
         )
         .await

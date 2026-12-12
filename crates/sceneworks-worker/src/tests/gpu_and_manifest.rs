@@ -76,6 +76,41 @@ fn selected_compute_capability_never_borrows_a_later_gpu_row() {
     assert_eq!(parse_selected_compute_cap("N/A\n"), None);
 }
 
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn ideogram46_publisher_tiers_advertise_from_the_shipped_registry() {
+    use crate::gpu::ideogram46_worker_tiers;
+    use sceneworks_core::image_request::ideogram46::ID;
+
+    assert!(crate::engines::mlx_model(ID).is_some());
+    let tiers = |cap| ideogram46_worker_tiers(cap).collect::<Vec<_>>();
+    assert!(tiers(None).is_empty());
+    assert!(tiers(Some(7.5)).is_empty());
+    assert_eq!(tiers(Some(8.0)), ["ideogram_4_6_nf4"]);
+    assert_eq!(tiers(Some(8.6)), ["ideogram_4_6_nf4"]);
+    assert_eq!(
+        tiers(Some(8.9)),
+        ["ideogram_4_6_fp8", "ideogram_4_6_nf4", "ideogram_4_6_convrot"]
+    );
+}
+
+/// SW-6135: the W4A8 tier floors at compute cap **8.0** (Ampere sm_80, the int8 `mma.sync`
+/// instruction its fused GEMM issues) — lower than INT8-ConvRot's sm_89 and NVFP4's sm_120.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn w4a8_gate_floors_at_ampere_sm_80() {
+    use crate::gpu::{compute_cap_meets_w4a8, W4A8_CAPABILITY};
+
+    assert_eq!(W4A8_CAPABILITY, "w4a8");
+    for eligible in [8.0, 8.6, 8.9, 9.0, 12.0] {
+        assert!(compute_cap_meets_w4a8(Some(eligible)), "{eligible}");
+    }
+    // Turing (7.5) and Volta (7.0) have no int8 m16n8k32 MMA.
+    assert!(!compute_cap_meets_w4a8(Some(7.5)));
+    assert!(!compute_cap_meets_w4a8(Some(7.0)));
+    assert!(!compute_cap_meets_w4a8(None));
+}
+
 /// sc-11042 (epic 11037): the NVFP4 tier's Blackwell gate floors at compute cap **12.0** (consumer
 /// Blackwell sm_120 — the FP4 tensor cores the cuBLASLt NVFP4 GEMM dispatches on).
 ///
@@ -342,6 +377,8 @@ fn mlx_gpu_capability_set_matches_expected_full_set() {
         // sc-5552: runtime-macos includes the native MLX `prompt_refine` provider, so the registry
         // derives PromptRefine from its descriptor.
         WorkerCapability::PromptRefine,
+        // SW-6056: RefMod creation follows the linked MiniMax-H3 video provider.
+        WorkerCapability::RefModCreate,
         // sc-6535: runtime-macos includes the CLIP `clip_vit_l14` ImageEmbedder, so the registry
         // derives DatasetAnalysis from its descriptor.
         WorkerCapability::DatasetAnalysis,
@@ -414,6 +451,8 @@ fn model_table_rows_resolve_and_flags_match_descriptor() {
         // (supports_guidance=false), no negative prompt. Requires the mlx-gen pin to include the
         // `ideogram_4_turbo` engine (PR #489) for this row to resolve through the registry.
         ("ideogram_4_turbo", false, false),
+        // Dev exposes conditioned guidance only when a compatible adapter is loaded.
+        ("ideogram_4_6_dev", false, false),
         ("z_image_edit", true, true),
         ("flux_schnell", false, false),
         ("flux_dev", true, false),
@@ -473,22 +512,10 @@ fn model_table_rows_resolve_and_flags_match_descriptor() {
         ("sensenova_u1_8b_infographic_v2_fast", true, false),
         // Infographic-V3 fast (epic 13095): rides the base `sensenova_u1_8b_fast` engine id → same flags.
         ("sensenova_u1_8b_infographic_v3_fast", true, false),
-        // Lens / Lens-Turbo (epic 3164 / sc-5105): the `mlx-gen-lens` descriptor advertises the
-        // norm-rescaled CFG path (`supports_guidance=true`) + a negative prompt
-        // (`supports_negative_prompt=true`) — a standard guidance family (NOT true-CFG), so the worker
-        // forwards the CFG scale via `guidance`. Turbo simply defaults guidance to 1.0 (≈ no CFG).
-        ("lens", true, true),
-        ("lens_turbo", true, true),
         // Bernini still-image companion (epic 4699 / sc-5424): the image-typed `bernini_image` id
         // maps to the SAME `bernini` engine the video id uses (`Modality::Both`). Standard guidance
         // family — `supports_guidance=true` (omega_txt) + `supports_negative_prompt=true`.
         ("bernini_image", true, true),
-        // Boogu-Image-0.1 (epic 6387 / sc-6399): Base + Edit are true-CFG (supports_guidance=true)
-        // with no user negative prompt (the CFG-negative is a fixed empty/drop instruction). Turbo is
-        // the DMD few-step, CFG-free distill (supports_guidance=false). None take a negative prompt.
-        ("boogu_image", true, true),
-        ("boogu_image_turbo", true, true),
-        ("boogu_image_edit", true, true),
         // Krea 2 Turbo (epic 7565 / sc-7572): TDM-distilled few-step, CFG-free
         // (supports_guidance=false) with no user negative prompt (supports_negative_prompt=false) — the
         // z_image_turbo / boogu_image_turbo distilled-turbo pattern.
@@ -523,14 +550,6 @@ fn model_table_rows_resolve_and_flags_match_descriptor() {
         ("anima_base", true, true),
         ("anima_aesthetic", true, true),
         ("anima_turbo", true, true),
-        // Mage-Flow Base/RL and Edit-Base/Edit retain classifier-free guidance and negative
-        // conditioning; the distilled generation/edit Turbo recipes are CFG-free.
-        ("mage_flow_base", true, true),
-        ("mage_flow", true, true),
-        ("mage_flow_turbo", true, true),
-        ("mage_flow_edit_base", true, true),
-        ("mage_flow_edit", true, true),
-        ("mage_flow_edit_turbo", true, true),
         // Iris-3B (sc-25679): CFG against a negative prompt (default ""), cfg_scale = guidance.
         ("iris_3b", true, true),
         // FLUX 3 Image Klein, distilled (sc-26234): a flow map — no CFG, no negative prompt.
@@ -543,6 +562,9 @@ fn model_table_rows_resolve_and_flags_match_descriptor() {
         // sc-24213: Supra2-IMG runs CFG against the checkpoint's stored unconditional embedding and
         // refuses a negative prompt.
         ("supra2_img", true, false),
+        // SW-7100: MiniMax-H3-Image is guidance-distilled: no CFG, no negative prompt. Resolves
+        // through the registry from the inference pin that carries the `minimax_h3_image` provider (SW-7090).
+        ("minimax_h3_image", false, false),
     ];
     // Every row is covered by the expectation table (no row added without a flag pair here).
     assert_eq!(MODEL_TABLE.len(), expected.len());
@@ -570,17 +592,11 @@ fn model_table_rows_resolve_and_flags_match_descriptor() {
 // second load→strip→parse copy (sc-20529: its klein guards must be driven off the real builtin
 // entries, not a synthetic stand-in that can pass vacuously).
 pub(crate) fn builtin_models_manifest() -> Vec<Value> {
-    use sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS;
-    use sceneworks_core::jsonc::strip_jsonc_comments;
-
-    let raw = BUILTIN_MANIFESTS
-        .iter()
-        .find(|(name, _)| *name == "builtin.models.jsonc")
-        .map(|(_, contents)| *contents)
-        .expect("builtin.models.jsonc present");
-    let manifest: Value =
-        serde_json::from_str(&strip_jsonc_comments(raw)).expect("builtin models parses as JSON");
-    manifest
+    // The production accessor: the shipped product rows with their typed memory evidence
+    // (`config/manifests/registry/evidence.json`) projected in, exactly what the API serves and the
+    // worker receives. The raw jsonc bytes no longer carry measured memory facts (SW-7031).
+    sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+        .expect("builtin.models.jsonc projects")
         .get("models")
         .and_then(Value::as_array)
         .expect("models array")
@@ -952,82 +968,6 @@ fn every_image_model_budgets_its_default_tier_against_a_measured_row() {
          DEFAULT tier against the LIGHTEST tier's number — a permissive under-prediction that can \
          admit a load which then OOMs (sc-13533). Measure the tier and add its row: {offenders:?}"
     );
-
-    // Pin the sc-13533 subjects on the value, not merely on the sweep above: both Boogu entries must
-    // still DERIVE q8 (the shipped `base/` / `turbo/` Q8 turnkey) and must carry a q8 row. Flipping
-    // `mlx.quantize` to dodge the lint, or dropping the row, both go RED here.
-    for id in ["boogu_image", "boogu_image_turbo"] {
-        let entry = builtin_model_entry(id);
-        assert_eq!(
-            default_tier_key(&entry),
-            "q8",
-            "{id} ships the Q8 turnkey as its only auto-downloaded tier, so a no-pick request must \
-             still derive q8 (sc-13533)"
-        );
-        assert!(
-            entry
-                .get("candle")
-                .and_then(|candle| candle.get("vramGbByTier"))
-                .and_then(|tiers| tiers.get("q8"))
-                .and_then(Value::as_f64)
-                .is_some(),
-            "{id} must carry a measured q8 `vramGbByTier` row — the tier it defaults to (sc-13533)"
-        );
-    }
-}
-
-/// sc-14053/sc-16025: every Mage variant is a Candle/CUDA model and retains the same conservative
-/// historical tier estimates, but those estimates are not published as physical measurements. Pin
-/// all six rows and prove the generic gate rejects an oversized tier while admitting the lower one
-/// on the same emulated card.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-#[test]
-fn mage_cuda_catalog_rows_are_unmeasured_but_drive_tier_specific_vram_rejection() {
-    use crate::vram_gate::{fit_decision, predicted_peak_gb, FitDecision, VramBudget};
-
-    let budget = Some(VramBudget {
-        total_gb: 18.0,
-        free_gb: 18.0,
-    });
-    for id in [
-        "mage_flow_base",
-        "mage_flow",
-        "mage_flow_turbo",
-        "mage_flow_edit_base",
-        "mage_flow_edit",
-        "mage_flow_edit_turbo",
-    ] {
-        let entry = builtin_model_entry(id);
-        assert_eq!(entry.get("macOnly").and_then(Value::as_bool), Some(false));
-        let object = entry.as_object().expect("manifest model object");
-        assert_eq!(
-            entry
-                .get("candle")
-                .and_then(|candle| candle.get("measured"))
-                .and_then(Value::as_bool),
-            Some(false),
-            "{id}: historical Mage estimates must not claim physical measurement"
-        );
-        let q4_peak = predicted_peak_gb(object, "q4").expect("q4 peak plus headroom");
-        assert!(
-            (q4_peak - 16.67).abs() < f64::EPSILON * 8.0,
-            "{id}: expected historical 14.67 GB q4 estimate plus headroom, got {q4_peak}"
-        );
-        let bf16_peak = predicted_peak_gb(object, "bf16").expect("bf16 peak plus headroom");
-        assert!(
-            (bf16_peak - 22.41).abs() < f64::EPSILON * 8.0,
-            "{id}: expected historical 20.41 GB bf16 estimate plus headroom, got {bf16_peak}"
-        );
-        assert_eq!(
-            fit_decision(Some(q4_peak), budget),
-            FitDecision::Fits,
-            "{id}: q4 must fit the emulated card"
-        );
-        assert!(matches!(
-            fit_decision(Some(bf16_peak), budget),
-            FitDecision::TooBig { .. }
-        ));
-    }
 }
 
 /// The tier key a no-pick request derives for `model` from `mlx.quantize` alone — a lane-independent
@@ -1417,6 +1357,15 @@ fn krea_candle_block_drives_the_registry_and_second_stage_gate() {
     // together (a future pin bump BELOW #67 would re-break it — the runtime would run the 42.9 resident
     // peak while the worker predicts 30.6).
     assert!((predicted_sequential_peak_gb(entry, "int8-convrot").unwrap() - 30.6).abs() < 1e-6);
+    // SW-6135: the W4A8 tier's own measured rows (sm_120, 1024²/8-step): 34.4 GB resident and
+    // 26.6 GB staged, plus the gate's 2 GB headroom. Never the bf16 rows its base surface would alias to.
+    assert!((predicted_peak_gb(entry, "w4a8").unwrap() - 36.4).abs() < 1e-6);
+    assert!((predicted_sequential_peak_gb(entry, "w4a8").unwrap() - 28.6).abs() < 1e-6);
+    // No pose-control row: control refuses the tier by type rather than pricing it.
+    assert_eq!(
+        crate::krea_control_fit::predicted_control_peak_gb(entry, "w4a8"),
+        None
+    );
 
     // A 27 GB card cannot hold resident q4 but can run staged, so the registry bit selects Offload.
     let card27 = apply_vram_cap(None, Some(27.0));
@@ -3169,6 +3118,50 @@ fn cuda_preflight_runs_on_the_candle_gpu_worker_and_no_other_lane() {
 // sc-16260: an unusable GPU must change what the worker CLAIMS, not just what it logs.
 // ---------------------------------------------------------------------------
 
+/// The typed routing matrix and route coverage evaluate Candle cells against
+/// `route_bindings::platform_worker_capabilities("candle")`, so every capability a healthy
+/// sm_120 candle worker advertises (including the compute-cap-gated precision markers such as
+/// `w4a8`) must be listed there, or a served tier reads as served nowhere.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn every_advertised_candle_capability_is_a_declared_platform_capability() {
+    let mut settings = crate::test_env::offline_settings();
+    settings.backend_candle_enabled = true;
+    settings.gpu_id = "0".to_owned();
+    // The same bare GPU descriptor the runtime descriptor facts dump uses, so only what the
+    // candle lane adds is compared (not the nvidia-smi probe's vendor/placeholder tags).
+    let descriptor = crate::DiscoveredGpu {
+        id: "0".to_owned(),
+        name: "Test GPU".to_owned(),
+        capabilities: vec![sceneworks_core::contracts::WorkerCapability::Gpu],
+        utilization: None,
+    };
+    let healthy = crate::gpu::with_candle_capabilities(
+        descriptor,
+        &settings,
+        Some(12.0),
+        &crate::GpuHealth::Usable,
+    );
+    let declared =
+        sceneworks_core::registry::route_bindings::platform_worker_capabilities("candle");
+    let advertised: Vec<String> = crate::gpu::worker_capabilities_with_utility(&healthy, true)
+        .iter()
+        .map(|capability| capability.as_str().to_owned())
+        .collect();
+    assert!(
+        advertised.iter().any(|value| value == "w4a8"),
+        "an sm_120 candle worker advertises the w4a8 marker: {advertised:?}"
+    );
+    let undeclared: Vec<&String> = advertised
+        .iter()
+        .filter(|value| !declared.contains(&value.as_str()))
+        .collect();
+    assert!(
+        undeclared.is_empty(),
+        "advertised candle capabilities missing from platform_worker_capabilities: {undeclared:?}"
+    );
+}
+
 /// The routing half of the story. sc-16247 shipped the loud startup log; a driver-mismatch host
 /// still registered, still advertised its full candle capability set, and so still claimed and
 /// failed every routed generation job. Withholding the capability block is what actually stops
@@ -3485,10 +3478,7 @@ fn qwen_image_2_1_declares_the_admission_envelope_the_gate_needs() {
 #[cfg(native_lane)]
 #[test]
 fn qwen_image_2_1_reference_cap_and_envelope_come_from_the_linked_provider() {
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    use runtime_cuda::providers::qwen_image_2_1 as provider;
-    #[cfg(target_os = "macos")]
-    use runtime_macos::providers::qwen_image_2_1 as provider;
+    use crate::inference_runtime::memory_helpers::qwen_image_2_1 as provider;
 
     let models = builtin_models_manifest();
     let entry = models
@@ -3498,7 +3488,7 @@ fn qwen_image_2_1_reference_cap_and_envelope_come_from_the_linked_provider() {
     let engine = provider::memory_strategy::admission_geometry();
     assert_eq!(
         entry["limits"]["maxReferenceAssets"].as_u64(),
-        Some(provider::config::MAX_REFERENCE_IMAGES as u64),
+        Some(u64::from(engine.max_reference_images)),
         "limits.maxReferenceAssets is the engine's MAX_REFERENCE_IMAGES"
     );
     let geometry = &entry["admissionGeometry"];
@@ -3578,7 +3568,7 @@ fn qwen_image_2_1_every_floor_key_the_ui_reads_has_a_worker_source() {
     // resident + bounded-decode activation at the largest-area preset), per tier.
     #[cfg(target_os = "macos")]
     {
-        use runtime_macos::providers::qwen_image_2_1 as provider;
+        use crate::inference_runtime::mlx::memory_helpers::qwen_image_2_1 as provider;
         const GIB: f64 = (1_u64 << 30) as f64;
         let floor = |bytes: u64| (bytes as f64 / GIB * 1.25).ceil() as u64;
         for tier in provider::quant::Tier::ALL {
@@ -3716,8 +3706,8 @@ fn qwen_image_2_1_turbo_every_floor_key_the_ui_reads_has_a_worker_source() {
     }
     #[cfg(target_os = "macos")]
     {
+        use crate::inference_runtime::mlx::memory_helpers::qwen_image_2_1 as provider;
         use provider::memory_strategy::derived;
-        use runtime_macos::providers::qwen_image_2_1 as provider;
         const GIB: f64 = (1_u64 << 30) as f64;
         let floor = |bytes: u64| (bytes as f64 / GIB * 1.25).ceil() as u64;
         let base = models
@@ -3761,10 +3751,7 @@ fn qwen_image_2_1_turbo_every_floor_key_the_ui_reads_has_a_worker_source() {
 #[cfg(native_lane)]
 #[test]
 fn qwen_image_2_1_turbo_envelope_menu_and_revision_come_from_the_linked_provider() {
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    use runtime_cuda::providers::qwen_image_2_1 as provider;
-    #[cfg(target_os = "macos")]
-    use runtime_macos::providers::qwen_image_2_1 as provider;
+    use crate::inference_runtime::memory_helpers::qwen_image_2_1 as provider;
     use std::collections::BTreeSet;
 
     let models = builtin_models_manifest();
@@ -3772,11 +3759,11 @@ fn qwen_image_2_1_turbo_envelope_menu_and_revision_come_from_the_linked_provider
         .iter()
         .find(|model| model["id"] == "qwen_image_2_1_turbo")
         .expect("qwen_image_2_1_turbo is in the shipped catalog");
+    let engine = provider::memory_strategy::admission_geometry();
     assert_eq!(
         entry["limits"]["maxReferenceAssets"].as_u64(),
-        Some(provider::config::MAX_REFERENCE_IMAGES as u64)
+        Some(u64::from(engine.max_reference_images))
     );
-    let engine = provider::memory_strategy::admission_geometry();
     let geometry = &entry["admissionGeometry"];
     for (key, value) in [
         ("maxSide", u64::from(engine.max_side)),

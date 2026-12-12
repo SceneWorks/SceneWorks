@@ -57,4 +57,21 @@ describe("Dataset Catalogs desktop setup bypass", () => {
     expect(container.textContent).not.toContain("Choose where SceneWorks stores");
     expect(container.textContent).not.toContain("Create your first workspace");
   });
+
+  it("opens the workspace and shows the GPU setup failure recorded before navigation", async () => {
+    invoke.mockImplementation((command) => Promise.resolve(
+      command === "get_storage_setup"
+        ? { setupCompleted: false, gpuSetupError: "GPU features unavailable. No supported NVIDIA GPU was found." }
+        : null,
+    ));
+    root = createRoot(container);
+    await act(async () => root.render(<App />));
+    await settle();
+
+    expect(container.textContent).toContain("No catalogs attached");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "GPU features unavailable. No supported NVIDIA GPU was found.",
+    );
+  });
+
 });

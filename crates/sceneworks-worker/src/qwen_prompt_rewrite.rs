@@ -13,9 +13,9 @@
 //!
 //! Both are fine-tuned Qwen3.5/3.6 (`model_type` `qwen3_5`) 9.41B VLM checkpoints under the Qwen
 //! RESEARCH LICENSE (non-commercial). That is the SAME architecture the optional
-//! `film_planner_qwen3_6_27b` catalog entry already runs, so they load on the EXISTING native
-//! `core_llm::TextLlm` lane — `Architecture::Qwen35` → `Qwen35Config`/`Qwen35Model` on `mlx-llama`
-//! (macOS) and `candle-llama` (Windows/CUDA), with `Qwen35VisionModel` + DeepStack serving the I2I
+//! `vision_describe_qwen3_8_27b` catalog entry (Qwen3.8, also the film planner) already runs, so
+//! they load on the EXISTING native `core_llm::TextLlm` lane — `Architecture::Qwen35` →
+//! `Qwen35Config`/`Qwen35Model` on `mlx-llama` (macOS) and `candle-llama` (Windows/CUDA), with `Qwen35VisionModel` + DeepStack serving the I2I
 //! image turns. No second LLM runtime is built, and nothing here loads weights: this module is the
 //! pure adapter — which rewriter, which template, what the reply means — that
 //! [`crate::prompt_refine_jobs`] drives through the ordinary `prompt_refine` job.
@@ -59,13 +59,11 @@
 
 use std::path::{Path, PathBuf};
 
+pub(crate) const MAX_REWRITE_REFERENCES: usize = 10;
+
 use serde_json::{Map, Value};
 
 use crate::{WorkerError, WorkerResult};
-
-/// The `task` discriminator that selects this path on a `prompt_refine` job.
-#[cfg(any(test, native_lane))]
-pub(crate) use sceneworks_core::contracts::QWEN_IMAGE_REWRITE_TASK as REWRITE_TASK;
 
 /// Whether the rewriters apply to `model`: the base 2.1 model and its distilled Turbo sibling
 /// (sc-25907) — one prompt format, one template — and nothing else. A rewrite request naming any
@@ -123,13 +121,6 @@ pub(crate) const REWRITE_TOP_K: usize = 20;
 /// `payload.maxNewTokens`.
 pub(crate) const T2I_MAX_NEW_TOKENS: u32 = 16256;
 pub(crate) const I2I_MAX_NEW_TOKENS: u32 = 24000;
-
-/// Upper bound on reference images sent to the edit rewriter.
-///
-/// The same 10 the render takes (S3 edit contract): the rewrite must see EXACTLY the ordered list
-/// the render will condition on, or its `ratio_follow: "<imageN>"` names a different picture than
-/// the one the user attached.
-pub(crate) const MAX_REWRITE_REFERENCES: usize = 10;
 
 /// Which of the two rewriters a request selects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,6 +301,41 @@ pub(crate) fn reply_excerpt(text: &str, limit: usize) -> String {
     format!("{head}…")
 }
 
+/// The rewrite the reply carries; [`parse_rewrite`] refuses it blank.
+pub(crate) const REWRITTEN_PROMPT: &str = "rewritten_prompt";
+/// The suggested aspect ratio (T2I, or an I2I reply that does not follow an input image).
+pub(crate) const WH_RATIO: &str = "wh_ratio";
+/// The input image whose resolution an I2I output follows.
+pub(crate) const RATIO_FOLLOW: &str = "ratio_follow";
+/// Every reply field, in the order both templates write them.
+pub(crate) const REPLY_FIELDS: [&str; 3] = [REWRITTEN_PROMPT, WH_RATIO, RATIO_FOLLOW];
+
+/// The decode schema of a rewriter reply (SW-7403), read by [`parse_rewrite`]: a non-empty
+/// `rewritten_prompt`, then optional `wh_ratio` and `ratio_follow`, of which at most one is
+/// non-empty (two closed variants, each forcing the other ratio field to `""` when written).
+pub(crate) fn reply_schema() -> Value {
+    let variant = |chosen: &str| {
+        let properties: Map<String, Value> = REPLY_FIELDS
+            .iter()
+            .map(|&field| {
+                let schema = match field {
+                    REWRITTEN_PROMPT => serde_json::json!({"type": "string", "minLength": 1}),
+                    _ if field == chosen => serde_json::json!({"type": "string"}),
+                    _ => serde_json::json!({"type": "string", "const": ""}),
+                };
+                (field.to_owned(), schema)
+            })
+            .collect();
+        serde_json::json!({
+            "type": "object",
+            "properties": properties,
+            "required": [REWRITTEN_PROMPT],
+            "additionalProperties": false,
+        })
+    };
+    serde_json::json!({"anyOf": [variant(WH_RATIO), variant(RATIO_FOLLOW)]})
+}
+
 /// Parse a rewriter reply into a suggestion.
 ///
 /// `text` is the RAW model reply: both checkpoints emit a reasoning block before the object, so the
@@ -330,12 +356,12 @@ pub(crate) fn parse_rewrite(text: &str) -> Result<RewriteSuggestion, String> {
         .as_object()
         .ok_or_else(|| "the rewriter returned JSON that is not an object".to_owned())?;
 
-    let rewritten_prompt = string_field(object, "rewritten_prompt");
+    let rewritten_prompt = string_field(object, REWRITTEN_PROMPT);
     if rewritten_prompt.is_empty() {
         return Err("the rewriter returned an empty `rewritten_prompt`".to_owned());
     }
-    let wh_ratio = string_field(object, "wh_ratio");
-    let ratio_follow = string_field(object, "ratio_follow");
+    let wh_ratio = string_field(object, WH_RATIO);
+    let ratio_follow = string_field(object, RATIO_FOLLOW);
     if !wh_ratio.is_empty() && !ratio_follow.is_empty() {
         return Err(format!(
             "the rewriter set both `wh_ratio` ({wh_ratio}) and `ratio_follow` ({ratio_follow}); \
@@ -777,6 +803,9 @@ mod tests {
     fn the_rewrite_sees_exactly_the_ten_references_the_render_takes() {
         // S3 edit contract: 1-10 ordered references. The rewrite's `<imageN>` numbering is only
         // meaningful if its list is the render's list.
-        assert_eq!(MAX_REWRITE_REFERENCES, 10);
+        assert_eq!(
+            sceneworks_core::request_validation::utility_validation::MAX_QWEN_REWRITE_IMAGES,
+            10
+        );
     }
 }

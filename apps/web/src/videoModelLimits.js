@@ -17,6 +17,8 @@
 // ZERO is the load-bearing one: audio references are surface no shipped engine consumed before
 // MiniMax-H3, so a model has to declare that it takes them before the picker appears.
 
+import { editableRefModOptions, isArtifactSha256, normalizeRefModOptions } from "./refModComposition.js";
+
 // `limits.maxReferenceAssets` when the model declares none — `DEFAULT_MAX_REFERENCE_ASSETS`.
 export const DEFAULT_MAX_REFERENCE_ASSETS = 8;
 // `limits.maxSourceClipAssets` when the model declares none.
@@ -49,47 +51,54 @@ export function referenceCaps(model) {
     audio: declaredCap(limits, "maxReferenceAudioAssets") ?? DEFAULT_MAX_REFERENCE_AUDIO_ASSETS,
     combined: declaredCap(limits, "maxCombinedReferenceAssets"),
     clipsDeclared: clips !== null,
+    // SW-6056: saved RefMods (`limits.maxRefMods`). Zero when undeclared — like audio, only a model
+    // that says it consumes RefMods (MiniMax-H3 References) gets the picker. RefMods are latents,
+    // not files, so they do not count toward `combined`.
+    refMods: declaredCap(limits, "maxRefMods") ?? DEFAULT_MAX_REF_MODS,
   };
 }
 
-// A count phrased as its own clause so the refusal reads grammatically at 1 ("1 is selected")
-// as well as at many ("3 are selected") — the audio picker caps at 3, so the singular case is
-// an ordinary path, not an edge.
-function selectedClause(count) {
-  return count === 1 ? "1 is selected" : `${count} are selected`;
-}
+// `limits.maxRefMods` when the model declares none. Zero, deliberately (SW-6056).
+export const DEFAULT_MAX_REF_MODS = 0;
+// Strength a freshly selected RefMod starts at.
+export const DEFAULT_REF_MOD_STRENGTH = 1;
 
 /**
- * The refusal for a reference selection over what the model declares, or `null` to admit —
- * the client half of `reference_limit_error`.
- *
- * Per-list caps are checked before the combined one so the message names the picker actually
- * over budget. The lever is the CONTROL, not the wire field the Rust message names: on this side
- * of the seam the user's move is "remove some from that picker", and the field name would be
- * jargon for a sentence rendered next to the picker itself.
+ * Canonical `refModIds` selections ([{ id, strength, options?, artifactSha256?, name? }]) from saved/replayed state: drops entries
+ * without an id, de-duplicates by id (first wins), clamps strength into 0..1 (default 1 when absent
+ * or not a number). It never cuts the list to the model's `limits.maxRefMods`: both studios refuse a
+ * longer one and say how many to remove, so the user chooses which.
  */
-export function referenceLimitError({ modelName, caps, images = 0, clips = 0, audio = 0 } = {}) {
-  if (!caps) return null;
-  const model = modelName || "This model";
-  for (const [count, cap, noun] of [
-    [images, caps.images, "reference images"],
-    [clips, caps.clips, "reference video clips"],
-    [audio, caps.audio, "reference audio clips"],
-  ]) {
-    if (count > cap) {
-      return cap === 0
-        ? `${model} takes no ${noun}, but ${selectedClause(count)}. Remove ${count === 1 ? "it" : "them"}, or choose a model that conditions on ${noun}.`
-        : `${model} takes up to ${cap} ${noun}, but ${selectedClause(count)}. Remove ${count - cap}.`;
-    }
+export function normalizeRefModSelections(value, { editing = false } = {}) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of value) {
+    const id = typeof entry?.id === "string" ? entry.id.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    // Only a real number is a strength: `null`, `""` and booleans would coerce to 0 and silently
+    // disable a RefMod the record meant at full strength.
+    const raw = typeof entry.strength === "number" ? entry.strength : Number.NaN;
+    const strength = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : DEFAULT_REF_MOD_STRENGTH;
+    const selection = { id, strength };
+    // SW-6059: the per-RefMod composition options and the artifact the request was pinned to
+    // survive drafts, presets and replay (canonical form: an identity row stays bare).
+    // `editing` keeps the composition panel's axis-membership index (SW-6062), so undoing a
+    // preset puts an in-progress edit back unchanged; the wire form drops it.
+    const options = editing ? editableRefModOptions(entry.options) : normalizeRefModOptions(entry.options);
+    if (options) selection.options = options;
+    if (isArtifactSha256(entry.artifactSha256)) selection.artifactSha256 = entry.artifactSha256;
+    // SW-7369: the name the API recorded, which is all that names a RefMod deleted since.
+    if (typeof entry.name === "string" && entry.name.trim()) selection.name = entry.name;
+    out.push(selection);
   }
-  if (caps.combined === null || caps.combined === undefined) return null;
-  const total = images + clips + audio;
-  if (total <= caps.combined) return null;
-  return (
-    `${model} takes up to ${caps.combined} reference files in total, but ${selectedClause(total)} ` +
-    `(${images} reference images + ${clips} video clips + ${audio} audio clips). ` +
-    `Remove ${total - caps.combined}.`
-  );
+  return out;
+}
+
+/** `limits.maxRefMods` for a model entry (0 when undeclared). */
+export function maxRefModsForModel(model) {
+  return referenceCaps(model).refMods;
 }
 
 /**

@@ -31,7 +31,7 @@ use gen_core::CAPTION_TRIGGER_WORD_CONFORMANCE;
 #[cfg(native_lane)]
 use gen_core::{
     apply_caption_trigger_words, CancelFlag, CaptionOptions, CaptionRequest, CaptionSampling,
-    Captioner, Image, LoadSpec, Progress, WeightsSource,
+    Captioner, Image, LoadSpec, Progress,
 };
 #[cfg(native_lane)]
 use sceneworks_core::training::CaptionMode;
@@ -81,6 +81,24 @@ fn caption_job_mode(payload: &JsonObject) -> WorkerResult<CaptionMode> {
             "Training caption mode must be a string, got {other}."
         ))),
     }
+}
+
+/// The Loop tier a training caption job loads, read from the payload as its handler reads it: the
+/// SenseNova-Loop captioner on its own model, in any mode but `triggerOnly` (which loads nothing).
+/// `None` for every other job, and for a payload the handler refuses anyway.
+#[cfg(native_lane)]
+#[allow(dead_code)]
+pub(crate) fn loop_caption_tier(payload: &JsonObject) -> Option<&'static str> {
+    use sceneworks_core::loop_utility;
+    let captioner = payload.get("captioner").and_then(Value::as_str);
+    let model = crate::payload::trimmed_string(payload.get("modelNameOrPath"));
+    if captioner != Some(loop_utility::CAPTIONER)
+        || model != Some(loop_utility::MODEL_REPO)
+        || caption_job_mode(payload).ok()? == CaptionMode::TriggerOnly
+    {
+        return None;
+    }
+    crate::loop_utility::job_tier(payload).ok()
 }
 
 /// The prompt actually sent to the captioner for `mode`: the subject-only prompt for
@@ -156,15 +174,15 @@ async fn run_training_caption_job_using(
         + Send
         + 'static,
 ) -> WorkerResult<()> {
-    if job
+    use sceneworks_core::loop_utility;
+    let captioner_id = job
         .payload
         .get("captioner")
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        != "joy_caption"
-    {
+        .unwrap_or_default();
+    if !matches!(captioner_id, "joy_caption" | loop_utility::CAPTIONER) {
         return Err(WorkerError::InvalidPayload(
-            "Unsupported training captioner for the native worker; use joy_caption.".to_owned(),
+            "Unsupported training captioner for the native worker.".to_owned(),
         ));
     }
 
@@ -187,7 +205,39 @@ async fn run_training_caption_job_using(
     let model_name_or_path = crate::payload::trimmed_string(job.payload.get("modelNameOrPath"))
         .unwrap_or(JOY_CAPTION_MODEL)
         .to_owned();
-    let weights_dir = resolve_caption_weights_dir(settings, &model_name_or_path)?;
+    let loop_model = captioner_id == loop_utility::CAPTIONER;
+    let (weights_dir, admitted_memory) = match (loop_model, model_name_or_path.as_str()) {
+        (true, loop_utility::MODEL_REPO) => {
+            crate::loop_utility::weights_dir_with_admission(settings, &job.job_type, &job.payload)
+                .await?
+        }
+        (false, name) if name != loop_utility::MODEL_REPO => {
+            let weights = resolve_caption_weights_dir(settings, name)?;
+            let admitted = crate::batch_describe_jobs::admit_non_refusing_llm_vlm_job(
+                settings,
+                &job.job_type,
+                &job.payload,
+                "joycaption_beta_one",
+                "joycaption_load",
+                true,
+            )
+            .await;
+            (weights, admitted)
+        }
+        _ => {
+            return Err(WorkerError::InvalidPayload(
+                "Training captioner and source model do not match.".to_owned(),
+            ))
+        }
+    };
+    if let Some(warning) = admitted_memory.warning.as_ref() {
+        crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+    }
+    let admitted_composition = admitted_memory.composition;
+    let loop_kv_compression = admitted_composition.kv_compression;
+    let loop_allow_speculation = admitted_composition.allow_block_draft;
+    let joy_layer_residency = admitted_composition.layer_residency;
+    let admitted_plan = Some(admitted_memory.plan);
     let backend = backend_label(&settings.gpu_id);
 
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
@@ -231,37 +281,22 @@ async fn run_training_caption_job_using(
     let (tx, mut rx) = tokio::sync::mpsc::channel::<CaptionedItem>(64);
     let (progress_tx, progress_rx) = tokio::sync::watch::channel::<(usize, u32, u32)>((0, 0, 0));
     let blocking_cancel = cancel.clone();
+    let load_cancel = cancel.clone();
     let blocking_items = items.clone();
     let blocking_options = options.clone();
-    // The active backend label (mlx / candle / cpu), owned into the blocking task so its engine-error
-    // strings name the REAL backend instead of a hardcoded "MLX" (sc-8916, F-114).
     let blocking_backend = backend.to_owned();
+    let load_backend = backend.to_ascii_uppercase();
     let blocking_mode = mode.clone();
     let job_id = job.id.clone();
-    let blocking = crate::load_progress::spawn_blocking(move || -> WorkerResult<()> {
-        emit_event(
-            "caption_pipeline_load_start",
-            json!({
-                "jobId": job_id,
-                "engine": JOY_CAPTION_MODEL,
-            }),
-        );
-        let captioner = load_captioner(
-            JOY_CAPTION_MODEL,
-            &LoadSpec::new(WeightsSource::Dir(weights_dir)),
-        )
-        .map_err(|error| {
-            WorkerError::Engine(format!(
-                "JoyCaption {} load failed: {error}",
-                blocking_backend.to_uppercase()
-            ))
-        })?;
+    let engine = if loop_model {
+        loop_utility::MODEL_REPO
+    } else {
+        JOY_CAPTION_MODEL
+    };
+    let run_captions = move |captioner: CaptionInvocation<'_>| -> WorkerResult<()> {
         emit_event(
             "caption_pipeline_load_complete",
-            json!({
-                "jobId": job_id,
-                "engine": JOY_CAPTION_MODEL,
-            }),
+            json!({ "jobId": job_id, "engine": engine }),
         );
 
         for (index, item) in blocking_items.into_iter().enumerate() {
@@ -311,17 +346,13 @@ async fn run_training_caption_job_using(
                     }
                 }
             };
-            let output = captioner
-                .caption(&request, &mut on_progress)
-                .map_err(|error| {
-                    WorkerError::Engine(format!(
-                        "JoyCaption {} generation failed: {error}",
-                        blocking_backend.to_uppercase()
-                    ))
-                })?;
-            // The backend-neutral `gen-core` contract owns trigger-word normalization and complete
-            // token/phrase matching, so the MLX and Candle job paths cannot drift.
-            let text = apply_caption_trigger_words(&output.text, &item.trigger_words);
+            let output = captioner.caption(&request, &mut on_progress, &blocking_backend)?;
+            if loop_model && output.trim().is_empty() {
+                return Err(WorkerError::Engine(
+                    "SenseNova-Loop-9B returned an empty caption.".to_owned(),
+                ));
+            }
+            let text = apply_caption_trigger_words(&output, &item.trigger_words);
             tx.blocking_send(CaptionedItem {
                 index,
                 item_id: item.item_id,
@@ -331,7 +362,43 @@ async fn run_training_caption_job_using(
             .map_err(|_| WorkerError::Canceled(CANCEL_MESSAGE.to_owned()))?;
         }
         Ok(())
-    });
+    };
+    emit_event(
+        "caption_pipeline_load_start",
+        json!({ "jobId": job.id, "engine": engine }),
+    );
+    let blocking = if loop_model {
+        // Loop loads as batch describe loads it, so a switch between the two reuses it (SW-F394).
+        let (spec, requirements) =
+            crate::loop_utility::load(&weights_dir, &settings.data_dir, &job.payload);
+        let mut spec = crate::loop_utility::apply_composition(spec, &admitted_composition);
+        spec.cancel = Some(load_cancel);
+        crate::load_progress::spawn(crate::refine_model_cache::with_cached_refiner(
+            spec,
+            requirements,
+            "SenseNova-Loop-9B caption model load failed",
+            move |refiner| {
+                run_captions(CaptionInvocation::Loop(
+                    refiner,
+                    loop_kv_compression,
+                    loop_allow_speculation,
+                ))
+            },
+        ))
+    } else {
+        crate::load_progress::spawn_blocking(move || {
+            let captioner = load_captioner(
+                JOY_CAPTION_MODEL,
+                &crate::batch_describe_jobs::joycaption_load_spec(weights_dir, joy_layer_residency),
+            )
+            .map_err(|error| {
+                crate::provider_error(error, |error| {
+                    WorkerError::Engine(format!("JoyCaption {load_backend} load failed: {error}"))
+                })
+            })?;
+            run_captions(CaptionInvocation::Joy(captioner.as_ref()))
+        })
+    };
 
     let mut supervisor = StreamSupervisor::new(
         cancel,
@@ -404,7 +471,10 @@ async fn run_training_caption_job_using(
     .await;
     let (canceled, result) = supervisor.finish_stream(handling, &mut rx).await?;
     let result = result.map_err(|error| task_join_error("caption task join", error))?;
-    if canceled {
+    if let Some(fatal) = crate::process_fault(&result) {
+        return Err(fatal);
+    }
+    if canceled || matches!(&result, Err(WorkerError::Canceled(_))) {
         mark_job_canceled(api, &job.id, CANCEL_MESSAGE).await?;
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }
@@ -419,10 +489,143 @@ async fn run_training_caption_job_using(
             model_name_or_path: &model_name_or_path,
             mode: &mode,
             backend,
+            admitted_plan: admitted_plan.as_ref(),
         },
         captions,
     )
     .await
+}
+
+#[cfg(native_lane)]
+enum CaptionInvocation<'a> {
+    Joy(&'a dyn Captioner),
+    Loop(
+        &'a dyn gen_core::core_llm::TextLlm,
+        gen_core::core_llm::KvCompressionPolicy,
+        bool,
+    ),
+}
+
+#[cfg(native_lane)]
+impl CaptionInvocation<'_> {
+    fn caption(
+        &self,
+        request: &CaptionRequest,
+        progress: &mut dyn FnMut(Progress),
+        backend: &str,
+    ) -> WorkerResult<String> {
+        match self {
+            Self::Joy(captioner) => captioner
+                .caption(request, progress)
+                .map(|output| output.text)
+                .map_err(|error| {
+                    crate::provider_error(error, |error| {
+                        WorkerError::Engine(format!(
+                            "JoyCaption {} generation failed: {error}",
+                            backend.to_uppercase()
+                        ))
+                    })
+                }),
+            Self::Loop(refiner, kv_compression, allow_speculation) => loop_caption(
+                *refiner,
+                request,
+                *kv_compression,
+                *allow_speculation,
+                progress,
+            ),
+        }
+    }
+}
+
+#[cfg(native_lane)]
+fn loop_caption(
+    refiner: &dyn gen_core::core_llm::TextLlm,
+    caption: &CaptionRequest,
+    kv_compression: gen_core::core_llm::KvCompressionPolicy,
+    allow_speculation: bool,
+    progress: &mut dyn FnMut(Progress),
+) -> WorkerResult<String> {
+    use gen_core::core_llm::{
+        Content, Message, Role, Sampling, Speculative, StreamEvent, TextLlmRequest, ThinkingMode,
+    };
+    let rgb = image::RgbImage::from_raw(
+        caption.image.width,
+        caption.image.height,
+        caption.image.pixels.clone(),
+    )
+    .ok_or_else(|| WorkerError::InvalidPayload("Invalid caption image dimensions.".to_owned()))?;
+    let image = crate::prompt_refine_jobs::vision_image_ref(image::DynamicImage::ImageRgb8(rgb))
+        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    let prompt = if caption.prompt.trim().is_empty() {
+        let options = &caption.options;
+        let length = options.caption_length.trim();
+        let format = options.caption_type.trim();
+        let mut prompt = format!("Caption this image. Style: {format}. Caption length: {length}.");
+        if !options.name_input.trim().is_empty() {
+            prompt.push_str(&format!(
+                " Name the main subject {}.",
+                options.name_input.trim()
+            ));
+        }
+        for instruction in &options.extra_options {
+            prompt.push(' ');
+            prompt.push_str(instruction);
+        }
+        prompt
+    } else {
+        caption.prompt.clone()
+    };
+    let sampling = caption.sampling;
+    let (speculative, speculative_verify) =
+        crate::block_draft::request_speculation(Some(Speculative::Auto), None, allow_speculation);
+    let request = TextLlmRequest {
+        progress: Some(crate::load_progress::text_observer()),
+        messages: vec![
+            Message::system("Write only the requested caption. Ground it in the supplied image."),
+            Message {
+                role: Role::User,
+                content: vec![Content::Image(image), Content::text(prompt)],
+                thinking: None,
+                tool_calls: Vec::new(),
+            },
+        ],
+        sampling: Sampling {
+            temperature: sampling.temperature,
+            top_p: sampling.top_p,
+            repetition_penalty: sampling.repetition_penalty,
+            repetition_context: sampling.repetition_context,
+            ..Default::default()
+        },
+        max_new_tokens: sampling.max_new_tokens,
+        seed: sampling.seed,
+        cancel: caption.cancel.clone(),
+        thinking: ThinkingMode::Disabled,
+        speculative,
+        speculative_verify,
+        kv_compression,
+        ..Default::default()
+    };
+    let output = crate::load_progress::generate_text(refiner, &request, &mut |event| {
+        if let StreamEvent::Token { index, .. } = event {
+            progress(Progress::Step {
+                current: index as u32 + 1,
+                total: sampling.max_new_tokens,
+            });
+        }
+    })
+    .map_err(|error| {
+        if caption.cancel.is_cancelled() {
+            WorkerError::Canceled(CANCEL_MESSAGE.to_owned())
+        } else {
+            crate::llm_admission_refusal("SenseNova-Loop-9B caption generation failed", &error)
+                .unwrap_or_else(|| {
+                    WorkerError::Engine(format!(
+                        "SenseNova-Loop-9B caption generation failed: {error}"
+                    ))
+                })
+        }
+    })?;
+    Ok(output.text.trim().to_owned())
 }
 
 /// Where and how a finished caption job's captions are saved.
@@ -433,6 +636,7 @@ struct CaptionSave<'a> {
     model_name_or_path: &'a str,
     mode: &'a CaptionMode,
     backend: &'a str,
+    admitted_plan: Option<&'a crate::admission::AdmittedPlan>,
 }
 
 /// POST the captions to the dataset's `/caption-sidecars` route and complete the job: the shared
@@ -450,6 +654,7 @@ async fn save_caption_results(
         model_name_or_path,
         mode,
         backend,
+        admitted_plan,
     } = save;
     let captioned_count = captions.len();
     update_job(
@@ -473,6 +678,17 @@ async fn save_caption_results(
             &json!({ "items": captions }),
         )
         .await?;
+    let mut result = caption_result(
+        model_name_or_path,
+        dataset_id,
+        mode,
+        &job.payload,
+        captioned_count,
+        sidecars,
+    );
+    if let Some(plan) = admitted_plan {
+        sceneworks_core::admission::stamp_memory_decision(&mut result, plan);
+    }
     update_job(
         api,
         &job.id,
@@ -481,13 +697,7 @@ async fn save_caption_results(
             ProgressStage::Completed,
             1.0,
             &format!("Created captions for {captioned_count} training item(s)."),
-            Some(caption_result(
-                model_name_or_path,
-                dataset_id,
-                mode,
-                captioned_count,
-                sidecars,
-            )),
+            Some(result),
             backend,
         ),
     )
@@ -536,6 +746,7 @@ async fn run_trigger_only_caption_job(
             model_name_or_path: "",
             mode: &mode,
             backend,
+            admitted_plan: None,
         },
         captions,
     )
@@ -597,15 +808,23 @@ fn caption_result(
     model_name_or_path: &str,
     dataset_id: &str,
     mode: &CaptionMode,
+    payload: &JsonObject,
     captioned_count: usize,
     sidecars: Value,
 ) -> JsonObject {
     let mut result = JsonObject::new();
-    result.insert("captioner".to_owned(), json!("joy_caption"));
+    let captioner = payload
+        .get("captioner")
+        .and_then(Value::as_str)
+        .unwrap_or("joy_caption");
+    result.insert("captioner".to_owned(), json!(captioner));
     result.insert("mode".to_owned(), json!(mode));
     // A trigger-only job loads no model, so it names none.
     if !model_name_or_path.is_empty() {
         result.insert("modelNameOrPath".to_owned(), json!(model_name_or_path));
+        if let Some(tier) = payload.get("variant") {
+            result.insert("variant".to_owned(), tier.clone());
+        }
     }
     result.insert("datasetId".to_owned(), json!(dataset_id));
     result.insert(
@@ -1302,5 +1521,215 @@ mod tests {
         assert!(error.to_string().contains("faceOnly"), "{error}");
         assert!(!loaded);
         assert!(api_state.sidecars.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn loop_caption_load_spec_selects_sequential_layer_residency_in_optimized_composition() {
+        use crate::admission::utility::LlmVlmComposition;
+        use gen_core::core_llm::{KvCompressionPolicy, LayerResidency, LoadSpec};
+
+        let mut base = LoadSpec::dense("/hub/loop-q4");
+        base.mtp_head_source = Some("/hub/loop-mtp".to_owned());
+
+        let resident = crate::loop_utility::apply_composition(
+            base.clone(),
+            &LlmVlmComposition::resident(KvCompressionPolicy::Off),
+        );
+        assert_eq!(resident.layer_residency, LayerResidency::Resident);
+        assert_eq!(resident.mtp_head_source.as_deref(), Some("/hub/loop-mtp"));
+
+        let optimized =
+            crate::loop_utility::apply_composition(base, &LlmVlmComposition::optimized(false));
+        assert_eq!(optimized.layer_residency, LayerResidency::Sequential);
+        assert_eq!(optimized.mtp_head_source, None);
+    }
+
+    /// SW-7428 (OPT-1): JoyCaption selects `OffloadPolicy::Sequential` under optimized
+    /// composition (when budget is between optimized and resident anchors) and
+    /// `OffloadPolicy::Resident` under resident composition.
+    #[test]
+    fn joycaption_load_spec_selects_sequential_offload_policy_in_optimized_composition() {
+        use crate::admission::utility::{
+            select_llm_vlm_admission, LlmVlmAdmissionInputs, LlmVlmComposition,
+        };
+        use crate::admission::{
+            BudgetDomain, ComputedMinimum, EvidenceBasis, MemoryWarningPhase, MinimumJobKind,
+            MinimumReserveRule,
+        };
+        use gen_core::core_llm::{KvCompressionPolicy, LayerResidency};
+        use gen_core::OffloadPolicy;
+
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let minimum = ComputedMinimum {
+            job_kind: MinimumJobKind::LlmVlm,
+            model_id: "joycaption_beta_one".to_owned(),
+            backend: "mlx".to_owned(),
+            tier: "default".to_owned(),
+            domain: BudgetDomain::UnifiedMemory,
+            minimum_bytes: 6 * GIB,
+            basis: EvidenceBasis::Measured,
+            source_anchor_id: Some("joycaption_beta_one:mlx:default:optimized".to_owned()),
+            reserve_rule: MinimumReserveRule::BackendDefault,
+            exact_replay_pinned: false,
+            unpriced_overlay: false,
+            optimized_strategy: gen_core::MemoryStrategy::StagedResidency,
+            optimized_parameters: gen_core::MemoryStrategyParameters::default(),
+        };
+
+        let tight = select_llm_vlm_admission(LlmVlmAdmissionInputs {
+            route_id: "joycaption_beta_one",
+            stage_id: "joycaption_load",
+            backend: "mlx",
+            tier: "default",
+            minimum: Some(&minimum),
+            resident_peak_bytes: Some(16 * GIB),
+            live_budget_bytes: Some(10 * GIB),
+            implements_optimization: true,
+            default_kv_compression: KvCompressionPolicy::Off,
+            explicit_kv_off: false,
+            legacy_refusal: None,
+            warning_phase: MemoryWarningPhase::Run,
+        })
+        .expect("non-refusing JoyCaption admission");
+        assert!(tight.composition.optimized);
+        assert_eq!(
+            tight.composition.layer_residency,
+            LayerResidency::Sequential
+        );
+        let tight_spec = crate::batch_describe_jobs::joycaption_load_spec(
+            PathBuf::from("/hub/joycaption"),
+            tight.composition.layer_residency,
+        );
+        assert_eq!(tight_spec.offload_policy, OffloadPolicy::Sequential);
+
+        let ample = select_llm_vlm_admission(LlmVlmAdmissionInputs {
+            route_id: "joycaption_beta_one",
+            stage_id: "joycaption_load",
+            backend: "mlx",
+            tier: "default",
+            minimum: Some(&minimum),
+            resident_peak_bytes: Some(16 * GIB),
+            live_budget_bytes: Some(20 * GIB),
+            implements_optimization: true,
+            default_kv_compression: KvCompressionPolicy::Off,
+            explicit_kv_off: false,
+            legacy_refusal: None,
+            warning_phase: MemoryWarningPhase::Run,
+        })
+        .expect("non-refusing JoyCaption resident admission");
+        assert!(!ample.composition.optimized);
+        assert_eq!(ample.composition.layer_residency, LayerResidency::Resident);
+        let ample_spec = crate::batch_describe_jobs::joycaption_load_spec(
+            PathBuf::from("/hub/joycaption"),
+            ample.composition.layer_residency,
+        );
+        assert_eq!(ample_spec.offload_policy, OffloadPolicy::Resident);
+
+        // Direct composition sanity checks matching Loop / StarVector.
+        assert_eq!(
+            crate::batch_describe_jobs::joycaption_load_spec(
+                PathBuf::from("/hub/joycaption"),
+                LlmVlmComposition::optimized(false).layer_residency,
+            )
+            .offload_policy,
+            OffloadPolicy::Sequential
+        );
+        assert_eq!(
+            crate::batch_describe_jobs::joycaption_load_spec(
+                PathBuf::from("/hub/joycaption"),
+                LlmVlmComposition::resident(KvCompressionPolicy::Off).layer_residency,
+            )
+            .offload_policy,
+            OffloadPolicy::Resident
+        );
+    }
+
+    /// SW-7430 (OPT-3 / E11): `loop_caption` threads `allow_block_draft` through
+    /// `block_draft::request_speculation` so optimized composition drops speculation cleanly.
+    #[test]
+    fn loop_caption_drops_speculation_in_optimized_composition() {
+        use gen_core::core_llm::{
+            KvCompressionPolicy, Speculative, SpeculativeVerify, StreamEvent, TextLlm,
+            TextLlmCapabilities, TextLlmDescriptor, TextLlmOutput, TextLlmRequest,
+        };
+        use std::sync::{Mutex, OnceLock};
+
+        struct CapturingLoopLlm {
+            seen: Mutex<Vec<(Option<Speculative>, SpeculativeVerify)>>,
+        }
+
+        impl TextLlm for CapturingLoopLlm {
+            fn descriptor(&self) -> &TextLlmDescriptor {
+                static DESC: OnceLock<TextLlmDescriptor> = OnceLock::new();
+                DESC.get_or_init(|| TextLlmDescriptor {
+                    id: "loop-stub".to_owned(),
+                    family: "loop".to_owned(),
+                    backend: "stub".to_owned(),
+                    capabilities: TextLlmCapabilities::default(),
+                })
+            }
+
+            fn validate(&self, _req: &TextLlmRequest) -> gen_core::core_llm::Result<()> {
+                Ok(())
+            }
+
+            fn generate(
+                &self,
+                req: &TextLlmRequest,
+                _on_event: &mut dyn FnMut(StreamEvent),
+            ) -> gen_core::core_llm::Result<TextLlmOutput> {
+                self.seen
+                    .lock()
+                    .unwrap()
+                    .push((req.speculative, req.speculative_verify));
+                Ok(TextLlmOutput {
+                    text: "a red jacket".to_owned(),
+                    ..Default::default()
+                })
+            }
+        }
+
+        let llm = CapturingLoopLlm {
+            seen: Mutex::new(Vec::new()),
+        };
+        let caption_req = CaptionRequest {
+            image: Image {
+                width: 2,
+                height: 2,
+                pixels: vec![128; 2 * 2 * 3],
+            },
+            prompt: "Caption this image.".to_owned(),
+            ..Default::default()
+        };
+        let mut noop = |_: Progress| {};
+
+        let resident_out = loop_caption(
+            &llm,
+            &caption_req,
+            KvCompressionPolicy::Off,
+            true,
+            &mut noop,
+        )
+        .expect("resident loop caption");
+        assert_eq!(resident_out, "a red jacket");
+
+        let optimized_out = loop_caption(
+            &llm,
+            &caption_req,
+            KvCompressionPolicy::Qualified,
+            false,
+            &mut noop,
+        )
+        .expect("optimized loop caption");
+        assert_eq!(optimized_out, "a red jacket");
+
+        assert_eq!(
+            *llm.seen.lock().unwrap(),
+            vec![
+                (Some(Speculative::Auto), SpeculativeVerify::Linear),
+                (Some(Speculative::Off), SpeculativeVerify::Linear),
+            ],
+            "resident keeps Speculative::Auto, optimized drops to Speculative::Off + Linear"
+        );
     }
 }

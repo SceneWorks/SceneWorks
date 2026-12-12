@@ -5,9 +5,16 @@ import { buildEditJobBody } from "./imageJobs.js";
 import { mossEditDefaults, mossComponentState, mossEditReferenceIds, mossEditWireOptions } from "./mossImage.js";
 import { imageModelServesMode } from "./modelEligibility.js";
 
-const state = (more = {}) => ({ model: "moss_image_sft", mode: "edit_image", promptToSend: "日本語: make image 2 blue", negativePrompt: "blur", count: 2, seed: "0", width: 512, height: 768, posePayload: [], referenceAssetIds: ["wide", "tall", "wide", "square"], loras: [{ id: "stale" }], mossImage: { acceleration: "full_fp32", slg: { layers: [22] }, uncond_skip_layers: [22] }, mossOrdinarySettings: { steps: 5 }, mossDmdSteps: 8, showPidToggle: true, usePid: true, supportsImg2img: true, img2imgReferenceAssetId: "stale", img2imgStrength: 0.8, hiresFixEnabled: true, sampler: "dpmpp_2m", scheduler: "custom", stepsOverride: "", guidanceOverride: "", schedulerShift: "", ...more });
+const state = (more = {}) => ({ model: "moss_image_sft", mode: "edit_image", lossyAttention: { int8: {} }, promptToSend: "日本語: make image 2 blue", negativePrompt: "blur", count: 2, seed: "0", width: 512, height: 768, posePayload: [], referenceAssetIds: ["wide", "tall", "wide", "square"], loras: [{ id: "stale" }], mossImage: { acceleration: "full_fp32", slg: { layers: [22] }, uncond_skip_layers: [22] }, mossOrdinarySettings: { steps: 5 }, mossDmdSteps: 8, showPidToggle: true, usePid: true, supportsImg2img: true, img2imgReferenceAssetId: "stale", img2imgStrength: 0.8, hiresFixEnabled: true, sampler: "dpmpp_2m", scheduler: "custom", stepsOverride: "", guidanceOverride: "", schedulerShift: "", ...more });
 
 describe("MOSS edit shared product boundary", () => {
+  it.each(["crop", "pad"])("preserves %s from both Studio and Editor", (fitMode) => {
+    const full = buildImageJobRequest(state({ fitMode }));
+    const editor = buildEditJobBody({ project: { id: "p" }, model: "moss_image_sft", prompt: "edit",
+      referenceAssetIds: ["image"], fitMode });
+    expect(full.fitMode).toBe(fitMode);
+    expect(editor.fitMode).toBe(fitMode);
+  });
   it("requires an explicit server edit capability rather than inferring support from OS or missing flags",()=>{
     for(const capabilities of [undefined,[],["text_to_image"]]) expect(imageModelServesMode({id:"moss_image_sft",capabilities,macSupport:{features:{edit:true}}},"edit_image",{platform:"macos"})).toBe(false);
     expect(imageModelServesMode({id:"moss_image_sft",capabilities:["text_to_image","edit_image"]},"edit_image",{platform:"linux"})).toBe(true);
@@ -16,7 +23,7 @@ describe("MOSS edit shared product boundary", () => {
   it.each(["moss_image_base", "moss_image_sft"])("emits canonical slots and edit defaults without sticky ordinary/DMD controls for %s", (model) => {
     const body = buildImageJobRequest(state({ model }));
     expect(body.referenceAssetIds).toEqual(["wide", "tall", "wide", "square"]);
-    expect(body.sourceAssetId).toBeUndefined(); expect(body.referenceAssetId).toBeUndefined(); expect(body.fitMode).toBeUndefined();
+    expect(body.sourceAssetId).toBeUndefined(); expect(body.referenceAssetId).toBeUndefined(); expect(body.fitMode).toBe("crop");
     expect(body.prompt).toBe("日本語: make image 2 blue"); expect(body.seed).toBe(0); expect(body.negativePrompt).toBe("blur");
     expect(body.loras).toEqual([]); expect(body.hiresFix).toBeUndefined();
     expect(body.advanced).toEqual({ resolution: undefined, mossImage: { acceleration: "off", max_sequence_length: 4096, training_shift: 1, uncond_skip_layers: [] }, mossImageEdit: mossEditDefaults(), steps: 30, guidanceScale: 4, schedulerShift: 5 });

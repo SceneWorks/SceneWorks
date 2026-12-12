@@ -22,8 +22,8 @@ use std::f32::consts::PI;
 use std::path::Path;
 
 use sceneworks_core::video_request::{
-    duration_limit_error, fps_limit_error, is_ltx_model, reference_limit_error, requested_steps,
-    steps_limit_error, VideoRequest,
+    duration_limit_error, fps_limit_error, is_ltx_model, reference_limit_error, steps_limit_error,
+    VideoRequest,
 };
 
 // Used only by the video generation metrics builders below, which are themselves
@@ -52,7 +52,7 @@ mod prelude {
     #[cfg(native_lane)]
     #[allow(unused_imports)]
     pub(super) use super::{
-        advanced, assemble_scail2_animate_conditioning, lora_scale, non_empty_negative_prompt,
+        assemble_scail2_animate_conditioning, lora_scale, non_empty_negative_prompt,
         resolve_dense_adapters, video_frame_count, wan_frame_count, AdapterSpec, CancelFlag,
         CharacterStore, Conditioning, GenerationMetrics, GenerationOutput, GenerationRequest,
         Generator, Image, LoadPhase, LoadSpec, OffloadPolicy, Precision, PreparedVideoAdapters,
@@ -64,9 +64,9 @@ mod prelude {
         fresh_asset_id, heartbeat, huggingface_snapshot_dir, json, now_rfc3339,
         picture_bound_seconds, resolve_video_seed, run_ffmpeg, safe_download_dir,
         shutdown_requested, task_join_error, update_job, video_progress, write_poster_frame,
-        ApiClient, AudioTrack, BTreeMap, CancelJoinGuard, DecodedVideo, Duration, FfmpegContext,
-        Instant, JobSnapshot, JobStatus, JsonObject, Path, PathBuf, ProgressStage, ProjectStore,
-        RgbFrame, Settings, Uuid, Value, VideoRequest, WorkerError, WorkerResult, WorkerStatus,
+        ApiClient, AudioTrack, BTreeMap, DecodedVideo, Duration, FfmpegContext, Instant,
+        JobSnapshot, JobStatus, JsonObject, Path, PathBuf, ProgressStage, ProjectStore, RgbFrame,
+        Settings, Uuid, Value, VideoRequest, WorkerError, WorkerResult, WorkerStatus,
         CANCEL_MESSAGE,
     };
     #[cfg(native_lane)]
@@ -136,6 +136,18 @@ const CANCEL_MESSAGE: &str = "Video generation canceled by user.";
 /// are RGB8, `audio` is `Some` for LTX (a synchronized track) and `None` for Wan.
 /// The frames are held in memory (the engine returns them that way); the duration
 /// clamp (≤30s) in [`VideoRequest`] bounds the footprint.
+/// Canonical Run-phase memory decision captured by video admission so `video_jobs` stamps
+/// `rawAdapterSettings.memoryStrategy` through the single canonical stamp writer (`ADM-5`, `OPT-8`).
+#[cfg_attr(not(native_lane), allow(dead_code))]
+#[derive(Clone, Debug)]
+struct VideoMemoryDecisionStamp {
+    strategy: gen_core::MemoryStrategy,
+    backend: &'static str,
+    predicted_peak_bytes: u64,
+    minimum_bytes: Option<u64>,
+    minimum_basis: Option<sceneworks_core::admission::EvidenceBasis>,
+}
+
 struct DecodedVideo {
     frames: Vec<RgbFrame>,
     fps: u32,
@@ -146,6 +158,11 @@ struct DecodedVideo {
     adapter_apply_reports: Vec<gen_core::AdapterApplyReport>,
     /// Post-generation provider observations; never reconstructed from request controls.
     veda_execution: Option<Value>,
+    /// Observed diffusion step-cache telemetry (`GenerationReport::step_cache`, SW-7444).
+    step_cache: Option<gen_core::StepCacheTelemetry>,
+    execution_report: Option<gen_core::generator::ExecutionIdentity>,
+    /// Run-phase memory strategy decision selected by admission (stamped via `stamp_memory_strategy_rung`).
+    memory_decision: Option<VideoMemoryDecisionStamp>,
 }
 
 /// One RGB8 frame, row-major, `pixels.len() == width * height * 3` (the engine's
@@ -173,7 +190,7 @@ pub(crate) struct AudioTrack {
 /// dual-expert Wan2.2 VACE-Fun, single-expert Wan-VACE — because each drives a different backend/checkpoint.
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VideoRoute {
+pub(crate) enum VideoRoute {
     /// `replace_person` on a `scail2_*` model → SCAIL-2 cross-identity replacement (sc-5452). Carries the
     /// resolved engine id.
     ReplacePersonScail2(&'static str),
@@ -346,7 +363,7 @@ fn resolve_video_route_with(
 /// Wan TI2V-5B owns I2V/FLF; VACE-Fun owns its dedicated dual-expert replacement route.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CandleVideoRoute {
+pub(crate) enum CandleVideoRoute {
     /// `ltx_2_3_eros` is MLX-only after its undistilled Candle route failed exact-head CUDA
     /// acceptance (sc-18902). Keep a worker-side terminal backstop for replayed/legacy jobs that
     /// bypass the current scheduler refusal; they must never become procedural stub output.
@@ -481,6 +498,9 @@ fn resolve_candle_video_route(
     } else if request.mode == "animate_character" && scail2_engine_id(&request.model).is_some() {
         let engine_id = scail2_engine_id(&request.model).expect("scail2 model");
         CandleVideoRoute::AnimateScail2(engine_id)
+    } else if request.mode == "extend_clip" && minimax_h3_engine_id(&request.model).is_some() {
+        // SW-6060: a MiniMax-H3 continuation is a guide clip on the H3 provider, never Wan-VACE.
+        CandleVideoRoute::MiniMaxH3(MINIMAX_H3_ENGINE_ID)
     } else if matches!(request.mode.as_str(), "extend_clip" | "video_bridge")
         && matches!(
             candle::candle_video_engine_id(&request.model),
@@ -586,9 +606,14 @@ fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
     //
     // The API gate is the one that returns a caller a 400, but it only covers what IT enqueues — a
     // job replayed from a pre-sc-19426 row, or produced by any future non-HTTP path, reaches the
-    // engine through here. Read through `requested_steps`, the same reader `advanced_opt_u32` is,
+    // engine through here. Read through `requested_steps`, the same reader `resolved_video_u32` is,
     // so this judges exactly the number the adapters go on to pass down.
-    if let Some(steps) = requested_steps(&request.advanced) {
+    if let Some(steps) = request
+        .options()
+        .steps
+        .as_ref()
+        .and_then(|v| u32::try_from(v.value).ok())
+    {
         if let Some(message) =
             steps_limit_error(&request.model, steps, &request.model_manifest_entry)
         {
@@ -614,7 +639,49 @@ fn video_preflight(request: &VideoRequest) -> WorkerResult<()> {
     ) {
         return Err(WorkerError::InvalidPayload(message));
     }
-    Ok(())
+    // SW-6060: the shared MiniMax-H3 composition rule (keyframes, continuation guide, native
+    // references, RefMods on the entry's own checkpoint), for every job that reaches the funnel.
+    if let Some(message) = sceneworks_core::options::h3_composition::minimax_h3_composition_error(
+        &request.minimax_h3_composition(),
+    ) {
+        return Err(WorkerError::InvalidPayload(message));
+    }
+    ref_mod_preflight(request)
+}
+
+/// SW-6056: the selected RefMods' request-side rules, re-checked at the worker funnel like the
+/// reference caps above (a replayed or non-HTTP job never passed the API gate): the selection shape
+/// (unique non-blank ids, strengths in `0..=1`) and the model's `limits.maxRefMods`, which is 0 for
+/// every model but the two MiniMax-H3 entries. SW-6059 adds the composition: a
+/// `refModComposition` only on a model that takes RefMods, and every per-RefMod `options` object and
+/// the composition parsed into the engine types (geometry-dependent rules run where the artifacts
+/// are loaded). The artifacts themselves are loaded and validated where they are consumed
+/// (`crate::ref_mod_conditioning`).
+pub(crate) fn ref_mod_preflight(request: &VideoRequest) -> WorkerResult<()> {
+    match sceneworks_core::refmod::RefModRequest::from(request).error() {
+        Some(message) => Err(WorkerError::InvalidPayload(message)),
+        None => Ok(()),
+    }
+}
+
+/// The MiniMax-H3 RefMod half of an engine request exactly as both H3 arms build it (SW-6059):
+/// each pinned RefMod loaded from the job's project library or the global one with its per-RefMod
+/// options, and the request-level composition for `H3Extension::refmods`. Test-support access to
+/// the production seam; no model is loaded.
+#[cfg(all(feature = "test-support", native_lane))]
+pub(crate) fn minimax_h3_ref_mod_engine_parts(
+    data_dir: &Path,
+    project_path: Option<&Path>,
+    request: &VideoRequest,
+) -> WorkerResult<(
+    Vec<gen_core::Conditioning>,
+    Option<gen_core::refmod::RefModComposition>,
+)> {
+    ref_mod_preflight(request)?;
+    Ok((
+        minimax_h3::load_minimax_h3_ref_mods(data_dir, project_path, request)?,
+        minimax_h3::minimax_h3_ref_mod_composition(request)?,
+    ))
 }
 
 /// Dispatch handler for `JobType::VideoGenerate`: generate, encode, and stream a
@@ -623,9 +690,28 @@ pub(crate) async fn run_video_generate_job(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<()> {
-    let request = VideoRequest::from_payload(&job.payload);
+    let entry = sceneworks_core::request_validation::facts_for_job(&job.job_type, &job.payload);
+    let resolved =
+        sceneworks_core::request_validation::resolve_request("video", &job.payload, &entry)
+            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    let mut request =
+        VideoRequest::from_resolved(&job.payload, resolved.as_payload()).map_err(|error| {
+            WorkerError::InvalidPayload(format!("invalid resolved video option: {error:?}"))
+        })?;
+    request.portable_aux = portable_aux.clone();
     video_preflight(&request)?;
+    // MLX route discovery may fetch the fallback snapshot. Reject missing physical
+    // evidence before either backend resolves a project, source media, tier or SAM3.
+    #[cfg(native_lane)]
+    if request.mode == "animate_character" && scail2_engine_id(&request.model).is_some() {
+        crate::video_admission::check_scail2_plural_package(
+            &settings.gpu_id,
+            request.reference_asset_ids.len(),
+        )
+        .await?;
+    }
     // VACE-Fun has one real route only: dual-expert person replacement. Refuse a replayed request
     // that cannot reach that provider before even resolving the project or creating the output
     // directory; a procedural clip is never an honest substitute for this capability.
@@ -650,9 +736,6 @@ pub(crate) async fn run_video_generate_job(
     // which is the trade the early refusal is worth.
     resolve_reference_audio_conditioning(api, settings, job, &request, &project_path).await?;
     let plan = VideoPlan::new(&request, &project_path);
-    if let Some(parent) = plan.media_path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
 
     let backend = backend_label(&settings.gpu_id);
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
@@ -712,10 +795,80 @@ pub(crate) async fn run_video_generate_job(
     // user-picked (replace-capable) model — the native equivalent of the torch `WanVACEPipeline`
     // path. It errors clearly if the VACE snapshot is unprovisioned rather than degrading to the
     // procedural stub (a stubbed person-replace would be meaningless). It also reports the honest
+    // SW-6132: the lossy attention kernels exist only in the candle runtime; a build without it
+    // (the MLX worker) refuses the opt-in with a typed error instead of rendering the exact path.
+    #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+    if request
+        .options()
+        .lossy_attention
+        .as_ref()
+        .is_some_and(|bound| bound.value.any())
+    {
+        return Err(WorkerError::InvalidPayload(
+            sceneworks_core::options::lossy_attention::mlx_refusal(&request.model).detail,
+        ));
+    }
+    // Plan this video generation through the shared GenerationLane + DataDrivenVideoRouteResolver
+    // (`SW-7062` / `LANE-1`, `LANE-2`).
+    let route_class = match request.mode.as_str() {
+        "replace_person" => {
+            crate::generation_lane::modality_resolvers::VideoRouteClass::ReplacePerson
+        }
+        "extend_clip" | "video_bridge" => {
+            crate::generation_lane::modality_resolvers::VideoRouteClass::ExtendOrBridge
+        }
+        _ if sceneworks_core::jobs_store::checkpoint_plan_checkpoint_id(
+            &request.model_manifest_entry,
+        )
+        .is_some() =>
+        {
+            crate::generation_lane::modality_resolvers::VideoRouteClass::ImportedCheckpoint
+        }
+        _ => crate::generation_lane::modality_resolvers::VideoRouteClass::Standard,
+    };
+    let mut route_input =
+        crate::generation_lane::modality_resolvers::VideoRouteResolutionInput::for_class(
+            request.model.clone(),
+            backend,
+            request.mode.clone(),
+            route_class,
+        );
+    // Preserve backend route-resolution ownership while feeding `GenerationLane::plan`.
+    #[cfg(target_os = "macos")]
+    let resolved_mlx_route = resolve_video_route(&request, settings);
+    #[cfg(target_os = "macos")]
+    {
+        route_input.route_name_override = Some(format!("{resolved_mlx_route:?}"));
+        if let VideoRoute::Stub = resolved_mlx_route {
+            route_input.uses_shared_generator_cache_override = Some(false);
+        }
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let resolved_candle_route = resolve_candle_video_route(&request, settings)?;
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        route_input.route_name_override = Some(format!("{resolved_candle_route:?}"));
+        if let CandleVideoRoute::Stub = resolved_candle_route {
+            route_input.uses_shared_generator_cache_override = Some(false);
+        }
+    }
+    #[cfg(not(native_lane))]
+    {
+        route_input.route_name_override = Some("Stub".to_owned());
+        route_input.uses_shared_generator_cache_override = Some(false);
+    }
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        &request.model,
+        &route_input,
+        &crate::generation_lane::modality_resolvers::DataDrivenVideoRouteResolver::for_runtime(),
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    )?;
     // `replacementStatus` the asset sidecar folds in (project_store::build_video_sidecar_parts).
     #[cfg(target_os = "macos")]
     let outcome = dispatch::execute_mlx_video_route(
-        resolve_video_route(&request, settings),
+        resolved_mlx_route,
         api,
         settings,
         job,
@@ -730,9 +883,13 @@ pub(crate) async fn run_video_generate_job(
     // candle lane doesn't serve stubs exactly as before. Gated on `backend_candle_enabled` (default
     // off → routing unchanged until parity). Conditioning shapes never reach here — the router's
     // `video_job_is_candle_eligible` confines the candle worker to txt2video.
+    // SW-7276: the shared candle FlashAttention-2 toggle, set once per job from `advanced.flashAttn`
+    // (default on) for EVERY candle video lane and model family, before the route loads.
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    crate::attention_path::apply_video_request(&request);
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let outcome = dispatch::execute_candle_video_route(
-        resolve_candle_video_route(&request, settings)?,
+        resolved_candle_route,
         api,
         settings,
         job,
@@ -776,48 +933,126 @@ pub(crate) async fn run_video_generate_job(
     // once here is what makes "the sidecar can lie about clip length" structurally impossible rather
     // than merely fixed for today's models. `video_asset_fact` cannot be called without it.
     let raw_settings = record_veda_outcome(raw_settings, decoded.veda_execution.as_ref());
+    let raw_settings = record_step_cache_outcome(raw_settings, decoded.step_cache.as_ref());
+    if let Some(telemetry) = decoded.step_cache.as_ref() {
+        emit_event(
+            "step_cache_telemetry",
+            json!({
+                "jobId": job.id,
+                "model": request.model,
+                "backend": backend,
+                "strategy": telemetry.strategy.as_str(),
+                "threshold": telemetry.threshold,
+                "stepCacheSkippedSteps": telemetry.skipped_steps,
+                "stepCacheEvaluatedSteps": telemetry.evaluated_steps,
+            }),
+        );
+    }
+    let raw_settings = record_video_memory_decision(raw_settings, decoded.memory_decision.as_ref());
+    // SW-6132: a job that opted in to a lossy attention kernel records what the engine actually
+    // ran beside the request (`rawAdapterSettings.attentionExecution`).
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let raw_settings = {
+        let mut raw_settings = raw_settings;
+        crate::attention_path::record_attention_execution(&mut raw_settings);
+        raw_settings
+    };
     let clip = EncodedClip::measure(&decoded);
+    let has_audio = decoded.audio.is_some();
+    let frame_count_u32 = decoded.frames.len() as u32;
+    let clip_fps = decoded.fps as f32;
+    // SW-7062 (LANE-4 / M11): stage the encoded clip and its poster companion inside this
+    // claiming attempt's private `.staging/attempts/<job_id>/<attempt_id>/` tree. Nothing reaches
+    // public `assets/videos/` until the winning attempt commits terminal `Completed`.
+    let attempt_stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
+    let (staged_media_rel, staged_media_abs) = attempt_stager
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .prepare_staged_target(&plan.media_rel)?;
     let ctx = FfmpegContext::new(api, settings, &job.id, CANCEL_MESSAGE);
-    // sc-15956: the sanitized workflow, written beside the clip as an `ffmetadata` document for
-    // the encoder to read. `None` means "encode exactly as before" — the user turned the setting
-    // off, the job carries no payload, or the envelope is over the recording ceiling — which is
-    // the same three-reasons-one-`Option` shape the image seam's `workflow_source` has.
-    let workflow_metadata = plan.media_path.with_extension("workflow.ffmeta");
-    let embedded =
-        video_workflow_metadata(settings, job, &request, &plan, seed, &workflow_metadata);
+    // sc-15956: the sanitized workflow, written beside the staged clip as an `ffmetadata` document
+    // for the encoder to read. Cleaned up on every exit path before propagating `encoded?`.
+    let workflow_metadata = staged_media_abs.with_extension("workflow.ffmeta");
+    let embedded = video_workflow_metadata(
+        settings,
+        job,
+        &request,
+        &plan,
+        seed,
+        raw_settings.as_object(),
+        &workflow_metadata,
+    );
+    let decoded_execution_report = decoded.execution_report.clone();
     let encoded = encode_media(
-        &plan.media_path,
+        &staged_media_abs,
         decoded,
         embedded.then_some(workflow_metadata.as_path()),
         Some(ctx),
     )
     .await;
-    // The scratch goes on EVERY path, and the `?` waits for it. `encode_media(...).await?` here
-    // propagated FIRST, so a failed or cancelled encode left `*.workflow.ffmeta` — the whole
-    // envelope, prompt in plaintext — sitting in the user's project directory permanently, next to
-    // no video. A metadata document is a file the user never asked for; it must not outlive the
-    // encode it was written for. `encode_media` already keeps its own three temporaries on this
-    // exact shape (`let result = …; remove; result`), and `seedvr2.rs` uses an RAII `ScratchDir`
-    // for the same reason. Pinned by `the_workflow_metadata_scratch_does_not_outlive_a_failed_
-    // encode` in `crates/sceneworks-worker/src/video_jobs/tests.rs`.
     let _ = tokio::fs::remove_file(&workflow_metadata).await;
+    if encoded.is_err() {
+        let _ = attempt_stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .cleanup();
+    }
     encoded?;
 
-    let fact = video_asset_fact(&plan, seed, adapter, raw_settings, replacement_status, clip);
+    let mut fact = video_asset_fact(&plan, seed, adapter, raw_settings, replacement_status, clip);
+    if let Some(execution) = decoded_execution_report {
+        fact.as_object_mut()
+            .expect("video fact is an object")
+            .insert(
+                "workerExecutionReport".into(),
+                serde_json::to_value(execution).map_err(WorkerError::Json)?,
+            );
+    }
+    crate::generation_lane::video_adapter::attach_staged_video_paths(
+        &mut fact,
+        &plan.media_rel,
+        staged_media_rel,
+        &staged_media_abs,
+    )?;
+    // PIPE-16 (§6.9): route the completed batch whole-clip artifact through the shared terminal
+    // chunk contract (`sequence = 0, is_final = true`, `TerminalWholeClip`) with zero extra copy.
+    let terminal_chunk = crate::generation_lane::video_adapter::deliver_terminal_chunk(
+        fact,
+        &gen_core::CancelFlag::new(),
+        Some(if request.model == "krea_realtime_14b" {
+            gen_core::CausalCodecStatePolicy::FullSequenceKv
+        } else {
+            gen_core::CausalCodecStatePolicy::Stateless
+        }),
+    )?;
+    let fact = terminal_chunk.payload;
     let result = streaming_result(&plan, &fact, adapter);
     // Before the terminal post, so a late tick cannot re-advertise a finished worker as busy.
     drop(preload_heartbeat);
-    update_job(
+    let mut publisher = crate::generation_lane::video_adapter::StagedAssetAttemptPublisher::new(
         api,
         &job.id,
-        video_progress(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Generated video.",
-            Some(result),
-            backend,
-        ),
+        Some(backend),
+        CANCEL_MESSAGE,
+        Some(result),
+        Some(attempt_stager),
+    );
+    crate::generation_lane::video_adapter::commit_staged_generation_outcome(
+        lane_plan,
+        "Generated video.".to_owned(),
+        vec![fact],
+        vec![crate::generation_lane::TypedGenerationOutput::Video {
+            frames: frame_count_u32,
+            fps: clip_fps,
+            has_audio,
+        }],
+        &mut publisher,
     )
     .await?;
     Ok(())
@@ -877,6 +1112,7 @@ fn video_workflow_metadata(
     request: &VideoRequest,
     plan: &VideoPlan,
     seed: i64,
+    raw_settings: Option<&JsonObject>,
     metadata_path: &Path,
 ) -> bool {
     if job.payload.is_empty() {
@@ -905,7 +1141,7 @@ fn video_workflow_metadata(
         width: Some(request.width),
         height: Some(request.height),
     };
-    let Some(share) =
+    let Some(mut share) =
         sceneworks_core::workflow_share::embeddable_video_workflow_share(&facts, &job.payload)
     else {
         tracing::debug!(
@@ -914,6 +1150,23 @@ fn video_workflow_metadata(
         );
         return false;
     };
+    // Receipts are output-specific. Strip any client-supplied step-cache receipt keys before
+    // attaching the fresh worker receipt when step caching actually ran.
+    share
+        .advanced
+        .remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY);
+    share
+        .advanced
+        .remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY);
+    if let Some(report) = raw_settings
+        .and_then(|raw| raw.get(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY))
+        .and_then(sceneworks_core::options::step_cache::sanitize_share_step_cache_report)
+    {
+        share.advanced.insert(
+            sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY.to_owned(),
+            report,
+        );
+    }
     match sceneworks_core::workflow_mp4::write_workflow_metadata_file(&share, metadata_path) {
         Ok(()) => {
             tracing::debug!(
@@ -941,7 +1194,8 @@ struct VideoPlan {
     family: String,
     /// `assets/videos/<genset>/<date>_<model>_<slug>.mp4` (project-relative).
     media_rel: String,
-    /// Absolute path to the media file.
+    /// Absolute public target path (staging writes under `.staging/attempts/...` until promotion).
+    #[cfg_attr(not(test), allow(dead_code))]
     media_path: PathBuf,
 }
 
@@ -1040,6 +1294,9 @@ fn generate_stub_video(request: &VideoRequest, seed: i64) -> DecodedVideo {
         audio,
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
+        execution_report: None,
+        memory_decision: None,
     }
 }
 
@@ -1175,6 +1432,45 @@ fn record_veda_outcome(mut raw_settings: Value, outcome: Option<&Value>) -> Valu
     raw_settings
 }
 
+/// Record the engine's observed [`gen_core::StepCacheTelemetry`] into `rawAdapterSettings`
+/// under `stepCacheExecutionReport` (`SW-7444`). Always scrubs any client-supplied receipt keys.
+fn record_step_cache_outcome(
+    mut raw_settings: Value,
+    telemetry: Option<&gen_core::StepCacheTelemetry>,
+) -> Value {
+    if let Some(raw) = raw_settings.as_object_mut() {
+        raw.remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY);
+        raw.remove(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_SNAKE_KEY);
+        if let Some(report) = telemetry {
+            raw.insert(
+                sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY.to_owned(),
+                sceneworks_core::step_cache::telemetry_to_json(report),
+            );
+        }
+    }
+    raw_settings
+}
+
+/// Stamp the Run-phase video memory decision through the single canonical stamp writer (`ADM-5`,
+/// `OPT-8`).
+fn record_video_memory_decision(
+    mut raw_settings: Value,
+    decision: Option<&VideoMemoryDecisionStamp>,
+) -> Value {
+    if let (Some(raw), Some(stamp)) = (raw_settings.as_object_mut(), decision) {
+        sceneworks_core::admission::stamp_memory_strategy_rung_with_minimum(
+            raw,
+            stamp.strategy,
+            stamp.backend,
+            None,
+            Some(stamp.predicted_peak_bytes),
+            stamp.minimum_bytes,
+            stamp.minimum_basis,
+        );
+    }
+    raw_settings
+}
+
 /// The flat per-asset fact the Rust API turns into an indexed video asset (every key
 /// is consumed by the API's video sidecar builder). Mirrors `video_generation_result`.
 /// `adapter` is the generating adapter id (`procedural_video` stub / `mlx_wan` real)
@@ -1200,9 +1496,10 @@ fn video_asset_fact(
         title.to_owned()
     };
     let timeline_context = request
-        .advanced
-        .get("timelineContext")
-        .cloned()
+        .options()
+        .timeline_context
+        .as_ref()
+        .map(|bound| Value::Object(bound.value.clone()))
         .unwrap_or_else(|| json!({}));
     let mut fact = json!({
         "type": "video",
@@ -1264,6 +1561,12 @@ fn video_asset_fact(
         // builder starts with does not carry them, and a replay that omits them re-runs a
         // multi-modal reference job with its audio conditioning silently missing.
         "referenceAudioAssetIds": request.reference_audio_asset_ids,
+        // SW-6056: the selected RefMods (catalog id + strength) — top-level like the lists above,
+        // so a replay re-runs with the same stored reference latents.
+        "refModIds": request.ref_mod_ids,
+        // SW-6059: the request-level composition (per-RefMod options and the pinned artifact
+        // identity ride in `refModIds` above), so a replay composes the same blocks.
+        "refModComposition": request.ref_mod_composition,
         "referenceClipAssetId": request.reference_clip_asset_id,
         "characterId": request.character_id,
         "characterLookId": request.character_look_id,
@@ -1296,7 +1599,7 @@ fn stub_raw_settings(request: &VideoRequest) -> Value {
 /// fact. A video job always reports exactly one asset (`expectedCount` 1).
 fn streaming_result(plan: &VideoPlan, fact: &Value, adapter: &str) -> JsonObject {
     let request = &plan.request;
-    json!({
+    let mut result = json!({
         "generationSetId": plan.genset_id,
         "expectedCount": 1,
         "adapter": adapter,
@@ -1314,7 +1617,21 @@ fn streaming_result(plan: &VideoPlan, fact: &Value, adapter: &str) -> JsonObject
     })
     .as_object()
     .cloned()
-    .expect("json! object literal")
+    .expect("json! object literal");
+    if let Some(step_cache) = fact
+        .get("rawAdapterSettings")
+        .and_then(|settings| {
+            settings.get(sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY)
+        })
+        .filter(|record| record.is_object())
+        .cloned()
+    {
+        result.insert(
+            sceneworks_core::options::step_cache::STEP_CACHE_REPORT_KEY.to_owned(),
+            step_cache,
+        );
+    }
+    result
 }
 
 /// Progress payload with the worker's real backend label (mirrors `image_progress`).
@@ -1422,88 +1739,16 @@ use vace::{validate_vace_fun_capability, wan_vace_extend_raw_settings, wan_vace_
 /// dumper; it deliberately reuses the same family resolvers as [`resolve_video_route`] and
 /// [`resolve_candle_video_route`] instead of maintaining a second model table.
 #[cfg(target_os = "macos")]
+#[cfg(target_os = "macos")]
 pub(crate) fn runtime_descriptor_engine_ids(model: &str, mode: &str) -> Vec<&'static str> {
-    if model == "wan_2_2_vace_fun_14b" {
-        return if mode == "replace_person" {
-            vec!["wan2_2_vace_fun_14b"]
-        } else {
-            Vec::new()
-        };
-    }
-    if mode == "replace_person" {
-        return if let Some(engine_id) = scail2_engine_id(model) {
-            vec![engine_id]
-        } else if let Some(engine_id) = ltx_engine_id(model) {
-            vec![engine_id]
-        } else {
-            vec!["wan_vace"]
-        };
-    }
-    if matches!(mode, "extend_clip" | "video_bridge")
-        && wan_engine_id(model) == Some("wan2_2_ti2v_5b")
-    {
-        // Production prefers the ControlClip VACE engine and falls back to the TI2V keyframe path
-        // when that snapshot is not provisioned. Both descriptors therefore govern the route.
-        return vec!["wan_vace", "wan2_2_ti2v_5b"];
-    }
-    wan_engine_id(model)
-        .or_else(|| ltx_engine_id(model))
-        .or_else(|| svd_engine_id(model))
-        .or_else(|| bernini_engine_id(model))
-        .or_else(|| scail2_engine_id(model))
-        .or_else(|| krea_realtime_engine_id(model))
-        .or_else(|| mochi_engine_id(model))
-        // MiniMax-H3 (epic 17137 / sc-19508) — the same tail arm `resolve_video_route_with` carries.
-        // Unfiltered by `minimax_h3_ready` exactly as every resolver above is unfiltered by its
-        // `*_available` sibling: this function answers "which inference generator does dispatch
-        // NAME for this route", not "is it loadable on this machine right now". Omitting it made
-        // the capability-facts dumper report "worker dispatch resolves no inference engine" for a
-        // route whose dispatch arm is right there — main added this derivation while the epic added
-        // the family, and neither side's diff touched the other's lines.
-        .or_else(|| minimax_h3_engine_id(model))
-        .into_iter()
-        .collect()
+    sceneworks_core::registry::route_bindings::video_route_ids("mlx", model, mode).to_vec()
 }
 
-/// Candle sibling of [`runtime_descriptor_engine_ids`], sourced from the actual Candle dispatch
-/// ladder and its `candle_video_engine_id` registry join.
+/// Candle sibling of [`runtime_descriptor_engine_ids`], delegating to the single shared video
+/// route binding table in `sceneworks_core::registry::route_bindings`.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(crate) fn runtime_descriptor_engine_ids(model: &str, mode: &str) -> Vec<&'static str> {
-    // SC-18902 withdrew Eros from Candle after its exact-head CUDA acceptance produced unusable
-    // noise. Keep capability facts on the same terminal-refusal truth as production dispatch:
-    // generic replacement/extension fallbacks must never advertise Wan-VACE for this stable id.
-    if model == "ltx_2_3_eros" {
-        return Vec::new();
-    }
-    if model == "wan_2_2_vace_fun_14b" {
-        return if mode == "replace_person" {
-            vec!["wan2_2_vace_fun_14b"]
-        } else {
-            Vec::new()
-        };
-    }
-    if mode == "replace_person" {
-        return vec![scail2_engine_id(model)
-            .or_else(|| {
-                candle::candle_video_engine_id(model).filter(|engine_id| {
-                    matches!(*engine_id, "ltx_2_3_distilled" | "ltx_2_5_distilled")
-                })
-            })
-            .unwrap_or("wan_vace")];
-    }
-    if mode == "animate_character" {
-        return scail2_engine_id(model).into_iter().collect();
-    }
-    if matches!(mode, "extend_clip" | "video_bridge") {
-        return vec![candle::candle_video_engine_id(model)
-            .filter(|id| matches!(*id, "ltx_2_3_distilled" | "ltx_2_5_distilled"))
-            .unwrap_or("wan_vace")];
-    }
-    bernini_engine_id(model)
-        .or_else(|| candle::candle_video_engine_id(model))
-        .or_else(|| minimax_h3_engine_id(model))
-        .into_iter()
-        .collect()
+    sceneworks_core::registry::route_bindings::video_route_ids("candle", model, mode).to_vec()
 }
 
 // ---------------------------------------------------------------------------
@@ -1516,10 +1761,10 @@ pub(crate) fn runtime_descriptor_engine_ids(model: &str, mode: &str) -> Vec<&'st
 // injected by the callers, never re-branched at runtime.
 // ---------------------------------------------------------------------------
 
-/// At most 5 user LoRAs per job (mirrors the image path's `MAX_JOB_LORAS`). Shared by every
+/// The shared per-job LoRA limit, including builtins. Shared by every
 /// dense (single-transformer) video family on both backends.
 #[cfg(native_lane)]
-const MAX_JOB_LORAS: usize = 5;
+const MAX_JOB_LORAS: usize = sceneworks_core::lora_family::MAX_JOB_LORAS;
 
 /// The trimmed `negative_prompt`, or `None` when empty/whitespace — the single source for the
 /// idiom the video dispatchers all repeated (sc-8830). Empty negatives must be `None`, not
@@ -1608,7 +1853,7 @@ fn resolve_dense_adapters(
 /// / `resolve_scail2_quant`).
 #[cfg(target_os = "macos")]
 fn resolve_mlx_dense_quant(request: &VideoRequest) -> Option<Quant> {
-    match crate::payload::tier_for_bits(request.quant_bits(), "q4") {
+    match crate::payload::tier_for_bits(request.resolved_quant_bits(), "q4") {
         "bf16" => None,
         "q4" => Some(Quant::Q4),
         _ => Some(Quant::Q8),

@@ -215,15 +215,18 @@ pub fn resolve_adapter_in_dir(dir: &Path, declared: Option<&str>) -> Option<Path
     first_safetensors_path(dir)
 }
 
-/// Exact FLUX3 file selection shared by API inspection and worker loading. Other families keep
-/// their existing selector. A selected file may stay in its adapter directory or its own HF
+/// Exact file selection for families that bind an inspected file between API and worker.
+/// Other families retain their existing selector. A selected file may stay in its adapter directory or its own HF
 /// repository blob store, never a sibling repository or arbitrary symlink destination.
 pub fn resolve_adapter_for_model(
     path: &Path,
     declared: Option<&str>,
     model: &str,
 ) -> Option<PathBuf> {
-    if !matches!(model, "flux3_klein" | "flux3_klein_base") {
+    if !matches!(
+        model,
+        "flux3_klein" | "flux3_klein_base" | crate::training::ideogram::BASE_ID
+    ) {
         return if path.is_dir() {
             resolve_adapter_in_dir(path, declared)
         } else {
@@ -445,96 +448,9 @@ pub fn apply_model_manifest_defaults(
 fn apply_family_studio_surface_defaults(entry: &mut Map<String, Value>, family: &str) {
     match family {
         "krea-2" => apply_krea_2_studio_surface_defaults(entry),
-        "mage-flow" => apply_mage_flow_studio_surface_defaults(entry),
         // sc-26680: an imported dense MiniMax-H3 DiT takes the shipped base partition's surface.
         "minimax-h3" => crate::minimax_h3_import::apply_minimax_h3_studio_surface_defaults(entry),
         _ => {}
-    }
-}
-
-/// The `mage-flow` Studio surface — see [`apply_family_studio_surface_defaults`].
-fn apply_mage_flow_studio_surface_defaults(entry: &mut Map<String, Value>) {
-    if let Some(limits) = entry
-        .entry("limits".to_owned())
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-    {
-        limits.entry("resolutions".to_owned()).or_insert_with(|| {
-            json!([
-                "512x512",
-                "768x768",
-                "1024x1024",
-                "1536x1536",
-                "2048x2048",
-                "1280x720",
-                "1536x1024",
-                "2048x1024",
-                "2048x512",
-                "720x1280",
-                "1024x1536",
-                "1024x2048",
-                "512x2048"
-            ])
-        });
-        limits
-            .entry("count".to_owned())
-            .or_insert_with(|| json!([1, 2, 4]));
-        // Binding, not advisory: both sides must be a multiple of 16 or the engine refuses the
-        // geometry. An imported entry without it would let the Width/Height override offer sizes
-        // that fail at generate time.
-        limits
-            .entry("requiresDimensionsMultipleOf".to_owned())
-            .or_insert_with(|| json!(16));
-    }
-    if let Some(defaults) = entry
-        .entry("defaults".to_owned())
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-    {
-        defaults
-            .entry("resolution".to_owned())
-            .or_insert_with(|| json!("1024x1024"));
-        // The undistilled Base regime a fine-tune inherits (the distilled Turbo checkpoints are a
-        // different starting point and are not a training target).
-        defaults
-            .entry("steps".to_owned())
-            .or_insert_with(|| json!(30));
-        defaults
-            .entry("guidanceScale".to_owned())
-            .or_insert_with(|| json!(5));
-        defaults
-            .entry("count".to_owned())
-            .or_insert_with(|| json!(1));
-    }
-    if let Some(mlx) = entry
-        .entry("mlx".to_owned())
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-    {
-        // The >1536² memory-gate anchor (sc-13959). Load-bearing for a fine-tune in a way it is not
-        // for the builtin: `mage_flow_base` declares no `mlx.minMemoryGb` but defaults to the
-        // pre-quantized `q4` tier (7.87 GB measured peak), whereas a fine-tuned checkpoint is DENSE
-        // bf16 by construction — ~2.4x the resident weights — and this entry deliberately declares
-        // no `mlx.quantize` (the pre-quantized tiers carry an 8-bit floor a load-time quantize does
-        // not reproduce, sc-15071). With no floor, `resolutionMemory.js` has no basis to predict a
-        // peak and offers 2048² unconditionally on ANY Mac — and an MLX overcommit is an
-        // uncatchable SIGKILL, not a recoverable error.
-        //
-        // 20 GB, derived from the builtin manifest's own numbers rather than guessed:
-        //   install totals  q4 7.002 · q8 9.450 · bf16 17.464 GB
-        //   measured MLX unified peaks (sc-15071 note)  q4 7.87 · q8 10.11 GB
-        //   peak/install    1.124 · 1.070  =>  mean 1.097
-        //   bf16 predicted  17.464 x 1.097 ~= 19.2 GB
-        // cross-checked against the manifest's MEASURED `candle.vramGbByTier.bf16` of 20.41 GB.
-        // Rounded UP to 20: over-estimating hides a borderline bucket (safe), under-estimating
-        // offers one that SIGKILLs. This is an extrapolation, not an on-device measurement — the
-        // sc-15038 precedent (calibrate via `mlx::get_peak_memory`) applies to it too.
-        //
-        // Effect: everything at/below the 2.36 MP baseline stays unconditionally offered (including
-        // 2048x1024, which at 2.10 MP is below it); only true 2048² is gated, needing a ~49 GB host
-        // to clear the 0.9 headroom fraction.
-        mlx.entry("minMemoryGb".to_owned())
-            .or_insert_with(|| json!(20));
     }
 }
 
@@ -641,7 +557,6 @@ pub fn model_capabilities_for_type_and_family(model_type: &str, family: &str) ->
         // Lens and Chroma have no distinct style-variation execution mode. Their builtin entries
         // and imported-family defaults must agree so an imported checkpoint cannot restore the
         // hidden no-op removed by sc-18481.
-        ("image", "lens") => vec!["text_to_image"],
         ("image", "sensenova-u1") => vec!["text_to_image", "edit_image", "vqa", "interleave"],
         ("image", "flux") => vec!["text_to_image"],
         // FLUX.2 (sc-11043, epic 11037): imported single-file Klein checkpoints, which reach a
@@ -683,7 +598,6 @@ pub fn model_capabilities_for_type_and_family(model_type: &str, family: &str) ->
         // advertise NO conditioning on their descriptor: no reference, no multi-reference, no edit.
         // So text-to-image only: there is no separate style-variation route, `edit_image` needs a
         // `mage_flow_edit*` checkpoint, and there is no `character_image` identity surface.
-        ("image", "mage-flow") => vec!["text_to_image"],
         // Bernini still-image companion (epic 4699 / sc-5424): the same `Modality::Both`
         // engine the video `bernini` family uses, but the image-typed catalog id
         // (`bernini_image`) exposes only the still tasks — t2i (text→image) and i2i
@@ -770,6 +684,26 @@ pub fn canonical_lora_family(family: &str) -> String {
 /// the reverse, so a genuinely wrong download/import is still a confident mismatch.
 fn detected_base_architecture_satisfies_declared(declared: &str, detected: &str) -> bool {
     extra_compatible_lora_families(declared).contains(&detected)
+        || training_adapter_base_family(declared) == Some(detected)
+}
+
+/// The base architecture a catalog training-adapter family is a LoRA *for*. A de-distill
+/// training adapter (the frozen LoRA a trainer applies to a step-distilled base while
+/// training) is a genuine LoRA over that base's modules, so [`detect_model_family`] correctly
+/// reports the base — e.g. ostris' Z-Image-Turbo adapter's `diffusion_model.layers.{i}.attention.*`
+/// keys read as `z-image`. The catalog keeps a family of its own for these utilities so no
+/// family-keyed gate (pickers, tier/repo resolution, LoRA compatibility, training bases)
+/// mistakes one for a Z-Image model, which is why this is NOT expressed through
+/// [`extra_compatible_lora_families`]. Without it, every download of the adapter fails with
+/// "appear to be z-image, but the catalog declared family zimage_training_adapter".
+/// `declared` must already be canonical. Directional like its caller: base weights satisfy a
+/// declared adapter family; an adapter family never satisfies a declared base.
+fn training_adapter_base_family(declared: &str) -> Option<&'static str> {
+    match declared {
+        "zimage-training-adapter" => Some(crate::model_family::Z_IMAGE),
+        "minimax-h3-image-training-adapter" => Some(crate::model_family::MINIMAX_H3_IMAGE),
+        _ => None,
+    }
 }
 
 fn read_diffusers_model_index_family(dir: &Path) -> Option<String> {
@@ -818,6 +752,11 @@ pub fn detect_lora_family(header: &Value) -> Option<String> {
     if let Some(family) = detect_unique_key_family(&keys) {
         return Some(family);
     }
+    // The MiniMax-H3 lineage (H3 video and H3-Image) shares one DiT key space, so it is decided
+    // here and never handed to the bucket scorer: see [`detect_minimax_h3_lineage_family`].
+    if let Some(family) = detect_minimax_h3_lineage_family(&keys) {
+        return family;
+    }
     let bucket = detect_bucket(&keys)?;
     match bucket {
         Bucket::WanVideo => Some(crate::model_family::WAN_VIDEO.to_owned()),
@@ -825,7 +764,7 @@ pub fn detect_lora_family(header: &Value) -> Option<String> {
         Bucket::Flux2 => Some(crate::model_family::FLUX2.to_owned()),
         Bucket::LtxVideo => Some(crate::model_family::LTX_VIDEO.to_owned()),
         Bucket::Sd3 => Some(crate::model_family::SD3.to_owned()),
-        Bucket::Ideogram => Some(crate::model_family::IDEOGRAM.to_owned()),
+        Bucket::Ideogram => confirm_ideogram(&keys),
         Bucket::Anima => Some(crate::model_family::ANIMA.to_owned()),
         Bucket::Sdxl => Some(crate::model_family::SDXL.to_owned()),
         Bucket::Sd15 => Some(crate::model_family::SD1_5.to_owned()),
@@ -845,15 +784,229 @@ pub const MOSS_IMAGE_TRAINER_NETWORK_MODULE: &str = "maltrainer.models.moss_imag
 /// Metadata flag that makes the trainer's intentional trunk-only export explicit.
 pub const MINIMAX_H3_TOKEN_REFINER_METADATA_KEY: &str = "ss_h3_lora_token_refiner";
 
-/// Header-only receipt for one validated MiniMax-H3 trainer adapter.
+/// Header-only receipt for one validated flattened (`lora_unet_`) MiniMax-H3 adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MiniMaxH3TrainerHeaderReceipt {
     /// Source modules before the fused QKV target expands to three runtime linears.
     pub source_targets: usize,
     /// Distinct factor ranks in stable order.
     pub ranks: Vec<usize>,
-    /// The explicit metadata says that the absent token-refiner branch is intentional.
+    /// The file carries no token-refiner targets. For the stamped trainer export the metadata
+    /// declares this explicitly; for a generic kohya file it is read from the keys.
     pub trunk_only: bool,
+    /// `true` for the exact stamped trainer export (complete 50 × 4 census); `false` for a generic
+    /// kohya file, which may train any non-empty subset of targets.
+    pub trainer_stamped: bool,
+}
+
+/// Which tensor of one generic kohya MiniMax-H3 target a key names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum KohyaRole {
+    Down,
+    Up,
+    Alpha,
+}
+
+/// Resolve one generic kohya `lora_unet_` key on the MiniMax-H3 DiT surface to its dotted target
+/// and role, or `None` when it names no known module or role.
+///
+/// This mirrors inference `weightsmeta::minimax_h3_kohya_key_to_dotted` (SW-7096): both backends'
+/// installs rewrite an unstamped `lora_unet_` file through that table, so a key that resolves here
+/// binds at the engine and one that does not is refused there. kohya flattens module paths with
+/// `_`, which is lossy (`qkv_proj`, `to_out`, `refiner_blocks`), so the path is matched against the
+/// known containers and leaves rather than split on `_`. The block index is not range checked
+/// here; the selected model decides whether block `i` exists.
+fn minimax_h3_kohya_target(key: &str) -> Option<(String, KohyaRole)> {
+    let rest = key.strip_prefix("lora_unet_")?;
+    let (stem, role) = [
+        (".lora_down.weight", KohyaRole::Down),
+        (".lora_up.weight", KohyaRole::Up),
+        (".alpha", KohyaRole::Alpha),
+    ]
+    .into_iter()
+    .find_map(|(suffix, role)| rest.strip_suffix(suffix).map(|stem| (stem, role)))?;
+    let top = match stem {
+        "proj_in" | "context_embedder" | "condition_proj" | "video_patch_proj" => {
+            Some(stem.to_owned())
+        }
+        "time_embedder_linear_1" => Some("time_embedder.linear_1".to_owned()),
+        "time_embedder_linear_2" => Some("time_embedder.linear_2".to_owned()),
+        "norm_out_linear" => Some("norm_out.linear".to_owned()),
+        "time_embedder_proj_in" => Some("time_embedder.proj_in".to_owned()),
+        "time_embedder_proj_out" => Some("time_embedder.proj_out".to_owned()),
+        "final_layer_adaln_proj_linear" => Some("final_layer.adaln_proj.linear".to_owned()),
+        "final_layer_video_out" => Some("final_layer.video_out".to_owned()),
+        _ => stem
+            .strip_prefix("pdd_proj_out_")
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .map(|n| format!("pdd_proj_out.{n}")),
+    };
+    if let Some(top) = top {
+        return Some((top, role));
+    }
+    let (container, tail) = [
+        (
+            "token_refiner_refiner_blocks_",
+            "token_refiner.refiner_blocks.",
+        ),
+        ("token_refiner_blocks_", "token_refiner.blocks."),
+        ("transformer_blocks_", "transformer_blocks."),
+        ("blocks_", "blocks."),
+    ]
+    .into_iter()
+    .find_map(|(flat, dotted)| {
+        let after = stem.strip_prefix(flat)?;
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 || after.as_bytes().get(digits) != Some(&b'_') {
+            return None;
+        }
+        Some((
+            format!("{dotted}{}", &after[..digits]),
+            &after[digits + 1..],
+        ))
+    })?;
+    let leaf = match tail {
+        "attn_to_q" => "attn.to_q",
+        "attn_to_k" => "attn.to_k",
+        "attn_to_v" => "attn.to_v",
+        "attn_to_out_0" => "attn.to_out.0",
+        "ff_net_0_proj" => "ff.net.0.proj",
+        "ff_net_2" => "ff.net.2",
+        "attn_qkv_proj" => "attn.qkv_proj",
+        "attn_out_proj" => "attn.out_proj",
+        "mlp_fc1" => "mlp.fc1",
+        "mlp_fc2" => "mlp.fc2",
+        "adaln_proj_linear" => "adaln_proj.linear",
+        _ => return None,
+    };
+    Some((format!("{container}.{leaf}"), role))
+}
+
+/// `true` when a `ss_network_module` value claims a MiniMax-H3 trainer namespace without being the
+/// exact [`MINIMAX_H3_TRAINER_NETWORK_MODULE`]. Generic trainer modules (`networks.lora`, …) are
+/// not a claim and take the generic kohya route; an inexact H3 claim is refused, because the stamp
+/// is a code namespace and a lookalike must not silently lose the trainer census.
+/// Fizgig's exact family labels also use generic kohya layouts, not the strict trainer contract.
+fn is_lookalike_minimax_h3_module(module: &str) -> bool {
+    if matches!(
+        module,
+        "fizgig.families (minimax, lora)" | "fizgig.families (minimax_image, lora)"
+    ) {
+        return false;
+    }
+    let lower = module.to_ascii_lowercase();
+    module != MINIMAX_H3_TRAINER_NETWORK_MODULE
+        && (lower.contains("minimax") || lower.contains("h3"))
+}
+
+/// Validate a generic (unstamped) kohya MiniMax-H3 file without reading tensor data, as inference's
+/// SW-7096 kohya route will install it: every key must resolve to a known module and role, every
+/// present target needs `lora_down` and `lora_up` with composing rank, and an `alpha` (optional;
+/// the engine falls back to its default alpha) must be scalar. Missing targets apply nothing.
+///
+/// `h3_expected` adds the MiniMax-H3 video DiT geometry for the four raw trunk leaves (50 blocks,
+/// fused QKV, fused SwiGLU FC1); other leaves and the H3-Image surface are checked for rank only,
+/// since the engine binds them against the selected model's real module shapes.
+fn validate_minimax_h3_kohya_header(
+    object: &Map<String, Value>,
+    tensor_keys: &[&String],
+    h3_expected: bool,
+) -> Result<MiniMaxH3TrainerHeaderReceipt, String> {
+    let mut groups: BTreeMap<String, BTreeMap<KohyaRole, Vec<usize>>> = BTreeMap::new();
+    let mut unresolved = Vec::new();
+    for key in tensor_keys {
+        let Some((target, role)) = minimax_h3_kohya_target(key) else {
+            unresolved.push(key.as_str());
+            continue;
+        };
+        let shape = safetensors_header_shape(&object[key.as_str()]).ok_or_else(|| {
+            format!("MiniMax-H3 kohya tensor {key:?} has no valid safetensors shape")
+        })?;
+        if groups
+            .entry(target)
+            .or_default()
+            .insert(role, shape)
+            .is_some()
+        {
+            return Err(format!("duplicate MiniMax-H3 kohya tensor role in {key:?}"));
+        }
+    }
+    if !unresolved.is_empty() {
+        unresolved.sort_unstable();
+        return Err(format!(
+            "unsupported MiniMax-H3 adapter namespace: {} lora_unet key(s) name no MiniMax-H3 module or role: {unresolved:?}",
+            unresolved.len()
+        ));
+    }
+    if groups.is_empty() {
+        return Err("MiniMax-H3 adapter has no LoRA targets".to_owned());
+    }
+    let mut ranks = BTreeSet::new();
+    for (target, roles) in &groups {
+        let down = roles.get(&KohyaRole::Down).ok_or_else(|| {
+            format!("partial MiniMax-H3 kohya target {target}: missing lora_down.weight")
+        })?;
+        let up = roles.get(&KohyaRole::Up).ok_or_else(|| {
+            format!("partial MiniMax-H3 kohya target {target}: missing lora_up.weight")
+        })?;
+        if down.len() != 2 || down[0] == 0 || down[1] == 0 {
+            return Err(format!(
+                "malformed MiniMax-H3 kohya tensor {target}.lora_down.weight: expected [rank, in], got {down:?}"
+            ));
+        }
+        let rank = down[0];
+        if up.len() != 2 || up[0] == 0 || up[1] != rank {
+            return Err(format!(
+                "malformed MiniMax-H3 kohya tensor {target}.lora_up.weight: expected [out, {rank}], got {up:?}"
+            ));
+        }
+        if let Some(alpha) = roles.get(&KohyaRole::Alpha) {
+            if !(alpha.is_empty() || alpha.as_slice() == [1]) {
+                return Err(format!(
+                    "malformed MiniMax-H3 kohya tensor {target}.alpha: expected scalar [] or [1], got {alpha:?}"
+                ));
+            }
+        }
+        if h3_expected {
+            if let Some((block, leaf)) = minimax_h3_raw_trunk_target(target) {
+                if block >= 50 {
+                    return Err(format!(
+                        "MiniMax-H3 kohya target {target} names block {block}; the H3 DiT has blocks 0..49"
+                    ));
+                }
+                let (in_dim, out_dim) = leaf.geometry();
+                if down[1] != in_dim || up[0] != out_dim {
+                    return Err(format!(
+                        "malformed MiniMax-H3 kohya target {target}: expected lora_down [rank, {in_dim}] and lora_up [{out_dim}, rank], got {down:?} and {up:?}"
+                    ));
+                }
+            }
+        }
+        ranks.insert(rank);
+    }
+    Ok(MiniMaxH3TrainerHeaderReceipt {
+        source_targets: groups.len(),
+        ranks: ranks.into_iter().collect(),
+        trunk_only: !groups
+            .keys()
+            .any(|target| target.starts_with("token_refiner.")),
+        trainer_stamped: false,
+    })
+}
+
+/// The `(block, leaf)` of a dotted `blocks.{i}.{attn.qkv_proj|attn.out_proj|mlp.fc1|mlp.fc2}`
+/// target — the four raw trunk leaves whose H3 geometry is fixed.
+fn minimax_h3_raw_trunk_target(target: &str) -> Option<(usize, MiniMaxH3TrainerLeaf)> {
+    let (block, leaf) = target.strip_prefix("blocks.")?.split_once('.')?;
+    let block = block.parse::<usize>().ok()?;
+    let leaf = match leaf {
+        "attn.qkv_proj" => MiniMaxH3TrainerLeaf::AttnQkvProj,
+        "attn.out_proj" => MiniMaxH3TrainerLeaf::AttnOutProj,
+        "mlp.fc1" => MiniMaxH3TrainerLeaf::MlpFc1,
+        "mlp.fc2" => MiniMaxH3TrainerLeaf::MlpFc2,
+        _ => return None,
+    };
+    Some((block, leaf))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -938,13 +1091,20 @@ fn safetensors_header_shape(value: &Value) -> Option<Vec<usize>> {
 }
 
 /// Validate the exact 50-block × four-leaf MiniMax-H3 trainer namespace without reading tensor
-/// data. `h3_expected` tightens preflight for a selected H3 model: an unknown `lora_unet_*`
-/// namespace is rejected actionably instead of reaching the engine as an unsupported key.
+/// data, routing it the way inference's installs do (SW-7096). `h3_expected` tightens preflight
+/// for a selected H3 model: an unknown `lora_unet_*` key is rejected actionably instead of
+/// reaching the engine as an unsupported key.
 ///
 /// Existing Diffusers/PEFT and ComfyUI key spaces return `Ok(None)` and keep their established
-/// handling. The trainer namespace is deliberately strict: every target needs down/up/alpha,
-/// factor geometry must compose, unknown or partial keys fail, and trunk-only adapters must say
-/// `ss_h3_lora_token_refiner=False` explicitly.
+/// handling. A flattened file stamped with [`MINIMAX_H3_TRAINER_NETWORK_MODULE`] is the exact
+/// trainer export and is deliberately strict: every target needs down/up/alpha, factor geometry
+/// must compose, unknown or partial keys fail, and trunk-only adapters must say
+/// `ss_h3_lora_token_refiner=False` explicitly. Any other flattened H3 file (no stamp, or a generic
+/// kohya module such as `networks.lora`) is a generic kohya adapter: community trainers train any
+/// non-empty subset of targets, and the engine applies the same fused QKV split and SwiGLU half
+/// swap on that route, so it is checked per present target instead (see
+/// `validate_minimax_h3_kohya_header`). An inexact H3 stamp and any LoKr mixing are refused.
+/// The function name is kept for its callers; it validates every flattened H3 layout.
 pub fn validate_minimax_h3_trainer_header(
     header: &Value,
     h3_expected: bool,
@@ -972,27 +1132,33 @@ pub fn validate_minimax_h3_trainer_header(
             .iter()
             .any(|leaf| key.contains(leaf))
     });
-    let declares_trainer = network_module == Some(MINIMAX_H3_TRAINER_NETWORK_MODULE);
-    if !declares_trainer && !has_trainer_prefix {
-        if h3_expected && tensor_keys.iter().any(|key| key.starts_with("lora_unet_")) {
-            return Err(format!(
-                "unsupported MiniMax-H3 adapter namespace; expected Diffusers/PEFT, ComfyUI, or the exact trainer namespace lora_unet_blocks_{{0..49}}_* with __metadata__[\"ss_network_module\"] = {MINIMAX_H3_TRAINER_NETWORK_MODULE:?}"
-            ));
-        }
+    let flattened = tensor_keys.iter().any(|key| key.starts_with("lora_unet_"));
+    // Converted ComfyUI/PEFT exports retain the trainer's metadata. Only apply the
+    // trainer census to flattened tensors; the stamp still identifies their family.
+    let declares_trainer = network_module == Some(MINIMAX_H3_TRAINER_NETWORK_MODULE) && flattened;
+    if !flattened || (!declares_trainer && !has_trainer_prefix && !h3_expected) {
         return Ok(None);
     }
-    match network_module {
-        Some(MINIMAX_H3_TRAINER_NETWORK_MODULE) => {}
-        Some(other) => {
+    // Inference refuses the H3 flattened namespace mixed with LoKr before any routing.
+    let lokr = metadata
+        .and_then(|metadata| metadata.get("networkType"))
+        .and_then(Value::as_str)
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("lokr"))
+        || tensor_keys.iter().any(|key| key.contains(".lokr_w"));
+    if lokr {
+        return Err(
+            "the flattened MiniMax-H3 lora_unet namespace cannot be mixed with LoKr metadata or factors"
+                .to_owned(),
+        );
+    }
+    if !declares_trainer {
+        if let Some(other) = network_module.filter(|module| is_lookalike_minimax_h3_module(module))
+        {
             return Err(format!(
-                "unsupported MiniMax-H3 trainer namespace {other:?}; expected __metadata__[\"ss_network_module\"] = {MINIMAX_H3_TRAINER_NETWORK_MODULE:?}"
+                "unsupported MiniMax-H3 trainer namespace {other:?}; expected __metadata__[\"ss_network_module\"] = {MINIMAX_H3_TRAINER_NETWORK_MODULE:?} or a generic kohya module"
             ));
         }
-        None => {
-            return Err(format!(
-                "MiniMax-H3 trainer keys require __metadata__[\"ss_network_module\"] = {MINIMAX_H3_TRAINER_NETWORK_MODULE:?}"
-            ));
-        }
+        return validate_minimax_h3_kohya_header(object, &tensor_keys, h3_expected).map(Some);
     }
     let token_refiner = metadata
         .and_then(|metadata| metadata.get(MINIMAX_H3_TOKEN_REFINER_METADATA_KEY))
@@ -1074,6 +1240,7 @@ pub fn validate_minimax_h3_trainer_header(
         source_targets: groups.len(),
         ranks: ranks.into_iter().collect(),
         trunk_only: true,
+        trainer_stamped: true,
     }))
 }
 
@@ -1139,34 +1306,71 @@ fn detect_unique_key_family(keys: &[String]) -> Option<String> {
     }) {
         return Some(crate::model_family::KREA_2.to_owned());
     }
-    // MiniMax-H3 (epic 17137, sc-18725). Its DiT prepends a two-layer token refiner whose blocks are
-    // keyed `token_refiner.refiner_blocks.<n>.` — a doubled `refiner` no other family we detect uses
-    // (Hunyuan's analogue is `individual_token_refiner.blocks`, and nothing else has a refiner at
-    // all). Needed HERE rather than as a bucket signature because the rest of an H3 LoRA is
-    // architecturally anonymous: bare `transformer_blocks.<n>.attn.to_{q,k,v}` / `attn.to_out.0` /
-    // `ff.net.0.proj` / `ff.net.2` with NO `transformer.` or `diffusion_model.` prefix and none of
-    // the dual-stream `img_mlp`/`txt_mlp`/`add_{q,k}_proj` markers, so every bucket scores it below
-    // `MIN_KEY_MATCHES` and it fell through as family-less. All four published
-    // `lightx2v/Minimax-h3-Turbo` diffusers files carry 24 refiner tensors of 624 (the refiner is
-    // load-bearing, not optional — sc-18724), so one marker identifies the whole shipped set.
-    //
-    // The `_comfyui_` twins from the same repo use a different key space (fused `attn.qkv_proj`,
-    // SwiGLU halves swapped). The inference adapter now converts that layout explicitly; this
-    // marker remains specific to Diffusers because the ComfyUI spelling has no equally unique
-    // segment. Exact trainer exports are identified from `ss_network_module` above.
-    //
-    // Both the diffusers dotted form and the kohya/flattened underscore form are matched, per the
-    // Anima and Krea precedent above.
-    if keys.iter().any(|key| {
-        key.contains("token_refiner.refiner_blocks.")
-            || key.contains("_token_refiner_refiner_blocks_")
-    }) {
-        return Some(crate::model_family::MINIMAX_H3.to_owned());
-    }
     if keys.iter().any(|key| is_qwen_image_2_1_key(key)) {
         return Some(crate::model_family::QWEN_IMAGE_2_1.to_owned());
     }
     None
+}
+
+/// The MiniMax-H3 lineage's family from tensor keys alone (SW-7101, E26), or `None` when the keys
+/// are not of that lineage. The inner value is the verdict: a family, or `None` when the lineage is
+/// certain but the member is not.
+///
+/// MiniMax-H3 (epic 17137, sc-18725) prepends a two-layer token refiner keyed
+/// `token_refiner.refiner_blocks.<n>.` — a doubled `refiner` no family outside the lineage uses
+/// (Hunyuan's analogue is `individual_token_refiner.blocks`). The rest of an H3 LoRA is
+/// architecturally anonymous: bare `transformer_blocks.<n>.attn.to_{q,k,v}` / `attn.to_out.0` /
+/// `ff.net.0.proj` / `ff.net.2`, which every bucket scores below `MIN_KEY_MATCHES`. All four
+/// published `lightx2v/Minimax-h3-Turbo` diffusers files carry 24 refiner tensors of 624. Both the
+/// diffusers dotted and the kohya flattened spellings are matched, per the Anima/Krea precedent;
+/// the `_comfyui_` twins (`token_refiner.blocks.`) have no equally unique segment and stay
+/// inconclusive. Exact trainer exports are identified from `ss_network_module` instead.
+///
+/// MiniMax-H3-Image (SW-7100) is that SAME DiT without the audio stream: the same 50 blocks, the
+/// same refiner, the same leaf names. So the refiner marker proves the lineage, not the member:
+///
+/// * a key on a module only the IMAGE DiT has or adapts — a per-step `pdd_proj_out.<i>` head (the
+///   image DiT's only new modules), or, beside the refiner and with no audio module, a block's
+///   `adaln_proj.linear`, the `time_embedder` or `norm_out.linear`, which the image adapter surface
+///   addresses (`AdaLnSurface::ImageAllLinears`) and H3's own installer refuses — is
+///   `minimax-h3-image`;
+/// * a key on H3's joint audio stream (`audio_*`), which the image DiT does not have, is
+///   `minimax-h3`;
+/// * a refiner-and-block file with no such key is AMBIGUOUS between the two, and the verdict is
+///   `None`: filing it as either would let H3's LoRAs load on H3-Image, or refuse an H3-Image LoRA
+///   on its own model. Its family comes from its metadata, or from the user (the inconclusive
+///   import path, and the assign-family route for an unresolved LoRA).
+fn detect_minimax_h3_lineage_family(keys: &[String]) -> Option<Option<String>> {
+    let any = |needles: &[&str]| {
+        keys.iter()
+            .any(|key| needles.iter().any(|needle| key.contains(needle)))
+    };
+    if any(&["pdd_proj_out.", "pdd_proj_out_"]) {
+        return Some(Some(crate::model_family::MINIMAX_H3_IMAGE.to_owned()));
+    }
+    if !any(&[
+        "token_refiner.refiner_blocks.",
+        "_token_refiner_refiner_blocks_",
+    ]) {
+        return None;
+    }
+    // The joint audio stream (`audio_proj_in` and the other `audio_*` modules) exists only in H3's
+    // DiT — the image DiT has no audio tensor at all — so a file naming one is H3. That is what a
+    // full H3 checkpoint carries ([`detect_model_family`] reads checkpoints through this detector).
+    if any(&["audio_"]) {
+        return Some(Some(crate::model_family::MINIMAX_H3.to_owned()));
+    }
+    if any(&[
+        "adaln_proj.linear",
+        "adaln_proj_linear",
+        "time_embedder.",
+        "time_embedder_",
+        "norm_out.linear",
+        "norm_out_linear",
+    ]) {
+        return Some(Some(crate::model_family::MINIMAX_H3_IMAGE.to_owned()));
+    }
+    Some(None)
 }
 
 /// Lets tensor keys overrule a Qwen-Image metadata label that names the WRONG Qwen-Image
@@ -1348,11 +1552,16 @@ enum Bucket {
     /// so SD3.5 community LoRAs are positively recognized rather than falling
     /// into the Qwen/Z-Image block-count disambiguation (sc-7874).
     Sd3,
-    /// Ideogram 4 (epic 4725): a single-stream 34-layer flow-matching DiT with a
-    /// unique `diffusion_model.layers.<n>.` block prefix and fused `attention.qkv`,
-    /// `adaln_modulation`, and `feed_forward.w{1,2,3}` modules — shared with no other
-    /// family we detect. Metadata (`ss_base_model_version: ideogram4`) is the primary
+    /// Ideogram 4 (epic 4725): a single-stream 34-layer flow-matching DiT whose blocks
+    /// are `diffusion_model.layers.<n>.{attention.{qkv,o}, feed_forward.w{1,2,3},
+    /// adaln_modulation}`. Metadata (`ss_base_model_version: ideogram4`) is the primary
     /// signal; this bucket catches metadata-less ComfyUI-style exports.
+    ///
+    /// The `diffusion_model.layers.<n>.` prefix and the `feed_forward.w{1,2,3}` /
+    /// fused-`attention.qkv` modules are **not** unique: Z-Image's 30-layer S3-DiT (and
+    /// Lumina-2's NextDiT, which ComfyUI loads Z-Image as) use them too. The signature
+    /// disqualifies Z-Image's own module names, and [`confirm_ideogram`] demands
+    /// Ideogram-only evidence before the bucket is reported.
     Ideogram,
     /// Anima (epic 10512): the Cosmos-Predict2 DiT anime T2I model. Its LoRAs prefix every DiT block
     /// with `diffusion_model.blocks.<n>.` (shared with native/ComfyUI Wan) but carry the
@@ -1642,14 +1851,26 @@ const SIGNATURES: &[BucketSignature] = &[
     BucketSignature {
         bucket: Bucket::Ideogram,
         // Ideogram 4 (epic 4725) native / ComfyUI export. Its single-stream 34-layer
-        // DiT prefixes every block key with `diffusion_model.layers.<n>.` — a segment
-        // no other detected family uses (`blocks`, `transformer_blocks`, `double_blocks`,
-        // `single_blocks` are all block-word forms; the CLIP text encoder uses
-        // `text_model.encoder.layers.`, a different prefix). Its modules are the fused
-        // `attention.qkv` / `attention.o`, `feed_forward.w{1,2,3}`, and `adaln_modulation`
-        // (full-word `attention`, not the `attn`/`self_attn`/`attn1` every other family
-        // uses). Requiring the prefix AND one Ideogram-specific module marker keeps this
-        // from firing on anything else; the block-word disqualifiers are belt-and-braces.
+        // DiT prefixes every block key with `diffusion_model.layers.<n>.` and names its
+        // modules `attention.qkv` / `attention.o`, `feed_forward.w{1,2,3}`, and a plain
+        // `adaln_modulation` Linear (candle-gen-ideogram `Ideogram4Block`).
+        //
+        // That prefix is NOT Ideogram's alone. Z-Image's 30-layer S3-DiT uses the same
+        // `layers.<n>.` blocks and the same `feed_forward.w{1,2,3}`, and ai-toolkit /
+        // ComfyUI Z-Image LoRAs carry the `diffusion_model.` prefix — e.g. the real
+        // ostris/zimage_turbo_training_adapter is `diffusion_model.layers.{0..29}.
+        // {adaLN_modulation.0, attention.to_{q,k,v}, attention.to_out.0,
+        // feed_forward.w{1,2,3}}.lora_{A,B}.weight`. ComfyUI's native form (it loads
+        // Z-Image as Lumina-2 NextDiT, `comfy.utils.z_image_to_diffusers`) even fuses
+        // the projection into `attention.qkv`, leaving `attention.out` and
+        // `adaLN_modulation.0` as the tells. A metadata-less Z-Image LoRA used to score
+        // every key here and come back a confident `ideogram`.
+        //
+        // So the Z-Image / Lumina-2 module names disqualify, and the bucket is only
+        // reported once `confirm_ideogram` finds Ideogram-only evidence; a file carrying
+        // nothing but the shared `attention.qkv` / `feed_forward.w*` modules on layers
+        // both DiTs have stays inconclusive. The block-word disqualifiers are
+        // belt-and-braces.
         require_all_of: &[
             &["diffusion_model.layers."],
             &[".attention.qkv", ".adaln_modulation", ".feed_forward.w"],
@@ -1659,6 +1880,16 @@ const SIGNATURES: &[BucketSignature] = &[
             "double_blocks.",
             "single_blocks",
             "diffusion_model.blocks.",
+            // Z-Image (diffusers / ai-toolkit module names).
+            ".attention.to_q",
+            ".attention.to_k",
+            ".attention.to_v",
+            ".attention.to_out",
+            ".adaLN_modulation.",
+            "context_refiner.",
+            "noise_refiner.",
+            // Z-Image / Lumina-2 ComfyUI-native output projection (Ideogram's is `.o`).
+            ".attention.out.",
         ],
         markers: &[
             "diffusion_model.layers.",
@@ -2134,6 +2365,76 @@ fn parse_block_index(key: &str) -> Option<usize> {
     None
 }
 
+/// Z-Image's DiT depth (`transformer/config.json` `n_layers: 30`) — block indices `layers.0..=29`.
+const Z_IMAGE_LAYER_COUNT: usize = 30;
+
+/// Ideogram 4's DiT depth (`Ideogram4DitConfig::v4().num_layers`) — block indices `layers.0..=33`.
+/// Layers 30..=33 exist only in Ideogram, so training any of them is Ideogram-only evidence.
+const IDEOGRAM_LAYER_COUNT: usize = 34;
+const _: () = assert!(IDEOGRAM_LAYER_COUNT > Z_IMAGE_LAYER_COUNT);
+
+/// Decides a file the [`Bucket::Ideogram`] signature scored, which on its own proves only that the
+/// file uses the `diffusion_model.layers.<n>.` block grammar Ideogram 4 shares with Z-Image (and
+/// Lumina-2's NextDiT, which ComfyUI loads Z-Image as).
+///
+/// The signature has already disqualified Z-Image's own module names (`attention.to_{q,k,v,out}`,
+/// `adaLN_modulation.0`, `attention.out`, the refiners). What can still reach here is a file that
+/// carries only the modules both DiTs spell identically — fused `attention.qkv` and
+/// `feed_forward.w{1,2,3}`. It is Ideogram only with positive Ideogram-only evidence:
+///
+/// - an Ideogram-only module name ([`is_ideogram_only_module`]), or
+/// - a trained block in `layers.30..=33`, which Ideogram has and Z-Image does not.
+///
+/// A block index past Ideogram's depth contradicts the family outright. Anything else stays
+/// inconclusive (`None`): a wrong family hard-rejects a valid import, where `None` only leaves the
+/// file unassociated.
+fn confirm_ideogram(keys: &[String]) -> Option<String> {
+    let layers: std::collections::BTreeSet<usize> = keys
+        .iter()
+        .filter_map(|key| parse_dit_layer_index(key))
+        .collect();
+    if layers
+        .last()
+        .is_some_and(|&layer| layer >= IDEOGRAM_LAYER_COUNT)
+    {
+        return None;
+    }
+    let ideogram_only_depth = layers
+        .last()
+        .is_some_and(|&layer| layer >= Z_IMAGE_LAYER_COUNT);
+    let ideogram_only_module = keys.iter().any(|key| is_ideogram_only_module(key));
+    (ideogram_only_depth || ideogram_only_module).then(|| crate::model_family::IDEOGRAM.to_owned())
+}
+
+/// The `<n>` of a `diffusion_model.layers.<n>.` block key.
+fn parse_dit_layer_index(key: &str) -> Option<usize> {
+    let rest = key.split_once("diffusion_model.layers.")?.1;
+    let digits = rest.split_once('.').map_or(rest, |(index, _)| index);
+    digits.parse().ok()
+}
+
+/// Whether `key` names a module only Ideogram 4 has, by its exact spelling in
+/// candle-gen-ideogram's `Ideogram4Block`:
+///
+/// - `attention.o` — the output projection. Z-Image's is `attention.to_out.0` (diffusers) or
+///   `attention.out` (ComfyUI / Lumina-2); neither contains `.attention.o.`.
+/// - `adaln_modulation` as a plain Linear (its next segment is the LoRA factor, e.g.
+///   `.lora_A` / `.lokr_w1`). Z-Image's is the `nn.Sequential` `adaLN_modulation.0`, so a
+///   digit-indexed modulation is never accepted even if an exporter lower-cased the key.
+fn is_ideogram_only_module(key: &str) -> bool {
+    if key.contains(".attention.o.") {
+        return true;
+    }
+    key.match_indices(".adaln_modulation")
+        .any(|(position, needle)| {
+            let rest = &key[position + needle.len()..];
+            match rest.strip_prefix('.') {
+                Some(next) => !next.starts_with(|c: char| c.is_ascii_digit()),
+                None => rest.is_empty(),
+            }
+        })
+}
+
 /// A family read from adapter metadata, plus whether the stamp that produced it was the bare,
 /// version-less Qwen-Image label ai-toolkit writes for every Qwen subclass (see
 /// [`reconcile_qwen_metadata_with_keys`]).
@@ -2205,6 +2506,17 @@ fn detect_metadata_family(header: &Value) -> Option<MetadataFamily> {
         "modelspec.architecture",
         "modelspec.implementation",
     ];
+    // Diffusers may carry the exact base in component metadata. Its default trainer leaves this
+    // unset, so structurally identical 4.0/4.6 files still require explicit family selection.
+    if ideogram_46_peft_metadata(metadata).is_some_and(|peft| {
+        peft_adapter_bases(&peft)
+            .filter_map(crate::model_family::exact_identity)
+            .any(|base| base == crate::model_family::IDEOGRAM_4_6_DEV)
+    }) {
+        return Some(MetadataFamily::exact(
+            crate::model_family::IDEOGRAM_4_6_DEV.to_owned(),
+        ));
+    }
     // Keep the established field order; canonical aliases apply within each value.
     for key in keys {
         let Some(value) = metadata.get(key).and_then(Value::as_str) else {
@@ -2218,6 +2530,77 @@ fn detect_metadata_family(header: &Value) -> Option<MetadataFamily> {
         }
     }
     None
+}
+
+fn ideogram_46_peft_metadata(metadata: &Map<String, Value>) -> Option<Value> {
+    serde_json::from_str(metadata.get("lora_adapter_metadata")?.as_str()?).ok()
+}
+
+fn peft_adapter_bases(peft: &Value) -> impl Iterator<Item = &str> {
+    [
+        "transformer.base_model_name_or_path",
+        "base_model_name_or_path",
+    ]
+    .into_iter()
+    .filter_map(|key| peft.get(key).and_then(Value::as_str))
+}
+
+/// Rejects evidence that contradicts an explicit Ideogram 4.6 Dev import or attachment.
+/// Shared split PEFT projections permit an explicit family declaration, while legacy native
+/// projections, conflicting provenance, and text-encoder files cannot serve the Dev DiT.
+pub fn validate_ideogram_46_adapter_header(header: &Value) -> Result<(), String> {
+    let Some(tensors) = header.as_object() else {
+        return Err("Ideogram 4.6 Dev requires a transformer LoRA safetensors file.".to_owned());
+    };
+    if detect_lora_family(header)
+        .is_some_and(|family| family != crate::model_family::IDEOGRAM_4_6_DEV)
+    {
+        return Err("The adapter identifies a different family from Ideogram 4.6 Dev.".to_owned());
+    }
+    if let Some(metadata) = tensors.get("__metadata__").and_then(Value::as_object) {
+        let peft = ideogram_46_peft_metadata(metadata);
+        if [
+            "family",
+            "baseModel",
+            "base_model",
+            "ss_base_model_version",
+            "modelspec.architecture",
+            "modelspec.implementation",
+        ]
+        .into_iter()
+        .filter_map(|key| metadata.get(key).and_then(Value::as_str))
+        .chain(peft.iter().flat_map(peft_adapter_bases))
+        .filter_map(metadata_value_to_family)
+        .any(|family| family != crate::model_family::IDEOGRAM_4_6_DEV)
+        {
+            return Err(
+                "The adapter carries base provenance incompatible with Ideogram 4.6 Dev."
+                    .to_owned(),
+            );
+        }
+    }
+    let keys = tensors.keys().filter(|key| key.as_str() != "__metadata__");
+    if keys
+        .clone()
+        .any(|key| key.contains(".attention.qkv.") || key.contains(".attention.o."))
+    {
+        return Err(
+            "This adapter has legacy fused Ideogram projections. Choose its original base model."
+                .to_owned(),
+        );
+    }
+    if !keys
+        .clone()
+        .any(|key| key.contains("layers.") && key.contains(".lora_A."))
+        || keys
+            .clone()
+            .any(|key| key.contains("language_model.") || key.contains("text_encoder."))
+    {
+        return Err(
+            "Ideogram 4.6 Dev needs a transformer LoRA, not a text encoder adapter.".to_owned(),
+        );
+    }
+    Ok(())
 }
 
 /// Whether `haystack` contains `needle` starting at a **token boundary** — at the very start of
@@ -2324,6 +2707,14 @@ fn metadata_value_to_family(value: &str) -> Option<String> {
     let normalized = value.trim().to_ascii_lowercase();
     if normalized.is_empty() {
         return None;
+    }
+    // SW-7100: `minimax-h3-image` contains `minimax-h3`; the image family is its own identity and
+    // must be named before the H3 substring match below can claim it.
+    if normalized.contains("minimax-h3-image")
+        || normalized.contains("minimax_h3_image")
+        || normalized.contains("minimaxh3image")
+    {
+        return Some(crate::model_family::MINIMAX_H3_IMAGE.to_owned());
     }
     if normalized == MINIMAX_H3_TRAINER_NETWORK_MODULE
         || normalized.contains("minimax-h3")
@@ -2511,6 +2902,8 @@ pub struct AdapterFileMetadata {
     /// `ss_base_model_version` (epic 27933). Recorded provenance only, never inferred — and no
     /// longer a gate: both MOSS checkpoints accept either parent's adapters.
     pub moss_base_model: Option<String>,
+    /// The dataset mode declared by a native Ideogram 4.6 Dev adapter.
+    pub ideogram_46_training_mode: Option<String>,
     /// Header-declared training repository (raw `base_model`), never guessed from source.repo.
     pub base_model: Option<String>,
     /// Header-declared training-base commit (raw `base_revision`), not adapter source.revision.
@@ -2525,6 +2918,7 @@ impl AdapterFileMetadata {
             && self.iris_task.is_none()
             && self.iris_base_model.is_none()
             && self.moss_base_model.is_none()
+            && self.ideogram_46_training_mode.is_none()
             && self.base_model.is_none()
             && self.base_revision.is_none()
     }
@@ -2622,6 +3016,9 @@ pub fn apply_adapter_metadata_to_manifest_entry(
             entry.insert("alpha".into(), json!(alpha));
         }
     }
+    if let Some(mode) = &metadata.ideogram_46_training_mode {
+        entry.insert("trainingMode".to_owned(), json!(mode));
+    }
     // The Iris task identity (sc-25681): what Image Studio's picker and the API's compatibility
     // gate match against a model's `loraCompatibility.irisTask`.
     if let Some(task) = &metadata.iris_task {
@@ -2677,7 +3074,10 @@ pub fn read_adapter_metadata(header: &Value) -> AdapterFileMetadata {
         }
         let blob = peft_blob.as_ref()?;
         for key in keys {
-            if let Some(value) = blob.get(*key) {
+            if let Some(value) = blob
+                .get(*key)
+                .or_else(|| blob.get(&format!("transformer.{key}")))
+            {
                 return Some(value.clone());
             }
         }
@@ -2781,8 +3181,16 @@ pub fn read_adapter_metadata(header: &Value) -> AdapterFileMetadata {
             network_type = Some("lora".into());
         }
     }
+    let ideogram_46_training_mode = if detect_metadata_family(header)
+        .is_some_and(|stamp| stamp.family == crate::model_family::IDEOGRAM_4_6_DEV)
+    {
+        stamp("trainingMode").filter(|mode| matches!(mode.as_str(), "captioned" | "edit"))
+    } else {
+        None
+    };
     AdapterFileMetadata {
         moss_base_model,
+        ideogram_46_training_mode,
         network_type,
         rank,
         alpha,
@@ -3244,7 +3652,7 @@ fn collect_tensor_keys(header: &Value) -> Vec<String> {
 
 /// Maximum LoRAs per job (matches the worker's `MAX_JOB_LORAS` / Python
 /// `normalize_lora_specs`).
-pub const MAX_JOB_LORAS: usize = 5;
+pub use sceneworks_options::MAX_JOB_LORAS;
 
 /// Architecture families a model can load LoRAs from *in addition to* its own
 /// (Python `EXTRA_COMPATIBLE_LORA_FAMILIES`). Chroma is FLUX.1-derived and shares
@@ -3573,6 +3981,14 @@ fn lora_display_id(lora: &Value, index: usize) -> String {
 /// cannot load, or — for a base-model-gated family (Wan or LTX) — a recorded base model
 /// that differs from `model_id`. A LoRA that declares no family is skipped (the
 /// user vouches for it). Returns the user-facing message as `Err`.
+pub(crate) fn retired_lora_identity(lora: &Value) -> Option<String> {
+    lora_declared_families(lora)
+        .into_iter()
+        .chain(lora_base_model(lora))
+        .chain(lora_declared_model_ids(lora).into_iter().map(str::to_owned))
+        .find(|identity| crate::model_family::retired_image_family(identity).is_some())
+}
+
 pub fn validate_lora_compatibility(
     loras: &[Value],
     model_family: Option<&str>,
@@ -3601,6 +4017,12 @@ pub fn validate_lora_compatibility_with_manifest(
     }
     for (index, lora) in loras.iter().enumerate() {
         let lora_id = lora_display_id(lora, index);
+        if let Some(detail) = retired_lora_identity(lora)
+            .as_deref()
+            .and_then(crate::model_family::retired_image_detail)
+        {
+            return Err(format!("LoRA {lora_id}: {detail}"));
+        }
         let declared_model_ids = lora_declared_model_ids(lora);
         if let Some(model_id) = model_id {
             if !declared_model_ids.is_empty() && !declared_model_ids.contains(&model_id) {
@@ -4165,6 +4587,191 @@ mod tests {
         assert_eq!(detect_lora_family(&header).as_deref(), Some("ideogram"));
     }
 
+    /// The tensor keys of the real `ostris/zimage_turbo_training_adapter` v2 (ai-toolkit 0.7.7,
+    /// snapshot `654cd1bf`): 480 keys, `diffusion_model.layers.{0..29}` × the eight modules below ×
+    /// `lora_{A,B}.weight`. The real file also stamps `ss_base_model_version: "zimage"`, which is all
+    /// that kept it from detecting as `ideogram` before; tests strip it to exercise the key path.
+    fn zimage_ai_toolkit_adapter_keys() -> Vec<String> {
+        let mut keys = Vec::new();
+        for layer in 0..30 {
+            for module in [
+                "adaLN_modulation.0",
+                "attention.to_q",
+                "attention.to_k",
+                "attention.to_v",
+                "attention.to_out.0",
+                "feed_forward.w1",
+                "feed_forward.w2",
+                "feed_forward.w3",
+            ] {
+                for factor in ["lora_A", "lora_B"] {
+                    keys.push(format!(
+                        "diffusion_model.layers.{layer}.{module}.{factor}.weight"
+                    ));
+                }
+            }
+        }
+        keys
+    }
+
+    /// Ideogram 4's real block modules (candle-gen-ideogram `Ideogram4Block::visit_adaptable_mut`)
+    /// over its 34 layers, as a native/ComfyUI-prefixed `lora_{A,B}` adapter.
+    fn ideogram4_native_adapter_keys(
+        modules: &[&str],
+        layers: std::ops::Range<usize>,
+    ) -> Vec<String> {
+        let mut keys = Vec::new();
+        for layer in layers {
+            for module in modules {
+                for factor in ["lora_A", "lora_B"] {
+                    keys.push(format!(
+                        "diffusion_model.layers.{layer}.{module}.{factor}.weight"
+                    ));
+                }
+            }
+        }
+        keys
+    }
+
+    const IDEOGRAM4_BLOCK_MODULES: &[&str] = &[
+        "attention.qkv",
+        "attention.o",
+        "feed_forward.w1",
+        "feed_forward.w2",
+        "feed_forward.w3",
+        "adaln_modulation",
+    ];
+
+    #[test]
+    fn metadata_less_zimage_ai_toolkit_adapter_is_not_ideogram() {
+        // Regression: the shared `diffusion_model.layers.<n>.` prefix + `feed_forward.w*` used to
+        // score all 480 keys for the Ideogram bucket, so this Z-Image adapter reported a confident
+        // `ideogram` and a Z-Image import was misfiled or rejected as a family mismatch.
+        let keys = zimage_ai_toolkit_adapter_keys();
+        assert_eq!(keys.len(), 480);
+        let header = header_from_keys(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(detect_lora_family(&header), None);
+
+        // Same through the file path `detect_model_family` takes.
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = temp
+            .path()
+            .join("zimage_turbo_training_adapter_v2.safetensors");
+        write_safetensors(&path, &keys);
+        assert_eq!(detect_model_family(&path).expect("detect"), None);
+    }
+
+    #[test]
+    fn zimage_ai_toolkit_adapter_with_its_real_metadata_detects_z_image() {
+        let keys = zimage_ai_toolkit_adapter_keys();
+        let mut header = header_from_keys(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+        header["__metadata__"] = json!({
+            "format": "pt",
+            "ss_base_model_version": "zimage",
+            "software": "{\"name\": \"ai-toolkit\", \"repo\": \"https://github.com/ostris/ai-toolkit\", \"version\": \"0.7.7\"}"
+        });
+        assert_eq!(detect_lora_family(&header).as_deref(), Some("z-image"));
+    }
+
+    #[test]
+    fn metadata_less_zimage_comfyui_native_adapter_is_not_ideogram() {
+        // ComfyUI loads Z-Image as Lumina-2 NextDiT and maps its diffusers keys onto the native
+        // `attention.qkv` (fused) / `attention.out` / `adaLN_modulation.0` modules
+        // (`comfy.utils.z_image_to_diffusers`). The fused `attention.qkv` is spelled exactly like
+        // Ideogram's, so only `attention.out` / `adaLN_modulation.0` tell them apart.
+        for modules in [
+            &[
+                "attention.qkv",
+                "attention.out",
+                "adaLN_modulation.0",
+                "feed_forward.w1",
+            ][..],
+            &["attention.qkv", "attention.out"][..],
+            &["attention.qkv", "adaLN_modulation.0"][..],
+        ] {
+            let keys = ideogram4_native_adapter_keys(modules, 0..30);
+            let header = header_from_keys(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+            assert_eq!(detect_lora_family(&header), None, "{modules:?}");
+        }
+    }
+
+    #[test]
+    fn shared_modules_on_shared_layers_are_inconclusive() {
+        // `attention.qkv` and `feed_forward.w{1,2,3}` are spelled identically by Ideogram 4 and
+        // ComfyUI-native Z-Image, and layers 0..=29 exist in both, so a file with nothing else is
+        // genuinely ambiguous: inconclusive, never a confident (possibly wrong) family.
+        let keys = ideogram4_native_adapter_keys(
+            &[
+                "attention.qkv",
+                "feed_forward.w1",
+                "feed_forward.w2",
+                "feed_forward.w3",
+            ],
+            0..30,
+        );
+        let header = header_from_keys(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(detect_lora_family(&header), None);
+    }
+
+    #[test]
+    fn metadata_less_ideogram_adapter_with_its_real_modules_detects_ideogram() {
+        let keys = ideogram4_native_adapter_keys(IDEOGRAM4_BLOCK_MODULES, 0..34);
+        let header = header_from_keys(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(detect_lora_family(&header).as_deref(), Some("ideogram"));
+
+        // Each Ideogram-only module is enough on its own, even on layers Z-Image also has.
+        for modules in [
+            &["attention.qkv", "attention.o"][..],
+            &["feed_forward.w1", "adaln_modulation"][..],
+        ] {
+            let keys = ideogram4_native_adapter_keys(modules, 0..30);
+            let header = header_from_keys(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+            assert_eq!(
+                detect_lora_family(&header).as_deref(),
+                Some("ideogram"),
+                "{modules:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ideogram_depth_alone_disambiguates_shared_modules() {
+        // An Ideogram adapter that trains only the modules Z-Image also spells this way is still
+        // Ideogram when it reaches `layers.30..=33`, which Z-Image's 30-layer DiT does not have.
+        let keys = ideogram4_native_adapter_keys(&["attention.qkv", "feed_forward.w1"], 0..34);
+        let header = header_from_keys(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(detect_lora_family(&header).as_deref(), Some("ideogram"));
+
+        // A block index past Ideogram's 34 layers contradicts the family.
+        let keys = ideogram4_native_adapter_keys(IDEOGRAM4_BLOCK_MODULES, 0..40);
+        let header = header_from_keys(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(detect_lora_family(&header), None);
+    }
+
+    #[test]
+    fn ideogram_only_module_spellings() {
+        assert!(is_ideogram_only_module(
+            "diffusion_model.layers.0.attention.o.lora_A.weight"
+        ));
+        assert!(is_ideogram_only_module(
+            "diffusion_model.layers.0.adaln_modulation.lokr_w2"
+        ));
+        assert!(is_ideogram_only_module(
+            "diffusion_model.final_layer.adaln_modulation.lora_B.weight"
+        ));
+        // Z-Image / Lumina-2 spellings, including a lower-cased Sequential modulation.
+        for key in [
+            "diffusion_model.layers.0.attention.out.lora_A.weight",
+            "diffusion_model.layers.0.attention.to_out.0.lora_A.weight",
+            "diffusion_model.layers.0.adaLN_modulation.0.lora_A.weight",
+            "diffusion_model.layers.0.adaln_modulation.0.lora_A.weight",
+            "diffusion_model.layers.0.attention.qkv.lora_A.weight",
+            "diffusion_model.layers.0.feed_forward.w1.lora_A.weight",
+        ] {
+            assert!(!is_ideogram_only_module(key), "{key}");
+        }
+    }
+
     #[test]
     fn detects_xflux_double_blocks_only() {
         // XLabs / x-flux realism-style LoRAs adapt only the double-stream blocks
@@ -4434,35 +5041,98 @@ mod tests {
     }
 
     #[test]
-    fn detects_minimax_h3_turbo_lora_by_its_token_refiner() {
-        // sc-18725. Before this, all four published turbo files detected as `None`: their DiT keys
-        // are bare `transformer_blocks.<n>.attn.to_{q,k,v}` / `ff.net.*` with no architecture
-        // prefix, which reaches no bucket (the MMDiT bucket needs the dual-stream
-        // `img_mlp`/`txt_mlp`/`add_q_proj` group; LTX and SD3 need a `transformer.`/
-        // `diffusion_model.` prefix). `None` is not harmless: `reconcile_lora_family` then fills in
-        // no family for a user-imported copy, and the web picker fails CLOSED on a family-less LoRA
-        // (`loraHasResolvableFamily`, sc-10509), so the file is silently unusable.
+    fn the_shared_h3_refiner_surface_is_the_lineage_not_the_member() {
+        // sc-18725 detected the published turbo files as `minimax-h3` from their refiner marker.
+        // SW-7101 (E26): MiniMax-H3-Image is the SAME DiT — same 50 blocks, same refiner, same leaf
+        // names — so the marker proves only the lineage. Filing a refiner-and-block file as H3
+        // would refuse an H3-Image LoRA on its own model (and the reverse would load H3's LoRAs on
+        // H3-Image), so the verdict is `None` and the family comes from metadata or the user.
         let keys = minimax_h3_diffusers_keys();
         let header = header_from_keys(&keys.iter().map(String::as_str).collect::<Vec<_>>());
-
-        assert_eq!(detect_lora_family(&header).as_deref(), Some("minimax-h3"));
-    }
-
-    #[test]
-    fn detects_minimax_h3_from_the_token_refiner_alone() {
-        // The marker must classify on its own, EXEMPT from the `MIN_KEY_MATCHES` floor the bucket
-        // scorer applies, the way the Krea and Anima unique-key entries are — `detect_unique_key_family`
-        // runs ahead of the scorer and never consults the floor. 24 of the 624 published tensors
-        // target the refiner, and a sparse adapter touching only it must still classify rather than
-        // fall through as family-less.
-        let keys: Vec<String> = minimax_h3_diffusers_keys()
+        assert_eq!(detect_lora_family(&header), None);
+        // The marker still claims the file for the lineage: a `transformer.`-prefixed PEFT export
+        // (which reaches the LTX/SD3 buckets' prefix) is never handed to the bucket scorer.
+        let prefixed: Vec<String> = keys
+            .iter()
+            .map(|key| format!("transformer.{key}"))
+            .collect();
+        let header = header_from_keys(&prefixed.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(detect_lora_family(&header), None);
+        // A refiner-only slice (24 of the 624) is the same verdict, exempt from `MIN_KEY_MATCHES`.
+        let refiner: Vec<String> = keys
             .into_iter()
             .filter(|key| key.starts_with("token_refiner."))
             .collect();
-        assert_eq!(keys.len(), 24, "the refiner slice of the published key set");
-        let header = header_from_keys(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(
+            refiner.len(),
+            24,
+            "the refiner slice of the published key set"
+        );
+        let header = header_from_keys(&refiner.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(detect_lora_family(&header), None);
+    }
 
-        assert_eq!(detect_lora_family(&header).as_deref(), Some("minimax-h3"));
+    #[test]
+    fn h3_and_h3_image_loras_are_never_filed_as_each_other() {
+        let shared = minimax_h3_diffusers_keys();
+        let with = |extra: &[String]| {
+            let keys: Vec<&str> = shared.iter().chain(extra).map(String::as_str).collect();
+            detect_lora_family(&header_from_keys(&keys))
+        };
+        // Image-only modules beside the shared surface name H3-Image, in both spellings.
+        for extra in [
+            vec!["pdd_proj_out.3.lora_A.weight".to_owned()],
+            vec!["transformer_blocks.7.adaln_proj.linear.lora_A.weight".to_owned()],
+            vec!["time_embedder.linear_1.lora_A.weight".to_owned()],
+            vec!["norm_out.linear.lora_A.weight".to_owned()],
+            vec!["lora_unet_pdd_proj_out_0.lora_down.weight".to_owned()],
+            vec!["lora_unet_transformer_blocks_7_adaln_proj_linear.lora_down.weight".to_owned()],
+        ] {
+            assert_eq!(
+                with(&extra).as_deref(),
+                Some(crate::model_family::MINIMAX_H3_IMAGE),
+                "{extra:?}"
+            );
+        }
+        // A heads-only adapter is H3-Image without the refiner too.
+        assert_eq!(
+            detect_lora_family(&header_from_keys(&[
+                "pdd_proj_out.0.lora_A.weight",
+                "pdd_proj_out.0.lora_B.weight"
+            ]))
+            .as_deref(),
+            Some(crate::model_family::MINIMAX_H3_IMAGE)
+        );
+        // Metadata decides an otherwise-ambiguous file, the image family ahead of H3's substring.
+        for (stamp, family) in [
+            ("minimax-h3-image", crate::model_family::MINIMAX_H3_IMAGE),
+            ("MiniMax_H3_Image", crate::model_family::MINIMAX_H3_IMAGE),
+            ("minimax-h3", crate::model_family::MINIMAX_H3),
+        ] {
+            let mut header =
+                header_from_keys(&shared.iter().map(String::as_str).collect::<Vec<_>>());
+            header["__metadata__"] = json!({ "ss_base_model_version": stamp });
+            assert_eq!(
+                detect_lora_family(&header).as_deref(),
+                Some(family),
+                "{stamp}"
+            );
+        }
+        // H3's audio stream names H3 — a full H3 checkpoint, read through `detect_model_family`,
+        // carries `audio_proj_in` beside the same refiner and AdaLN modules.
+        assert_eq!(
+            with(&[
+                "audio_proj_in.weight".to_owned(),
+                "transformer_blocks.0.adaln_proj.linear.weight".to_owned(),
+            ])
+            .as_deref(),
+            Some(crate::model_family::MINIMAX_H3)
+        );
+        // The exact H3 trainer stamp stays H3, never H3-Image.
+        assert_eq!(
+            detect_lora_family(&minimax_h3_trainer_header(16)).as_deref(),
+            Some(crate::model_family::MINIMAX_H3)
+        );
     }
 
     #[test]
@@ -4476,6 +5146,7 @@ mod tests {
                 source_targets: 200,
                 ranks: vec![16],
                 trunk_only: true,
+                trainer_stamped: true,
             })
         );
         assert!(header
@@ -4483,6 +5154,33 @@ mod tests {
             .expect("header object")
             .keys()
             .all(|key| !key.contains("token_refiner")));
+    }
+
+    #[test]
+    fn converted_h3_exports_keep_trainer_metadata_without_the_trainer_census() {
+        // A converted trainer export: 50 blocks, four targets,
+        // A/B factors, no per-target alpha and no token-refiner metadata.
+        for keys in [
+            minimax_h3_comfyui_keys()
+                .into_iter()
+                .filter(|key| !key.contains("token_refiner") && !key.ends_with(".alpha"))
+                .collect::<Vec<_>>(),
+            minimax_h3_diffusers_keys(),
+        ] {
+            let mut header = header_from_keys(&keys.iter().map(String::as_str).collect::<Vec<_>>());
+            header["__metadata__"] = json!({
+                "ss_network_module": MINIMAX_H3_TRAINER_NETWORK_MODULE,
+                "ss_network_dim": "16",
+                "ss_network_alpha": "16.0",
+            });
+            assert_eq!(detect_lora_family(&header).as_deref(), Some("minimax-h3"));
+            for h3_expected in [false, true] {
+                assert_eq!(
+                    validate_minimax_h3_trainer_header(&header, h3_expected).unwrap(),
+                    None
+                );
+            }
+        }
     }
 
     #[test]
@@ -4508,6 +5206,20 @@ mod tests {
             .expect_err("an absent refiner cannot be implicit");
         assert!(error.contains("must be False"), "{error}");
 
+        let mut missing_flag = minimax_h3_trainer_header(16);
+        missing_flag["__metadata__"]
+            .as_object_mut()
+            .unwrap()
+            .remove(MINIMAX_H3_TOKEN_REFINER_METADATA_KEY);
+        let error = validate_minimax_h3_trainer_header(&missing_flag, true).unwrap_err();
+        assert!(error.contains("must be False"), "{error}");
+
+        let mut mixed = minimax_h3_trainer_header(16);
+        mixed["diffusion_model.blocks.0.attn.qkv_proj.lora_A.weight"] =
+            json!({ "shape": [16, 5376] });
+        let error = validate_minimax_h3_trainer_header(&mixed, true).unwrap_err();
+        assert!(error.contains("unsupported or malformed"), "{error}");
+
         let mut wrong_network = minimax_h3_trainer_header(16);
         wrong_network["__metadata__"]["ss_network_module"] = json!("networks.lora_h3_guess");
         let error = validate_minimax_h3_trainer_header(&wrong_network, true)
@@ -4515,7 +5227,7 @@ mod tests {
         assert!(error.contains(MINIMAX_H3_TRAINER_NETWORK_MODULE), "{error}");
 
         let unsupported =
-            header_from_keys(&["lora_unet_transformer_blocks_0_attn_to_q.lora_down.weight"]);
+            header_from_keys(&["lora_unet_transformer_blocks_0_attn_bogus.lora_down.weight"]);
         let error = validate_minimax_h3_trainer_header(&unsupported, true)
             .expect_err("an unknown H3 lora_unet namespace must fail before generation");
         assert!(
@@ -4531,6 +5243,282 @@ mod tests {
             validate_minimax_h3_trainer_header(&unrelated, false).unwrap(),
             None,
             "an unstamped non-H3 lora_unet_blocks namespace keeps its existing import path"
+        );
+    }
+
+    /// A community MiniMax-H3 LoRA in the flattened key space without the trainer stamps: the
+    /// MLP-only blocks 30..40 subset of `MMH3-CelShadingStyle-V1` (F32, rank 16, fused FC1).
+    fn unstamped_partial_minimax_h3_header() -> Value {
+        let mut header = Map::new();
+        header.insert(
+            "__metadata__".to_owned(),
+            json!({ "comment": "filler metadata with no trainer stamps" }),
+        );
+        for block in 30..=40 {
+            for (leaf, input, output) in [("mlp_fc1", 5_376, 28_672), ("mlp_fc2", 14_336, 5_376)] {
+                let target = format!("lora_unet_blocks_{block}_{leaf}");
+                header.insert(
+                    format!("{target}.lora_down.weight"),
+                    json!({ "dtype": "F32", "shape": [16, input], "data_offsets": [0, 0] }),
+                );
+                header.insert(
+                    format!("{target}.lora_up.weight"),
+                    json!({ "dtype": "F32", "shape": [output, 16], "data_offsets": [0, 0] }),
+                );
+                header.insert(
+                    format!("{target}.alpha"),
+                    json!({ "dtype": "F32", "shape": [], "data_offsets": [0, 0] }),
+                );
+            }
+        }
+        Value::Object(header)
+    }
+
+    #[test]
+    fn unstamped_partial_minimax_h3_kohya_subset_is_accepted_per_target() {
+        let expected = MiniMaxH3TrainerHeaderReceipt {
+            source_targets: 22,
+            ranks: vec![16],
+            trunk_only: true,
+            trainer_stamped: false,
+        };
+        let header = unstamped_partial_minimax_h3_header();
+        assert_eq!(header.as_object().unwrap().len() - 1, 66);
+        for h3_expected in [true, false] {
+            assert_eq!(
+                validate_minimax_h3_trainer_header(&header, h3_expected).unwrap(),
+                Some(expected.clone()),
+                "h3_expected={h3_expected}"
+            );
+        }
+        // A generic kohya module is not an H3 claim, and an alpha-less target takes the engine's
+        // default alpha, exactly as inference's kohya route installs it.
+        let mut generic = unstamped_partial_minimax_h3_header();
+        generic["__metadata__"]["ss_network_module"] = json!("networks.lora");
+        generic
+            .as_object_mut()
+            .unwrap()
+            .remove("lora_unet_blocks_30_mlp_fc1.alpha");
+        assert_eq!(
+            validate_minimax_h3_trainer_header(&generic, true).unwrap(),
+            Some(expected.clone())
+        );
+        // One attention target alone is a valid subset too.
+        let qkv_only = json!({
+            "lora_unet_blocks_0_attn_qkv_proj.lora_down.weight": { "shape": [4, 5376] },
+            "lora_unet_blocks_0_attn_qkv_proj.lora_up.weight": { "shape": [21504, 4] },
+        });
+        assert_eq!(
+            validate_minimax_h3_trainer_header(&qkv_only, true).unwrap(),
+            Some(MiniMaxH3TrainerHeaderReceipt {
+                source_targets: 1,
+                ranks: vec![4],
+                trunk_only: true,
+                trainer_stamped: false,
+            })
+        );
+    }
+
+    #[test]
+    fn fizgig_minimax_h3_namespaces_use_generic_kohya_validation() {
+        for (module, architecture, family, h3_expected) in [
+            (
+                "fizgig.families (minimax_image, lora)",
+                "MiniMax-H3-Image",
+                "minimax-h3-image",
+                false,
+            ),
+            (
+                "fizgig.families (minimax, lora)",
+                "MiniMax-H3",
+                "minimax-h3",
+                true,
+            ),
+        ] {
+            let mut header = unstamped_partial_minimax_h3_header();
+            header["__metadata__"] = json!({
+                "ss_network_module": module,
+                "modelspec.architecture": architecture,
+                "ss_network_dim": "16",
+                "ss_network_alpha": "16.0",
+            });
+            // A real Fizgig export uses these raw kohya leaves, but does not declare the strict
+            // trainer's token-refiner flag or require a complete 50-block census.
+            assert_eq!(detect_lora_family(&header).as_deref(), Some(family));
+            assert_eq!(
+                validate_minimax_h3_trainer_header(&header, h3_expected).unwrap(),
+                Some(MiniMaxH3TrainerHeaderReceipt {
+                    source_targets: 22,
+                    ranks: vec![16],
+                    trunk_only: true,
+                    trainer_stamped: false,
+                }),
+                "{module}"
+            );
+
+            let mut missing_up = header.clone();
+            missing_up
+                .as_object_mut()
+                .unwrap()
+                .remove("lora_unet_blocks_35_mlp_fc2.lora_up.weight");
+            let error = validate_minimax_h3_trainer_header(&missing_up, h3_expected).unwrap_err();
+            assert!(
+                error.contains("missing lora_up.weight"),
+                "{module}: {error}"
+            );
+
+            let mut wrong_rank = header.clone();
+            wrong_rank["lora_unet_blocks_31_mlp_fc1.lora_up.weight"]["shape"] = json!([28672, 8]);
+            let error = validate_minimax_h3_trainer_header(&wrong_rank, h3_expected).unwrap_err();
+            assert!(error.contains("expected [out, 16]"), "{module}: {error}");
+
+            let mut unknown_target = header.clone();
+            unknown_target["lora_unet_blocks_30_mlp_fc3.lora_down.weight"] =
+                json!({ "shape": [16, 5376] });
+            let error =
+                validate_minimax_h3_trainer_header(&unknown_target, h3_expected).unwrap_err();
+            assert!(
+                error.contains("name no MiniMax-H3 module or role"),
+                "{module}: {error}"
+            );
+
+            let mut lokr = header.clone();
+            lokr["__metadata__"]["networkType"] = json!("lokr");
+            let error = validate_minimax_h3_trainer_header(&lokr, h3_expected).unwrap_err();
+            assert!(error.contains("LoKr"), "{module}: {error}");
+
+            header["__metadata__"]["ss_network_module"] = json!(format!("{module}.guess"));
+            let error = validate_minimax_h3_trainer_header(&header, h3_expected).unwrap_err();
+            assert!(
+                error.contains("unsupported MiniMax-H3 trainer namespace"),
+                "{module}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn unstamped_minimax_h3_kohya_header_refuses_malformed_and_mixed_files() {
+        fn refused(mutate: impl FnOnce(&mut Map<String, Value>), h3_expected: bool) -> String {
+            let mut header = unstamped_partial_minimax_h3_header();
+            mutate(header.as_object_mut().unwrap());
+            validate_minimax_h3_trainer_header(&header, h3_expected)
+                .expect_err("mutated header must be refused")
+        }
+        let error = refused(
+            |h| {
+                h.remove("lora_unet_blocks_35_mlp_fc2.lora_up.weight");
+            },
+            false,
+        );
+        assert!(error.contains("missing lora_up.weight"), "{error}");
+        let error = refused(
+            |h| {
+                h.remove("lora_unet_blocks_35_mlp_fc2.lora_down.weight");
+            },
+            false,
+        );
+        assert!(error.contains("missing lora_down.weight"), "{error}");
+        let error = refused(
+            |h| {
+                h["lora_unet_blocks_31_mlp_fc1.lora_up.weight"]["shape"] = json!([28672, 8]);
+            },
+            false,
+        );
+        assert!(error.contains("expected [out, 16]"), "{error}");
+        let error = refused(
+            |h| {
+                h["lora_unet_blocks_31_mlp_fc1.lora_up.weight"]["shape"] = json!([14336, 16]);
+            },
+            true,
+        );
+        assert!(error.contains("lora_up [28672, rank]"), "{error}");
+        let error = refused(
+            |h| {
+                h["lora_unet_blocks_31_mlp_fc1.alpha"]["shape"] = json!([16]);
+            },
+            false,
+        );
+        assert!(error.contains("expected scalar"), "{error}");
+        let error = refused(
+            |h| {
+                h.insert(
+                    "lora_unet_blocks_50_mlp_fc1.lora_down.weight".to_owned(),
+                    json!({ "shape": [16, 5376] }),
+                );
+                h.insert(
+                    "lora_unet_blocks_50_mlp_fc1.lora_up.weight".to_owned(),
+                    json!({ "shape": [28672, 16] }),
+                );
+            },
+            true,
+        );
+        assert!(error.contains("blocks 0..49"), "{error}");
+        let error = refused(
+            |h| {
+                h.insert(
+                    "lora_unet_blocks_30_mlp_fc3.lora_down.weight".to_owned(),
+                    json!({ "shape": [16, 5376] }),
+                );
+            },
+            false,
+        );
+        assert!(
+            error.contains("unsupported MiniMax-H3 adapter namespace"),
+            "{error}"
+        );
+        // Mixed with a dotted PEFT key: refused rather than half applied.
+        let error = refused(
+            |h| {
+                h.insert(
+                    "diffusion_model.blocks.0.attn.qkv_proj.lora_A.weight".to_owned(),
+                    json!({ "shape": [16, 5376] }),
+                );
+            },
+            false,
+        );
+        assert!(
+            error.contains("unsupported MiniMax-H3 adapter namespace"),
+            "{error}"
+        );
+        // Mixed with LoKr, by metadata or by factor.
+        let error = refused(
+            |h| {
+                h["__metadata__"]["networkType"] = json!("lokr");
+            },
+            false,
+        );
+        assert!(error.contains("LoKr"), "{error}");
+        let error = refused(
+            |h| {
+                h.insert(
+                    "lora_unet_blocks_30_mlp_fc1.lokr_w1".to_owned(),
+                    json!({ "shape": [4, 4] }),
+                );
+            },
+            false,
+        );
+        assert!(error.contains("LoKr"), "{error}");
+        // An inexact H3 trainer stamp is still refused.
+        let error = refused(
+            |h| {
+                h["__metadata__"]["ss_network_module"] = json!("networks.lora_h3_guess");
+            },
+            false,
+        );
+        assert!(error.contains(MINIMAX_H3_TRAINER_NETWORK_MODULE), "{error}");
+        // The exact stamp keeps the complete census: the same partial subset is refused.
+        let error = refused(
+            |h| {
+                h["__metadata__"] = json!({
+                    "ss_network_module": MINIMAX_H3_TRAINER_NETWORK_MODULE,
+                    "ss_h3_lora_token_refiner": "False",
+                });
+            },
+            false,
+        );
+        assert!(
+            error.contains("partial MiniMax-H3 trainer adapter"),
+            "{error}"
         );
     }
 
@@ -4558,6 +5546,34 @@ mod tests {
         // string, the detected string, and the API's canonical form are one spelling.
         assert_eq!(canonical_lora_family("minimax-h3"), "minimax-h3");
         assert_eq!(normalize_model_family("minimax_h3"), "minimax-h3");
+    }
+
+    #[test]
+    fn minimax_h3_image_metadata_is_never_read_as_minimax_h3() {
+        // SW-7100: `minimax-h3-image` contains `minimax-h3`; the substring match must not claim it.
+        for label in [
+            "MiniMax-H3-Image",
+            "minimax_h3_image",
+            "MiniMaxAI/MiniMax-H3-Image",
+        ] {
+            assert_eq!(
+                metadata_value_to_family(label).as_deref(),
+                Some(crate::model_family::MINIMAX_H3_IMAGE),
+                "{label}"
+            );
+        }
+        assert_eq!(
+            metadata_value_to_family("MiniMaxAI/MiniMax-H3").as_deref(),
+            Some(crate::model_family::MINIMAX_H3)
+        );
+        assert_eq!(
+            canonical_lora_family("minimax_h3_image"),
+            "minimax-h3-image"
+        );
+        assert_ne!(
+            accepted_lora_families("minimax-h3-image"),
+            vec!["minimax-h3"]
+        );
     }
 
     #[test]
@@ -4687,11 +5703,13 @@ mod tests {
     /// would be a 12-block miss anyway.
     #[test]
     fn an_ideogram_lokr_is_not_mistaken_for_mage_flow() {
+        // Module names are Ideogram 4's real ones (candle-gen-ideogram `Ideogram4Block`): the output
+        // projection is `attention.o` — `attention.out` is the Z-Image / Lumina-2 ComfyUI spelling.
         let mut keys = Vec::new();
         for layer in 0..34 {
             for module in [
                 "attention.qkv",
-                "attention.out",
+                "attention.o",
                 "adaln_modulation",
                 "feed_forward.w1",
             ] {
@@ -5282,49 +6300,23 @@ mod tests {
         assert_eq!(detect_keys(&deep), None);
     }
 
-    /// A Mage adapter is offered on Mage models and nowhere else: the detected token is the
-    /// verbatim `mage-flow` the catalog's `loraCompatibility.families` and the
-    /// `mage_flow_*_lora` training targets declare, it survives canonicalization unchanged, and
-    /// the compatibility gate accepts it on `mage-flow` while rejecting it everywhere else.
     #[test]
-    fn a_mage_flow_lora_is_accepted_only_on_mage_flow_models() {
-        assert_eq!(canonical_lora_family("mage-flow"), "mage-flow");
-        assert_eq!(canonical_lora_family("mage_flow"), "mage-flow");
-        assert_eq!(accepted_lora_families("mage-flow"), vec!["mage-flow"]);
-
-        let lora = json!({ "id": "mage_style", "family": "mage-flow" });
-        assert!(validate_lora_compatibility(
-            std::slice::from_ref(&lora),
-            Some("mage-flow"),
-            "mage_style",
-            Some("mage_flow_base")
-        )
-        .is_ok());
-        for other in ["qwen-image", "z-image", "krea_2", "flux2"] {
-            assert!(
-                validate_lora_compatibility(
+    fn a_retired_lora_is_not_usable_on_retained_or_legacy_models() {
+        for lora in [
+            json!({"id":"old_lora","family":"mage_flow"}),
+            json!({"id":"old_lora","baseModel":"lens_turbo"}),
+            json!({"id":"old_lora","family":"boogu"}),
+        ] {
+            for model_family in [None, Some("mage-flow"), Some("qwen-image")] {
+                let error = validate_lora_compatibility(
                     std::slice::from_ref(&lora),
-                    Some(other),
-                    "mage_style",
-                    Some("some_model")
+                    model_family,
+                    "image",
+                    Some("qwen_image"),
                 )
-                .is_err(),
-                "a mage-flow LoRA must be refused on a {other} model"
-            );
-        }
-        // …and the reverse: a sibling MMDiT family's LoRA is refused on a Mage model.
-        for other in ["qwen-image", "z-image"] {
-            let foreign = json!({ "id": "other", "family": other });
-            assert!(
-                validate_lora_compatibility(
-                    &[foreign],
-                    Some("mage-flow"),
-                    "other",
-                    Some("mage_flow_base")
-                )
-                .is_err(),
-                "a {other} LoRA must be refused on a mage-flow model"
-            );
+                .unwrap_err();
+                assert!(error.contains("no longer supported"), "{error}");
+            }
         }
     }
 
@@ -5353,6 +6345,32 @@ mod tests {
         assert_eq!(meta.network_type.as_deref(), Some("lokr"));
         assert_eq!(meta.rank, Some(16));
         assert_eq!(meta.alpha, Some(32.0));
+    }
+
+    #[test]
+    fn ideogram_46_refuses_conflicting_packed_peft_base_provenance() {
+        let header = |packed: Value| {
+            json!({
+                "__metadata__": {
+                    "family": "ideogram-4-6-dev",
+                    "lora_adapter_metadata": packed.to_string()
+                },
+                "transformer.layers.0.attention.to_q.lora_A.weight": {"shape": [4, 4608]},
+                "transformer.layers.0.attention.to_q.lora_B.weight": {"shape": [4608, 4]}
+            })
+        };
+        let exact = "ideogram-ai/Ideogram-4.6-dev";
+        assert!(validate_ideogram_46_adapter_header(&header(json!({
+            "transformer.base_model_name_or_path": exact
+        })))
+        .is_ok());
+        for provenance in [
+            json!({"transformer.base_model_name_or_path": "ideogram"}),
+            json!({"base_model_name_or_path": "Qwen/Qwen-Image"}),
+            json!({"transformer.base_model_name_or_path": exact, "base_model_name_or_path": "ideogram"}),
+        ] {
+            assert!(validate_ideogram_46_adapter_header(&header(provenance)).is_err());
+        }
     }
 
     #[test]
@@ -6611,6 +7629,50 @@ mod tests {
         );
     }
 
+    #[test]
+    fn reconcile_detected_family_accepts_training_adapter_base_architecture() {
+        // A de-distill training adapter is a LoRA over its base, so its weights detect as the
+        // base family; the catalog's own adapter family must still reconcile (and stay the
+        // adapter family) rather than fail the download as a mismatch.
+        for (declared, detected, kept) in [
+            (
+                "zimage_training_adapter",
+                "z-image",
+                "zimage-training-adapter",
+            ),
+            (
+                "minimax_h3_image_training_adapter",
+                "minimax-h3-image",
+                "minimax-h3-image-training-adapter",
+            ),
+        ] {
+            assert_eq!(
+                reconcile_detected_family(Some(declared.to_owned()), Some(detected.to_owned()))
+                    .unwrap()
+                    .as_deref(),
+                Some(kept),
+                "declared {declared:?} vs detected {detected:?}"
+            );
+        }
+        // Directional, and tied to the adapter's own base: a declared base is not satisfied by
+        // an adapter, and an adapter is not satisfied by some other architecture.
+        assert!(reconcile_detected_family(
+            Some("z-image".to_owned()),
+            Some("zimage_training_adapter".to_owned())
+        )
+        .is_err());
+        assert!(reconcile_detected_family(
+            Some("zimage_training_adapter".to_owned()),
+            Some("qwen-image".to_owned())
+        )
+        .is_err());
+        assert!(reconcile_detected_family(
+            Some("minimax_h3_image_training_adapter".to_owned()),
+            Some("minimax-h3".to_owned())
+        )
+        .is_err());
+    }
+
     fn iris_header(metadata: Value) -> Value {
         json!({
             "__metadata__": metadata,
@@ -6788,11 +7850,9 @@ mod tests {
     #[test]
     fn imported_family_defaults_do_not_restore_unrouted_image_modes() {
         for (family, adapter) in [
-            ("lens", "lens_turbo"),
             ("chroma", "chroma_diffusers"),
             ("qwen-image", "qwen_image"),
             ("sdxl", "sdxl_diffusers"),
-            ("mage-flow", "mlx_mage"),
         ] {
             let mut entry = serde_json::Map::new();
             apply_model_manifest_defaults(&mut entry, "image", Some(family));
@@ -6885,103 +7945,6 @@ mod tests {
             entry["ui"]["editReferences"]["secondaryLabel"],
             json!("Image 2 (optional)")
         );
-    }
-
-    /// sc-15036 (epic 14034 F6) — a full base fine-tune lands in the model catalog as a bare
-    /// entry: an id, a name, a family, and `paths.model`. Without the family defaults it would be
-    /// adapter-less with an EMPTY `capabilities` array, and the Image Studio picker (which filters
-    /// on `text_to_image`) would hide the model the user just spent hours training.
-    ///
-    /// Also pins the Studio surface it inherits from its base: the 13-bucket resolution ladder, the
-    /// 1024² default, the undistilled Base 30-step / CFG-5 regime, and — load-bearing — the BINDING
-    /// `requiresDimensionsMultipleOf: 16` stride, without which the free Width/Height override
-    /// offers geometry the engine rejects.
-    #[test]
-    fn a_fine_tuned_mage_flow_base_gets_the_family_surface_it_needs_to_be_selectable() {
-        let mut entry = serde_json::Map::new();
-        apply_model_manifest_defaults(&mut entry, "image", Some("mage-flow"));
-
-        assert_eq!(entry["adapter"], "mlx_mage");
-        // Text-to-image only. There is no separate style route; `edit_image` needs a
-        // `mage_flow_edit*` checkpoint, which is not a training target, and the non-edit Mage
-        // descriptors advertise no identity/conditioning surface.
-        assert_eq!(entry["capabilities"], json!(["text_to_image"]));
-        assert_eq!(entry["loraCompatibility"]["families"], json!(["mage-flow"]));
-
-        assert_eq!(
-            entry["limits"]["resolutions"],
-            json!([
-                "512x512",
-                "768x768",
-                "1024x1024",
-                "1536x1536",
-                "2048x2048",
-                "1280x720",
-                "1536x1024",
-                "2048x1024",
-                "2048x512",
-                "720x1280",
-                "1024x1536",
-                "1024x2048",
-                "512x2048"
-            ])
-        );
-        assert_eq!(entry["defaults"]["resolution"], "1024x1024");
-        assert_eq!(entry["defaults"]["steps"], json!(30));
-        assert_eq!(entry["defaults"]["guidanceScale"], json!(5));
-        assert_eq!(
-            entry["limits"]["requiresDimensionsMultipleOf"],
-            json!(16),
-            "the ÷16 stride is BINDING on Mage geometry, not advisory"
-        );
-        // Deliberately NO `mlx.quantize`: a fine-tune is dense bf16 and the pre-quantized tiers
-        // carry an 8-bit floor (sc-15071) that a load-time quantize does not reproduce, so packing
-        // one at load would render a tiled texture rather than the prompt.
-        assert!(
-            !entry["mlx"]
-                .as_object()
-                .expect("mlx block")
-                .contains_key("quantize"),
-            "a fine-tuned Mage checkpoint must not be load-time quantized by default"
-        );
-        // ...but it DOES declare a memory floor, and that pairing is the whole point: loading dense
-        // is exactly what makes the sc-13959 >1536² gate matter. With no floor, `resolutionMemory`
-        // has no basis to predict a peak and offers 2048² on ANY Mac — and an MLX overcommit is an
-        // uncatchable SIGKILL. Derived from the builtin manifest's measured q4/q8 unified peaks and
-        // cross-checked against its measured candle bf16 VRAM; see the arm for the arithmetic.
-        assert_eq!(
-            entry["mlx"]["minMemoryGb"],
-            json!(20),
-            "a dense fine-tune must anchor the >1536² memory gate"
-        );
-        // No conditioning surface is invented for it either.
-        let ui = entry["ui"].as_object().expect("ui object");
-        assert!(!ui.contains_key("img2img"), "Mage advertises no img2img");
-        assert!(
-            !ui.contains_key("editReferences"),
-            "the non-edit Mage variants take no reference images"
-        );
-    }
-
-    /// sc-15036 — an author-supplied value always wins over the family default, so the stamping can
-    /// never overwrite a catalog entry that already declares its own surface. Discriminating: the
-    /// author's one-bucket list survives while the untouched sibling keys are still filled.
-    #[test]
-    fn mage_flow_studio_defaults_never_overwrite_author_supplied_values() {
-        let mut entry = serde_json::Map::new();
-        entry.insert(
-            "limits".to_owned(),
-            json!({ "resolutions": ["768x768"], "requiresDimensionsMultipleOf": 32 }),
-        );
-        entry.insert("defaults".to_owned(), json!({ "steps": 8 }));
-        apply_model_manifest_defaults(&mut entry, "image", Some("mage-flow"));
-
-        assert_eq!(entry["limits"]["resolutions"], json!(["768x768"]));
-        assert_eq!(entry["limits"]["requiresDimensionsMultipleOf"], json!(32));
-        assert_eq!(entry["defaults"]["steps"], json!(8));
-        // ...and the gaps are still filled.
-        assert_eq!(entry["defaults"]["resolution"], "1024x1024");
-        assert_eq!(entry["limits"]["count"], json!([1, 2, 4]));
     }
 
     #[test]

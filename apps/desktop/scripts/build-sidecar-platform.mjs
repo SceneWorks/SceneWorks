@@ -1,5 +1,5 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
 export function shouldBuildCandle(platform, desktopCandle) {
   if (platform === "linux") return true;
@@ -28,21 +28,6 @@ export function sidecarBuildPlan(platform, env = {}) {
   };
 }
 
-function onnxruntimePlaceholder(platform) {
-  if (platform === "linux") {
-    return (
-      "onnxruntime is not bundled on Linux yet; install it on the host until " +
-      "Linux runtime provisioning is implemented (sc-10376).\n"
-    );
-  }
-  return (
-    "onnxruntime is bundled on macOS (CoreML) only; the Windows candle build " +
-    "downloads the CUDA onnxruntime on first run into " +
-    "%APPDATA%\\SceneWorks\\gpu-runtime (cuda_provision.rs), not into this " +
-    "resource dir (sc-3487 / sc-5496).\n"
-  );
-}
-
 function ffmpegPlaceholder(platform) {
   if (platform === "linux") {
     return (
@@ -53,15 +38,34 @@ function ffmpegPlaceholder(platform) {
   return "Static ffmpeg is bundled on macOS only (sc-3767); Windows uses PATH ffmpeg.\n";
 }
 
-export function stageNonMacResourcePlaceholders(
-  platform,
-  { onnxruntimeDir, ffmpegDir },
-) {
-  const onnxruntimeReadme = join(onnxruntimeDir, "README.txt");
-  const ffmpegReadme = join(ffmpegDir, "README.txt");
-  mkdirSync(onnxruntimeDir, { recursive: true });
+export function stageFfmpegPlaceholder(platform, ffmpegDir) {
   mkdirSync(ffmpegDir, { recursive: true });
-  writeFileSync(onnxruntimeReadme, onnxruntimePlaceholder(platform));
-  writeFileSync(ffmpegReadme, ffmpegPlaceholder(platform));
-  return { onnxruntimeReadme, ffmpegReadme };
+  const readme = join(ffmpegDir, "README.txt");
+  writeFileSync(readme, ffmpegPlaceholder(platform));
+  return readme;
+}
+
+export function findMacMetallib({ exactPath, buildRoot, legacyPath }) {
+  if (exactPath) {
+    const file = isAbsolute(exactPath) ? statSync(exactPath, { throwIfNoEntry: false }) : null;
+    if (!file?.isFile() || !file.size) {
+      throw new Error(`PMETAL_METALLIB_PATH must name an absolute nonempty file: ${exactPath}`);
+    }
+    return exactPath;
+  }
+
+  // Preserve the source-build lookup for releases without an explicit prebuilt.
+  const candidates = [];
+  if (existsSync(buildRoot)) {
+    for (const entry of readdirSync(buildRoot)) {
+      if (!entry.startsWith("pmetal-mlx-sys-")) continue;
+      const lib = join(buildRoot, entry, "out", "build", "lib", "mlx.metallib");
+      if (existsSync(lib)) candidates.push([lib, statSync(lib).mtimeMs]);
+    }
+  }
+  if (candidates.length) {
+    candidates.sort((first, second) => second[1] - first[1]);
+    return candidates[0][0];
+  }
+  return existsSync(legacyPath) ? legacyPath : null;
 }

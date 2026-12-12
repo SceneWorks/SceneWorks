@@ -735,7 +735,8 @@ export async function runValidation(options) {
     if (!receipt.failures.length) {
       const compileLog = path.join(output, "compile-cargo.jsonl");
       const compileArgs = ["cargo", "test", "--locked", "-p", "sceneworks-rust-api", "--lib",
-        ...(backend === "candle" ? ["--features", "backend-candle"] : []), "--no-run", "--message-format=json"];
+        "--features", backend === "candle" ? "backend-candle,worker-test-support" : "worker-test-support",
+        "--no-run", "--message-format=json"];
       receipt.compile = { command: compileArgs, log: path.basename(compileLog), boundMs: bounds.compileMs };
       const state = { cancelled: false };
       active.state = state;

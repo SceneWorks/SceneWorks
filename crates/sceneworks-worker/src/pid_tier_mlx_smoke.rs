@@ -57,16 +57,16 @@ fn resolve_base_dir(root: &Path) -> PathBuf {
 fn render_pid(spec: &LoadSpec, w: u32, h: u32, steps: u32, prompt: &str) -> Image {
     let generator = crate::inference_runtime::load("z_image_turbo", spec)
         .expect("load mlx z_image_turbo generator");
-    let req = GenerationRequest {
+    let mut req = GenerationRequest {
         prompt: prompt.to_owned(),
         width: w,
         height: h,
         count: 1,
         seed: Some(42),
         steps: Some(steps),
-        use_pid: true,
         ..Default::default()
     };
+    req.features.pid = Some(gen_core::PidParams::enabled());
     let mut last = String::new();
     let output = generator
         .generate(&req, &mut |p| {
@@ -86,16 +86,14 @@ fn render_pid(spec: &LoadSpec, w: u32, h: u32, steps: u32, prompt: &str) -> Imag
 /// Build the `ImageRequest` a `pidTarget` job carries, so the tier resolution below runs the REAL parse
 /// (`advanced.pidTarget` → `PidOutputTier`) and not a hand-rolled copy.
 fn request_with_tier(tier: &str) -> ImageRequest {
-    ImageRequest::from_payload(
-        json!({
-            "model": "z_image_turbo",
-            "width": 1024,
-            "height": 1024,
-            "advanced": { "usePid": true, "pidTarget": tier },
-        })
-        .as_object()
-        .unwrap(),
-    )
+    let payload = json!({
+        "model": "z_image_turbo",
+        "width": 1024,
+        "height": 1024,
+        "advanced": { "usePid": true, "pidTarget": tier },
+    });
+    let payload = payload.as_object().unwrap();
+    ImageRequest::from_resolved(payload, payload).expect("smoke options bind")
 }
 
 #[test]

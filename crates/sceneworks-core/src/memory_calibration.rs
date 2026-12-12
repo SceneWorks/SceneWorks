@@ -258,6 +258,11 @@ pub struct EvidenceRecord {
     pub diagnostics: Option<Diagnostics>,
     pub derivation: Option<EvidenceDerivation>,
     pub source_provenance: Option<SourceProvenance>,
+    /// SW-6138: the shared-card admission census a Candle capture ran under
+    /// (`packages/schemas/memory-calibration.schema.json` `$defs.coTenantCensus`). Audit evidence
+    /// only: it is outside the record identity and no admission consumer reads it.
+    #[serde(default)]
+    pub co_tenant_census: Option<Value>,
     pub calibration_fingerprint: String,
     pub captured_at: String,
     pub harness_version: String,
@@ -526,6 +531,17 @@ pub struct Artifact {
     pub resolved_revision: String,
     pub variant: String,
     pub inventory_sha256: Option<String>,
+    /// SW-F363: the overlay artifact a `lora` capture installed beside the base artifact.
+    pub overlay: Option<OverlayArtifact>,
+}
+
+/// The LoRA (or other overlay) file one capture installed: repository, revision and file.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OverlayArtifact {
+    pub repository: String,
+    pub resolved_revision: String,
+    pub file: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -544,7 +560,38 @@ pub struct Target {
     /// LTX-2.5's ConvVAE and DiffVAE have different decode paths and ladder compositions.
     /// Required for `ltx_2_5` records; absent for unrelated families.
     pub decoder: Option<Ltx25Decoder>,
+    /// SW-F363: which regime anchor of its cell this capture is (the plan key's fourth segment).
+    /// Absent on a base-row capture — every record written before the axis existed.
+    pub anchor_regime: Option<AnchorRegime>,
     pub geometry: Geometry,
+}
+
+/// The three regime anchors a cell may carry beside its derivation anchor (SW-F363): the
+/// two-anchor memory-evidence rule's lowest- and highest-memory fits, plus one overlay witness.
+/// `packages/schemas/memory-anchor-plan.schema.json` closes the plan-key suffix to exactly these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorRegime {
+    /// No memory optimization engaged.
+    Resident,
+    /// Every optimization the provider contract implements, engaged at once.
+    Optimized,
+    /// The base composition with one LoRA installed through `LoadSpec::adapters`.
+    Lora,
+    /// The resident composition at a strictly larger geometry than its cell's: the second measured
+    /// size the image law fits resident activation growth from.
+    ResidentLarge,
+}
+
+impl AnchorRegime {
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Resident => "resident",
+            Self::Optimized => "optimized",
+            Self::Lora => "lora",
+            Self::ResidentLarge => "resident_large",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1685,7 +1732,10 @@ fn validate_derivation(
     let is_authoritative_qwen_mlx = record.backend == Backend::Mlx
         && record.target.model_id == "qwen_image"
         && record.evidence_scope == EvidenceScope::Authoritative
-        && record.status == RecordStatus::Complete;
+        && matches!(
+            record.status,
+            RecordStatus::Complete | RecordStatus::RuntimeComplete
+        );
     if record.source_provenance.is_some() && !is_authoritative_qwen_mlx {
         return Err(format!(
             "{} sourceProvenance is valid only for complete authoritative Qwen MLX evidence",
@@ -2248,21 +2298,40 @@ fn validate_runtime_complete(
             return Err(format!("{} scenario {name:?} must pass", record.id));
         }
     }
-    for name in [
-        ScenarioName::WarmRepeat,
-        ScenarioName::Cancel,
-        ScenarioName::Error,
+    let warm_repeat = scenarios
+        .get(&ScenarioName::WarmRepeat)
+        .ok_or_else(|| format!("{} is missing scenario WarmRepeat", record.id))?;
+    let cancel = scenarios
+        .get(&ScenarioName::Cancel)
+        .ok_or_else(|| format!("{} is missing scenario Cancel", record.id))?;
+    let error = scenarios
+        .get(&ScenarioName::Error)
+        .ok_or_else(|| format!("{} is missing scenario Error", record.id))?;
+    let lifecycle_not_run = [warm_repeat, cancel, error]
+        .iter()
+        .all(|scenario| scenario.result == ScenarioResult::NotRun);
+    let parity_only_lifecycle = warm_repeat.result == ScenarioResult::Passed
+        && cancel.result == ScenarioResult::NotRun
+        && error.result == ScenarioResult::NotRun;
+    let lifecycle_passed = [warm_repeat, cancel, error]
+        .iter()
+        .all(|scenario| scenario.result == ScenarioResult::Passed)
+        && [cancel, error].iter().all(|scenario| {
+            scenario.cleanup_verified == Some(true) && scenario.warm_follow_up_passed == Some(true)
+        });
+    if !lifecycle_not_run && !parity_only_lifecycle && !lifecycle_passed {
+        return Err(format!(
+            "{} runtime lifecycle must be entirely not_run, parity-only, or fully passed with cleanup and recovery",
+            record.id
+        ));
+    }
+    for (name, scenario) in [
+        (ScenarioName::WarmRepeat, warm_repeat),
+        (ScenarioName::Cancel, cancel),
+        (ScenarioName::Error, error),
     ] {
-        let scenario = scenarios
-            .get(&name)
-            .ok_or_else(|| format!("{} is missing scenario {name:?}", record.id))?;
-        if scenario.result != ScenarioResult::NotRun
-            || scenario.reason.as_deref().is_none_or(str::is_empty)
-        {
-            return Err(format!(
-                "{} scenario {name:?} must remain explicitly not_run",
-                record.id
-            ));
+        if scenario.reason.as_deref().is_none_or(str::is_empty) {
+            return Err(format!("{} scenario {name:?} requires a reason", record.id));
         }
     }
     let exact = scenarios[&ScenarioName::ExactFit];

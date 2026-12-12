@@ -4,7 +4,7 @@ use super::load_spec::prepare_manifest_text_encoder_with_file_pins;
 use super::prepare_cached_candle_base_floor;
 use super::resolve_seed;
 use super::routing::PreparedFileDispatch;
-use super::sampling::resolve_advanced_or_manifest_u32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items;
 use super::stream::start_cached_gen_stream_after_cold_admission;
 use super::stream::ColdLoadAdmission;
@@ -16,7 +16,6 @@ use super::WeightsSource;
 use crate::huggingface_snapshot_dir;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -25,23 +24,9 @@ use crate::WorkerError;
 use crate::WorkerResult;
 use serde_json::json;
 
-// Candle (Windows/CUDA) in-place ComfyUI Qwen-Image txt2img route (epic 10451 Phase 2b, sc-10670 +
-// sc-10830). Renders a user's existing ComfyUI Qwen-Image DiT — read in place, no copy, no
-// re-download — via `runtime_cuda::providers::qwen_image::load_from_comfyui_dit`, which strips the
-// `model.diffusion_model.` prefix and upcasts the plain `fp8_e4m3fn` DiT to bf16 in memory (candle-gen
-// sc-10670). The tree's **VAE** is also read in place when the API folded it into the row (sc-10830:
-// native WAN-VAE keys → diffusers remap); when absent it falls back to the snapshot VAE. The tree's
-// Qwen2.5-VL text encoders are themselves scaled-fp8 (sc-10671), so the **text encoder** + tokenizer
-// are still sourced from a resident SceneWorks Qwen-Image snapshot (the same tier tree the registry
-// `qwen_image` path loads).
-//
-// The model id is an `external_base_*` catalog row (assembled by the API's `external_base_models`);
-// its `modelManifestEntry` carries `family:"qwen-image"`, `usable:true`, `quant:"fp8_e4m3"`, and a
-// `components[]` list whose `transformer` entry is the DiT path (and, when present, a `vae` entry is
-// the tree VAE path read in place).
-//
-// **Candle-only**, but the imported assembly now uses the registered `qwen_image` provider and its
-// normal cache/fit/residency lifecycle (sc-18306).
+// The registered Qwen-Image provider remaps the ComfyUI transformer's names and constructs
+// projections from its shared checkpoint reader. The resident snapshot supplies the text
+// encoder and tokenizer. An available in-place VAE replaces the snapshot VAE.
 
 /// The adapter/engine id recorded on candle ComfyUI Qwen-Image assets + telemetry (distinct from the
 /// registry `candle` qwen txt2img and the `qwen_edit`/`qwen_control` lanes).
@@ -167,12 +152,26 @@ pub(super) fn qwen_comfyui_available(request: &ImageRequest, settings: &Settings
     matches!(prepare_qwen_comfyui_sources(request, settings), Ok(Some(_)))
 }
 
-/// Resolve and pin the complete source bundle for a production dispatch. The returned bundle is
-/// retained across the async preamble and consumed by the handler, closing the selection-to-load
-/// retarget window for the payload-selected transformer entry.
+/// Exercise the legacy source selector in tests; production dispatch uses the resolved route below.
+#[cfg(test)]
 pub(super) fn prepare_qwen_comfyui_sources(
     request: &ImageRequest,
     settings: &Settings,
+) -> WorkerResult<Option<ComfyuiQwenPaths>> {
+    prepare_qwen_comfyui_sources_with_preflight(request, settings, None)
+}
+
+pub(super) fn prepare_qwen_comfyui_sources_resolved(
+    execution: &super::conditioning::ResolvedImageExecution,
+    settings: &Settings,
+) -> WorkerResult<Option<ComfyuiQwenPaths>> {
+    prepare_qwen_comfyui_sources_with_preflight(execution, settings, Some(execution))
+}
+
+fn prepare_qwen_comfyui_sources_with_preflight(
+    request: &ImageRequest,
+    settings: &Settings,
+    execution: Option<&super::conditioning::ResolvedImageExecution>,
 ) -> WorkerResult<Option<ComfyuiQwenPaths>> {
     // A plan-backed entry (`importPlan.checkpointId`, epic 20398) whose REQUEST the plan-driven
     // route claims belongs to that route; this lane never also claims it, so one request has exactly
@@ -182,11 +181,19 @@ pub(super) fn prepare_qwen_comfyui_sources(
     if super::request_is_checkpoint_plan_backed(request) {
         return Ok(None);
     }
-    let descriptor = super::routing::imported_generate_request_supported(
-        request,
-        "qwen-image",
-        gen_core::ImportedModelSource::ComfyUiTree,
-    );
+    let descriptor = if let Some(execution) = execution {
+        super::routing::imported_generate_request_supported_resolved(
+            execution,
+            "qwen-image",
+            gen_core::ImportedModelSource::ComfyUiTree,
+        )
+    } else {
+        super::routing::imported_generate_request_supported(
+            request,
+            "qwen-image",
+            gen_core::ImportedModelSource::ComfyUiTree,
+        )
+    };
     if descriptor.as_ref().is_none_or(|descriptor| {
         super::krea_imported::imported_model_quant(request, descriptor, "ComfyUI Qwen-Image")
             .is_err()
@@ -258,40 +265,23 @@ fn resolve_qwen_comfyui_snapshot_dir(settings: &Settings) -> WorkerResult<PathBu
 
 /// The first fully-present `SceneWorks/qwen-image-mlx` tier, or `None`.
 fn qwen_comfyui_snapshot_dir(settings: &Settings) -> Option<PathBuf> {
-    let root = huggingface_snapshot_dir(&settings.data_dir, QWEN_COMFYUI_SNAPSHOT_REPO)?;
+    // SW-7285: a packed tier the catalog platform-splits onto a Candle twin is probed in the twin
+    // snapshot this OS installs; bf16 (and every tier of an untwinned family) in `QWEN_COMFYUI_SNAPSHOT_REPO`.
+    let roots = crate::platform_tier_roots::TierRoots::for_builtin(
+        &settings.data_dir,
+        "qwen_image",
+        crate::platform_tier_roots::worker_os(),
+        QWEN_COMFYUI_SNAPSHOT_REPO,
+        huggingface_snapshot_dir(&settings.data_dir, QWEN_COMFYUI_SNAPSHOT_REPO),
+    );
     QWEN_COMFYUI_SNAPSHOT_TIERS
         .iter()
-        .map(|tier| root.join(tier))
+        .filter_map(|tier| roots.dir(tier, tier))
         .find(|dir| {
             dir.join("text_encoder").is_dir()
                 && dir.join("vae").is_dir()
                 && dir.join("tokenizer").join("tokenizer.json").is_file()
         })
-}
-
-/// Flat telemetry recorded on candle ComfyUI Qwen-Image assets. Qwen-Image base is non-distilled, so
-/// unlike the Z-Image comfyui lane it records true-CFG guidance.
-fn qwen_comfyui_raw_settings(
-    request: &ImageRequest,
-    steps: u32,
-    guidance: Option<f32>,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("mode".to_owned(), Value::String("text_to_image".to_owned()));
-    raw.insert(
-        "engine".to_owned(),
-        Value::String(QWEN_COMFYUI_CANDLE_ENGINE.to_owned()),
-    );
-    raw.insert(
-        "externalComfyuiBase".to_owned(),
-        Value::String(request.model.clone()),
-    );
-    if let Some(scale) = guidance {
-        raw.insert("guidanceScale".to_owned(), json!(scale));
-    }
-    raw
 }
 
 /// The imported transformer/VAE tokens and descriptor-validated text-encoder receipt are finalized
@@ -347,13 +337,7 @@ pub(super) fn prepare_qwen_comfyui_load_spec_for_request(
 /// this reads the same `advanced` knob directly.
 fn qwen_comfyui_guidance(request: &ImageRequest) -> Option<f32> {
     request
-        .advanced
-        .get("guidanceScale")
-        .and_then(|value| {
-            value
-                .as_f64()
-                .or_else(|| value.as_str()?.trim().parse().ok())
-        })
+        .advanced_f64("guidanceScale")
         .map(|value| value as f32)
 }
 
@@ -374,6 +358,16 @@ pub(super) async fn generate_candle_qwen_comfyui_stream(
         sources: paths,
     } = dispatch;
     let request = &plan.request;
+    let checkpoint = super::stream::ImportedCheckpointPublisher::new(
+        &request.model_manifest_entry,
+        &paths.transformer,
+    );
+    request
+        .reject_active_pag("ComfyUI Qwen-Image")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_active_nag("ComfyUI Qwen-Image")
+        .map_err(WorkerError::InvalidPayload)?;
     let sampling_controls = super::sampling::explicit_sampling_request(request);
     let descriptor = crate::inference_runtime::imported_model_descriptor(
         "qwen-image",
@@ -403,23 +397,46 @@ pub(super) async fn generate_candle_qwen_comfyui_stream(
         .iter()
         .map(PathBuf::as_path)
         .collect::<Vec<_>>();
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        "bf16",
+        request.width,
+        request.height,
+        request.execution_batch(),
+        0,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
     let cold_admission = prepare_cached_candle_base_floor(
         &request.model,
         "ComfyUI Qwen-Image",
         settings,
         &spec,
         &companion_refs,
-    )?;
+    )?
+    .with_minimum(cell_minimum)
+    .with_exact_replay(exact_replay_pin)
+    .with_warning_reporter(api, settings, &job.id);
 
     let (width, height) = (request.width, request.height);
     let steps =
-        resolve_advanced_or_manifest_u32(request, "steps", QWEN_COMFYUI_DEFAULT_STEPS, 1..=50);
+        resolved_option_or_manifest_u32(request, "steps", QWEN_COMFYUI_DEFAULT_STEPS, 1..=50);
     let guidance = qwen_comfyui_guidance(request);
     let negative_prompt = {
         let trimmed = request.negative_prompt.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     };
-    let raw_settings = qwen_comfyui_raw_settings(request, steps, guidance);
+    let mut raw_settings =
+        super::sampling::comfyui_raw_settings(request, steps, QWEN_COMFYUI_CANDLE_ENGINE);
+    if let Some(scale) = guidance {
+        raw_settings.insert("guidanceScale".to_owned(), json!(scale));
+    }
 
     // Per-image work items: (seed, prompt) — `request.count` renders.
     let work: Vec<(i64, String)> = (0..request.count as usize)
@@ -442,9 +459,9 @@ pub(super) async fn generate_candle_qwen_comfyui_stream(
         ),
         move |model, tx, cancel| {
             drive_gen_items(
-                tx,
+                tx.clone(),
                 work,
-                move |_index, (seed, prompt), preview, on_progress| {
+                move |index, (seed, prompt), preview, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
@@ -461,22 +478,42 @@ pub(super) async fn generate_candle_qwen_comfyui_stream(
                         cancel: cancel.clone(),
                         ..sampling_controls.clone()
                     };
-                    let output = match model.generate(&request, &mut *on_progress) {
-                        Ok(output) => output,
-                        Err(_) if cancel.is_cancelled() => return Ok(None),
-                        Err(error) => {
-                            return Err(WorkerError::Engine(format!(
-                                "ComfyUI Qwen-Image generation failed: {error}"
-                            )));
-                        }
-                    };
-                    match output {
-                        GenerationOutput::Images(mut images) => {
+                    let completed =
+                        match model.generate_with_execution_report(&request, &mut *on_progress) {
+                            Ok(completed) => completed,
+                            // A poisoned process keeps its fatal class even when cancellation raced it.
+                            Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
+                                return Err(super::render::generation_error(
+                                    "ComfyUI Qwen-Image generation failed",
+                                    error,
+                                ));
+                            }
+                            Err(_) if cancel.is_cancelled() => return Ok(None),
+                            Err(error) => {
+                                return Err(crate::generation_error(
+                                    "ComfyUI Qwen-Image generation failed",
+                                    error,
+                                ));
+                            }
+                        };
+                    match completed.generation.output {
+                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
                             let image = images.pop().ok_or_else(|| {
                                 WorkerError::Engine(
                                     "ComfyUI Qwen-Image produced no image".to_owned(),
                                 )
                             })?;
+                            let mut facts = crate::JsonObject::new();
+                            facts.insert(
+                                "workerExecutionReport".into(),
+                                serde_json::to_value(completed.execution)
+                                    .map_err(WorkerError::Json)?,
+                            );
+                            let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts {
+                                index,
+                                facts,
+                            });
+                            checkpoint.publish(&tx, model);
                             Ok(Some((seed, image.width, image.height, image.pixels)))
                         }
                         _ => Err(WorkerError::Engine(

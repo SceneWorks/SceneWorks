@@ -9,6 +9,23 @@ export { terminalStatuses, actionStatuses } from "./jobTypes.js";
 // silently shows less history than the server just sent.
 export const MAX_LISTED_JOBS = 1000;
 
+// Prompt batch limits, shared by every studio that runs one (Image, Video and Character Studio;
+// SW-7479 moved them here from Image Studio).
+// Above this many resolved renders a batch run needs explicit confirmation, so a stray
+// value or an over-eager cross-product can't silently queue a huge job (sc-9957).
+// This is a CONFIRMATION threshold only: it never caps how many renders a run may
+// resolve — an over-cap run just gets one "N images?" gate before it starts.
+export const BATCH_RENDER_CAP = 100;
+// How many of a confirmed run's jobs may be in flight at once — the submit window
+// `waitForBatchSlot` holds the fan-out behind. Distinct from BATCH_RENDER_CAP: when the
+// two were one constant, confirming a 250-image run queued 100 jobs and then held the
+// remaining 150 until the first 100 finished, because the window could only refill as
+// jobs settled. The window only bounds the client's in-flight id set (the worker stays
+// serial either way), so it is the queue depth the app can hold and show — a run at or
+// under it queues in full the moment it is confirmed, and a larger run feeds in windows
+// of that size.
+export const BATCH_ACTIVE_JOB_LIMIT = MAX_LISTED_JOBS;
+
 // The served model catalog is the source of runtime model facts.
 
 // Asset Library hygiene (sc-2024 / sc-8339): the Main Asset Library shows ONLY media
@@ -79,19 +96,6 @@ export const PROMPT_REFINE_MODEL_ID = "prompt_refine_anubis_8b";
 // this id to look up install state and offer a download in the caption dialog when missing.
 export const JOY_CAPTION_MODEL_ID = "joycaption_beta_one";
 
-// Wan2.2 A14B MoE video engines (T2V + I2V). These two dual-expert models honor the
-// Lightning fast-4-step toggle (sc-10047/sc-10048, epic 10043) — the worker derives the
-// 4-step/CFG-off recipe from `advanced.lightning` for them and ignores it for the dense
-// 5B (wan_2_2) and non-Wan engines, so the UI only surfaces the toggle for these ids.
-export const WAN_A14B_LIGHTNING_MODEL_IDS = new Set(["wan_2_2_t2v_14b", "wan_2_2_i2v_14b"]);
-
-// Wan A14B is a two-expert mixture, so its LoRAs come as a high/low-noise PAIR. These base
-// models accept the optional low-noise expert upload in Model Manager (sc-1991) and are the
-// ones the Simple Video Studio's LoRA hint applies to (epic 15404); the dense 5B (wan_2_2) is
-// a single-file LoRA. Same ids as WAN_A14B_LIGHTNING_MODEL_IDS above but a DIFFERENT fact —
-// that one is about the 4-step distilled sampling recipe — so they stay separate constants.
-export const WAN_MOE_PAIRED_LORA_MODEL_IDS = new Set(["wan_2_2_t2v_14b", "wan_2_2_i2v_14b"]);
-
 // Vision captioner (epic 8102, sc-8107/8108). Turns an uploaded reference image into a structured
 // Ideogram-style JSON caption (style + grounded composition) for Ideogram 4 text-to-image variations.
 // As with PROMPT_REFINE_MODEL_ID, the native worker resolves the model by its HF repo string (carried
@@ -123,6 +127,17 @@ export const QWEN_IMAGE_2_1_MODEL_IDS = Object.freeze([QWEN_IMAGE_2_1_MODEL_ID, 
 // Whether the official Qwen rewriters apply to the selected generation model.
 export function qwenRewriterAppliesTo(model) {
   return QWEN_IMAGE_2_1_MODEL_IDS.includes(model?.id);
+}
+
+// MiniMax-H3-Image and its OPTIONAL prompt expander, MiniMax-H3-Image-PE (SW-7102). One checkpoint
+// serves both workflows; references attached select the edit workflow server-side. Mirrors
+// `sceneworks_core::contracts::{MINIMAX_H3_IMAGE_MODEL_ID, MINIMAX_H3_IMAGE_PE_MODEL_ID}`.
+export const MINIMAX_H3_IMAGE_MODEL_ID = "minimax_h3_image";
+export const MINIMAX_H3_IMAGE_PE_MODEL_ID = "minimax_h3_image_pe";
+
+// Whether the MiniMax-H3-Image prompt expander applies to the selected generation model.
+export function h3ImageExpanderAppliesTo(model) {
+  return model?.id === MINIMAX_H3_IMAGE_MODEL_ID;
 }
 
 // DWPose whole-body pose detector (sc-17634 re-host, `type: "utility"` in builtin.models.jsonc).

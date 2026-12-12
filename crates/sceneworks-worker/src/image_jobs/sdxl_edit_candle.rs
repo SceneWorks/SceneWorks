@@ -1,5 +1,6 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::dense_tier_subdir;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::conditioning::load_reference_image;
 use super::conditioning::non_empty;
 use super::events::consume_gen_events;
@@ -10,24 +11,22 @@ use super::pid::pid_effective_dims;
 use super::pid::pid_output_tier;
 use super::pid::resolve_pid_weights;
 use super::resolve_seed;
-use super::sampling::resolve_advanced_or_manifest_f32;
-use super::sampling::resolve_advanced_or_manifest_u32;
-use super::standard_tier_subdir;
+use super::sampling::resolved_option_or_manifest_f32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items;
 use super::stream::start_gen_stream;
 use super::uses_standard_tier_layout;
+use super::GenerationOutput;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
 use super::SdxlEdit;
 use super::SdxlEditPaths;
 use super::SdxlEditRequest;
-use crate::advanced;
 use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -116,10 +115,15 @@ fn resolve_sdxl_edit_candle_base(
     settings: &Settings,
 ) -> WorkerResult<Option<PathBuf>> {
     if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
+        .advanced_text("modelPath")
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .or_else(|| {
+            request
+                .model_manifest_entry
+                .get("modelPath")
+                .and_then(crate::payload::trimmed_value_str)
+        })
         .map(str::to_owned)
     {
         return resolve_app_managed_model_dir(settings, &path, "SDXL edit modelPath").map(Some);
@@ -132,15 +136,12 @@ fn resolve_sdxl_edit_candle_base(
     // packed-detects the tier. A flat upstream diffusers snapshot (no q4/q8/bf16 subdirs) has no present
     // tier, so `standard_tier_subdir` returns its root untouched; a NON-standard tiered turnkey keeps the
     // dense `bf16/` descent (sc-10614). Both fall through `dense_tier_subdir` on the non-standard branch.
-    Ok(
-        huggingface_snapshot_dir(&settings.data_dir, repo).map(|root| {
-            if uses_standard_tier_layout(request) {
-                standard_tier_subdir(&root, request)
-            } else {
-                dense_tier_subdir(root)
-            }
-        }),
-    )
+    let root = huggingface_snapshot_dir(&settings.data_dir, repo);
+    Ok(if uses_standard_tier_layout(request) {
+        standard_tier_dir_for_repo(settings, request, repo, root)
+    } else {
+        root.map(dense_tier_subdir)
+    })
 }
 
 /// True when this is a candle-eligible SDXL edit job: an sdxl-family `edit_image` job with a source (an
@@ -157,12 +158,12 @@ pub(super) fn sdxl_edit_candle_available(request: &ImageRequest, settings: &Sett
 
 /// Resolve denoise steps: `advanced.steps` (clamped 1..=80) → manifest `steps` → default (30).
 fn sdxl_edit_candle_steps(request: &ImageRequest) -> u32 {
-    resolve_advanced_or_manifest_u32(request, "steps", SDXL_EDIT_CANDLE_DEFAULT_STEPS, 1..=80)
+    resolved_option_or_manifest_u32(request, "steps", SDXL_EDIT_CANDLE_DEFAULT_STEPS, 1..=80)
 }
 
 /// Resolve guidance: `advanced.guidanceScale` → manifest `guidanceScale` → default (5.0), clamped.
 fn sdxl_edit_candle_guidance(request: &ImageRequest) -> f32 {
-    resolve_advanced_or_manifest_f32(
+    resolved_option_or_manifest_f32(
         request,
         "guidanceScale",
         SDXL_EDIT_CANDLE_DEFAULT_GUIDANCE,
@@ -175,30 +176,6 @@ fn sdxl_edit_candle_guidance(request: &ImageRequest) -> f32 {
 // pad/outpaint arm and `gen_core::imageops::outpaint_border_mask` both call
 // `gen_core::imageops::contain_box`, so the letterboxed source and the outpaint mask stay pixel-
 // aligned with no per-lane rounding drift.
-
-/// Flat telemetry recorded on candle SDXL edit assets (the sub-mode + strength that drove it; parity with
-/// the macOS SDXL advanced recipe keys).
-fn sdxl_edit_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    strength: f32,
-    mode_tag: &str,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("strength".to_owned(), json!(strength));
-    raw.insert("editMode".to_owned(), Value::String(mode_tag.to_owned()));
-    raw.insert(
-        "editEngine".to_owned(),
-        Value::String(SDXL_EDIT_CANDLE_ENGINE.to_owned()),
-    );
-    raw
-}
 
 /// Load the SDXL edit source asset (the `sourceAssetId` is required for every edit sub-mode) as an engine
 /// [`Image`].
@@ -264,8 +241,8 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
         mode,
         SdxlEditCandleMode::Inpaint | SdxlEditCandleMode::Outpaint
     );
-    let strength = advanced::f32_clamped(
-        &request.advanced,
+    let strength = super::sampling::resolved_f32_clamped(
+        request,
         "strength",
         if is_inpaint {
             SDXL_EDIT_CANDLE_INPAINT_STRENGTH
@@ -323,7 +300,7 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
                 )?;
                 let user_mask = fit_engine_image(user_mask, width, height, "pad")?;
                 mask = gen_core::imageops::union_masks(&mask, &user_mask).map_err(|error| {
-                    WorkerError::Engine(format!("SDXL outpaint mask union failed: {error}"))
+                    crate::generation_error("SDXL outpaint mask union failed", error)
                 })?;
             }
             (canvas, Some(mask), "outpaint")
@@ -339,8 +316,17 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
     // PiD output tier (sc-10054) could size the effective base. SDXL edit composes the SDXL VAE, so it
     // shares the one `sdxl` student; the inpaint/outpaint mask blend ends in a single decode, so PiD sees
     // the same final latent as the VAE path — the output is just the tier's 2K/4K.
-    let mut raw_settings =
-        sdxl_edit_candle_raw_settings(request, &repo, steps, guidance, strength, mode_tag);
+    let mut raw_settings = super::sampling::edit_raw_settings(
+        request,
+        &repo,
+        steps,
+        Some(guidance),
+        None,
+        SDXL_EDIT_CANDLE_ENGINE,
+        None,
+    );
+    raw_settings.insert("strength".to_owned(), json!(strength));
+    raw_settings.insert("editMode".to_owned(), Value::String(mode_tag.to_owned()));
     // Mark PiD output on the sidecar (epic 7840): the NSCLv1 non-commercial restriction flows to PiD-
     // decoded output. Record whether PiD ACTUALLY ran (not merely whether it was requested) — a request
     // that opted in but has no cached snapshots decodes on the native VAE.
@@ -375,7 +361,7 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
     } else {
         "edit_image"
     };
-    let (memory_evaluation, provider_spec) = admit_sdxl_bespoke_memory(
+    let (memory_evaluation, provider_spec, warning) = admit_sdxl_bespoke_memory(
         request,
         settings,
         provider_spec,
@@ -387,12 +373,15 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
         true,
     )
     .await?;
-    raw_settings.insert(
-        "memoryStrategy".to_owned(),
-        Value::String(format!(
-            "{:?}",
-            memory_evaluation.context.selection.strategy
-        )),
+    if let Some(warning) = warning {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
+    sceneworks_core::admission::stamp_memory_strategy_rung(
+        &mut raw_settings,
+        memory_evaluation.context.selection.strategy,
+        "candle",
+        None,
+        Some(memory_evaluation.context.predicted_peak_bytes),
     );
     raw_settings.insert(
         "memoryEvidenceRevision".to_owned(),
@@ -400,6 +389,10 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
     );
     let memory_context = memory_evaluation.context;
 
+    // Admitted `LaneHooks` compatibility bridge (`SW-7058`): pending `inference` adding
+    // `memory_strategy_contract()` / admitted `load_with_memory_context` to `SdxlEditGenerator`,
+    // execute through `SdxlEdit::load_admitted` so `StagedResidency`, `decode_tiling`, and
+    // `enter_attention_memory` remain enforced.
     let (cancel, rx, blocking) = start_gen_stream(
         job.id.clone(),
         "sdxl_edit",
@@ -413,22 +406,24 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
                 adapters,
             };
             let model = SdxlEdit::load_admitted(&paths, &provider_spec, memory_context)
-                .map_err(|error| WorkerError::Engine(format!("SDXL edit load failed: {error}")))?;
+                .map_err(|error| crate::generation_error("SDXL edit load failed", error))?;
             // Attach the optional PiD decoder (sc-8044): `Some` only when this generation opted in AND the
             // snapshots are cached, so a native-VAE edit is a no-op here.
             let model = match &pid_weights {
                 Some(pid) => model.with_pid(pid).map_err(|error| {
-                    WorkerError::Engine(format!("SDXL edit PiD decoder load failed: {error}"))
+                    crate::generation_error("SDXL edit PiD decoder load failed", error)
                 })?,
                 None => model,
             };
             Ok((model, gen_source, gen_mask))
         },
         move |(model, source, mask), tx, cancel| {
+            // A typed fault classified mid-run must not let the model destructor touch the device.
+            let model = crate::DeviceOwned::new(model);
             drive_gen_items(
-                tx,
+                tx.clone(),
                 work,
-                move |_index, (seed, prompt), preview, on_progress| {
+                move |index, (seed, prompt), preview, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
@@ -448,18 +443,49 @@ pub(super) async fn generate_candle_sdxl_edit_stream(
                         cancel: cancel.clone(),
                     };
                     let result = match &mask {
-                        Some(mask) => model.generate_masked(&req, &source, mask, &mut *on_progress),
-                        None => model.generate(&req, &source, &mut *on_progress),
-                    };
-                    let out = match result {
-                        Ok(out) => out,
-                        Err(_) if cancel.is_cancelled() => return Ok(None),
-                        Err(error) => {
-                            return Err(WorkerError::Engine(format!(
-                                "SDXL edit generation failed: {error}"
-                            )));
+                        Some(mask) => model.generate_masked_with_execution_report(
+                            &req,
+                            &source,
+                            mask,
+                            &mut *on_progress,
+                        ),
+                        None => {
+                            model.generate_with_execution_report(&req, &source, &mut *on_progress)
                         }
                     };
+                    let completed = match result {
+                        Ok(completed) => completed,
+                        // A poisoned process keeps its fatal class even when cancellation raced it.
+                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
+                            return Err(super::render::generation_error(
+                                "SDXL edit generation failed",
+                                error,
+                            ));
+                        }
+                        Err(_) if cancel.is_cancelled() => return Ok(None),
+                        Err(error) => {
+                            return Err(crate::generation_error(
+                                "SDXL edit generation failed",
+                                error,
+                            ));
+                        }
+                    };
+                    let out = match completed.generation.output {
+                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
+                            images.remove(0)
+                        }
+                        _ => {
+                            return Err(WorkerError::Engine(
+                                "SDXL edit returned an incomplete image".into(),
+                            ))
+                        }
+                    };
+                    let mut facts = crate::JsonObject::new();
+                    facts.insert(
+                        "workerExecutionReport".into(),
+                        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
+                    );
+                    let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     Ok(Some((seed, out.width, out.height, out.pixels)))
                 },
             )

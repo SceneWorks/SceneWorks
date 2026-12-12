@@ -4,6 +4,7 @@
 //! value and exposes the narrow loading/introspection seams used by the worker. The non-native
 //! desktop build deliberately gets empty registries instead of linking a tensor backend.
 
+#[cfg(native_lane)]
 use std::sync::OnceLock;
 
 // Used only by the macOS-gated `textllms()` introspection seam below.
@@ -15,12 +16,28 @@ use gen_core::{AudioTransform, Generator, LoadSpec, ProviderRegistry, VoiceEmbed
 use gen_core::{Captioner, ImageEmbedder, ModelRegistration, TextEmbedder, Trainer};
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) mod cuda;
+#[cfg(target_os = "macos")]
+pub(crate) mod mlx;
+#[cfg(not(native_lane))]
+mod none;
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use runtime_cuda as platform_runtime;
 #[cfg(target_os = "macos")]
 use runtime_macos as platform_runtime;
 
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+use cuda as active_backend;
+#[cfg(target_os = "macos")]
+use mlx as active_backend;
+
+#[cfg(all(feature = "test-support", native_lane))]
+pub(crate) use active_backend::test_support;
 #[cfg(native_lane)]
-pub(crate) use platform_runtime::audio_providers;
+pub(crate) use active_backend::{
+    audio_providers, converters, cv, memory_helpers, utilities, KreaTokenizer, MediaImage,
+};
 
 #[cfg(native_lane)]
 fn catalog() -> &'static platform_runtime::RuntimeCatalog {
@@ -58,6 +75,21 @@ pub(crate) fn capability_snapshot_json() -> Option<serde_json::Value> {
     }
 }
 
+/// Canonical `sga.capabilities/2` capability export assembled live from the linked platform
+/// runtime catalog (`SW-6983`, `REG-3`). Returns `None` on builds without a linked tensor backend.
+pub(crate) fn linked_capabilities_export(
+) -> Option<Result<sceneworks_core::sga_capabilities::CapabilitiesExportV2, String>> {
+    #[cfg(native_lane)]
+    {
+        Some(platform_runtime::capabilities_export().map_err(|error| error.to_string()))
+    }
+
+    #[cfg(not(native_lane))]
+    {
+        None
+    }
+}
+
 pub(crate) fn media() -> &'static ProviderRegistry {
     #[cfg(native_lane)]
     {
@@ -66,12 +98,7 @@ pub(crate) fn media() -> &'static ProviderRegistry {
 
     #[cfg(not(native_lane))]
     {
-        static EMPTY: OnceLock<ProviderRegistry> = OnceLock::new();
-        EMPTY.get_or_init(|| {
-            gen_core::ProviderRegistryBuilder::new()
-                .build()
-                .expect("an empty media registry is valid")
-        })
+        none::empty_media()
     }
 }
 
@@ -86,7 +113,7 @@ pub(crate) fn memory_contract_surface_registry() -> gen_core::Result<ProviderReg
 
     #[cfg(not(native_lane))]
     {
-        gen_core::ProviderRegistryBuilder::new().build()
+        none::empty_memory_contract_surface_registry()
     }
 }
 
@@ -121,6 +148,7 @@ pub(crate) fn audio() -> Option<&'static ProviderRegistry> {
 /// clearly when this build ships no audio lane, mirroring how [`load`] resolves a media generator —
 /// the audio worker turns this into a loud job failure rather than a silent no-op.
 pub(crate) fn load_audio(id: &str, spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+    refuse_unverified_portable_sources(spec)?;
     audio()
         .ok_or_else(|| {
             gen_core::Error::Msg(
@@ -219,6 +247,7 @@ pub(crate) fn load_audio_transform(
     id: &str,
     spec: &LoadSpec,
 ) -> gen_core::Result<Box<dyn AudioTransform>> {
+    refuse_unverified_portable_sources(spec)?;
     audio()
         .ok_or_else(|| {
             gen_core::Error::Msg(
@@ -240,6 +269,7 @@ pub(crate) fn load_voice_embedder(
     id: &str,
     spec: &LoadSpec,
 ) -> gen_core::Result<Box<dyn VoiceEmbedder>> {
+    refuse_unverified_portable_sources(spec)?;
     audio()
         .ok_or_else(|| {
             gen_core::Error::Msg(
@@ -259,12 +289,7 @@ pub(crate) fn text() -> &'static TextLlmRegistry {
 
     #[cfg(not(native_lane))]
     {
-        static EMPTY: OnceLock<TextLlmRegistry> = OnceLock::new();
-        EMPTY.get_or_init(|| {
-            gen_core::core_llm::TextLlmRegistryBuilder::new()
-                .build()
-                .expect("an empty text registry is valid")
-        })
+        none::empty_text()
     }
 }
 
@@ -332,6 +357,76 @@ pub(crate) fn media_encoder_contract(id: &str) -> Option<gen_core::EncoderContra
     Some(production_contract)
 }
 
+fn check_portable_source_path(path: &std::path::Path) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Ok(());
+    }
+    if sceneworks_core::model_artifacts::local_preference::portable_scope_covers(path)
+        == Some(false)
+    {
+        return Err(format!(
+            "portable model binding: {} is not among the files this route verified; \
+             refusing to load it",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// The load-boundary check for portable routes: every model source a [`LoadSpec`] hands an engine
+/// (primary weights, control and IP-Adapter branches, external text encoder) that lies inside a
+/// snapshot a portable scope serves in place must be covered by that route's verified files
+/// ([`sceneworks_core::model_artifacts::local_preference::portable_scope_covers`]). A resolver that
+/// picked another tier or an unverified file in the served hub snapshot fails here, naming the path,
+/// before any load. A non-portable job, and any source outside a served snapshot, is unaffected.
+pub(crate) fn refuse_unverified_portable_sources(spec: &LoadSpec) -> gen_core::Result<()> {
+    let sources = std::iter::once(&spec.weights)
+        .chain(spec.components.values())
+        .chain(spec.control.iter())
+        .chain(spec.extra_controls.iter())
+        .chain(spec.ip_adapter.iter())
+        .chain(spec.text_encoder.iter());
+    for source in sources {
+        let (gen_core::WeightsSource::Dir(path) | gen_core::WeightsSource::File(path)) = source;
+        check_portable_source_path(path).map_err(gen_core::Error::Msg)?;
+    }
+    Ok(())
+}
+
+/// The load-boundary check for portable LLM routes: every configured path on a [`TextLoadSpec`]
+/// (`source`, `weights_source`, `projector_source`, `mtp_head_source`, `draft_source`, `adapter`,
+/// `source_seal`, and `prepared_pins`) that lies inside a snapshot a portable scope serves in place
+/// must be covered by that route's verified files.
+pub(crate) fn refuse_unverified_portable_text_sources(
+    spec: &TextLoadSpec,
+) -> gen_core::core_llm::Result<()> {
+    for path in [
+        (!spec.source.is_empty()).then(|| std::path::Path::new(&spec.source)),
+        spec.weights_source
+            .as_ref()
+            .map(gen_core::core_llm::WeightsSource::as_path),
+        spec.projector_source.as_deref().map(std::path::Path::new),
+        spec.mtp_head_source.as_deref().map(std::path::Path::new),
+        spec.draft_source.as_deref().map(std::path::Path::new),
+        spec.adapter
+            .as_ref()
+            .map(|adapter| std::path::Path::new(&adapter.source)),
+        spec.source_seal
+            .as_ref()
+            .map(gen_core::core_llm::SourceSeal::loader_path),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(
+        spec.prepared_pins
+            .iter()
+            .flat_map(|pins| pins.keys().map(std::path::PathBuf::as_path)),
+    ) {
+        check_portable_source_path(path).map_err(gen_core::core_llm::Error::Msg)?;
+    }
+    Ok(())
+}
+
 // Only the macOS prompt-refine tests iterate the TextLlm registry; on the Windows/candle build
 // nothing calls this, so gate it to match its callers and stay warning-clean under -D warnings.
 #[cfg(all(test, target_os = "macos"))]
@@ -340,7 +435,80 @@ pub(crate) fn textllms() -> impl ExactSizeIterator<Item = &'static TextLlmRegist
 }
 
 pub(crate) fn load(id: &str, spec: &LoadSpec) -> gen_core::Result<Box<dyn Generator>> {
+    refuse_unverified_portable_sources(spec)?;
+    admit_lossy_attention(id)?;
     media().load(id, spec)
+}
+
+/// SW-6132: apply (or refuse) a standalone job's `advanced.lossyAttention` through the shared
+/// `attention_path` helper. A build without the candle runtime has no lossy kernels, so any opt-in
+/// is a typed refusal there.
+#[cfg(native_lane)]
+pub(crate) fn apply_standalone_lossy_attention(
+    job: &sceneworks_core::contracts::JobSnapshot,
+) -> crate::WorkerResult<()> {
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        crate::attention_path::apply_standalone_request(job)
+    }
+    #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+    {
+        if sceneworks_core::options::lossy_attention::payload_requests_lossy_attention(&job.payload)
+        {
+            let engine = job
+                .payload
+                .get("engine")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("this engine");
+            return Err(crate::WorkerError::InvalidPayload(
+                sceneworks_core::options::lossy_attention::mlx_refusal(engine).detail,
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// SW-6132: `raw_settings` with this job's lossy attention receipt (`attentionExecution`) when it
+/// opted in; unchanged otherwise, and on a build without the candle runtime.
+#[cfg(native_lane)]
+pub(crate) fn with_attention_execution(raw_settings: serde_json::Value) -> serde_json::Value {
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        let mut raw_settings = raw_settings;
+        crate::attention_path::record_attention_execution(&mut raw_settings);
+        raw_settings
+    }
+    #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+    {
+        raw_settings
+    }
+}
+
+/// SW-6132: refuse the job's `advanced.lossyAttention` opt-in for an engine that cannot take it,
+/// before anything loads (a typed `Unsupported`). Inert when the job requested nothing, and on a
+/// build without the candle runtime (whose routes never see the option: the API refuses it).
+pub(crate) fn admit_lossy_attention(id: &str) -> gen_core::Result<()> {
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        crate::attention_path::admit_engine(id)
+    }
+    #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+    {
+        let _ = id;
+        Ok(())
+    }
+}
+
+#[cfg(native_lane)]
+pub(crate) fn load_imported(
+    family: &str,
+    source: gen_core::ImportedModelSource,
+    operation: gen_core::ImportedModelOperation,
+    bound_provider: Option<&str>,
+    spec: &LoadSpec,
+) -> gen_core::Result<Box<dyn Generator>> {
+    refuse_unverified_portable_sources(spec)?;
+    media().load_imported_as(family, source, operation, bound_provider, spec)
 }
 
 /// Load a non-prompt image→image [`gen_core::Transform`] (restoration / upscaling) by id from the
@@ -350,6 +518,8 @@ pub(crate) fn load_transform(
     id: &str,
     spec: &LoadSpec,
 ) -> gen_core::Result<Box<dyn gen_core::Transform>> {
+    refuse_unverified_portable_sources(spec)?;
+    admit_lossy_attention(id)?;
     media().load_transform(id, spec)
 }
 
@@ -371,7 +541,19 @@ pub(crate) fn imported_model_descriptor(
     source: gen_core::ImportedModelSource,
     operation: gen_core::ImportedModelOperation,
 ) -> Option<gen_core::ModelDescriptor> {
-    media().imported_model_descriptor(family, source, operation)
+    imported_model_descriptor_as(family, source, operation, None)
+}
+
+/// [`imported_model_descriptor`] on the base provider the checkpoint names, when its loader accepts
+/// more than one (`sceneworks_core::checkpoint_loader::bound_provider`).
+#[cfg(native_lane)]
+pub(crate) fn imported_model_descriptor_as(
+    family: &str,
+    source: gen_core::ImportedModelSource,
+    operation: gen_core::ImportedModelOperation,
+    bound_provider: Option<&str>,
+) -> Option<gen_core::ModelDescriptor> {
+    media().imported_model_descriptor_as(family, source, operation, bound_provider)
 }
 
 /// The portable checkpoint-adapter authority for one PLAN family spelling (epic 20398, sc-20644).
@@ -410,11 +592,13 @@ pub(crate) const CHECKPOINT_BACKEND: gen_core::CheckpointBackend =
 
 #[cfg(native_lane)]
 pub(crate) fn load_trainer(id: &str, spec: &LoadSpec) -> gen_core::Result<Box<dyn Trainer>> {
+    refuse_unverified_portable_sources(spec)?;
     media().load_trainer(id, spec)
 }
 
 #[cfg(native_lane)]
 pub(crate) fn load_captioner(id: &str, spec: &LoadSpec) -> gen_core::Result<Box<dyn Captioner>> {
+    refuse_unverified_portable_sources(spec)?;
     media().load_captioner(id, spec)
 }
 
@@ -423,7 +607,19 @@ pub(crate) fn load_image_embedder(
     id: &str,
     spec: &LoadSpec,
 ) -> gen_core::Result<Box<dyn ImageEmbedder>> {
+    refuse_unverified_portable_sources(spec)?;
     media().load_image_embedder(id, spec)
+}
+
+/// SW-6056: the VAE-only MiniMax-H3 RefMod extractor (`minimax_h3_refmod`) from this platform's
+/// catalog.
+#[cfg(native_lane)]
+pub(crate) fn load_refmod_extractor(
+    id: &str,
+    spec: &LoadSpec,
+) -> gen_core::Result<Box<dyn gen_core::RefModExtractor>> {
+    refuse_unverified_portable_sources(spec)?;
+    media().load_refmod_extractor(id, spec)
 }
 
 #[cfg(native_lane)]
@@ -431,6 +627,7 @@ pub(crate) fn load_text_embedder(
     id: &str,
     spec: &LoadSpec,
 ) -> gen_core::Result<Box<dyn TextEmbedder>> {
+    refuse_unverified_portable_sources(spec)?;
     media().load_text_embedder(id, spec)
 }
 
@@ -438,7 +635,213 @@ pub(crate) fn load_for_model_with(
     spec: &TextLoadSpec,
     requirements: &ModelRequirements,
 ) -> gen_core::core_llm::Result<Box<dyn TextLlm>> {
+    refuse_unverified_portable_text_sources(spec)?;
+    let _load_cancel = gen_core::core_llm::install_load_cancel(spec.cancel.clone());
+    spec.verify_source_pins()?;
     text().load_for_model_with(spec, requirements)
+}
+
+// ---------------------------------------------------------------------------
+// Consolidated single-boundary platform facades (`SW-7064` / `LANE-5`)
+// ---------------------------------------------------------------------------
+
+/// Release the active backend's freed-buffer cache in production builds when device cleanup is
+/// permitted. No-op under `cfg(test)` and on builds without a native tensor backend.
+pub(crate) fn clear_backend_cache_for_production() {
+    #[cfg(all(target_os = "macos", not(test)))]
+    if crate::owner_device_cleanup_allowed() {
+        mlx::clear_cache();
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
+    {
+        cuda::release_cuda_backend_cache_after_evict();
+    }
+}
+
+/// Reset the backend's process-global peak-memory high-water mark at job start (macOS/MLX
+/// production only). No-op under `cfg(test)` and on non-MLX builds.
+pub(crate) fn reset_backend_peak_memory_for_production() {
+    #[cfg(all(target_os = "macos", not(test)))]
+    mlx::reset_peak_memory();
+}
+
+/// Read the backend's process-global peak-memory high-water mark in bytes (macOS/MLX production
+/// only). Returns `None` under `cfg(test)` and on non-MLX builds.
+pub(crate) fn backend_peak_memory_bytes_for_production() -> Option<u64> {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        Some(mlx::peak_memory_bytes())
+    }
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        None
+    }
+}
+
+#[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+struct NoopDropGuard;
+
+#[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+impl Drop for NoopDropGuard {
+    fn drop(&mut self) {}
+}
+
+/// Install the per-thread runtime quantization-cache context on Candle/CUDA builds; no-op
+/// elsewhere.
+pub(crate) fn install_quantization_cache_context() -> impl Drop {
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        cuda::install_quantization_cache_context()
+    }
+    #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+    {
+        NoopDropGuard
+    }
+}
+
+/// Host native-execution codec capability rendered from the startup CUDA compute-cap probe
+/// (Candle/CUDA) or dense-only elsewhere.
+pub(crate) fn host_native_execution_capability(
+    compute_cap: Option<f32>,
+) -> sceneworks_core::checkpoint_weight_facts::NativeExecutionCapabilityFact {
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        cuda::host_native_execution_capability(compute_cap)
+    }
+    #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+    {
+        let _ = compute_cap;
+        sceneworks_core::checkpoint_weight_facts::NativeExecutionCapabilityFact::dense_only()
+    }
+}
+
+/// Sorted bespoke memory-route waivers exported by the active runtime bundle (Candle/CUDA) or
+/// empty elsewhere.
+pub(crate) fn bespoke_memory_route_waivers(
+) -> Vec<crate::engine_capability_facts::BespokeMemoryRouteWaiverFact> {
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        cuda::bespoke_memory_route_waivers()
+    }
+    #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+    {
+        Vec::new()
+    }
+}
+
+/// Prefix-KV-cache demand bytes for Qwen-Image 2.1 on the active native runtime, or `None` on
+/// builds without a linked tensor backend.
+pub(crate) fn qwen_image_2_1_prefix_kv_cache_demand_bytes(
+    tier_quant: Option<gen_core::Quant>,
+    width: u32,
+    height: u32,
+    reference_count: u32,
+    negative_branch: bool,
+) -> Option<u64> {
+    #[cfg(native_lane)]
+    {
+        active_backend::qwen_image_2_1_prefix_kv_cache_demand_bytes(
+            tier_quant,
+            width,
+            height,
+            reference_count,
+            negative_branch,
+        )
+    }
+    #[cfg(not(native_lane))]
+    {
+        let _ = (tier_quant, width, height, reference_count, negative_branch);
+        None
+    }
+}
+
+/// Request transient budget bytes for Qwen-Image 2.1 on macOS/MLX, or `None` elsewhere.
+pub(crate) fn qwen_image_2_1_request_transient_budget_bytes(
+    tier_quant: Option<gen_core::Quant>,
+    width: u32,
+    height: u32,
+    reference_count: u32,
+    negative_branch: bool,
+    forced_tile_edge: Option<u32>,
+) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        mlx::qwen_image_2_1_request_transient_budget_bytes(
+            tier_quant,
+            width,
+            height,
+            reference_count,
+            negative_branch,
+            forced_tile_edge,
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (
+            tier_quant,
+            width,
+            height,
+            reference_count,
+            negative_branch,
+            forced_tile_edge,
+        );
+        None
+    }
+}
+
+/// Convert a single-file FLUX.2-klein checkpoint into a diffusers snapshot on the active native
+/// runtime.
+pub(crate) fn convert_flux2_klein_diffusers(
+    source_file: &std::path::Path,
+    base_dir: &std::path::Path,
+    out_dir: &std::path::Path,
+) -> Result<(), String> {
+    #[cfg(native_lane)]
+    {
+        active_backend::convert_flux2_klein_diffusers(source_file, base_dir, out_dir)
+    }
+    #[cfg(not(native_lane))]
+    {
+        none::convert_flux2_klein_diffusers(source_file, base_dir, out_dir)
+    }
+}
+
+#[cfg(native_lane)]
+pub(crate) fn minimax_h3_vae_tile() -> (u64, u64) {
+    active_backend::minimax_h3_vae_tile()
+}
+
+#[cfg(native_lane)]
+pub(crate) fn validate_ltx25_training_request(
+    engine_id: &str,
+    request: &gen_core::TrainingRequest,
+) -> crate::WorkerResult<()> {
+    active_backend::validate_ltx25_training_request(engine_id, request)
+}
+
+#[cfg(native_lane)]
+pub(crate) fn normalize_training_cfg(value: &str) -> String {
+    active_backend::normalize_training_cfg(value)
+}
+
+#[cfg(native_lane)]
+pub(crate) fn validate_new_family_training_request(
+    label: &str,
+    normalized: &gen_core::TrainingRequest,
+) -> crate::WorkerResult<()> {
+    active_backend::validate_new_family_training_request(label, normalized)
+}
+
+#[cfg(native_lane)]
+pub(crate) fn load_krea_tokenizer(root: &std::path::Path) -> Result<KreaTokenizer, String> {
+    active_backend::load_krea_tokenizer(root)
+}
+
+#[cfg(native_lane)]
+pub(crate) fn load_iris_depth_estimator(
+    spec: &LoadSpec,
+) -> gen_core::Result<Box<dyn gen_core_iris::depth::IrisDepthEstimator>> {
+    active_backend::load_iris_depth_estimator(spec)
 }
 
 /// Every plan row on `lane` must resolve through the shipped registry to a weights-free provider
@@ -494,16 +897,53 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
         })
         .to_owned();
     let lane_default_rung = lane_default_rung.as_str();
+    // SW-F363: the engines that stage every request whatever rung is selected. Their rows record
+    // the staged composition they render, which makes a staged override legitimate for them; on
+    // MLX each listed provider's registered descriptor must carry the engine's own flag. (Candle
+    // descriptors publish no such flag, so the Candle half is the declaration's word.)
+    let always_stage: Vec<String> = lane_defaults["enginesThatAlwaysStage"][lane]
+        .as_array()
+        .map(|providers| {
+            providers
+                .iter()
+                .filter_map(|provider| provider.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    if lane == "mlx" {
+        for provider in &always_stage {
+            let descriptor = registry
+                .generators()
+                .map(|registration| (registration.descriptor)())
+                .find(|descriptor| descriptor.id == provider.as_str())
+                .unwrap_or_else(|| {
+                    panic!("{provider} is declared always-staging but not registered")
+                });
+            assert!(
+                descriptor
+                    .capabilities
+                    .unconditionally_engages_staged_residency,
+                "{provider} is declared always-staging on mlx but its descriptor does not say so"
+            );
+        }
+    }
+    let mut engine_staged = 0_usize;
     let mut checked = 0_usize;
     let mut overridden = 0_usize;
     let mut forced = 0_usize;
 
+    let mut optimized_rows = 0_usize;
     for (key, row) in anchors.iter() {
+        // SW-F363: an optional fourth segment names one of the cell's regime anchors.
         let coordinates: Vec<&str> = key.split(':').collect();
-        let [_model_id, tier, backend] = coordinates.as_slice() else {
-            panic!("anchor key {key} must be <modelId>:<tier>:<backend>")
+        let (tier, backend, regime) = match coordinates.as_slice() {
+            [_model_id, tier, backend] => (*tier, *backend, None),
+            [_model_id, tier, backend, regime @ ("resident" | "resident_large" | "optimized" | "lora")] => {
+                (*tier, *backend, Some(*regime))
+            }
+            _ => panic!("anchor key {key} must be <modelId>:<tier>:<backend>[:<regime>]"),
         };
-        if *backend != lane {
+        if backend != lane {
             continue;
         }
         let provider = row["provider"].as_str().expect("anchor provider");
@@ -517,23 +957,51 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             }
         };
 
-        let mut spec = LoadSpec::new(WeightsSource::Dir(std::path::PathBuf::from("fixture")))
+        let override_rung = row["strategy"]["rung"].as_str();
+        let planned_rung = override_rung.unwrap_or(lane_default_rung);
+        let supports_sequential_offload = registry
+            .generators()
+            .map(|registration| (registration.descriptor)())
+            .find(|descriptor| descriptor.id == provider)
+            .is_some_and(|descriptor| descriptor.capabilities.supports_sequential_offload);
+
+        let mut base_spec = LoadSpec::new(WeightsSource::Dir(std::path::PathBuf::from("fixture")))
             .with_load_shape(load_shape);
-        let quant = match *tier {
+        let quant = match tier {
             "q4" => Some(gen_core::Quant::Q4),
             "q8" => Some(gen_core::Quant::Q8),
             "fp8r" => Some(gen_core::Quant::Fp8Rowwise),
             "nvfp4" => Some(gen_core::Quant::Nvfp4),
             "bf16" => None,
+            "fp8" | "nf4" | "int8-convrot"
+                if provider == "ideogram_4_6_dev" && lane == "candle" =>
+            {
+                None
+            }
             other => panic!("planned {lane} lane {provider}/{mode} names unknown tier {other}"),
         };
         if let Some(quant) = quant {
-            spec = spec.with_quant(quant);
+            base_spec = base_spec.with_quant(quant);
+        }
+        if provider == "ideogram_4_6_dev" {
+            let components: &[&str] = match tier {
+                "q4" | "q8" => &["text_encoder", "transformer"],
+                "fp8" => &["ideogram_4_6_fp8_snapshot"],
+                "nf4" => &["ideogram_4_6_nf4_snapshot"],
+                "int8-convrot" => &["ideogram_4_6_convrot_snapshot"],
+                _ => &[],
+            };
+            for component in components {
+                base_spec = base_spec.with_component(
+                    *component,
+                    WeightsSource::Dir(std::path::PathBuf::from("fixture").join(component)),
+                );
+            }
         }
         match overlay {
             "none" => {}
             "control:1" => {
-                spec = spec.with_control(WeightsSource::File(std::path::PathBuf::from(
+                base_spec = base_spec.with_control(WeightsSource::File(std::path::PathBuf::from(
                     "fixture-control",
                 )));
             }
@@ -542,7 +1010,7 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             // ahead of any user adapters (`image_jobs/qwen.rs`), which is exactly the shape
             // the memory adapter's Lightning arm builds.
             "lora" => {
-                spec = spec.with_adapters(vec![gen_core::AdapterSpec::new(
+                base_spec = base_spec.with_adapters(vec![gen_core::AdapterSpec::new(
                     std::path::PathBuf::from("fixture-lora.safetensors"),
                     1.0,
                     gen_core::AdapterKind::Lora,
@@ -554,7 +1022,7 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             // (`image_jobs/pulid.rs::pulid_identity_weights`). All three slots are required by
             // the loader, so a fixture must fill all three or the contract builder refuses.
             "identity" => {
-                spec.identity = Some(gen_core::IdentityWeights {
+                base_spec.identity = Some(gen_core::IdentityWeights {
                     encoder: Some(WeightsSource::File(std::path::PathBuf::from(
                         "fixture-identity-encoder",
                     ))),
@@ -572,25 +1040,15 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
             ),
         }
 
-        // sc-22729: a BESPOKE provider registers no `ModelDescriptor` and no memory-strategy
-        // registration at all (`mlx_gen_catalog::BESPOKE_UTILITY_CRATES` lists `instantid`), so
-        // there is no weights-free REGISTRY contract for this guard to resolve — the adapter arm
-        // calls the crate's own `InstantId::load_with_memory_context`, which needs resolved paths,
-        // not a fixture `LoadSpec`. Skipping silently would let a genuinely registered provider
-        // take the same exit and lose its coverage, so the absence is ASSERTED here rather than
-        // assumed, and the lane is not counted toward `checked`.
-        //
-        // sc-22738: the Candle catalog registers no descriptor named `instantid`, `pulid` or
-        // `pulid_flux` either (`candle-gen-catalog`: "PuLID is a plain struct the worker drives");
-        // `image_jobs/pulid_candle.rs` builds its contract from resolved paths through
-        // `runtime_cuda::providers::pulid::memory_strategy::provider_contract` and prices it via
-        // `evaluate_shared_bespoke_image`, which is the bespoke seam this walk cannot reach
-        // weights-free.
-        const BESPOKE_PROVIDERS: [(&str, &str); 3] = [
-            ("mlx", "instantid"),
-            ("candle", "instantid"),
-            ("candle", "pulid_flux"),
-        ];
+        // sc-22729: InstantID registers no memory-strategy registration in the shared registry
+        // yet; its adapter drives `InstantId::load_with_memory_context` from resolved paths rather
+        // than a weights-free fixture `LoadSpec`. Skipping silently would let a genuinely
+        // registered provider take the same exit and lose its coverage, so the absence is ASSERTED
+        // here rather than assumed, and the lane is not counted toward `checked`.
+        // (Candle PuLID-FLUX now publishes a registered memory-strategy contract under ENG-7 /
+        // SW-6982 and is verified by the normal weights-free path below.)
+        const BESPOKE_PROVIDERS: [(&str, &str); 2] =
+            [("mlx", "instantid"), ("candle", "instantid")];
         if BESPOKE_PROVIDERS.contains(&(lane, provider)) {
             assert!(
                 registry
@@ -612,33 +1070,37 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
                      the shipped runtime registry"
                 )
             });
-        // sc-22736: a provider publishes its weights-free contract on exactly ONE of two seams,
-        // and the registry builder refuses both at once ("has both a contract-surface fixture and
-        // a resident-only witness"). A route with no optimized surface — SCAIL-2 on both lanes —
-        // publishes the typed RESIDENT-ONLY WITNESS instead of a fixture, and it is the same
-        // weights-free builder; reading only the fixture seam skipped it and fell through to the
-        // normal registration, whose builder opens the artifact and fails with the snapshot's own
-        // io error.
-        let weights_free = registry
-            .memory_contract_fixture_registrations()
-            .find(|fixture| fixture.provider_id == provider)
-            .map(|fixture| fixture.contract)
-            .or_else(|| {
-                registry
-                    .resident_only_memory_contract_registrations()
-                    .find(|witness| witness.provider_id == provider)
-                    .map(|witness| witness.contract)
-            });
-        let contract = match weights_free {
-            Some(build) => build(&spec),
-            None => (registration.contract)(&spec),
-        }
-        .unwrap_or_else(|error| {
-            panic!(
-                "planned {lane} lane {provider}/{mode} cannot build a weights-free memory \
-                 contract: {error}"
-            )
-        });
+        // Mirror `sceneworks-memory-adapter::registered_route::offload_policy_for_strategy`:
+        // routes declaring `RouteStagedResidencyMode::FromResidencySurface` (e.g. LTX-2.5 / LTX-2.3
+        // Candle after SW-F398) expose staged residency when loaded with `OffloadPolicy::Sequential`.
+        let spec_for_rung = |rung: &str| {
+            let mut spec = base_spec.clone();
+            if rung != "resident" && supports_sequential_offload {
+                spec = spec.with_offload_policy(gen_core::OffloadPolicy::Sequential);
+            }
+            spec
+        };
+        let derive_contract = |spec: &LoadSpec| {
+            // SW-7013 / ENG-13: derive weights-free contracts straight from RouteRecord metadata
+            // (`structure.memory_contract`), keeping a production registration check when absent.
+            registry
+                .weights_free_memory_contract(provider, spec)
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "planned {lane} lane {provider}/{mode} failed weights-free contract derivation: \
+                         {error}"
+                    )
+                })
+                .unwrap_or_else(|| {
+                    (registration.contract)(spec).unwrap_or_else(|error| {
+                        panic!(
+                            "planned {lane} lane {provider}/{mode} cannot build a weights-free memory \
+                             contract: {error}"
+                        )
+                    })
+                })
+        };
+        let contract = derive_contract(&spec_for_rung(planned_rung));
 
         assert_eq!(
             contract.provider_id, provider,
@@ -675,16 +1137,47 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
         // EXECUTES. `validate_selection` is the production refusal the adapter hits after the load;
         // asking it here, weights-free, is what makes every planned cell non-vacuous rather than
         // three of them unrunnable by construction.
-        let override_rung = row["strategy"]["rung"].as_str();
-        let planned_rung = override_rung.unwrap_or(lane_default_rung);
         let as_strategy = |rung: &str| match rung {
             "resident" => MemoryStrategy::Resident,
             "staged_residency" => MemoryStrategy::StagedResidency,
+            // SW-F363: only an `optimized` regime row may select a bounded rung.
+            "bounded_decode" if regime == Some("optimized") => MemoryStrategy::BoundedDecode,
+            "bounded_attention" if regime == Some("optimized") => MemoryStrategy::BoundedAttention,
+            "bounded_transformer_residency" if regime == Some("optimized") => {
+                MemoryStrategy::BoundedTransformerResidency
+            }
             other => panic!("{key}: plans a rung an anchor may not plan: {other}"),
+        };
+        // The row's one exact parameter tuple (SW-F363) — the `planned.strategy.parameters` the
+        // adapter reads — so a bounded rung is validated at the values it will execute.
+        let planned_parameters = &row["strategy"]["parameters"];
+        let parameter = |name: &str| {
+            planned_parameters[name].as_u64().map(|value| {
+                u32::try_from(value).unwrap_or_else(|_| panic!("{key}: {name} exceeds u32"))
+            })
+        };
+        let parameters = gen_core::MemoryStrategyParameters {
+            stage_residency: planned_parameters["stageResidency"].as_bool(),
+            decode_tile_edge: parameter("decodeTileEdge"),
+            decode_overlap: parameter("decodeOverlap"),
+            attention_chunk_size: parameter("attentionChunkSize"),
+            transformer_window_size: parameter("transformerWindowSize"),
+            transformer_window_component: match planned_parameters["transformerWindowComponent"]
+                .as_str()
+            {
+                None => None,
+                Some("dit") => Some(gen_core::TransformerComponent::Dit),
+                Some("both") => Some(gen_core::TransformerComponent::Both),
+                Some(other) => panic!("{key}: unknown transformerWindowComponent {other}"),
+            },
         };
         let selection_for = |strategy: MemoryStrategy| MemorySelection {
             strategy,
-            parameters: gen_core::MemoryStrategyParameters::default(),
+            parameters: if strategy == as_strategy(planned_rung) {
+                parameters
+            } else {
+                gen_core::MemoryStrategyParameters::default()
+            },
             tier: gen_core::MemoryNumericTier {
                 precision: gen_core::Precision::Bf16,
                 quant,
@@ -699,7 +1192,63 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
                  the anchor would fail at `contract.validate_selection` on every attempt: {error}"
             )
             });
-        // An override is DERIVED, never picked (sc-22734, sc-22736): a row may move off the lane
+        // SW-F363: the regime rows state their composition rather than inheriting it, so the
+        // forced-override rule below is not theirs. A `resident` row is the resident composition
+        // (validated above); an `optimized` row must engage EVERY rung this contract implements
+        // at the row's load shape — "fully optimized" is the contract's answer, not the plan's —
+        // and attest exactly that set.
+        // A `resident_large` row is the resident composition measured at a larger size.
+        if let Some(regime @ ("resident" | "resident_large" | "optimized")) = regime {
+            if regime == "optimized" {
+                let engaged = contract
+                    .engaged_composition_for_selection(&selection_for(as_strategy(planned_rung)));
+                let implemented: Vec<MemoryStrategy> = MemoryStrategy::ALL
+                    .into_iter()
+                    .filter(|rung| {
+                        matches!(
+                            contract
+                                .capability(*rung)
+                                .map(|capability| &capability.support),
+                            Some(gen_core::MemoryStrategySupport::Implemented)
+                        )
+                    })
+                    .collect();
+                assert_eq!(
+                    engaged, implemented,
+                    "{key}: an optimized anchor engages every rung the {provider} contract \
+                     implements at {load_shape:?}"
+                );
+                let planned_engaged: Vec<MemoryStrategy> = row["strategy"]["engagedRungs"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("{key}: an optimized row states engagedRungs"))
+                    .iter()
+                    .map(|rung| as_strategy(rung.as_str().expect("rung name")))
+                    .collect();
+                assert_eq!(
+                    planned_engaged, engaged,
+                    "{key}: the planned engaged set is the one the contract attests"
+                );
+                optimized_rows += 1;
+            }
+            checked += 1;
+            continue;
+        }
+        // Ideogram 4.6 Dev explicitly measures the resident and fully optimized compositions.
+        // The optimized row has its own contract check above.
+        if provider == sceneworks_core::image_request::ideogram46::ID {
+            assert_eq!(
+                planned_rung, "resident",
+                "{key}: the Dev base measures resident"
+            );
+            assert!(
+                anchors.contains_key(&format!("{key}:optimized")),
+                "{key}: the Dev base requires its paired optimized endpoint"
+            );
+            checked += 1;
+            overridden += usize::from(override_rung.is_some());
+            continue;
+        }
+        // For other base rows an override is derived (sc-22734, sc-22736): a row may move off the lane
         // default only because the contract refuses that default — SenseNova classifies
         // `StagedResidency` structurally not applicable, Candle SCAIL-2 implements `Resident`
         // alone — so an override that names a rung other than the default is legitimate exactly
@@ -708,8 +1257,14 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
         if override_rung.is_some() {
             overridden += 1;
         }
-        if planned_rung != lane_default_rung {
-            let default_refused = contract
+        if planned_rung != lane_default_rung
+            && planned_rung == "staged_residency"
+            && always_stage.iter().any(|staged| staged == provider)
+        {
+            engine_staged += 1;
+        } else if planned_rung != lane_default_rung {
+            let default_contract = derive_contract(&spec_for_rung(lane_default_rung));
+            let default_refused = default_contract
                 .validate_selection(&selection_for(as_strategy(lane_default_rung)))
                 .is_err();
             assert!(
@@ -745,6 +1300,16 @@ pub(crate) fn every_planned_lane_row_resolves_a_weights_free_contract_implementi
         overridden > 0,
         "{lane}: the plan exercises the strategy override at least once"
     );
+    if lane == "mlx" {
+        assert!(
+            engine_staged > 0,
+            "mlx: the always-staging declaration is exercised by at least one staged row"
+        );
+    }
+    assert!(
+        optimized_rows > 0,
+        "{lane}: the plan carries at least one fully optimized regime anchor (SW-F363)"
+    );
 }
 
 #[cfg(test)]
@@ -753,13 +1318,15 @@ mod tests {
     #[test]
     fn every_shipped_partial_component_floor_table_uses_the_provider_entry_rule() {
         use gen_core::Quant;
-        let mut partial_tables = 0;
-        for registration in crate::inference_runtime::media().generators() {
+        let mut registrations = super::media().generators().peekable();
+        assert!(
+            registrations.peek().is_some(),
+            "the native media bundle must register providers"
+        );
+        let mut floor_providers = Vec::new();
+        for registration in registrations {
             let descriptor = (registration.descriptor)();
             let floors = descriptor.capabilities.component_precision_floors;
-            if floors.is_empty() {
-                continue;
-            }
             for selected in [
                 None,
                 Some(Quant::Q4),
@@ -772,19 +1339,24 @@ mod tests {
                     .copied()
                     .filter(|floor| selected.is_some_and(|tier| floor.applies_to(tier)))
                     .collect();
-                if expected.len() != floors.len() {
-                    partial_tables += 1;
-                }
                 assert_eq!(
                     sceneworks_core::memory_contracts::active_component_floors(floors, selected),
-                    expected
+                    expected,
+                    "component floors for {} at {selected:?}",
+                    descriptor.id
                 );
             }
+            if !floors.is_empty() {
+                floor_providers.push(descriptor.id);
+            }
         }
-        assert!(
-            partial_tables > 0,
-            "linked bundle must exercise its real floor declarations"
-        );
+        floor_providers.sort_unstable();
+        let expected: &[&str] = if cfg!(target_os = "macos") {
+            &["wan2_2_ti2v_5b"]
+        } else {
+            &[]
+        };
+        assert_eq!(floor_providers.as_slice(), expected);
     }
 
     /// The candle half of sc-18408 item (d) / sc-22736: every candle plan row resolves a
@@ -858,5 +1430,138 @@ mod tests {
             assert_eq!(media_count, 0);
             assert_eq!(super::text().registrations().len(), 0);
         }
+    }
+
+    #[tokio::test]
+    async fn cancel_flag_is_unified_between_gen_core_and_core_llm() {
+        assert_eq!(
+            std::any::TypeId::of::<gen_core::CancelFlag>(),
+            std::any::TypeId::of::<gen_core::core_llm::CancelFlag>()
+        );
+        let media_flag = gen_core::CancelFlag::new();
+        let llm_flag: gen_core::core_llm::CancelFlag = media_flag.to_llm();
+        assert!(std::sync::Arc::ptr_eq(
+            media_flag.as_arc(),
+            llm_flag.as_arc()
+        ));
+
+        let handle = tokio::task::spawn_blocking(|| ());
+        let mut guard = crate::progress::CancelJoinGuard::new(llm_flag.clone(), handle);
+        guard.cancel_and_join().await;
+        assert!(media_flag.is_cancelled());
+        assert!(llm_flag.is_cancelled());
+    }
+
+    #[test]
+    fn text_load_spec_enforces_load_cancel_and_portable_source_pins() {
+        use gen_core::core_llm::{
+            CancelFlag, LoadSpec as TextLoadSpec, ModelRequirements, PreparedSourcePins,
+            SourceSeal, WeightsSource,
+        };
+        use sceneworks_core::model_artifacts::local_preference::{
+            prefer_portable_snapshots, LocalArtifactOverlayEntry,
+        };
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let snapshot = dir
+            .path()
+            .join("hub/models--eng14-test--llm-boundary/snapshots/1111111111111111111111111111111111111111");
+        let verified_dir = snapshot.join("q8");
+        let unverified_dir = snapshot.join("q4");
+        let outside_dir = dir.path().join("unscoped-local");
+        std::fs::create_dir_all(&verified_dir).expect("create verified dir");
+        std::fs::create_dir_all(&unverified_dir).expect("create unverified dir");
+        std::fs::create_dir_all(&outside_dir).expect("create outside dir");
+        let verified_file = verified_dir.join("model.safetensors");
+        let unverified_file = unverified_dir.join("model.safetensors");
+        let outside_file = outside_dir.join("model.safetensors");
+        std::fs::write(&verified_file, b"verified-weights").expect("write verified");
+        std::fs::write(&unverified_file, b"unverified-weights").expect("write unverified");
+        std::fs::write(&outside_file, b"local-weights").expect("write outside");
+
+        // Pre-canceled load fails closed with Error::Canceled before selection or weight reads.
+        let canceled = CancelFlag::new();
+        canceled.cancel();
+        let err = super::load_for_model_with(
+            &TextLoadSpec::from_weights_source(WeightsSource::Dir(outside_dir.clone()))
+                .with_cancel(canceled),
+            &ModelRequirements::default(),
+        )
+        .err()
+        .expect("pre-canceled TextLoadSpec must abort before provider load");
+        assert!(
+            matches!(err, gen_core::core_llm::Error::Canceled),
+            "expected Error::Canceled, got {err:?}"
+        );
+
+        // Local unpinned path outside any portable overlay passes source checks.
+        let local_spec = TextLoadSpec::dense(outside_dir.to_string_lossy().into_owned());
+        assert!(super::refuse_unverified_portable_text_sources(&local_spec).is_ok());
+        assert!(local_spec.verify_source_pins().is_ok());
+
+        // Under a portable overlay for `eng14-test/llm-boundary`, verified files pass while
+        // sibling unverified paths in primary/companion slots are refused before loading.
+        let _portable = prefer_portable_snapshots(vec![LocalArtifactOverlayEntry {
+            repository: "eng14-test/llm-boundary".to_owned(),
+            revision: "1111111111111111111111111111111111111111".to_owned(),
+            snapshot_root: snapshot,
+            files: vec!["q8/model.safetensors".into()],
+        }])
+        .expect("install portable overlay");
+
+        let ok_spec = TextLoadSpec::from_weights_source(WeightsSource::Dir(verified_dir.clone()));
+        assert!(super::refuse_unverified_portable_text_sources(&ok_spec).is_ok());
+
+        let mut unverified_pins = PreparedSourcePins::prepared();
+        unverified_pins
+            .insert(SourceSeal::pin(&verified_file).expect("seal verified file"))
+            .expect("insert verified seal");
+        unverified_pins
+            .insert(SourceSeal::pin(&unverified_file).expect("seal unverified file"))
+            .expect("insert unverified seal");
+        unverified_pins.finalize();
+
+        for bad_spec in [
+            TextLoadSpec::from_weights_source(WeightsSource::Dir(unverified_dir.clone())),
+            TextLoadSpec::dense(verified_dir.to_string_lossy().into_owned())
+                .with_draft(unverified_dir.to_string_lossy().into_owned()),
+            TextLoadSpec::dense(verified_dir.to_string_lossy().into_owned())
+                .with_mtp_head(unverified_file.to_string_lossy().into_owned()),
+            TextLoadSpec::dense(verified_dir.to_string_lossy().into_owned())
+                .with_projector(unverified_file.to_string_lossy().into_owned()),
+            TextLoadSpec::dense(verified_dir.to_string_lossy().into_owned())
+                .with_adapter(unverified_file.to_string_lossy().into_owned()),
+            TextLoadSpec::from_weights_source(WeightsSource::File(verified_file.clone()))
+                .with_prepared_pins(unverified_pins),
+        ] {
+            let refusal = super::load_for_model_with(&bad_spec, &ModelRequirements::default())
+                .err()
+                .expect("unverified portable TextLoadSpec path must be refused");
+            assert!(
+                refusal
+                    .to_string()
+                    .contains("is not among the files this route verified"),
+                "expected portable binding refusal, got {refusal}"
+            );
+        }
+
+        // SourceSeal attached to TextLoadSpec must match loader path (verified before provider load).
+        let mismatched_seal =
+            SourceSeal::pin(&outside_file).expect("seal unrelated file for mismatch check");
+        let mismatch_spec = TextLoadSpec::from_weights_source(WeightsSource::File(verified_file))
+            .with_source_seal(mismatched_seal);
+        let err = super::load_for_model_with(&mismatch_spec, &ModelRequirements::default())
+            .err()
+            .expect(
+                "mismatched SourceSeal on TextLoadSpec must fail verify_source_pins before load",
+            );
+        assert!(
+            matches!(
+                err,
+                gen_core::core_llm::Error::Unsupported(ref msg)
+                    if msg.contains("source_seal path mismatch")
+            ),
+            "expected source_seal path mismatch error, got {err:?}"
+        );
     }
 }

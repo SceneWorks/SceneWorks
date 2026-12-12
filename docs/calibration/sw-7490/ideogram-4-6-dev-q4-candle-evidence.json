@@ -1,0 +1,311 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "ideogram-ai/Ideogram-4.6-dev",
+        "resolvedRevision": "3293483fef40536b15b2edbb9696ecb870432493",
+        "variant": "q4"
+      },
+      "backend": "candle",
+      "calibrationFingerprint": "ideogram4-candle-request-scoped-staged-residency-v1-4.6-dev-q4",
+      "capturedAt": "2026-12-11T16:29:00Z",
+      "coTenantCensus": {
+        "admission": "fits",
+        "coTenants": [],
+        "freeBytes": 101114183680,
+        "gpu": "1",
+        "observedAt": "2026-12-11T16:27:54.376Z",
+        "requirementBytes": null,
+        "requirementSource": "no packaged anchor or manifest memory figure",
+        "reserveBytes": 2147483648,
+        "schemaVersion": 1,
+        "totalBytes": 102641958912,
+        "usedBytes": 1058013184,
+        "utilizationPercent": 0
+      },
+      "diagnostics": {
+        "adapter": "memory-candle-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningDevicePeakDelta",
+            "unit": "bytes",
+            "value": 19651362816
+          },
+          {
+            "name": "denoiseDevicePeakDelta",
+            "unit": "bytes",
+            "value": 13851688960
+          },
+          {
+            "name": "decodeDevicePeakDelta",
+            "unit": "bytes",
+            "value": 18278776832
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 19651362816
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "ideogram46CanvasWidth",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46CanvasHeight",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46DeliveredWidth",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46DeliveredHeight",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Reference0OriginalWidth",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Reference0OriginalHeight",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Reference0SnappedWidth",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Reference0SnappedHeight",
+            "unit": "pixels",
+            "value": 1024
+          },
+          {
+            "name": "ideogram46Images",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "ideogram46Snapback",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "ideogram46FramedTextTokens",
+            "unit": "count",
+            "value": 18
+          },
+          {
+            "name": "ideogram46NativeDigest0",
+            "unit": "count",
+            "value": 906844053
+          },
+          {
+            "name": "ideogram46NativeDigest1",
+            "unit": "count",
+            "value": 3821405427
+          },
+          {
+            "name": "ideogram46NativeDigest2",
+            "unit": "count",
+            "value": 1373835537
+          },
+          {
+            "name": "ideogram46NativeDigest3",
+            "unit": "count",
+            "value": 3684535220
+          },
+          {
+            "name": "ideogram46NativeDigest4",
+            "unit": "count",
+            "value": 2450501380
+          },
+          {
+            "name": "ideogram46NativeDigest5",
+            "unit": "count",
+            "value": 3001886539
+          },
+          {
+            "name": "ideogram46NativeDigest6",
+            "unit": "count",
+            "value": 2319737786
+          },
+          {
+            "name": "ideogram46NativeDigest7",
+            "unit": "count",
+            "value": 2891568486
+          },
+          {
+            "name": "ideogram46LoadPeak",
+            "unit": "bytes",
+            "value": 512753664
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sw-7490-candle-q4-1024-seed16402-step12",
+      "hardware": {
+        "computeCapability": "12.0",
+        "deviceId": "1",
+        "driverVersion": "621.47",
+        "memoryBytes": 102641958912,
+        "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+        "probe": "C:\\WINDOWS\\System32\\nvidia-smi.exe selected through CUDA_VISIBLE_DEVICES",
+        "runtimeVersion": "12.9"
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-7d28a6f01b2bf2754b6e",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "ideogram-ai/Ideogram-4.6-dev@3293483fef40536b15b2edbb9696ecb870432493:q4",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-3d2ba565d554d0a95397",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 19651362816,
+          "allocatorBytes": 19651362816,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 18278776832,
+          "allocatorBytes": 18278776832,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 13851688960,
+          "allocatorBytes": 13851688960,
+          "reclaimableBytes": 0
+        },
+        "overall": {
+          "activeBytes": 19651362816,
+          "allocatorBytes": 19651362816,
+          "reclaimableBytes": 0
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 20669530112,
+        "decode": 19193135104,
+        "denoise": 14562623488,
+        "overall": 20669530112
+      },
+      "quality": {
+        "contract": "registered route deterministic RGB comparison against warm repeat",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 2
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "8c3dda0d8a7e034261e0cc9ed2fb362e31832b6c8552d9ce9609172b551eb940",
+          "dirty": false,
+          "revision": "ebf7a81e35e8c360f48915cda9ef4528a2f760cf"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:77918061e4d4c3d14e369309132f49787222a0ba",
+          "revision": "3b607b29978dfd2989426839e0ad06443548af42"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 20669530112,
+          "name": "exact_fit",
+          "predictedBytes": 20669530112,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "identical-input warm repeat matched measured RGB output within determinism thresholds",
+          "result": "passed"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route ideogram_4_6_dev (edit_image) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "edit_image",
+        "modelId": "ideogram_4_6_dev",
+        "overlay": "none",
+        "provider": "ideogram_4_6_dev",
+        "referenceCount": 1,
+        "tier": "q4"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

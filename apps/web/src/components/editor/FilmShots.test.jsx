@@ -76,6 +76,23 @@ async function render(props = {}) {
 }
 
 describe("FilmShots", () => {
+  it("searches the shared LoRA list and adds a compatible adapter to the custom plan", async () => {
+    await render();
+    await act(async () => [...container.querySelectorAll("details summary")].find((node) => node.textContent.startsWith("Advanced video and budget settings")).click());
+    const addButton = () => [...container.querySelectorAll("button")].find((node) => node.textContent === "Add LoRA");
+    await act(async () => addButton().click());
+    const search = container.querySelector("input[type='search']");
+    expect(search).toBeTruthy();
+    await act(async () => change(search, "TURBO"));
+    expect(container.querySelector(".lora-pick-row").textContent).toContain("Turbo");
+    await act(async () => container.querySelector(".lora-pick-row").click());
+    expect(latest.draft.productionPlan.model.loras).toEqual(["turbo"]);
+    expect(latest.draft.renderRegime).toBe("custom");
+    expect(container.querySelector("input[type='search']")).toBeNull();
+    await act(async () => addButton().click());
+    expect(container.querySelector(".lora-pick-row")).toBeNull();
+  });
+
   it("edits conditioning, intent, dialogue placement and dependencies while reordering a subset", async () => {
     await render();
     const second = [...container.querySelectorAll(".ve-film-shot-list button")].find((button) => button.textContent.includes("SH020"));
@@ -129,12 +146,12 @@ describe("FilmShots", () => {
   it("shows field findings, effective settings and recorded refinement identity", async () => {
     const compiled = {
       requests: [{ shotId: "SH010", model: "minimax_h3", width: 576, height: 320, fps: 24, durationSeconds: 5.1667, mode: "text_to_video", referenceRoles: [], effectiveSteps: 4, loras: ["turbo"], promptSource: "refined" }],
-      planner: { executions: [{ jobId: "job_1", provider: "native", model: "Qwen/Qwen3.6-27B", thinkingMode: "enabled", targetVideoModelId: "minimax_h3" }] },
+      planner: { executions: [{ jobId: "job_1", provider: "native", model: "huihui-ai/Huihui-Qwen3.8-27B-abliterated", thinkingMode: "enabled", targetVideoModelId: "minimax_h3" }] },
     };
     await render({ compiled, findings: [{ shotId: "SH010", field: "prompt", message: "prompt is required" }] });
     expect(container.textContent).toContain("prompt is required");
     expect(container.textContent).toContain("576×320");
-    expect(container.textContent).toContain("Qwen/Qwen3.6-27B");
+    expect(container.textContent).toContain("huihui-ai/Huihui-Qwen3.8-27B-abliterated");
     expect(container.textContent).toContain("target minimax_h3");
   });
 

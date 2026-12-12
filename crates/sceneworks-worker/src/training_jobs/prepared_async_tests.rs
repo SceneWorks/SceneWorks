@@ -114,30 +114,73 @@ async fn stub(gate: Arc<Gate>) -> (String, tokio::task::JoinHandle<()>) {
     (url, server)
 }
 
-fn fixture() -> (tempfile::TempDir, Settings, TrainingPlan, Vec<u8>) {
+fn fixture() -> (
+    tempfile::TempDir,
+    sceneworks_core::hf_home::test_support::CacheRootGuard,
+    Settings,
+    TrainingPlan,
+    Vec<u8>,
+) {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().canonicalize().unwrap();
+    let cache = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+        data.clone(),
+        data.join("cache/source-library"),
+    );
     let settings = super::tests::test_settings(&data);
     let dataset = data.join("datasets/ds-1");
     std::fs::create_dir_all(&dataset).unwrap();
-    let bytes = b"literal prepared input bytes; no tensor or learned work".repeat(2500);
+    let bytes = tiny_ltx25_prepared_pack();
     let source = dataset.join("prepared.safetensors");
     std::fs::write(&source, &bytes).unwrap();
     let image = dataset.join("item.png");
     std::fs::write(&image, b"inert image placeholder").unwrap();
     let mut plan = super::tests::plan_json(
         &data,
-        "z_image_lora",
-        "z_image_turbo",
+        "ltx_mlx_lora",
+        "ltx_2_5",
         "lora",
         &[image.to_str().unwrap(), image.to_str().unwrap()],
     );
+    // The prepared bundle is an LTX-2.5 input, the only target whose plan keeps it (SW-7508).
+    plan["config"]["advanced"]["ltxWorkflow"] = json!("t2v_lora");
     for item in plan["dataset"]["items"].as_array_mut().unwrap() {
         item["ltxPreparedBundlePath"] = json!("prepared.safetensors");
         item["ltxPreparedBundleSize"] = json!(bytes.len());
         item["ltxPreparedBundleSha256"] = json!(format!("{:x}", Sha256::digest(&bytes)));
     }
-    (dir, settings, serde_json::from_value(plan).unwrap(), bytes)
+    (
+        dir,
+        cache,
+        settings,
+        serde_json::from_value(plan).unwrap(),
+        bytes,
+    )
+}
+
+/// A tiny LTX-2.5 prepared pack (one T2V video latent + matching audio latent): the shape-only
+/// contract the descriptor-only LTX-2.5 validator reads, as the engine's own weights-free
+/// conformance test writes it.
+fn tiny_ltx25_prepared_pack() -> Vec<u8> {
+    let total_bytes = 512 + 8 * 16 * std::mem::size_of::<f32>();
+    let header = json!({
+        "__metadata__": {
+            "schemaVersion": "ltx-prepared-v1",
+            "videoShape": "[1,128,1,1,1]",
+            "audioShape": "[1,8,1,16]",
+            "fps": "24"
+        },
+        "video_latents": {"dtype": "F32", "shape": [1, 128, 1, 1, 1], "data_offsets": [0, 512]},
+        "audio_latents": {"dtype": "F32", "shape": [1, 8, 1, 16], "data_offsets": [512, total_bytes]}
+    });
+    let mut header = serde_json::to_vec(&header).unwrap();
+    while !header.len().is_multiple_of(8) {
+        header.push(b' ');
+    }
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend(header);
+    bytes.resize(bytes.len() + total_bytes, 0);
+    bytes
 }
 
 fn inert_preflight(
@@ -303,7 +346,7 @@ async fn copy_and_hash_leave_runtime_live_and_preserve_exact_snapshot_and_contex
         PreparedBundleCheckpoint::Copy,
         PreparedBundleCheckpoint::Verify,
     ] {
-        let (_dir, mut settings, plan, bytes) = fixture();
+        let (_dir, _cache, mut settings, plan, bytes) = fixture();
         let gate = Gate::new(Mode::Success);
         let (url, server) = stub(gate.clone()).await;
         settings.api_url = url;
@@ -355,7 +398,7 @@ async fn cancellation_and_heartbeat_failure_wait_for_copy_then_cleanup_without_l
             PreparedBundleCheckpoint::Copy,
             PreparedBundleCheckpoint::Verify,
         ] {
-            let (_dir, mut settings, plan, bytes) = fixture();
+            let (_dir, _cache, mut settings, plan, bytes) = fixture();
             let gate = Gate::new(mode);
             let (url, server) = stub(gate.clone()).await;
             settings.api_url = url;
@@ -398,7 +441,7 @@ async fn cancellation_and_heartbeat_failure_wait_for_copy_then_cleanup_without_l
 
 #[tokio::test(flavor = "current_thread")]
 async fn abandoned_async_waiter_trips_copy_flag_and_retains_cleanup_owner_until_winddown() {
-    let (_dir, mut settings, plan, bytes) = fixture();
+    let (_dir, _cache, mut settings, plan, bytes) = fixture();
     let gate = Gate::new(Mode::Abandon);
     let (url, server) = stub(gate.clone()).await;
     settings.api_url = url;
@@ -437,7 +480,7 @@ async fn abandoned_async_waiter_trips_copy_flag_and_retains_cleanup_owner_until_
 
 #[test]
 fn unclaimed_completed_preflight_handoff_explicitly_releases_snapshots() {
-    let (_dir, settings, plan, bytes) = fixture();
+    let (_dir, _cache, settings, plan, bytes) = fixture();
     let handoff = inert_preflight(&settings, &plan, PreparedTrainingInputs::default(), &bytes)
         .map(|prepared| Arc::new(TrainingPreflightHandoff(Mutex::new(Some(prepared)))))
         .expect("descriptor-only preparation");
@@ -469,7 +512,7 @@ fn unclaimed_completed_preflight_handoff_explicitly_releases_snapshots() {
 #[cfg(native_lane)]
 #[tokio::test(flavor = "current_thread")]
 async fn production_dry_run_preserves_summary_and_closes_prepared_inputs_without_a_trainer() {
-    let (_dir, mut settings, plan, _) = fixture();
+    let (_dir, _cache, mut settings, plan, _) = fixture();
     let gate = Gate::new(Mode::Success);
     gate.entered.store(true, Ordering::SeqCst);
     let (url, server) = stub(gate.clone()).await;
@@ -477,6 +520,10 @@ async fn production_dry_run_preserves_summary_and_closes_prepared_inputs_without
     let api = ApiClient::new(&settings);
     let job: JobSnapshot =
         serde_json::from_value(crate::tests::job_snapshot_json("prepared-job", false)).unwrap();
+    assert!(
+        !settings.data_dir.join("loras").exists(),
+        "the fixture must start without training output"
+    );
     run_training_dry_run(&api, &settings, &job, &plan)
         .await
         .unwrap();

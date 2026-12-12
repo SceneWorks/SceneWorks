@@ -148,6 +148,28 @@ describe("pollJobToCompletion (sc-8856)", () => {
     expect(settled.error.message).toBe("runtime exploded");
   });
 
+  // The worker marks a failed job with a generic status message ("Prompt refinement failed.") and
+  // records the reason in `error`; the reason is what the user needs to see.
+  it("shows the job's error ahead of its generic status message", async () => {
+    stubApi({
+      created: { id: "job-4b" },
+      pollResponses: [
+        {
+          status: "failed",
+          message: "Prompt refinement failed.",
+          error: "The MiniMax-H3-Image prompt expander returned output this build cannot read.",
+        },
+      ],
+    });
+
+    const settled = await runWithTimers(pollJobToCompletion({ ...baseArgs }));
+
+    expect(settled.ok).toBe(false);
+    expect(settled.error.message).toBe(
+      "The MiniMax-H3-Image prompt expander returned output this build cannot read.",
+    );
+  });
+
   it("throws the timeoutError once the deadline passes with no terminal status", async () => {
     // deadlineMs 3s => the loop gets ~2 polls before Date.now() crosses the deadline.
     stubApi({ created: { id: "job-5" }, pollResponses: [{ status: "running" }] });
@@ -160,6 +182,49 @@ describe("pollJobToCompletion (sc-8856)", () => {
     expect(settled.error.message).toBe(
       "Prompt refinement timed out. Is the refinement runtime running?",
     );
+  });
+
+  // A Qwen3.8 27B "Prompt from image" works for minutes; it must outlive a fixed deadline for as
+  // long as it reports progress.
+  it("restarts the deadline while the job reports progress", async () => {
+    const working = Array.from({ length: 20 }, (_, step) => ({
+      status: "running", stage: "running", message: "Describing image.", progress: 0.4 + step / 100,
+    }));
+    stubApi({
+      created: { id: "job-long" },
+      pollResponses: [...working, { status: "completed", result: { refinedPrompt: "a scene" } }],
+    });
+
+    const settled = await runWithTimers(
+      pollJobToCompletion({
+        ...baseArgs, deadlineMs: 5000, cancelOnExit: true, restartDeadlineOnProgress: true,
+      }),
+    );
+
+    expect(settled).toEqual({ ok: true, value: "a scene" });
+    expect(apiFetch.mock.calls.filter(([path]) => path.endsWith("/cancel"))).toEqual([]);
+  });
+
+  it("times out and cancels the job when only its heartbeat moves", async () => {
+    let beat = 0;
+    apiFetch.mockImplementation(async (_path, _token, options) =>
+      options?.method === "POST"
+        ? { id: "job-stuck" }
+        : { status: "running", stage: "running", message: "Describing image.", progress: 0.4,
+            lastHeartbeatAt: String((beat += 1)), updatedAt: String(beat) },
+    );
+
+    const settled = await runWithTimers(
+      pollJobToCompletion({
+        ...baseArgs, deadlineMs: 5000, cancelOnExit: true, restartDeadlineOnProgress: true,
+      }),
+    );
+
+    expect(settled.ok).toBe(false);
+    expect(settled.error.message).toBe(baseArgs.timeoutError);
+    expect(
+      apiFetch.mock.calls.filter(([path]) => path === "/api/v1/jobs/job-stuck/cancel"),
+    ).toHaveLength(1);
   });
 
   it("aborts the inter-poll delay when the signal fires", async () => {

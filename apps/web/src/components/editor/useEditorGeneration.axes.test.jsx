@@ -209,4 +209,46 @@ describe("useEditorGeneration catalog axes (sc-15441)", () => {
     expect(defaults.negativePrompt).toBe("preset negative");
     expect(defaults).not.toHaveProperty("guidanceScale");
   });
+
+  // A Windows/Linux catalog row: the API drops the macOS-only Lightning download, and the typed
+  // fact still offers the toggle. On, the recipe owns the step count; off, a typed Steps rides.
+  it("offers Lightning from the typed fact on a catalog without the Lightning download", () => {
+    const wan = {
+      id: "wan_2_2_t2v_14b",
+      type: "video",
+      family: "wan-video",
+      video: { supportsLightning: true },
+      downloads: [{ repo: "SceneWorks/wan2.2-t2v-a14b-candle", variant: "q4", platforms: ["windows", "linux"] }],
+    };
+    render([wan]);
+    act(() => latest.setStepsOverride("30"));
+
+    expect(latest.showLightning).toBe(true);
+    expect(latest.lightningActive).toBe(true);
+    expect(latest.buildBasePayload().advanced.lightning).toBe(true);
+    expect(latest.buildBasePayload().advanced).not.toHaveProperty("steps");
+
+    act(() => latest.setLightning(false));
+    expect(latest.buildBasePayload().advanced.lightning).toBe(false);
+    expect(latest.buildBasePayload().advanced.steps).toBe(30);
+  });
+
+  // SW-7506: only the SVD adapter reads `quality`, so the rail offers the segment for SVD alone,
+  // and no engine reads the camera-move preset, so a Motion value saved by an older build stays
+  // out of the payload, the settings snapshot and saved presets.
+  it("offers Quality for SVD only and keeps a stale Motion off every path", async () => {
+    const SVD = { id: "svd", adapter: "svd_video" };
+    mocks.loadStudioSettings.mockReturnValue({ model: GUIDED.id, motion: "pan left" });
+    render([GUIDED, SVD]);
+
+    expect(latest.showQualitySegment).toBe(false);
+    expect(latest).not.toHaveProperty("motion");
+    expect(latest.buildBasePayload().advanced).not.toHaveProperty("motion");
+    expect(mocks.writeStudioSettings.mock.calls.at(-1)[2]).not.toHaveProperty("motion");
+    await act(async () => latest.savePreset("No motion"));
+    expect(context.createPreset.mock.calls[0][0].defaults).not.toHaveProperty("motion");
+
+    act(() => latest.setModel(SVD.id));
+    expect(latest.showQualitySegment).toBe(true);
+  });
 });

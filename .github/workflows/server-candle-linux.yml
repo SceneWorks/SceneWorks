@@ -23,11 +23,11 @@ on:
   workflow_dispatch:
     inputs:
       starvector_terminal_operation:
-        description: Run the ordinary Linux build, a terminal operation, or explicit H3 model/admission proofs.
+        description: Run the ordinary Linux build, a terminal operation, or explicit H3/SDXL proofs.
         required: true
         default: standard
         type: choice
-        options: [standard, source, provision, readiness, campaign, diagnostic-candle-1b, h3-import-mlx, h3-import-cuda, h3-import-both, h3-admission-proof, h3-ui-proof, h3-terminal-mlx, h3-terminal-cuda, h3-cuda-memory]
+        options: [standard, source, provision, readiness, campaign, diagnostic-candle-1b, h3-import-mlx, h3-import-cuda, h3-import-both, h3-admission-proof, h3-ui-proof, h3-terminal-mlx, h3-terminal-cuda, h3-cuda-memory, h3-refmod-mlx, h3-refmod-cuda, h3-refmod-comfy, h3-refmod-image-mlx, h3-refmod-image-cuda]
       inference_revision:
         description: Exact merged inference commit for terminal provisioning.
         required: false
@@ -65,7 +65,7 @@ on:
         default: 0b084cbf46b5b4f4f561305ef116268b57eecf7f
         type: string
       campaign_run_id:
-        description: StarVector campaign identity, or explicit H3 terminal/staging request JSON (keeps the ten standing dispatch keys; staging needs explicit asset/license inputs, not a stationary pair).
+        description: StarVector identity, H3 request JSON, or SDXL phase JSON (keeps the ten standing dispatch keys; staging needs explicit asset/license inputs, not a stationary pair).
         required: false
         type: string
 
@@ -77,10 +77,251 @@ concurrency:
   # Preserve StarVector's non-canceling bridge and ordinary ref-keyed builds.
   # Explicit CPU, import and terminal runs have separate per-run caller groups,
   # distinct from reusable callees and the unchanged native-device queues below.
-  group: ${{ github.event_name == 'workflow_dispatch' && inputs.starvector_terminal_operation == 'h3-cuda-memory' && format('h3-cuda-memory-bridge-{0}-{1}', github.run_id, github.run_attempt) || (github.event_name == 'workflow_dispatch' && inputs.starvector_terminal_operation == 'h3-ui-proof' && format('h3-ui-hosted-{0}-{1}', github.run_id, github.run_attempt)) || (github.event_name == 'workflow_dispatch' && inputs.starvector_terminal_operation == 'h3-admission-proof' && format('h3-admission-cpu-{0}', github.run_id)) || (github.event_name == 'workflow_dispatch' && (inputs.starvector_terminal_operation == 'h3-import-mlx' || inputs.starvector_terminal_operation == 'h3-import-cuda' || inputs.starvector_terminal_operation == 'h3-import-both') && format('h3-import-native-{0}', github.run_id)) || (github.event_name == 'workflow_dispatch' && (inputs.starvector_terminal_operation == 'h3-terminal-mlx' || inputs.starvector_terminal_operation == 'h3-terminal-cuda') && format('h3-terminal-bridge-{0}-{1}', github.run_id, github.run_attempt)) || ((inputs.starvector_terminal_operation == 'standard' || inputs.starvector_terminal_operation == '') && format('server-candle-linux-{0}', github.ref)) || 'starvector-terminal-bridge' }}
-  cancel-in-progress: ${{ inputs.starvector_terminal_operation == 'standard' || inputs.starvector_terminal_operation == '' }}
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.starvector_terminal_operation == 'standard' && startsWith(inputs.campaign_run_id, '{"proof":"sdxl-exact-replay",') && format('sdxl-exact-replay-bridge-{0}-{1}', github.run_id, github.run_attempt) || github.event_name == 'workflow_dispatch' && inputs.starvector_terminal_operation == 'h3-cuda-memory' && format('h3-cuda-memory-bridge-{0}-{1}', github.run_id, github.run_attempt) || (github.event_name == 'workflow_dispatch' && inputs.starvector_terminal_operation == 'h3-ui-proof' && format('h3-ui-hosted-{0}-{1}', github.run_id, github.run_attempt)) || (github.event_name == 'workflow_dispatch' && inputs.starvector_terminal_operation == 'h3-admission-proof' && format('h3-admission-cpu-{0}', github.run_id)) || (github.event_name == 'workflow_dispatch' && (inputs.starvector_terminal_operation == 'h3-import-mlx' || inputs.starvector_terminal_operation == 'h3-import-cuda' || inputs.starvector_terminal_operation == 'h3-import-both') && format('h3-import-native-{0}', github.run_id)) || (github.event_name == 'workflow_dispatch' && (inputs.starvector_terminal_operation == 'h3-terminal-mlx' || inputs.starvector_terminal_operation == 'h3-terminal-cuda') && format('h3-terminal-bridge-{0}-{1}', github.run_id, github.run_attempt)) || (github.event_name == 'workflow_dispatch' && startsWith(inputs.starvector_terminal_operation, 'h3-refmod-') && format('h3-refmod-bridge-{0}-{1}', github.run_id, github.run_attempt)) || ((inputs.starvector_terminal_operation == 'standard' || inputs.starvector_terminal_operation == '') && format('server-candle-linux-{0}', github.ref)) || 'starvector-terminal-bridge' }}
+  cancel-in-progress: ${{ (inputs.starvector_terminal_operation == 'standard' || inputs.starvector_terminal_operation == '') && !startsWith(inputs.campaign_run_id, '{"proof":"sdxl-exact-replay",') }}
 
 jobs:
+
+  # SW-7148: inventory the private Windows host before requesting a real-model window.
+  # This job never builds or starts the API/worker and never loads a model.
+  sdxl-exact-replay-prepare:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.starvector_terminal_operation == 'standard' && startsWith(inputs.campaign_run_id, '{"proof":"sdxl-exact-replay",') && fromJSON(inputs.campaign_run_id).phase == 'prepare' && fromJSON(inputs.campaign_run_id).ownerGo == false }}
+    permissions:
+      contents: read
+    runs-on: [self-hosted, Windows, X64, cuda, real-weights, cuda-windows-2]
+    timeout-minutes: 10
+    env:
+      SDXL_REPLAY_DISPATCH: ${{ inputs.campaign_run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Gather metadata without starting inference
+        shell: powershell
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP "sdxl-exact-replay-prepare-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.json"
+          $env:SDXL_REPLAY_PREPARATION_REPORT = $output
+          Add-Content -Path $env:GITHUB_ENV -Value "SDXL_REPLAY_PREPARATION_REPORT=$output"
+          node scripts/ci/sdxl-exact-replay-prepare.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'SDXL metadata preparation failed' }
+      - name: Upload sanitized metadata report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdxl-exact-replay-preparation-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.SDXL_REPLAY_PREPARATION_REPORT }}
+          if-no-files-found: error
+
+  # Metadata phases bind a queued source without a worker, then census DLLs with
+  # an idle worker in fresh empty state. Neither phase can execute a model job.
+  sdxl-exact-replay-bind:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.starvector_terminal_operation == 'standard' && startsWith(inputs.campaign_run_id, '{"proof":"sdxl-exact-replay",') && (fromJSON(inputs.campaign_run_id).phase == 'bind' || fromJSON(inputs.campaign_run_id).phase == 'census') && fromJSON(inputs.campaign_run_id).ownerGo == false }}
+    permissions:
+      contents: read
+    runs-on: [self-hosted, Windows, X64, cuda, real-weights, cuda-windows-2]
+    timeout-minutes: 180
+    env:
+      CUDA_COMPUTE_CAP: '120'
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
+      SDXL_REPLAY_DISPATCH: ${{ inputs.campaign_run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-rust-runner
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Select isolated persistent Cargo cache
+        shell: powershell
+        run: |
+          node scripts/select-windows-cargo-cache.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Cargo cache selection failed' }
+          Add-Content -Path $env:GITHUB_ENV -Value 'RUSTC_WRAPPER='
+      - name: Build the pinned API without executing models
+        shell: cmd
+        run: |
+          call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+          set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
+          cargo build --locked --release -p sceneworks-rust-api --no-default-features --features backend-candle
+          if errorlevel 1 exit /b 1
+      - name: Bind queued source and hash selected cached files without a worker
+        if: ${{ fromJSON(inputs.campaign_run_id).phase == 'bind' }}
+        shell: powershell
+        run: |
+          $targetDirectory = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+          if ($LASTEXITCODE -ne 0) { throw 'Could not resolve Cargo target directory' }
+          $env:SDXL_REPLAY_BINARY = Join-Path $targetDirectory 'release\sceneworks-rust-api.exe'
+          if (-not (Test-Path -LiteralPath $env:SDXL_REPLAY_BINARY -PathType Leaf)) { throw 'Compiled SDXL API binary missing' }
+          $output = Join-Path $env:RUNNER_TEMP "sdxl-exact-replay-bind-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.json"
+          $env:SDXL_REPLAY_BIND_REPORT = $output
+          Add-Content -Path $env:GITHUB_ENV -Value "SDXL_REPLAY_BIND_REPORT=$output"
+          node scripts/ci/sdxl-exact-replay-bind.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'SDXL metadata binding failed' }
+      - name: Upload sanitized binding report
+        if: ${{ always() && fromJSON(inputs.campaign_run_id).phase == 'bind' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdxl-exact-replay-binding-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.SDXL_REPLAY_BIND_REPORT }}
+          if-no-files-found: warn
+      - name: Census loaded DLLs from an idle worker with zero jobs
+        if: ${{ fromJSON(inputs.campaign_run_id).phase == 'census' }}
+        shell: powershell
+        run: |
+          $targetDirectory = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+          if ($LASTEXITCODE -ne 0) { throw 'Could not resolve Cargo target directory' }
+          $env:SDXL_REPLAY_BINARY = Join-Path $targetDirectory 'release\sceneworks-rust-api.exe'
+          if (-not (Test-Path -LiteralPath $env:SDXL_REPLAY_BINARY -PathType Leaf)) { throw 'Compiled SDXL API binary missing' }
+          $binaryHash = (Get-FileHash -LiteralPath $env:SDXL_REPLAY_BINARY -Algorithm SHA256).Hash
+          Write-Host "Compiled SDXL API SHA256: $binaryHash"
+          $output = Join-Path $env:RUNNER_TEMP "sdxl-exact-replay-census-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.json"
+          $env:SDXL_REPLAY_CENSUS_REPORT = $output
+          Add-Content -Path $env:GITHUB_ENV -Value "SDXL_REPLAY_CENSUS_REPORT=$output"
+          node scripts/ci/sdxl-exact-replay-census.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'SDXL metadata census failed' }
+      - name: Upload sanitized runtime census
+        if: ${{ always() && fromJSON(inputs.campaign_run_id).phase == 'census' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdxl-exact-replay-census-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.SDXL_REPLAY_CENSUS_REPORT }}
+          if-no-files-found: warn
+
+  # Metadata-only approval bridge: derive a private, time-bounded proof plan from
+  # the verified census. It never starts the API, a worker, a job, or a model.
+  sdxl-exact-replay-plan:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.starvector_terminal_operation == 'standard' && startsWith(inputs.campaign_run_id, '{"proof":"sdxl-exact-replay",') && fromJSON(inputs.campaign_run_id).phase == 'plan' && fromJSON(inputs.campaign_run_id).ownerGo == true }}
+    permissions:
+      contents: read
+    runs-on: [self-hosted, Windows, X64, cuda, real-weights, cuda-windows-2]
+    timeout-minutes: 20
+    env:
+      SDXL_REPLAY_DISPATCH: ${{ inputs.campaign_run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Derive a private proof plan from the verified census without starting a runtime
+        shell: powershell
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP "sdxl-exact-replay-plan-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.json"
+          $env:SDXL_REPLAY_PLAN_REPORT = $output
+          Add-Content -Path $env:GITHUB_ENV -Value "SDXL_REPLAY_PLAN_REPORT=$output"
+          node scripts/ci/sdxl-exact-replay-plan.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'SDXL private plan refused' }
+      - name: Upload sanitized plan report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdxl-exact-replay-plan-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.SDXL_REPLAY_PLAN_REPORT }}
+          if-no-files-found: error
+
+  # SW-7148: fixed manual proof on the reviewed dispatch ref. This registered bridge exists
+  # on main; reuse its existing standard (compile-only) choice plus an exact marker so dispatch does
+  # not depend on GitHub accepting a newly added branch-only choice value.
+  # Routing only inspects the compact JSON prefix; plain campaign IDs never enter fromJSON.
+  # The compile job excludes this prefix even when ownerGo is false. On an old/default ref this
+  # selector can only compile; it never selects an unrelated model job. No command input.
+  sdxl-exact-replay:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.starvector_terminal_operation == 'standard' && startsWith(inputs.campaign_run_id, '{"proof":"sdxl-exact-replay",') && (fromJSON(inputs.campaign_run_id).phase == 'qualify' || fromJSON(inputs.campaign_run_id).phase == 'replay') && fromJSON(inputs.campaign_run_id).ownerGo == true }}
+    permissions:
+      contents: read
+    runs-on: [self-hosted, Windows, X64, cuda, real-weights, cuda-windows-2]
+    timeout-minutes: 180
+    concurrency:
+      group: sdxl-exact-replay-${{ github.run_id }}-${{ github.run_attempt }}
+      cancel-in-progress: false
+    env:
+      CUDA_DEVICE_ORDER: PCI_BUS_ID
+      CUDA_VISIBLE_DEVICES: ${{ fromJSON(inputs.campaign_run_id).deviceUuid }}
+      CUDA_COMPUTE_CAP: '120'
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
+      SDXL_REPLAY_DISPATCH: ${{ inputs.campaign_run_id }}
+      SDXL_REPLAY_PLAN: ${{ fromJSON(inputs.campaign_run_id).planPath }}
+      SDXL_REPLAY_PHASE: ${{ fromJSON(inputs.campaign_run_id).phase }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-rust-runner
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Select task-owned evidence paths
+        shell: powershell
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP "sdxl-exact-replay-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $resource = Join-Path $env:RUNNER_TEMP "sceneworks-cuda-execution-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-sdxl-exact-replay\resource-receipt.json"
+          Add-Content -Path $env:GITHUB_ENV -Value "SDXL_REPLAY_OUTPUT=$output"
+          Add-Content -Path $env:GITHUB_ENV -Value "SDXL_REPLAY_RESOURCE_RECEIPT=$resource"
+      - name: Metadata-only harness regressions
+        run: node --test scripts/ci/sdxl-exact-replay-proof.test.mjs
+      - name: Validate the private plan before building
+        run: node scripts/ci/sdxl-exact-replay-proof.mjs preflight
+      - name: Select isolated persistent Cargo cache
+        shell: powershell
+        run: |
+          node scripts/select-windows-cargo-cache.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Cargo cache selection failed' }
+          Add-Content -Path $env:GITHUB_ENV -Value 'RUSTC_WRAPPER='
+      - name: Build the pinned native API and worker without executing models
+        shell: cmd
+        run: |
+          call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+          set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
+          cargo build --locked --release -p sceneworks-rust-api --no-default-features --features backend-candle
+          if errorlevel 1 exit /b 1
+      - name: Run only under the existing physical UUID lease and owned Windows Job
+        shell: powershell
+        run: |
+          $targetDirectory = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+          if ($LASTEXITCODE -ne 0) { throw 'Could not resolve Cargo target directory' }
+          $env:SDXL_REPLAY_BINARY = Join-Path $targetDirectory 'release\sceneworks-rust-api.exe'
+          if (-not (Test-Path -LiteralPath $env:SDXL_REPLAY_BINARY -PathType Leaf)) { throw 'Compiled SDXL API binary missing' }
+          # The owner approved physical GPU1. Its display processes may remain resident.
+          # The exact UUID is masked to logical CUDA 0; the shared admission rule measures
+          # at least 16 GiB free, above the measured 9.32 GiB resident SDXL q4 envelope.
+          python -I scripts/ci/windows_cuda_execution.py --actor sdxl-exact-replay --budget-minutes 30 --min-free-mib 16384 --require-physical-index 1 --cuda-ordinals 0 -- node scripts/ci/sdxl-exact-replay-proof.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'SDXL witness or physical drain refused' }
+      - name: Require physical cleanup before accepting evidence
+        if: ${{ always() }}
+        run: node scripts/ci/sdxl-exact-replay-proof.mjs finalize
+      - name: Seal the reviewed qualification into a private replay plan
+        if: ${{ success() && fromJSON(inputs.campaign_run_id).phase == 'qualify' }}
+        shell: powershell
+        run: |
+          $env:SDXL_REPLAY_SEAL_REPORT = Join-Path $env:RUNNER_TEMP "sdxl-exact-replay-seal-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.json"
+          Add-Content -Path $env:GITHUB_ENV -Value "SDXL_REPLAY_SEAL_REPORT=$env:SDXL_REPLAY_SEAL_REPORT"
+          node scripts/ci/sdxl-exact-replay-seal.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'SDXL replay plan seal failed' }
+      - name: Upload bounded replay plan metadata
+        if: ${{ success() && fromJSON(inputs.campaign_run_id).phase == 'qualify' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdxl-exact-replay-seal-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.SDXL_REPLAY_SEAL_REPORT }}
+          if-no-files-found: error
+      - name: Upload only bounded public hashes and identities
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdxl-exact-replay-${{ fromJSON(inputs.campaign_run_id).phase }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.SDXL_REPLAY_OUTPUT }}/evidence.json
+          if-no-files-found: error
+
   h3-cuda-memory:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.starvector_terminal_operation == 'h3-cuda-memory' }}
     uses: ./.github/workflows/h3-cuda-memory-terminal.yml
@@ -119,7 +360,7 @@ jobs:
           test "$(cat "$SC26687_ARTIFACT_DIR/source-sha.txt")" = "$GITHUB_SHA"
           git rev-parse HEAD:apps/web > "$SC26687_ARTIFACT_DIR/web-tree.txt"
           sha256sum apps/web/package-lock.json config/manifests/builtin.models.jsonc apps/web/verify/hosted-browser/*.mjs apps/web/verify-fixtures.mjs apps/web/vite.verify.config.mjs > "$SC26687_ARTIFACT_DIR/source-inputs.sha256"
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       - name: Install source UI and isolated per-run browser tooling
@@ -157,7 +398,7 @@ jobs:
           node apps/web/verify/hosted-browser/run-hosted-browser.mjs 2>&1 | tee "$SC26687_ARTIFACT_DIR/browser-proof.log"
       - name: Keep source UI browser evidence including failures
         if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: h3-ui-proof-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.SC26687_ARTIFACT_DIR }}
@@ -180,7 +421,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Read checkout Rust toolchain
@@ -199,7 +440,7 @@ jobs:
         with:
           toolchain: ${{ steps.h3_admission_toolchain.outputs.channel }}
           components: clippy,rustfmt
-      - uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2 (v2.9.1+1)
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2 (v2.9.1+1)
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Initialize CPU proof evidence before dependency setup
@@ -244,7 +485,7 @@ jobs:
             2>&1 | tee "$H3_ADMISSION_EVIDENCE/proof-driver.log"
       - name: Keep actual H3 CPU source, pin, assertions and restoration evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: h3-admission-cpu-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.H3_ADMISSION_EVIDENCE }}
@@ -282,7 +523,7 @@ jobs:
           test "$RUNNER_NAME" = nax-macos-2
           echo "H3_PROOF_EVIDENCE=$RUNNER_TEMP/h3-import-mlx-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$RUNNER_TEMP/h3-import-mlx-target-${{ github.run_id }}" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
@@ -294,7 +535,7 @@ jobs:
         run: node scripts/ci/h3-import-native-proof.mjs mlx "$H3_PROOF_EVIDENCE"
       - name: Keep H3 Metal source identities, configuration, duration and logs
         if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: h3-import-mlx-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.H3_PROOF_EVIDENCE }}
@@ -333,13 +574,13 @@ jobs:
         run: |
           $env:RUSTC_WRAPPER = ''
           'RUSTC_WRAPPER=' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       - name: Select the existing listener-isolated Cargo dependency cache
         shell: powershell
         run: |
-          node scripts/select-windows-cargo-cache.mjs
+          node scripts/prepare-windows-flash-prebuilt.mjs
           if ($LASTEXITCODE -ne 0) { throw 'isolated Cargo cache selection failed' }
       - name: Fetch source dependencies only, never model weights
         shell: cmd
@@ -353,7 +594,7 @@ jobs:
           node scripts/ci/h3-import-native-proof.mjs cuda "%H3_PROOF_EVIDENCE%"
       - name: Keep H3 CUDA source identities, configuration, duration and logs
         if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: h3-import-cuda-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.H3_PROOF_EVIDENCE }}
@@ -361,7 +602,7 @@ jobs:
           retention-days: 30
 
   build-candle:
-    if: ${{ inputs.starvector_terminal_operation == 'standard' || inputs.starvector_terminal_operation == '' }}
+    if: ${{ (inputs.starvector_terminal_operation == 'standard' || inputs.starvector_terminal_operation == '') && !startsWith(inputs.campaign_run_id, '{"proof":"sdxl-exact-replay",') }}
     runs-on: ubuntu-22.04
     env:
       # compute_80 PTX the driver JITs forward to sm_120 — one binary covers
@@ -374,7 +615,7 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "20"
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
@@ -403,7 +644,7 @@ jobs:
       # DELIBERATELY NOT `save-if: main` — this manual-only lane needs to save.
       # Both extra-directory and failure-retention inputs are supported by this
       # exact action pin. An interrupted CUDA compilation may still be cold.
-      - uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2 (v2.9.1+1)
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2 (v2.9.1+1)
         with:
           cache-directories: ${{ env.CANDLE_FLASH_ATTN_BUILD_DIR }}
           env-vars: CANDLE_FLASH_ATTN_BUILD_DIR NVCC NVCC_CCBIN
@@ -412,6 +653,17 @@ jobs:
         env:
           CARGO_NET_OFFLINE: "false"
         run: cargo fetch --locked
+      - name: Fetch verified FlashAttention archive when published
+        run: |
+          set +e
+          node scripts/fetch-flash-prebuilt.mjs --github-env
+          rc=$?
+          set -e
+          if [ "$rc" = 1 ]; then
+            echo "::warning title=FlashAttention prebuilt unavailable::compiling kernels from source"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
       # The candle-gen single-rev invariant the default skew gate is blind to: with
       # `--features backend-candle` the optional candle-gen providers are pulled, so
       # a candle-gen pin that resolves a different gen-core rev would split contract
@@ -446,7 +698,7 @@ jobs:
       - name: Build candle server (rust-api, embed-web + backend-candle)
         run: cargo build -p sceneworks-rust-api --release --features embed-web,backend-candle
       - name: Upload candle server artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sceneworks-api-candle-linux
           path: target/release/sceneworks-rust-api
@@ -472,6 +724,44 @@ jobs:
       campaign_request: ${{ inputs.campaign_run_id }}
     secrets:
       SCENEWORKS_INFERENCE_READ_TOKEN: ${{ secrets.SCENEWORKS_INFERENCE_READ_TOKEN || secrets.INFERENCE_READ_TOKEN }}
+
+  # SW-6062: the SW-F281 RefMod terminal campaign. Same bridge as h3-terminal: the reusable file
+  # resolves at THIS caller commit, so it need not exist on main. campaign_run_id carries the
+  # request JSON {sceneworks_sha, inference_sha, expected_runner, phase?, request?, asset_config?,
+  # model_library?, work_root?, campaign_run_dir?, baseline_sceneworks_sha? (phase baseline), baseline_run? (campaign, AT4: "<run id>-<attempt>")}. No personal value travels here: the identity
+  # images' location is a runner-local private config file (asset_config names only that file).
+  h3-refmod:
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.starvector_terminal_operation == 'h3-refmod-mlx' || inputs.starvector_terminal_operation == 'h3-refmod-cuda' || inputs.starvector_terminal_operation == 'h3-refmod-comfy') }}
+    uses: ./.github/workflows/h3-refmod-terminal.yml
+    with:
+      sceneworks_sha: ${{ fromJSON(inputs.campaign_run_id).sceneworks_sha }}
+      inference_sha: ${{ fromJSON(inputs.campaign_run_id).inference_sha }}
+      backend: ${{ inputs.starvector_terminal_operation == 'h3-refmod-mlx' && 'mlx' || 'cuda' }}
+      expected_runner: ${{ fromJSON(inputs.campaign_run_id).expected_runner }}
+      asset_config: ${{ fromJSON(inputs.campaign_run_id).asset_config || '' }}
+      request: ${{ toJSON(fromJSON(inputs.campaign_run_id).request || fromJSON('{}')) }}
+      model_library: ${{ fromJSON(inputs.campaign_run_id).model_library || '' }}
+      work_root: ${{ fromJSON(inputs.campaign_run_id).work_root || '' }}
+      phase: ${{ inputs.starvector_terminal_operation == 'h3-refmod-comfy' && 'comfy-reference' || fromJSON(inputs.campaign_run_id).phase || 'campaign' }}
+      campaign_run_dir: ${{ fromJSON(inputs.campaign_run_id).campaign_run_dir || '' }}
+      baseline_sceneworks_sha: ${{ fromJSON(inputs.campaign_run_id).baseline_sceneworks_sha || '' }}
+      baseline_run: ${{ fromJSON(inputs.campaign_run_id).baseline_run || '' }}
+
+  # SW-7371: the SW-F389 H3-Image RefMod campaign, the same bridge. campaign_run_id carries
+  # {sceneworks_sha, inference_sha, expected_runner, phase?, request?, model_library?, work_root?}.
+  # It needs no private file: every picture it uses is synthetic.
+  h3-refmod-image:
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.starvector_terminal_operation == 'h3-refmod-image-mlx' || inputs.starvector_terminal_operation == 'h3-refmod-image-cuda') }}
+    uses: ./.github/workflows/h3-refmod-image-terminal.yml
+    with:
+      sceneworks_sha: ${{ fromJSON(inputs.campaign_run_id).sceneworks_sha }}
+      inference_sha: ${{ fromJSON(inputs.campaign_run_id).inference_sha }}
+      backend: ${{ inputs.starvector_terminal_operation == 'h3-refmod-image-mlx' && 'mlx' || 'cuda' }}
+      expected_runner: ${{ fromJSON(inputs.campaign_run_id).expected_runner }}
+      request: ${{ toJSON(fromJSON(inputs.campaign_run_id).request || fromJSON('{}')) }}
+      model_library: ${{ fromJSON(inputs.campaign_run_id).model_library || '' }}
+      work_root: ${{ fromJSON(inputs.campaign_run_id).work_root || '' }}
+      phase: ${{ fromJSON(inputs.campaign_run_id).phase || 'campaign' }}
 
   # GitHub exposes workflow_dispatch only for files that already exist on the
   # default branch. This standing manual workflow is therefore the narrow
@@ -588,7 +878,7 @@ jobs:
           }
       - name: Upload diagnostic-only CUDA evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: starvector-diagnostic-candle-1b-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}\starvector-diagnostic-candle-1b

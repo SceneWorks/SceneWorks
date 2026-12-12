@@ -317,97 +317,6 @@ async fn overlapping_logical_tiers_retain_the_shared_snapshot_and_reclaim_zero()
     assert!(repo.join("blobs/vae").exists());
 }
 
-/// sc-14980 / sc-14979 — Mage-Flow's per-tier delete reclaims REAL bytes, and reclaims only its
-/// own tier's DiT.
-///
-/// This is the physical-reclaim acceptance sc-14046 delegated. It replaces the honest-but-empty
-/// zero-byte outcome the load-time-quant layout could offer, and it is the reason the tiers had
-/// to become physically distinct artifacts. The byte counts are the REAL sizes measured on the
-/// uploaded mirrors, so a re-host that silently changed the layout would move them.
-///
-/// Three things must hold simultaneously, and each is a distinct way the design could fail:
-///   - the deleted tier's DiT bytes are actually reclaimed (not 0);
-///   - the OTHER installed tier's DiT survives intact (predicates are disjoint);
-///   - the SHARED text encoder + VAE survive — they live in a different repo entirely and are
-///     co-requisites, so a variant/tier delete can never strand another installed variant.
-#[tokio::test]
-async fn mage_flow_per_tier_delete_reclaims_only_that_tiers_dit() {
-    let tmp = tempfile::tempdir().unwrap();
-    let hub = tmp.path().join("hub");
-    // The variant mirror: q4 and q8 DiT tiers installed side by side.
-    let variant = hub.join("models--SceneWorks--Mage-Flow-Base");
-    // Real uploaded sizes, scaled down by 1e6 so the fixture stays a unit test; the RATIO and
-    // the disjointness are what the assertions are about.
-    const Q4_DIT: usize = 2316; // 2.317 GB
-    const Q8_DIT: usize = 4374; // 4.374 GB
-    seed(
-        &variant,
-        "q4/transformer/diffusion_pytorch_model.safetensors",
-        "q4dit",
-        Q4_DIT,
-    );
-    seed(&variant, "q4/model_index.json", "q4idx", 1);
-    seed(
-        &variant,
-        "q8/transformer/diffusion_pytorch_model.safetensors",
-        "q8dit",
-        Q8_DIT,
-    );
-    seed(&variant, "q8/model_index.json", "q8idx", 1);
-    // The SHARED components mirror — a different repo, reached only through co-requisite rows.
-    let components = hub.join("models--SceneWorks--Mage-Flow-Components-mlx");
-    seed(
-        &components,
-        "q4/text_encoder/model.safetensors",
-        "q4te",
-        2514,
-    );
-    seed(
-        &components,
-        "q4/vae/diffusion_pytorch_model.safetensors",
-        "q4vae",
-        345,
-    );
-
-    // Delete the q4 tier. `retained` carries the SURVIVING tiers' predicates, exactly as
-    // `delete_model_variant` builds it (co-requisites are excluded there by construction, which
-    // is why no components predicate appears here).
-    let removal = remove_tier_artifacts(
-        Some(variant.clone()),
-        None,
-        &["q4/*".to_owned()],
-        &["q8/*".to_owned()],
-        std::slice::from_ref(&hub),
-        true,
-    )
-    .await
-    .unwrap();
-
-    // 1. Real bytes, not zero: exactly the q4 DiT + its tier index.
-    assert_eq!(
-        removal.reclaimed_bytes,
-        (Q4_DIT + 1) as u64,
-        "a Mage tier delete must reclaim that tier's own bytes — a 0 here means the tiers went \
-         back to sharing one file predicate"
-    );
-    assert!(!removal.removed_paths.is_empty());
-    assert!(!variant.join("blobs/q4dit").exists());
-    assert!(!variant.join("snapshots/rev/q4").exists());
-
-    // 2. The sibling tier is untouched.
-    assert!(variant.join("blobs/q8dit").exists());
-    assert!(variant
-        .join("snapshots/rev/q8/transformer/diffusion_pytorch_model.safetensors")
-        .exists());
-
-    // 3. The shared components are untouched — different repo, never in the delete's scope.
-    assert!(components.join("blobs/q4te").exists());
-    assert!(components.join("blobs/q4vae").exists());
-    assert!(components
-        .join("snapshots/rev/q4/text_encoder/model.safetensors")
-        .exists());
-}
-
 /// The `SceneWorks/minimax-h3-mlx` shape (sc-17150 / sc-17158): ONE repo holding two DiT
 /// partitions per tier, each owned by a DIFFERENT catalog entry. Seeds `tier`'s `transformer/`
 /// (owned by `minimax_h3`) and `transformer_ref/` (owned by `minimax_h3_ref`).
@@ -595,6 +504,71 @@ async fn whole_model_delete_on_a_shared_repo_keeps_the_sibling_entrys_partitions
     }
     // The repo cache dir itself must NOT be pruned — the sibling still lives in it.
     assert!(repo.is_dir(), "shared repo cache survives a scoped delete");
+}
+
+/// A model whose host rows put primaries in TWO repositories reclaims every tier on a whole-model
+/// delete: the CUDA `minimax_h3` serves q4/q8 from the Candle-native GGML rehost and its dense bf16 tier as upstream
+/// `transformer/`. The upstream repository's shared component floor (co-requisites of both cards)
+/// and the sibling's own partition survive. Driven by the REGISTERED rows as a Linux host's catalog
+/// serves them, so a macOS run covers the off-macOS layout.
+#[tokio::test]
+async fn whole_model_delete_reclaims_a_primary_outside_the_default_repository() {
+    let _env = isolate_hf_cache();
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path();
+    let _cache_root = fixture_cache_root(data_dir);
+    let linux_row = |id: &str| {
+        let mut entry = Value::Object(
+            sceneworks_core::builtin_manifests::builtin_model_entry(id)
+                .unwrap()
+                .clone(),
+        );
+        sceneworks_core::model_artifacts::artifact_selection::retain_downloads_for_os(
+            &mut entry, "linux",
+        );
+        entry
+    };
+    let base = linux_row("minimax_h3");
+    let catalog = vec![base.clone(), linux_row("minimax_h3_ref")];
+    let rehost =
+        fixture_repo_cache_path(data_dir, "SceneWorks/minimax-h3-candle").join("snapshots/rev");
+    let upstream = fixture_repo_cache_path(data_dir, "MiniMaxAI/MiniMax-H3").join("snapshots/rev");
+    let seeded = [
+        rehost.join("q4/transformer/config.json"),
+        rehost.join("q4/transformer_ref/config.json"),
+        upstream.join("transformer/config.json"),
+        upstream.join("vae/config.json"),
+        upstream.join("text_encoder/config.json"),
+        upstream.join("tokenizer/tokenizer.json"),
+    ];
+    for path in &seeded {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"x").unwrap();
+    }
+    let allowed_roots = vec![data_dir.join("models"), huggingface_hub_cache_dir(data_dir)];
+    remove_whole_model_artifacts(
+        &catalog,
+        "minimax_h3",
+        &base,
+        data_dir,
+        &allowed_roots,
+        true,
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        !rehost.join("q4/transformer").exists(),
+        "rehost q4 tier reclaimed"
+    );
+    assert!(
+        !upstream.join("transformer").exists(),
+        "upstream bf16 tier reclaimed"
+    );
+    for kept in &seeded[3..] {
+        assert!(kept.is_file(), "shared floor kept: {}", kept.display());
+    }
+    assert!(seeded[1].is_file(), "sibling partition kept");
 }
 
 /// sc-25682 (E4): the generation and depth TASK installs share `speridlabs/iris-3b`; deleting

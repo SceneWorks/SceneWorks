@@ -1,3 +1,38 @@
+#[test]
+fn image_reference_errors_name_the_missing_image_and_recovery() {
+    let payload = serde_json::json!({
+        "mode": "text_to_image", "referenceAssetId": "asset-ref",
+        "advanced": { "imageReference": {
+            "assetId": "asset-ref", "name": "Portrait reference",
+            "filePath": "assets/uploads/portrait.jpg"
+        }}
+    });
+    let error =
+        || crate::WorkerError::InvalidPayload("reference asset asset-ref: Asset not found".into());
+    let explained =
+        super::explain_image_reference_error(payload.as_object().unwrap(), error()).to_string();
+    assert!(explained.contains("Image reference is on"));
+    assert!(explained.contains("Portrait reference"));
+    assert!(explained.contains("assets/uploads/portrait.jpg"));
+    assert!(explained.contains("Remove it or select another image"));
+    assert!(explained.contains("asset-ref: Asset not found"));
+
+    let mut legacy = payload.as_object().unwrap().clone();
+    legacy.remove("advanced");
+    let explained = super::explain_image_reference_error(&legacy, error()).to_string();
+    assert!(explained.contains("previously selected image"));
+    assert!(explained.contains("image-to-image generation"));
+
+    let unrelated = super::explain_image_reference_error(
+        payload.as_object().unwrap(),
+        crate::WorkerError::InvalidPayload("reference asset other-ref: Asset not found".into()),
+    );
+    assert_eq!(
+        unrelated.to_string(),
+        "reference asset other-ref: Asset not found"
+    );
+}
+
 #[cfg(target_os = "macos")]
 use super::adapter_id;
 #[cfg(native_lane)]
@@ -10,12 +45,10 @@ use super::adapters::resolve_adapters;
     any(native_lane, all(unix, native_lane))
 ))]
 use super::adapters::resolve_prepared_adapters;
-#[cfg(target_os = "macos")]
+#[cfg(native_lane)]
 use super::adapters::PreparedAdapters;
 #[cfg(native_lane)]
 use super::apply_inline_iris_restore;
-#[cfg(target_os = "macos")]
-use super::artifact_resolution::boogu_model_subdir;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::artifact_resolution::candle_weights_gap;
 #[cfg(target_os = "macos")]
@@ -30,8 +63,6 @@ use super::artifact_resolution::resolve_flux_ip_adapter_dir;
 use super::artifact_resolution::resolve_weights_dir;
 #[cfg(native_lane)]
 use super::artifact_resolution::turnkey_tier_revision;
-#[cfg(native_lane)]
-use super::artifact_resolution::BOOGU_MLX_TURNKEY_REVISION;
 #[cfg(native_lane)]
 use super::artifact_resolution::IDEOGRAM_MLX_TURNKEY_REVISION;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -72,7 +103,7 @@ use super::checkpoint_plan::checkpoint_plan_bespoke_primary_pin;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::checkpoint_plan::checkpoint_plan_bespoke_roles;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::checkpoint_plan::checkpoint_plan_candle_companion_dirs;
+use super::checkpoint_plan::checkpoint_plan_candle_components;
 #[cfg(native_lane)]
 use super::checkpoint_plan::checkpoint_plan_component_from_layers;
 #[cfg(native_lane)]
@@ -100,16 +131,12 @@ use super::checkpoint_plan::request_is_checkpoint_plan_backed;
 #[cfg(native_lane)]
 use super::checkpoint_plan::PreparedCheckpointPlanSources;
 #[cfg(native_lane)]
-use super::checkpoint_plan::CHECKPOINT_PLAN_FAMILY_COMPONENT_RESOLVERS;
-#[cfg(native_lane)]
 use super::checkpoint_plan::CHECKPOINT_PLAN_RESIDENT_BASE_TIERS;
 use super::civitai_lora_key;
 #[cfg(target_os = "macos")]
 use super::conditioning::angle_prompt_augment;
 #[cfg(target_os = "macos")]
 use super::conditioning::augment_prompt_for_angle;
-#[cfg(target_os = "macos")]
-use super::conditioning::boogu_edit_reference_ids;
 #[cfg(native_lane)]
 use super::conditioning::build_qwen_image_2_1_conditioning;
 #[cfg(target_os = "macos")]
@@ -124,8 +151,8 @@ use super::conditioning::edit_reference_ids;
 use super::conditioning::guard_qwen_image_2_1_lane_slots;
 #[cfg(target_os = "macos")]
 use super::conditioning::identity_strength;
-#[cfg(target_os = "macos")]
-use super::conditioning::is_mage_edit_model;
+#[cfg(native_lane)]
+use super::conditioning::is_minimax_h3_image_edit;
 #[cfg(native_lane)]
 use super::conditioning::is_qwen_image_2_1_edit;
 #[cfg(target_os = "macos")]
@@ -134,8 +161,6 @@ use super::conditioning::load_reference_alpha;
 use super::conditioning::load_reference_image;
 #[cfg(target_os = "macos")]
 use super::conditioning::load_reference_image_with;
-#[cfg(target_os = "macos")]
-use super::conditioning::mage_edit_reference_ids;
 #[cfg(native_lane)]
 use super::conditioning::parse_poses;
 #[cfg(native_lane)]
@@ -166,8 +191,6 @@ use super::conditioning::FlattenPolicy;
 use super::conditioning::PoseInput;
 #[cfg(native_lane)]
 use super::conditioning::QwenImage21Reference;
-#[cfg(target_os = "macos")]
-use super::conditioning::BOOGU_MAX_EDIT_REFERENCES;
 #[cfg(target_os = "macos")]
 use super::conditioning::MAX_EDIT_REFERENCES;
 #[cfg(native_lane)]
@@ -202,9 +225,9 @@ use super::events::PreviewSlot;
 use super::events::PromptEnhancementReports;
 use super::existing_lora_install_marker;
 #[cfg(target_os = "macos")]
-use super::flux1_control::flux1_control_generate_one;
-#[cfg(target_os = "macos")]
 use super::flux1_control::flux1_control_load;
+#[cfg(target_os = "macos")]
+use super::flux1_control::flux1_control_render_for_test;
 #[cfg(target_os = "macos")]
 use super::flux1_control::flux1_control_repo_file;
 #[cfg(target_os = "macos")]
@@ -231,8 +254,6 @@ use super::flux1_control_candle::FLUX1_CONTROL_CANDLE_ENGINE_ID;
 use super::flux1_control_candle::FLUX1_CONTROL_CANDLE_REVISION;
 #[cfg(target_os = "macos")]
 use super::flux2::build_edit_conditioning;
-#[cfg(target_os = "macos")]
-use super::flux2::fit_edit_references;
 #[cfg(target_os = "macos")]
 use super::flux2::flux2_control_generate_one_scoped;
 #[cfg(target_os = "macos")]
@@ -313,6 +334,8 @@ use super::flux2_edit_candle_available;
 use super::flux_ipadapter::FLUX_IPADAPTER_ADAPTER_REVISION;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::flux_ipadapter::FLUX_IPADAPTER_ENCODER_REVISION;
+#[cfg(native_lane)]
+use super::geometry::fit_edit_references;
 #[cfg(target_os = "macos")]
 use super::geometry::fit_engine_image;
 #[cfg(native_lane)]
@@ -405,6 +428,8 @@ use super::krea_control_candle_available;
 #[cfg(target_os = "macos")]
 use super::krea_edit::krea_edit_generate_one;
 #[cfg(target_os = "macos")]
+use super::krea_imported::candle_hires_context;
+#[cfg(target_os = "macos")]
 use super::krea_imported::drive_krea_imported_mlx_items;
 #[cfg(native_lane)]
 use super::krea_imported::imported_model_quant;
@@ -416,8 +441,6 @@ use super::krea_imported::krea_imported_available;
 use super::krea_imported::krea_imported_base_tier_complete;
 #[cfg(native_lane)]
 use super::krea_imported::krea_imported_conditioning;
-#[cfg(target_os = "macos")]
-use super::krea_imported::krea_imported_control_available;
 #[cfg(native_lane)]
 use super::krea_imported::krea_imported_img2img_requested;
 #[cfg(target_os = "macos")]
@@ -445,6 +468,10 @@ use super::krea_imported::resolve_krea_imported_control_overlay;
 #[cfg(native_lane)]
 use super::krea_imported::resolve_krea_imported_edit_conditioning;
 #[cfg(target_os = "macos")]
+use super::krea_imported::KreaImportedItem;
+#[cfg(target_os = "macos")]
+use super::krea_imported::PreparedKreaHires;
+#[cfg(target_os = "macos")]
 use super::krea_imported::PreparedKreaImportedControlSources;
 #[cfg(native_lane)]
 use super::krea_imported::PreparedKreaImportedSources;
@@ -460,12 +487,12 @@ use super::krea_imported::KREA_IMPORTED_ENGINE;
 use super::krea_multiphase::build_generation_phases;
 #[cfg(native_lane)]
 use super::krea_multiphase::ensure_multiphase_job_shape;
-#[cfg(target_os = "macos")]
-use super::krea_multiphase::krea_multiphase_generate_one;
 #[cfg(native_lane)]
 use super::krea_multiphase::multiphase_load_quant;
 #[cfg(target_os = "macos")]
 use super::krea_multiphase::parse_multiphase_specs;
+#[cfg(target_os = "macos")]
+use super::krea_multiphase::prepare_multiphase_work;
 #[cfg(target_os = "macos")]
 use super::krea_multiphase::request_has_multiphase;
 #[cfg(target_os = "macos")]
@@ -491,26 +518,6 @@ use super::load_spec::load_engine;
 #[cfg(native_lane)]
 use super::load_spec::load_spec;
 use super::lora_weight;
-#[cfg(target_os = "macos")]
-use super::mage_finetuned::mage_finetuned_available;
-#[cfg(native_lane)]
-use super::mage_finetuned::mage_finetuned_generation_request;
-#[cfg(target_os = "macos")]
-use super::mage_finetuned::mage_finetuned_memory_load_shape_with;
-#[cfg(target_os = "macos")]
-use super::mage_finetuned::prepare_mage_finetuned_transformer;
-#[cfg(native_lane)]
-use super::mage_finetuned::resolve_mage_finetuned_transformer;
-#[cfg(target_os = "macos")]
-use super::mage_finetuned::resolve_plan_backed_mage_finetuned_transformer;
-#[cfg(native_lane)]
-use super::mage_finetuned::MAGE_FINETUNED_BASE_MODEL;
-#[cfg(native_lane)]
-use super::mage_finetuned::MAGE_FINETUNED_COMPONENT_TIER;
-#[cfg(target_os = "macos")]
-use super::mage_finetuned::MAGE_FINETUNED_MEMORY_ROUTE;
-#[cfg(target_os = "macos")]
-use super::mage_finetuned::MAGE_FLOW_PLAN_FAMILY;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::memory::downtier_candidate_tiers;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -603,18 +610,20 @@ use super::reattach_alpha;
 use super::render::build_lane_conditioning;
 #[cfg(native_lane)]
 use super::render::build_lane_conditioning_with_alpha;
+#[cfg(native_lane)]
+use super::render::build_render_request;
+#[cfg(native_lane)]
+use super::render::derive_base_pass_memory_context;
 #[cfg(target_os = "macos")]
 use super::render::generate_one;
 #[cfg(native_lane)]
-use super::render::generate_one_with_hires;
-#[cfg(native_lane)]
-use super::render::hires_first_pass_context;
-#[cfg(native_lane)]
-use super::render::hires_fix_reference_count;
-#[cfg(native_lane)]
 use super::render::lane_reference_count;
 #[cfg(native_lane)]
-use super::render::HiresFixPlan;
+use super::render::render_hires_multi_pass_on_surface;
+#[cfg(native_lane)]
+use super::render::HiresRefinement;
+#[cfg(native_lane)]
+use super::render::LaneRgbaSurface;
 use super::resolve_adapter_file;
 use super::resolve_pinned_native_package;
 #[cfg(native_lane)]
@@ -626,14 +635,16 @@ use super::resolved_steps_for_share;
 use super::routing::imported_base_snapshot_companions;
 #[cfg(native_lane)]
 use super::routing::imported_generate_request_has_unsupported_shape;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::routing::prepare_candle_image_route;
 #[cfg(target_os = "macos")]
 use super::routing::prepare_image_route;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::routing::resolve_candle_image_route;
 #[cfg(target_os = "macos")]
 use super::routing::resolve_image_route;
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+use super::routing::wired_pose_families;
+#[cfg(target_os = "macos")]
+use super::routing::wired_pose_families;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::routing::CandleImageRoute;
 #[cfg(target_os = "macos")]
@@ -642,10 +653,6 @@ use super::routing::ImageRoute;
 use super::routing::PreparedCandleImageRoute;
 #[cfg(target_os = "macos")]
 use super::routing::PreparedImageRoute;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::routing::WIRED_CANDLE_POSE_FAMILIES;
-#[cfg(target_os = "macos")]
-use super::routing::WIRED_MLX_POSE_FAMILIES;
 #[cfg(native_lane)]
 use super::sampling::mlx_raw_settings;
 #[cfg(target_os = "macos")]
@@ -653,21 +660,19 @@ use super::sampling::recover_ideogram_placeholder;
 #[cfg(native_lane)]
 use super::sampling::recover_ideogram_placeholder_with;
 #[cfg(native_lane)]
-use super::sampling::resolve_advanced_or_manifest_f32;
-#[cfg(native_lane)]
-use super::sampling::resolve_advanced_or_manifest_f32_with;
-#[cfg(native_lane)]
-use super::sampling::resolve_advanced_or_manifest_u32;
-#[cfg(native_lane)]
-use super::sampling::resolve_advanced_or_manifest_u32_with;
-#[cfg(native_lane)]
 use super::sampling::resolve_guidance;
 #[cfg(native_lane)]
 use super::sampling::resolve_negative_prompt;
 #[cfg(native_lane)]
 use super::sampling::resolve_steps;
-#[cfg(target_os = "macos")]
-use super::sampling::resolve_true_cfg;
+#[cfg(native_lane)]
+use super::sampling::resolved_option_or_manifest_f32;
+#[cfg(native_lane)]
+use super::sampling::resolved_option_or_manifest_f32_with;
+#[cfg(native_lane)]
+use super::sampling::resolved_option_or_manifest_u32;
+#[cfg(native_lane)]
+use super::sampling::resolved_option_or_manifest_u32_with;
 #[cfg(target_os = "macos")]
 use super::sampling::uses_true_cfg;
 #[cfg(target_os = "macos")]
@@ -677,13 +682,18 @@ use super::sdxl::SdxlSubMode;
 #[cfg(native_lane)]
 use super::sdxl_control::SDXL_CONTROL_ENGINE_ID;
 #[cfg(native_lane)]
-use super::sdxl_control::SDXL_CONTROL_MODELS;
 #[cfg(native_lane)]
 use super::sdxl_control::SDXL_CONTROL_REPO;
+#[cfg(target_os = "macos")]
+use super::sdxl_imported::drive_sdxl_imported_mlx_items;
 #[cfg(native_lane)]
 use super::sdxl_imported::mirror_cached_sdxl_component_file;
 #[cfg(native_lane)]
 use super::sdxl_imported::mirror_cached_sdxl_component_file_with_copy;
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+use super::sdxl_imported::prepare_sdxl_imported_candle_floor;
+#[cfg(native_lane)]
+use super::sdxl_imported::prepare_sdxl_imported_load_spec;
 #[cfg(target_os = "macos")]
 use super::sdxl_imported::prepare_sdxl_imported_sources;
 #[cfg(all(native_lane, all(windows, feature = "backend-candle")))]
@@ -694,8 +704,20 @@ use super::sdxl_imported::resolve_imported_sdxl_file;
 use super::sdxl_imported::resolve_imported_sdxl_pin;
 #[cfg(target_os = "macos")]
 use super::sdxl_imported::sdxl_imported_available;
+#[cfg(native_lane)]
+use super::sdxl_imported::sdxl_imported_candle_floor_companion_dirs;
+#[cfg(target_os = "macos")]
+use super::sdxl_imported::sdxl_imported_memory_inputs;
 #[cfg(target_os = "macos")]
 use super::sdxl_imported::sdxl_imported_request_shape_available;
+#[cfg(native_lane)]
+use super::sdxl_imported::validate_sdxl_imported_hires_conditioning;
+#[cfg(native_lane)]
+use super::sdxl_imported::validate_sdxl_imported_hires_scheduler;
+#[cfg(native_lane)]
+use super::sdxl_imported::PreparedSdxlHires;
+#[cfg(target_os = "macos")]
+use super::sdxl_imported::SdxlImportedItem;
 #[cfg(native_lane)]
 use super::sdxl_imported::SDXL_CLIP_BIGG_REVISION;
 #[cfg(native_lane)]
@@ -895,7 +917,6 @@ use crate::Settings;
 use crate::Sha256;
 use crate::Value;
 use crate::WorkerError;
-#[cfg(native_lane)]
 use crate::WorkerResult;
 use crate::INSTALL_MARKER;
 #[cfg(native_lane)]
@@ -1105,7 +1126,69 @@ fn every_specialized_text_encoder_engine_rejects_an_unresolved_selection_before_
 use crate::test_env::EnvVars;
 
 fn request(value: Value) -> ImageRequest {
-    ImageRequest::from_payload(&value.as_object().cloned().unwrap())
+    let authored = value.as_object().expect("fixture request object");
+    let mut effective = authored.clone();
+    if let Some(advanced) = effective.get_mut("advanced").and_then(Value::as_object_mut) {
+        advanced.retain(|key, value| {
+            !value.is_null()
+                || key == "mlxQuantize"
+                || sceneworks_core::options::by_wire("advanced", key).is_none()
+        });
+        for (key, value) in advanced {
+            if let Some(spec) = sceneworks_core::options::by_wire("advanced", key) {
+                let lowered = match spec.shape {
+                    sceneworks_core::options::Shape::Integer => {
+                        sceneworks_core::options::legacy_integer(value)
+                    }
+                    sceneworks_core::options::Shape::Number => {
+                        sceneworks_core::options::legacy_number(value).map(Value::from)
+                    }
+                    _ => None,
+                };
+                if let Some(lowered) = lowered {
+                    *value = lowered;
+                }
+            }
+        }
+    }
+    ImageRequest::from_resolved(authored, &effective).expect("fixture options bind")
+}
+
+#[cfg(native_lane)]
+fn assert_invalid_effective_options(value: Value) {
+    let authored = value.as_object().expect("fixture request object");
+    assert!(ImageRequest::from_resolved(authored, authored).is_err());
+}
+
+#[cfg(native_lane)]
+fn bound_request(value: Value) -> ImageRequest {
+    let payload = value.as_object().expect("fixture request object");
+    ImageRequest::from_resolved(payload, payload).expect("fixture options bind")
+}
+
+// Routing fixtures keep their authored request fields, then bind the same advanced map
+// the worker hands to the typed execution context before selecting a provider.
+#[cfg(native_lane)]
+fn execution(request: &ImageRequest) -> super::conditioning::ResolvedImageExecution {
+    let payload = json!({ "advanced": request.advanced });
+    let map = payload.as_object().unwrap();
+    let mut bound = request.clone();
+    bound.resolved_advanced = Some(
+        sceneworks_core::image_request::ImageAdvanced::bind(
+            &sceneworks_core::resolved_options::BindingInput::new(map, map),
+        )
+        .expect("fixture advanced options bind"),
+    );
+    super::conditioning::ResolvedImageExecution::new(&bound)
+        .expect("fixture execution context resolves")
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn prepare_candle_image_route(
+    request: &ImageRequest,
+    settings: &Settings,
+) -> WorkerResult<Option<super::routing::PreparedCandleImageRoute>> {
+    super::routing::prepare_candle_image_route(&execution(request), settings)
 }
 
 /// Execute the actual production dispatch/fallback seam, not a copy of its classification.
@@ -1572,49 +1655,9 @@ struct HiresProbeGenerator {
     /// DECLARED geometry of every pass against the request that pass actually sent — the exact
     /// agreement the backend request scopes enforce.
     contexts: std::sync::Mutex<Vec<gen_core::MemoryRunContext>>,
-}
-
-#[cfg(native_lane)]
-struct ProbeMemoryRequestScope;
-
-#[cfg(native_lane)]
-impl gen_core::MemoryRequestScope for ProbeMemoryRequestScope {
-    fn configure_request(&mut self, _request: &mut GenerationRequest) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn enter_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn leave_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn configure_decode(
-        &mut self,
-        _tile_edge: u32,
-        _overlap: u32,
-        _geometry: gen_core::MemoryGeometry,
-    ) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn configure_attention(&mut self, _chunk_size: u32) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn materialize_transformer_window(
-        &mut self,
-        _first_block: u32,
-        _block_count: u32,
-    ) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn finish(&mut self, _outcome: gen_core::MemoryRunOutcome) -> gen_core::Result<()> {
-        Ok(())
-    }
+    planned_seeds: std::sync::Mutex<Vec<u64>>,
+    scope_outcomes: std::sync::Mutex<Vec<gen_core::MemoryRunOutcome>>,
+    fail_planned_pass: Option<usize>,
 }
 
 #[cfg(native_lane)]
@@ -1634,7 +1677,26 @@ impl HiresProbeGenerator {
             },
             requests: Default::default(),
             contexts: Default::default(),
+            planned_seeds: Default::default(),
+            scope_outcomes: Default::default(),
+            fail_planned_pass: None,
         }
+    }
+
+    #[cfg(native_lane)]
+    fn provider(provider_id: &str) -> Self {
+        let mut generator = Self::new();
+        generator.descriptor = crate::inference_runtime::media()
+            .generators()
+            .map(|entry| (entry.descriptor)())
+            .find(|descriptor| descriptor.id == provider_id)
+            .expect("the linked runtime includes the selected provider");
+        generator
+    }
+
+    #[cfg(target_os = "macos")]
+    fn krea(provider_id: &str) -> Self {
+        Self::provider(provider_id)
     }
 }
 
@@ -1655,12 +1717,91 @@ impl Generator for HiresProbeGenerator {
         gen_core::MemorySafetyDecision::Accept
     }
 
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
+        request: &GenerationRequest,
         context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
         self.contexts.lock().unwrap().push(context.clone());
-        Ok(Some(Box::new(ProbeMemoryRequestScope)))
+        let mut contract = gen_core::MemoryProviderContract::compatibility_default(
+            self.descriptor.id,
+            gen_core::MemoryBackendRealization::CandleCuda {
+                device_residency: true,
+                host_backed_weights: false,
+                host_to_device_block_materialization: false,
+                block_materialization: gen_core::MemoryWindowMaterialization::DeviceFormatTransfer,
+            },
+        );
+        contract.resident_request_memory = gen_core::ResidentRequestMemory::ExplicitResident;
+        contract.architecture_facts.transformer_blocks = Some(8);
+        contract.load_shape = if context.selection.strategy
+            == gen_core::MemoryStrategy::BoundedTransformerResidency
+        {
+            gen_core::LoadShape::DeferredMaterialization
+        } else {
+            context.load_shape
+        };
+        let decode_implemented = context.selection.strategy
+            == gen_core::MemoryStrategy::BoundedDecode
+            || context.selection.parameters.decode_tile_edge.is_some();
+        let attention_implemented = context.selection.strategy
+            == gen_core::MemoryStrategy::BoundedAttention
+            || context.selection.parameters.attention_chunk_size.is_some();
+        contract.lifecycle.phases = vec![
+            gen_core::MemoryPhase::Conditioning,
+            gen_core::MemoryPhase::Denoise,
+            gen_core::MemoryPhase::Decode,
+        ];
+        contract.lifecycle.synchronized_phase_release = true;
+        contract.lifecycle.decode_tiling = decode_implemented;
+        contract.lifecycle.attention_chunking = attention_implemented;
+        contract.lifecycle.transformer_window_materialization = true;
+        for cap in &mut contract.strategies {
+            match cap.strategy {
+                gen_core::MemoryStrategy::Resident | gen_core::MemoryStrategy::StagedResidency => {
+                    cap.support = gen_core::MemoryStrategySupport::Implemented;
+                }
+                gen_core::MemoryStrategy::BoundedDecode => {
+                    if decode_implemented {
+                        cap.support = gen_core::MemoryStrategySupport::Implemented;
+                        cap.parameters.decode_tile_edges = vec![256, 512];
+                        cap.parameters.decode_overlaps = vec![32, 64];
+                    }
+                }
+                gen_core::MemoryStrategy::BoundedAttention => {
+                    if attention_implemented {
+                        cap.support = gen_core::MemoryStrategySupport::Implemented;
+                        cap.parameters.attention_chunk_sizes = vec![1024, 2048, 4096];
+                        if let Some(chunk) = context.selection.parameters.attention_chunk_size {
+                            if !cap.parameters.attention_chunk_sizes.contains(&chunk) {
+                                cap.parameters.attention_chunk_sizes.push(chunk);
+                            }
+                        }
+                    }
+                }
+                gen_core::MemoryStrategy::BoundedTransformerResidency => {
+                    cap.support = gen_core::MemoryStrategySupport::Implemented;
+                    cap.parameters.transformer_window_sizes = vec![1, 2, 4, 8];
+                    cap.parameters.transformer_window_components = vec![
+                        gen_core::TransformerComponent::Dit,
+                        gen_core::TransformerComponent::TextEncoder,
+                        gen_core::TransformerComponent::Both,
+                    ];
+                }
+            }
+        }
+        let mut execution = gen_core::PreparedMemoryExecution::from_contract(&contract, context)?;
+        if context.selection.strategy == gen_core::MemoryStrategy::Resident
+            && request.memory.is_some()
+        {
+            execution.memory = request.memory;
+        }
+        let guard = gen_core::FnExecutionGuard::new(self.descriptor.id, |outcome| {
+            self.scope_outcomes.lock().unwrap().push(outcome);
+            Ok(())
+        });
+        Ok(Some(gen_core::MemoryRunHandle::new(execution, guard)))
     }
 
     fn generate(
@@ -1690,11 +1831,32 @@ impl Generator for HiresProbeGenerator {
             pixels: vec![pass; (req.width * req.height * 3) as usize],
         }]))
     }
+
+    fn generate_planned_with_memory_execution(
+        &self,
+        request: &GenerationRequest,
+        plan: &gen_core::RenderPlan,
+        execution: Option<&gen_core::PreparedMemoryExecution>,
+        _observer: Option<&mut dyn gen_core::PhaseObserver>,
+        progress: &mut dyn FnMut(Progress),
+    ) -> gen_core::Result<gen_core::GenerationReport> {
+        assert!(
+            execution.is_some(),
+            "the same admitted execution must reach the runner"
+        );
+        plan.check_request(self.descriptor(), request)?;
+        self.planned_seeds.lock().unwrap().push(plan.base_seed());
+        if self.fail_planned_pass == Some(plan.pass_index()) {
+            return Err(gen_core::Error::Msg("planned refinement failed".into()));
+        }
+        self.generate(request, progress)
+            .map(gen_core::GenerationReport::from_output)
+    }
 }
 
-/// A provider-facing Krea fixture that rejects any attempt to open an optimized request scope.
+/// A provider-facing Krea fixture that rejects any attempt to open an optimized execution handle.
 /// Hires must stay on the established fallback because candle-gen-krea does not support the
-/// img2img refinement request under its memory-strategy scope.
+/// img2img refinement request under its memory-strategy execution handle.
 #[cfg(native_lane)]
 struct StrictKreaHiresFallbackGenerator {
     probe: HiresProbeGenerator,
@@ -1728,14 +1890,16 @@ impl Generator for StrictKreaHiresFallbackGenerator {
         gen_core::MemorySafetyDecision::Accept
     }
 
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
+        _request: &GenerationRequest,
         _context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
         self.memory_scope_attempts
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Err(gen_core::Error::Unsupported(
-            "Krea hires fallback must not open a memory-strategy request scope".to_owned(),
+            "Krea hires fallback must not prepare a memory-strategy execution handle".to_owned(),
         ))
     }
 
@@ -1774,7 +1938,7 @@ fn hires_memory_context(selection: gen_core::MemorySelection) -> gen_core::Memor
             height: 8,
             batch: 1,
             frames: 1,
-            reference_count: hires_fix_reference_count(),
+            reference_count: HiresRefinement::REFERENCE_COUNT,
         },
         reference_resources: None,
         overlay: None,
@@ -1787,6 +1951,7 @@ fn hires_memory_context(selection: gen_core::MemorySelection) -> gen_core::Memor
         predicted_peak_bytes: 1 << 20,
         cache_state: gen_core::MemoryCacheState::Cold,
         evidence_revision: "test".to_owned(),
+        low_res_start: None,
     }
 }
 
@@ -1796,8 +1961,8 @@ fn hires_fix_runs_two_passes_with_scaled_first_pass_reference_and_monotonic_prog
     let generator = HiresProbeGenerator::new();
     let cancel = CancelFlag::new();
     let mut progress = Vec::new();
-    let output = generate_one_with_hires(
-        &generator,
+    let surface = LaneRgbaSurface::default();
+    let base_request = build_render_request(
         "test",
         4,
         4,
@@ -1816,21 +1981,35 @@ fn hires_fix_runs_two_passes_with_scaled_first_pass_reference_and_monotonic_prog
         false,
         None,
         None,
+        &PromptEnhance::default(),
+        gen_core::PromptEnhancementSink::default(),
+        gen_core::PreviewSink::default(),
+        &surface,
+        &cancel,
+    )
+    .expect("base request");
+    let hires = HiresRefinement {
+        produced_reference: gen_core::ProducedReference {
+            from_pass: 0,
+            width: 8,
+            height: 8,
+            strength: Some(0.3),
+        },
+        steps: 3,
+        guidance: Some(5.5),
+        true_cfg: None,
+    };
+    let output = render_hires_multi_pass_on_surface(
+        &generator,
+        base_request,
+        &hires,
+        None,
         None,
         None,
         None,
         &PromptEnhance::default(),
-        Some(HiresFixPlan {
-            width: 8,
-            height: 8,
-            steps: 3,
-            guidance: Some(5.5),
-            true_cfg: None,
-            provider_reference_strength: 0.3,
-        }),
-        gen_core::PreviewSink::default(),
         gen_core::PromptEnhancementSink::default(),
-        &cancel,
+        &surface,
         &mut |event| progress.push(event),
     )
     .expect("two-pass generation");
@@ -1879,8 +2058,8 @@ fn hires_prompt_enhancement_runs_and_reports_only_on_the_final_persisted_pass() 
     let sink = gen_core::PromptEnhancementSink::new(move |report| {
         captured.lock().unwrap().push(report);
     });
-    generate_one_with_hires(
-        &generator,
+    let surface = LaneRgbaSurface::default();
+    let base_request = build_render_request(
         "test",
         4,
         4,
@@ -1899,6 +2078,29 @@ fn hires_prompt_enhancement_runs_and_reports_only_on_the_final_persisted_pass() 
         false,
         None,
         None,
+        &PromptEnhance::default(),
+        gen_core::PromptEnhancementSink::default(),
+        gen_core::PreviewSink::default(),
+        &surface,
+        &cancel,
+    )
+    .expect("base request");
+    let hires = HiresRefinement {
+        produced_reference: gen_core::ProducedReference {
+            from_pass: 0,
+            width: 8,
+            height: 8,
+            strength: Some(0.3),
+        },
+        steps: 3,
+        guidance: None,
+        true_cfg: None,
+    };
+    render_hires_multi_pass_on_surface(
+        &generator,
+        base_request,
+        &hires,
+        None,
         None,
         None,
         None,
@@ -1907,17 +2109,8 @@ fn hires_prompt_enhancement_runs_and_reports_only_on_the_final_persisted_pass() 
             temperature: Some(0.2),
             max_tokens: Some(64),
         },
-        Some(HiresFixPlan {
-            width: 8,
-            height: 8,
-            steps: 3,
-            guidance: None,
-            true_cfg: None,
-            provider_reference_strength: 0.3,
-        }),
-        gen_core::PreviewSink::default(),
         sink,
-        &cancel,
+        &surface,
         &mut |_| {},
     )
     .expect("two-pass enhanced generation");
@@ -1936,13 +2129,16 @@ fn hires_prompt_enhancement_runs_and_reports_only_on_the_final_persisted_pass() 
 fn krea_hires_fallback_completes_both_passes_without_an_unsupported_request_scope() {
     let generator = StrictKreaHiresFallbackGenerator::new();
     let cancel = CancelFlag::new();
-    let hires_fix = HiresFixPlan {
-        width: 8,
-        height: 8,
+    let hires_fix = HiresRefinement {
+        produced_reference: gen_core::ProducedReference {
+            from_pass: 0,
+            width: 8,
+            height: 8,
+            strength: Some(0.3),
+        },
         steps: 3,
         guidance: None,
         true_cfg: None,
-        provider_reference_strength: 0.3,
     };
     let optimized_context = hires_memory_context(gen_core::MemorySelection {
         strategy: gen_core::MemoryStrategy::BoundedTransformerResidency,
@@ -1982,8 +2178,8 @@ fn krea_hires_fallback_completes_both_passes_without_an_unsupported_request_scop
     );
     let context = optimized_route.then_some(&optimized_context);
 
-    let output = generate_one_with_hires(
-        &generator,
+    let surface = LaneRgbaSurface::default();
+    let base_request = build_render_request(
         "test",
         4,
         4,
@@ -2002,14 +2198,24 @@ fn krea_hires_fallback_completes_both_passes_without_an_unsupported_request_scop
         false,
         None,
         None,
+        &PromptEnhance::default(),
+        gen_core::PromptEnhancementSink::default(),
+        gen_core::PreviewSink::default(),
+        &surface,
+        &cancel,
+    )
+    .expect("base request");
+    let output = render_hires_multi_pass_on_surface(
+        &generator,
+        base_request,
+        &hires_fix,
+        None,
+        None,
         None,
         context,
-        None,
         &PromptEnhance::default(),
-        Some(hires_fix),
-        gen_core::PreviewSink::default(),
         gen_core::PromptEnhancementSink::default(),
-        &cancel,
+        &surface,
         &mut |_| {},
     )
     .expect("Krea hires fallback completes without an optimized request scope");
@@ -2026,7 +2232,7 @@ fn krea_hires_fallback_completes_both_passes_without_an_unsupported_request_scop
             .memory_scope_attempts
             .load(std::sync::atomic::Ordering::Relaxed),
         0,
-        "neither fallback pass may call begin_memory_strategy_request"
+        "neither fallback pass may call prepare_memory_execution"
     );
 }
 
@@ -2057,7 +2263,7 @@ fn every_hires_pass_declares_the_geometry_that_pass_actually_sends() {
         },
     });
     admitted.mode = gen_core::MemoryMode::ImageToImage;
-    let mut first_pass = hires_first_pass_context(&admitted, 4, 4, 0);
+    let mut first_pass = derive_base_pass_memory_context(&admitted, (4, 4), 0);
     first_pass.mode = gen_core::MemoryMode::TextToImage;
     let final_memory = gen_core::GenerationMemory {
         stage_residency: true,
@@ -2071,8 +2277,8 @@ fn every_hires_pass_declares_the_geometry_that_pass_actually_sends() {
         ..Default::default()
     };
 
-    generate_one_with_hires(
-        &generator,
+    let surface = LaneRgbaSurface::default();
+    let base_request = build_render_request(
         "test",
         4,
         4,
@@ -2093,22 +2299,36 @@ fn every_hires_pass_declares_the_geometry_that_pass_actually_sends() {
         None,
         false,
         None,
-        Some(final_memory),
         Some(first_memory),
-        Some(&admitted),
-        Some(&first_pass),
         &PromptEnhance::default(),
-        Some(HiresFixPlan {
+        gen_core::PromptEnhancementSink::default(),
+        gen_core::PreviewSink::default(),
+        &surface,
+        &cancel,
+    )
+    .expect("base request");
+    let hires = HiresRefinement {
+        produced_reference: gen_core::ProducedReference {
+            from_pass: 0,
             width: 8,
             height: 8,
-            steps: 3,
-            guidance: None,
-            true_cfg: None,
-            provider_reference_strength: 0.3,
-        }),
-        gen_core::PreviewSink::default(),
+            strength: Some(0.3),
+        },
+        steps: 3,
+        guidance: None,
+        true_cfg: None,
+    };
+    render_hires_multi_pass_on_surface(
+        &generator,
+        base_request,
+        &hires,
+        None,
+        Some(final_memory),
+        Some(&first_pass),
+        Some(&admitted),
+        &PromptEnhance::default(),
         gen_core::PromptEnhancementSink::default(),
-        &cancel,
+        &surface,
         &mut |_| {},
     )
     .expect("two-pass generation");
@@ -2197,7 +2417,95 @@ fn ideogram_selection_telemetry_binds_each_pass_to_the_full_physical_identity() 
 /// Production-seam regression for the normal imported-Krea lane. This invokes the exact driver
 /// installed in `start_cached_gen_stream_with_request_state`, with only the heavyweight live-budget
 /// evaluator substituted. It proves that every sequential t2i/img2img/edit image is evaluated and
-/// that every resulting provider pass opens the admitted request scope, including both hires passes.
+/// that every provider pass opens the admitted request scope, including both hires passes.
+/// Phased requests must deliver both their compiled seed and the admitted scope to the runner.
+#[cfg(target_os = "macos")]
+#[test]
+fn imported_krea_hires_closes_each_candle_scope_on_refinement_failure() {
+    let mut generator = HiresProbeGenerator::krea("krea_2_turbo");
+    generator.fail_planned_pass = Some(1);
+    let spec = std::sync::Arc::new(LoadSpec::new(WeightsSource::Dir("/krea-base".into())));
+    let loaded_policy = crate::generator_cache::ExecutionPolicy::from_load_spec(&spec);
+    let prepared = PreparedKreaHires::prepare(
+        crate::inference_runtime::media(),
+        spec,
+        GenerationRequest {
+            prompt: "unchanged prompt".into(),
+            seed: Some(42),
+            width: 256,
+            height: 256,
+            steps: Some(2),
+            ..Default::default()
+        },
+        HiresRefinement {
+            produced_reference: gen_core::ProducedReference {
+                from_pass: 0,
+                width: 512,
+                height: 512,
+                strength: Some(0.3),
+            },
+            steps: 1,
+            guidance: None,
+            true_cfg: None,
+        },
+    )
+    .expect("both Krea plans compile");
+    let contract = gen_core::MemoryProviderContract::compatibility_default(
+        "krea_2_turbo",
+        gen_core::MemoryBackendRealization::CandleCuda {
+            device_residency: true,
+            host_backed_weights: true,
+            host_to_device_block_materialization: false,
+            block_materialization: gen_core::MemoryWindowMaterialization::DeviceFormatTransfer,
+        },
+    );
+    let budget = gen_core::MemoryBudget {
+        total_bytes: 100,
+        committed_bytes: 25,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: 0,
+    };
+    let (base_plan, refine_plan) = prepared.passes();
+    let context = |plan| {
+        candle_hires_context(
+            &contract,
+            None,
+            plan,
+            gen_core::MemoryCacheState::Warm,
+            budget,
+            75,
+        )
+    };
+    let base = context(base_plan);
+    let refine = context(refine_plan);
+    assert_eq!(base.mode, gen_core::MemoryMode::TextToImage);
+    assert_eq!(refine.mode, gen_core::MemoryMode::ImageToImage);
+    assert_eq!(refine.geometry.reference_count, 1);
+    assert_eq!((refine.geometry.width, refine.geometry.height), (512, 512));
+    assert!(refine.budget.fits(refine.predicted_peak_bytes));
+    let result = prepared.generate(
+        &generator,
+        loaded_policy,
+        None,
+        [&base, &refine],
+        Default::default(),
+        &CancelFlag::new(),
+        &mut |_| {},
+    );
+    assert!(
+        matches!(result, Err(WorkerError::Engine(message)) if message.contains("planned refinement failed"))
+    );
+    assert_eq!(*generator.contexts.lock().unwrap(), [base, refine]);
+    let outcomes = generator.scope_outcomes.lock().unwrap();
+    assert!(matches!(
+        outcomes.as_slice(),
+        [
+            gen_core::MemoryRunOutcome::Complete,
+            gen_core::MemoryRunOutcome::Error { .. },
+        ]
+    ));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
@@ -2206,13 +2514,16 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
         height: 4,
         pixels: vec![pixel; 4 * 4 * 3],
     };
-    let hires = HiresFixPlan {
-        width: 512,
-        height: 512,
-        steps: 1,
+    let hires = HiresRefinement {
+        produced_reference: gen_core::ProducedReference {
+            from_pass: 0,
+            width: 512,
+            height: 512,
+            strength: Some(0.35),
+        },
+        steps: 3,
         guidance: None,
         true_cfg: None,
-        provider_reference_strength: 0.35,
     };
     let selection = gen_core::MemorySelection {
         strategy: gen_core::MemoryStrategy::Resident,
@@ -2228,7 +2539,8 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
         name: &'static str,
         mode: &'static str,
         conditioning: Vec<Conditioning>,
-        hires_fix: Option<HiresFixPlan>,
+        hires_fix: Option<HiresRefinement>,
+        phase_steps: Option<u32>,
         item_count: usize,
         expected_pass_references: &'static [u32],
     }
@@ -2238,6 +2550,7 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
             mode: "image_generation",
             conditioning: vec![],
             hires_fix: None,
+            phase_steps: None,
             // Two sequential outputs prove that the production driver evaluates each request and
             // advances only its cache identity from Cold to Warm.
             item_count: 2,
@@ -2251,6 +2564,7 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
                 strength: Some(0.55),
             }],
             hires_fix: None,
+            phase_steps: None,
             item_count: 1,
             expected_pass_references: &[1],
         },
@@ -2261,24 +2575,38 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
                 images: vec![image(1), image(2)],
             }],
             hires_fix: None,
+            phase_steps: None,
             item_count: 1,
             expected_pass_references: &[2],
         },
         Case {
-            name: "edit+hires",
-            mode: "edit_image",
-            conditioning: vec![Conditioning::MultiReference {
-                images: vec![image(1), image(2)],
-            }],
+            name: "hires",
+            mode: "image_generation",
+            conditioning: vec![],
             hires_fix: Some(hires),
+            phase_steps: None,
             item_count: 1,
-            // First pass retains the edit sources; the refinement consumes its generated image.
-            expected_pass_references: &[2, 1],
+            expected_pass_references: &[0, 1],
+        },
+        Case {
+            name: "multi-phase",
+            mode: "image_generation",
+            conditioning: vec![],
+            hires_fix: None,
+            phase_steps: Some(4),
+            item_count: 2,
+            expected_pass_references: &[0, 0],
         },
     ];
 
     for case in cases {
-        let generator = HiresProbeGenerator::new();
+        let generator = if case.phase_steps.is_some() {
+            HiresProbeGenerator::krea("krea_2_raw")
+        } else if case.hires_fix.is_some() {
+            HiresProbeGenerator::krea("krea_2_turbo")
+        } else {
+            HiresProbeGenerator::new()
+        };
         let mut req = request(json!({
             "projectId": "p",
             "model": "community_krea",
@@ -2289,25 +2617,100 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
             "modelManifestEntry": { "family": "krea_2" }
         }));
         req.mode = case.mode.to_owned();
-        let memory_inputs =
-            krea_imported_memory_inputs(&req, &case.conditioning, case.hires_fix, 1);
+        if case.phase_steps.is_some() {
+            req.width = 512;
+            req.height = 512;
+        } else if case.hires_fix.is_some() {
+            req.width = 256;
+            req.height = 256;
+        }
+        let fixture = tempfile::tempdir().unwrap();
+        let dit = fixture.path().join("imported-krea-test.safetensors");
+        std::fs::write(&dit, [0_u8; 8]).unwrap();
+        let mut spec = LoadSpec::new(WeightsSource::File(dit)).with_component(
+            gen_core::BASE_SNAPSHOT_COMPONENT,
+            WeightsSource::Dir(fixture.path().to_owned()),
+        );
+        spec.prepare_file_sources().unwrap();
+        let mut hires_memory = None;
+        let engine_id = if case.phase_steps.is_some() {
+            "krea_2_raw"
+        } else if case.mode == "edit_image" {
+            "krea_2_turbo_edit"
+        } else {
+            "krea_2_turbo"
+        };
         let memory_plan = crate::mlx_fit_gate::MlxRequestPlan::for_spec_and_manifest(
-            if case.mode == "edit_image" {
-                "krea_2_turbo_edit"
-            } else {
-                "krea_2_turbo"
-            },
+            engine_id,
             &req.model,
-            &LoadSpec::new(WeightsSource::File(PathBuf::from(
-                "/nonexistent/imported-krea-test.safetensors",
-            ))),
+            &spec,
             Some(&req.model_manifest_entry),
             None,
         );
         let work = (0..case.item_count)
             .map(|index| (42 + index as i64, format!("{} prompt {index}", case.name)))
             .collect();
-        let (tx, _rx) = tokio::sync::mpsc::channel(64);
+        let work = if let Some(steps) = case.phase_steps {
+            let mut phase_req = GenerationRequest {
+                width: req.width,
+                height: req.height,
+                ..Default::default()
+            };
+            phase_req.features.phases = Some(vec![
+                gen_core::GenerationPhase {
+                    steps: 1,
+                    guidance: Some(0.0),
+                    adapters: vec![],
+                },
+                gen_core::GenerationPhase {
+                    steps: steps - 1,
+                    guidance: Some(3.0),
+                    adapters: vec![],
+                },
+            ]);
+            prepare_multiphase_work(engine_id, &spec, phase_req, work)
+                .expect("compile imported Krea phases without loading its file")
+                .into_iter()
+                .map(|(seed, render)| (seed, KreaImportedItem::Multiphase(Box::new(render))))
+                .collect()
+        } else if let Some(hires) = case.hires_fix {
+            let work: Vec<(i64, String)> = work;
+            work.into_iter()
+                .map(|(seed, prompt)| {
+                    let first = GenerationRequest {
+                        prompt,
+                        width: req.width,
+                        height: req.height,
+                        count: 1,
+                        seed: Some(seed as u64),
+                        steps: Some(2),
+                        sampler: Some("euler".into()),
+                        ..Default::default()
+                    };
+                    let prepared = PreparedKreaHires::prepare(
+                        crate::inference_runtime::media(),
+                        std::sync::Arc::new(spec.clone()),
+                        first,
+                        hires,
+                    )
+                    .expect("the selected Krea Turbo route compiles both passes before loading");
+                    hires_memory = Some(prepared.memory(None).expect("Krea Hires.fix admission"));
+                    (seed, KreaImportedItem::Hires(Box::new(prepared)))
+                })
+                .collect()
+        } else {
+            work.into_iter()
+                .map(|(seed, prompt)| (seed, KreaImportedItem::Ordinary(prompt)))
+                .collect()
+        };
+        let memory_inputs = krea_imported_memory_inputs(
+            &req,
+            &case.conditioning,
+            hires_memory.as_ref(),
+            1,
+            case.phase_steps.map(|_| 0),
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
         let mut evaluated_states = Vec::new();
 
         without_mlx_cache_release_for_headless_test(|| {
@@ -2316,7 +2719,7 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
                 &memory_plan,
                 &memory_inputs,
                 gen_core::MemoryCacheState::Cold,
-                gen_core::OffloadPolicy::Resident,
+                crate::generator_cache::ExecutionPolicy::from_load_spec(&spec),
                 crate::execution_planner::WarmPolicyProposal::inert("krea_2_turbo"),
                 17,
                 work,
@@ -2325,12 +2728,10 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
                 1,
                 gen_core::GenerationRequest::default(),
                 case.conditioning,
-                None,
-                None,
                 Some(1.2),
-                case.hires_fix,
                 tx,
                 CancelFlag::new(),
+                None,
                 |_generator,
                  _plan,
                  inputs,
@@ -2353,6 +2754,8 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
                     let mut context = hires_memory_context(selection);
                     context.mode = if inputs.mode == "edit_image" {
                         gen_core::MemoryMode::Edit
+                    } else if inputs.has_reference {
+                        gen_core::MemoryMode::ImageToImage
                     } else {
                         gen_core::MemoryMode::TextToImage
                     };
@@ -2360,13 +2763,17 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
                     context.geometry.width = inputs.width;
                     context.geometry.height = inputs.height;
                     context.geometry.reference_count = inputs.reference_count;
+                    context.has_phases = inputs.has_phases;
                     context.cache_state = cache_state;
+                    let admitted_peak_bytes = context.predicted_peak_bytes;
                     Ok(crate::mlx_fit_gate::MlxRequestEvaluation {
                         memory: gen_core::GenerationMemory::default(),
                         context,
+                        admitted_peak_bytes,
                         decode_quality_decisions: Vec::new(),
                         process_limit_bytes: None,
                         prefix_kv_cache: None,
+                        equivalent_candidates: Vec::new(),
                     })
                 },
             )
@@ -2383,6 +2790,17 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
             evaluated_states, expected_states,
             "{} must evaluate every sequential image",
             case.name
+        );
+        let expected_planned_seeds: &[u64] = if case.phase_steps.is_some() {
+            &[42, 43]
+        } else if case.hires_fix.is_some() {
+            &[42, 42]
+        } else {
+            &[]
+        };
+        assert_eq!(
+            *generator.planned_seeds.lock().unwrap(),
+            expected_planned_seeds
         );
         let requests = generator.requests.lock().unwrap();
         let contexts = generator.contexts.lock().unwrap();
@@ -2425,12 +2843,919 @@ fn imported_krea_normal_driver_evaluates_every_shape_and_scopes_every_pass() {
                 case.name,
                 pass + 1
             );
+            assert_eq!(context.has_phases, request.features.phases.is_some());
             assert!(
                 request.memory.is_some(),
                 "{} pass {} must carry admitted memory",
                 case.name,
                 pass + 1
             );
+        }
+        if case.hires_fix.is_some() {
+            assert_eq!(requests[0].prompt, "hires prompt 0");
+            assert_eq!(requests[1].prompt, requests[0].prompt);
+            assert!(!requests[0].enhance_prompt && !requests[1].enhance_prompt);
+            match requests[1].conditioning.as_slice() {
+                [Conditioning::Reference { image, strength }] => {
+                    assert_eq!((image.width, image.height), (512, 512));
+                    assert_eq!(*strength, Some(0.35));
+                    assert!(image.pixels.iter().all(|&pixel| pixel == 1));
+                }
+                other => panic!("expected the sole fitted Hires.fix reference, got {other:?}"),
+            }
+            let mut steps = Vec::new();
+            let mut decodes = 0;
+            let mut images = 0;
+            while let Ok(event) = rx.try_recv() {
+                match event {
+                    GenEvent::Step {
+                        index: 0,
+                        current,
+                        total,
+                    } => steps.push((current, total)),
+                    GenEvent::Decoding { index: 0 } => decodes += 1,
+                    GenEvent::Image {
+                        index: 0,
+                        seed,
+                        width,
+                        height,
+                        pixels,
+                        ..
+                    } => {
+                        images += 1;
+                        assert_eq!((seed, width, height), (Some(42), 512, 512));
+                        assert!(pixels.iter().all(|&pixel| pixel == 2));
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(steps, [(1, 5), (2, 5), (3, 5), (4, 5), (5, 5)]);
+            assert_eq!((decodes, images), (1, 1));
+        }
+    }
+}
+
+#[cfg(native_lane)]
+fn prepared_sdxl_imported_test_spec(fixture: &tempfile::TempDir) -> LoadSpec {
+    let checkpoint = fixture.path().join("imported-sdxl-test.safetensors");
+    std::fs::write(&checkpoint, [0_u8; 8]).unwrap();
+    let mut spec = LoadSpec::new(WeightsSource::File(checkpoint));
+    spec.prepare_file_sources().unwrap();
+    #[cfg(target_os = "macos")]
+    {
+        let tokenizer_root = fixture.path().join("ldm-tokenizer");
+        std::fs::create_dir_all(tokenizer_root.join("tokenizer")).unwrap();
+        spec = spec.with_component("ldm_tokenizer", WeightsSource::Dir(tokenizer_root));
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        let clip_l = fixture.path().join("clip-l");
+        let clip_g = fixture.path().join("clip-bigg");
+        std::fs::create_dir_all(&clip_l).unwrap();
+        std::fs::create_dir_all(&clip_g).unwrap();
+        std::fs::write(clip_l.join("tokenizer.json"), "{}").unwrap();
+        std::fs::write(clip_g.join("tokenizer.json"), "{}").unwrap();
+        spec = spec
+            .with_component("tokenizer_clip_l", WeightsSource::Dir(clip_l))
+            .with_component("tokenizer_clip_bigg", WeightsSource::Dir(clip_g));
+    }
+    spec
+}
+
+#[cfg(native_lane)]
+#[test]
+fn imported_sdxl_hires_compiles_planned_passes_preserves_refusals_and_final_only_enhancement() {
+    let req = request(json!({
+        "projectId": "p",
+        "model": "community_sdxl",
+        "prompt": "a stormy lighthouse",
+        "width": 512,
+        "height": 512,
+        "hiresFix": {
+            "enabled": true,
+            "upscaleBy": 2.0,
+            "steps": 4,
+            "denoisingStrength": 0.45,
+            "cfgScale": 6.5
+        },
+        "modelManifestEntry": { "family": "sdxl" }
+    }));
+    let hires = HiresRefinement::from_request(&req, 6, Some(7.0), None).expect("SDXL hires plan");
+    assert_eq!((hires.width(), hires.height()), (1024, 1024));
+    assert_eq!(hires.steps, 4);
+    assert_eq!(hires.guidance, Some(6.5));
+    assert_eq!(hires.true_cfg, None);
+    assert!((hires.strength().unwrap() - 0.45).abs() < 1e-6);
+
+    let disabled_req = request(json!({
+        "projectId": "p",
+        "model": "community_sdxl",
+        "prompt": "a stormy lighthouse",
+        "width": 512,
+        "height": 512,
+        "modelManifestEntry": { "family": "sdxl" }
+    }));
+    assert!(HiresRefinement::from_request(&disabled_req, 6, Some(7.0), None).is_none());
+
+    validate_sdxl_imported_hires_conditioning(&[], Some(hires))
+        .expect("prompt-only hires is admitted");
+    let conditioned_refusal = validate_sdxl_imported_hires_conditioning(
+        &[Conditioning::Reference {
+            image: Image {
+                width: 4,
+                height: 4,
+                pixels: vec![9; 4 * 4 * 3],
+            },
+            strength: Some(0.6),
+        }],
+        Some(hires),
+    )
+    .expect_err("conditioning + hires must refuse");
+    assert!(
+        matches!(
+            conditioned_refusal,
+            WorkerError::InvalidPayload(ref message)
+                if message == "Imported SDXL img2img/edit conditioning cannot be combined with Hires.fix"
+        ),
+        "unexpected refusal: {conditioned_refusal:?}"
+    );
+
+    let fixture = tempfile::tempdir().unwrap();
+    let spec = std::sync::Arc::new(prepared_sdxl_imported_test_spec(&fixture));
+    let mut loaded_policy = crate::generator_cache::ExecutionPolicy::from_load_spec(&spec);
+    loaded_policy.offload_policy = gen_core::OffloadPolicy::Sequential;
+    let first_use_pid = cfg!(target_os = "macos");
+    let mut first = GenerationRequest {
+        prompt: "a stormy lighthouse".into(),
+        negative_prompt: Some("blurry".into()),
+        width: 512,
+        height: 512,
+        count: 1,
+        seed: Some(77),
+        steps: Some(6),
+        guidance: Some(7.0),
+        sampler: Some("euler".into()),
+        scheduler: Some("karras".into()),
+        enhance_prompt: true,
+        ..Default::default()
+    };
+    if first_use_pid {
+        first.features.pid = Some(gen_core::PidParams::enabled());
+    }
+    // Enabling prompt enhancement on SDXL fails pre-load compilation because SDXL does not
+    // advertise prompt enhancement; pass 0 is always stripped to unenhanced regardless.
+    let enhance_refusal = PreparedSdxlHires::prepare(
+        crate::inference_runtime::media(),
+        "sdxl",
+        spec.clone(),
+        first.clone(),
+        hires,
+        PromptEnhance {
+            enabled: true,
+            temperature: Some(0.5),
+            max_tokens: Some(64),
+        },
+    )
+    .err()
+    .expect("SDXL refuses unsupported prompt enhancement before load");
+    assert!(
+        matches!(
+            enhance_refusal,
+            WorkerError::InvalidPayload(ref message)
+                if message.contains("prompt enhancement is not supported")
+        ),
+        "unexpected enhancement refusal: {enhance_refusal:?}"
+    );
+
+    let prepared = PreparedSdxlHires::prepare(
+        crate::inference_runtime::media(),
+        "sdxl",
+        spec,
+        first,
+        hires,
+        PromptEnhance::default(),
+    )
+    .expect("imported SDXL compiles both planned hires passes before load");
+    let (base_plan, refine_plan) = prepared.passes();
+    assert_eq!(base_plan.output_size(), (512, 512));
+    assert_eq!(base_plan.reference_count(), 0);
+    assert_eq!(refine_plan.output_size(), (1024, 1024));
+    assert_eq!(refine_plan.reference_count(), 1);
+    assert_eq!(
+        refine_plan
+            .produced_reference()
+            .and_then(|produced| produced.strength),
+        Some(0.45)
+    );
+    let _memory = prepared.memory().expect("SDXL hires pricing succeeds");
+
+    let selection = gen_core::MemorySelection {
+        strategy: gen_core::MemoryStrategy::Resident,
+        parameters: Default::default(),
+        tier: gen_core::MemoryNumericTier {
+            precision: gen_core::Precision::Bf16,
+            quant: None,
+            component_precision_floors: &[],
+        },
+    };
+    let mut refine_ctx = hires_memory_context(selection);
+    refine_ctx.mode = gen_core::MemoryMode::ImageToImage;
+    refine_ctx.has_reference = true;
+    refine_ctx.geometry.width = 1024;
+    refine_ctx.geometry.height = 1024;
+    refine_ctx.geometry.reference_count = 1;
+    refine_ctx.use_pid = false;
+    let mut base_ctx = derive_base_pass_memory_context(&refine_ctx, (512, 512), 0);
+    base_ctx.use_pid = first_use_pid;
+
+    let generator = HiresProbeGenerator::provider("sdxl");
+    let enhancement_reports = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let reports_sink = enhancement_reports.clone();
+    let prompt_enhancement = gen_core::PromptEnhancementSink::new(move |report| {
+        reports_sink.lock().unwrap().push(report);
+    });
+    let mut progress_events = Vec::new();
+    let (out_width, out_height, pixels, report) = prepared
+        .generate(
+            &generator,
+            loaded_policy,
+            None,
+            [Some(&base_ctx), Some(&refine_ctx)],
+            Default::default(),
+            prompt_enhancement,
+            &CancelFlag::new(),
+            &mut |event| progress_events.push(event),
+        )
+        .expect("planned imported SDXL hires render succeeds");
+
+    assert_eq!((out_width, out_height), (1024, 1024));
+    assert_eq!(pixels.len(), 1024 * 1024 * 3);
+    assert!(pixels.iter().all(|&pixel| pixel == 2));
+    assert_eq!(*generator.planned_seeds.lock().unwrap(), [77, 77]);
+
+    let requests = generator.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        !requests[0].enhance_prompt,
+        "base pass must stay unenhanced even if the input request had enhance_prompt set"
+    );
+    assert_eq!(requests[0].use_pid(), first_use_pid);
+    assert!(requests[0].conditioning.is_empty());
+    assert!(
+        !requests[1].enhance_prompt,
+        "SDXL refinement preserves PromptEnhance::default() (unenhanced)"
+    );
+    assert!(
+        !requests[1].use_pid(),
+        "refinement pass always uses native VAE"
+    );
+    assert_eq!(requests[1].guidance, Some(6.5));
+    match requests[1].conditioning.as_slice() {
+        [Conditioning::Reference { image, strength }] => {
+            assert_eq!((image.width, image.height), (1024, 1024));
+            assert_eq!(*strength, Some(0.45));
+            assert!(image.pixels.iter().all(|&pixel| pixel == 1));
+        }
+        other => panic!("expected fitted single Hires.fix reference, got {other:?}"),
+    }
+
+    let reports = enhancement_reports.lock().unwrap();
+    assert!(
+        reports.is_empty(),
+        "unenhanced SDXL hires must emit no prompt enhancement report"
+    );
+
+    let step_events: Vec<(u32, u32)> = progress_events
+        .iter()
+        .filter_map(|event| match event {
+            Progress::Step { current, total } => Some((*current, *total)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        step_events,
+        (1..=10).map(|step| (step, 10)).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        progress_events
+            .iter()
+            .filter(|event| matches!(event, Progress::Decoding))
+            .count(),
+        1,
+        "intermediate base-pass decode must stay hidden"
+    );
+
+    let mut facts = crate::JsonObject::new();
+    report
+        .insert_image_facts(&mut facts)
+        .expect("hires execution report serializes");
+    assert!(facts.contains_key("workerExecutionReport"));
+    let stages = facts
+        .get("workerExecutionStages")
+        .and_then(Value::as_array)
+        .expect("hires execution stages recorded");
+    assert_eq!(stages.len(), 2);
+    assert_eq!(stages[0].get("stage").and_then(Value::as_str), Some("base"));
+    assert_eq!(
+        stages[1].get("stage").and_then(Value::as_str),
+        Some("refine")
+    );
+}
+
+#[cfg(native_lane)]
+#[test]
+fn imported_sdxl_hires_closes_each_scope_on_refinement_failure() {
+    let fixture = tempfile::tempdir().unwrap();
+    let spec = std::sync::Arc::new(prepared_sdxl_imported_test_spec(&fixture));
+    let loaded_policy = crate::generator_cache::ExecutionPolicy::from_load_spec(&spec);
+    let mut generator = HiresProbeGenerator::provider("sdxl");
+    generator.fail_planned_pass = Some(1);
+    let prepared = PreparedSdxlHires::prepare(
+        crate::inference_runtime::media(),
+        "sdxl",
+        spec,
+        GenerationRequest {
+            prompt: "unchanged prompt".into(),
+            seed: Some(42),
+            width: 512,
+            height: 512,
+            count: 1,
+            steps: Some(4),
+            guidance: Some(7.0),
+            sampler: Some("euler".into()),
+            scheduler: Some("karras".into()),
+            ..Default::default()
+        },
+        HiresRefinement {
+            produced_reference: gen_core::ProducedReference {
+                from_pass: 0,
+                width: 1024,
+                height: 1024,
+                strength: Some(0.4),
+            },
+            steps: 2,
+            guidance: Some(7.0),
+            true_cfg: None,
+        },
+        PromptEnhance::default(),
+    )
+    .expect("both SDXL plans compile");
+
+    let selection = gen_core::MemorySelection {
+        strategy: gen_core::MemoryStrategy::Resident,
+        parameters: Default::default(),
+        tier: gen_core::MemoryNumericTier {
+            precision: gen_core::Precision::Bf16,
+            quant: None,
+            component_precision_floors: &[],
+        },
+    };
+    let mut refine = hires_memory_context(selection);
+    refine.mode = gen_core::MemoryMode::ImageToImage;
+    refine.has_reference = true;
+    refine.geometry.width = 1024;
+    refine.geometry.height = 1024;
+    refine.geometry.reference_count = 1;
+    let base = derive_base_pass_memory_context(&refine, (512, 512), 0);
+
+    let result = prepared.generate(
+        &generator,
+        loaded_policy,
+        None,
+        [Some(&base), Some(&refine)],
+        Default::default(),
+        gen_core::PromptEnhancementSink::default(),
+        &CancelFlag::new(),
+        &mut |_| {},
+    );
+    assert!(
+        matches!(result, Err(WorkerError::Engine(message)) if message.contains("planned refinement failed"))
+    );
+    assert_eq!(*generator.contexts.lock().unwrap(), [base, refine]);
+    let outcomes = generator.scope_outcomes.lock().unwrap();
+    assert!(matches!(
+        outcomes.as_slice(),
+        [
+            gen_core::MemoryRunOutcome::Complete,
+            gen_core::MemoryRunOutcome::Error { .. },
+        ]
+    ));
+}
+
+#[cfg(native_lane)]
+#[test]
+fn sdxl_imported_load_spec_pins_pid_checkpoint_without_double_counting_candle_floor() {
+    let fixture = tempfile::tempdir().unwrap();
+    let checkpoint = fixture.path().join("imported-sdxl.safetensors");
+    let pid_dir = fixture.path().join("pid-ckpt");
+    let pid_ckpt = pid_dir.join("pid_sdxl_2kto4k.safetensors");
+    let gemma_dir = fixture.path().join("pid-gemma");
+    let tokenizer_dir = fixture.path().join("tokenizer");
+    std::fs::create_dir_all(&pid_dir).unwrap();
+    std::fs::create_dir_all(&gemma_dir).unwrap();
+    std::fs::create_dir_all(&tokenizer_dir).unwrap();
+    std::fs::write(&checkpoint, [1_u8; 11]).unwrap();
+    std::fs::write(&pid_ckpt, [2_u8; 19]).unwrap();
+    std::fs::write(gemma_dir.join("model.safetensors"), [3_u8; 23]).unwrap();
+    std::fs::write(tokenizer_dir.join("tokenizer.json"), "{}").unwrap();
+
+    let checkpoint_pin = gen_core::PinnedWeightsFile::pin(&checkpoint).expect("checkpoint pins");
+    let spec = prepare_sdxl_imported_load_spec(
+        checkpoint_pin,
+        PreparedAdapters {
+            specs: Vec::new(),
+            pins: Vec::new(),
+        },
+        None,
+        Some(gen_core::PidWeights {
+            checkpoint: WeightsSource::File(pid_ckpt.clone()),
+            gemma: WeightsSource::Dir(gemma_dir.clone()),
+        }),
+    )
+    .expect("imported SDXL LoadSpec with PiD pins both file sources")
+    .with_component(
+        "tokenizer_clip_l",
+        WeightsSource::Dir(tokenizer_dir.clone()),
+    );
+
+    assert!(spec.prepared_file_pins().is_prepared());
+    spec.validate_prepared_file_pins()
+        .expect("prepared file pins must include pid.checkpoint");
+
+    let canonical_checkpoint = std::path::absolute(&checkpoint).unwrap();
+    let canonical_pid_ckpt = std::path::absolute(&pid_ckpt).unwrap();
+    assert_eq!(
+        spec.prepared_file_pin_for(&canonical_checkpoint)
+            .unwrap()
+            .expect("primary checkpoint pin")
+            .target_fingerprint()
+            .size,
+        11
+    );
+    assert_eq!(
+        spec.prepared_file_pin_for(&canonical_pid_ckpt)
+            .unwrap()
+            .expect("PiD checkpoint pin")
+            .target_fingerprint()
+            .size,
+        19
+    );
+
+    let companions = sdxl_imported_candle_floor_companion_dirs(&spec);
+    assert!(
+        companions.contains(&gemma_dir.as_path()),
+        "PiD Gemma directory must remain in Candle floor companions"
+    );
+    assert!(
+        companions.contains(&tokenizer_dir.as_path()),
+        "staged directory components must remain in Candle floor companions"
+    );
+    assert!(
+        !companions.contains(&canonical_pid_ckpt.as_path())
+            && !companions.contains(&pid_ckpt.as_path()),
+        "pinned pid.checkpoint File must not be added to companion dirs"
+    );
+
+    let pinned_bytes = spec
+        .prepared_file_pins()
+        .iter()
+        .fold(0_u64, |total, (_, pin)| {
+            total.saturating_add(pin.target_fingerprint().size)
+        });
+    let companion_bytes = companions.iter().fold(0_u64, |total, path| {
+        let bytes = match std::fs::metadata(path) {
+            Ok(metadata) if metadata.is_file() => metadata.len(),
+            Ok(metadata) if metadata.is_dir() => std::fs::read_dir(path)
+                .unwrap()
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|child| {
+                    child
+                        .extension()
+                        .and_then(std::ffi::OsStr::to_str)
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("safetensors"))
+                })
+                .filter_map(|child| std::fs::metadata(child).ok())
+                .fold(0_u64, |sum, meta| sum.saturating_add(meta.len())),
+            _ => 0,
+        };
+        total.saturating_add(bytes)
+    });
+    assert_eq!(pinned_bytes, 11 + 19);
+    assert_eq!(companion_bytes, 23);
+    assert_eq!(
+        pinned_bytes + companion_bytes,
+        11 + 19 + 23,
+        "Candle floor sizing must count pid.checkpoint exactly once"
+    );
+
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let _guard = runtime.enter();
+        let settings = Settings::for_test(fixture.path().to_path_buf());
+        let floor = prepare_sdxl_imported_candle_floor("community_sdxl", &settings, &spec, 7)
+            .expect("Candle floor admission must succeed with pinned PiD checkpoint");
+        assert_eq!(
+            floor.source_floor_bytes(),
+            11 + 19 + 23,
+            "Candle source floor must not double-count pid.checkpoint"
+        );
+        assert_eq!(
+            floor.reclaimable_weight_bytes(),
+            11 + 19 + 23,
+            "Candle reclaimable weight bytes must not double-count pid.checkpoint"
+        );
+    }
+
+    // Mutating pid.checkpoint after pinning must fail validation rather than passing silently.
+    std::fs::write(&pid_ckpt, [9_u8; 29]).unwrap();
+    assert!(
+        spec.validate_prepared_file_pins().is_err(),
+        "stale pid.checkpoint must fail prepared pin validation"
+    );
+}
+
+#[cfg(native_lane)]
+#[test]
+fn sdxl_imported_hires_refuses_discrete_scheduler_with_invalid_payload() {
+    let hires = HiresRefinement {
+        produced_reference: gen_core::ProducedReference {
+            from_pass: 0,
+            width: 1024,
+            height: 1024,
+            strength: Some(0.45),
+        },
+        steps: 4,
+        guidance: Some(6.5),
+        true_cfg: None,
+    };
+    validate_sdxl_imported_hires_scheduler("sdxl", Some("discrete"), None)
+        .expect("non-Hires requests keep the discrete scheduler");
+    let direct_refusal =
+        validate_sdxl_imported_hires_scheduler("sdxl", Some("discrete"), Some(hires))
+            .expect_err("Hires.fix must refuse discrete scheduler");
+    assert!(
+        matches!(
+            direct_refusal,
+            WorkerError::InvalidPayload(ref message) if message.contains("discrete")
+        ),
+        "expected InvalidPayload refusal for discrete scheduler, got {direct_refusal:?}"
+    );
+
+    let fixture = tempfile::tempdir().unwrap();
+    let spec = std::sync::Arc::new(prepared_sdxl_imported_test_spec(&fixture));
+    let first = GenerationRequest {
+        prompt: "a stormy lighthouse".into(),
+        width: 512,
+        height: 512,
+        count: 1,
+        seed: Some(77),
+        steps: Some(6),
+        guidance: Some(7.0),
+        sampler: Some("euler".into()),
+        scheduler: Some("discrete".into()),
+        ..Default::default()
+    };
+    let prepare_refusal = PreparedSdxlHires::prepare(
+        crate::inference_runtime::media(),
+        "sdxl",
+        spec,
+        first,
+        hires,
+        PromptEnhance::default(),
+    )
+    .err()
+    .expect("PreparedSdxlHires::prepare must refuse discrete scheduler before load");
+    assert!(
+        matches!(
+            prepare_refusal,
+            WorkerError::InvalidPayload(ref message) if message.contains("discrete")
+        ),
+        "expected InvalidPayload refusal from PreparedSdxlHires::prepare, got {prepare_refusal:?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn imported_sdxl_mlx_driver_evaluates_every_shape_and_scopes_every_pass() {
+    let image = |pixel| Image {
+        width: 4,
+        height: 4,
+        pixels: vec![pixel; 4 * 4 * 3],
+    };
+    let hires = HiresRefinement {
+        produced_reference: gen_core::ProducedReference {
+            from_pass: 0,
+            width: 1024,
+            height: 1024,
+            strength: Some(0.45),
+        },
+        steps: 3,
+        guidance: Some(6.0),
+        true_cfg: None,
+    };
+    let selection = gen_core::MemorySelection {
+        strategy: gen_core::MemoryStrategy::Resident,
+        parameters: Default::default(),
+        tier: gen_core::MemoryNumericTier {
+            precision: gen_core::Precision::Bf16,
+            quant: None,
+            component_precision_floors: &[],
+        },
+    };
+
+    struct Case {
+        name: &'static str,
+        mode: &'static str,
+        conditioning: Vec<Conditioning>,
+        hires_fix: Option<HiresRefinement>,
+        use_pid: bool,
+        item_count: usize,
+        expected_pass_references: &'static [u32],
+    }
+    let cases = [
+        Case {
+            name: "t2i",
+            mode: "image_generation",
+            conditioning: vec![],
+            hires_fix: None,
+            use_pid: false,
+            item_count: 2,
+            expected_pass_references: &[0, 0],
+        },
+        Case {
+            name: "img2img",
+            mode: "image_generation",
+            conditioning: vec![Conditioning::Reference {
+                image: image(1),
+                strength: Some(0.6),
+            }],
+            hires_fix: None,
+            use_pid: false,
+            item_count: 1,
+            expected_pass_references: &[1],
+        },
+        Case {
+            name: "edit_inpaint",
+            mode: "edit_image",
+            conditioning: vec![
+                Conditioning::Reference {
+                    image: image(1),
+                    strength: Some(0.85),
+                },
+                Conditioning::Mask { image: image(255) },
+            ],
+            hires_fix: None,
+            use_pid: false,
+            item_count: 1,
+            expected_pass_references: &[2],
+        },
+        Case {
+            name: "hires",
+            mode: "image_generation",
+            conditioning: vec![],
+            hires_fix: Some(hires),
+            use_pid: true,
+            item_count: 1,
+            expected_pass_references: &[0, 1],
+        },
+    ];
+
+    for case in cases {
+        let generator = HiresProbeGenerator::provider("sdxl");
+        let mut req = request(json!({
+            "projectId": "p",
+            "model": "community_sdxl",
+            "mode": case.mode,
+            "width": 512,
+            "height": 512,
+            "count": case.item_count,
+            "modelManifestEntry": { "family": "sdxl" }
+        }));
+        req.mode = case.mode.to_owned();
+        let fixture = tempfile::tempdir().unwrap();
+        let spec = prepared_sdxl_imported_test_spec(&fixture);
+        let mut prototype = GenerationRequest {
+            width: req.width,
+            height: req.height,
+            count: 1,
+            steps: Some(2),
+            guidance: Some(7.0),
+            sampler: Some("euler".into()),
+            scheduler: Some("karras".into()),
+            ..Default::default()
+        };
+        if case.use_pid {
+            prototype.features.pid = Some(gen_core::PidParams::enabled());
+        }
+        let mut hires_memory = None;
+        let work = (0..case.item_count)
+            .map(|index| (42 + index as i64, format!("{} prompt {index}", case.name)))
+            .collect::<Vec<_>>();
+        let work = if let Some(hires) = case.hires_fix {
+            work.into_iter()
+                .map(|(seed, prompt)| {
+                    let first = GenerationRequest {
+                        prompt,
+                        seed: Some(seed as u64),
+                        ..prototype.clone()
+                    };
+                    let prepared = PreparedSdxlHires::prepare(
+                        crate::inference_runtime::media(),
+                        "sdxl",
+                        std::sync::Arc::new(spec.clone()),
+                        first,
+                        hires,
+                        PromptEnhance::default(),
+                    )
+                    .expect("imported SDXL hires compiles both passes before load");
+                    hires_memory = Some(prepared.memory().expect("SDXL hires memory pricing"));
+                    (seed, SdxlImportedItem::Hires(Box::new(prepared)))
+                })
+                .collect()
+        } else {
+            work.into_iter()
+                .map(|(seed, prompt)| (seed, SdxlImportedItem::Ordinary(prompt)))
+                .collect()
+        };
+        let memory_plan = crate::mlx_fit_gate::MlxRequestPlan::for_spec_and_manifest(
+            "sdxl",
+            &req.model,
+            &spec,
+            Some(&req.model_manifest_entry),
+            None,
+        );
+        let memory_inputs = sdxl_imported_memory_inputs(
+            &req,
+            &spec,
+            &case.conditioning,
+            hires_memory.as_ref(),
+            1,
+            case.use_pid,
+            7.0,
+            None,
+        );
+        if case.hires_fix.is_some() {
+            assert_eq!((memory_inputs.width, memory_inputs.height), (1024, 1024));
+            assert_eq!(memory_inputs.reference_count, 1);
+            assert!(memory_inputs.has_reference);
+            assert!(!memory_inputs.use_pid);
+            assert_eq!(memory_inputs.overlay.as_deref(), Some("adapters:1+pid"));
+        } else if case.name == "edit_inpaint" {
+            assert_eq!(memory_inputs.reference_count, 2);
+            assert_eq!(
+                memory_inputs.overlay.as_deref(),
+                Some("references:2+mask+adapters:1")
+            );
+        }
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        let mut evaluated_states = Vec::new();
+        without_mlx_cache_release_for_headless_test(|| {
+            drive_sdxl_imported_mlx_items(
+                &generator,
+                &memory_plan,
+                &memory_inputs,
+                gen_core::MemoryCacheState::Cold,
+                crate::generator_cache::ExecutionPolicy::from_load_spec(&spec),
+                crate::execution_planner::WarmPolicyProposal::inert("sdxl"),
+                17,
+                work,
+                prototype,
+                case.conditioning,
+                tx,
+                CancelFlag::new(),
+                None,
+                |_generator,
+                 _plan,
+                 inputs,
+                 cache_state,
+                 offload_policy,
+                 warm_policy,
+                 external_bytes| {
+                    evaluated_states.push(cache_state);
+                    assert_eq!(offload_policy, gen_core::OffloadPolicy::Resident);
+                    warm_policy.settle_with_selection(
+                        crate::execution_planner::GrantOutcome::AlreadyStaged,
+                    );
+                    assert_eq!(external_bytes, 17);
+                    let mut context = hires_memory_context(selection);
+                    context.mode = if inputs.mode == "edit_image" {
+                        gen_core::MemoryMode::Edit
+                    } else if inputs.has_reference {
+                        gen_core::MemoryMode::ImageToImage
+                    } else {
+                        gen_core::MemoryMode::TextToImage
+                    };
+                    context.has_reference = inputs.has_reference;
+                    context.geometry.width = inputs.width;
+                    context.geometry.height = inputs.height;
+                    context.geometry.reference_count = inputs.reference_count;
+                    context.use_pid = inputs.use_pid;
+                    context.cache_state = cache_state;
+                    let admitted_peak_bytes = context.predicted_peak_bytes;
+                    Ok(crate::mlx_fit_gate::MlxRequestEvaluation {
+                        memory: gen_core::GenerationMemory::default(),
+                        context,
+                        admitted_peak_bytes,
+                        decode_quality_decisions: Vec::new(),
+                        process_limit_bytes: None,
+                        prefix_kv_cache: None,
+                        equivalent_candidates: Vec::new(),
+                    })
+                },
+            )
+        })
+        .unwrap_or_else(|error| panic!("{} imported SDXL driver: {error}", case.name));
+
+        let expected_states = std::iter::once(gen_core::MemoryCacheState::Cold)
+            .chain(std::iter::repeat_n(
+                gen_core::MemoryCacheState::Warm,
+                case.item_count.saturating_sub(1),
+            ))
+            .collect::<Vec<_>>();
+        assert_eq!(evaluated_states, expected_states);
+
+        let requests = generator.requests.lock().unwrap();
+        let contexts = generator.contexts.lock().unwrap();
+        assert_eq!(requests.len(), case.expected_pass_references.len());
+        assert_eq!(contexts.len(), requests.len());
+        for (pass, ((request, context), expected_references)) in requests
+            .iter()
+            .zip(contexts.iter())
+            .zip(case.expected_pass_references.iter())
+            .enumerate()
+        {
+            assert_eq!(
+                request.image_reference_count(),
+                *expected_references,
+                "{} pass {} conditioning",
+                case.name,
+                pass + 1
+            );
+            assert_eq!(
+                context.geometry.reference_count,
+                *expected_references,
+                "{} pass {} scope references",
+                case.name,
+                pass + 1
+            );
+            assert_eq!(
+                (context.geometry.width, context.geometry.height),
+                (request.width, request.height),
+                "{} pass {} scope geometry",
+                case.name,
+                pass + 1
+            );
+            assert_eq!(
+                context.use_pid,
+                request.use_pid(),
+                "{} pass {} PiD identity",
+                case.name,
+                pass + 1
+            );
+        }
+
+        if case.hires_fix.is_some() {
+            let mut steps = Vec::new();
+            let mut decodes = 0;
+            let mut images = 0;
+            let mut saw_hires_stages = false;
+            while let Ok(event) = rx.try_recv() {
+                match event {
+                    GenEvent::Step {
+                        index: 0,
+                        current,
+                        total,
+                    } => steps.push((current, total)),
+                    GenEvent::Decoding { index: 0 } => decodes += 1,
+                    GenEvent::ImageFacts { index: 0, facts } => {
+                        assert!(facts.contains_key("workerExecutionReport"));
+                        saw_hires_stages = facts
+                            .get("workerExecutionStages")
+                            .and_then(Value::as_array)
+                            .is_some_and(|stages| stages.len() == 2);
+                    }
+                    GenEvent::Image {
+                        index: 0,
+                        seed,
+                        width,
+                        height,
+                        pixels,
+                        ..
+                    } => {
+                        images += 1;
+                        assert_eq!((seed, width, height), (Some(42), 1024, 1024));
+                        assert!(pixels.iter().all(|&pixel| pixel == 2));
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(steps, [(1, 5), (2, 5), (3, 5), (4, 5), (5, 5)]);
+            assert_eq!(decodes, 1);
+            assert_eq!(images, 1);
+            assert!(saw_hires_stages);
         }
     }
 }
@@ -2461,15 +3786,18 @@ fn dedicated_krea_edit_and_multiphase_helpers_open_the_exact_mlx_request_scope()
         context.use_pid = use_pid;
         context.has_phases = has_phases;
         context.optimization_authority = gen_core::MemoryOptimizationAuthority::Estimated;
+        let admitted_peak_bytes = context.predicted_peak_bytes;
         crate::mlx_fit_gate::MlxRequestEvaluation {
             memory: gen_core::GenerationMemory {
                 stream_transformer_blocks: true,
                 ..Default::default()
             },
             context,
+            admitted_peak_bytes,
             decode_quality_decisions: vec![],
             process_limit_bytes: None,
             prefix_kv_cache: None,
+            equivalent_candidates: Vec::new(),
         }
     };
 
@@ -2518,7 +3846,7 @@ fn dedicated_krea_edit_and_multiphase_helpers_open_the_exact_mlx_request_scope()
         &[edit.context]
     );
     let edit_request = edit_generator.requests.lock().unwrap();
-    assert!(edit_request[0].use_pid);
+    assert!(edit_request[0].use_pid());
     assert_eq!(edit_request[0].scheduler_shift, Some(33.375));
     assert_eq!(edit_request[0].sampler.as_deref(), Some("heun"));
     assert_eq!(edit_request[0].scheduler.as_deref(), Some("karras"));
@@ -2528,36 +3856,46 @@ fn dedicated_krea_edit_and_multiphase_helpers_open_the_exact_mlx_request_scope()
         .is_some_and(|memory| memory.stream_transformer_blocks));
     drop(edit_request);
 
-    let phase_generator = HiresProbeGenerator::new();
-    let phase = evaluation(gen_core::MemoryMode::TextToImage, 0, false, true);
-    krea_multiphase_generate_one(
-        &phase_generator,
-        &sampling_controls,
-        "phases",
-        None,
-        4,
-        4,
-        9,
-        None,
-        None,
-        vec![gen_core::GenerationPhase {
-            steps: 2,
-            guidance: None,
-            adapters: vec![],
-        }],
-        Some(phase.memory),
-        Some(&phase.context),
-        gen_core::PreviewSink::default(),
-        &CancelFlag::new(),
-        &mut |_| {},
+    let phase_generator = HiresProbeGenerator::krea("krea_2_raw");
+    let mut phase = evaluation(gen_core::MemoryMode::TextToImage, 0, false, true);
+    phase.context.geometry.width = 512;
+    phase.context.geometry.height = 512;
+    let mut phase_req = GenerationRequest {
+        width: 512,
+        height: 512,
+        ..sampling_controls
+    };
+    phase_req.features.phases = Some(vec![gen_core::GenerationPhase {
+        steps: 2,
+        guidance: None,
+        adapters: vec![],
+    }]);
+    let (_, render) = prepare_multiphase_work(
+        "krea_2_raw",
+        &LoadSpec::new(WeightsSource::Dir("krea-test".into())),
+        phase_req,
+        vec![(9, "phases".into())],
     )
+    .unwrap()
+    .pop()
     .unwrap();
+    render
+        .generate(
+            &phase_generator,
+            Some(phase.memory),
+            Some(&phase.context),
+            gen_core::PreviewSink::default(),
+            &CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(*phase_generator.planned_seeds.lock().unwrap(), [9]);
     assert_eq!(
         phase_generator.contexts.lock().unwrap().as_slice(),
         &[phase.context]
     );
     let phase_request = phase_generator.requests.lock().unwrap();
-    assert!(phase_request[0].phases.is_some());
+    assert!(phase_request[0].features.phases.is_some());
     assert_eq!(phase_request[0].scheduler_shift, Some(33.375));
     assert_eq!(phase_request[0].sampler.as_deref(), Some("heun"));
     assert_eq!(phase_request[0].scheduler.as_deref(), Some("karras"));
@@ -2578,12 +3916,16 @@ fn imported_krea_request_inputs_cover_t2i_img2img_edit_and_hires() {
         "count": 3,
         "modelManifestEntry": { "family": "krea_2" }
     }));
-    let plain = krea_imported_memory_inputs(&req, &[], None, 0);
+    let plain = krea_imported_memory_inputs(&req, &[], None, 0, None);
     assert_eq!(
         (plain.width, plain.height, plain.reference_count),
         (512, 768, 0)
     );
     assert_eq!(plain.overlay, None);
+    assert!(!plain.has_phases);
+    let phased = krea_imported_memory_inputs(&req, &[], None, 0, Some(6));
+    assert!(phased.has_phases);
+    assert_eq!(phased.pag_workspace_bytes, 6);
 
     let reference = Conditioning::Reference {
         image: Image {
@@ -2593,7 +3935,8 @@ fn imported_krea_request_inputs_cover_t2i_img2img_edit_and_hires() {
         },
         strength: Some(0.5),
     };
-    let img2img = krea_imported_memory_inputs(&req, std::slice::from_ref(&reference), None, 1);
+    let img2img =
+        krea_imported_memory_inputs(&req, std::slice::from_ref(&reference), None, 1, None);
     assert_eq!(img2img.reference_count, 1);
     assert_eq!(img2img.overlay.as_deref(), Some("references:1+adapters:1"));
 
@@ -2616,60 +3959,105 @@ fn imported_krea_request_inputs_cover_t2i_img2img_edit_and_hires() {
         }],
         None,
         2,
+        None,
     );
     assert_eq!(edit.mode, "edit_image");
     assert_eq!(edit.reference_count, 2);
     assert_eq!(edit.overlay.as_deref(), Some("references:2+adapters:2"));
 
-    let hires = krea_imported_memory_inputs(
-        &req,
-        &[Conditioning::MultiReference {
-            images: vec![
-                Image {
-                    width: 1,
-                    height: 1,
-                    pixels: vec![0; 3],
-                },
-                Image {
-                    width: 1,
-                    height: 1,
-                    pixels: vec![1; 3],
-                },
-            ],
-        }],
-        Some(HiresFixPlan {
-            width: 1024,
-            height: 1536,
-            steps: 4,
-            guidance: None,
-            true_cfg: None,
-            provider_reference_strength: 0.4,
-        }),
-        2,
-    );
-    assert_eq!(
-        (hires.width, hires.height, hires.reference_count),
-        (1024, 1536, 1)
-    );
-    assert_eq!(hires.overlay.as_deref(), Some("references:2+adapters:2"));
-
     req.mode = "image_generation".to_owned();
-    let t2i_hires = krea_imported_memory_inputs(
-        &req,
-        &[],
-        Some(HiresFixPlan {
-            width: 1024,
-            height: 1536,
+    let prepared = PreparedKreaHires::prepare(
+        crate::inference_runtime::media(),
+        std::sync::Arc::new(LoadSpec::new(WeightsSource::Dir("/krea-base".into()))),
+        GenerationRequest {
+            prompt: "an unenhanced prompt".into(),
+            width: req.width,
+            height: req.height,
+            steps: Some(2),
+            seed: Some(9),
+            ..Default::default()
+        },
+        HiresRefinement {
+            produced_reference: gen_core::ProducedReference {
+                from_pass: 0,
+                width: 1024,
+                height: 1536,
+                strength: Some(0.4),
+            },
             steps: 4,
             guidance: None,
             true_cfg: None,
-            provider_reference_strength: 0.4,
-        }),
-        0,
-    );
+        },
+    )
+    .expect("prepare both Krea Hires.fix passes before load");
+    let memory = prepared.memory(None).expect("price exact plans");
+    let t2i_hires = krea_imported_memory_inputs(&req, &[], Some(&memory), 0, None);
+    assert_eq!((t2i_hires.width, t2i_hires.height), (1024, 1536));
     assert_eq!(t2i_hires.reference_count, 1);
     assert!(t2i_hires.has_reference);
     assert_eq!(t2i_hires.overlay, None);
+}
+
+#[cfg(native_lane)]
+#[test]
+fn imported_krea_hires_preserves_explicit_guidance_in_both_passes() {
+    let req = request(json!({
+        "projectId": "p",
+        "model": "krea_2_imported",
+        "prompt": "editorial portrait",
+        "width": 512,
+        "height": 768,
+        "modelManifestEntry": {
+            "family": "krea_2",
+            "ui": { "img2img": true }
+        },
+        "hiresFix": {
+            "enabled": true,
+            "upscaleBy": 2.0,
+            "denoisingStrength": 0.45,
+            "steps": 4
+        },
+        "advanced": {
+            "guidanceScale": 2.75,
+            "steps": 6
+        }
+    }));
+    let sampling = super::sampling::explicit_sampling_request(&req);
+    assert_eq!(sampling.guidance, Some(2.75));
+    let hires = super::krea_imported::krea_imported_hires_refinement(&req, 6, &sampling)
+        .expect("enabled Hires.fix produces a HiresRefinement");
+    assert_eq!(hires.guidance, Some(2.75));
+
+    let first = super::krea_imported::krea_imported_pass_request(
+        &req.prompt,
+        req.width,
+        req.height,
+        42,
+        6,
+        &sampling,
+        Vec::new(),
+        None,
+    );
+    let prepared = super::krea_imported::PreparedKreaHires::prepare(
+        crate::inference_runtime::media(),
+        std::sync::Arc::new(gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(
+            "/krea-base".into(),
+        ))),
+        first,
+        hires,
+    )
+    .expect("prepare imported Krea Hires.fix passes with explicit guidance");
+    let [base_req, refine_req] = prepared.requests();
+    assert_eq!(
+        base_req.guidance,
+        Some(2.75),
+        "first pass must keep authored guidanceScale"
+    );
+    assert_eq!(
+        refine_req.guidance,
+        Some(2.75),
+        "refinement pass must preserve authored guidanceScale instead of dropping to None"
+    );
 }
 
 /// The generic lane's declared reference count must equal the count gen-core derives from the
@@ -3127,6 +4515,43 @@ fn converted_edit_image_job_still_reaches_the_flux2_edit_lane() {
 }
 
 #[test]
+fn ideogram46_edit_fact_keeps_requested_and_delivered_geometry_and_ordered_slots() {
+    let project = tempfile::tempdir().unwrap();
+    let request = request(json!({
+        "projectId": "p",
+        "model": "ideogram_4_6_dev",
+        "mode": "edit_image",
+        "prompt": "Place the object from reference 2 into reference 1",
+        "width": 0,
+        "height": 0,
+        "sourceAssetId": "first",
+        "referenceAssetIds": ["second", "first"],
+        "referenceAssetId": "last",
+    }));
+    let plan = ImagePlan::new(&request);
+    let fact = write_image_asset(
+        &plan,
+        0,
+        17,
+        320,
+        288,
+        vec![21; 320 * 288 * 3],
+        "mlx_ideogram",
+        JsonObject::new(),
+        project.path(),
+    )
+    .unwrap();
+    let refs = json!(["first", "second", "first", "last"]);
+    assert_eq!(fact["normalizedWidth"], 320);
+    assert_eq!(fact["normalizedHeight"], 288);
+    assert_eq!(fact["referenceAssetIds"], refs);
+    assert_eq!(fact["sourceAssetId"], "first");
+    let settings = &fact["rawAdapterSettings"];
+    assert_eq!(settings["referenceAssetIds"], refs);
+    assert_eq!(settings["ideogram46RequestedSize"], json!([0, 0]));
+}
+
+#[test]
 fn render_and_save_writes_png_and_contract_fact() {
     let dir = tempfile::tempdir().unwrap();
     let project_path = dir.path();
@@ -3197,6 +4622,143 @@ fn render_and_save_writes_png_and_contract_fact() {
         fact["rawAdapterSettings"]["realModelInference"],
         json!(false)
     );
+}
+
+/// Save one image the way every lane does (settings from the resolved provider wire, then the shared
+/// asset writer and the project store) and return the settings "Use this recipe" reads.
+fn persisted_recipe_settings(req: &ImageRequest) -> Value {
+    let plan = ImagePlan::new(req);
+    let temp = tempfile::tempdir().unwrap();
+    let store =
+        sceneworks_core::project_store::ProjectStore::new(temp.path().to_path_buf(), "test");
+    let project = store.create_project("recorded settings").unwrap();
+    let fact = write_image_asset(
+        &plan,
+        0,
+        7,
+        req.width,
+        req.height,
+        stub_rgb8(req.width, req.height, 7),
+        plan.adapter,
+        super::stub_raw_settings(req),
+        std::path::Path::new(&project.path),
+    )
+    .unwrap();
+    let asset = store
+        .persist_generated_asset(
+            &project.id,
+            "job-recorded-settings",
+            &plan.genset_id,
+            &Value::Object(fact),
+        )
+        .unwrap();
+    asset["recipe"]["rawAdapterSettings"].clone()
+}
+
+/// The typed provider wire dropped every Studio-only key from the saved recipe, so replaying a
+/// styled image lost its style and put the composed prompt in the prompt box.
+///
+/// *Mutation that reds this:* dropping `record_authored_context` from `write_image_asset`.
+#[test]
+fn a_styled_request_and_its_picked_resolution_round_trip_into_the_recorded_settings() {
+    let req = request(json!({
+        "projectId": "p", "model": "z_image_turbo", "prompt": "Description: a fox\nStyle: film",
+        "width": 320, "height": 256,
+        "advanced": {
+            "resolution": "320x256", "styleId": "full-body-photo", "stylePrompt": "a fox",
+            "appearance": { "looks": ["noir"] }, "appearancePrompt": "a fox",
+            "appearanceNegativePrompt": "blur", "steps": 6
+        }
+    }));
+    let provider = req.effective_advanced_wire();
+    let recorded = persisted_recipe_settings(&req);
+    for key in [
+        "resolution",
+        "styleId",
+        "stylePrompt",
+        "appearance",
+        "appearancePrompt",
+        "appearanceNegativePrompt",
+    ] {
+        assert_eq!(recorded[key], req.advanced[key], "{key}");
+        assert!(
+            !provider.contains_key(key),
+            "{key} must not reach a provider"
+        );
+    }
+    assert_eq!(recorded["steps"], json!(6));
+}
+
+#[test]
+fn an_accelerated_moss_request_records_its_inactive_ordinary_settings() {
+    let ordinary = json!({
+        "options": { "acceleration": "off", "uncond_skip_layers": [22] },
+        "steps": 40, "guidanceScale": 4.5, "negativePrompt": "blur", "schedulerShift": 3
+    });
+    let req = request(json!({
+        "projectId": "p", "model": "moss_image_sft", "mode": "text_to_image", "prompt": "a cup",
+        "width": 512, "height": 512,
+        "advanced": {
+            "resolution": "512x512", "mossImage": { "acceleration": "turbo8_bf16" }, "steps": 8,
+            "mossOrdinarySettings": ordinary
+        }
+    }));
+    let recorded = persisted_recipe_settings(&req);
+    assert_eq!(recorded["mossOrdinarySettings"], ordinary);
+    assert_eq!(recorded["resolution"], json!("512x512"));
+    assert_eq!(recorded["mossImage"]["acceleration"], json!("turbo8_bf16"));
+    assert_eq!(recorded["steps"], json!(8));
+    assert!(!req
+        .effective_advanced_wire()
+        .contains_key("mossOrdinarySettings"));
+}
+
+/// Recording authored context must not reopen the receipt forging a whole-map clone allowed.
+#[test]
+fn an_authored_payload_cannot_forge_a_receipt_into_the_recorded_settings() {
+    let forged = [
+        "attentionExecution",
+        "generationWarnings",
+        "mossImageExecutionReport",
+        "moss_image_execution_report",
+        "mossImageEditExecutionReport",
+        "moss_image_edit_execution_report",
+        "mossImageSampleIndex",
+        "nagExecutionReport",
+        "nag_execution_report",
+        "pagExecutionReport",
+        "pag_execution_report",
+        "prefixKvCache",
+        "memoryStrategy",
+        "memoryStrategyDisclosure",
+        "memoryEvidenceRevision",
+        "checkpointWeightFacts",
+        "promptEnhancement",
+        "promptBatch",
+        "faceLikeness",
+        "upscale",
+        "hiresFix",
+        "repo",
+        "modelRepo",
+        "__portableAuxPaths",
+        "someUndeclaredKey",
+    ];
+    let mut advanced = JsonObject::new();
+    for key in forged {
+        advanced.insert(key.to_owned(), json!({ "forged": true }));
+    }
+    advanced.insert("realModelInference".to_owned(), json!(true));
+    advanced.insert("styleId".to_owned(), json!("noir"));
+    let req = request(json!({
+        "projectId": "p", "model": "z_image_turbo", "prompt": "a fox",
+        "width": 320, "height": 256, "advanced": advanced
+    }));
+    let recorded = persisted_recipe_settings(&req);
+    for key in forged {
+        assert!(recorded.get(key).is_none(), "{key} forged: {recorded}");
+    }
+    assert_eq!(recorded["realModelInference"], json!(false));
+    assert_eq!(recorded["styleId"], json!("noir"));
 }
 
 /// The Image Viewer's Original↔Edited side-by-side compare needs every edit's produced asset
@@ -3609,7 +5171,7 @@ fn worker_proven_model_hash_reaches_the_physical_png_but_client_input_does_not()
     .as_object()
     .cloned()
     .unwrap();
-    let req = ImageRequest::from_payload(&payload);
+    let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
     let mut plan = ImagePlan::with_count(&req, 1, workflow_source(&settings, &payload));
     assert_eq!(
         plan.model_hash, None,
@@ -3728,7 +5290,7 @@ fn a_generated_png_carries_the_sanitized_workflow_of_its_own_render() {
     let settings = settings_with_config_dir(&config_dir);
 
     let payload = embed_payload();
-    let req = ImageRequest::from_payload(&payload);
+    let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
     // No preference file at all — embedding is ON by default, which is the shape a fresh install has.
     let mut plan = ImagePlan::with_count(&req, req.count, workflow_source(&settings, &payload));
     // The default-platform test uses the procedural writer rather than an inference backend, so
@@ -3833,7 +5395,7 @@ fn a_kreamania_generation_records_the_worker_resolved_settings_civitai_requires(
         payload["advanced"].get("steps").is_none(),
         "the regression must begin with the same missing request field as the uploaded image"
     );
-    let req = ImageRequest::from_payload(&payload);
+    let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
     let plan = ImagePlan::with_count(&req, req.count, workflow_source(&settings, &payload));
     let raw_settings = json!({
         "realModelInference": true,
@@ -3973,7 +5535,7 @@ fn client_sampler_fields_cannot_suppress_the_imported_krea_execution_fact() {
     .as_object()
     .cloned()
     .unwrap();
-    let req = ImageRequest::from_payload(&payload);
+    let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
     let plan = ImagePlan::with_count(&req, 1, workflow_source(&settings, &payload));
     let raw_settings = json!({
         "resolvedSampler": "euler",
@@ -4035,7 +5597,7 @@ fn embedding_off_writes_the_bytes_sceneworks_writes_today() {
     let settings = settings_with_config_dir(&config_dir);
 
     let payload = embed_payload();
-    let req = ImageRequest::from_payload(&payload);
+    let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
     let source = workflow_source(&settings, &payload);
     assert!(
         source.is_none(),
@@ -4138,7 +5700,7 @@ fn the_upscaled_variant_describes_the_pass_that_actually_ran() {
         "upscale".to_owned(),
         json!({ "enabled": true, "engine": "aura-sr", "factor": 3 }),
     );
-    let req = ImageRequest::from_payload(&payload);
+    let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
     let base_fact = json!({
         "assetId": "asset_base", "seed": 101, "width": 320, "height": 256, "index": 0
     })
@@ -4200,7 +5762,7 @@ fn the_base_image_of_an_inline_upscale_describes_no_upscale_pass() {
         "upscale".to_owned(),
         json!({ "enabled": true, "engine": "aura-sr", "factor": 3 }),
     );
-    let req = ImageRequest::from_payload(&payload);
+    let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
     let plan = ImagePlan::with_count(&req, req.count, workflow_source(&settings, &payload));
     let base_fact = write_one(&plan, &req, resolve_seed(&req, 0), &project_path);
 
@@ -4312,7 +5874,7 @@ fn the_embedded_chunk_costs_only_the_chunk_on_a_representative_batch() {
         let mut payload = embed_payload();
         payload.insert("width".to_owned(), json!(width));
         payload.insert("height".to_owned(), json!(height));
-        let req = ImageRequest::from_payload(&payload);
+        let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
         let seed = resolve_seed(&req, 0);
 
         let embedded = ImagePlan::with_count(&req, 1, workflow_source(&settings, &payload));
@@ -4582,7 +6144,7 @@ fn image_review_wiring_remains_single_route_lazy_and_adapter_aware() {
     let candle_route_wiring = &run_job[route_binding..route_binding + dispatch_use];
     assert!(
         candle_route_wiring.contains(
-            "route.as_ref().map_or(request.count, |route| {\n            route.kind().image_count(&request, settings)\n        })",
+            "route.as_ref().map_or(request.count, |route| {\n            route.kind().image_count_resolved(&execution, settings)\n        })",
         ),
         "the prepared candle route must supply the effective image count"
     );
@@ -4693,13 +6255,15 @@ fn image_review_wiring_remains_single_route_lazy_and_adapter_aware() {
     let render_surface = between(
         render_source,
         "pub(super) fn render_on_surface(",
-        "pub(super) fn resolve_hires_fix_plan(",
+        "pub(super) fn build_render_request(",
     );
     assert!(
         candle_stream.contains("memory_strategy_context.as_ref()")
-            && candle_stream.contains("generate_one_with_hires_on_surface(")
+            && candle_stream.contains("generate_one_on_surface(")
+            && candle_stream.contains("render_hires_multi_pass_on_surface(")
             && render_source.contains("render_on_surface(")
-            && render_surface.contains("crate::memory_strategy::generate_with_scope_report(")
+            && render_surface
+                .contains("crate::memory_strategy::generate_with_scope_execution_report(")
             && render_surface
                 .contains("            memory_strategy_context,\n            on_progress,"),
         "the selected Krea contract must reach provider safety and lifecycle hooks"
@@ -4743,15 +6307,22 @@ fn image_review_wiring_remains_single_route_lazy_and_adapter_aware() {
         "Qwen load telemetry must derive its adapter count from the resolved adapter stack"
     );
     assert!(
-        qwen_stream.contains("crate::candle_memory_strategy::evaluate_shared_image(")
+        (qwen_stream.contains("crate::candle_memory_strategy::evaluate_shared_image(")
+            || qwen_stream.contains(
+                "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag("
+            )
+            || qwen_stream.contains(
+                "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum("
+            ))
             && qwen_stream.contains("qwen_shared_load_plan(")
             && !qwen_stream.contains("crate::vram_gate::load_plan("),
         "the shared selector must exclusively grant Qwen residency; the legacy gate may not select"
     );
     assert!(
-        qwen_stream.contains("QwenEdit::load_with_memory_context(")
-            && qwen_stream.contains("&provider_load_spec,")
-            && qwen_stream.contains("model.generate_with_memory_context("),
+        qwen_stream.contains("start_cached_gen_stream_prepared(")
+            && qwen_stream.contains("provider_load_spec,")
+            && qwen_stream.contains("execute_planned_or_direct_single_image(")
+            && qwen_stream.contains("Some(&memory_context)"),
         "Qwen admission context and its exact tier/load receipt must remain provider-owned across load and generation"
     );
     let qwen_adapter_setup = between(
@@ -4780,8 +6351,8 @@ fn image_review_wiring_remains_single_route_lazy_and_adapter_aware() {
     );
     let start_args = between(
         qwen_stream,
-        "let (cancel, rx, blocking) = start_gen_stream(",
-        "move || {",
+        "let (cancel, rx, blocking) = start_cached_gen_stream_prepared(",
+        "move |planning_cancel| {",
     );
     assert!(
         start_args.contains("adapter_count,"),
@@ -4862,13 +6433,13 @@ fn steps_default_is_family_default_and_clamps() {
 // (sc-8825). Gated identically to the resolvers themselves so they compile on the macOS AND
 // backend-candle lanes. These lock the four behaviors the per-lane inline closures had:
 // advanced wins, manifest is the fallback, absent → the (unclamped) default, and the
-// advanced-or-manifest value is clamped to the caller's range while garbage parses to the default.
+// advanced-or-manifest value is clamped to the caller's range; malformed values fail binding.
 #[cfg(native_lane)]
 #[test]
-fn resolve_advanced_or_manifest_u32_precedence_and_clamp() {
+fn resolved_option_or_manifest_u32_precedence_and_clamp() {
     // advanced present wins and is clamped to the caller's range.
     assert_eq!(
-        resolve_advanced_or_manifest_u32(
+        resolved_option_or_manifest_u32(
             &request(json!({ "projectId": "p", "advanced": { "steps": 12 } })),
             "steps",
             30,
@@ -4877,7 +6448,7 @@ fn resolve_advanced_or_manifest_u32_precedence_and_clamp() {
         12
     );
     assert_eq!(
-        resolve_advanced_or_manifest_u32(
+        resolved_option_or_manifest_u32(
             &request(json!({ "projectId": "p", "advanced": { "steps": 200 } })),
             "steps",
             30,
@@ -4886,7 +6457,7 @@ fn resolve_advanced_or_manifest_u32_precedence_and_clamp() {
         80
     );
     assert_eq!(
-        resolve_advanced_or_manifest_u32(
+        resolved_option_or_manifest_u32(
             &request(json!({ "projectId": "p", "advanced": { "steps": 0 } })),
             "steps",
             30,
@@ -4896,7 +6467,7 @@ fn resolve_advanced_or_manifest_u32_precedence_and_clamp() {
     );
     // A numeric string parses just like a JSON int.
     assert_eq!(
-        resolve_advanced_or_manifest_u32(
+        resolved_option_or_manifest_u32(
             &request(json!({ "projectId": "p", "advanced": { "steps": "24" } })),
             "steps",
             30,
@@ -4906,7 +6477,7 @@ fn resolve_advanced_or_manifest_u32_precedence_and_clamp() {
     );
     // advanced absent → manifest fallback (also clamped).
     assert_eq!(
-        resolve_advanced_or_manifest_u32(
+        resolved_option_or_manifest_u32(
             &request(json!({ "projectId": "p", "modelManifestEntry": { "steps": 200 } })),
             "steps",
             30,
@@ -4917,28 +6488,19 @@ fn resolve_advanced_or_manifest_u32_precedence_and_clamp() {
     // Both absent → the default, returned UNCLAMPED (the distilled 4-step default survives a 1..=50
     // range — clamping the default here would be a behavior change).
     assert_eq!(
-        resolve_advanced_or_manifest_u32(&request(json!({ "projectId": "p" })), "steps", 4, 1..=50,),
+        resolved_option_or_manifest_u32(&request(json!({ "projectId": "p" })), "steps", 4, 1..=50,),
         4
     );
-    // Un-parseable advanced → NOT a fallback to manifest (matches the inline closures: a present-but-
-    // garbage advanced value fails the parse and the closure moves on to manifest, then default).
-    assert_eq!(
-        resolve_advanced_or_manifest_u32(
-            &request(json!({ "projectId": "p", "advanced": { "steps": "abc" } })),
-            "steps",
-            30,
-            1..=80,
-        ),
-        30
-    );
+    // The shared binder refuses malformed advanced values before execution.
+    assert_invalid_effective_options(json!({ "projectId": "p", "advanced": { "steps": "abc" } }));
 }
 
 #[cfg(native_lane)]
 #[test]
-fn resolve_advanced_or_manifest_f32_precedence_and_clamp() {
+fn resolved_option_or_manifest_f32_precedence_and_clamp() {
     // advanced present wins and is clamped to the caller's range.
     assert_eq!(
-        resolve_advanced_or_manifest_f32(
+        resolved_option_or_manifest_f32(
             &request(json!({ "projectId": "p", "advanced": { "guidanceScale": 7.5 } })),
             "guidanceScale",
             5.0,
@@ -4947,7 +6509,7 @@ fn resolve_advanced_or_manifest_f32_precedence_and_clamp() {
         7.5
     );
     assert_eq!(
-        resolve_advanced_or_manifest_f32(
+        resolved_option_or_manifest_f32(
             &request(json!({ "projectId": "p", "advanced": { "guidanceScale": 99.0 } })),
             "guidanceScale",
             5.0,
@@ -4957,7 +6519,7 @@ fn resolve_advanced_or_manifest_f32_precedence_and_clamp() {
     );
     // A numeric string parses just like a JSON float.
     assert_eq!(
-        resolve_advanced_or_manifest_f32(
+        resolved_option_or_manifest_f32(
             &request(json!({ "projectId": "p", "advanced": { "guidanceScale": "2.5" } })),
             "guidanceScale",
             5.0,
@@ -4967,7 +6529,7 @@ fn resolve_advanced_or_manifest_f32_precedence_and_clamp() {
     );
     // advanced absent → manifest fallback (also clamped).
     assert_eq!(
-        resolve_advanced_or_manifest_f32(
+        resolved_option_or_manifest_f32(
             &request(json!({ "projectId": "p", "modelManifestEntry": { "guidanceScale": 99.0 } })),
             "guidanceScale",
             5.0,
@@ -4977,7 +6539,7 @@ fn resolve_advanced_or_manifest_f32_precedence_and_clamp() {
     );
     // Both absent → the per-lane default.
     assert_eq!(
-        resolve_advanced_or_manifest_f32(
+        resolved_option_or_manifest_f32(
             &request(json!({ "projectId": "p" })),
             "guidanceScale",
             4.0,
@@ -4985,16 +6547,8 @@ fn resolve_advanced_or_manifest_f32_precedence_and_clamp() {
         ),
         4.0
     );
-    // Un-parseable advanced → the f32 reader falls back to the manifest default (here the lane
-    // default 5.0), then clamps — matching the historical `f32_clamped` call.
-    assert_eq!(
-        resolve_advanced_or_manifest_f32(
-            &request(json!({ "projectId": "p", "advanced": { "guidanceScale": "abc" } })),
-            "guidanceScale",
-            5.0,
-            0.0..=30.0,
-        ),
-        5.0
+    assert_invalid_effective_options(
+        json!({ "projectId": "p", "advanced": { "guidanceScale": "abc" } }),
     );
 }
 
@@ -5004,13 +6558,13 @@ fn resolve_advanced_or_manifest_f32_precedence_and_clamp() {
 // advanced and manifest are absent (a present advanced/manifest value must short-circuit it).
 #[cfg(native_lane)]
 #[test]
-fn resolve_advanced_or_manifest_u32_with_precedence_clamp_and_lazy_default() {
+fn resolved_option_or_manifest_u32_with_precedence_clamp_and_lazy_default() {
     use std::cell::Cell;
 
     // advanced present wins, clamped — default_fn NOT invoked.
     let called = Cell::new(false);
     assert_eq!(
-        resolve_advanced_or_manifest_u32_with(
+        resolved_option_or_manifest_u32_with(
             &request(json!({ "projectId": "p", "advanced": { "steps": 200 } })),
             "steps",
             || {
@@ -5029,7 +6583,7 @@ fn resolve_advanced_or_manifest_u32_with_precedence_clamp_and_lazy_default() {
     // manifest fallback wins, clamped — default_fn NOT invoked.
     let called = Cell::new(false);
     assert_eq!(
-        resolve_advanced_or_manifest_u32_with(
+        resolved_option_or_manifest_u32_with(
             &request(json!({ "projectId": "p", "modelManifestEntry": { "steps": 0 } })),
             "steps",
             || {
@@ -5048,7 +6602,7 @@ fn resolve_advanced_or_manifest_u32_with_precedence_clamp_and_lazy_default() {
     // Both absent → default_fn IS invoked, its value returned UNCLAMPED (distilled 4 survives 1..=50).
     let called = Cell::new(false);
     assert_eq!(
-        resolve_advanced_or_manifest_u32_with(
+        resolved_option_or_manifest_u32_with(
             &request(json!({ "projectId": "p" })),
             "steps",
             || {
@@ -5064,26 +6618,12 @@ fn resolve_advanced_or_manifest_u32_with_precedence_clamp_and_lazy_default() {
         "default_fn must fire when advanced and manifest are both absent"
     );
 
-    // Un-parseable advanced → falls through to the (here absent) manifest, then default_fn.
-    let called = Cell::new(false);
-    assert_eq!(
-        resolve_advanced_or_manifest_u32_with(
-            &request(json!({ "projectId": "p", "advanced": { "steps": "abc" } })),
-            "steps",
-            || {
-                called.set(true);
-                30
-            },
-            1..=80,
-        ),
-        30
-    );
-    assert!(called.get(), "garbage advanced falls through to default_fn");
+    assert_invalid_effective_options(json!({ "projectId": "p", "advanced": { "steps": "abc" } }));
 }
 
 #[cfg(native_lane)]
 #[test]
-fn resolve_advanced_or_manifest_f32_with_precedence_clamp_and_lazy_default() {
+fn resolved_option_or_manifest_f32_with_precedence_clamp_and_lazy_default() {
     use std::cell::Cell;
 
     // NOTE: the f32 variant's `default_fn` supplies the MANIFEST fallback (which `f32_clamped` then
@@ -5096,7 +6636,7 @@ fn resolve_advanced_or_manifest_f32_with_precedence_clamp_and_lazy_default() {
     // (discarded) manifest fallback — byte-identical to the pre-fold inline code.
     let called = Cell::new(false);
     assert_eq!(
-        resolve_advanced_or_manifest_f32_with(
+        resolved_option_or_manifest_f32_with(
             &request(json!({ "projectId": "p", "advanced": { "guidanceScale": 99.0 } })),
             "guidanceScale",
             || {
@@ -5115,7 +6655,7 @@ fn resolve_advanced_or_manifest_f32_with_precedence_clamp_and_lazy_default() {
     // manifest supplies the effective default — default_fn NOT invoked.
     let called = Cell::new(false);
     assert_eq!(
-        resolve_advanced_or_manifest_f32_with(
+        resolved_option_or_manifest_f32_with(
             &request(json!({ "projectId": "p", "modelManifestEntry": { "guidanceScale": 99.0 } })),
             "guidanceScale",
             || {
@@ -5134,7 +6674,7 @@ fn resolve_advanced_or_manifest_f32_with_precedence_clamp_and_lazy_default() {
     // Both absent → default_fn IS invoked (variant default), then f32_clamped applies.
     let called = Cell::new(false);
     assert_eq!(
-        resolve_advanced_or_manifest_f32_with(
+        resolved_option_or_manifest_f32_with(
             &request(json!({ "projectId": "p" })),
             "guidanceScale",
             || {
@@ -5150,21 +6690,9 @@ fn resolve_advanced_or_manifest_f32_with_precedence_clamp_and_lazy_default() {
         "default_fn must fire when advanced and manifest are both absent"
     );
 
-    // Un-parseable advanced → the f32 reader falls back to the (default_fn) fallback, then clamps.
-    let called = Cell::new(false);
-    assert_eq!(
-        resolve_advanced_or_manifest_f32_with(
-            &request(json!({ "projectId": "p", "advanced": { "guidanceScale": "abc" } })),
-            "guidanceScale",
-            || {
-                called.set(true);
-                3.5
-            },
-            0.0..=30.0,
-        ),
-        3.5
+    assert_invalid_effective_options(
+        json!({ "projectId": "p", "advanced": { "guidanceScale": "abc" } }),
     );
-    assert!(called.get(), "garbage advanced falls through to default_fn");
 }
 
 #[cfg(target_os = "macos")]
@@ -5278,34 +6806,55 @@ fn mlx_model_table_maps_known_families() {
 #[cfg(target_os = "macos")]
 #[test]
 fn sensenova_dual_cfg_and_shift_resolve_per_mode() {
+    let authored = json!({
+        "projectId": "p", "mode": "edit_image",
+        "advanced": { "imageGuidanceScale": 2.5 }
+    });
+    let effective = json!({
+        "projectId": "p", "mode": "edit_image",
+        "advanced": { "trueCfgScale": 1.5, "imageGuidanceScale": 2.5 }
+    });
+    let resolved = ImageRequest::from_resolved(
+        authored.as_object().unwrap(),
+        effective.as_object().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(resolve_sensenova_img_cfg(&resolved), 2.5);
+    let omitted = json!({ "projectId": "p", "mode": "edit_image" });
+    let resolved =
+        ImageRequest::from_resolved(omitted.as_object().unwrap(), effective.as_object().unwrap())
+            .unwrap();
+    assert_eq!(resolve_sensenova_img_cfg(&resolved), 1.0);
     // Image guidance (true_cfg): edit default 1.0, character default 1.5, override via
     // imageGuidanceScale, floored at 1.0.
     assert_eq!(
-        resolve_sensenova_img_cfg(&request(json!({ "projectId": "p", "mode": "edit_image" }))),
+        resolve_sensenova_img_cfg(&bound_request(
+            json!({ "projectId": "p", "mode": "edit_image" })
+        )),
         1.0
     );
     assert_eq!(
-        resolve_sensenova_img_cfg(&request(
+        resolve_sensenova_img_cfg(&bound_request(
             json!({ "projectId": "p", "mode": "character_image" })
         )),
         1.5
     );
     assert_eq!(
-        resolve_sensenova_img_cfg(&request(json!({
+        resolve_sensenova_img_cfg(&bound_request(json!({
             "projectId": "p", "mode": "character_image",
             "advanced": { "trueCfgScale": 3.0, "imageGuidanceScale": 2.5 }
         }))),
         3.0
     );
     assert_eq!(
-        resolve_sensenova_img_cfg(&request(json!({
+        resolve_sensenova_img_cfg(&bound_request(json!({
             "projectId": "p", "mode": "character_image",
             "advanced": { "imageGuidanceScale": 2.5 }
         }))),
         2.5
     );
     assert_eq!(
-        resolve_sensenova_img_cfg(&request(json!({
+        resolve_sensenova_img_cfg(&bound_request(json!({
             "projectId": "p", "mode": "edit_image",
             "advanced": { "imageGuidanceScale": 0.2 }
         }))),
@@ -5315,23 +6864,23 @@ fn sensenova_dual_cfg_and_shift_resolve_per_mode() {
     // Timestep shift: default 3.0, schedulerShift (or legacy timestepShift) overrides,
     // non-positive falls back to 3.0.
     assert_eq!(
-        resolve_sensenova_timestep_shift(&request(json!({ "projectId": "p" }))),
+        resolve_sensenova_timestep_shift(&bound_request(json!({ "projectId": "p" }))),
         3.0
     );
     assert_eq!(
-        resolve_sensenova_timestep_shift(&request(json!({
+        resolve_sensenova_timestep_shift(&bound_request(json!({
             "projectId": "p", "advanced": { "schedulerShift": 4.5 }
         }))),
         4.5
     );
     assert_eq!(
-        resolve_sensenova_timestep_shift(&request(json!({
+        resolve_sensenova_timestep_shift(&bound_request(json!({
             "projectId": "p", "advanced": { "timestepShift": 2.0 }
         }))),
         2.0
     );
     assert_eq!(
-        resolve_sensenova_timestep_shift(&request(json!({
+        resolve_sensenova_timestep_shift(&bound_request(json!({
             "projectId": "p", "advanced": { "schedulerShift": 0.0 }
         }))),
         3.0
@@ -5392,7 +6941,7 @@ fn sensenova_it2i_real_weights_generates_one_image() {
     };
     let cancel = gen_core::CancelFlag::new();
     let mut steps_seen = 0u32;
-    let (w, h, pixels) = sensenova_edit_generate_one(
+    let (w, h, pixels, _) = sensenova_edit_generate_one(
         generator.as_ref(),
         "make it a watercolor painting",
         512,
@@ -5459,7 +7008,7 @@ fn sensenova_fast_batch_releases_cache_between_images() {
     let conditioning = build_edit_conditioning(std::slice::from_ref(&reference));
     let cancel = gen_core::CancelFlag::new();
 
-    let gib = |bytes: usize| bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    let gib = |bytes: u64| bytes as f64 / (1024.0 * 1024.0 * 1024.0);
     let gen_one = |seed: i64| {
         sensenova_edit_generate_one(
             generator.as_ref(),
@@ -5479,30 +7028,30 @@ fn sensenova_fast_batch_releases_cache_between_images() {
         .unwrap()
     };
 
-    mlx_rs::memory::reset_peak_memory();
+    crate::inference_runtime::mlx::reset_peak_memory();
 
     // Image 0 — succeeds today (the bug was image 1).
-    let (w0, h0, px0) = gen_one(42);
+    let (w0, h0, px0, _) = gen_one(42);
     assert_eq!((w0, h0), (dim, dim));
     assert_eq!(px0.len() as u32, dim * dim * 3);
 
     // After image 0 returns, its transient arrays are dropped → they sit in MLX's
     // freed-buffer cache; the only live arrays are the model weights.
-    let cache_before = mlx_rs::memory::get_cache_memory();
-    let active_before = mlx_rs::memory::get_active_memory();
+    let cache_before = crate::inference_runtime::mlx::cache_memory_bytes();
+    let active_before = crate::inference_runtime::mlx::active_memory_bytes();
 
     // The production between-images release (the fix).
     release_gen_cache_between_items();
 
-    let cache_after = mlx_rs::memory::get_cache_memory();
-    let active_after = mlx_rs::memory::get_active_memory();
+    let cache_after = crate::inference_runtime::mlx::cache_memory_bytes();
+    let active_after = crate::inference_runtime::mlx::active_memory_bytes();
     eprintln!(
         "sc-5567 release: cache {:.2}->{:.2} GiB, active {:.2}->{:.2} GiB, peak {:.2} GiB",
         gib(cache_before),
         gib(cache_after),
         gib(active_before),
         gib(active_after),
-        gib(mlx_rs::memory::get_peak_memory()),
+        gib(crate::inference_runtime::mlx::peak_memory_bytes()),
     );
 
     // The seam returns retained buffers to the OS...
@@ -5518,13 +7067,13 @@ fn sensenova_fast_batch_releases_cache_between_images() {
 
     // Image 1 — the image that OOM-killed the worker pre-fix. Completing proves the
     // count=2 batch path is sound once the cache is released between images.
-    let (w1, h1, px1) = gen_one(43);
+    let (w1, h1, px1, _) = gen_one(43);
     assert_eq!((w1, h1), (dim, dim));
     assert_eq!(px1.len() as u32, dim * dim * 3);
     assert!(px1.windows(2).any(|w| w[0] != w[1]));
     eprintln!(
         "sc-5567 count=2 OK: peak footprint {:.2} GiB",
-        gib(mlx_rs::memory::get_peak_memory())
+        gib(crate::inference_runtime::mlx::peak_memory_bytes())
     );
 }
 
@@ -5622,7 +7171,7 @@ fn flux2_comfyui_rejects_unexecutable_tiers_instead_of_relabeling_them() {
         assert!(
             !matches!(
                 flux2_comfyui_quant(&req(advanced.clone())),
-                Ok(Quant::Nvfp4)
+                Ok(Some(Quant::Nvfp4))
             ),
             "the comfyui lane cannot serve NVFP4 — the GGUF fold rejects it, so selecting it \
              hard-fails the job (advanced={advanced})"
@@ -5630,17 +7179,25 @@ fn flux2_comfyui_rejects_unexecutable_tiers_instead_of_relabeling_them() {
     }
     assert!(matches!(
         flux2_comfyui_quant(&req(json!({}))),
-        Ok(FLUX2_COMFYUI_DEFAULT_QUANT)
+        Ok(Some(FLUX2_COMFYUI_DEFAULT_QUANT))
     ));
     assert!(matches!(
         flux2_comfyui_quant(&req(json!({ "quant": "q4" }))),
-        Ok(Quant::Q4)
+        Ok(Some(Quant::Q4))
     ));
     assert!(matches!(
         flux2_comfyui_quant(&req(json!({ "quant": "q8" }))),
-        Ok(Quant::Q8)
+        Ok(Some(Quant::Q8))
     ));
     assert!(flux2_comfyui_quant(&req(json!({ "quant": "bf16" }))).is_err());
+    let fixed = request(json!({
+        "projectId": "p", "model": "external_base_flux2", "prompt": "p",
+        "modelManifestEntry": {
+            "catalogScope": "external", "importSourceShape": "comfy_ui_tree",
+            "importQuantFormat": "fp8_e4m3_scalar",
+        }
+    }));
+    assert_eq!(flux2_comfyui_quant(&fixed).unwrap(), None);
 }
 
 /// Candle Bernini tier-subdir selection (sc-11003): the published `SceneWorks/bernini` layout nests
@@ -6011,7 +7568,7 @@ fn bernini_t2v_candle_real_weights_generates_a_clip() {
         guidance: Some(4.0),
         frames: Some(frames),
         fps: Some(16),
-        video_mode: Some("t2v".to_owned()),
+        video_mode: Some("t2v".into()),
         cancel: gen_core::CancelFlag::new(),
         ..Default::default()
     };
@@ -6174,7 +7731,7 @@ fn pulid_flux_real_weights_holds_identity() {
     };
 
     // Reference ArcFace embedding (native face stack — detection + embedder only, no parser).
-    let face = runtime_macos::providers::face::FaceAnalysis::load(
+    let face = crate::inference_runtime::mlx::utilities::face::FaceAnalysis::load(
         &Weights::from_file(&scrfd).unwrap(),
         &Weights::from_file(&arcface).unwrap(),
     )
@@ -6206,7 +7763,7 @@ fn pulid_flux_real_weights_holds_identity() {
     });
     let generator = load_control_engine("pulid_flux", &spec).unwrap();
     let cancel = gen_core::CancelFlag::new();
-    let req = gen_core::GenerationRequest {
+    let mut req = gen_core::GenerationRequest {
         prompt: "a portrait photo of a person, headshot, looking at the camera".to_owned(),
         width: 512,
         height: 512,
@@ -6215,7 +7772,6 @@ fn pulid_flux_real_weights_holds_identity() {
         steps: Some(20),
         guidance: Some(4.0),
         true_cfg: None,
-        timestep_to_start_cfg: Some(4),
         conditioning: vec![gen_core::Conditioning::Reference {
             image: reference.clone(),
             strength: Some(1.0),
@@ -6223,6 +7779,7 @@ fn pulid_flux_real_weights_holds_identity() {
         cancel: cancel.clone(),
         ..Default::default()
     };
+    req.extensions.pulid_mut().timestep_to_start_cfg = Some(4);
     let out = generator.generate(&req, &mut |_| {}).unwrap();
     let image = match out {
         gen_core::GenerationOutput::Images(mut v) => v.remove(0),
@@ -6363,13 +7920,6 @@ fn adapter_id_reports_per_family_mlx_label() {
         adapter_id(&request(json!({ "model": "kolors" }))),
         "mlx_kolors"
     );
-    // Lens / Lens-Turbo are MLX-routed (sc-5105) via the MODEL_TABLE registry families → both record
-    // the shared mlx_lens adapter label.
-    assert_eq!(adapter_id(&request(json!({ "model": "lens" }))), "mlx_lens");
-    assert_eq!(
-        adapter_id(&request(json!({ "model": "lens_turbo" }))),
-        "mlx_lens"
-    );
     // Bernini still-image companion (sc-5424) IS a MODEL_TABLE row (engine `bernini`).
     assert_eq!(
         adapter_id(&request(json!({ "model": "bernini_image" }))),
@@ -6465,8 +8015,6 @@ fn mlx_engine_registry_links_image_families() {
         "sensenova_u1_8b",
         "sensenova_u1_8b_fast",
         "kolors",
-        "lens",
-        "lens_turbo",
         // Bernini still-image companion (sc-5424): the `Modality::Both` engine must appear in the
         // explicit IMAGE catalog too (the "no generator registered" trap).
         "bernini",
@@ -6637,94 +8185,6 @@ fn flux2_klein_9b_kv_real_weights_generates_one_image() {
         Some(1.0),
         None,
     );
-}
-
-/// Real-weights smoke: base Lens (epic 3164 / sc-5105, re-hosted sc-8767) — 20-step, standard
-/// guidance 5.0 + a negative prompt (the `mlx-gen-lens` descriptor is `supports_guidance` +
-/// `supports_negative_prompt`, NOT true-CFG). The upstream `microsoft/Lens` source is dead (Microsoft
-/// pulled it); base `lens` now defaults to the tier-subdir'd `SceneWorks/lens-mlx`, so this loads the
-/// `bf16/` tier subdir (the flat diffusers tree: tokenizer/ text_encoder/ transformer/ vae/) at the Q8
-/// default (encoder MoE + DiT). Needs the HF cache + a Metal device; run on demand:
-/// `cargo test -p sceneworks-worker --lib -- --ignored lens_real_weights`.
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "needs real SceneWorks/lens-mlx weights + Metal device"]
-fn lens_real_weights_generates_one_image() {
-    smoke_generate_one(
-        "lens",
-        hf_snapshot("models--SceneWorks--lens-mlx").join("bf16"),
-        Some(5.0),
-        Some("blurry, low quality".to_owned()),
-    );
-}
-
-/// Real-weights smoke: Lens-Turbo (the distilled 4-step / guidance 1.0 variant, ≈ no CFG) — same
-/// architecture/weights tree as base Lens, different defaults. Loads the `SceneWorks/lens-turbo-mlx`
-/// `bf16/` tier subdir (mirrors the base `lens` smoke; the dead flat `microsoft/Lens-Turbo` repo was
-/// retired, sc-8797/sc-8965). Needs the HF cache + a Metal device; run on demand:
-/// `cargo test -p sceneworks-worker --lib -- --ignored lens_turbo_real_weights`.
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "needs real SceneWorks/lens-turbo-mlx weights + Metal device"]
-fn lens_turbo_real_weights_generates_one_image() {
-    smoke_generate_one(
-        "lens_turbo",
-        hf_snapshot("models--SceneWorks--lens-turbo-mlx").join("bf16"),
-        Some(1.0),
-        None,
-    );
-}
-
-/// Real-weights smoke: Lens-Turbo at a **1024 resolution bucket** (sc-5105 acceptance — the Lens port
-/// supports 1024/1440 × 9 ARs; the worker forwards `width`/`height` straight to the engine, which
-/// validates ÷16). Confirms the larger latent + the 20B Q8 encoder run at a real bucket size on Mac,
-/// not just the 512² basic smoke. Run on demand:
-/// `cargo test -p sceneworks-worker --lib -- --ignored lens_turbo_real_weights_bucket`.
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "needs real SceneWorks/lens-turbo-mlx weights + Metal device"]
-fn lens_turbo_real_weights_bucket_resolution() {
-    let model = mlx_model("lens_turbo").unwrap();
-    let generator = load_engine(
-        model.engine_id(),
-        hf_snapshot("models--SceneWorks--lens-turbo-mlx").join("bf16"),
-        Some(gen_core::Quant::Q8),
-        Vec::new(),
-        None,
-    )
-    .unwrap();
-    let cancel = gen_core::CancelFlag::new();
-    let (w, h, pixels) = generate_one(
-        generator.as_ref(),
-        "a serene mountain lake at dawn",
-        1024,
-        1024,
-        7,
-        model.default_steps(),
-        Some(1.0),
-        None,
-        None,
-        &[],
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        false,
-        None,
-        None,
-        None,
-        &PromptEnhance::default(),
-        gen_core::PromptEnhancementSink::default(),
-        gen_core::PreviewSink::default(),
-        &cancel,
-        &mut |_p| {},
-    )
-    .unwrap();
-    assert_eq!((w, h), (1024, 1024));
-    assert_eq!(pixels.len(), 1024 * 1024 * 3);
-    assert!(pixels.windows(2).any(|w| w[0] != w[1]));
 }
 
 /// Real-weights smoke: FLUX.2-klein-9b-true_v2 (wikeeyang undistilled fine-tune,
@@ -7014,80 +8474,6 @@ fn krea_2_turbo_bf16_real_weights_loads_and_generates() {
     )
     .unwrap();
     eprintln!("[krea-bf16] GENERATED {w}x{h}");
-    assert_eq!((w, h), (size, size));
-    assert_eq!(pixels.len(), (size * size * 3) as usize);
-    assert!(
-        pixels.windows(2).any(|p| p[0] != p[1]),
-        "render is flat (degenerate)"
-    );
-}
-
-/// Q4 tier verify (sc-8513, epic 8506): load the packed Boogu `<variant>-q4/` tier (`Quant::Q4`) — the
-/// new lighter quant that joins the shipped Q8 + dense bf16 — through the real worker `boogu_image`
-/// engine path and render. The `assemble_quantized_snapshot` builder packs transformer + mllm to Q4
-/// (vae dense); this proves the packed turnkey loads + generates. Point `SCENEWORKS_BOOGU_Q4_DIR` at a
-/// built/downloaded `<variant>-q4/` dir; `SCENEWORKS_BOOGU_ENGINE` selects the variant
-/// (`boogu_image` default / `boogu_image_turbo` / `boogu_image_edit`). Run:
-/// `SCENEWORKS_BOOGU_Q4_DIR=… cargo test -p sceneworks-worker --release --lib -- --ignored boogu_q4_real_weights`.
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "needs a built/downloaded Boogu q4 tier + a high-memory Metal device"]
-fn boogu_q4_real_weights_loads_and_generates() {
-    let dir = std::path::PathBuf::from(
-        std::env::var("SCENEWORKS_BOOGU_Q4_DIR")
-            .expect("set SCENEWORKS_BOOGU_Q4_DIR to a built/downloaded boogu <variant>-q4 dir"),
-    );
-    let engine =
-        std::env::var("SCENEWORKS_BOOGU_ENGINE").unwrap_or_else(|_| "boogu_image".to_owned());
-    let size: u32 = std::env::var("SCENEWORKS_BOOGU_SIZE")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(512);
-    eprintln!(
-        "[boogu-q4] loading {engine} packed Q4 from {}…",
-        dir.display()
-    );
-    let generator = load_engine(&engine, dir, Some(gen_core::Quant::Q4), Vec::new(), None).unwrap();
-    eprintln!("[boogu-q4] LOADED — generating {size}²…");
-    let cancel = gen_core::CancelFlag::new();
-    // The `edit` variant is an instruction-edit engine — it requires a source reference (sc-7645,
-    // passed as a single `multi_references` image). base/turbo are plain t2i (`&[]`).
-    let edit_refs: Vec<Image> = if engine.contains("edit") {
-        vec![synthetic_rgb(size, size, |x, y| {
-            [(x * 255 / size) as u8, (y * 255 / size) as u8, 128]
-        })]
-    } else {
-        Vec::new()
-    };
-    let (w, h, pixels) = generate_one(
-        generator.as_ref(),
-        "a serene mountain lake at dawn",
-        size,
-        size,
-        42,
-        8,
-        None,
-        None,
-        None,
-        &edit_refs,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        false,
-        None,
-        None,
-        None,
-        &PromptEnhance::default(),
-        gen_core::PromptEnhancementSink::default(),
-        gen_core::PreviewSink::default(),
-        &cancel,
-        &mut |_| {},
-    )
-    .unwrap();
-    eprintln!("[boogu-q4] GENERATED {w}x{h}");
     assert_eq!((w, h), (size, size));
     assert_eq!(pixels.len(), (size * size * 3) as usize);
     assert!(
@@ -8236,7 +9622,7 @@ fn sc3031_ab_dump_pose() {
     let generator = zimage_control_load(weights, control_weights, quant, adapters).expect("load");
     let cancel = CancelFlag::new();
     let conditioning = build_control_conditioning(control, ControlKind::Pose, control_scale, None);
-    let (ow, oh, pixels) = zimage_control_generate_one(
+    let (ow, oh, pixels, _, _) = zimage_control_generate_one(
         generator.as_ref(),
         &gen_core::GenerationRequest::default(),
         &req.prompt,
@@ -8463,7 +9849,7 @@ fn zimage_control_real_weights_generates_one_pose() {
     let cancel = gen_core::CancelFlag::new();
     let mut steps_seen = 0u32;
     let conditioning = build_control_conditioning(control, ControlKind::Pose, 0.9, None);
-    let (w, h, pixels) = zimage_control_generate_one(
+    let (w, h, pixels, _, _) = zimage_control_generate_one(
         generator.as_ref(),
         &gen_core::GenerationRequest::default(),
         "a person standing in a meadow",
@@ -8525,7 +9911,7 @@ fn zimage_base_control_real_weights_generates_per_mode() {
         let conditioning = build_control_conditioning(control_map, kind.clone(), 0.9, None);
         let cancel = gen_core::CancelFlag::new();
         let mut steps_seen = 0u32;
-        let (ow, oh, pixels) = zimage_base_control_generate_one(
+        let (ow, oh, pixels, _, _) = zimage_base_control_generate_one(
             generator.as_ref(),
             &gen_core::GenerationRequest::default(),
             "a person standing in a meadow",
@@ -8614,7 +10000,7 @@ fn qwen_control_real_weights_generates_one_pose() {
     let cancel = gen_core::CancelFlag::new();
     let mut steps_seen = 0u32;
     let conditioning = build_control_conditioning(control, ControlKind::Pose, 0.9, None);
-    let (w, h, pixels) = qwen_control_generate_one(
+    let (w, h, pixels, _, _) = qwen_control_generate_one(
         generator.as_ref(),
         &gen_core::GenerationRequest::default(),
         "a person standing in a meadow",
@@ -8914,19 +10300,16 @@ fn prompt_enhance_rejects_untyped_unbounded_and_unsupported_routes() {
         ),
         (
             json!({ "enhancePrompt": false, "enhanceMaxTokens": 64 }),
-            "tuning requires",
+            "requires advanced.enhancePrompt=true",
         ),
         (
             json!({ "promptEnhancement": { "outcome": "enhanced" } }),
             "worker-owned",
         ),
     ] {
-        let error = parse_prompt_enhancement_fields(
-            "flux2_dev",
-            &request(json!({ "advanced": advanced })).advanced,
-        )
-        .expect_err("invalid settings reject")
-        .to_string();
+        let error = parse_prompt_enhancement_fields("flux2_dev", advanced.as_object().unwrap())
+            .expect_err("invalid settings reject")
+            .to_string();
         assert!(error.contains(expected), "{error}");
     }
 
@@ -9685,7 +11068,7 @@ fn prepared_krea_imported_route_rejects_selection_to_dispatch_retarget() {
             "modelPath": lexical.display().to_string()
         }
     }));
-    let prepared = prepare_image_route(&selected, &settings)
+    let prepared = prepare_image_route(&execution(&selected), &settings)
         .expect("route preparation succeeds")
         .expect("imported route selected");
     assert_eq!(prepared.kind(), ImageRoute::KreaImported);
@@ -9820,7 +11203,7 @@ fn prepared_krea_imported_control_route_owns_overlay_and_adapter_tokens() {
             "modelPath": dit.display().to_string()
         }
     }));
-    let prepared = prepare_image_route(&selected, &settings)
+    let prepared = prepare_image_route(&execution(&selected), &settings)
         .expect("route preparation succeeds")
         .expect("imported control route selected");
     assert_eq!(prepared.kind(), ImageRoute::KreaImportedControl);
@@ -10006,7 +11389,7 @@ fn flux2_dev_control_real_weights_generates_one_pose() {
     let cancel = gen_core::CancelFlag::new();
     let mut steps_seen = 0u32;
     let conditioning = build_control_conditioning(control, ControlKind::Pose, 0.75, None);
-    let (w, h, pixels) = flux2_control_generate_one_scoped(
+    let (w, h, pixels, _) = flux2_control_generate_one_scoped(
         generator.as_ref(),
         &gen_core::GenerationRequest::default(),
         // A directly-loaded generator has no live request evaluation to admit against; production
@@ -10074,7 +11457,7 @@ fn flux1_dev_control_real_weights_generates_each_mode() {
             .expect("control weights file")
         });
 
-    let generator =
+    let (generator, spec) =
         flux1_control_load(base, control, Some(gen_core::Quant::Q8), Vec::new()).unwrap();
 
     // A flat 512² control map — enough to exercise the VAE-encode of the control hint on real weights;
@@ -10084,13 +11467,12 @@ fn flux1_dev_control_real_weights_generates_each_mode() {
         height: 512,
         pixels: vec![128u8; 512 * 512 * 3],
     };
-    let cancel = gen_core::CancelFlag::new();
     for kind in [ControlKind::Pose, ControlKind::Canny, ControlKind::Depth] {
         // pose/canny → Control { kind, scale }; depth → the dedicated Depth variant (build_control_*).
         let conditioning = build_control_conditioning(control_map.clone(), kind.clone(), 0.7, None);
-        let (w, h, pixels) = flux1_control_generate_one(
+        let (w, h, pixels) = flux1_control_render_for_test(
             generator.as_ref(),
-            &gen_core::GenerationRequest::default(),
+            &spec,
             "a person standing in a meadow, photorealistic",
             512,
             512,
@@ -10098,10 +11480,6 @@ fn flux1_dev_control_real_weights_generates_each_mode() {
             28,
             Some(3.5), // dev embedded guidance
             conditioning,
-            None,
-            gen_core::PreviewSink::default(),
-            &cancel,
-            &mut |_| {},
         )
         .unwrap_or_else(|e| panic!("{kind:?} render failed: {e}"));
         assert_eq!((w, h), (512, 512), "{kind:?}");
@@ -10247,9 +11625,23 @@ fn flux2_edit_image_guidance_lever() {
 #[test]
 fn flux2_edit_text_guidance_prefers_studio_true_cfg() {
     let model = mlx_model("flux2_dev").unwrap();
+    let authored = serde_json::json!({
+        "model": "flux2_dev", "mode": "edit_image",
+        "advanced": { "guidanceScale": 2.0 }
+    });
+    let effective = serde_json::json!({
+        "model": "flux2_dev", "mode": "edit_image",
+        "advanced": { "trueCfgScale": 4.0, "guidanceScale": 2.0 }
+    });
+    let resolved = ImageRequest::from_resolved(
+        authored.as_object().unwrap(),
+        effective.as_object().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(flux2_edit_text_guidance(&resolved, &model), Some(2.0));
     assert_eq!(
         flux2_edit_text_guidance(
-            &request(serde_json::json!({
+            &bound_request(serde_json::json!({
                 "model": "flux2_dev", "mode": "character_image",
                 "advanced": { "trueCfgScale": 7.0, "guidanceScale": 2.0 }
             })),
@@ -10259,7 +11651,7 @@ fn flux2_edit_text_guidance_prefers_studio_true_cfg() {
     );
     assert_eq!(
         flux2_edit_text_guidance(
-            &request(serde_json::json!({
+            &bound_request(serde_json::json!({
                 "model": "flux2_dev", "mode": "edit_image",
                 "advanced": { "guidanceScale": 2.0 }
             })),
@@ -10284,100 +11676,6 @@ fn build_edit_conditioning_single_vs_multi() {
     match build_edit_conditioning(&[img(1), img(2)]).as_slice() {
         [gen_core::Conditioning::MultiReference { images }] => assert_eq!(images.len(), 2),
         other => panic!("expected MultiReference, got {other:?}"),
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn boogu_edit_reference_ids_prefers_plural_then_source() {
-    // sc-7645: the multi-image picker's plural `referenceAssetIds` wins, in order (over `sourceAssetId`).
-    assert_eq!(
-        boogu_edit_reference_ids(&request(json!({
-            "projectId": "p", "mode": "edit_image",
-            "referenceAssetIds": ["a", "b", "c"], "sourceAssetId": "ignored"
-        }))),
-        vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]
-    );
-    // With no plural list it falls back to the single Image-Edit `sourceAssetId`.
-    assert_eq!(
-        boogu_edit_reference_ids(&request(json!({
-            "projectId": "p", "mode": "edit_image", "sourceAssetId": "src_1"
-        }))),
-        vec!["src_1".to_owned()]
-    );
-    // Capped at BOOGU_MAX_EDIT_REFERENCES (5) — a 7-image pick keeps the first five.
-    assert_eq!(
-        boogu_edit_reference_ids(&request(json!({
-            "projectId": "p", "mode": "edit_image",
-            "referenceAssetIds": ["a", "b", "c", "d", "e", "f", "g"]
-        })))
-        .len(),
-        BOOGU_MAX_EDIT_REFERENCES
-    );
-    // Neither a plural list nor a source → empty (the generic lane runs plain txt2img).
-    assert!(boogu_edit_reference_ids(&request(json!({ "projectId": "p" }))).is_empty());
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn mage_edit_reference_ids_keeps_source_first_then_ordered_optional_references() {
-    assert_eq!(
-        mage_edit_reference_ids(&request(json!({
-            "projectId": "p",
-            "mode": "edit_image",
-            "sourceAssetId": "source",
-            "referenceAssetIds": ["reference-b", "reference-a"]
-        }))),
-        vec![
-            "source".to_owned(),
-            "reference-b".to_owned(),
-            "reference-a".to_owned()
-        ]
-    );
-    assert!(mage_edit_reference_ids(&request(json!({
-        "projectId": "p",
-        "mode": "edit_image",
-        "referenceAssetIds": ["reference-only"]
-    })))
-    .is_empty());
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn mage_edit_request_shape_reaches_each_registered_engine() {
-    for model in [
-        "mage_flow_edit_base",
-        "mage_flow_edit",
-        "mage_flow_edit_turbo",
-    ] {
-        let request = request(json!({
-            "projectId": "p",
-            "model": model,
-            "mode": "edit_image",
-            "prompt": "Replace the background with a field of sunflowers",
-            "sourceAssetId": "source",
-            "referenceAssetIds": ["reference-b", "reference-a"]
-        }));
-        assert!(is_mage_edit_model(&request.model));
-        assert_eq!(
-            crate::engines::mlx_model(model)
-                .expect("registered Mage Edit engine")
-                .engine_id(),
-            model
-        );
-        assert_eq!(
-            mage_edit_reference_ids(&request),
-            ["source", "reference-b", "reference-a"]
-        );
-        let image = gen_core::Image {
-            width: 8,
-            height: 8,
-            pixels: stub_rgb8(8, 8, 1),
-        };
-        match build_reference_conditioning(&[image.clone(), image]).as_slice() {
-            [gen_core::Conditioning::MultiReference { images }] => assert_eq!(images.len(), 2),
-            other => panic!("{model}: expected MultiReference request shape, got {other:?}"),
-        }
     }
 }
 
@@ -10885,6 +12183,54 @@ impl QwenImage21EditFixture {
     }
 }
 
+/// Both Bernini still generators call this shared resolver before encoding an owned Edit source.
+#[cfg(native_lane)]
+#[test]
+fn bernini_still_edit_resolver_honors_crop_pad_on_both_backends() {
+    let fixture = QwenImage21EditFixture::new();
+    for fit in ["crop", "pad", "stretch"] {
+        let edit = request(
+            json!({"projectId": fixture.project_id, "model":"bernini_image",
+            "mode":"edit_image", "sourceAssetId":fixture.ids[0],
+            "width":64,"height":32,"fitMode":fit}),
+        );
+        let conditioning = super::bernini::resolve_bernini_image_conditioning(
+            &edit,
+            &fixture.settings,
+            &fixture.project_path,
+        )
+        .unwrap();
+        let [Conditioning::Reference {
+            image,
+            strength: None,
+        }] = conditioning.as_slice()
+        else {
+            panic!("Bernini must receive its source reference");
+        };
+        assert_eq!(
+            (image.width, image.height),
+            if fit == "stretch" { (16, 16) } else { (64, 32) }
+        );
+        assert_eq!(qwen_edit_centre_rgb(image), QWEN_EDIT_FIXTURE_COLOURS[0]);
+        assert_eq!(
+            &image.pixels[..3],
+            if fit == "pad" {
+                &[0, 0, 0]
+            } else {
+                &QWEN_EDIT_FIXTURE_COLOURS[0]
+            }
+        );
+    }
+    let text = request(json!({"projectId":fixture.project_id,"model":"bernini_image"}));
+    assert!(super::bernini::resolve_bernini_image_conditioning(
+        &text,
+        &fixture.settings,
+        &fixture.project_path,
+    )
+    .unwrap()
+    .is_empty());
+}
+
 /// The centre pixel of an RGB8 engine image — the fixture colours are solid, so this names WHICH
 /// asset an emitted image is, whatever the lane's fit did to its edges.
 #[cfg(native_lane)]
@@ -11063,7 +12409,8 @@ fn qwen_image_2_1_live_mlx_lane_sends_an_alpha_reference_as_reference_rgba() {
                 .map(|p| p[3])
                 .collect();
             assert!(alphas.contains(&0) && alphas.contains(&255), "{alphas:?}");
-            // Straight alpha: the transparent half keeps its authored colour, never zeroed.
+            // The resized cut-out uses premultiplied filtering to avoid hidden-colour fringes;
+            // fully transparent fitted pixels have zero RGB and still carry zero alpha.
             let transparent = image
                 .pixels
                 .as_chunks::<4>()
@@ -11071,7 +12418,7 @@ fn qwen_image_2_1_live_mlx_lane_sends_an_alpha_reference_as_reference_rgba() {
                 .iter()
                 .find(|p| p[3] == 0)
                 .unwrap();
-            assert_eq!(&transparent[..3], &[10, 200, 30]);
+            assert_eq!(&transparent[..3], &[0, 0, 0]);
         }
         other => panic!("the cut-out must travel as ReferenceRgba, got {other:?}"),
     }
@@ -11116,15 +12463,7 @@ fn qwen_image_2_1_live_candle_lane_emits_source_then_mask_as_references_and_neve
     assert_qwen_edit_emits_the_ordered_list(&emitted, "candle");
 }
 
-/// sc-24114 — a Qwen-Image 2.1 reference reaches the conditioning list at its NATIVE geometry.
-///
-/// Upstream never crops or letterboxes a condition image; the engine fits each one itself,
-/// aspect-preserved, onto its ~1024²-area grid. So a PORTRAIT reference (and its alpha plane) in a
-/// 16:9 request must arrive un-resampled — not centre-cropped to 16:9 by the default
-/// `fitMode: "crop"`, and not letterboxed by `pad`.
-///
-/// Armed against: restoring `fit_engine_image(source, request.width, request.height, …)` (and the
-/// matching alpha fit) in `resolve_qwen_image_2_1_edit` — the emitted dims become 64×36.
+/// A portrait reference and its alpha must follow Crop/Pad on both native backends.
 #[cfg(native_lane)]
 fn qwen_image_2_1_portrait_reference_request(
     fit_mode: &str,
@@ -11165,38 +12504,44 @@ fn qwen_image_2_1_portrait_reference_request(
 }
 
 #[cfg(native_lane)]
-fn assert_qwen_image_2_1_native_geometry(emitted: &[Conditioning], lane: &str, fit_mode: &str) {
+fn assert_qwen_image_2_1_fit_geometry(emitted: &[Conditioning], lane: &str, fit_mode: &str) {
     match emitted {
         [Conditioning::Reference { image: source, .. }, Conditioning::ReferenceRgba {
             image: portrait, ..
         }] => {
+            let legacy = fit_mode == "stretch";
             assert_eq!(
                 (source.width, source.height),
-                (16, 16),
-                "{lane}/{fit_mode}: the square source must keep its native 16×16"
+                if legacy { (16, 16) } else { (64, 36) },
+                "{lane}/{fit_mode}"
             );
             assert_eq!(
                 (portrait.width, portrait.height),
-                (12, 20),
-                "{lane}/{fit_mode}: the portrait reference was fitted to the 16:9 output — \
-                 upstream never crops or letterboxes a condition image"
+                if legacy { (12, 20) } else { (64, 36) },
+                "{lane}/{fit_mode}"
             );
-            // The plane is the asset's own, unresampled: columns 0..6 transparent, 6..12 opaque.
-            for (index, pixel) in portrait.pixels.as_chunks::<4>().0.iter().enumerate() {
-                let expected = if index % 12 < 6 { 0 } else { 255 };
-                assert_eq!(
-                    pixel[3], expected,
-                    "{lane}/{fit_mode}: alpha misaligned at {index}"
-                );
+            let at =
+                |x: usize, y: usize| &portrait.pixels[(y * portrait.width as usize + x) * 4..][..4];
+            if legacy {
+                assert_eq!(at(0, 0)[3], 0);
+                assert_eq!(at(11, 19)[3], 255);
+            } else if fit_mode == "pad" {
+                assert_eq!(at(0, 0), &[0, 0, 0, 255], "{lane}: neutral bars");
+                assert_eq!(at(23, 18)[3], 0, "{lane}: transparent source stays aligned");
+                assert_eq!(at(40, 18)[3], 255);
+            } else {
+                assert_eq!(at(0, 18)[3], 0);
+                assert_eq!(at(63, 18)[3], 255);
+                assert_eq!(&at(63, 18)[..3], &[90, 60, 200]);
             }
         }
-        other => panic!("{lane}/{fit_mode}: expected [Reference, ReferenceRgba], got {other:?}"),
+        other => panic!("{lane}/{fit_mode}: expected RGB and RGBA references, got {other:?}"),
     }
 }
 
 #[cfg(target_os = "macos")]
 #[test]
-fn qwen_image_2_1_live_mlx_lane_sends_references_at_native_geometry() {
+fn qwen_image_2_1_live_mlx_lane_honors_crop_pad_and_preserves_alpha() {
     for fit_mode in ["crop", "pad", "stretch"] {
         let (fixture, edit) = qwen_image_2_1_portrait_reference_request(fit_mode);
         let (lane, edit_refs, edit_ref_alpha) =
@@ -11208,7 +12553,7 @@ fn qwen_image_2_1_live_mlx_lane_sends_references_at_native_geometry() {
             &edit_ref_alpha,
             lane.ideogram_edit_mask.as_ref(),
         );
-        assert_qwen_image_2_1_native_geometry(&emitted, "mlx", fit_mode);
+        assert_qwen_image_2_1_fit_geometry(&emitted, "mlx", fit_mode);
     }
 }
 
@@ -11216,7 +12561,7 @@ fn qwen_image_2_1_live_mlx_lane_sends_references_at_native_geometry() {
 /// on a candle test lane only.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
-fn qwen_image_2_1_live_candle_lane_sends_references_at_native_geometry() {
+fn qwen_image_2_1_live_candle_lane_honors_crop_pad_and_preserves_alpha() {
     for fit_mode in ["crop", "pad", "stretch"] {
         let (fixture, edit) = qwen_image_2_1_portrait_reference_request(fit_mode);
         let (edit_reference, edit_mask, edit_refs, edit_ref_alpha) =
@@ -11228,7 +12573,7 @@ fn qwen_image_2_1_live_candle_lane_sends_references_at_native_geometry() {
             &edit_ref_alpha,
             edit_mask.as_ref(),
         );
-        assert_qwen_image_2_1_native_geometry(&emitted, "candle", fit_mode);
+        assert_qwen_image_2_1_fit_geometry(&emitted, "candle", fit_mode);
     }
 }
 
@@ -11301,6 +12646,166 @@ fn qwen_image_2_1_live_candle_image_to_image_emits_one_reference() {
     assert_qwen_image_2_1_one_reference(&emitted, "candle");
 }
 
+/// SW-7101 — a project holding `count` solid-colour PNGs of distinct, readable colours, and a
+/// MiniMax-H3-Image edit request over all of them from the SHIPPED catalog entry (its
+/// `limits.maxReferenceAssets` is the ceiling the resolver reads). The assets are project files only:
+/// no Hugging Face snapshot is resolved.
+#[cfg(native_lane)]
+fn minimax_h3_image_edit_fixture(count: usize) -> (QwenImage21EditFixture, ImageRequest) {
+    let data = tempfile::tempdir().unwrap();
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data.path().to_path_buf();
+    let store = ProjectStore::new(settings.data_dir.clone(), "worker");
+    let project = store
+        .create_project("sw7101-minimax-h3-image-edit")
+        .unwrap();
+    let mut ids = Vec::new();
+    for index in 0..count {
+        let file = data.path().join(format!("h3-edit-{index}.png"));
+        image::RgbImage::from_pixel(48, 32, image::Rgb([index as u8 * 10, 7, 200]))
+            .save(&file)
+            .unwrap();
+        let asset = store
+            .import_asset(
+                &project.id,
+                sceneworks_core::project_store::UploadAsset {
+                    filename: format!("h3-edit-{index}.png"),
+                    content_type: Some("image/png".to_owned()),
+                    source_path: file,
+                    source_asset_id: None,
+                    provenance: None,
+                },
+            )
+            .unwrap();
+        ids.push(asset["id"].as_str().unwrap().to_owned());
+    }
+    let mut entry = sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+        .unwrap()["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"] == "minimax_h3_image")
+        .unwrap()
+        .clone();
+    sceneworks_core::model_artifacts::artifact_selection::retain_downloads_for_os(
+        &mut entry,
+        std::env::consts::OS,
+    );
+    let edit = request(json!({
+        "projectId": project.id,
+        "model": "minimax_h3_image",
+        "mode": "edit_image",
+        "prompt": "<Picture 1> wearing the hat from <Picture 2>",
+        "width": 64,
+        "height": 64,
+        "referenceAssetIds": ids,
+        "modelManifestEntry": entry,
+    }));
+    let fixture = QwenImage21EditFixture {
+        _data: data,
+        settings,
+        project_path: PathBuf::from(&project.path),
+        project_id: project.id,
+        ids,
+    };
+    (fixture, edit)
+}
+
+/// The ordered references a lane emitted, by the red channel their fixture index wrote.
+#[cfg(native_lane)]
+fn minimax_h3_image_emitted_order(emitted: &[Conditioning]) -> Vec<u8> {
+    let red = |image: &Image| qwen_edit_centre_rgb(image)[0];
+    match emitted {
+        [Conditioning::Reference {
+            image,
+            strength: None,
+        }] => vec![red(image)],
+        [Conditioning::MultiReference { images }] => images.iter().map(red).collect(),
+        other => panic!("expected one Reference or one MultiReference, got {other:?}"),
+    }
+}
+
+/// SW-7101 — the H3-Image edit on the MLX path that RUNS: `resolve_generic_lane_inputs` over 1 and 16
+/// real assets yields them in request order with the selected Crop/Pad framing, the request `generate_one` builds carries them as one `Reference` / one
+/// `MultiReference` with no img2img slot and no mask, and a 17th is refused by the catalog cap.
+#[cfg(target_os = "macos")]
+#[test]
+fn minimax_h3_image_live_mlx_lane_sends_up_to_sixteen_ordered_references() {
+    for (count, fit) in [(1usize, "crop"), (16, "crop"), (1, "pad"), (16, "pad")] {
+        let (fixture, mut edit) = minimax_h3_image_edit_fixture(count);
+        edit.fit_mode = fit.to_owned();
+        assert!(is_minimax_h3_image_edit(&edit));
+        let (lane, edit_refs, edit_ref_alpha) =
+            resolve_generic_lane_inputs(&edit, &fixture.settings, &fixture.project_path, false)
+                .expect("the live MLX lane resolves the H3-Image edit");
+        assert!(lane.identity_init.is_none() && lane.ideogram_edit_mask.is_none());
+        assert!(edit_refs
+            .iter()
+            .all(|image| (image.width, image.height) == (64, 64)));
+        for image in &edit_refs {
+            assert_eq!((image.width, image.height), (64, 64));
+            if fit == "pad" {
+                assert_eq!(&image.pixels[..3], &[0, 0, 0]);
+            } else {
+                assert_eq!(&image.pixels[1..3], &[7, 200]);
+            }
+        }
+        let emitted = build_lane_conditioning_with_alpha(
+            lane.identity_init.as_ref(),
+            &edit_refs,
+            &edit_ref_alpha,
+            lane.ideogram_edit_mask.as_ref(),
+        );
+        let expected: Vec<u8> = (0..count).map(|index| index as u8 * 10).collect();
+        assert_eq!(minimax_h3_image_emitted_order(&emitted), expected);
+    }
+    let (fixture, mut edit) = minimax_h3_image_edit_fixture(16);
+    edit.reference_asset_ids
+        .push(fixture.ids[0].clone() + "-17th");
+    let refused =
+        resolve_generic_lane_inputs(&edit, &fixture.settings, &fixture.project_path, false);
+    assert!(
+        matches!(&refused, Err(WorkerError::InvalidPayload(message)) if message.contains("at most 16")),
+        "a 17th reference must be refused by name"
+    );
+    // No reference is text-to-image, not an edit.
+    let (_, mut text) = minimax_h3_image_edit_fixture(0);
+    text.mode = "text_to_image".to_owned();
+    assert!(!is_minimax_h3_image_edit(&text));
+}
+
+/// SW-7101 — the candle twin: the same resolver on `resolve_candle_lane_inputs`, and the edit is
+/// claimed by its own route rather than falling through as plain text-to-image.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn minimax_h3_image_live_candle_lane_sends_up_to_sixteen_ordered_references() {
+    for (count, fit) in [(1usize, "crop"), (16, "crop"), (1, "pad"), (16, "pad")] {
+        let (fixture, mut edit) = minimax_h3_image_edit_fixture(count);
+        edit.fit_mode = fit.to_owned();
+        assert!(is_minimax_h3_image_edit(&edit));
+        let (edit_reference, edit_mask, edit_refs, edit_ref_alpha) =
+            resolve_candle_lane_inputs(&edit, &fixture.settings, &fixture.project_path, false)
+                .expect("the live candle lane resolves the H3-Image edit");
+        assert!(edit_reference.is_none() && edit_mask.is_none());
+        for image in &edit_refs {
+            assert_eq!((image.width, image.height), (64, 64));
+            if fit == "pad" {
+                assert_eq!(&image.pixels[..3], &[0, 0, 0]);
+            } else {
+                assert_eq!(&image.pixels[1..3], &[7, 200]);
+            }
+        }
+        let emitted = build_lane_conditioning_with_alpha(
+            edit_reference.as_ref(),
+            &edit_refs,
+            &edit_ref_alpha,
+            edit_mask.as_ref(),
+        );
+        let expected: Vec<u8> = (0..count).map(|index| index as u8 * 10).collect();
+        assert_eq!(minimax_h3_image_emitted_order(&emitted), expected);
+    }
+}
+
 /// A generator that behaves like a real denoise under a user cancel: it reports a step, keeps
 /// working long enough for the worker's 2-second cancel poll to come due, reports another step,
 /// and then stops only when the request's OWN cancel flag is tripped. It records every request it
@@ -11327,10 +12832,12 @@ impl Generator for CancelAwareEditProbe {
         gen_core::MemorySafetyDecision::Accept
     }
 
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
+        _request: &GenerationRequest,
         _context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
         Ok(None)
     }
 
@@ -11377,7 +12884,7 @@ impl Generator for CancelAwareEditProbe {
 /// Every stage here is the production one except the engine: the conditioning comes from
 /// `resolve_generic_lane_inputs` over real assets; the batch runs on
 /// `drive_gen_items_scored_reported` (the carrier `generate_stream` uses) through
-/// `generate_one_with_hires` (the call `generate_stream` makes, which assembles the
+/// `generate_one` (the single-pass surface call `generate_stream` makes, which assembles the
 /// `GenerationRequest`); and the events are consumed by `consume_gen_events` against a stub API
 /// that reports a user cancel. So the assertions are on what the API was actually told:
 ///
@@ -11420,7 +12927,7 @@ async fn qwen_image_2_1_edit_reports_generating_progress_then_acknowledges_a_can
             tx,
             [11_i64, 12],
             move |_index, seed, preview, prompt_enhancement, on_progress| {
-                let (width, height, pixels) = generate_one_with_hires(
+                let (width, height, pixels) = generate_one(
                     task_generator.as_ref(),
                     "use the second image as the mask",
                     64,
@@ -11441,12 +12948,9 @@ async fn qwen_image_2_1_edit_reports_generating_progress_then_acknowledges_a_can
                     None,
                     None,
                     None,
-                    None,
-                    None,
                     &PromptEnhance::default(),
-                    None,
-                    preview,
                     prompt_enhancement.for_prompt("use the second image as the mask"),
+                    preview,
                     &task_cancel,
                     on_progress,
                 )?;
@@ -11542,7 +13046,7 @@ async fn qwen_image_2_1_edit_reports_generating_progress_then_acknowledges_a_can
 
 #[cfg(target_os = "macos")]
 #[test]
-fn boogu_build_reference_conditioning_single_vs_multi() {
+fn build_reference_conditioning_preserves_single_and_multi_reference() {
     // sc-7645: one reference stays a `Reference` (byte-identical to the single-reference edit path);
     // 2–5 become a single `MultiReference` (the DiT packs all of them). Empty → no conditioning.
     let img = |seed| gen_core::Image {
@@ -11585,7 +13089,7 @@ fn flux2_edit_real_weights_generates_one_image() {
     };
     let cancel = gen_core::CancelFlag::new();
     let mut steps_seen = 0u32;
-    let (w, h, pixels) = flux2_edit_generate_one(
+    let (w, h, pixels, _) = flux2_edit_generate_one(
         generator.as_ref(),
         &gen_core::GenerationRequest::default(),
         false,
@@ -11669,24 +13173,24 @@ fn augment_prompt_for_pose_appends_cue() {
 #[test]
 fn edit_grouping_poses_over_angles_over_plain() {
     // Pose set wins even when angleSet is also set.
-    let poses = request(json!({
+    let poses = bound_request(json!({
         "projectId": "p", "mode": "character_image", "referenceAssetId": "ref",
         "advanced": { "angleSet": true, "poses": [{ "id": "a" }, { "id": "b" }] }
     }));
     assert!(matches!(edit_grouping(&poses), EditGrouping::Poses(2)));
     // angleSet without poses → the 11-angle set.
-    let angles = request(json!({
+    let angles = bound_request(json!({
         "projectId": "p", "mode": "character_image", "referenceAssetId": "ref",
         "advanced": { "angleSet": true }
     }));
     assert!(matches!(edit_grouping(&angles), EditGrouping::Angles));
     // character_image with neither → plain.
-    let plain = request(json!({
+    let plain = bound_request(json!({
         "projectId": "p", "mode": "character_image", "referenceAssetId": "ref"
     }));
     assert!(matches!(edit_grouping(&plain), EditGrouping::Plain));
     // edit_image never groups, even with angleSet (mode gate).
-    let edit = request(json!({
+    let edit = bound_request(json!({
         "projectId": "p", "mode": "edit_image", "sourceAssetId": "src",
         "advanced": { "angleSet": true }
     }));
@@ -11709,11 +13213,16 @@ fn plan_edit_batch_expands_and_gates_per_grouping() {
     };
 
     // Angles: 11 shared seeds, per-angle prompts, no pose inputs, angleSet stamped, scored.
-    let angles = request(json!({
+    let angles = bound_request(json!({
         "projectId": "p", "mode": "character_image", "referenceAssetId": "ref",
         "advanced": { "angleSet": true, "seed": 7 }
     }));
-    let batch = plan_edit_batch(&angles, &edit_grouping(&angles), base_settings());
+    let batch = plan_edit_batch(
+        &angles,
+        &execution(&angles),
+        &edit_grouping(&angles),
+        base_settings(),
+    );
     assert_eq!(batch.seeds.len(), CHARACTER_ANGLE_SET_ORDER.len());
     assert_eq!(batch.prompts.len(), CHARACTER_ANGLE_SET_ORDER.len());
     assert!(batch.seeds.iter().all(|&s| s == batch.seeds[0]));
@@ -11724,11 +13233,16 @@ fn plan_edit_batch_expands_and_gates_per_grouping() {
     assert!(batch.score_likeness);
 
     // Pose set: n shared seeds, pose inputs present, poseLibrary stamped, scored.
-    let poses = request(json!({
+    let poses = bound_request(json!({
         "projectId": "p", "mode": "character_image", "referenceAssetId": "ref",
         "advanced": { "seed": 7, "poses": [{ "id": "a" }, { "id": "b" }] }
     }));
-    let batch = plan_edit_batch(&poses, &edit_grouping(&poses), base_settings());
+    let batch = plan_edit_batch(
+        &poses,
+        &execution(&poses),
+        &edit_grouping(&poses),
+        base_settings(),
+    );
     assert_eq!(batch.seeds.len(), 2);
     assert!(batch.seeds.iter().all(|&s| s == batch.seeds[0]));
     assert_eq!(batch.pose_inputs.as_ref().map(Vec::len), Some(2));
@@ -11740,10 +13254,15 @@ fn plan_edit_batch_expands_and_gates_per_grouping() {
     assert!(batch.score_likeness);
 
     // Plain character_image: per-image seeds, no stamp, scored (sc-4411 plain With-Character).
-    let plain_char = request(json!({
+    let plain_char = bound_request(json!({
         "projectId": "p", "mode": "character_image", "referenceAssetId": "ref", "count": 3
     }));
-    let batch = plan_edit_batch(&plain_char, &edit_grouping(&plain_char), base_settings());
+    let batch = plan_edit_batch(
+        &plain_char,
+        &execution(&plain_char),
+        &edit_grouping(&plain_char),
+        base_settings(),
+    );
     assert_eq!(batch.seeds.len(), 3);
     assert!(batch.pose_inputs.is_none());
     assert!(batch.raw_settings.get("angleSet").is_none());
@@ -11751,10 +13270,15 @@ fn plan_edit_batch_expands_and_gates_per_grouping() {
     assert!(batch.score_likeness);
 
     // Plain edit_image: per-image seeds, NOT scored (Plain grouping without an identity reference).
-    let plain_edit = request(json!({
+    let plain_edit = bound_request(json!({
         "projectId": "p", "mode": "edit_image", "sourceAssetId": "src", "count": 2
     }));
-    let batch = plan_edit_batch(&plain_edit, &edit_grouping(&plain_edit), base_settings());
+    let batch = plan_edit_batch(
+        &plain_edit,
+        &execution(&plain_edit),
+        &edit_grouping(&plain_edit),
+        base_settings(),
+    );
     assert_eq!(batch.seeds.len(), 2);
     assert!(!batch.score_likeness);
 }
@@ -12000,7 +13524,7 @@ fn inline_iris_restore_of_a_budget_downscaled_render_is_not_named_4x() {
     use sceneworks_core::image_restoration::{IrisRestoreParams, RestoreInputSizing};
     let dir = tempfile::tempdir().unwrap();
     let project_path = dir.path();
-    let req = request(json!({
+    let req = bound_request(json!({
         "projectId": "p", "model": "iris_3b", "prompt": "Mist over hills",
         "count": 1, "width": 2048, "height": 1536, "seed": 7,
     }));
@@ -12259,9 +13783,28 @@ fn candle_conditioned_angle_work_uses_eleven_prompts_one_seed_and_route_total() 
         vec!["first".to_owned(), "second".to_owned()]
     );
     assert_eq!(resolve_sensenova_candle_true_cfg(&req), 1.5);
+    let authored = json!({
+        "projectId": "p", "mode": "edit_image",
+        "advanced": { "imageGuidanceScale": 2.5 }
+    });
+    let effective = json!({
+        "projectId": "p", "mode": "edit_image",
+        "advanced": { "trueCfgScale": 1.5, "imageGuidanceScale": 2.5 }
+    });
+    let resolved = ImageRequest::from_resolved(
+        authored.as_object().unwrap(),
+        effective.as_object().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(resolve_sensenova_candle_true_cfg(&resolved), 2.5);
+    let omitted = json!({ "projectId": "p", "mode": "edit_image" });
+    let resolved =
+        ImageRequest::from_resolved(omitted.as_object().unwrap(), effective.as_object().unwrap())
+            .unwrap();
+    assert_eq!(resolve_sensenova_candle_true_cfg(&resolved), 1.0);
 }
 
-// sc-11814: a strict-pose job on any WIRED MLX pose family (`WIRED_MLX_POSE_FAMILIES`) whose control
+// sc-11814: a strict-pose job on any WIRED MLX pose family (derived wired MLX pose family) whose control
 // base/overlay is NOT installed must route to a loud reject, NOT fall through to the plain MLX txt2img
 // lane (`ImageRoute::Mlx`), which would silently render an unconditioned image and drop the poses.
 // `flux_dev` with a reference is the sc-21673 exception: the requested IP-Adapter + pose combination is
@@ -12278,7 +13821,7 @@ fn image_route_rejects_wired_pose_when_control_base_absent() {
     // `mlx_available`) resolves nothing, so each wired-family pose job falls through to the reject arm.
     settings.data_dir = dir.path().to_path_buf();
 
-    for model in WIRED_MLX_POSE_FAMILIES {
+    for model in wired_pose_families("mlx") {
         // A `referenceAssetId` is present so the `kolors` lane (which additionally requires a reference)
         // is proven to reject on the ABSENT BASE, not the missing reference; it is inert for the others.
         let pose = request(json!({
@@ -12287,7 +13830,7 @@ fn image_route_rejects_wired_pose_when_control_base_absent() {
             "advanced": { "poses": [{ "id": "a" }] }
         }));
         let route = resolve_image_route(&pose, &settings);
-        let expected = if *model == "flux_dev" {
+        let expected = if model == "flux_dev" {
             ImageRoute::FluxIpAdapterPoseReject
         } else {
             ImageRoute::PoseControlBaseMissing
@@ -12405,7 +13948,13 @@ fn image_route_sends_exact_sdxl_pose_family_to_control_before_other_conditioning
     settings.data_dir = dir.path().to_path_buf();
     let model_path = dir.path().to_string_lossy().to_string();
 
-    for model in SDXL_CONTROL_MODELS {
+    for model in [
+        "sdxl",
+        "realvisxl",
+        "realvisxl_lightning",
+        "illustrious_xl_v1",
+        "illustrious_xl_v2",
+    ] {
         let pose = request(json!({
             "projectId": "p", "model": model, "count": 1,
             "advanced": { "modelPath": model_path.clone(), "poses": [{ "id": "a" }] }
@@ -12426,17 +13975,17 @@ fn image_route_sends_exact_sdxl_pose_family_to_control_before_other_conditioning
             "projectId": "p", "model": "realvisxl", "referenceAssetId": "reference",
             "advanced": { "modelPath": model_path.clone(), "poses": [{ "id": "a" }] }
         }),
-        json!({
-            "projectId": "p", "model": "sdxl",
-            "advanced": { "modelPath": model_path.clone(), "poses": "malformed" }
-        }),
     ] {
         assert_eq!(
             resolve_image_route(&request(conflict), &settings),
             Some(ImageRoute::SdxlControl),
-            "material pose conflicts and malformed carriers must remain in the rejecting control lane",
+            "material pose conflicts must remain in the rejecting control lane",
         );
     }
+    assert_invalid_effective_options(json!({
+        "projectId": "p", "model": "sdxl",
+        "advanced": { "modelPath": model_path.clone(), "poses": "malformed" }
+    }));
 
     // Guard: the same job WITHOUT poses is unaffected — it routes to generic MLX txt2img.
     let sdxl_t2i = request(json!({
@@ -12754,8 +14303,11 @@ fn multiphase_parse_rejects_malformed_lists() {
     };
     let err = |req: &ImageRequest| parse_multiphase_specs(req).unwrap_err().to_string();
 
-    // Non-array phases.
-    assert!(err(&with_two_loras(json!({ "steps": 8 }))).contains("must be an array"));
+    // The typed boundary refuses a non-array phase carrier before this parser runs.
+    assert_invalid_effective_options(json!({
+        "model": "krea_2_raw",
+        "advanced": { "phases": { "steps": 8 } }
+    }));
     // Empty phase list.
     assert!(err(&with_two_loras(json!([]))).contains("at least one phase"));
     // A phase that is not an object.
@@ -12797,14 +14349,14 @@ fn multiphase_parse_rejects_malformed_lists() {
 fn multiphase_job_shape_rejects_non_t2i_conditioning() {
     // A plain t2i job passes the shape guard.
     let ok = request(json!({ "model": "krea_2_raw", "advanced": { "phases": [{ "steps": 8 }] } }));
-    assert!(ensure_multiphase_job_shape(&ok).is_ok());
+    assert!(ensure_multiphase_job_shape(&execution(&ok)).is_ok());
 
     // Edit mode.
     let edit = request(json!({
         "model": "krea_2_raw", "mode": "edit_image",
         "advanced": { "phases": [{ "steps": 8 }] }
     }));
-    assert!(ensure_multiphase_job_shape(&edit)
+    assert!(ensure_multiphase_job_shape(&execution(&edit))
         .unwrap_err()
         .to_string()
         .contains("edit mode"));
@@ -12814,7 +14366,7 @@ fn multiphase_job_shape_rejects_non_t2i_conditioning() {
         "model": "krea_2_raw",
         "advanced": { "phases": [{ "steps": 8 }], "poses": [{ "keypoints": [] }] }
     }));
-    assert!(ensure_multiphase_job_shape(&pose)
+    assert!(ensure_multiphase_job_shape(&execution(&pose))
         .unwrap_err()
         .to_string()
         .contains("strict-pose"));
@@ -12826,7 +14378,7 @@ fn multiphase_job_shape_rejects_non_t2i_conditioning() {
         "referenceAssetId": "asset-1",
         "advanced": { "phases": [{ "steps": 8 }] }
     }));
-    assert!(ensure_multiphase_job_shape(&img2img)
+    assert!(ensure_multiphase_job_shape(&execution(&img2img))
         .unwrap_err()
         .to_string()
         .contains("img2img reference"));
@@ -12836,7 +14388,7 @@ fn multiphase_job_shape_rejects_non_t2i_conditioning() {
         "model": "krea_2_raw",
         "advanced": { "phases": [{ "steps": 8 }], "usePid": true }
     }));
-    assert!(ensure_multiphase_job_shape(&pid)
+    assert!(ensure_multiphase_job_shape(&execution(&pid))
         .unwrap_err()
         .to_string()
         .contains("PiD"));
@@ -12970,6 +14522,273 @@ fn krea_turbo_on_raw_selects_the_turbo_regime_not_the_raw_regime() {
     );
 }
 
+#[cfg(native_lane)]
+#[test]
+fn mlx_turbo_on_raw_reuses_prepared_accelerator_for_guidance() {
+    use super::krea_turbo_raw::{prepare_mlx_turbo_on_raw_spec, KREA_TURBO_ENGINE_ID};
+    use crate::generator_cache::LoadIdentity;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = dir.path().to_owned();
+    let weights = dir.path().join("q4");
+    std::fs::create_dir(&weights).unwrap();
+    let accelerator = dir.path().join("accelerator.safetensors");
+    write_min_lora(&accelerator);
+    let adapter_size = std::fs::metadata(&accelerator).unwrap().len();
+    let workspace = sceneworks_core::registry::builtin_model_spec("krea_2_raw")
+        .unwrap()
+        .nag
+        .unwrap()
+        .workspace
+        .unwrap();
+    let expected_workspace = workspace.incremental_workspace_bytes(
+        768,
+        768,
+        1,
+        64 + "portrait".len() as u64,
+        64 + "glasses".len() as u64,
+        0,
+    );
+    assert!(expected_workspace > 0);
+    let mut baseline = None;
+    for (controls, expected_charge) in [
+        (None, 0),
+        (Some((0.0, 0.25)), 0),
+        (Some((4.0, 0.0)), 0),
+        (Some((4.0, 0.25)), expected_workspace),
+    ] {
+        let mut advanced = json!({"guidanceScale": 0, "steps": 8});
+        if let Some((phi, alpha)) = controls {
+            advanced["nag"] =
+                json!({"negativePrompt": "glasses", "phi": phi, "tau": 2.5, "alpha": alpha});
+        }
+        let req = request(json!({
+            "projectId": "p", "model": "krea_2_raw", "mode": "text_to_image",
+            "prompt": "portrait", "width":768, "height":768, "advanced": advanced,
+            "loras": [{"id":"krea2_turbo_accel", "role":"accelerator", "path":accelerator, "weight":1.0}]
+        }));
+        let spec = prepare_mlx_turbo_on_raw_spec(
+            weights.clone(),
+            Some(gen_core::Quant::Q4),
+            &req,
+            &settings,
+        )
+        .unwrap();
+        assert!(spec.prepared_file_pins().is_prepared());
+        assert_eq!(spec.adapters.len(), 1);
+        let pin = spec
+            .prepared_file_pin_for(&spec.adapters[0].path)
+            .unwrap()
+            .unwrap();
+        assert_eq!(pin.target_fingerprint().size, adapter_size);
+        assert_eq!(spec.weights, gen_core::WeightsSource::Dir(weights.clone()));
+        assert_eq!(
+            super::quantization::tier_key_from_resolved_dir(&weights),
+            Some("q4")
+        );
+        let identity = LoadIdentity::try_from_load_spec(KREA_TURBO_ENGINE_ID, &spec).unwrap();
+        assert_eq!(baseline.get_or_insert_with(|| identity.clone()), &identity);
+        assert_eq!(
+            crate::execution_planner::request_pag_workspace_bytes(&req, 768, 768, 1, 8, None),
+            expected_charge,
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            super::checkpoint_plan::checkpoint_plan_memory_inputs(
+                &req,
+                KREA_TURBO_ENGINE_ID,
+                &spec
+            )
+            .pag_workspace_bytes,
+            expected_charge,
+        );
+        if expected_charge > 0 {
+            // Replacing the validated file cannot mint a cache identity from the previous token.
+            std::fs::write(&accelerator, b"replacement").unwrap();
+            assert!(LoadIdentity::try_from_load_spec(KREA_TURBO_ENGINE_ID, &spec).is_err());
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mlx_turbo_on_raw_binds_installed_tier_without_requantizing() {
+    use super::artifact_resolution::{krea_model_subdir, resolved_mlx_artifact_tier};
+    use super::krea_turbo_raw::{
+        krea_turbo_on_raw_raw_settings, mlx_turbo_on_raw_quant, prepare_mlx_turbo_on_raw_spec,
+        KREA_TURBO_ENGINE_ID,
+    };
+    use crate::generator_cache::LoadIdentity;
+
+    for (requested_bits, installed, expected_bits) in
+        [(4, "q4", Some(4)), (8, "q4", Some(4)), (4, "bf16", None)]
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut settings = crate::test_env::offline_settings();
+        settings.data_dir = tmp.path().to_owned();
+        let weights = tmp.path().join(installed);
+        let transformer = weights.join("transformer");
+        std::fs::create_dir_all(&transformer).unwrap();
+        let marker = if expected_bits.is_some() {
+            "diffusion_pytorch_model.safetensors"
+        } else {
+            "diffusion_pytorch_model.safetensors.index.json"
+        };
+        std::fs::write(transformer.join(marker), b"{}").unwrap();
+        let accelerator = tmp.path().join("accelerator.safetensors");
+        write_min_lora(&accelerator);
+        let mut cached = None;
+        for (phi, alpha) in [
+            (None, 0.25),
+            (Some(0), 0.25),
+            (Some(4), 0.0),
+            (Some(4), 0.25),
+        ] {
+            let mut advanced =
+                json!({"mlxQuantize": requested_bits, "guidanceScale": 0, "steps": 8});
+            if let Some(phi) = phi {
+                advanced["nag"] =
+                    json!({"negativePrompt":"glasses", "phi":phi, "tau":2.5, "alpha":alpha});
+            }
+            let req = request(json!({
+                "projectId":"p", "model":"krea_2_raw", "mode":"text_to_image",
+                "prompt":"portrait", "advanced":advanced, "width":768, "height":768,
+                "loras":[{"id":"krea2_turbo_accel", "role":"accelerator", "path":accelerator, "weight":1.0}]
+            }));
+            let resolved = krea_model_subdir(tmp.path(), &req);
+            assert_eq!(resolved, weights);
+            let (load_quant, bits) = mlx_turbo_on_raw_quant(&req, &resolved, "tier-test", "mlx");
+            assert_eq!(load_quant, None);
+            assert_eq!(bits, expected_bits);
+            let recipe = krea_turbo_on_raw_raw_settings(&req, "raw", 8, Some(0.0), bits);
+            assert_eq!(recipe["mlxQuantize"], json!(expected_bits));
+            let tier = resolved_mlx_artifact_tier(&resolved, bits);
+            assert_eq!(tier, Some(installed));
+            let spec =
+                prepare_mlx_turbo_on_raw_spec(resolved, load_quant, &req, &settings).unwrap();
+            let identity = LoadIdentity::try_from_load_spec(KREA_TURBO_ENGINE_ID, &spec).unwrap();
+            assert_eq!(cached.get_or_insert_with(|| identity.clone()), &identity);
+
+            // This fixture checks numeric-tier binding and workspace without loading weights.
+            crate::mlx_fit_gate::MlxRequestPlan::for_spec_and_manifest(
+                KREA_TURBO_ENGINE_ID,
+                &req.model,
+                &spec,
+                None,
+                None,
+            )
+            .with_resolved_artifact_tier(tier)
+            .expect("admit the physical numeric tier");
+            let inputs = super::checkpoint_plan::checkpoint_plan_memory_inputs(
+                &req,
+                KREA_TURBO_ENGINE_ID,
+                &spec,
+            );
+            let workspace =
+                crate::execution_planner::request_nag_workspace_bytes(&req, 768, 768, 1);
+            assert_eq!(inputs.pag_workspace_bytes, workspace);
+            assert_eq!(workspace > 0, phi == Some(4) && alpha > 0.0);
+        }
+    }
+}
+
+#[cfg(native_lane)]
+#[test]
+fn krea_turbo_on_raw_keeps_turbo_recipe_after_raw_defaults_materialize() {
+    use super::krea_turbo_raw::{krea_turbo_on_raw_guidance, krea_turbo_on_raw_raw_settings};
+    use super::sampling::resolve_authored_steps;
+    let turbo = mlx_model(KREA_TURBO_ENGINE_ID).unwrap();
+    let authored = json!({"projectId":"p","model":"krea_2_raw","advanced":{}});
+    let effective = json!({"projectId":"p","model":"krea_2_raw",
+        "advanced":{"steps":52,"guidanceScale":1.0}});
+    let request = ImageRequest::from_resolved(
+        authored.as_object().unwrap(),
+        effective.as_object().unwrap(),
+    )
+    .unwrap();
+    let steps = resolve_authored_steps(&request, &turbo);
+    let guidance = krea_turbo_on_raw_guidance(&request);
+    assert_eq!(steps, 8);
+    assert_eq!(guidance, None);
+    let facts = krea_turbo_on_raw_raw_settings(&request, "raw", steps, guidance, None);
+    assert_eq!(facts["steps"], 8);
+    assert_eq!(facts["guidanceScale"], Value::Null);
+
+    let authored = json!({"projectId":"p","model":"krea_2_raw",
+        "advanced":{"steps":null,"guidanceScale":null}});
+    let request = ImageRequest::from_resolved(
+        authored.as_object().unwrap(),
+        effective.as_object().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(resolve_authored_steps(&request, &turbo), 8);
+    assert_eq!(krea_turbo_on_raw_guidance(&request), None);
+
+    let authored = json!({"projectId":"p","model":"krea_2_raw",
+        "advanced":{"steps":12,"guidanceScale":0.5}});
+    let request =
+        ImageRequest::from_resolved(authored.as_object().unwrap(), authored.as_object().unwrap())
+            .unwrap();
+    assert_eq!(resolve_authored_steps(&request, &turbo), 12);
+    assert_eq!(krea_turbo_on_raw_guidance(&request), Some(0.5));
+    let facts = krea_turbo_on_raw_raw_settings(&request, "raw", 12, Some(0.5), None);
+    assert_eq!(facts["steps"], 12);
+    assert_eq!(facts["guidanceScale"], 0.5);
+}
+
+#[cfg(native_lane)]
+#[test]
+fn instantid_angle_set_keeps_its_default_after_manifest_resolution() {
+    use super::instantid::instantid_controlnet_scale;
+    let authored = json!({"projectId":"p","model":"instantid_realvisxl","advanced":{}});
+    let effective = json!({"projectId":"p","model":"instantid_realvisxl",
+        "advanced":{"controlnetConditioningScale":0.8}});
+    let request = ImageRequest::from_resolved(
+        authored.as_object().unwrap(),
+        effective.as_object().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(instantid_controlnet_scale(&request, true), 0.65);
+    assert_eq!(instantid_controlnet_scale(&request, false), 0.8);
+
+    let authored = json!({"projectId":"p","model":"instantid_realvisxl",
+        "advanced":{"controlnetConditioningScale":1.2}});
+    let request =
+        ImageRequest::from_resolved(authored.as_object().unwrap(), authored.as_object().unwrap())
+            .unwrap();
+    assert_eq!(instantid_controlnet_scale(&request, true), 1.2);
+}
+
+#[cfg(native_lane)]
+#[test]
+fn ideogram_edit_strength_keeps_mode_defaults_after_manifest_resolution() {
+    use super::conditioning::ideogram_edit_strength;
+
+    for model in ["ideogram_4", "ideogram_4_turbo"] {
+        let authored = json!({"projectId":"p","model":model,"mode":"edit_image","advanced":{}});
+        let effective = json!({"projectId":"p","model":model,"mode":"edit_image",
+            "advanced":{"strength":0.5}});
+        let request = ImageRequest::from_resolved(
+            authored.as_object().unwrap(),
+            effective.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ideogram_edit_strength(&request, false, false), 0.6);
+        assert_eq!(ideogram_edit_strength(&request, false, true), 0.85);
+        assert_eq!(ideogram_edit_strength(&request, true, false), 0.85);
+
+        let authored = json!({"projectId":"p","model":model,"mode":"edit_image",
+            "advanced":{"strength":0.4}});
+        let request = ImageRequest::from_resolved(
+            authored.as_object().unwrap(),
+            authored.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ideogram_edit_strength(&request, true, true), 0.4);
+    }
+}
+
 // sc-8828 (F-026): `resolve_candle_image_route` is the extracted candle dispatch decision — the
 // `else if settings.backend_candle_enabled && <predicate>` ladder pulled out of `run_image_generate_job`
 // into a table (the candle sibling of `resolve_image_route`/`ImageRoute`). Locks the flag gate + the
@@ -12992,7 +14811,13 @@ fn candle_image_route_gates_on_flag_then_sdxl_control_then_txt2img() {
     );
 
     // Every shipped SDXL-family pose job uses the dedicated shared ControlNet route.
-    for model in SDXL_CONTROL_MODELS {
+    for model in [
+        "sdxl",
+        "realvisxl",
+        "realvisxl_lightning",
+        "illustrious_xl_v1",
+        "illustrious_xl_v2",
+    ] {
         let pose = request(json!({
             "projectId": "p", "model": model, "count": 1,
             "advanced": { "poses": [{ "id": "a" }] }
@@ -13004,7 +14829,7 @@ fn candle_image_route_gates_on_flag_then_sdxl_control_then_txt2img() {
         );
     }
 
-    // Control wins before edit/IP and retains malformed carriers so the handler rejects conflicts.
+    // Control wins before edit/IP for well-formed carriers.
     for conflict in [
         json!({
             "projectId": "p", "model": "sdxl", "mode": "edit_image", "sourceAssetId": "source",
@@ -13014,13 +14839,15 @@ fn candle_image_route_gates_on_flag_then_sdxl_control_then_txt2img() {
             "projectId": "p", "model": "realvisxl", "referenceAssetId": "reference",
             "advanced": { "poses": [{}] }
         }),
-        json!({ "projectId": "p", "model": "sdxl", "advanced": { "poses": "malformed" } }),
     ] {
         assert_eq!(
             resolve_candle_image_route(&request(conflict), &settings),
             Some(CandleImageRoute::SdxlControl),
         );
     }
+    assert_invalid_effective_options(json!({
+        "projectId": "p", "model": "sdxl", "advanced": { "poses": "malformed" }
+    }));
 
     // A non-candle model → None (stubs / MLX-only elsewhere).
     let unknown = request(json!({ "projectId": "p", "model": "not_a_candle_engine", "count": 1 }));
@@ -13370,7 +15197,7 @@ fn candle_krea_multiphase_claims_conflicting_shapes_to_reject_them() {
          diverted to a pose lane",
     );
     // The shared shape guard then rejects it loudly before the load (backend-neutral, exercised on both).
-    assert!(ensure_multiphase_job_shape(&phases_and_pose)
+    assert!(ensure_multiphase_job_shape(&execution(&phases_and_pose))
         .unwrap_err()
         .to_string()
         .contains("strict-pose"));
@@ -13866,18 +15693,14 @@ fn sensenova_q8_floor_keeps_the_capability_downtier_off_q4() {
     settings.data_dir = root.path().to_path_buf();
 
     let req = |advanced: serde_json::Value| {
-        ImageRequest::from_payload(
-            json!({
-                "model": "sensenova_u1_8b_fast",
-                "advanced": advanced,
-                "modelManifestEntry": {
-                    "repo": "SceneWorks/sensenova-u1-8b-fast-mlx",
-                    "mlx": { "standardTierLayout": true, "minQualityTier": "q8" }
-                }
-            })
-            .as_object()
-            .unwrap(),
-        )
+        request(json!({
+            "model": "sensenova_u1_8b_fast",
+            "advanced": advanced,
+            "modelManifestEntry": {
+                "repo": "SceneWorks/sensenova-u1-8b-fast-mlx",
+                "mlx": { "standardTierLayout": true, "minQualityTier": "q8" }
+            }
+        }))
     };
 
     // A DEFAULT job: the downtier may consider bf16 and q8, never q4 — so a card that cannot fit
@@ -14214,19 +16037,23 @@ fn flux2_character_pose_routes_control_before_edit_and_qwen_pose_routes_ordered_
             Some(CandleImageRoute::Flux2Edit)
         );
     }
-    for malformed in [json!({}), json!(false), json!([{}, null])] {
-        let malformed_pose = request(json!({
+    for malformed in [json!({}), json!(false)] {
+        assert_invalid_effective_options(json!({
             "projectId": "p", "model": "flux2_dev", "prompt": "keep the person",
             "mode": "character_image", "referenceAssetId": "identity", "count": 1,
             "advanced": { "modelPath": model_path.clone(), "poses": malformed }
         }));
-        assert!(!flux2_edit_candle_available(&malformed_pose, &settings));
-        assert_eq!(
-            resolve_candle_image_route(&malformed_pose, &settings),
-            Some(CandleImageRoute::PoseReject),
-            "direct worker routing must reject a malformed carrier after typed parsing"
-        );
     }
+    let malformed_pose_entries = request(json!({
+        "projectId": "p", "model": "flux2_dev", "prompt": "keep the person",
+        "mode": "character_image", "referenceAssetId": "identity", "count": 1,
+        "advanced": { "modelPath": model_path.clone(), "poses": [{}, null] }
+    }));
+    assert_eq!(
+        resolve_candle_image_route(&malformed_pose_entries, &settings),
+        Some(CandleImageRoute::PoseReject),
+        "a malformed pose entry must reject explicitly, never reach a provider"
+    );
 
     let qwen_pose = request(json!({
         "projectId": "p", "model": "qwen_image_edit_2511_lightning",
@@ -14251,15 +16078,11 @@ fn flux2_character_pose_routes_control_before_edit_and_qwen_pose_routes_ordered_
         "Qwen pose plans must reserve one streamed result per pose"
     );
 
-    let malformed_qwen = request(json!({
+    assert_invalid_effective_options(json!({
         "projectId": "p", "model": "qwen_image_edit_2511_lightning",
         "mode": "character_image", "referenceAssetId": "identity",
         "advanced": { "poses": false }
     }));
-    assert_eq!(
-        resolve_candle_image_route(&malformed_qwen, &settings),
-        Some(CandleImageRoute::PoseReject)
-    );
 
     for (mode, references) in [
         ("edit_image", json!({ "sourceAssetId": "source" })),
@@ -14549,7 +16372,7 @@ fn prepared_candle_file_routes_reject_selection_to_dispatch_retarget() {
     assert!(
         flux2_comfyui_candle::prepare_flux2_comfyui_load_spec_for_request(
             *sources,
-            flux2_comfyui_candle::FLUX2_COMFYUI_DEFAULT_QUANT,
+            Some(flux2_comfyui_candle::FLUX2_COMFYUI_DEFAULT_QUANT),
             &request_flux,
             &settings,
             flux2_descriptor.id,
@@ -14673,11 +16496,6 @@ fn every_generating_candle_route_has_a_real_generation_set_adapter() {
             CandleImageRoute::KreaImportedControl,
             "external_krea",
             "candle_krea_imported",
-        ),
-        (
-            CandleImageRoute::MageFinetuned,
-            "finetune_mage",
-            "candle_mage_finetuned",
         ),
         (
             CandleImageRoute::SdxlImported,
@@ -14856,7 +16674,7 @@ fn should_fit_edit_source_only_for_off_aspect_edit_image() {
 /// `character_image` angle job is therefore crop-fit to the square 1024² conditioning instead of
 /// being squished by the klein/qwen/sensenova engine (the −0.13 ArcFace bug). Revert-sensitive:
 /// re-excluding the character reference leaves it at native 2400×1744. `stretch` keeps it native.
-#[cfg(target_os = "macos")]
+#[cfg(native_lane)]
 #[test]
 fn fit_edit_references_squares_a_landscape_character_reference() {
     let landscape = || synthetic_rgb(2400, 1744, |_, _| [128, 64, 32]);
@@ -14981,25 +16799,25 @@ fn fit_rgb_crop_pad_stretch_produce_exact_dims_and_geometry() {
     let source = image::RgbImage::from_pixel(100, 50, image::Rgb([255, 255, 255]));
 
     // crop → cover + center-crop, exact target dims, no black bars (all white).
-    let cropped = fit_rgb(&source, 50, 50, "crop");
+    let cropped = fit_rgb(&source, 50, 50, "crop").unwrap();
     assert_eq!((cropped.width(), cropped.height()), (50, 50));
     assert_eq!(cropped.get_pixel(0, 0), &image::Rgb([255, 255, 255]));
     assert_eq!(cropped.get_pixel(25, 25), &image::Rgb([255, 255, 255]));
 
     // pad → contain + letterbox: black top/bottom bars, white band in the middle.
-    let padded = fit_rgb(&source, 50, 50, "pad");
+    let padded = fit_rgb(&source, 50, 50, "pad").unwrap();
     assert_eq!((padded.width(), padded.height()), (50, 50));
     assert_eq!(padded.get_pixel(0, 0), &image::Rgb([0, 0, 0])); // top bar
     assert_eq!(padded.get_pixel(25, 24), &image::Rgb([255, 255, 255])); // content band
 
     // outpaint degrades to pad geometry (same letterbox).
     assert_eq!(
-        fit_rgb(&source, 50, 50, "outpaint").into_raw(),
+        fit_rgb(&source, 50, 50, "outpaint").unwrap().into_raw(),
         padded.into_raw()
     );
 
     // stretch → exact target dims (aspect not preserved).
-    let stretched = fit_rgb(&source, 40, 30, "stretch");
+    let stretched = fit_rgb(&source, 40, 30, "stretch").unwrap();
     assert_eq!((stretched.width(), stretched.height()), (40, 30));
 }
 
@@ -15035,7 +16853,7 @@ fn fit_pad_content_rect_matches_outpaint_mask_keep_rect() {
         // Fit a solid-white source: the letterboxed content lands exactly on the contained rect,
         // everything else is the black canvas.
         let source = image::RgbImage::from_pixel(src_w, src_h, image::Rgb([255, 255, 255]));
-        let padded = fit_rgb(&source, w, h, "outpaint");
+        let padded = fit_rgb(&source, w, h, "outpaint").unwrap();
         assert_eq!((padded.width(), padded.height()), (w, h));
         // Every pixel INSIDE the contained rect is white (kept content); every pixel OUTSIDE is
         // black (the regenerate border). If fit and `contain_box` disagreed by a pixel, an edge
@@ -15305,10 +17123,33 @@ fn qwen_edit_reference_ids_preserves_plural_and_supports_singular_or_source() {
 #[test]
 fn resolve_qwen_edit_guidance_honors_advanced_values_and_legacy_aliases() {
     let model = mlx_model("qwen_image_edit_2511").unwrap();
+    let authored = json!({
+        "projectId":"p", "model":"qwen_image_edit_2511", "mode":"character_image",
+        "advanced":{"trueCfgScale":6.0}
+    });
+    let effective = json!({
+        "projectId":"p", "model":"qwen_image_edit_2511", "mode":"character_image",
+        "advanced":{"trueCfgScale":6.0,"guidanceScale":1.0}
+    });
+    let resolved_request = ImageRequest::from_resolved(
+        authored.as_object().unwrap(),
+        effective.as_object().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(resolve_qwen_edit_guidance(&resolved_request, &model), 6.0);
+    let omitted = json!({"projectId":"p","model":"qwen_image_edit_2511","mode":"edit_image"});
+    let defaulted = json!({
+        "projectId":"p","model":"qwen_image_edit_2511","mode":"edit_image",
+        "advanced":{"guidanceScale":1.0}
+    });
+    let resolved_request =
+        ImageRequest::from_resolved(omitted.as_object().unwrap(), defaulted.as_object().unwrap())
+            .unwrap();
+    assert_eq!(resolve_qwen_edit_guidance(&resolved_request, &model), 4.0);
     // Default is the family true-CFG default (4.0).
     assert_eq!(
         resolve_qwen_edit_guidance(
-            &request(json!({ "projectId": "p", "mode": "edit_image" })),
+            &bound_request(json!({ "projectId": "p", "mode": "edit_image" })),
             &model
         ),
         4.0
@@ -15316,7 +17157,7 @@ fn resolve_qwen_edit_guidance_honors_advanced_values_and_legacy_aliases() {
     // The Advanced guidance control names true CFG on Qwen edit.
     assert_eq!(
         resolve_qwen_edit_guidance(
-            &request(json!({
+            &bound_request(json!({
                 "projectId": "p", "mode": "edit_image",
                 "advanced": { "guidanceScale": 1.5, "trueCfgScale": 4.0 }
             })),
@@ -15327,7 +17168,7 @@ fn resolve_qwen_edit_guidance_honors_advanced_values_and_legacy_aliases() {
     // trueCfgScale remains an alias.
     assert_eq!(
         resolve_qwen_edit_guidance(
-            &request(json!({
+            &bound_request(json!({
                 "projectId": "p", "mode": "edit_image",
                 "advanced": { "trueCfgScale": 6.0 }
             })),
@@ -15337,7 +17178,7 @@ fn resolve_qwen_edit_guidance_honors_advanced_values_and_legacy_aliases() {
     );
     assert_eq!(
         resolve_qwen_edit_guidance(
-            &request(json!({
+            &bound_request(json!({
                 "projectId": "p", "mode": "character_image",
                 "advanced": { "imageGuidanceScale": 2.5 }
             })),
@@ -15349,7 +17190,7 @@ fn resolve_qwen_edit_guidance_honors_advanced_values_and_legacy_aliases() {
     // Recommendation ranges do not cap explicit CFG.
     assert_eq!(
         resolve_qwen_edit_guidance(
-            &request(json!({
+            &bound_request(json!({
                 "projectId": "p", "mode": "character_image",
                 "advanced": { "trueCfgScale": 50.0 }
             })),
@@ -15359,7 +17200,7 @@ fn resolve_qwen_edit_guidance_honors_advanced_values_and_legacy_aliases() {
     );
     assert_eq!(
         resolve_qwen_edit_guidance(
-            &request(json!({
+            &bound_request(json!({
                 "projectId": "p", "mode": "character_image",
                 "advanced": { "trueCfgScale": 0.5 }
             })),
@@ -15370,7 +17211,7 @@ fn resolve_qwen_edit_guidance_honors_advanced_values_and_legacy_aliases() {
     // Inverse guidance remains explicit on edit requests too.
     assert_eq!(
         resolve_qwen_edit_guidance(
-            &request(json!({
+            &bound_request(json!({
                 "projectId": "p", "mode": "edit_image",
                 "advanced": { "trueCfgScale": 0.5 }
             })),
@@ -15406,7 +17247,7 @@ fn qwen_edit_real_weights_generates_one_image() {
     };
     let cancel = gen_core::CancelFlag::new();
     let mut steps_seen = 0u32;
-    let (w, h, pixels) = qwen_edit_generate_one(
+    let (w, h, pixels, _, _) = qwen_edit_generate_one(
         generator.as_ref(),
         &gen_core::GenerationRequest::default(),
         "make it a watercolor painting",
@@ -15473,7 +17314,7 @@ fn qwen_edit_lightning_real_weights_generates_one_image() {
     };
     let cancel = gen_core::CancelFlag::new();
     let mut steps_seen = 0u32;
-    let (w, h, pixels) = qwen_edit_generate_one(
+    let (w, h, pixels, _, _) = qwen_edit_generate_one(
         generator.as_ref(),
         &gen_core::GenerationRequest::default(),
         "make it a watercolor painting",
@@ -15567,7 +17408,7 @@ fn flux2_pose_tier_real_weights_generates_one_image() {
     }];
     let cancel = gen_core::CancelFlag::new();
     let mut steps_seen = 0u32;
-    let (w, h, pixels) = flux2_edit_generate_one(
+    let (w, h, pixels, _) = flux2_edit_generate_one(
         generator.as_ref(),
         &gen_core::GenerationRequest::default(),
         false,
@@ -15706,7 +17547,7 @@ fn flux2_pose_tier_ab_wholebody_vs_body_real_weights() {
             let cancel = gen_core::CancelFlag::new();
             let mut steps_seen = 0u32;
             eprintln!("[sc-6702] generating {pose}/{arm} (seed {seed}) ...");
-            let (w, h, pixels) = flux2_edit_generate_one(
+            let (w, h, pixels, _) = flux2_edit_generate_one(
                 generator.as_ref(),
                 &gen_core::GenerationRequest::default(),
                 false,
@@ -15880,12 +17721,15 @@ fn shared_detail_tiler_is_backend_neutral_and_preserves_tile_progress() {
             seed: i64,
             _preview: &gen_core::PreviewSink,
             _cancel: &CancelFlag,
-        ) -> WorkerResult<Vec<u8>> {
+        ) -> WorkerResult<(Vec<u8>, gen_core::generator::ExecutionIdentity)> {
             self.calls
                 .lock()
                 .expect("recording lock")
                 .push((eng_w, eng_h, seed));
-            Ok(tile.pixels)
+            Ok((
+                tile.pixels,
+                gen_core::generator::ExecutionIdentity::provider_default(),
+            ))
         }
     }
 
@@ -15906,7 +17750,7 @@ fn shared_detail_tiler_is_backend_neutral_and_preserves_tile_progress() {
     };
     let mut progress = Vec::new();
     let preview = gen_core::PreviewSink::default();
-    let (output, total) = refine_tiled_detail(
+    let (output, total, reports) = refine_tiled_detail(
         &refiner,
         &source,
         &params,
@@ -15917,6 +17761,7 @@ fn shared_detail_tiler_is_backend_neutral_and_preserves_tile_progress() {
     .expect("provider-neutral detail refinement");
 
     assert_eq!(total, 4);
+    assert_eq!(reports.len(), 4);
     assert_eq!(progress, vec![(1, 4), (2, 4), (3, 4), (4, 4)]);
     assert_eq!(
         *refiner.calls.lock().expect("recording lock"),
@@ -16210,139 +18055,6 @@ fn ideogram_tier_subdir_maps_q8_optin() {
     assert_eq!(ideogram_tier_subdir(Some(4)), None);
     assert_eq!(ideogram_tier_subdir(Some(0)), None);
     assert_eq!(ideogram_tier_subdir(Some(-1)), None);
-}
-
-/// Boogu (epic 6387) resolves each of its three ids to its own engine + the reference defaults, and
-/// quant resolution returns Q8 — the catalog declares `mlx.quantize: 8` (the pre-packed Q8 turnkey
-/// default). Turbo retains its CFG-off default zero and accepts explicit guidance. Runs on Mac without weights.
-#[cfg(target_os = "macos")]
-#[test]
-fn boogu_engine_defaults_and_quant_resolution() {
-    let base = mlx_model("boogu_image").expect("boogu_image in MODEL_TABLE");
-    assert_eq!(base.engine_id(), "boogu_image");
-    assert_eq!(base.adapter_label(), "mlx_boogu");
-    assert_eq!(base.default_steps(), 50);
-    let turbo = mlx_model("boogu_image_turbo").expect("boogu_image_turbo in MODEL_TABLE");
-    assert_eq!(turbo.engine_id(), "boogu_image_turbo");
-    assert_eq!(turbo.default_steps(), 4);
-    let edit = mlx_model("boogu_image_edit").expect("boogu_image_edit in MODEL_TABLE");
-    assert_eq!(edit.engine_id(), "boogu_image_edit");
-
-    let req = |model: &str, advanced: Value| {
-        request(json!({
-            "projectId": "p", "model": model, "prompt": "p", "advanced": advanced,
-            "modelManifestEntry": { "mlx": { "quantize": 8 } },
-        }))
-    };
-    // Base retains guidance 4.0; Turbo retains its CFG-off default zero.
-    assert_eq!(
-        resolve_guidance(&req("boogu_image", json!({})), &base),
-        Some(4.0)
-    );
-    assert_eq!(
-        resolve_guidance(&req("boogu_image_turbo", json!({})), &turbo),
-        Some(0.0)
-    );
-    assert_eq!(
-        resolve_guidance(
-            &req("boogu_image_turbo", json!({ "guidanceScale": 1.5 })),
-            &turbo
-        ),
-        Some(1.5)
-    );
-    // Default → Q8 (the shipped pre-packed turnkey); advanced.mlxQuantize overrides to Q4 / bf16-dense.
-    assert!(matches!(
-        resolve_quant(&req("boogu_image", json!({})), None),
-        (Some(Quant::Q8), Some(8))
-    ));
-    assert!(matches!(
-        resolve_quant(&req("boogu_image", json!({ "mlxQuantize": 4 })), None),
-        (Some(Quant::Q4), Some(4))
-    ));
-    assert!(matches!(
-        resolve_quant(&req("boogu_image", json!({ "mlxQuantize": 0 })), None),
-        (None, None)
-    ));
-}
-
-/// `boogu_model_subdir` maps each id to its variant folder (`base`/`turbo`/`edit`), picks the
-/// pre-packed Q8 `<variant>/` by default, the packed `<variant>-q4/` for `mlxQuantize 1..=4`, and the
-/// dense `<variant>-bf16/` for `mlxQuantize <= 0` — each only when present, else falling back through
-/// Q8 → q4 → bf16 → root, so a request for a not-yet-downloaded tier resolves the Q8 default rather
-/// than half-loading (sc-8513). Consistent with krea/ideogram (`<=4`→q4, `<=0`→bf16).
-#[cfg(target_os = "macos")]
-#[test]
-fn boogu_subdir_prefers_q8_and_opts_into_q4_or_bf16() {
-    let root = tempfile::tempdir().unwrap();
-    let touch = |sub: &str| {
-        let dir = root.path().join(sub).join("transformer");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("diffusion_pytorch_model.safetensors"), b"stub").unwrap();
-    };
-    let req = |model: &str, advanced: Value| {
-        request(json!({ "projectId": "p", "model": model, "prompt": "p", "advanced": advanced }))
-    };
-    // Variant mapping + Q8 default.
-    touch("base");
-    touch("turbo");
-    touch("edit");
-    assert_eq!(
-        boogu_model_subdir(root.path(), &req("boogu_image", json!({}))),
-        root.path().join("base")
-    );
-    assert_eq!(
-        boogu_model_subdir(root.path(), &req("boogu_image_turbo", json!({}))),
-        root.path().join("turbo")
-    );
-    assert_eq!(
-        boogu_model_subdir(root.path(), &req("boogu_image_edit", json!({}))),
-        root.path().join("edit")
-    );
-    // q4/bf16 opt-ins fall back to the Q8 folder when their subfolder is absent (not yet downloaded).
-    assert_eq!(
-        boogu_model_subdir(
-            root.path(),
-            &req("boogu_image", json!({ "mlxQuantize": 4 }))
-        ),
-        root.path().join("base"),
-        "q4 opt-in falls back to Q8 when base-q4 absent",
-    );
-    assert_eq!(
-        boogu_model_subdir(
-            root.path(),
-            &req("boogu_image", json!({ "mlxQuantize": 0 }))
-        ),
-        root.path().join("base"),
-        "bf16 opt-in falls back to Q8 when base-bf16 absent",
-    );
-    // With the tier folders present: `1..=4` → q4, `<=0` → bf16; Q8 stays the default.
-    touch("base-q4");
-    touch("base-bf16");
-    assert_eq!(
-        boogu_model_subdir(
-            root.path(),
-            &req("boogu_image", json!({ "mlxQuantize": 4 }))
-        ),
-        root.path().join("base-q4")
-    );
-    assert_eq!(
-        boogu_model_subdir(
-            root.path(),
-            &req("boogu_image", json!({ "mlxQuantize": 2 }))
-        ),
-        root.path().join("base-q4")
-    );
-    assert_eq!(
-        boogu_model_subdir(
-            root.path(),
-            &req("boogu_image", json!({ "mlxQuantize": 0 }))
-        ),
-        root.path().join("base-bf16")
-    );
-    assert_eq!(
-        boogu_model_subdir(root.path(), &req("boogu_image", json!({}))),
-        root.path().join("base")
-    );
 }
 
 /// Raw-settings lineage: the Ideogram recipe records the real-inference flag, repo, resolved
@@ -16828,225 +18540,6 @@ fn ideogram_4_real_weights_edit_img2img_and_inpaint() {
 // (Base / Turbo / Edit) through the registry load seam against the published turnkey.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Resolve the cached Boogu turnkey snapshot ROOT (the dir holding the `base`/`turbo`/`edit` variant
-/// subfolders) for the real-weight smoke: env override `SCENEWORKS_MLX_BOOGU_DIR` → else the cached
-/// `SceneWorks/boogu-image-mlx` snapshot. `None` ⇒ skip (the ~23 GB/variant weights live outside CI).
-/// A root "counts" once any one variant's transformer is present, so a partial download (e.g. only
-/// `base/` pulled so far) still resolves and the smoke validates whatever is on disk.
-#[cfg(target_os = "macos")]
-fn boogu_dir() -> Option<std::path::PathBuf> {
-    use std::path::PathBuf;
-    let has_any_variant = |root: &Path| {
-        ["base", "turbo", "edit"].iter().any(|v| {
-            root.join(v)
-                .join("transformer/diffusion_pytorch_model.safetensors")
-                .is_file()
-        })
-    };
-    if let Ok(dir) = std::env::var("SCENEWORKS_MLX_BOOGU_DIR") {
-        let path = PathBuf::from(dir.trim());
-        if has_any_variant(&path) {
-            return Some(path);
-        }
-    }
-    let snaps =
-        dirs_home().join(".cache/huggingface/hub/models--SceneWorks--boogu-image-mlx/snapshots");
-    std::fs::read_dir(&snaps)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|root| has_any_variant(root))
-}
-
-/// Real-weights smoke (sc-6402, epic 6387): drive all three Boogu ids — Base (T2I true-CFG), Turbo
-/// (DMD few-step, CFG-free) and Edit (instruction edit over a source Reference) — through the SAME
-/// `boogu_model_subdir` → `load_engine` → `crate::inference_runtime::load("boogu_*")` seam the
-/// worker uses, proving the runtime catalog includes Boogu and the production quant / guidance /
-/// edit-conditioning resolution is consumed end-to-end. Each variant loads with the resolved Q8 spec
-/// over its packed `<variant>/` subdir, generates once, asserts a non-constant RGB8 image of the
-/// requested size with denoise progress, then DROPS the generator before the next loads (one ~23 GB
-/// model resident at a time — peak footprint is per-variant, well within `minMemoryGb: 64`). Variants
-/// not yet downloaded are skipped + reported; at least one must be present. Steps default low (env
-/// `BOOGU_SMOKE_STEPS` / `BOOGU_SMOKE_TURBO_STEPS` / `BOOGU_SMOKE_RES`): this checks mechanics, not
-/// quality (quality is an eyeball pass on the saved render). Run on demand:
-/// `cargo test -p sceneworks-worker --lib -- --ignored boogu_real_weights --nocapture`.
-#[cfg(target_os = "macos")]
-#[ignore = "loads the real Boogu turnkey (~23 GB/variant); run manually on a Mac with SceneWorks/boogu-image-mlx cached"]
-#[test]
-fn boogu_real_weights_generates_base_turbo_edit() {
-    let Some(root) = boogu_dir() else {
-        eprintln!(
-            "skipping boogu_real_weights: no SceneWorks/boogu-image-mlx snapshot found \
-             (set SCENEWORKS_MLX_BOOGU_DIR or download the turnkey)"
-        );
-        return;
-    };
-    let env_u32 = |key: &str, default: u32| {
-        std::env::var(key)
-            .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(default)
-    };
-    let res = env_u32("BOOGU_SMOKE_RES", 512);
-    let base_steps = env_u32("BOOGU_SMOKE_STEPS", 8);
-    let turbo_steps = env_u32("BOOGU_SMOKE_TURBO_STEPS", 4);
-
-    let cancel = gen_core::CancelFlag::new();
-    let enhance = PromptEnhance::default();
-
-    // Edit source, pre-sized to res×res so it satisfies the engine's multiple-of-16 guard (the
-    // worker's `resolve_boogu_edit` fits the real source the same way). With `BOOGU_SMOKE_EDIT_SRC`
-    // set to a PNG it loads + resizes that image — best for the quality eyeball (feed the Base render
-    // → a clearly judgeable instruction edit); otherwise a synthetic diagonal gradient (mechanics).
-    let source = match std::env::var("BOOGU_SMOKE_EDIT_SRC") {
-        Ok(path) if !path.trim().is_empty() => {
-            let decoded = image::open(path.trim())
-                .unwrap_or_else(|e| panic!("open BOOGU_SMOKE_EDIT_SRC {}: {e}", path.trim()))
-                .to_rgb8();
-            let fitted =
-                image::imageops::resize(&decoded, res, res, image::imageops::FilterType::Lanczos3);
-            Image {
-                width: res,
-                height: res,
-                pixels: fitted.into_raw(),
-            }
-        }
-        _ => Image {
-            width: res,
-            height: res,
-            pixels: (0..res * res)
-                .flat_map(|i| {
-                    [
-                        (255 * (i % res) / res) as u8,
-                        (255 * (i / res) / res) as u8,
-                        160u8,
-                    ]
-                })
-                .collect(),
-        },
-    };
-    let edit_ref = (source, 1.0f32);
-
-    // (id, steps, prompt). Base/Turbo are T2I; Edit additionally takes the source Reference (resolved
-    // per-id below — the Qwen3-VL vision tower reads it + it VAE-encodes into the DiT latent).
-    let cases = [
-        (
-            "boogu_image",
-            base_steps,
-            "a red fox sitting in a snowy forest at golden hour",
-        ),
-        (
-            "boogu_image_turbo",
-            turbo_steps,
-            "a red fox sitting in a snowy forest at golden hour",
-        ),
-        (
-            "boogu_image_edit",
-            base_steps,
-            "make it night with a full moon and cool blue light",
-        ),
-    ];
-
-    let mut ran = 0u32;
-    for (id, steps, prompt) in cases {
-        // Only the Edit variant consumes the source Reference; Base/Turbo are pure T2I.
-        let reference = (id == "boogu_image_edit").then_some(&edit_ref);
-        let req = request(json!({
-            "projectId": "p", "model": id, "prompt": "p", "advanced": {},
-            "modelManifestEntry": { "mlx": { "quantize": 8 } },
-        }));
-        let dir = boogu_model_subdir(&root, &req);
-        if !dir
-            .join("transformer/diffusion_pytorch_model.safetensors")
-            .is_file()
-        {
-            eprintln!(
-                "skipping {id}: variant dir {} not downloaded",
-                dir.display()
-            );
-            continue;
-        }
-        let model = mlx_model(id).unwrap();
-        // The exact production spec: Q8 over the packed `<variant>/` weights, with the resolved
-        // guidance (4.0 Base/Edit, None Turbo) + true_cfg (None for all boogu — Base/Edit forward
-        // CFG via the `guidance` scalar; Turbo is CFG-free).
-        let (quant, _bits) = resolve_quant(&req, None);
-        let guidance = resolve_guidance(&req, &model);
-        let true_cfg = resolve_true_cfg(&req, &model);
-
-        let generator = load_engine(id, dir, quant, Vec::new(), None)
-            .unwrap_or_else(|error| panic!("{id} load failed: {error}"));
-        let mut steps_seen = 0u32;
-        let (w, h, pixels) = generate_one(
-            generator.as_ref(),
-            prompt,
-            res,
-            res,
-            42,
-            steps,
-            guidance,
-            None,
-            reference,
-            &[],
-            None,
-            true_cfg,
-            None,
-            None,
-            None,
-            None,
-            false,
-            None,
-            None,
-            None,
-            &enhance,
-            gen_core::PromptEnhancementSink::default(),
-            gen_core::PreviewSink::default(),
-            &cancel,
-            &mut |p| {
-                if let gen_core::Progress::Step { current, .. } = p {
-                    steps_seen = steps_seen.max(current);
-                }
-            },
-        )
-        .unwrap_or_else(|error| panic!("boogu {id} generation failed: {error}"));
-        assert_eq!(
-            pixels.len(),
-            (w * h * 3) as usize,
-            "{id}: RGB8-sized buffer"
-        );
-        assert!(
-            w == res && h == res,
-            "{id}: output matches requested {res}²"
-        );
-        assert!(steps_seen >= 1, "{id}: expected denoise step progress");
-        assert!(
-            pixels.windows(2).any(|x| x[0] != x[1]),
-            "{id}: non-constant image"
-        );
-        eprintln!("boogu {id}: {w}x{h} RGB8, {steps_seen} steps observed");
-        // Opt-in PNG dump for the eyeball/quality pass (`BOOGU_SMOKE_OUT=<dir>`): mechanics are
-        // asserted above; a human reviews the saved render for actual quality.
-        if let Ok(out_dir) = std::env::var("BOOGU_SMOKE_OUT") {
-            let out_dir = out_dir.trim();
-            std::fs::create_dir_all(out_dir).unwrap_or_else(|e| panic!("create {out_dir}: {e}"));
-            let path = std::path::Path::new(out_dir).join(format!("{id}.png"));
-            image::RgbImage::from_raw(w, h, pixels)
-                .expect("RGB8 buffer → RgbImage")
-                .save(&path)
-                .unwrap_or_else(|e| panic!("save {}: {e}", path.display()));
-            eprintln!("  wrote {}", path.display());
-        }
-        ran += 1;
-        // generator dropped here → frees the ~23 GB model before the next variant loads.
-    }
-    assert!(
-        ran >= 1,
-        "expected at least one boogu variant present under {}",
-        root.display()
-    );
-    eprintln!("boogu real-weights smoke: {ran}/3 variants validated");
-}
-
 // ---------------------------------------------------------------------------
 // Shared strict-control driver (sc-8243): the `(engine_id, control_repo, supported_kinds)` single
 // source of truth + the preprocess → conditioning core the three MLX registry strict-control paths
@@ -17194,7 +18687,8 @@ fn sdxl_control_bespoke_load_applies_fit_and_flash_state_before_allocation() {
         .find("let attached_spec =")
         .expect("selected text encoder is attached to the final spec");
     let mlx_gate = source
-        .find("let spec = apply_sdxl_control_mlx_residency(spec)?;")
+        .find("apply_sdxl_control_mlx_residency_with_minimum(spec, cell_minimum.as_ref())")
+        .or_else(|| source.find("let spec = apply_sdxl_control_mlx_residency(spec)?;"))
         .expect("the bespoke MLX route applies its residency/fit contract");
     let candle_gate = source
         .find("let (base, overlays) = sdxl_control_admission_paths(&spec)?;")
@@ -17203,10 +18697,13 @@ fn sdxl_control_bespoke_load_applies_fit_and_flash_state_before_allocation() {
         .find("apply_sdxl_control_flash_attn(flash_attn);")
         .expect("the bespoke Candle route applies per-request flash attention");
     let load = source
-        .find("crate::inference_runtime::load(SDXL_CONTROL_ENGINE_ID, &spec)")
-        .expect("the provider load remains explicit");
+        .find("start_cached_gen_stream_prepared(")
+        .expect("the cached provider stream remains explicit");
+    let drive = source
+        .find("drive_gen_items(")
+        .expect("generation items are driven after the prepare hook");
     assert!(finalized < mlx_gate && finalized < candle_gate);
-    assert!(mlx_gate < load && candle_gate < load && flash < load);
+    assert!(mlx_gate < load && candle_gate < load && load < flash && flash < drive);
 }
 
 /// `requested_control_kind`: default Pose (no `controlMode` → byte-preserved pose path); parse
@@ -17401,7 +18898,7 @@ fn build_control_conditioning_matches_legacy_shape() {
 #[cfg(target_os = "macos")]
 #[test]
 fn krea_control_declares_the_reference_count_gen_core_derives_from_its_request() {
-    let inputs = krea_control_memory_inputs(1024, 1024, "character_image", 0);
+    let inputs = krea_control_memory_inputs(1024, 1024, "character_image");
 
     // The conditioning the lane builds for one pose: the pose `Control`, no identity init.
     let conditioning = build_control_conditioning(
@@ -17441,7 +18938,7 @@ fn krea_control_declares_the_reference_count_gen_core_derives_from_its_request()
          Krea pose-control calibration identity"
     );
 
-    let image_studio_inputs = krea_control_memory_inputs(1024, 1024, "image_generation", 0);
+    let image_studio_inputs = krea_control_memory_inputs(1024, 1024, "image_generation");
     assert_eq!(
         image_studio_inputs.mode, inputs.mode,
         "both product entry points execute the same noise-to-image pose-control provider"
@@ -17455,8 +18952,7 @@ fn krea_control_declares_the_reference_count_gen_core_derives_from_its_request()
     // on merge order.
     let imported_source = include_str!("krea_imported.rs");
     assert!(
-        imported_source
-            .contains("krea_control_memory_inputs(width, height, &request.mode, adapter_count)"),
+        imported_source.contains("krea_control_memory_inputs(width, height, &request.mode)"),
         "the imported-checkpoint pose route must use the shared Krea control geometry constructor"
     );
     assert!(
@@ -17876,13 +19372,13 @@ fn matrix_flux1_paths() -> (std::path::PathBuf, std::path::PathBuf) {
 #[cfg(target_os = "macos")]
 fn matrix_flux1_render(
     generator: &dyn Generator,
+    spec: &LoadSpec,
     side: u32,
     conditioning: Vec<Conditioning>,
 ) -> Vec<u8> {
-    let cancel = gen_core::CancelFlag::new();
-    let (_, _, pixels) = flux1_control_generate_one(
+    let (_, _, pixels) = flux1_control_render_for_test(
         generator,
-        &gen_core::GenerationRequest::default(),
+        spec,
         "a person standing in a meadow, photorealistic",
         side,
         side,
@@ -17890,10 +19386,6 @@ fn matrix_flux1_render(
         28,
         Some(3.5),
         conditioning,
-        None,
-        gen_core::PreviewSink::default(),
-        &cancel,
-        &mut |_| {},
     )
     .expect("flux1 control render");
     pixels
@@ -17907,12 +19399,13 @@ fn matrix_flux1_render(
 #[ignore = "real-weight matrix: FLUX.1-dev + Shakker Union-Pro-2.0 + Metal"]
 fn real_weight_matrix_flux1_pose_directed() {
     let (base, control) = matrix_flux1_paths();
-    let generator =
+    let (generator, spec) =
         flux1_control_load(base, control, Some(gen_core::Quant::Q8), Vec::new()).unwrap();
     let side = 512u32;
-    let baseline = matrix_flux1_render(&*generator, side, Vec::new());
+    let baseline = matrix_flux1_render(&*generator, &spec, side, Vec::new());
     let left = matrix_flux1_render(
         &*generator,
+        &spec,
         side,
         build_control_conditioning(
             directed_pose_skeleton(side, -0.18),
@@ -17923,6 +19416,7 @@ fn real_weight_matrix_flux1_pose_directed() {
     );
     let right = matrix_flux1_render(
         &*generator,
+        &spec,
         side,
         build_control_conditioning(
             directed_pose_skeleton(side, 0.18),
@@ -17946,7 +19440,7 @@ fn real_weight_matrix_flux1_pose_directed() {
 #[ignore = "real-weight matrix: FLUX.1-dev + Shakker Union-Pro-2.0 + Metal"]
 fn real_weight_matrix_flux1_canny() {
     let (base, control) = matrix_flux1_paths();
-    let generator =
+    let (generator, spec) =
         flux1_control_load(base, control, Some(gen_core::Quant::Q8), Vec::new()).unwrap();
     let side = 512u32;
     let source = matrix_structured_source(side);
@@ -17961,9 +19455,10 @@ fn real_weight_matrix_flux1_canny() {
         None,
     )
     .expect("auto-canny");
-    let baseline = matrix_flux1_render(&*generator, side, Vec::new());
+    let baseline = matrix_flux1_render(&*generator, &spec, side, Vec::new());
     let render = matrix_flux1_render(
         &*generator,
+        &spec,
         side,
         build_control_conditioning(map, ControlKind::Canny, 0.7, None),
     );
@@ -17976,7 +19471,7 @@ fn real_weight_matrix_flux1_canny() {
 fn real_weight_matrix_flux1_depth() {
     let (base, control) = matrix_flux1_paths();
     let depth = matrix_depth_weights_dir();
-    let generator =
+    let (generator, spec) =
         flux1_control_load(base, control, Some(gen_core::Quant::Q8), Vec::new()).unwrap();
     let side = 512u32;
     let source = matrix_structured_source(side);
@@ -17991,9 +19486,10 @@ fn real_weight_matrix_flux1_depth() {
         Some(depth.as_path()),
     )
     .expect("auto-depth");
-    let baseline = matrix_flux1_render(&*generator, side, Vec::new());
+    let baseline = matrix_flux1_render(&*generator, &spec, side, Vec::new());
     let render = matrix_flux1_render(
         &*generator,
+        &spec,
         side,
         build_control_conditioning(map, ControlKind::Depth, 0.7, None),
     );
@@ -18029,7 +19525,7 @@ fn matrix_flux2_render(
     conditioning: Vec<Conditioning>,
 ) -> Vec<u8> {
     let cancel = gen_core::CancelFlag::new();
-    let (_, _, pixels) = flux2_control_generate_one_scoped(
+    let (_, _, pixels, _) = flux2_control_generate_one_scoped(
         generator,
         &gen_core::GenerationRequest::default(),
         // A directly-loaded generator has no live request evaluation to admit against; production
@@ -18174,7 +19670,7 @@ fn matrix_zimage_turbo_render(
     conditioning: Vec<Conditioning>,
 ) -> Vec<u8> {
     let cancel = gen_core::CancelFlag::new();
-    let (_, _, pixels) = zimage_control_generate_one(
+    let (_, _, pixels, _, _) = zimage_control_generate_one(
         generator,
         &gen_core::GenerationRequest::default(),
         "a person standing in a meadow",
@@ -18314,7 +19810,7 @@ fn matrix_zimage_base_render(
     conditioning: Vec<Conditioning>,
 ) -> Vec<u8> {
     let cancel = gen_core::CancelFlag::new();
-    let (_, _, pixels) = zimage_base_control_generate_one(
+    let (_, _, pixels, _, _) = zimage_base_control_generate_one(
         generator,
         &gen_core::GenerationRequest::default(),
         "a person standing in a meadow",
@@ -18456,7 +19952,7 @@ fn matrix_qwen_render(
     conditioning: Vec<Conditioning>,
 ) -> Vec<u8> {
     let cancel = gen_core::CancelFlag::new();
-    let (_, _, pixels) = qwen_control_generate_one(
+    let (_, _, pixels, _, _) = qwen_control_generate_one(
         generator,
         &gen_core::GenerationRequest::default(),
         "a person standing in a meadow",
@@ -19084,8 +20580,8 @@ fn candle_adapter_routes_charge_nonzero_bytes_to_admission() {
 
     for (route, source, marker) in [
         ("FLUX.2 edit selector", include_str!("flux2_edit_candle.rs"), "predicted_peak_gb_with_adapter_bytes(\n        &request.model_manifest_entry,\n        tier,\n        adapter_source_bytes,"),
-        ("FLUX.1 control selector", include_str!("flux1_control_candle.rs"), "runtime_overlay_bytes,\n        gen_core::MemoryCacheState::Cold"),
-        ("FLUX.2 control selector", include_str!("flux2_control_candle.rs"), "runtime_overlay_bytes,\n        gen_core::MemoryCacheState::Cold"),
+        ("FLUX.1 control selector", include_str!("flux1_control_candle.rs"), "runtime_overlay_bytes,\n            gen_core::MemoryCacheState::Cold"),
+        ("FLUX.2 control selector", include_str!("flux2_control_candle.rs"), "runtime_overlay_bytes,\n            gen_core::MemoryCacheState::Cold"),
         ("Bernini admission", include_str!("bernini.rs"), "admit_candle_base_floor_with_resident_overlay(\n        &request.model,\n        \"Bernini still image\",\n        settings,\n        &[weights_dir.as_path()],\n        adapter_resident_bytes,"),
         ("Qwen control", include_str!("qwen_control.rs"), "self.adapters.iter()"),
         ("Kolors control", include_str!("kolors_control.rs"), "self.adapters.iter()"),
@@ -19146,11 +20642,10 @@ fn candle_adapter_routes_charge_nonzero_bytes_to_admission() {
 /// epic 16948 / sc-16962: the two preview-wired bespoke strict-control lanes put the job's **live**
 /// sink on their request, not the inert default.
 ///
-/// This is the compiled half of the guard (the source-level half is
-/// [`crate::candle_preview_wiring_tests`], which runs on every platform because both candle CI lanes
-/// are dispatch-only). It builds each provider's request through the same `control_request` the
-/// driver calls, hands it a recording sink, and proves a frame emitted on that request reaches the
-/// closure — the property `preview: Default::default()` silently destroys.
+/// This is the compiled guard for live preview sink delivery (replacing the retired source-level
+/// scan deleted in SW-7060). It builds each provider's request through the same `control_request`
+/// the driver calls, hands it a recording sink, and proves a frame emitted on that request reaches
+/// the closure — the property `preview: Default::default()` silently destroys.
 ///
 /// Deliberately asserts on DELIVERY rather than `is_active()` alone: an active-but-wrong sink (say,
 /// a second sink built locally) would still pass an `is_active()` check.
@@ -19496,21 +20991,9 @@ fn instantid_revisions_are_pinned_commits_not_main() {
 #[cfg(native_lane)]
 #[test]
 fn turnkey_tier_fetch_revisions_pin_defaults_and_allow_explicit_overrides() {
-    assert_pinned_revision("BOOGU_MLX_TURNKEY_REVISION", BOOGU_MLX_TURNKEY_REVISION);
     assert_pinned_revision(
         "IDEOGRAM_MLX_TURNKEY_REVISION",
         IDEOGRAM_MLX_TURNKEY_REVISION,
-    );
-
-    let boogu = mlx_model("boogu_image").expect("Boogu engine");
-    assert_eq!(boogu.default_repo(), "SceneWorks/boogu-image-mlx");
-    assert_eq!(
-        turnkey_tier_revision(
-            boogu.default_repo(),
-            boogu.default_repo(),
-            BOOGU_MLX_TURNKEY_REVISION,
-        ),
-        BOOGU_MLX_TURNKEY_REVISION
     );
 
     let ideogram = mlx_model("ideogram_4").expect("Ideogram engine");
@@ -19524,14 +21007,6 @@ fn turnkey_tier_fetch_revisions_pin_defaults_and_allow_explicit_overrides() {
         IDEOGRAM_MLX_TURNKEY_REVISION
     );
 
-    assert_eq!(
-        turnkey_tier_revision(
-            "example/custom-boogu",
-            boogu.default_repo(),
-            BOOGU_MLX_TURNKEY_REVISION,
-        ),
-        "main"
-    );
     assert_eq!(
         turnkey_tier_revision(
             "example/custom-ideogram",
@@ -19552,18 +21027,11 @@ fn turnkey_resolution_prefers_pinned_tier_over_stale_main_but_override_uses_main
     let mut settings = crate::test_env::offline_settings();
     settings.data_dir = root.path().to_path_buf();
 
-    for (repo, revision, relative) in [
-        (
-            "SceneWorks/boogu-image-mlx",
-            BOOGU_MLX_TURNKEY_REVISION,
-            "base-q4/transformer/diffusion_pytorch_model.safetensors",
-        ),
-        (
-            "SceneWorks/ideogram-4-mlx",
-            IDEOGRAM_MLX_TURNKEY_REVISION,
-            "q8/transformer/model.safetensors",
-        ),
-    ] {
+    for (repo, revision, relative) in [(
+        "SceneWorks/ideogram-4-mlx",
+        IDEOGRAM_MLX_TURNKEY_REVISION,
+        "q8/transformer/model.safetensors",
+    )] {
         let cache = hub.join(format!("models--{}", repo.replace('/', "--")));
         std::fs::create_dir_all(cache.join("refs")).unwrap();
         std::fs::write(cache.join("refs/main"), "stale-main").unwrap();
@@ -19573,20 +21041,6 @@ fn turnkey_resolution_prefers_pinned_tier_over_stale_main_but_override_uses_main
             std::fs::write(file, contents).unwrap();
         }
     }
-
-    let boogu = request(json!({
-        "projectId": "p", "model": "boogu_image",
-        "advanced": {"mlxQuantize": 4},
-        "modelManifestEntry": {"repo": "SceneWorks/boogu-image-mlx"}
-    }));
-    assert_eq!(
-        resolve_weights_dir(&boogu, &settings).unwrap(),
-        Some(
-            hub.join("models--SceneWorks--boogu-image-mlx/snapshots")
-                .join(BOOGU_MLX_TURNKEY_REVISION)
-                .join("base-q4")
-        )
-    );
 
     let ideogram = request(json!({
         "projectId": "p", "model": "ideogram_4",
@@ -19602,20 +21056,20 @@ fn turnkey_resolution_prefers_pinned_tier_over_stale_main_but_override_uses_main
         )
     );
 
-    let override_repo = "example/custom-boogu";
-    let override_cache = hub.join("models--example--custom-boogu");
+    let override_repo = "example/custom-ideogram";
+    let override_cache = hub.join("models--example--custom-ideogram");
     let override_revision = "0123456789abcdef0123456789abcdef01234567";
     std::fs::create_dir_all(override_cache.join("refs")).unwrap();
     std::fs::write(override_cache.join("refs/main"), override_revision).unwrap();
     let override_file = override_cache
         .join("snapshots")
         .join(override_revision)
-        .join("base-q4/transformer")
-        .join("diffusion_pytorch_model.safetensors");
+        .join("q4/transformer")
+        .join("model.safetensors");
     std::fs::create_dir_all(override_file.parent().unwrap()).unwrap();
     std::fs::write(override_file, b"override").unwrap();
     let override_request = request(json!({
-        "projectId": "p", "model": "boogu_image",
+        "projectId": "p", "model": "ideogram_4",
         "advanced": {"mlxQuantize": 4},
         "modelManifestEntry": {"repo": override_repo}
     }));
@@ -19625,7 +21079,7 @@ fn turnkey_resolution_prefers_pinned_tier_over_stale_main_but_override_uses_main
             override_cache
                 .join("snapshots")
                 .join(override_revision)
-                .join("base-q4")
+                .join("q4")
         )
     );
 }
@@ -19741,7 +21195,8 @@ fn candle_kolors_bespoke_routes_bind_immutable_receipts_before_load() {
         ("ControlNet", control, "run_candle_strict_control("),
     ] {
         let selector = source
-            .find("evaluate_shared_bespoke_image(")
+            .find("evaluate_shared_bespoke_image_with_minimum(")
+            .or_else(|| source.find("evaluate_shared_bespoke_image("))
             .unwrap_or_else(|| panic!("{route} omitted the shared bespoke selector"));
         let dispatch = source[selector..]
             .find(dispatch_marker)
@@ -19838,7 +21293,9 @@ fn candle_sana_routes_pin_dense_artifacts_and_admit_both_hires_contexts() {
         .0;
     assert!(final_mode.contains("sana_1600m") && final_mode.contains("image_to_image"));
     let final_selector = source
-        .split_once("let shared_memory = if let Some(references) = flux3_references.as_ref() {")
+        .split_once(
+            "let shared_memory = if reference_resources.is_some() || ideogram_demand.is_some() {",
+        )
         .expect("final-pass selector")
         .1
         .split_once("let first_pass_shared_memory")
@@ -19852,9 +21309,11 @@ fn candle_sana_routes_pin_dense_artifacts_and_admit_both_hires_contexts() {
         final_selector.contains("hires_fix.is_some(), hires_fix.is_some(),"),
         "SANA Hires final pass must carry worker multipass and typed hasPhases authority"
     );
-    assert!(final_selector.contains("evaluate_shared_image_priced("));
-    assert!(final_selector.contains("evaluate_shared_image_priced_with_resources("));
-    assert!(final_selector.contains("Some(&references.resources)"));
+    assert!(final_selector.contains("evaluate_shared_image_priced_with_resources_and_pag("));
+    assert!(
+        final_selector.contains("evaluate_shared_image_priced_with_resources_and_pag_and_minimum(")
+    );
+    assert!(final_selector.contains("reference_resources,"));
     let first_mode = source
         .split_once("let first_pass_shared_memory = if hires_fix.is_some()")
         .expect("first-pass admission")
@@ -20817,34 +22276,84 @@ fn resolve_candle_image_route_sends_imported_single_file_krea_to_the_bespoke_lan
     let strict_pose = request(json!({
         "projectId": "p",
         "model": "kreamania_variant4",
+        "mode": "character_image",
+        "characterId": "character_1",
+        "referenceAssetId": "reference_1",
         "advanced": { "poses": [{ "id": "pose-1" }] },
         "modelManifestEntry": {
             "family": "krea_2",
             "modelPath": file.to_str().unwrap()
         }
     }));
-    // No candle route, and that is the truthful answer rather than a gap. `candle-gen-krea`
-    // registers exactly three imported `krea_2` TransformerFile operations — Generate, Edit and
-    // MultiPhase — and no Pose, so the descriptor probe behind `krea_imported_control_available`
-    // finds nothing and the ladder declines. The retired `KREA_IMPORTED_SUPPORTS_POSE_CONTROL`
-    // boolean used to answer `true` here without the engine backing it; declaring a lane is not the
-    // same as reaching one. The scheduler's imported-family mirror refuses the same shape, so a
-    // candle host never claims the job rather than stranding it. MLX, which does register the Pose
-    // provider, keeps its own coverage in the macOS route tests.
     assert_eq!(
         resolve_candle_image_route(&strict_pose, &settings),
-        None,
-        "candle registers no imported Krea pose provider, so the ladder must decline it"
+        Some(CandleImageRoute::KreaImportedControl),
+        "Character Studio's fine-tune pose job reaches the native control loader"
     );
+    let mut native_pose = strict_pose.clone();
+    native_pose
+        .model_manifest_entry
+        .insert("importQuantFormat".into(), json!("nvfp4"));
+    native_pose
+        .advanced
+        .insert("quantTier".into(), json!("nvfp4"));
+    let rebind = |request: &mut ImageRequest| {
+        let value = json!({ "advanced": request.advanced.clone() });
+        let payload = value.as_object().unwrap();
+        request.resolved_advanced = Some(
+            sceneworks_core::image_request::ImageAdvanced::bind(
+                &sceneworks_core::resolved_options::BindingInput::new(payload, payload),
+            )
+            .unwrap(),
+        );
+    };
+    rebind(&mut native_pose);
+    assert!(super::krea_imported::krea_imported_control_available(
+        &native_pose,
+        &settings
+    ));
+    assert_eq!(
+        resolve_candle_image_route(&native_pose, &settings),
+        Some(CandleImageRoute::KreaImportedControl),
+        "native NVFP4 fine-tunes retain the Character Studio pose route"
+    );
+    let control = dir.path().join("control.safetensors");
+    let spec = super::krea_imported::imported_candle_control_load_spec(
+        &native_pose,
+        &file,
+        dir.path(),
+        &control,
+        Vec::new(),
+    )
+    .expect("native pose spec");
+    assert_eq!(
+        spec.quantize, None,
+        "native packing is detected from the source"
+    );
+    for (tier, expected) in [("q4", Quant::Q4), ("q8", Quant::Q8)] {
+        let mut dense_pose = strict_pose.clone();
+        dense_pose.advanced.insert("quantTier".into(), json!(tier));
+        rebind(&mut dense_pose);
+        let spec = super::krea_imported::imported_candle_control_load_spec(
+            &dense_pose,
+            &file,
+            dir.path(),
+            &control,
+            Vec::new(),
+        )
+        .expect("dense pose spec");
+        assert_eq!(
+            spec.quantize,
+            Some(expected),
+            "{tier} must reach the loader"
+        );
+    }
 }
 
-/// The imported Krea 2 lane accepts a plain txt2img job AND an img2img `referenceAssetId` (mode NOT
-/// `edit_image`, sc-14071 — reference-guided latent-init), while STILL rejecting every shape that needs
-/// t2i, img2img, adapters, edit, hires, and multi-phase follow the exact live provider registration
-/// on each backend. Pose is claimed by the plain imported predicate only on MLX — Candle registers
-/// no imported Pose operation on `krea_imported_available` and routes it through
-/// `krea_imported_control_available` instead. Base-tier-only shapes (mask, character, a non-edit
-/// reference set, a bare non-edit source) stay rejected on every backend.
+/// Imported Krea generation, reference-guided img2img, adapters, edit, hires, and multi-phase follow
+/// the exact live provider registration on each backend. Both native providers advertise Pose,
+/// dispatched through the more specific `krea_imported_control_available` route. Base-tier-only
+/// shapes (mask, character, a non-edit reference set, a bare non-edit source) remain rejected.
 #[cfg(native_lane)]
 #[test]
 fn krea_imported_available_backend_gates_loras_and_edit() {
@@ -20950,7 +22459,6 @@ fn krea_imported_available_backend_gates_loras_and_edit() {
         "advanced": { "poses": [{ "id": "a" }] },
         "modelManifestEntry": base.clone()
     }));
-    #[cfg(target_os = "macos")]
     {
         assert!(
             krea_imported_available(&pose, &settings),
@@ -20981,18 +22489,9 @@ fn krea_imported_available_backend_gates_loras_and_edit() {
             !krea_imported_available(&unsupported_kind, &settings),
             "Krea Pose supports only the shared strict-control kinds registered for that engine"
         );
-        // `krea_imported_control_available` (the route-claim predicate) is already inside this
-        // macOS-only block, so it resolves without a second cfg attribute.
         assert!(
-            krea_imported_control_available(&pose, &settings),
+            super::krea_imported::krea_imported_control_available(&pose, &settings),
             "...and it is claimed by the pose-control route, not the plain per-image one"
-        );
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        assert!(
-            !krea_imported_available(&pose, &settings),
-            "a pose set is rejected on a backend without pose-control support"
         );
     }
 
@@ -21048,12 +22547,8 @@ fn krea_imported_available_backend_gates_loras_and_edit() {
         );
     }
 
-    // Only a POSE set is hires-incompatible. Edit and img2img hires used to be refused here too,
-    // before `krea_imported_generate_one` became a two-pass renderer that threads the request
-    // conditioning into the first pass and refines it — so those two shapes now render the source
-    // instead of dropping it, and refusing them would reject work the lane actually serves. The
-    // strict-pose handler still renders one image per pose and never reads `hires_fix`, so it stays
-    // fail-closed.
+    // The strict-pose loop has no Hires.fix pass. Public Hires.fix validation also refuses
+    // caller-supplied conditioning before the imported renderer can open its internal refinement.
     let mut pose_hires = json!({
         "projectId": "p", "model": "kreamania_variant5",
         "modelManifestEntry": base.clone()
@@ -21355,10 +22850,10 @@ fn krea_imported_mlx_gpu_smoke() {
     struct RealRun {
         image: Image,
         pixel_sha256: String,
-        request_peak: usize,
-        first_step_peak: usize,
-        remaining_denoise_peak: usize,
-        decode_peak: usize,
+        request_peak: u64,
+        first_step_peak: u64,
+        remaining_denoise_peak: u64,
+        decode_peak: u64,
     }
 
     fn render_real_krea(
@@ -21370,12 +22865,12 @@ fn krea_imported_mlx_gpu_smoke() {
     ) -> RealRun {
         use sha2::{Digest, Sha256};
 
-        mlx_rs::memory::clear_cache();
-        mlx_rs::memory::reset_peak_memory();
+        crate::inference_runtime::mlx::clear_cache();
+        crate::inference_runtime::mlx::reset_peak_memory();
         let started = std::time::Instant::now();
         let generator = load().unwrap_or_else(|error| panic!("[{label}] load: {error}"));
         let load_seconds = started.elapsed().as_secs_f64();
-        let active_after_load = mlx_rs::memory::get_active_memory();
+        let active_after_load = crate::inference_runtime::mlx::active_memory_bytes();
         let mut first_step_peak = None;
         let mut remaining_denoise_peak = None;
         let mut last = String::new();
@@ -21388,20 +22883,21 @@ fn krea_imported_mlx_gpu_smoke() {
                 }
                 match progress {
                     Progress::Step { current: 1, .. } if first_step_peak.is_none() => {
-                        first_step_peak = Some(mlx_rs::memory::get_peak_memory());
-                        mlx_rs::memory::reset_peak_memory();
+                        first_step_peak = Some(crate::inference_runtime::mlx::peak_memory_bytes());
+                        crate::inference_runtime::mlx::reset_peak_memory();
                     }
                     Progress::Decoding if remaining_denoise_peak.is_none() => {
-                        remaining_denoise_peak = Some(mlx_rs::memory::get_peak_memory());
-                        mlx_rs::memory::reset_peak_memory();
+                        remaining_denoise_peak =
+                            Some(crate::inference_runtime::mlx::peak_memory_bytes());
+                        crate::inference_runtime::mlx::reset_peak_memory();
                     }
                     _ => {}
                 }
             })
             .unwrap_or_else(|error| panic!("[{label}] generate: {error}"));
-        let decode_peak = mlx_rs::memory::get_peak_memory();
-        let active_after_generate = mlx_rs::memory::get_active_memory();
-        let cache_after_generate = mlx_rs::memory::get_cache_memory();
+        let decode_peak = crate::inference_runtime::mlx::peak_memory_bytes();
+        let active_after_generate = crate::inference_runtime::mlx::active_memory_bytes();
+        let cache_after_generate = crate::inference_runtime::mlx::cache_memory_bytes();
         let first_step_peak = first_step_peak.expect("generation emitted its first step");
         let remaining_denoise_peak = remaining_denoise_peak.expect("generation entered decode");
         let request_peak = first_step_peak.max(remaining_denoise_peak).max(decode_peak);
@@ -21443,7 +22939,7 @@ fn krea_imported_mlx_gpu_smoke() {
             png.display(),
         );
         drop(generator);
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
         RealRun {
             image,
             pixel_sha256,
@@ -21466,16 +22962,18 @@ fn krea_imported_mlx_gpu_smoke() {
         steps,
         seed,
     );
-    runtime_macos::providers::krea::reset_block_stream_diagnostics();
+    crate::inference_runtime::mlx::converters::krea::reset_block_stream_diagnostics();
 
     // ---- 4A. LEGACY SHIM: the pre-registry entrypoint retained as a compatibility control. ----
     let legacy = render_real_krea("imported_legacy_shim", &out_dir, (w, h), make_req(), || {
-        Ok(runtime_macos::providers::krea::load_from_native_dit_file(
-            &dit,
-            &base,
-            &[],
-            runtime_macos::providers::krea::descriptor(),
-        )?)
+        Ok(
+            crate::inference_runtime::mlx::converters::krea::load_from_native_dit_file(
+                &dit,
+                &base,
+                &[],
+                crate::inference_runtime::mlx::converters::krea::descriptor(),
+            )?,
+        )
     });
 
     // ---- 4B. REGISTRY RESIDENT: File primary + named base component. ----
@@ -21516,8 +23014,8 @@ fn krea_imported_mlx_gpu_smoke() {
         "registry-vs-shim pixel hashes must match"
     );
     assert_eq!(
-        runtime_macos::providers::krea::block_stream_diagnostics(),
-        runtime_macos::providers::krea::BlockStreamDiagnostics::default(),
+        crate::inference_runtime::mlx::converters::krea::block_stream_diagnostics(),
+        crate::inference_runtime::mlx::converters::krea::BlockStreamDiagnostics::default(),
         "resident legacy/registry controls must not materialize block windows"
     );
 
@@ -21537,7 +23035,7 @@ fn krea_imported_mlx_gpu_smoke() {
         transformer_window_component: Some(gen_core::TransformerComponent::Dit),
         ..Default::default()
     });
-    runtime_macos::providers::krea::reset_block_stream_diagnostics();
+    crate::inference_runtime::mlx::converters::krea::reset_block_stream_diagnostics();
     let streamed = render_real_krea(
         "imported_registry_streamed_window1",
         &out_dir,
@@ -21546,9 +23044,11 @@ fn krea_imported_mlx_gpu_smoke() {
         || crate::inference_runtime::load("krea_2_turbo", &streamed_spec),
     );
     let stream_delta = mean_abs_frame_delta(&resident.image, &streamed.image);
-    let stream_diagnostics = runtime_macos::providers::krea::block_stream_diagnostics();
-    let expected_windows =
-        runtime_macos::providers::krea::Krea2Config::turbo().num_layers as u64 * u64::from(steps);
+    let stream_diagnostics =
+        crate::inference_runtime::mlx::converters::krea::block_stream_diagnostics();
+    let expected_windows = crate::inference_runtime::mlx::converters::krea::Krea2Config::turbo()
+        .num_layers as u64
+        * u64::from(steps);
     let stream_byte_delta = resident
         .image
         .pixels
@@ -21818,7 +23318,7 @@ fn krea_imported_control_mlx_gpu_smoke() {
 
     // ---- 4. Load the branch onto the IMPORTED DiT, then render three variants ----
     let t0 = std::time::Instant::now();
-    let model = runtime_macos::providers::krea::load_control_from_native_dit_file(
+    let model = crate::inference_runtime::mlx::converters::krea::load_control_from_native_dit_file(
         &dit,
         &base,
         &overlay,
@@ -21860,7 +23360,7 @@ fn krea_imported_control_mlx_gpu_smoke() {
         Some(&req.model_manifest_entry),
         None,
     );
-    let memory_inputs = krea_control_memory_inputs(w, h, &req.mode, 0);
+    let memory_inputs = krea_control_memory_inputs(w, h, &req.mode);
     assert_eq!(
         memory_inputs.reference_count, 1,
         "a pose Control is one image reference; declaring zero is the shipped defect this smoke \
@@ -21988,7 +23488,7 @@ fn krea_imported_control_mlx_gpu_smoke() {
     let other_pose = render("arms_up_locked", arms_up_map, control_scale);
 
     drop(model);
-    mlx_rs::memory::clear_cache();
+    crate::inference_runtime::mlx::clear_cache();
 
     // ---- DIFFER 1: the branch actually contributes (vs the bit-exact scale-0 base passthrough) ----
     let branch_delta = mean_abs_frame_delta(&posed, &passthrough);
@@ -22008,387 +23508,6 @@ fn krea_imported_control_mlx_gpu_smoke() {
          near-zero delta ({pose_delta:.3}) means the pose input is not reaching the branch"
     );
     eprintln!("[DONE] KreaImportedControl lane validated on real weights.");
-}
-
-/// Settings + a complete fine-tuned Mage transformer component dir under the app data root
-/// (sc-15036): the `config.json` + `diffusion_pytorch_model.safetensors` pair the trainer's
-/// `save_full_checkpoint` writes into `<data>/models/finetunes/<id>`.
-#[cfg(native_lane)]
-fn mage_finetuned_settings_with_checkpoint(dir: &Path) -> (Settings, std::path::PathBuf) {
-    let checkpoint = dir
-        .join("models")
-        .join("finetunes")
-        .join("finetune_9f3c0a11");
-    std::fs::create_dir_all(&checkpoint).unwrap();
-    std::fs::write(
-        checkpoint.join(sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_CONFIG_FILE),
-        br#"{"_class_name":"MageFlow"}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        checkpoint.join(sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_WEIGHTS_FILE),
-        b"dit",
-    )
-    .unwrap();
-    let mut settings = crate::test_env::offline_settings();
-    settings.data_dir = dir.to_path_buf();
-    (settings, checkpoint)
-}
-
-/// sc-15036 — `resolve_mage_finetuned_transformer` claims ONLY a non-builtin `mage-flow`-family
-/// entry whose recorded path is a COMPLETE transformer component dir.
-///
-/// Discriminating on each of the four conditions independently: a builtin Mage id must keep its
-/// tiered-snapshot path, a wrong family is not this lane's job, and a TORN checkpoint (either
-/// component file missing) is refused here rather than failing deep inside the load.
-#[cfg(native_lane)]
-#[test]
-fn resolve_mage_finetuned_transformer_claims_only_a_complete_non_builtin_checkpoint() {
-    let dir = tempfile::tempdir().unwrap();
-    let (settings, checkpoint) = mage_finetuned_settings_with_checkpoint(dir.path());
-    let path_str = checkpoint.to_str().unwrap();
-
-    let finetune = request(json!({
-        "projectId": "p", "model": "finetune_9f3c0a11",
-        "modelManifestEntry": { "family": "mage-flow", "paths": { "model": path_str } }
-    }));
-    let prepared = resolve_mage_finetuned_transformer(&finetune, &settings)
-        .expect("resolve ok")
-        .expect("a complete fine-tuned checkpoint resolves");
-    assert_eq!(
-        prepared.directory,
-        std::fs::canonicalize(&checkpoint).unwrap_or(checkpoint.clone())
-    );
-    assert_eq!(
-        prepared.config.loader_path(),
-        prepared
-            .directory
-            .join(sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_CONFIG_FILE)
-    );
-    assert_eq!(
-        prepared.weights.loader_path(),
-        prepared
-            .directory
-            .join(sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_WEIGHTS_FILE)
-    );
-
-    // A BUILTIN Mage id keeps loading from its own per-tier snapshot through the generic lane.
-    assert!(
-        mlx_model("mage_flow_base").is_some(),
-        "precondition: mage_flow_base is a builtin native engine"
-    );
-    let builtin = request(json!({
-        "projectId": "p", "model": "mage_flow_base",
-        "modelManifestEntry": { "family": "mage-flow", "paths": { "model": path_str } }
-    }));
-    assert_eq!(
-        resolve_mage_finetuned_transformer(&builtin, &settings).expect("resolve ok"),
-        None,
-        "a builtin Mage id must NOT take the fine-tuned path"
-    );
-
-    // Wrong family → not this lane.
-    let wrong_family = request(json!({
-        "projectId": "p", "model": "some_import",
-        "modelManifestEntry": { "family": "krea_2", "paths": { "model": path_str } }
-    }));
-    assert_eq!(
-        resolve_mage_finetuned_transformer(&wrong_family, &settings).expect("resolve ok"),
-        None
-    );
-
-    // A TORN checkpoint — weights present, architecture config missing — is refused here.
-    let torn = dir.path().join("models").join("finetunes").join("torn");
-    std::fs::create_dir_all(&torn).unwrap();
-    std::fs::write(
-        torn.join(sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_WEIGHTS_FILE),
-        b"dit",
-    )
-    .unwrap();
-    let torn_job = request(json!({
-        "projectId": "p", "model": "finetune_torn",
-        "modelManifestEntry": { "family": "mage-flow", "paths": { "model": torn.to_str().unwrap() } }
-    }));
-    assert_eq!(
-        resolve_mage_finetuned_transformer(&torn_job, &settings).expect("resolve ok"),
-        None,
-        "a torn checkpoint must not be claimed — it cannot load"
-    );
-}
-
-/// sc-15036 — the claim gate and the route. `mage_finetuned_available` must admit plain txt2img and
-/// refuse every shape the fine-tuned lane cannot serve, mirroring the scheduler's `mage-flow` arm
-/// so the two agree; and `resolve_image_route` must actually reach `ImageRoute::MageFinetuned`
-/// rather than falling through to the stub (the fine-tune's id is in no `MODEL_TABLE`, so nothing
-/// else claims it).
-///
-/// Discriminating: one entry, one flip of one field per case.
-///
-/// macOS only, and that is a statement about the ENGINES, not about this lane's code. Reachability
-/// here comes from the linked registry, not from a static per-backend flag: `mlx-gen-mage` calls
-/// `register_imported_model` for `mage-flow`, and `candle-gen-mage` registers none at all, so on
-/// candle `prepare_mage_finetuned_transformer` resolves no descriptor and the route correctly never
-/// fires. Asserting the claim on candle would be asserting a declaration the engine does not back.
-/// If candle-gen-mage ever registers the imported model, widen this cfg back to both backends.
-#[cfg(target_os = "macos")]
-#[test]
-fn mage_finetuned_lane_claims_txt2img_and_is_reachable_from_the_router() {
-    let dir = tempfile::tempdir().unwrap();
-    let (settings, checkpoint) = mage_finetuned_settings_with_checkpoint(dir.path());
-    let path_str = checkpoint.to_str().unwrap().to_owned();
-    let job = |extra: serde_json::Value| {
-        let mut value = json!({
-            "projectId": "p", "model": "finetune_9f3c0a11",
-            "modelManifestEntry": { "family": "mage-flow", "paths": { "model": path_str } }
-        });
-        value
-            .as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        request(value)
-    };
-
-    let t2i = job(json!({ "mode": "text_to_image" }));
-    assert!(
-        mage_finetuned_available(&t2i, &settings),
-        "plain txt2img is the shape this lane serves"
-    );
-    #[cfg(target_os = "macos")]
-    assert_eq!(
-        resolve_image_route(&t2i, &settings),
-        Some(ImageRoute::MageFinetuned),
-        "the MLX router must reach the fine-tuned lane"
-    );
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    assert_eq!(
-        resolve_candle_image_route(&t2i, &settings),
-        Some(CandleImageRoute::MageFinetuned),
-        "the Candle router must reach the fine-tuned lane"
-    );
-
-    for (label, extra) in [
-        (
-            "edit",
-            json!({ "mode": "edit_image", "sourceAssetId": "s" }),
-        ),
-        ("reference", json!({ "referenceAssetId": "a" })),
-        ("source", json!({ "sourceAssetId": "a" })),
-        (
-            "lora",
-            json!({ "loras": [{ "id": "l", "path": "/l.safetensors" }] }),
-        ),
-        (
-            "pose",
-            json!({ "advanced": { "poses": [{ "assetId": "a" }] } }),
-        ),
-        ("phases", json!({ "advanced": { "phases": [{}] } })),
-        (
-            "control image",
-            json!({ "advanced": { "controlImage": "control-map" } }),
-        ),
-        (
-            "control mode",
-            json!({ "advanced": { "controlMode": "pose" } }),
-        ),
-        ("mask", json!({ "maskAssetId": "m" })),
-        ("character", json!({ "characterId": "c" })),
-        ("look", json!({ "characterLookId": "l" })),
-    ] {
-        let shaped = job(extra);
-        assert!(
-            !mage_finetuned_available(&shaped, &settings),
-            "{label} must not be claimed by the fine-tuned lane — it would be silently dropped"
-        );
-        #[cfg(target_os = "macos")]
-        assert_ne!(
-            resolve_image_route(&shaped, &settings),
-            Some(ImageRoute::MageFinetuned),
-            "{label} must not route to the fine-tuned lane"
-        );
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        assert_ne!(
-            resolve_candle_image_route(&shaped, &settings),
-            Some(CandleImageRoute::MageFinetuned),
-            "{label} must not route to the Candle fine-tuned lane"
-        );
-    }
-}
-
-/// Route preparation owns the exact fine-tuned transformer config/weights seals across the async
-/// worker preamble. Replacing either file after selection must invalidate the retained seal rather
-/// than letting dispatch silently re-resolve and load different bytes.
-#[cfg(target_os = "macos")]
-#[test]
-fn prepared_mage_finetuned_route_rejects_selection_to_dispatch_retarget() {
-    let dir = tempfile::tempdir().expect("data root");
-    let (settings, checkpoint) = mage_finetuned_settings_with_checkpoint(dir.path());
-    let selected = request(json!({
-        "projectId": "p",
-        "model": "finetune_9f3c0a11",
-        "modelManifestEntry": {
-            "family": "mage-flow",
-            "paths": { "model": checkpoint.display().to_string() }
-        }
-    }));
-    let prepared = prepare_image_route(&selected, &settings)
-        .expect("route preparation succeeds")
-        .expect("Mage fine-tuned route selected");
-    assert_eq!(prepared.kind(), ImageRoute::MageFinetuned);
-
-    std::thread::yield_now();
-    let weights =
-        checkpoint.join(sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_WEIGHTS_FILE);
-    std::fs::write(&weights, b"replacement-transformer-is-different")
-        .expect("replace selected weights");
-
-    let PreparedImageRoute::MageFinetuned(transformer) = prepared else {
-        panic!("prepared route lost its Mage transformer")
-    };
-    let sealed_path = transformer.weights.loader_path().to_path_buf();
-    let mut spec = LoadSpec::new(WeightsSource::Dir(transformer.directory));
-    let error = crate::paths::prepare_load_spec_with_file_pins(
-        &mut spec,
-        [transformer.config, transformer.weights],
-        "test Mage fine-tuned route",
-    )
-    .expect_err("dispatch rejects a retargeted prepared transformer");
-    assert_route_retarget_artifact_seal_mismatch(error, "test Mage fine-tuned route", &sealed_path);
-}
-
-/// The generated Mage base inherits the undistilled Base descriptor's true-CFG negative-prompt
-/// surface. Pin the actual per-image request builder so accepted LAN/API input cannot be recorded in
-/// asset provenance while disappearing before provider dispatch.
-#[cfg(native_lane)]
-#[test]
-fn mage_finetuned_generation_request_threads_negative_prompt() {
-    let cancel = CancelFlag::new();
-    let request = mage_finetuned_generation_request(
-        "portrait".to_owned(),
-        Some("blurry, watermark".to_owned()),
-        1024,
-        1024,
-        42,
-        28,
-        4.5,
-        gen_core::PreviewSink::default(),
-        &cancel,
-    );
-    assert_eq!(
-        request.negative_prompt.as_deref(),
-        Some("blurry, watermark")
-    );
-    assert_eq!(request.guidance, Some(4.5));
-    assert_eq!(request.seed, Some(42));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn mage_finetuned_memory_shape_requires_exact_source_proof() {
-    let plain = LoadSpec::new(WeightsSource::Dir("finetuned-transformer".into()))
-        .with_resolved_route(MAGE_FINETUNED_MEMORY_ROUTE);
-    let deferred = mage_finetuned_memory_load_shape_with(plain.clone(), |candidate| {
-        candidate.load_shape == gen_core::LoadShape::DeferredMaterialization
-            && candidate.quantize.is_none()
-            && candidate.adapters.is_empty()
-    });
-    assert_eq!(
-        deferred.load_shape,
-        gen_core::LoadShape::DeferredMaterialization
-    );
-    assert_eq!(
-        deferred.load_shape_declaration_result,
-        gen_core::LoadShapeDeclarationResult::Applied,
-    );
-
-    for eager in [
-        plain.clone().with_quant(gen_core::Quant::Q4),
-        plain.clone().with_quant(gen_core::Quant::Q8),
-        plain.with_adapters(vec![gen_core::AdapterSpec::new(
-            "adapter.safetensors".into(),
-            1.0,
-            gen_core::AdapterKind::Lora,
-        )]),
-    ] {
-        let shaped = mage_finetuned_memory_load_shape_with(eager, |candidate| {
-            candidate.quantize.is_none() && candidate.adapters.is_empty()
-        });
-        assert_eq!(shaped.load_shape, gen_core::LoadShape::EagerMaterialization);
-        assert_eq!(
-            shaped.load_shape_declaration_result,
-            gen_core::LoadShapeDeclarationResult::NotEvaluated,
-            "unproven Transformer must stay Missing without suppressing provider-owned lower rungs",
-        );
-    }
-}
-
-#[test]
-fn mage_finetuned_stream_uses_shared_admission_scope_and_lifecycle() {
-    // Architecture tripwire retained: constructing this production stream loads a Mage provider;
-    // the non-runtime invariant is that the route reaches the shared request-scope lifecycle.
-    let source = include_str!("mage_finetuned.rs");
-    for marker in [
-        "start_cached_gen_stream_with_request_state(",
-        "crate::mlx_fit_gate::evaluate_request(",
-        "crate::memory_strategy::generate_with_scope(",
-        "apply_request_gpu_memory_limit",
-    ] {
-        assert!(
-            source
-                .lines()
-                .any(|line| { line.contains(marker) && !line.trim_start().starts_with("//") }),
-            "Mage fine-tuned route lost request-scoped memory seam {marker}",
-        );
-    }
-    assert!(source.contains("MAGE_FINETUNED_MEMORY_ROUTE: &str = \"mage_finetuned\""));
-}
-
-/// sc-15036 — the app must link the PINNED inference crate's `load_finetuned`, and that entrypoint
-/// must be the identity-guard-free one.
-///
-/// Compiling is not proof of either. This calls the real
-/// `runtime_macos::providers::mage::load_finetuned` at the pin, with a weights dir that is NOT a
-/// published snapshot root, and asserts the typed refusal is the FINE-TUNED entrypoint's own
-/// component-staging contract.
-///
-/// What it actually guards, stated precisely rather than overclaimed: the failure mode is a FUTURE
-/// PIN that re-points `load_finetuned` at the guarded path (an alias, or a "just add the
-/// fingerprint check back" edit) or drops the staging requirement for a flat-layout fallback.
-/// Either shows up here — the first as a fingerprint / "cannot open transformer checkpoint
-/// `<root>/transformer/...`" complaint (`load` reads `<weights>/transformer`, which this fixture
-/// deliberately does not have), the second as a missing-FILE error instead of a missing-COMPONENT
-/// one. I could not mutation-check it by swapping the call to `load`, because `load` is not
-/// re-exported from the crate root — only `load_finetuned` is — so that swap does not compile.
-///
-/// The evidence that the bypass is genuinely live at this pin is the real-weights run recorded on
-/// sc-15036: trained a full fine-tune, loaded it through this entrypoint at the merged inference
-/// revision, and rendered. This test is the permanent linkage guard for that fact.
-///
-/// Weights-free and device-free: the refusal happens before any Metal work, so this runs in the
-/// normal suite rather than behind `#[ignore]`.
-#[cfg(target_os = "macos")]
-#[test]
-fn the_pinned_runtime_exposes_the_identity_guard_free_finetuned_entrypoint() {
-    let dir = tempfile::tempdir().unwrap();
-    let (_settings, checkpoint) = mage_finetuned_settings_with_checkpoint(dir.path());
-
-    let error = runtime_macos::providers::mage::load_finetuned(
-        runtime_macos::providers::mage::MageVariant::Base,
-        &LoadSpec::new(WeightsSource::Dir(checkpoint.clone())),
-    )
-    .err()
-    .map(|error| error.to_string())
-    .expect("no components are staged, so this must refuse");
-
-    assert!(
-        error.contains(runtime_macos::providers::mage::COMPONENT_TEXT_ENCODER),
-        "the refusal must name the component the caller has to stage, which is the fine-tuned \
-         entrypoint's own contract; got: {error}"
-    );
-    assert!(
-        !error.contains("fingerprint") && !error.contains("cannot open transformer checkpoint"),
-        "this must NOT be the published-checkpoint `load` path — a full fine-tune retrains the \
-         identity tensor, so that path can never serve one; got: {error}"
-    );
 }
 
 /// sc-8253 + sc-8278 identity A/B over the FLUX.2-klein angle set — the measurement both
@@ -22570,7 +23689,7 @@ fn sc_8253_8278_identity_angle_ab() {
                     continue;
                 }
                 let cancel = gen_core::CancelFlag::new();
-                let (w, h, pixels) = flux2_edit_generate_one(
+                let (w, h, pixels, _) = flux2_edit_generate_one(
                     generator.as_ref(),
                     &gen_core::GenerationRequest::default(),
                     false,
@@ -22634,73 +23753,118 @@ fn sc_8253_8278_identity_angle_ab() {
 /// The generator now keys the overlay off a DECLARED lane list (`CONTROL_LANE_MODELS`). A declaration in a
 /// different language from the router is only as good as the guard that ties them together, so this is that
 /// guard: add an `else if …_control_available` arm to `resolve_candle_image_route` and a
-/// `WIRED_CANDLE_POSE_FAMILIES` id without declaring it to the matrix, and this test goes red naming the
+/// the derived Candle pose set id without declaring it to the matrix, and this test goes red naming the
 /// missing id. The generator carries the reverse check itself (`assertDeclaredControlLanes` throws when a
 /// measurement block exists for an undeclared lane, i.e. orphaned evidence).
 ///
-/// `WIRED_CANDLE_POSE_FAMILIES` is the right Rust anchor because `base.rs` already documents
-/// `WIRED_MLX_POSE_FAMILIES` as "the MLX twin … and the SAME id set", so one list covers both backends.
+/// the derived Candle pose set is the right Rust anchor because `base.rs` already documents
+/// the derived MLX pose set as "the MLX twin … and the SAME id set", so one list covers both backends.
 /// The second assertion closes the one-level-up blind spot from sc-16095: declaration alone is not
 /// enough if the generated model omits the Candle backend entirely, because then the per-backend loop
 /// still emits no Candle control cells.
+#[cfg(native_lane)]
+fn assert_wired_candle_control_lanes_backed_by_capabilities_and_evidence() {
+    // SW-7069: verify every wired Candle pose/control family resolves through its typed builtin
+    // `ModelSpec` Candle route into `config/engine-capabilities/sga/candle-cuda.json` and has
+    // measured registry evidence (`config/manifests/registry/evidence.json`) rather than relying
+    // on heuristic string prefix matching or the retired matrix file.
+    let candle_caps: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/engine-capabilities/sga/candle-cuda.json"
+    ))
+    .expect("candle-cuda.json must be valid JSON");
+    let evidence: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/manifests/registry/evidence.json"
+    ))
+    .expect("evidence.json must be valid JSON");
+    let wired: std::collections::BTreeSet<String> =
+        wired_pose_families("candle").into_iter().collect();
+    assert!(
+        !wired.is_empty(),
+        "expected at least one wired Candle pose family"
+    );
+
+    let routes = candle_caps["routes"]
+        .as_object()
+        .expect("candle-cuda.json routes must be an object");
+    let feature_routes = candle_caps["feature_routes"]
+        .as_object()
+        .expect("candle-cuda.json feature_routes must be an object");
+    let evidence_map = evidence
+        .as_object()
+        .expect("evidence.json root must be an object");
+
+    let mut missing_specs = Vec::new();
+    let mut missing_evidence = Vec::new();
+    let mut missing_caps = Vec::new();
+    for model_id in &wired {
+        let has_candle_evidence = evidence_map
+            .get(model_id)
+            .and_then(|entry| entry.get("candle"))
+            .is_some();
+        if !has_candle_evidence {
+            missing_evidence.push(model_id.clone());
+        }
+
+        let Some(spec) = sceneworks_core::registry::builtin_model_spec(model_id) else {
+            missing_specs.push(model_id.clone());
+            continue;
+        };
+        let Some(candle_route) = spec.routes.get("candle") else {
+            missing_caps.push(format!("{model_id} (no candle route in builtin ModelSpec)"));
+            continue;
+        };
+
+        let base_route_id = candle_route.id.as_str();
+        if !routes.contains_key(base_route_id) {
+            missing_caps.push(format!("{model_id} -> {base_route_id}"));
+        }
+
+        let control_route_id = format!("{base_route_id}_control");
+        if !routes.contains_key(&control_route_id)
+            && !feature_routes.contains_key(&control_route_id)
+        {
+            missing_caps.push(format!("{model_id} -> {control_route_id}"));
+        }
+
+        for feature in candle_route.features.values() {
+            if let Some(conditioned) = feature
+                .get("conditioned_routes")
+                .and_then(serde_json::Value::as_object)
+            {
+                for conditioned_route_id in conditioned.keys() {
+                    if !routes.contains_key(conditioned_route_id)
+                        && !feature_routes.contains_key(conditioned_route_id)
+                    {
+                        missing_caps.push(format!("{model_id} -> {conditioned_route_id}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        missing_specs.is_empty(),
+        "wired Candle pose families missing builtin ModelSpec: {missing_specs:?}"
+    );
+    assert!(
+        missing_evidence.is_empty(),
+        "wired Candle pose families missing a `candle` block in config/manifests/registry/evidence.json: {missing_evidence:?}"
+    );
+    assert!(
+        missing_caps.is_empty(),
+        "wired Candle pose families missing typed routes in config/engine-capabilities/sga/candle-cuda.json: {missing_caps:?}"
+    );
+}
+
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
 fn wired_candle_control_lanes_are_declared_and_emitted_by_the_evidence_matrix() {
-    // Architecture tripwire retained: this checks the checked-in generator and generated matrix
-    // remain synchronized, an artifact-provenance invariant rather than a runtime route behavior.
-    let generator = include_str!("../../../../scripts/generate-memory-matrix.mjs");
-    let declared_block = generator
-        .split_once("export const CONTROL_LANE_MODELS = [")
-        .expect(
-            "generate-memory-matrix.mjs must declare CONTROL_LANE_MODELS (sc-16069) — if it was \
-             renamed, update this guard rather than deleting it",
-        )
-        .1
-        .split_once("];")
-        .expect("CONTROL_LANE_MODELS must be a closed array literal")
-        .0;
-    let declared: std::collections::BTreeSet<&str> = declared_block
-        .split('"')
-        // A `"a", "b"` list alternates between separators and values, so the values are the odd indices.
-        .skip(1)
-        .step_by(2)
-        .collect();
-    let wired: std::collections::BTreeSet<&str> =
-        WIRED_CANDLE_POSE_FAMILIES.iter().copied().collect();
-    assert_eq!(
-        declared, wired,
-        "the candle control lanes the worker wires and the model ids the memory matrix declares a control \
-         lane for must be the same set. Undeclared to the matrix: {:?}; declared but not wired: {:?}. A \
-         shipping control lane missing from CONTROL_LANE_MODELS generates NO cells, so it reads as a \
-         feature that does not exist rather than one that is unmeasured (sc-16069).",
-        wired.difference(&declared).collect::<Vec<_>>(),
-        declared.difference(&wired).collect::<Vec<_>>(),
-    );
+    assert_wired_candle_control_lanes_backed_by_capabilities_and_evidence();
+}
 
-    let matrix: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../docs/generated/memory-matrix.json"
-    ))
-    .expect("generated memory matrix must be valid JSON");
-    let candle_backends: std::collections::BTreeSet<&str> = matrix["models"]
-        .as_array()
-        .expect("memory matrix models must be an array")
-        .iter()
-        .filter(|model| {
-            model["backends"]
-                .as_array()
-                .is_some_and(|backends| backends.iter().any(|backend| backend == "candle"))
-        })
-        .filter_map(|model| model["id"].as_str())
-        .collect();
-    let omitted: Vec<_> = wired.difference(&candle_backends).copied().collect();
-    assert!(
-        omitted.is_empty(),
-        "wired Candle pose families omitted from the generated matrix's Candle backends: {omitted:?}. \
-         A shipping lane whose manifest entry has no `candle` block produces no Candle cells at all, \
-         including no control cells, so absent evidence is again misreported as an absent feature \
-         (sc-16095). Add measured Candle manifest evidence and a backend-scoped owner; never fabricate \
-         an empty backend block."
-    );
+#[cfg(native_lane)]
+#[test]
+fn wired_candle_control_lanes_resolve_typed_routes_in_candle_capabilities() {
+    assert_wired_candle_control_lanes_backed_by_capabilities_and_evidence();
 }
 
 /// Every `CandleImageRoute` arm of `resolve_candle_image_route` that overlays a SECOND network on the
@@ -22729,7 +23893,7 @@ fn wired_candle_control_lanes_are_declared_and_emitted_by_the_evidence_matrix() 
 /// site in the shared strict-control driver — fails here as well. A test that still passed with the
 /// gates deleted would be a false green, which is the failure mode this whole guard exists to prevent.
 ///
-/// This is the same shape as `WIRED_CANDLE_POSE_FAMILIES` (sc-11171, F-008), which exists because this
+/// This is the same shape as the derived Candle pose set (sc-11171, F-008), which exists because this
 /// exact ladder had already drifted once. Deliberately NOT cfg-gated to the candle build: it is a pure
 /// text scan, so it runs in the Linux parity and macOS suites too, not only `windows-candle`.
 #[test]
@@ -22851,14 +24015,18 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
         "Flux2Edit",
         "QwenEdit",
         "ZimageEdit",
-        "MageEdit",
         // Qwen-Image 2.1 reference / local editing (sc-24110): the ordered condition images are
         // consumed by the SAME base — its own Qwen3-VL vision tower and VAE — with no second
         // network overlaid, and the route reaches the generic `generate_candle_stream` base-model
         // admission gate. Structurally the SenseNova case, not the ControlNet case.
         "QwenImage21Edit",
+        // MiniMax-H3-Image edit (SW-7101): its references are read by the same base's own vision
+        // tower and VAE, and the route reaches the generic `generate_candle_stream` admission gate.
+        "MinimaxH3ImageEdit",
         // FLUX.3 references use the base autoencoder, not an additional conditioning network.
         "Flux3Reference",
+        // Ideogram 4.6 also encodes its references inside the base pipeline.
+        "Ideogram46Reference",
         "KreaEdit",
         // SenseNova references are consumed by the unified MoT base's built-in vision/VAE path; no
         // separately loaded conditioning network is overlaid. The route then uses the generic
@@ -22880,7 +24048,6 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
         // Plan-driven checkpoint (sc-20634): one plan-resolved primary file + the family's resident
         // base components, loaded by the registry-bound provider; no second network.
         "CheckpointPlan",
-        "MageFinetuned",
         "SdxlImported",
         "ZimageComfyui",
         "QwenImageComfyui",
@@ -22906,7 +24073,13 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
             "Flux3Reference",
             "candle.rs",
             include_str!("candle.rs"),
-            "evaluate_shared_image_priced_with_resources(",
+            "evaluate_shared_image_priced_with_resources_and_pag_and_minimum(",
+        ),
+        (
+            "Ideogram46Reference",
+            "candle.rs",
+            include_str!("candle.rs"),
+            "evaluate_shared_image_priced_with_resources_and_pag(",
         ),
         (
             "MossImageEdit",
@@ -22930,7 +24103,7 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
             "QwenEdit",
             "qwen_edit_candle.rs",
             include_str!("qwen_edit_candle.rs"),
-            "crate::candle_memory_strategy::evaluate_shared_image(",
+            "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(",
         ),
         (
             "KreaEdit",
@@ -22954,19 +24127,13 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
             "SdxlImported",
             "sdxl_imported.rs",
             include_str!("sdxl_imported.rs"),
-            "admit_candle_load_spec_floor(",
+            "prepare_cached_candle_base_floor(",
         ),
         (
             "KreaImported",
             "krea_imported.rs",
             include_str!("krea_imported.rs"),
             "prepare_cached_candle_base_floor(",
-        ),
-        (
-            "MageFinetuned",
-            "mage_finetuned.rs",
-            include_str!("mage_finetuned.rs"),
-            "admit_candle_load_spec_floor(",
         ),
         // The plan route pairs a plan-resolved primary File with the family's resident base
         // snapshot, exactly like `KreaImported` — so it must use the SAME prepared-pin floor over
@@ -23039,11 +24206,17 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
             });
         let handoff = [
             "start_gen_stream(",
+            "start_gen_stream_with_cancel(",
             "start_cached_gen_stream(",
+            "start_cached_gen_stream_prepared(",
             "start_cached_gen_stream_with_request_state(",
             "start_cached_gen_stream_after_cold_admission(",
+            "start_cached_gen_stream_after_cold_admission_with_placement(",
+            "start_cached_gen_stream_after_cold_admission_with_placement_using(",
             "start_cached_gen_stream_with_request_state_using(",
             "start_cached_gen_stream_with_request_state_using_owned(",
+            "start_cached_gen_stream_with_request_state_using_prepared(",
+            "start_cached_gen_stream_with_request_state_using_owned_prepared(",
         ]
         .iter()
         .filter_map(|needle| {
@@ -23111,7 +24284,8 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        live_loader.contains("moss_load_admitted(")
+        (live_loader.contains("moss_load_admitted(")
+            || live_loader.contains("moss_load_admitted_with_minimum("))
             && live_loader.contains("|| load_generator(id, spec)"),
         "MOSS actual provider construction must remain inside the admitted loader closure"
     );
@@ -23284,15 +24458,20 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
         .split_once("pub(super) async fn run_candle_strict_control")
         .expect("the shared strict-control driver")
         .1;
+    let gate_pos = preamble
+        .find("admit_conditioning_overlay(")
+        .expect("the gate call is inside the driver");
     assert!(
-        preamble
-            .find("admit_conditioning_overlay(")
-            .expect("the gate call is inside the driver")
+        gate_pos
             < preamble
-                .find("start_gen_stream(")
-                .expect("the driver starts a generation stream"),
-        "the conditioning gate must run BEFORE the load stream starts, or it is not a PRE-flight check \
-         (sc-16069)"
+                .find("start_cached_gen_stream_prepared(")
+                .expect("the driver starts cached strict-control streams")
+            && gate_pos
+                < preamble
+                    .find("start_gen_stream_with_cancel(")
+                    .expect("the driver starts admitted strict-control streams"),
+        "the conditioning gate must run BEFORE either load stream starts, or it is not a PRE-flight \
+         check (sc-16069)"
     );
     // The trait method carries no default, so a new strict-control lane cannot compile without
     // declaring how it is admitted. Pin that: a `{` after the signature would be a default body, which is
@@ -23333,7 +24512,11 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
         "the FLUX.1 opting-out lane must name the shared image-memory ladder that owns admission"
     );
     assert!(
-        flux1_source.contains("candle_memory_strategy::evaluate_shared_image("),
+        flux1_source.contains(
+            "candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag("
+        ) || flux1_source.contains(
+            "candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum("
+        ),
         "flux1_control_candle.rs must evaluate the shared image-memory ladder before its provider load"
     );
     let krea_source = CONDITIONING
@@ -23365,17 +24548,23 @@ fn every_candle_conditioning_route_is_admitted_through_a_gate() {
             .lines()
             .position(|line| line.contains(marker) && !line.trim_start().starts_with("//"))
             .expect("a live gate call, asserted in step 3");
-        let handoff = ["start_gen_stream(", "run_candle_strict_control("]
-            .iter()
-            .filter_map(|needle| {
-                source
-                    .lines()
-                    .position(|line| line.contains(needle) && !line.trim_start().starts_with("//"))
-            })
-            .min()
-            .unwrap_or_else(|| {
-                panic!("{file} must hand off to start_gen_stream or run_candle_strict_control")
-            });
+        let handoff = [
+            "start_gen_stream(",
+            "start_gen_stream_with_cancel(",
+            "start_cached_gen_stream(",
+            "start_cached_gen_stream_prepared(",
+            "run_candle_strict_control(",
+        ]
+        .iter()
+        .filter_map(|needle| {
+            source
+                .lines()
+                .position(|line| line.contains(needle) && !line.trim_start().starts_with("//"))
+        })
+        .min()
+        .unwrap_or_else(|| {
+            panic!("{file} must hand off to start_gen_stream or run_candle_strict_control")
+        });
         assert!(
             gate < handoff,
             "candle conditioning route {route} ({file}) gates AFTER it hands off to the load — the check \
@@ -23585,11 +24774,16 @@ mod preview_stream_tests {
             GenEvent::Upsampling { .. } => "Upsampling",
             GenEvent::Preview { .. } => "Preview",
             GenEvent::PromptEnhancement { .. } => "PromptEnhancement",
-            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            #[cfg(native_lane)]
             GenEvent::CheckpointWeightFacts { .. } => "CheckpointWeightFacts",
             GenEvent::ImageFacts { .. } => "ImageFacts",
             GenEvent::AssetWritten { .. } => "AssetWritten",
             GenEvent::Image { .. } => "Image",
+            GenEvent::StageProgress { .. } => "StageProgress",
+            GenEvent::Warning { .. } => "Warning",
+            GenEvent::TypedOutput { .. } => "TypedOutput",
+            GenEvent::PostProcessing { .. } => "PostProcessing",
+            GenEvent::OutputChunk { .. } => "OutputChunk",
         }
     }
 
@@ -23648,63 +24842,237 @@ mod preview_stream_tests {
 
 /// The event ORDER the UI's placeholder bound depends on (sc-16965, epic 16948).
 ///
-/// `GenEvent::Preview` deliberately does not POST — the frame rides the *next* `Step`/`Decoding`
-/// update, so previews add zero requests to the existing per-step cadence. Combined with the
-/// sampler's own ordering (`candle-gen/src/sampler.rs` `run_curated_sampler` calls
+/// `StreamEvent::Preview` (`GenEvent::Preview`) deliberately does not POST — the frame rides the
+/// *next* `Step` update, so previews add zero requests to the existing per-step cadence. Combined
+/// with the sampler's own ordering (`candle-gen/src/sampler.rs` `run_curated_sampler` calls
 /// `on_progress(Progress::Step { … })` and only THEN `hook.emit(…)`, both delivered down the single
-/// `GenEvent` channel), that means **the first `generating` POST is always frame-less**: frame 1
-/// lands on the step-2 update.
+/// stream channel), that means **the first `generating` POST is always frame-less**: frame 1 lands
+/// on the step-2 update, while `Image` posts the full (non-slim) result with no stale preview.
 ///
 /// `apps/web/src/previewSupport.js` holds its "Preview starting…" placeholder across the first
-/// denoise step because of exactly this — without it the card blinks pending → supported → live. If
-/// someone makes the Preview arm post its own update, the frame arrives a step earlier, that bound
-/// becomes a one-step over-hold, and the comment there becomes a lie. Pin the property next to the
-/// code that owns it.
+/// denoise step because of exactly this — without it the card blinks pending → supported → live.
 ///
-/// Deliberately OUTSIDE `preview_stream_tests`: this reads source text and needs none of the
-/// engine-gated types, so it runs on every lane rather than only on macOS / `backend-candle`.
-#[test]
-fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
-    // Architecture tripwire retained: this is an event-loop/UI cadence invariant spanning the worker
-    // and web placeholder contract; no helper exposes the arm's deliberate absence of a post.
-    let base = include_str!("events.rs");
-    let arm_start = base
-        .find("GenEvent::Preview { index, frame } => {")
-        .expect("the Preview arm of consume_gen_events");
-    let arm_end = arm_start
-        + base[arm_start..]
-            .find("\n            GenEvent::")
-            .expect("the Preview arm is followed by another event arm");
-    let arm = &base[arm_start..arm_end];
-    assert!(
-        !arm.contains("update_job("),
-        "GenEvent::Preview must NOT post — the frame rides the next Step update, which is \
-         why the first `generating` POST carries no previewFrame and why previewSupport.js holds \
-         its placeholder across denoise step 1. Arm:\n{arm}"
+/// Deliberately OUTSIDE `preview_stream_tests`: drives the cross-platform shared consumer
+/// (`crate::generation_lane::consumer::consume_stream_events`) directly with a recording
+/// `OutputSink`, so it runs behaviorally on every lane rather than only on macOS / `backend-candle`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_preview_arm_never_posts_so_frame_one_rides_the_next_step_update() {
+    use crate::generation_lane::consumer::{
+        consume_stream_events, StreamConsumeOutcome, StreamConsumerConfig, StreamEvent,
+    };
+    use crate::generation_lane::{
+        BoxFuture, OutputSink, ProgressUpdate, StagedOutputArtifact, StagedOutputInput,
+        TypedGenerationOutput, WatchdogPolicy,
+    };
+    use crate::mlx_worker_recovery::MlxWorkerRecovery;
+    use crate::stream_supervision::StreamControl;
+
+    struct NoopControl;
+    impl StreamControl for NoopControl {
+        fn heartbeat(&mut self) -> BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn cancel_requested(&mut self) -> BoxFuture<'_, bool> {
+            Box::pin(async { false })
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingSink {
+        updates: Vec<ProgressUpdate>,
+        asset_writes: Vec<Value>,
+    }
+    impl OutputSink for RecordingSink {
+        fn on_progress(&mut self, update: ProgressUpdate) -> BoxFuture<'_, WorkerResult<()>> {
+            self.updates.push(update);
+            Box::pin(async { Ok(()) })
+        }
+        fn stage_output(
+            &mut self,
+            input: StagedOutputInput,
+        ) -> BoxFuture<'_, WorkerResult<StagedOutputArtifact>> {
+            let (index, width, height) = match input {
+                StagedOutputInput::ImagePixels {
+                    index,
+                    width,
+                    height,
+                    ..
+                } => (index, width, height),
+                StagedOutputInput::PrewrittenAsset { index, .. } => (index, 0, 0),
+            };
+            let fact =
+                json!({ "assetId": format!("asset-{index}"), "width": width, "height": height });
+            self.asset_writes.push(fact.clone());
+            Box::pin(async move {
+                Ok(StagedOutputArtifact {
+                    index,
+                    fact,
+                    output: TypedGenerationOutput::Images {
+                        count: 1,
+                        width,
+                        height,
+                    },
+                })
+            })
+        }
+        fn on_cancel_detected(&mut self) -> BoxFuture<'_, ()> {
+            Box::pin(async {})
+        }
+        fn on_canceled(&mut self, _message: &str) -> BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn asset_writes(&self) -> &[Value] {
+            self.asset_writes.as_slice()
+        }
+    }
+
+    let make_preview = |current: u32, total: u32| gen_core::PreviewFrame {
+        current,
+        total,
+        image: gen_core::Image {
+            width: 4,
+            height: 4,
+            pixels: vec![96u8; 4 * 4 * 3],
+        },
+    };
+
+    let watchdog = WatchdogPolicy {
+        heartbeat_interval: std::time::Duration::from_secs(60),
+        progress_tick_interval: None,
+        cancel_poll_min_interval: std::time::Duration::from_secs(60),
+        stall_timeout: None,
+        load_stall_timeout: None,
+        stall_grace: None,
+    };
+    let config = StreamConsumerConfig::for_image(1, false, JsonObject::new(), None, watchdog);
+    let cancel = gen_core::CancelFlag::new();
+    let (tx, rx) = tokio::sync::mpsc::channel(16);
+    let producer = tokio::spawn(async move {
+        // Step 1 arrives before Preview 1 (matching sampler ordering).
+        tx.send(StreamEvent::Step {
+            index: 0,
+            current: 1,
+            total: 4,
+        })
+        .await
+        .unwrap();
+        // Preview 1 must NOT post; it parks for Step 2.
+        tx.send(StreamEvent::Preview {
+            index: 0,
+            frame: make_preview(1, 4),
+        })
+        .await
+        .unwrap();
+        tx.send(StreamEvent::Step {
+            index: 0,
+            current: 2,
+            total: 4,
+        })
+        .await
+        .unwrap();
+        // Two back-to-back Previews must neither post nor queue: latest-wins slot parks frame 3.
+        tx.send(StreamEvent::Preview {
+            index: 0,
+            frame: make_preview(2, 4),
+        })
+        .await
+        .unwrap();
+        tx.send(StreamEvent::Preview {
+            index: 0,
+            frame: make_preview(3, 4),
+        })
+        .await
+        .unwrap();
+        tx.send(StreamEvent::Step {
+            index: 0,
+            current: 3,
+            total: 4,
+        })
+        .await
+        .unwrap();
+        // Completed Image replaces the parked denoise frame with its finished thumbnail.
+        tx.send(StreamEvent::Image {
+            index: 0,
+            seed: Some(42),
+            width: 4,
+            height: 4,
+            pixels: vec![180u8; 4 * 4 * 3],
+            face_likeness: None,
+        })
+        .await
+        .unwrap();
+        Ok(())
+    });
+
+    let mut control = NoopControl;
+    let mut sink = RecordingSink::default();
+    let recovery = MlxWorkerRecovery::new();
+    let outcome = consume_stream_events(
+        config,
+        rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        &recovery,
+    )
+    .await
+    .expect("preview/step/image stream completes cleanly");
+    assert!(matches!(outcome, StreamConsumeOutcome::Completed(_)));
+
+    // Exactly 4 progress updates: Step 1, Step 2, Step 3, Image 0 — ZERO updates from the 3 Preview events.
+    assert_eq!(
+        sink.updates.len(),
+        4,
+        "Preview must NEVER post its own progress update; got updates: {:?}",
+        sink.updates
     );
+
+    // Step 1: slim step, frameless.
+    assert!(sink.updates[0].slim_step);
     assert!(
-        arm.contains("latest_preview = Some(slot)"),
-        "the Preview arm must park the frame in the single latest-wins slot for the next POST"
+        sink.updates[0].preview.is_none(),
+        "the first generating POST must carry no previewFrame"
     );
-    // The counterpart: the Step arm is what actually posts, and it attaches whatever is parked
-    // on the SLIM step result (sc-8953 follow-through — no accumulated fact sets per step).
-    let step_start = base
-        .find("GenEvent::Step {")
-        .expect("the Step arm of consume_gen_events");
-    let step_arm = &base[step_start..(step_start + 2600).min(base.len())];
+
+    // Step 2: slim step, carries Preview 1.
+    assert!(sink.updates[1].slim_step);
+    let step2_preview = sink.updates[1]
+        .preview
+        .as_ref()
+        .expect("frame 1 must ride the Step 2 update");
+    assert_eq!(step2_preview.item_index, 0);
+    assert_eq!(step2_preview.current, 1);
+    assert_eq!(step2_preview.total, 4);
+    assert!(step2_preview
+        .data_url
+        .starts_with("data:image/jpeg;base64,"));
+
+    // Step 3: slim step, latest-wins slot carries Preview 3 (superseding Preview 2).
+    assert!(sink.updates[2].slim_step);
+    let step3_preview = sink.updates[2]
+        .preview
+        .as_ref()
+        .expect("latest-wins frame 3 must ride the Step 3 update");
+    assert_eq!(step3_preview.current, 3);
+    assert_eq!(step3_preview.total, 4);
+
+    // Image 0: non-step update with the finished thumbnail, never the stale denoise frame.
     assert!(
-        step_arm.contains("update_job(") && step_arm.contains("slim_step_result_with_preview("),
-        "the Step arm is the POST that carries the parked frame on the slim step result"
+        !sink.updates[3].slim_step,
+        "the Image arm must post the FULL result (slim_step == false)"
     );
-    // And the full fact set streams on the arms where it can actually change.
-    let image_start = base
-        .find("GenEvent::Image {")
-        .expect("the Image arm of consume_gen_events");
-    let image_arm = &base[image_start..(image_start + 6000).min(base.len())];
-    assert!(
-        image_arm.contains("streaming_result(plan, asset_writes)"),
-        "the Image arm must post the FULL result (the fact set just grew by this image)"
-    );
+    let finished_preview = sink.updates[3]
+        .preview
+        .as_ref()
+        .expect("the completed Image update carries its finished thumbnail");
+    assert_eq!(finished_preview.item_index, 0);
+    assert_eq!((finished_preview.current, finished_preview.total), (1, 1));
+    assert!(finished_preview
+        .data_url
+        .starts_with("data:image/jpeg;base64,"));
+    assert_ne!(finished_preview.data_url, step3_preview.data_url);
+    assert_eq!(sink.asset_writes.len(), 1);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -23885,7 +25253,7 @@ impl CheckpointPlanFixture {
                 payload[key] = value.clone();
             }
         }
-        request(payload)
+        bound_request(payload)
     }
 
     /// Install the pose ControlNet overlay into the isolated hub at the pinned revision the lane
@@ -23973,13 +25341,6 @@ fn checkpoint_plan_route_and_legacy_krea_lane_never_both_claim_one_entry() {
     assert_eq!(
         prepared.primary,
         WeightsSource::File(fx.library_dir.join("kreamania.safetensors"))
-    );
-    assert_eq!(
-        prepared.components,
-        vec![(
-            gen_core::BASE_SNAPSHOT_COMPONENT,
-            WeightsSource::Dir(fx.base_tier.clone())
-        )]
     );
     // The spec the route loads is the exact spec the legacy lane builds for the same file + base:
     // primary File + the named base component, nothing else.
@@ -24086,44 +25447,12 @@ fn checkpoint_plan_route_and_legacy_krea_lane_never_both_claim_one_entry() {
     );
     assert!(!sdxl_imported_available(&sdxl, &fx.settings));
 
-    // Mage needs a COMPLETE fine-tuned transformer dir to be claimable at all, so build the exact
-    // fixture its own lane test uses and only then add the plan marker: an entry that this lane
-    // would otherwise claim is the only fixture that can prove the guard, rather than proving the
-    // fixture was unclaimable for some unrelated reason.
-    let mage_dir = tempfile::tempdir().unwrap();
-    let (mage_settings, mage_checkpoint) = mage_finetuned_settings_with_checkpoint(mage_dir.path());
-    let mage_path = mage_checkpoint.to_str().unwrap().to_owned();
-    let mage_entry = |plan_backed: bool| {
-        let mut entry = json!({ "family": "mage-flow", "paths": { "model": mage_path } });
-        if plan_backed {
-            entry["importPlan"] = json!({ "checkpointId": checkpoint_id });
-        }
-        request(json!({
-            "projectId": "p",
-            "model": "finetune_9f3c0a11",
-            "mode": "text_to_image",
-            "modelManifestEntry": entry,
-        }))
-    };
-    assert!(
-        mage_finetuned_available(&mage_entry(false), &mage_settings),
-        "fixture check: without the plan marker this entry IS claimed by the Mage lane"
-    );
-    let mage = mage_entry(true);
-    assert!(
-        prepare_mage_finetuned_transformer(&mage, &mage_settings)
-            .unwrap()
-            .is_none(),
-        "the Mage fine-tuned lane must decline a plan-backed entry"
-    );
-    assert!(!mage_finetuned_available(&mage, &mage_settings));
-
     // `zimage_comfyui_available` is candle-only; its guard sits in the shared
     // `prepare_zimage_comfyui_sources`, pinned here as source text so the macOS lane still proves
     // the guard is live code rather than a comment (`cargo test` cannot link the candle cfg here).
     let zimage_source = include_str!("zimage_comfyui_candle.rs");
     let start = zimage_source
-        .find("pub(super) fn prepare_zimage_comfyui_sources(")
+        .find("fn prepare_zimage_comfyui_sources_with_preflight(")
         .expect("the shared ComfyUI Z-Image source preparation must exist");
     let prepare = &zimage_source[start..start + 1200.min(zimage_source.len() - start)];
     assert!(
@@ -24360,7 +25689,7 @@ fn a_bespoke_plan_source_declines_another_familys_request_and_still_refuses_a_mi
     );
 
     // End to end through the PRODUCTION seam: the reproduced case is served, not fatal.
-    let prepared = prepare_image_route(&krea_entry, &fx.settings)
+    let prepared = prepare_image_route(&execution(&krea_entry), &fx.settings)
         .expect("the reproduced case must not die in route preparation")
         .expect("a plan-backed Hires.fix request is served by the family's own lane");
     assert_eq!(prepared.kind(), ImageRoute::KreaImported);
@@ -24480,7 +25809,7 @@ fn every_plan_backed_krea_request_shape_has_exactly_one_claiming_lane() {
         // the fatal cross-family `family-mismatch` hid behind a green conformance test (review
         // blocker 1), so the assertion now runs where the error can reach it.
         assert!(
-            prepare_image_route(request, &fx.settings)
+            prepare_image_route(&execution(request), &fx.settings)
                 .unwrap_or_else(|error| panic!(
                     "{label}: route preparation must not fail for a plan-backed request: {error}"
                 ))
@@ -24494,7 +25823,7 @@ fn every_plan_backed_krea_request_shape_has_exactly_one_claiming_lane() {
     // above.
     let route_of = |label: &str| {
         let (_, request) = shapes.iter().find(|(name, _)| *name == label).unwrap();
-        prepare_image_route(request, &fx.settings)
+        prepare_image_route(&execution(request), &fx.settings)
             .unwrap_or_else(|error| panic!("{label}: route preparation failed: {error}"))
             .map(|prepared| prepared.kind())
     };
@@ -24959,7 +26288,6 @@ fn the_comfyui_tree_lanes_bespoke_surface_and_migration_table_are_still_live_cod
     for family in [
         "\"krea_2\"",
         "\"sdxl\"",
-        "\"mage-flow\"",
         "\"z-image\"",
         "\"qwen-image\"",
         "\"flux2\"",
@@ -24975,242 +26303,6 @@ fn the_comfyui_tree_lanes_bespoke_surface_and_migration_table_are_still_live_cod
             "the migration table must name {family}, whose row has landed"
         );
     }
-}
-
-/// The tensor surface a Mage-Flow transformer directory is recognized by: exactly the published
-/// twelve `transformer_blocks`, each carrying the Mage-specific modulation and dual-stream MLP
-/// names. The exact block count is load-bearing in `detect_transformer_family` — it is what keeps
-/// the broader Qwen-Image arm from claiming a Mage DiT — so the fixture reproduces it rather than
-/// truncating.
-#[cfg(target_os = "macos")]
-fn mage_flow_entries() -> Vec<(String, &'static str)> {
-    let mut entries = Vec::new();
-    for block in 0..12 {
-        for leaf in [
-            "attn.add_q_proj.weight",
-            "img_mlp.net.0.proj.weight",
-            "txt_mlp.net.0.proj.weight",
-            "img_mod.1.weight",
-            "txt_mod.1.weight",
-        ] {
-            entries.push((format!("transformer_blocks.{block}.{leaf}"), "BF16"));
-        }
-    }
-    entries
-}
-
-/// sc-20644 review blocker 1, REPRODUCED against the Mage-Flow lane end to end.
-///
-/// The reviewer's exact case: a plan-backed `krea_2` entry carrying Hires.fix. The plan route
-/// declines the shape, which offers the request to every other lane, and
-/// `prepare_mage_finetuned_transformer` reached its plan-source resolver for it. That resolver
-/// opened the plan store and compared the PLAN's family (`krea_2`) against the ASKING lane's
-/// (`mage-flow`), raising a FATAL `[checkpoint-plan:family-mismatch]` — which
-/// `prepare_image_route` propagates with `?`, killing a job the Krea lane was about to serve.
-///
-/// Asserted at BOTH levels, because either alone is weaker than it looks: the Mage resolver must
-/// return `Ok(None)` (not raise), and the whole route preparation must reach `KreaImported`. The
-/// second is the one that would have caught this in the first place.
-///
-/// Failing mutation: delete the `checkpoint_plan_entry_routes_to` guard from
-/// `checkpoint_plan_bespoke_primary` — the Mage resolver raises and route preparation dies.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_plan_backed_krea_hires_request_is_declined_by_the_mage_lane_not_fatal() {
-    let fx = CheckpointPlanFixture::new("mage-cross-family", true);
-    let checkpoint_id = fx.compile("kreamania.safetensors", &krea_native_entries());
-    let request = fx.plan_backed_request(
-        &checkpoint_id,
-        json!({ "hiresFix": { "enabled": true, "scale": 1.5 } }),
-    );
-    assert_eq!(
-        request
-            .model_manifest_entry
-            .get("family")
-            .and_then(Value::as_str),
-        Some("krea_2"),
-        "fixture check: the entry declares krea_2, which is what makes this a CROSS-family probe"
-    );
-    assert!(
-        !request_is_checkpoint_plan_backed(&request),
-        "fixture check: the plan route declines Hires.fix, which is what offers this request to          the Mage-Flow lane at all"
-    );
-
-    // The Mage-Flow lane declines rather than raising.
-    assert!(
-        matches!(
-            resolve_plan_backed_mage_finetuned_transformer(&request, &fx.settings),
-            Ok(None)
-        ),
-        "the Mage-Flow plan-source resolver must DECLINE a krea_2 request"
-    );
-    assert!(
-        matches!(
-            prepare_mage_finetuned_transformer(&request, &fx.settings),
-            Ok(None)
-        ),
-        "and so must the lane's whole preparation"
-    );
-
-    // End to end: the job is served by the lane that owns it, not killed in route preparation.
-    let prepared = prepare_image_route(&request, &fx.settings)
-        .expect("route preparation must not fail: this is the reviewer's reproduced crash")
-        .expect("a plan-backed Hires.fix request is served by the Krea lane");
-    assert_eq!(prepared.kind(), ImageRoute::KreaImported);
-}
-
-/// sc-20644 Mage-Flow row — a plan-backed Mage-Flow fine-tune loads from the plan's verified
-/// component DIRECTORY, and its request shapes are single-claimed.
-///
-/// Mage-Flow is the row that proves the seam is shape-general rather than file-shaped: its only
-/// registered dialect is `diffusers` → `TransformerDirectory`, so its plan's primary is a directory
-/// and it uses `checkpoint_plan_bespoke_primary_dir`. It is also the family whose adapter's portable
-/// `family` (`mage_flow`) differs from the spelling a compiled plan records and the adapter registry
-/// is keyed on (`mage-flow`); passing the wrong one answers "no adapter" for a family this backend
-/// binds, which is why `MAGE_FLOW_PLAN_FAMILY` is named and asserted here.
-///
-/// Failing mutations: spell `MAGE_FLOW_PLAN_FAMILY` as `mage_flow`; delete the plan-sourced resolver
-/// call in `prepare_mage_finetuned_transformer`; drop the `is_mage_flow_transformer_dir`
-/// completeness probe from the plan-sourced resolver.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_plan_backed_mage_flow_finetune_loads_from_the_plans_component_directory() {
-    let fx = CheckpointPlanFixture::new("mage-plan-dir", true);
-    let entries = mage_flow_entries();
-    let borrowed: Vec<(&str, &str)> = entries
-        .iter()
-        .map(|(name, dtype)| (name.as_str(), *dtype))
-        .collect();
-    write_tiny_safetensors(
-        &fx.library_dir
-            .join("mage-tune")
-            .join(sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_WEIGHTS_FILE),
-        &borrowed,
-        0x33,
-    );
-    std::fs::write(
-        fx.library_dir
-            .join("mage-tune")
-            .join(sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_CONFIG_FILE),
-        br#"{"_class_name":"MageFlowTransformer2DModel"}"#,
-    )
-    .unwrap();
-    let compiled = fx
-        .store
-        .compile_linked(&fx.root_id, "mage-tune")
-        .expect("fixture check: a complete Mage-Flow transformer directory must compile");
-    let resolved = fx.store.resolve(&compiled.checkpoint_id).unwrap();
-    assert_eq!(
-        resolved.family(),
-        MAGE_FLOW_PLAN_FAMILY,
-        "the spelling a compiled plan records IS the one the lane passes to the adapter registry"
-    );
-
-    let request = request(json!({
-        "projectId": "p",
-        "model": "linked_mage_tune",
-        "prompt": "a fox",
-        "count": 1,
-        "modelManifestEntry": {
-            "id": "linked_mage_tune",
-            "catalogScope": "user",
-            "family": "mage-flow",
-            "importSourceShape": "transformer_directory",
-            "importPlan": { "checkpointId": compiled.checkpoint_id }
-        }
-    }));
-
-    // The plan's DIRECTORY reaches the lane, and the lane pins the two fixed files inside it —
-    // through the same helper the filesystem scan uses, so the two routes cannot pin different
-    // things.
-    let prepared = resolve_plan_backed_mage_finetuned_transformer(&request, &fx.settings)
-        .expect("a plan-backed Mage-Flow entry resolves its directory through the plan")
-        .expect("the row's plan-sourced resolver claims it");
-    assert_eq!(prepared.directory, fx.library_dir.join("mage-tune"));
-    assert_eq!(
-        prepared.weights.loader_path(),
-        fx.library_dir
-            .join("mage-tune")
-            .join(sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_WEIGHTS_FILE)
-    );
-    assert_eq!(
-        prepared.config.loader_path(),
-        fx.library_dir
-            .join("mage-tune")
-            .join(sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_CONFIG_FILE)
-    );
-
-    // Single claim, and the plan route's shared components come from the FAMILY's own resolver.
-    //
-    // This fixture deliberately does NOT install the Mage-Flow base tier, because that is what makes
-    // the next assertion meaningful: the plan route reaches
-    // `resolve_mage_finetuned_components` — the same function the bespoke lane calls — and surfaces
-    // ITS actionable message verbatim, rather than the generic "this runtime cannot supply that
-    // component for that family" it produced before this row. A missing component therefore fails
-    // during PLANNING, with one message, whichever route asked.
-    let plan_refusal = match prepare_checkpoint_plan_sources(&request, &fx.settings) {
-        Err(error) => error.to_string(),
-        Ok(_) => panic!(
-            "t2i on a plan-backed Mage entry is the plan route's, and its base tier is absent, so \
-             it must refuse rather than prepare"
-        ),
-    };
-    assert!(
-        plan_refusal.contains("install the Mage-Flow Base model (bf16) first")
-            && plan_refusal.contains("text_encoder"),
-        "the plan route must surface the family's own component diagnostic: {plan_refusal}"
-    );
-    assert!(
-        matches!(
-            prepare_mage_finetuned_transformer(&request, &fx.settings),
-            Ok(None)
-        ),
-        "and the bespoke lane must decline the request the plan route claimed"
-    );
-
-    // ---- the bespoke surface sc-20651 deletes, pinned BY NAME ------------------------------
-    //
-    // sc-20651 determination — the lane is RETAINED, for the Krea reason plus one of its own. The
-    // shared reason, in full on the Krea row: the deletion condition is "every legacy entry has a
-    // plan", and the selector and address divergences between the import gate and the migration's
-    // candidate gate put two shapes permanently outside it, on top of the retryable refusals (torn
-    // install, drifted bytes, unsupported quant). The Mage-specific reason: a Mage-Flow fine-tune
-    // lives at `<data>/models/finetunes/<loraId>`, OUTSIDE `CheckpointPlanStore::installs_root()`,
-    // so `compile_managed` cannot address it at all — and `resolve_mage_finetuned_components` is a
-    // registered row of the plan route's own `CHECKPOINT_PLAN_FAMILY_COMPONENT_RESOLVERS`, so it can
-    // never be deleted while the plan route serves this family.
-    // Architecture tripwire retained: the behavior above proves the plan directory selection; the
-    // source check uniquely prevents the stream from bypassing its shared admission lifecycle.
-    let source = include_str!("mage_finetuned.rs");
-    for symbol in [
-        "fn resolve_mage_finetuned_transformer(",
-        "if request_is_checkpoint_plan_backed(request) {",
-        "checkpoint_plan_bespoke_primary_dir(request, settings, MAGE_FLOW_PLAN_FAMILY)",
-        "is_mage_flow_transformer_dir(&path)",
-    ] {
-        assert!(
-            source.contains(symbol),
-            "the Mage-Flow bespoke surface sc-20651 DELETES must be live code: {symbol}"
-        );
-    }
-    // The must-OUTLIVE half, separately: `resolve_mage_finetuned_components` is a registered row of
-    // `CHECKPOINT_PLAN_FAMILY_COMPONENT_RESOLVERS`, so a red naming it is the opposite instruction
-    // to a red naming the scan above.
-    let must_outlive = "fn resolve_mage_finetuned_components(";
-    assert!(
-        source.contains(must_outlive),
-        "the Mage-Flow component resolver that must OUTLIVE the deletion is gone: {must_outlive}"
-    );
-    let plan_source_at = source
-        .find("resolve_plan_backed_mage_finetuned_transformer(request, settings)?")
-        .expect("the plan-sourced resolver is reached from the prepare wrapper");
-    let scan_at = source
-        .find("resolve_mage_finetuned_transformer(request, settings)\n}")
-        .expect("the filesystem scan is the fallback");
-    assert!(
-        plan_source_at < scan_at,
-        "the plan source must precede the filesystem scan: a linked entry has nothing to scan"
-    );
 }
 
 /// Populate the isolated Hugging Face cache with the model-agnostic CLIP tokenizer assets — at the
@@ -25293,7 +26385,7 @@ fn every_plan_backed_sdxl_request_shape_has_exactly_one_claiming_lane() {
                 payload[key] = value.clone();
             }
         }
-        request(payload)
+        bound_request(payload)
     };
 
     // The plan route's own availability, and the SDXL lane's two halves (shape gate + a resolvable
@@ -25345,7 +26437,7 @@ fn every_plan_backed_sdxl_request_shape_has_exactly_one_claiming_lane() {
         // `*_available` probes `resolve_image_route` consults turn a production error into
         // `false`, so a request that KILLS the job would read here as "declined" (review major 4).
         assert!(
-            prepare_image_route(request, &fx.settings)
+            prepare_image_route(&execution(request), &fx.settings)
                 .unwrap_or_else(|error| panic!(
                     "{label}: route preparation must not fail for a plan-backed request: {error}"
                 ))
@@ -25355,7 +26447,7 @@ fn every_plan_backed_sdxl_request_shape_has_exactly_one_claiming_lane() {
     }
     let route_of = |label: &str| {
         let (_, request) = shapes.iter().find(|(name, _)| *name == label).unwrap();
-        prepare_image_route(request, &fx.settings)
+        prepare_image_route(&execution(request), &fx.settings)
             .unwrap_or_else(|error| panic!("{label}: route preparation failed: {error}"))
             .map(|prepared| prepared.kind())
     };
@@ -25507,7 +26599,7 @@ fn the_plan_route_admits_through_the_same_mlx_seam_as_the_legacy_krea_lane() {
 
     // The legacy lane's inputs for a plain txt2img job: no conditioning, no hires, no adapters —
     // which is the only shape `prepare_checkpoint_plan_sources` lets onto this route.
-    let legacy = krea_imported_memory_inputs(&request, &[], None, 0);
+    let legacy = krea_imported_memory_inputs(&request, &[], None, 0, None);
     let plan = checkpoint_plan_memory_inputs(
         &request,
         "krea_2_raw",
@@ -25517,7 +26609,10 @@ fn the_plan_route_admits_through_the_same_mlx_seam_as_the_legacy_krea_lane() {
     assert_eq!(plan.count, legacy.count);
     assert_eq!(plan.mode, legacy.mode);
     assert_eq!(plan.overlay, legacy.overlay);
-    assert_eq!(plan.adapter_count, legacy.adapter_count);
+    assert!(
+        plan.overlay.is_none(),
+        "plain request has no provider overlay"
+    );
     assert_eq!(plan.has_reference, legacy.has_reference);
     assert_eq!(plan.reference_count, legacy.reference_count);
     assert_eq!(plan.use_pid, legacy.use_pid);
@@ -25535,14 +26630,14 @@ fn the_plan_route_admits_through_the_same_mlx_seam_as_the_legacy_krea_lane() {
     };
     for marker in [
         "MlxRequestPlan::try_for_spec_and_manifest(",
-        "start_cached_gen_stream_with_request_state(",
-        "crate::mlx_fit_gate::evaluate_request(",
+        "start_cached_gen_stream_with_request_state_using(",
+        "crate::mlx_fit_gate::evaluate_request_with_minimum(",
         "WarmPolicyOnce::new(warm_policy)",
     ] {
         assert!(
             live(marker),
-            "the plan route's MLX arm must reach `{marker}` — the seam the legacy Krea imported \
-             lane uses for the same weights"
+            "the plan route's MLX arm must reach `{marker}` — the injected-loader wrapper of \
+             the same request-state cache transaction used by the legacy Krea imported lane"
         );
     }
     // `start_cached_gen_stream(` is the bare seam, which declines the warm policy outright. The
@@ -26009,16 +27104,20 @@ fn prepare_image_route_on_this_lane(
 ) -> WorkerResult<Option<RoutedImageLane>> {
     #[cfg(target_os = "macos")]
     {
-        Ok(prepare_image_route(request, settings)?.map(|route| {
-            let label = format!("{:?}", route.kind());
-            match route {
-                PreparedImageRoute::CheckpointPlan(sources) => {
-                    RoutedImageLane::CheckpointPlan(sources)
+        Ok(
+            prepare_image_route(&execution(request), settings)?.map(|route| {
+                let label = format!("{:?}", route.kind());
+                match route {
+                    PreparedImageRoute::CheckpointPlan(sources) => {
+                        RoutedImageLane::CheckpointPlan(sources)
+                    }
+                    PreparedImageRoute::KreaImported(sources) => {
+                        RoutedImageLane::KreaImported(sources)
+                    }
+                    _ => RoutedImageLane::Other(label),
                 }
-                PreparedImageRoute::KreaImported(sources) => RoutedImageLane::KreaImported(sources),
-                _ => RoutedImageLane::Other(label),
-            }
-        }))
+            }),
+        )
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -26151,7 +27250,7 @@ fn a_gguf_backed_plan_is_refused_by_container_and_never_reaches_the_safetensors_
         );
     }
 
-    let request = request(json!({
+    let request = bound_request(json!({
         "projectId": "p",
         "model": "linked_communityxl",
         "prompt": "a fox",
@@ -26293,7 +27392,7 @@ fn a_managed_gguf_plan_keeps_the_container_refusal_across_the_unclaimed_refusal_
         );
     }
 
-    let request = request(json!({
+    let request = bound_request(json!({
         "projectId": "p",
         "model": "managed_communityxl",
         "prompt": "a fox",
@@ -26406,16 +27505,13 @@ fn the_plan_route_and_the_legacy_krea_lane_price_the_same_resident_base_tier() {
         .into_sources()
         .expect("the plan route claims it");
     let plan_spec = checkpoint_plan_load_spec(&sources, None).expect("the plan implies a spec");
-    let plan_base = sources
-        .components
-        .iter()
-        .find_map(|(component, source)| match (*component, source) {
-            (gen_core::BASE_SNAPSHOT_COMPONENT, WeightsSource::Dir(dir)) => Some(dir.clone()),
-            _ => None,
-        })
-        .expect("the plan route declares its base snapshot as a directory component");
+    let Some(WeightsSource::Dir(plan_base)) =
+        plan_spec.components.get(gen_core::BASE_SNAPSHOT_COMPONENT)
+    else {
+        panic!("the plan route must declare its base snapshot as a directory component");
+    };
     let plan_companions =
-        imported_base_snapshot_companions(&plan_base, plan_spec.text_encoder.is_some());
+        imported_base_snapshot_companions(plan_base, plan_spec.text_encoder.is_some());
 
     // ---- the LEGACY lane's own answer ------------------------------------------------------
     let legacy_base = resolve_krea_imported_base_tier(&fx.settings)
@@ -26423,7 +27519,7 @@ fn the_plan_route_and_the_legacy_krea_lane_price_the_same_resident_base_tier() {
     let legacy_companions = imported_base_snapshot_companions(&legacy_base, false);
 
     assert_eq!(
-        plan_base, legacy_base,
+        plan_base, &legacy_base,
         "the plan route's declared base-snapshot component and the legacy lane's resident tier must \
          be one directory, or the two lanes are admitted on different floors"
     );
@@ -26455,7 +27551,7 @@ fn the_plan_route_and_the_legacy_krea_lane_price_the_same_resident_base_tier() {
     // are really outside the total.
     assert!(companion_bytes(&plan_companions) > 0);
     assert!(
-        crate::mlx_fit_gate::sum_safetensors_bytes(&plan_base) > companion_bytes(&plan_companions),
+        crate::mlx_fit_gate::sum_safetensors_bytes(plan_base) > companion_bytes(&plan_companions),
         "fixture check: the tier's own transformer carries bytes the floor must be excluding"
     );
 
@@ -26463,8 +27559,9 @@ fn the_plan_route_and_the_legacy_krea_lane_price_the_same_resident_base_tier() {
     // Candle-only, so this first EXECUTES on the windows-candle lane.
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     {
-        let priced = checkpoint_plan_candle_companion_dirs(&sources, &plan_spec)
+        let (priced, auxiliary_bytes) = checkpoint_plan_candle_components(&sources, &plan_spec)
             .expect("the plan route can price every component it declares");
+        assert_eq!(auxiliary_bytes, 0);
         assert_eq!(
             priced, legacy_companions,
             "the plan route's candle floor must price exactly the legacy lane's companion set"
@@ -26635,8 +27732,9 @@ fn write_krea_nvfp4_safetensors(path: &Path) {
 
 /// Feature-end review (sc-11045, epic 11037, major 6) — the DISPATCH half of linked NVFP4 exposure.
 ///
-/// A LINKED copy of a packed NVFP4 checkpoint must be refused a `q4` tier exactly as a managed copy
-/// is. `imported_model_quant` gates on `krea_imported_native_nvfp4`, which reads
+/// A LINKED copy of a packed NVFP4 checkpoint must never receive a load-time `q4` conversion.
+/// Conflicting named tiers are refused; the shared source policy discards legacy bit overrides.
+/// `imported_model_quant` gates on `krea_imported_native_nvfp4`, which reads
 /// `imported_entry_source_codec` off the manifest entry — and until sc-11045 that answered `None`
 /// for every linked entry, because only the managed import branch stamped `importQuantFormat`. The
 /// guard was therefore off for linked copies, and `Quant::Q4` (or `mlxQuantize: 4`) could be handed
@@ -26708,7 +27806,6 @@ fn a_linked_packed_nvfp4_checkpoint_cannot_be_dispatched_at_a_q4_tier() {
         json!({ "quantTier": "q8" }),
         json!({ "quant": "q4" }),
         json!({ "quantTier": "bf16" }),
-        json!({ "mlxQuantize": 4 }),
     ] {
         let error = imported_model_quant(&request_with(advanced.clone()), &descriptor, "Linked")
             .expect_err("packed NVFP4 bytes accept no other tier");
@@ -26721,6 +27818,20 @@ fn a_linked_packed_nvfp4_checkpoint_cannot_be_dispatched_at_a_q4_tier() {
              provider's advertised-tier check: {message}"
         );
     }
+
+    // A legacy bit count is ignored by shared fixed-source binding, so it cannot select Q4.
+    let legacy = request_with(json!({ "mlxQuantize": 4 }));
+    assert_eq!(legacy.resolved_quant_bits(), None);
+    let native_quant = descriptor
+        .capabilities
+        .supported_quants
+        .contains(&gen_core::Quant::Nvfp4)
+        .then_some(gen_core::Quant::Nvfp4);
+    assert_eq!(
+        imported_model_quant(&legacy, &descriptor, "Linked")
+            .expect("legacy bits retain the verified source's packing"),
+        (native_quant, None)
+    );
 
     // The NEGATIVE CONTROL, and the named mutation made permanent: the SAME compile, the SAME
     // request, stamped with NO classification is exactly what an unstamped linked entry was before
@@ -26772,6 +27883,60 @@ fn a_linked_packed_nvfp4_checkpoint_cannot_be_dispatched_at_a_q4_tier() {
             assert_eq!(quant, Some(gen_core::Quant::Nvfp4), "{advanced}");
             assert_eq!(bits, None, "{advanced}: a packed tier is never a bit count");
         }
+    }
+}
+
+/// SW-7184: the imported-checkpoint loader honors the legacy `advanced.quant` after `quantTier`,
+/// and admission (`requested_runtime_variant`) reads it in that same slot, so the two name one tier
+/// even when `advanced.mlxQuantize` names another.
+#[cfg(native_lane)]
+#[test]
+fn imported_legacy_quant_is_the_tier_admission_selects() {
+    use sceneworks_core::model_artifacts::artifact_selection::requested_runtime_variant;
+    let descriptor = crate::inference_runtime::imported_model_descriptor(
+        "krea_2",
+        gen_core::ImportedModelSource::TransformerFile,
+        gen_core::ImportedModelOperation::Generate,
+    )
+    .expect("fixture check: this backend binds krea_2 transformer-file generation");
+    for (advanced, admitted, quant) in [
+        (
+            json!({"quant": "q8", "mlxQuantize": 4}),
+            "q8",
+            gen_core::Quant::Q8,
+        ),
+        (
+            json!({"quant": "q4", "mlxQuantize": 8}),
+            "q4",
+            gen_core::Quant::Q4,
+        ),
+        (
+            json!({"quantTier": "q4", "quant": "q8"}),
+            "q4",
+            gen_core::Quant::Q4,
+        ),
+    ] {
+        let payload = json!({
+            "projectId": "p",
+            "model": "imported_krea",
+            "prompt": "a fox",
+            "count": 1,
+            "advanced": advanced,
+            "modelManifestEntry": {
+                "id": "imported_krea",
+                "type": "image",
+                "family": "krea_2",
+                "importSourceShape": "transformer_file",
+            },
+        });
+        assert_eq!(
+            requested_runtime_variant(payload.as_object().unwrap()).as_deref(),
+            Some(admitted),
+            "{advanced}"
+        );
+        let (loaded, _) = imported_model_quant(&request(payload), &descriptor, "Imported")
+            .unwrap_or_else(|error| panic!("{advanced}: {error}"));
+        assert_eq!(loaded, Some(quant), "{advanced}");
     }
 }
 
@@ -26889,6 +28054,156 @@ fn a_linked_and_a_managed_sdxl_checkpoint_take_one_route_and_get_one_load_spec_s
     assert_ne!(linked_spec.weights, managed_spec.weights);
 }
 
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[tokio::test]
+async fn candle_checkpoint_plan_prices_fused_sdxl_tokenizer_members() {
+    use super::checkpoint_plan::prepare_checkpoint_plan_candle_floor;
+
+    let mut fx = CheckpointPlanFixture::new("sdxl-component-floor", false);
+    fx.settings.backend_candle_enabled = true;
+    let checkpoint_id = fx.compile("communityxl.safetensors", &sdxl_fused_entries());
+    let request = bound_request(json!({
+        "projectId": "p",
+        "model": "linked_communityxl",
+        "prompt": "a fox",
+        "modelManifestEntry": {
+            "id": "linked_communityxl",
+            "catalogScope": "user",
+            "family": "sdxl",
+            "importSourceShape": "fused_checkpoint",
+            "importPlan": { "checkpointId": checkpoint_id }
+        }
+    }));
+    let prepare = || prepare_candle_image_route(&request, &fx.settings);
+    assert!(matches!(
+        prepare(),
+        Err(WorkerError::InvalidPayload(message))
+            if message.contains("[checkpoint-plan:missing-component]")
+                && message.contains("tokenizer.json")
+    ));
+
+    install_sdxl_clip_tokenizer_assets(&fx.settings);
+    let staging = fx.settings.data_dir.join("cache/sdxl-imported-components");
+    let clip_l = staging.join("clip-l");
+    let clip_bigg = staging.join("clip-bigg");
+    std::fs::create_dir_all(&clip_l).unwrap();
+    std::fs::write(clip_l.join("unrelated.safetensors"), b"unused weights").unwrap();
+    let PreparedCandleImageRoute::CheckpointPlan(sources) = prepare().unwrap().unwrap() else {
+        panic!("the Candle dispatcher must select the shared checkpoint plan");
+    };
+
+    let spec = checkpoint_plan_load_spec(&sources, None).expect("mixed sources prepare");
+    let primary = fx.library_dir.join("communityxl.safetensors");
+    assert_eq!(spec.weights, WeightsSource::File(primary.clone()));
+    assert_eq!(
+        spec.components,
+        std::collections::BTreeMap::from([
+            (
+                "tokenizer_clip_l".to_owned(),
+                WeightsSource::Dir(clip_l.clone())
+            ),
+            (
+                "tokenizer_clip_bigg".to_owned(),
+                WeightsSource::Dir(clip_bigg.clone())
+            ),
+        ])
+    );
+    let primary_bytes = std::fs::metadata(&primary).unwrap().len();
+    let clip_l_file = clip_l.join("tokenizer.json");
+    let clip_bigg_file = clip_bigg.join("tokenizer.json");
+    let tokenizer_bytes = std::fs::metadata(&clip_l_file).unwrap().len()
+        + std::fs::metadata(&clip_bigg_file).unwrap().len();
+    assert!(tokenizer_bytes > 0);
+    assert_eq!(spec.prepared_file_pins().len(), 3);
+    let floor = prepare_checkpoint_plan_candle_floor(&request.model, &fx.settings, &sources, &spec)
+        .expect("the production cached floor prices both tokenizer files");
+    assert_eq!(floor.source_floor_bytes(), primary_bytes + tokenizer_bytes);
+    assert_eq!(floor.reclaimable_weight_bytes(), primary_bytes);
+
+    // A component directory alone does not identify the members the provider actually reads.
+    let mut unbound = LoadSpec::new(spec.weights.clone())
+        .with_component("tokenizer_clip_l", WeightsSource::Dir(clip_l))
+        .with_component("tokenizer_clip_bigg", WeightsSource::Dir(clip_bigg));
+    unbound
+        .prepare_file_sources()
+        .expect("only the primary File pins");
+    assert!(matches!(
+        prepare_checkpoint_plan_candle_floor(&request.model, &fx.settings, &sources, &unbound),
+        Err(WorkerError::InvalidPayload(message))
+            if message.contains("[checkpoint-plan:unpriceable-component]")
+                && message.contains("tokenizer_clip_l")
+    ));
+
+    std::fs::remove_file(clip_bigg_file).unwrap();
+    assert!(
+        prepare_checkpoint_plan_candle_floor(&request.model, &fx.settings, &sources, &spec)
+            .is_err(),
+        "a stale member pin cannot inherit the floor of the prepared source"
+    );
+    assert!(matches!(
+        prepare().expect("retry restages the pinned tokenizer from cache"),
+        Some(PreparedCandleImageRoute::CheckpointPlan(_))
+    ));
+}
+
+#[cfg(all(
+    any(unix, windows),
+    not(target_os = "macos"),
+    feature = "backend-candle"
+))]
+#[test]
+fn candle_checkpoint_plan_refuses_a_tokenizer_destination_outside_app_data() {
+    let mut fx = CheckpointPlanFixture::new("sdxl-component-escape", false);
+    fx.settings.backend_candle_enabled = true;
+    install_sdxl_clip_tokenizer_assets(&fx.settings);
+    let checkpoint_id = fx.compile("communityxl.safetensors", &sdxl_fused_entries());
+    let staging = fx
+        .settings
+        .data_dir
+        .join("cache")
+        .join("sdxl-imported-components");
+    std::fs::create_dir_all(&staging).unwrap();
+    let outside = fx._library.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let escaped = staging.join("clip-l");
+    #[cfg(windows)]
+    assert!(std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&escaped)
+        .arg(&outside)
+        .status()
+        .unwrap()
+        .success());
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &escaped).unwrap();
+
+    let request = bound_request(json!({
+        "projectId": "p",
+        "model": "linked_communityxl",
+        "prompt": "a fox",
+        "modelManifestEntry": {
+            "id": "linked_communityxl",
+            "catalogScope": "user",
+            "family": "sdxl",
+            "importSourceShape": "fused_checkpoint",
+            "importPlan": { "checkpointId": checkpoint_id }
+        }
+    }));
+    let result = prepare_candle_image_route(&request, &fx.settings);
+    #[cfg(windows)]
+    std::fs::remove_dir(escaped).unwrap();
+    #[cfg(unix)]
+    std::fs::remove_file(escaped).unwrap();
+    assert!(matches!(
+        result,
+        Err(WorkerError::InvalidPayload(message))
+            if message.contains("[checkpoint-plan:unpriceable-component]")
+                && message.contains("tokenizer_clip_l")
+                && message.contains("path escapes its root")
+    ));
+    assert_eq!(std::fs::read_dir(outside).unwrap().count(), 0);
+}
+
 /// Scope addition 12(a) / E4 — a PRE-EPIC manifest entry still resolves the route it always did.
 ///
 /// The migration promise of epic 20398 is that a user model imported before the epic — an entry
@@ -26913,7 +28228,7 @@ fn a_pre_epic_imported_entry_with_no_import_plan_resolves_the_route_it_always_di
         &krea_native_entries(),
         0x5a,
     );
-    let legacy = request(json!({
+    let legacy = bound_request(json!({
         "projectId": "p",
         "model": "imported_kreamania",
         "prompt": "a fox",
@@ -26930,7 +28245,7 @@ fn a_pre_epic_imported_entry_with_no_import_plan_resolves_the_route_it_always_di
         "fixture check: this is the pre-epic entry shape — no importPlan key at all"
     );
 
-    let prepared = prepare_image_route(&legacy, &fx.settings)
+    let prepared = prepare_image_route(&execution(&legacy), &fx.settings)
         .expect("a pre-epic entry must not be refused by the plan route")
         .expect("a pre-epic entry still has a route");
     assert_eq!(
@@ -27124,14 +28439,14 @@ fn the_candle_route_claims_a_plan_backed_entry_and_leaves_a_pre_epic_entry_on_it
         WeightsSource::File(fx.library_dir.join("kreamania.safetensors")),
         "the candle arm loads the plan's own verified layer, not a scanned install"
     );
-    assert_eq!(
-        sources.components,
-        vec![(
-            gen_core::BASE_SNAPSHOT_COMPONENT,
-            WeightsSource::Dir(fx.base_tier.clone())
-        )]
-    );
     let spec = checkpoint_plan_load_spec(&sources, None).expect("the plan implies a spec");
+    assert_eq!(
+        spec.components,
+        std::collections::BTreeMap::from([(
+            gen_core::BASE_SNAPSHOT_COMPONENT.to_owned(),
+            WeightsSource::Dir(fx.base_tier.clone())
+        )])
+    );
     assert_eq!(
         spec.weights,
         WeightsSource::File(fx.library_dir.join("kreamania.safetensors"))
@@ -27435,7 +28750,7 @@ fn a_linked_flux2_tree_loads_the_plans_dit_and_refuses_a_layer_the_lane_would_ig
         .expect("the bespoke FLUX.2 lane claims a plan-backed tree");
     let (spec, _snapshot) = flux2_comfyui_candle::prepare_flux2_comfyui_load_spec_for_request(
         paths,
-        flux2_comfyui_candle::FLUX2_COMFYUI_DEFAULT_QUANT,
+        Some(flux2_comfyui_candle::FLUX2_COMFYUI_DEFAULT_QUANT),
         &req,
         &fx.settings,
         flux2_comfyui_candle::FLUX2_COMFYUI_CANDLE_ENGINE,
@@ -27671,16 +28986,10 @@ fn checkpoint_plan_sources_declared_components_from_the_plans_own_layers() {
 #[test]
 fn checkpoint_plan_family_truth_is_read_from_the_registered_adapter() {
     let id = "linked/root-test/x";
-    // The three families the MLX catalog registers adapters for, and the source shape each one's
-    // dialect table declares. The shapes differ (a single DiT file, a fused LDM checkpoint, a
-    // diffusers component directory), which is exactly why the route must not guess.
+    // Krea and SDXL exercise distinct source shapes declared by the registered dialects.
     for (family, expected) in [
         ("krea_2", gen_core::ImportedModelSource::TransformerFile),
         ("sdxl", gen_core::ImportedModelSource::FusedCheckpoint),
-        (
-            "mage-flow",
-            gen_core::ImportedModelSource::TransformerDirectory,
-        ),
     ] {
         let adapter = checkpoint_plan_adapter(family, id)
             .unwrap_or_else(|error| panic!("{family} must have a registered adapter: {error}"));
@@ -27693,15 +29002,16 @@ fn checkpoint_plan_family_truth_is_read_from_the_registered_adapter() {
             .unwrap_or_else(|error| panic!("{family} declares MLX eligible: {error}"));
     }
 
-    // A family this build registers no adapter for refuses BY NAME during planning, rather than
-    // reaching a loader or falling through to the procedural stub (E7).
-    let unknown = checkpoint_plan_adapter("wan-video", id)
-        .expect_err("an unregistered family must refuse, not resolve");
-    let message = unknown.to_string();
-    assert!(
-        message.contains("[checkpoint-plan:no-adapter-binding]") && message.contains("wan-video"),
-        "{message}"
-    );
+    // Retired and unregistered families are named in the refusal before any loader is reached.
+    for family in ["mage-flow", "wan-video"] {
+        let error = checkpoint_plan_adapter(family, id)
+            .expect_err("a family without a registered adapter must be refused");
+        let message = error.to_string();
+        assert!(
+            message.contains("[checkpoint-plan:no-adapter-binding]") && message.contains(family),
+            "{family}: {message}"
+        );
+    }
 
     // Backend eligibility is the ADAPTER's declaration, not "did a provider happen to bind". Today
     // every registered adapter declares the backend it was registered on, so the refusing case is
@@ -28070,11 +29380,11 @@ async fn checkpoint_plan_route_mlx_gpu_parity() {
         .expect("legacy DiT resolves");
     let base = resolve_krea_imported_base_tier(&settings).expect("resident Krea 2 Turbo bf16 base");
     assert_eq!(
-        prepared.components,
-        vec![(
-            gen_core::BASE_SNAPSHOT_COMPONENT,
+        plan_spec.components,
+        std::collections::BTreeMap::from([(
+            gen_core::BASE_SNAPSHOT_COMPONENT.to_owned(),
             WeightsSource::Dir(base.clone())
-        )],
+        )]),
         "both routes pair the DiT with the same resident base tier"
     );
     let mut legacy_spec = LoadSpec::new(WeightsSource::File(legacy_dit.clone())).with_component(
@@ -28112,7 +29422,7 @@ async fn checkpoint_plan_route_mlx_gpu_parity() {
         let prompt_request = make_req();
         let out_dir = out_dir.clone();
         Box::pin(async move {
-            mlx_rs::memory::clear_cache();
+            crate::inference_runtime::mlx::clear_cache();
             let started = std::time::Instant::now();
             let memory_plan = crate::mlx_fit_gate::MlxRequestPlan::try_for_spec_and_manifest(
                 "krea_2_turbo",
@@ -28180,7 +29490,7 @@ async fn checkpoint_plan_route_mlx_gpu_parity() {
                 started.elapsed().as_secs_f64(),
                 png.display()
             );
-            mlx_rs::memory::clear_cache();
+            crate::inference_runtime::mlx::clear_cache();
             (image, sha)
         })
     };
@@ -28190,7 +29500,7 @@ async fn checkpoint_plan_route_mlx_gpu_parity() {
         "legacy_krea_imported",
         legacy_spec,
         legacy_request.clone(),
-        krea_imported_memory_inputs(&legacy_request, &[], None, 0),
+        krea_imported_memory_inputs(&legacy_request, &[], None, 0, None),
     )
     .await;
     let (plan_image, plan_sha) = render(
@@ -28304,7 +29614,7 @@ fn an_approved_root_becomes_a_selectable_plan_backed_model_through_the_import_st
     payload["modelManifestEntry"] = Value::Object(entry);
     let request = request(payload);
 
-    let prepared = prepare_image_route(&request, &fx.settings)
+    let prepared = prepare_image_route(&execution(&request), &fx.settings)
         .expect("route preparation succeeds")
         .expect("a plan-backed entry is claimed by a route");
     assert_eq!(
@@ -28356,7 +29666,7 @@ fn relinking_a_moved_library_restores_the_route_without_touching_the_manifest_en
     payload["modelManifestEntry"] = Value::Object(entry);
     let request = request(payload);
     assert_eq!(
-        prepare_image_route(&request, &fx.settings)
+        prepare_image_route(&execution(&request), &fx.settings)
             .unwrap()
             .map(|route| route.kind()),
         Some(ImageRoute::CheckpointPlan)
@@ -28377,7 +29687,7 @@ fn relinking_a_moved_library_restores_the_route_without_touching_the_manifest_en
 
     // Now the route refuses LOUDLY with the plan store's typed diagnostic rather than silently
     // falling through to another lane or the stub.
-    let error = match prepare_image_route(&request, &fx.settings) {
+    let error = match prepare_image_route(&execution(&request), &fx.settings) {
         Err(error) => error.to_string(),
         Ok(route) => panic!(
             "a plan-backed entry whose source is gone is a refusal, not a route miss (got {:?})",
@@ -28399,7 +29709,7 @@ fn relinking_a_moved_library_restores_the_route_without_touching_the_manifest_en
     // Relink the SAME root id at the library's new home: selectable again, same entry, no
     // recompile, and the plan's layer now resolves under the new directory.
     fx.store.relink_root(&fx.root_id, &moved_dir).unwrap();
-    let prepared = prepare_image_route(&request, &fx.settings)
+    let prepared = prepare_image_route(&execution(&request), &fx.settings)
         .unwrap()
         .expect("the relinked checkpoint is selectable again");
     assert_eq!(prepared.kind(), ImageRoute::CheckpointPlan);
@@ -28452,6 +29762,7 @@ fn the_linked_import_stamp_carries_the_plan_identity_and_no_install_path() {
                 layer_count: 1,
                 layer_roles: vec!["dit".to_owned()],
                 semantic_digest: semantic_digest.clone(),
+                size_bytes: None,
             },
         },
         plan: ImportPlanV1 {
@@ -28543,7 +29854,7 @@ fn a_managed_entry_keeps_its_bespoke_lane_for_shapes_the_plan_route_does_not_ser
                 payload[key] = value.clone();
             }
         }
-        request(payload)
+        bound_request(payload)
     };
 
     // Plain text-to-image: the plan route owns it, and the bespoke lane declines.
@@ -28687,7 +29998,7 @@ fn a_managed_entry_keeps_its_bespoke_lane_for_shapes_the_plan_route_does_not_ser
             ("context_refiner.0.attention.qkv.weight", "BF16"),
         ],
     );
-    let zimage_managed = request(json!({
+    let zimage_managed = bound_request(json!({
         "projectId": "p",
         "model": "managed_zimage",
         "prompt": "a fox",
@@ -28720,7 +30031,7 @@ fn a_managed_entry_keeps_its_bespoke_lane_for_shapes_the_plan_route_does_not_ser
         !krea_imported_available(&zimage_managed, &fx.settings),
         "premise: the krea lane must not claim a z-image entry"
     );
-    let message = match prepare_image_route(&zimage_managed, &fx.settings) {
+    let message = match prepare_image_route(&execution(&zimage_managed), &fx.settings) {
         Err(WorkerError::InvalidPayload(message)) => message,
         Err(other) => panic!("expected InvalidPayload, got {other:?}"),
         Ok(None) => panic!(
@@ -28933,8 +30244,8 @@ fn sdxl_bespoke_routes_preserve_ordered_adapters_and_hires_context_identity() {
         "certification must reach admission as `additional_artifacts_certified`"
     );
     assert!(detail.contains("detail_memory_receipt.as_ref()"));
-    assert!(detail.contains("raw_adapter_settings[\"memoryStrategy\"]"));
-    assert!(detail.contains("raw_adapter_settings[\"memoryEvidenceRevision\"]"));
+    assert!(detail.contains("stamp_memory_strategy_rung("));
+    assert!(detail.contains("\"memoryEvidenceRevision\""));
     assert!(!detail.contains("packed/request-quantized detail is not supported"));
     assert!(render.contains("context.mode = if reference_count == 0"));
     let mode_call = base
@@ -28943,20 +30254,31 @@ fn sdxl_bespoke_routes_preserve_ordered_adapters_and_hires_context_identity() {
         .1
         .split_once(");")
         .expect("shared mode mapper call must terminate")
-        .0;
+        .0
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace(" .", ".");
     // rustfmt may wrap this call without changing its executed family/reference identity.
     // Keep the complete argument/branch contract, not independent tokens from unrelated code.
     let reference_mode_contract = |call: &str| {
-        call.split_whitespace().collect::<Vec<_>>().join(" ")
-            == "engine_id, if flux3_references.is_some() { \"edit_image\" } else { &request.mode },"
+        call == concat!(
+            "engine_id, if flux3_references.is_some() || ",
+            "dev_inputs.as_ref().is_some_and(|v| !v.geometry.references.is_empty()) ",
+            "{ \"edit_image\" } else { &request.mode },"
+        )
     };
     assert!(
-        reference_mode_contract(mode_call),
-        "actual FLUX3 references select edit_image; every other family preserves authored mode"
+        reference_mode_contract(&mode_call),
+        "FLUX3 and Ideogram references select edit_image; other requests preserve authored mode"
     );
     for (required, mutation) in [
         ("engine_id,", "\"sdxl\","),
         ("flux3_references.is_some()", "false"),
+        (
+            "dev_inputs.as_ref().is_some_and(|v| !v.geometry.references.is_empty())",
+            "false",
+        ),
         ("\"edit_image\"", "\"text_to_image\""),
         ("&request.mode", "\"edit_image\""),
     ] {
@@ -28967,7 +30289,6 @@ fn sdxl_bespoke_routes_preserve_ordered_adapters_and_hires_context_identity() {
             "the actual normalized guard must reject changing {required}"
         );
     }
-    assert!(reference_mode_contract(mode_call));
     assert!(base.contains("let shared_admission_mode = if hires_fix.is_some()"));
     assert!(base.contains("let first_pass_shared_memory = if hires_fix.is_some()"));
     assert!(base.contains("| \"sdxl\""));
@@ -29012,7 +30333,7 @@ fn candle_receipt_authority_is_family_agnostic_and_compared_after_cache_rebindin
     );
 
     let closure = body
-        .split_once("start_cached_gen_stream_with_request_state_using(")
+        .split_once("start_cached_gen_stream_with_request_state_using_prepared(")
         .expect("generate_candle_stream no longer opens a cached generator closure")
         .1;
     let bind = closure
@@ -29045,16 +30366,14 @@ fn candle_receipt_authority_is_family_agnostic_and_compared_after_cache_rebindin
 #[test]
 fn the_guard_resident_base_table_mirrors_the_checkpoint_plan_family_tables() {
     use crate::external_library_runtime::{ResidentBaseShape, PLAN_BACKED_RESIDENT_BASE_MODELS};
+    use sceneworks_core::model_artifacts::artifact_selection::{
+        model_download, selected_resident_base_closure_for_row,
+    };
     use std::collections::BTreeSet;
 
     let plan_families: BTreeSet<&str> = CHECKPOINT_PLAN_RESIDENT_BASE_TIERS
         .iter()
         .map(|(family, _)| *family)
-        .chain(
-            CHECKPOINT_PLAN_FAMILY_COMPONENT_RESOLVERS
-                .iter()
-                .map(|(family, _)| *family),
-        )
         .collect();
     let guard_families: BTreeSet<&str> = PLAN_BACKED_RESIDENT_BASE_MODELS
         .iter()
@@ -29100,7 +30419,9 @@ fn the_guard_resident_base_table_mirrors_the_checkpoint_plan_family_tables() {
                     );
                 match row.shape {
                     // The route opens the base's own tier: its PRIMARY row must survive.
-                    ResidentBaseShape::FullTier => !co_requisite,
+                    ResidentBaseShape::FullTier | ResidentBaseShape::KreaImportedCompanions => {
+                        !co_requisite
+                    }
                     // The route opens only declared components: a co-requisite row at this tier
                     // must survive, and it is the only thing the guard's closure will name.
                     ResidentBaseShape::ComponentsOnly => {
@@ -29119,6 +30440,38 @@ fn the_guard_resident_base_table_mirrors_the_checkpoint_plan_family_tables() {
                 row.tier,
                 row.family
             );
+            if row.shape == ResidentBaseShape::KreaImportedCompanions {
+                let companions =
+                    selected_resident_base_closure_for_row(&entry, row.tier, row.shape, platform)
+                        .expect("guard projects the Krea companion closure");
+                let download = model_download(&companions).expect("Krea companion download");
+                let files = download["files"]
+                    .as_array()
+                    .expect("Krea companion selectors");
+                for selector in [
+                    "transformer/config.json",
+                    "text_encoder/*",
+                    "vae/*",
+                    "tokenizer/*",
+                ] {
+                    let selector = format!("{}/{selector}", row.tier);
+                    assert!(
+                        files.iter().any(|file| file.as_str() == Some(&selector)),
+                        "Krea companion closure on {platform} omitted {selector}"
+                    );
+                }
+                let transformer = format!("{}/transformer/", row.tier);
+                let transformer_files: Vec<&str> = files
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .filter(|file| file.starts_with(&transformer))
+                    .collect();
+                assert_eq!(
+                    transformer_files,
+                    [format!("{transformer}config.json")],
+                    "the imported checkpoint owns the transformer weights on {platform}"
+                );
+            }
         }
     }
 
@@ -29146,51 +30499,7 @@ fn the_guard_resident_base_table_mirrors_the_checkpoint_plan_family_tables() {
          {KREA_IMPORTED_BASE_TIER} — the repository the imported route's resolver reads"
     );
 
-    let mage = PLAN_BACKED_RESIDENT_BASE_MODELS
-        .iter()
-        .find(|row| row.family == "mage-flow")
-        .expect("mage-flow row");
-    assert_eq!(mage.base_model_id, MAGE_FINETUNED_BASE_MODEL);
-    assert_eq!(mage.tier, MAGE_FINETUNED_COMPONENT_TIER);
-
-    // And the SHAPE is not free-form: it says which of the base entry's repositories the family's
-    // route opens, which is exactly what the family's presence in one plan table or the other
-    // already declares. A `base-snapshot` family resolves a whole tier DIRECTORY
-    // (`resolve_krea_imported_base_tier` → `WeightsSource::Dir`); a component-resolver family
-    // resolves named components out of a co-requisite repo and never opens the base's own primary
-    // (`resolve_mage_finetuned_components` → `resolve_co_requisites_for_tier`). Getting this
-    // backwards is silent: pass 3 is all-or-nothing across a model's pairs, so an over-wide
-    // closure stops the components being served instead of erroring.
-    for row in PLAN_BACKED_RESIDENT_BASE_MODELS {
-        let in_base_tiers = CHECKPOINT_PLAN_RESIDENT_BASE_TIERS
-            .iter()
-            .any(|(family, _)| *family == row.family);
-        let in_component_resolvers = CHECKPOINT_PLAN_FAMILY_COMPONENT_RESOLVERS
-            .iter()
-            .any(|(family, _)| *family == row.family);
-        let expected = if in_base_tiers {
-            ResidentBaseShape::FullTier
-        } else {
-            assert!(
-                in_component_resolvers,
-                "family {:?} is in neither plan table, which the set equality above should have \
-                 caught",
-                row.family
-            );
-            ResidentBaseShape::ComponentsOnly
-        };
-        assert_eq!(
-            row.shape,
-            expected,
-            "family {:?} is registered in {}, so its resident base is {expected:?}",
-            row.family,
-            if in_base_tiers {
-                "CHECKPOINT_PLAN_RESIDENT_BASE_TIERS"
-            } else {
-                "CHECKPOINT_PLAN_FAMILY_COMPONENT_RESOLVERS"
-            }
-        );
-    }
+    assert_eq!(krea.shape, ResidentBaseShape::KreaImportedCompanions);
 }
 
 /// sc-22667 (epic 22657 feature-end round, E4/E7) wiring of the Krea 2 Turbo lane in
@@ -29213,6 +30522,9 @@ fn candle_stream_emits_the_krea_ladder_selection() {
         .matches("crate::vram_gate::krea_turbo_fit_with_runtime(")
         .count()
         + stream
+            .matches("crate::vram_gate::krea_turbo_fit_with_runtime_and_pag(")
+            .count()
+        + stream
             .matches("crate::vram_gate::krea_turbo_smaller_fit_with_runtime(")
             .count();
     assert!(gate_calls >= 2, "the Krea gate is consulted in the stream");
@@ -29222,6 +30534,7 @@ fn candle_stream_emits_the_krea_ladder_selection() {
         .filter(|(at, _)| {
             let call = &stream[*at..];
             call.starts_with("crate::vram_gate::krea_turbo_fit_with_runtime(")
+                || call.starts_with("crate::vram_gate::krea_turbo_fit_with_runtime_and_pag(")
                 || call.starts_with("crate::vram_gate::krea_turbo_smaller_fit_with_runtime(")
         })
         .filter(|(at, _)| {
@@ -29308,10 +30621,10 @@ fn candle_stream_emits_the_ladder_selection_and_charges_the_reserve_from_the_raw
         .find("emit_event(\"image_memory_strategy_selected\"")
         .expect("emission");
     let receipt_branch = selection_block
-        .find("if receipt_priced_route {")
+        .find("if receipt_priced_route || ideogram46_receipt.is_some() {")
         .expect("receipt-priced branch");
     assert!(
-        receipt_branch < emit_at,
+        receipt_branch < emit_at && selection_block[receipt_branch..emit_at].contains("} else {"),
         "the emission belongs to the non-receipt-priced else-branch: receipt-priced families \
          emit their own exact-receipt event after the load"
     );
@@ -29338,8 +30651,9 @@ fn candle_stream_emits_the_ladder_selection_and_charges_the_reserve_from_the_raw
     );
     // Exactly one final-pass branch runs: the legacy priced twin for no references, or the
     // reference-aware twin. The optional hires first pass remains the plain selection.
-    assert!(stream
-        .contains("let shared_memory = if let Some(references) = flux3_references.as_ref() {"));
+    assert!(stream.contains(
+        "let shared_memory = if reference_resources.is_some() || ideogram_demand.is_some() {"
+    ));
     // Per-tier preflight also uses the shared selector before generation-memory construction.
     // This guard concerns the final render pass and its independent Hires first pass.
     let render_selectors = stream
@@ -29350,11 +30664,16 @@ fn candle_stream_emits_the_ladder_selection_and_charges_the_reserve_from_the_raw
         .match_indices("crate::candle_memory_strategy::evaluate_shared_image(")
         .count()
         + render_selectors
-            .match_indices("crate::candle_memory_strategy::evaluate_shared_image_priced(")
+            .match_indices("crate::candle_memory_strategy::evaluate_shared_image_priced_and_pag(")
             .count()
         + render_selectors
             .match_indices(
-                "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources(",
+                "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag(",
+            )
+            .count()
+        + render_selectors
+            .match_indices(
+                "crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(",
             )
             .count();
     assert_eq!(
@@ -29806,6 +31125,81 @@ fn write_upscaled_asset_without_a_plane_still_writes_rgb() {
     assert_eq!(decoded.to_rgb8().as_raw(), upscaled.as_raw());
 }
 
+/// Codex review of PR #3379 (4559512305): the Candle FLUX.1 packed selector reads the verified
+/// binding's frozen tier when the request names none, and both capability downtiers (Candle and
+/// MLX) keep a bound tier instead of stepping down to an installed sibling the guard never
+/// verified. Malformed explicit values are still refused. Portable cores; they run everywhere.
+#[cfg(native_lane)]
+#[test]
+fn image_tier_selectors_honor_the_frozen_tier_and_refuse_malformed_values() {
+    let advanced = |value: Value| value.as_object().unwrap().clone();
+    let bound_q8 = advanced(json!({"__portableBoundTier": "q8"}));
+    let unselected = advanced(json!({}));
+    assert_eq!(
+        crate::image_jobs::artifact_resolution::candle_flux1_packed_tier_key(&unselected),
+        Some("q4")
+    );
+    assert_eq!(
+        crate::image_jobs::artifact_resolution::candle_flux1_packed_tier_key(&bound_q8),
+        Some("q8")
+    );
+    assert_eq!(
+        crate::image_jobs::artifact_resolution::candle_flux1_packed_tier_key(&advanced(
+            json!({"mlxQuantize": "x", "__portableBoundTier": "q8"})
+        )),
+        None
+    );
+    assert!(crate::image_jobs::candle::candle_tier_pick_is_exact(
+        "z_image_turbo",
+        &bound_q8
+    ));
+    assert!(!crate::image_jobs::candle::candle_tier_pick_is_exact(
+        "z_image_turbo",
+        &unselected
+    ));
+    assert!(crate::image_jobs::mlx::mlx_tier_pick_is_exact(&bound_q8));
+    assert!(!crate::image_jobs::mlx::mlx_tier_pick_is_exact(&unselected));
+
+    // An explicit `null` keeps each selector's original meaning and never takes the bound tier.
+    let null_with_binding = advanced(json!({"mlxQuantize": null, "__portableBoundTier": "q8"}));
+    assert_eq!(
+        crate::image_jobs::artifact_resolution::candle_flux1_packed_tier_key(&null_with_binding),
+        Some("q4"),
+        "FLUX.1 packed reads null as no tier named: the q4 default"
+    );
+    // A frozen tier is always exact, whatever else the request carries.
+    for model in ["flux_dev", "z_image_turbo"] {
+        assert!(crate::image_jobs::candle::candle_tier_pick_is_exact(
+            model,
+            &null_with_binding
+        ));
+    }
+    assert!(crate::image_jobs::mlx::mlx_tier_pick_is_exact(
+        &null_with_binding
+    ));
+
+    // Codex review of PR #3379 (4562495166): the web sends `mlxQuantize` bits WITHOUT
+    // `mlxQuantizeExplicit`. With a frozen q8, a q4 sibling installed and too little memory for
+    // q8, the capability downtier (gated by these predicates at image_jobs/candle.rs and
+    // image_jobs/mlx.rs, `downtier_candidate_tiers`) must not run; without a binding it still does.
+    let web_bits_bound = advanced(json!({"mlxQuantize": 8, "__portableBoundTier": "q8"}));
+    let web_bits_unbound = advanced(json!({"mlxQuantize": 8}));
+    assert!(crate::image_jobs::candle::candle_tier_pick_is_exact(
+        "z_image_turbo",
+        &web_bits_bound
+    ));
+    assert!(crate::image_jobs::mlx::mlx_tier_pick_is_exact(
+        &web_bits_bound
+    ));
+    assert!(!crate::image_jobs::candle::candle_tier_pick_is_exact(
+        "z_image_turbo",
+        &web_bits_unbound
+    ));
+    assert!(!crate::image_jobs::mlx::mlx_tier_pick_is_exact(
+        &web_bits_unbound
+    ));
+}
+
 /// sc-24112 — `qwen_image_2_1`'s SPLIT-REPO tier resolution, driven off the shipped catalog.
 ///
 /// Every other quant-matrix model puts its three tiers in one repo, so `standard_tier_subdir`
@@ -29827,6 +31221,20 @@ mod qwen_image_2_1_tiers {
     /// sc-25909). The shipped catalog pins it, and
     /// `the_shipped_catalog_pins_the_published_rehost` asserts so.
     const REHOST_REVISION: &str = "ef03535eac756dd21feb7ac47c4f2df3e9b5b3c0";
+    /// SW-7285: off-Mac the packed tiers install from the Candle-native GGML twin of the re-host.
+    const TWIN_REPO: &str = "SceneWorks/qwen-image-2-1-candle";
+    const TWIN_REVISION: &str = "2add6a6358b5e4fdd2bb4f39b09166b6a09934ba";
+    /// The snapshot THIS host installs the packed q8/q4 tiers from.
+    const PACKED_REPO: &str = if cfg!(target_os = "macos") {
+        REHOST_REPO
+    } else {
+        TWIN_REPO
+    };
+    const PACKED_REVISION: &str = if cfg!(target_os = "macos") {
+        REHOST_REVISION
+    } else {
+        TWIN_REVISION
+    };
 
     fn tier_root(data_dir: &Path, repo: &str, revision: &str, subdir: Option<&str>) -> PathBuf {
         let snapshot = sceneworks_core::hf_home::huggingface_repo_cache_path(data_dir, repo)
@@ -29881,7 +31289,10 @@ mod qwen_image_2_1_tiers {
             .expect("downloads array")
         {
             let object = download.as_object_mut().expect("download object");
-            if object.get("repo").and_then(Value::as_str) == Some(REHOST_REPO) {
+            if matches!(
+                object.get("repo").and_then(Value::as_str),
+                Some(REHOST_REPO | TWIN_REPO)
+            ) {
                 object.insert(
                     "revision".to_owned(),
                     Value::String("0000000000000000000000000000000000000000".to_owned()),
@@ -29926,8 +31337,8 @@ mod qwen_image_2_1_tiers {
         let data = tempfile::tempdir().expect("temp data dir");
         let entry = entry_after_upload();
         stage_tier(data.path(), UPSTREAM_REPO, UPSTREAM_REVISION, None);
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q8"));
-        let q8 = tier_root(data.path(), REHOST_REPO, REHOST_REVISION, Some("q8"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q8"));
+        let q8 = tier_root(data.path(), PACKED_REPO, PACKED_REVISION, Some("q8"));
         assert!(
             !q8.join("transformer/diffusion_pytorch_model.safetensors.index.json")
                 .exists()
@@ -29967,7 +31378,7 @@ mod qwen_image_2_1_tiers {
 
         // A `model.safetensors` WITHOUT the `quantization` marker is not a packed tier.
         let q4 =
-            tier_root(data.path(), REHOST_REPO, REHOST_REVISION, Some("q4")).join("transformer");
+            tier_root(data.path(), PACKED_REPO, PACKED_REVISION, Some("q4")).join("transformer");
         std::fs::create_dir_all(&q4).expect("create q4 transformer");
         std::fs::write(q4.join("model.safetensors"), b"x").expect("write q4 weights");
         std::fs::write(q4.join("config.json"), b"{}").expect("write unmarked config");
@@ -29987,7 +31398,9 @@ mod qwen_image_2_1_tiers {
     ///
     /// *Mutation that reds this:* `qwen_image_2_1_declared_tier_dir` calling
     /// `huggingface_pinned_snapshot_dir` directly again (no supersession step).
-    #[cfg(unix)]
+    // SW-7285: the superseded revision is the MLX re-host's; off-Mac the packed tiers come from
+    // the Candle twin, so the migration is exercised where the MLX tier is still installed.
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_tier_installed_at_the_superseded_revision_resolves_after_the_pin_bump() {
         let _env = crate::test_env::isolate_hf_cache();
@@ -30043,11 +31456,67 @@ mod qwen_image_2_1_tiers {
         if let Some(bits) = bits {
             payload.insert("advanced".to_owned(), json!({ "mlxQuantize": bits }));
         }
-        ImageRequest::from_payload(&payload)
+        ImageRequest::from_resolved(&payload, &payload).unwrap()
     }
 
     fn settings(data_dir: &Path) -> Settings {
         Settings::for_test(data_dir.to_path_buf())
+    }
+
+    /// Codex review of PR #3379 (4559512305): an untiered portable request whose verified binding
+    /// froze q4 resolves q4, although the manifest default q8 (and bf16) is installed beside it in
+    /// the snapshot it is served from. A malformed explicit value is still refused.
+    #[test]
+    fn an_untiered_request_resolves_the_tier_its_binding_froze() {
+        let _env = crate::test_env::isolate_hf_cache();
+        let data = tempfile::tempdir().expect("temp data dir");
+        let entry = entry_after_upload();
+        stage_tier(data.path(), UPSTREAM_REPO, UPSTREAM_REVISION, None);
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q8"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q4"));
+        let with_advanced = |advanced: Value| {
+            let mut payload = serde_json::Map::new();
+            payload.insert("projectId".to_owned(), json!("p"));
+            payload.insert("model".to_owned(), json!("qwen_image_2_1"));
+            payload.insert(
+                "modelManifestEntry".to_owned(),
+                Value::Object(entry.clone()),
+            );
+            payload.insert("advanced".to_owned(), advanced);
+            let mut request = ImageRequest::from_resolved(&payload, &payload)?;
+            request.portable_aux =
+                sceneworks_core::portable_aux_bindings::PortableAuxBindings::from_trusted_dispatch(
+                    json!({"advanced":{"__portableFrozenSources":true,"__portableBoundTier":"q4"}})
+                        .as_object()
+                        .unwrap(),
+                )
+                .unwrap();
+            Ok::<_, sceneworks_core::resolved_options::BindingError>(request)
+        };
+        assert_eq!(
+            resolved_with_tier(data.path(), &entry, None).map(|(_, tier)| tier),
+            Some("q8"),
+            "precondition: the unbound default is q8"
+        );
+        let bound = crate::image_jobs::artifact_resolution::qwen_image_2_1_tier_dir(
+            &settings(data.path()),
+            &with_advanced(json!({})).unwrap(),
+        )
+        .expect("the bound tier resolves");
+        assert_eq!(bound.map(|(_, tier)| tier), Some("q4"));
+        let error = with_advanced(json!({"mlxQuantize": "four"}))
+            .expect_err("a malformed explicit value is refused before tier selection");
+        assert!(
+            error.to_string().contains("advanced.mlxQuantize"),
+            "{error}"
+        );
+        // A present null has always meant "no tier named": the manifest default, not the bound tier.
+        let null = crate::image_jobs::artifact_resolution::qwen_image_2_1_tier_dir(
+            &settings(data.path()),
+            &with_advanced(json!({"mlxQuantize": null})).unwrap(),
+        )
+        .expect("an explicit null resolves the default");
+        assert_eq!(null.map(|(_, tier)| tier), Some("q8"));
     }
 
     fn resolved(
@@ -30081,8 +31550,8 @@ mod qwen_image_2_1_tiers {
         let data = tempfile::tempdir().expect("temp data dir");
         let entry = entry_after_upload();
         stage_tier(data.path(), UPSTREAM_REPO, UPSTREAM_REVISION, None);
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q8"));
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q4"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q8"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q4"));
 
         let bf16 = resolved(data.path(), &entry, Some(0)).expect("bf16 installed");
         assert!(
@@ -30125,7 +31594,7 @@ mod qwen_image_2_1_tiers {
         let entry = entry_after_upload();
         // Only bf16 and q4 on disk; the q8 default must land on bf16, not on q4.
         stage_tier(data.path(), UPSTREAM_REPO, UPSTREAM_REVISION, None);
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q4"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q4"));
         let fallback = resolved(data.path(), &entry, None).expect("something is installed");
         assert!(
             fallback.ends_with(UPSTREAM_REVISION),
@@ -30147,7 +31616,7 @@ mod qwen_image_2_1_tiers {
         let _env = crate::test_env::isolate_hf_cache();
         let data = tempfile::tempdir().expect("temp data dir");
         let entry = entry_after_upload();
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q4"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q4"));
         for (bits, tier) in [(8, "q8"), (0, "bf16")] {
             let answer = crate::image_jobs::artifact_resolution::qwen_image_2_1_tier_dir(
                 &settings(data.path()),
@@ -30205,8 +31674,8 @@ mod qwen_image_2_1_tiers {
         let data = tempfile::tempdir().expect("temp data dir");
         let entry = entry_after_upload();
         stage_tier(data.path(), UPSTREAM_REPO, UPSTREAM_REVISION, None);
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q8"));
-        stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some("q4"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q8"));
+        stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some("q4"));
         for (bits, tier) in [
             (16, "bf16"),
             (32, "bf16"),
@@ -30241,7 +31710,7 @@ mod qwen_image_2_1_tiers {
         // resolved, which is what makes the assertion meaningful.
         stage_tier(
             data.path(),
-            REHOST_REPO,
+            PACKED_REPO,
             "0000000000000000000000000000000000000000",
             Some("q4"),
         );
@@ -30338,7 +31807,7 @@ mod qwen_image_2_1_tiers {
         let entry = entry_after_upload();
         stage_tier(data.path(), UPSTREAM_REPO, UPSTREAM_REVISION, None);
         for tier in ["q8", "q4"] {
-            stage_tier(data.path(), REHOST_REPO, REHOST_REVISION, Some(tier));
+            stage_tier(data.path(), PACKED_REPO, PACKED_REVISION, Some(tier));
         }
         for (bits, expected) in [(0, "bf16"), (8, "q8"), (4, "q4")] {
             let (dir, tier) =
@@ -30581,7 +32050,7 @@ async fn inline_iris_restore_appends_a_lineage_linked_restored_variant_per_base_
     );
     let project_path = dir.path().join("project");
     std::fs::create_dir_all(project_path.join("assets").join("images")).unwrap();
-    let req = request(json!({
+    let req = bound_request(json!({
         "projectId": "p", "model": "z_image_turbo", "prompt": "Mist over hills",
         "count": 1, "width": 320, "height": 256, "seed": 7,
         "upscale": { "enabled": true, "engine": "iris", "scale": 1.5, "inputSizing": "original", "colorFix": false },
@@ -30621,13 +32090,35 @@ async fn inline_iris_restore_appends_a_lineage_linked_restored_variant_per_base_
         &project_path,
         "mlx",
         &mut asset_writes,
-        iris::stub_loader,
+        iris::reporting_stub_loader,
     )
     .await
     .expect("inline restore completes");
 
     assert_eq!(asset_writes.len(), 2, "one restored variant per base image");
     let restored = asset_writes[1].as_object().unwrap();
+    assert_eq!(restored["workerChildExecutionReport"]["state"], "resolved");
+    assert_eq!(
+        restored["workerChildExecutionReport"]["identity"]["quality_policy"]["value"]["numeric"]
+            ["device"],
+        "cpu"
+    );
+    assert_eq!(
+        restored["workerChildExecutionReport"]["identity"]["provider_id"],
+        "iris_3b_restore"
+    );
+    assert_eq!(
+        restored["workerChildExecutionReport"]["identity"]["backend"],
+        "stub"
+    );
+    assert_eq!(
+        restored["workerChildExecutionReport"]["identity"]["output_units"],
+        1
+    );
+    assert_eq!(
+        restored["workerChildExecutionReport"]["identity"]["deterministic_replay"]["kind"],
+        "non_deterministic"
+    );
     // 320x256 at 1.5x, original input → 480x384.
     assert_eq!(restored["width"], json!(480));
     assert_eq!(restored["height"], json!(384));
@@ -30676,7 +32167,7 @@ async fn inline_iris_restore_with_a_trained_model_records_the_trained_model() {
     iris::stage_trained_restore(&data_dir, "finetune_restore1");
     let project_path = dir.path().join("project");
     std::fs::create_dir_all(project_path.join("assets").join("images")).unwrap();
-    let req = request(json!({
+    let req = bound_request(json!({
         "projectId": "p", "model": "z_image_turbo", "prompt": "Mist over hills",
         "count": 1, "width": 64, "height": 48, "seed": 7,
         "upscale": { "enabled": true, "engine": "iris", "scale": 1, "irisModel": "finetune_restore1" },
@@ -30742,7 +32233,7 @@ async fn inline_iris_restore_canceled_after_the_last_tile_writes_no_variant() {
     );
     let project_path = dir.path().join("project");
     std::fs::create_dir_all(project_path.join("assets").join("images")).unwrap();
-    let req = request(json!({
+    let req = bound_request(json!({
         "projectId": "p", "model": "z_image_turbo", "prompt": "Mist over hills",
         "count": 1, "width": 320, "height": 256, "seed": 7,
         "upscale": { "enabled": true, "engine": "iris", "scale": 1.5, "inputSizing": "original", "colorFix": false },
@@ -30780,7 +32271,7 @@ async fn inline_iris_restore_canceled_after_the_last_tile_writes_no_variant() {
         &project_path,
         "mlx",
         &mut asset_writes,
-        iris::stub_loader,
+        iris::reporting_stub_loader,
     )
     .await
     .unwrap_err();
@@ -30984,4 +32475,301 @@ fn zimage_control_forwards_experimental_sampling_to_the_native_request() {
     assert_eq!(native.scheduler_shift, Some(33.375));
     assert_eq!(native.sampler.as_deref(), Some("heun"));
     assert_eq!(native.scheduler.as_deref(), Some("karras"));
+}
+
+#[test]
+fn nag_png_share_preserves_request_and_emits_only_completed_provider_facts() {
+    use sceneworks_core::options::nag::{NAG_REPORT_KEY, NAG_REPORT_SNAKE_KEY};
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(project.join("assets").join("images")).unwrap();
+    let settings = settings_with_config_dir(&dir.path().join("config"));
+    let mut payload = embed_payload();
+    let cfg = json!({"negativePrompt":"glasses","phi":4.0,"tau":2.5,"alpha":0.25});
+    let forged = json!({"phi":4.0,"tau":2.5,"alpha":0.25,"activeSteps":999});
+    payload.get_mut("advanced").unwrap()["nag"] = cfg.clone();
+    for key in [NAG_REPORT_KEY, NAG_REPORT_SNAKE_KEY] {
+        payload.insert(key.into(), forged.clone());
+        payload.get_mut("advanced").unwrap()[key] = forged.clone();
+    }
+    sceneworks_core::moss_image::scrub_reports(&mut payload);
+    assert_eq!(payload["advanced"]["nag"], cfg);
+    for key in [NAG_REPORT_KEY, NAG_REPORT_SNAKE_KEY] {
+        assert!(!payload.contains_key(key) && payload["advanced"].get(key).is_none());
+    }
+    let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
+    let plan = ImagePlan::with_count(&req, req.count, workflow_source(&settings, &payload));
+    for (index, steps) in [3, 0].into_iter().enumerate() {
+        let actual = json!({"phi":4.0,"tau":2.5,"alpha":0.25,"activeSteps":steps});
+        let mut raw = stub_raw_settings(&req);
+        raw.insert(NAG_REPORT_KEY.into(), actual.clone());
+        let fact = write_image_asset(
+            &plan,
+            index,
+            resolve_seed(&req, index),
+            req.width,
+            req.height,
+            stub_rgb8(req.width, req.height, 100),
+            STUB_ADAPTER,
+            raw,
+            &project,
+        )
+        .unwrap();
+        let png = project.join(fact["mediaPath"].as_str().unwrap());
+        let base = sceneworks_core::workflow_png::read_workflow_chunk_file(&png)
+            .unwrap()
+            .unwrap();
+        let upscaled =
+            upscaled_workflow_share(&req, &fact, &payload, &json!({"enabled":true,"factor":2}))
+                .unwrap();
+        for share in [base, upscaled] {
+            assert_eq!(share.advanced["nag"], cfg);
+            assert_eq!(
+                share.advanced.get(NAG_REPORT_KEY),
+                (steps > 0).then_some(&actual)
+            );
+            let mut replay = json!({"advanced":share.advanced})
+                .as_object()
+                .unwrap()
+                .clone();
+            sceneworks_core::options::upgrade::strip_machine_decisions(&mut replay);
+            assert_eq!(replay["advanced"]["nag"], cfg);
+            assert!(replay["advanced"].get(NAG_REPORT_KEY).is_none());
+        }
+    }
+}
+
+#[test]
+fn write_image_asset_and_upscaled_share_embed_sanitized_pag_execution_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let project_path = dir.path().join("project");
+    std::fs::create_dir_all(project_path.join("assets").join("images")).unwrap();
+    let config_dir = dir.path().join("config");
+    let settings = settings_with_config_dir(&config_dir);
+
+    // Post-enqueue scrubbing strips any client-supplied pagExecutionReport from the payload before
+    // the worker sees `plan.workflow_source`, while `pag` itself travels normally.
+    let mut payload = embed_payload();
+    payload
+        .get_mut("advanced")
+        .and_then(Value::as_object_mut)
+        .unwrap()
+        .insert(
+            "pag".to_owned(),
+            json!({
+                "scale": 1.5,
+                "layers": [5, 2],
+                "start": 0.1,
+                "stop": 0.9,
+                "adaptiveScale": 0.25
+            }),
+        );
+    assert!(
+        payload["advanced"]
+            .get(sceneworks_core::options::pag::PAG_REPORT_KEY)
+            .is_none(),
+        "workflow_source mirrors post-enqueue scrubbing without pagExecutionReport"
+    );
+
+    let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
+    let plan = ImagePlan::with_count(&req, req.count, workflow_source(&settings, &payload));
+    let mut raw_settings = stub_raw_settings(&req);
+    raw_settings.insert(
+        sceneworks_core::options::pag::PAG_REPORT_KEY.to_owned(),
+        json!({
+            "scale": 1.5,
+            "adaptive_scale": 0.25,
+            "layers": [5, 2, 5],
+            "start": 0.1,
+            "stop": 0.9,
+            "activeSteps": 6,
+            "totalSteps": 8
+        }),
+    );
+
+    let base_fact = write_image_asset(
+        &plan,
+        0,
+        resolve_seed(&req, 0),
+        req.width,
+        req.height,
+        stub_rgb8(req.width, req.height, 100),
+        STUB_ADAPTER,
+        raw_settings,
+        &project_path,
+    )
+    .unwrap();
+
+    let expected_report = json!({
+        "scale": 1.5,
+        "adaptiveScale": 0.25,
+        "layers": [2, 5],
+        "start": 0.1,
+        "stop": 0.9,
+        "activeSteps": 6,
+        "totalSteps": 8
+    });
+
+    let media = project_path.join(base_fact["mediaPath"].as_str().unwrap());
+    let base_share = sceneworks_core::workflow_png::read_workflow_chunk_file(&media)
+        .expect("the written PNG is readable")
+        .expect("it carries a workflow");
+    assert_eq!(
+        base_share
+            .advanced
+            .get(sceneworks_core::options::pag::PAG_REPORT_KEY),
+        Some(&expected_report)
+    );
+
+    let applied = json!({ "enabled": true, "engine": "real-esrgan", "factor": 2 });
+    let upscaled_share = upscaled_workflow_share(&req, &base_fact, &payload, &applied)
+        .expect("upscaled workflow share fits within recording ceiling");
+    assert_eq!(
+        upscaled_share
+            .advanced
+            .get(sceneworks_core::options::pag::PAG_REPORT_KEY),
+        Some(&expected_report)
+    );
+
+    // If PAG did not execute (or raw_settings holds an invalid/unknown-field receipt) and
+    // workflow_source was scrubbed at enqueue, neither base nor upscaled share embeds
+    // pagExecutionReport.
+    for hostile_report in [
+        json!({
+            "scale": 1.5,
+            "adaptiveScale": 0.25,
+            "layers": [2, 5],
+            "start": 0.1,
+            "stop": 0.9,
+            "activeSteps": 6,
+            "totalSteps": 8,
+            "localScratchPath": "/Volumes/Private/pag.bin"
+        }),
+        json!({
+            "scale": 0.0,
+            "adaptiveScale": 0.0,
+            "layers": [],
+            "start": 0.9,
+            "stop": 0.1,
+            "activeSteps": 10,
+            "totalSteps": 8
+        }),
+    ] {
+        let mut invalid_raw_settings = stub_raw_settings(&req);
+        invalid_raw_settings.insert(
+            sceneworks_core::options::pag::PAG_REPORT_KEY.to_owned(),
+            hostile_report,
+        );
+        let invalid_fact = write_image_asset(
+            &plan,
+            0,
+            resolve_seed(&req, 0),
+            req.width,
+            req.height,
+            stub_rgb8(req.width, req.height, 100),
+            STUB_ADAPTER,
+            invalid_raw_settings,
+            &project_path,
+        )
+        .unwrap();
+        let invalid_media = project_path.join(invalid_fact["mediaPath"].as_str().unwrap());
+        let invalid_share = sceneworks_core::workflow_png::read_workflow_chunk_file(&invalid_media)
+            .unwrap()
+            .unwrap();
+        assert!(
+            !invalid_share
+                .advanced
+                .contains_key(sceneworks_core::options::pag::PAG_REPORT_KEY),
+            "base share must drop invalid or unknown-field pagExecutionReport values"
+        );
+        let invalid_upscaled =
+            upscaled_workflow_share(&req, &invalid_fact, &payload, &applied).unwrap();
+        assert!(
+            !invalid_upscaled
+                .advanced
+                .contains_key(sceneworks_core::options::pag::PAG_REPORT_KEY),
+            "upscaled share must drop invalid or unknown-field pagExecutionReport values"
+        );
+    }
+}
+
+#[cfg(native_lane)]
+#[test]
+fn write_upscaled_asset_embeds_pag_execution_report_in_png_workflow_chunk() {
+    let dir = tempfile::tempdir().unwrap();
+    let project_path = dir.path().join("project");
+    std::fs::create_dir_all(project_path.join("assets").join("images")).unwrap();
+    let config_dir = dir.path().join("config");
+    let settings = settings_with_config_dir(&config_dir);
+
+    let mut payload = embed_payload();
+    payload
+        .get_mut("advanced")
+        .and_then(Value::as_object_mut)
+        .unwrap()
+        .insert(
+            "pag".to_owned(),
+            json!({ "scale": 1.5, "layers": [2, 5], "start": 0.1, "stop": 0.9 }),
+        );
+    let req = ImageRequest::from_resolved(&payload, &payload).unwrap();
+    let plan = ImagePlan::with_count(&req, req.count, workflow_source(&settings, &payload));
+    let mut raw_settings = stub_raw_settings(&req);
+    raw_settings.insert(
+        sceneworks_core::options::pag::PAG_REPORT_KEY.to_owned(),
+        json!({
+            "scale": 1.5,
+            "adaptiveScale": 0.0,
+            "layers": [5, 2],
+            "start": 0.1,
+            "stop": 0.9,
+            "activeSteps": 6,
+            "totalSteps": 8
+        }),
+    );
+
+    let base_fact = write_image_asset(
+        &plan,
+        0,
+        resolve_seed(&req, 0),
+        req.width,
+        req.height,
+        stub_rgb8(req.width, req.height, 100),
+        STUB_ADAPTER,
+        raw_settings,
+        &project_path,
+    )
+    .unwrap();
+    let upscaled =
+        image::RgbImage::from_pixel(req.width * 2, req.height * 2, image::Rgb([12, 34, 56]));
+    let upscaled_fact = write_upscaled_asset(
+        &plan,
+        &base_fact,
+        &upscaled,
+        None,
+        "real-esrgan",
+        2,
+        0.0,
+        None,
+        &project_path,
+    )
+    .unwrap();
+
+    let upscaled_media = project_path.join(upscaled_fact["mediaPath"].as_str().unwrap());
+    let share = sceneworks_core::workflow_png::read_workflow_chunk_file(&upscaled_media)
+        .expect("the upscaled PNG is readable")
+        .expect("it carries a workflow");
+    assert_eq!(
+        share
+            .advanced
+            .get(sceneworks_core::options::pag::PAG_REPORT_KEY),
+        Some(&json!({
+            "scale": 1.5,
+            "adaptiveScale": 0.0,
+            "layers": [2, 5],
+            "start": 0.1,
+            "stop": 0.9,
+            "activeSteps": 6,
+            "totalSteps": 8
+        }))
+    );
 }

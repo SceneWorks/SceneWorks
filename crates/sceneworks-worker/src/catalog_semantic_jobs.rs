@@ -401,13 +401,13 @@ fn reconcile_semantics_blocking(
         catalog_id,
         metadata.as_ref().ok().map(|_| cancel),
     );
-    match (metadata, index) {
-        (Ok(report), Ok(())) => Ok(report),
-        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
-        (Err(primary), Err(index)) => Err(WorkerError::Engine(format!(
+    // A poisoned result on either side outranks the other; two ordinary failures are reported
+    // together as before.
+    crate::combine_outcomes(metadata, index, |primary, index| {
+        WorkerError::Engine(format!(
             "{primary}; embedding index reconciliation also failed: {index}"
-        ))),
-    }
+        ))
+    })
 }
 
 fn reconcile_semantic_records(
@@ -616,9 +616,11 @@ fn run_vision_generation(
         |output| output.kv_cache.as_ref(),
     )
     .emit(job_id);
-    generation
-        .map(|output| output.text)
-        .map_err(|error| WorkerError::Engine(format!("catalog vision inference failed: {error}")))
+    generation.map(|output| output.text).map_err(|error| {
+        crate::llm_admission_refusal("catalog vision inference failed", &error).unwrap_or_else(
+            || WorkerError::Engine(format!("catalog vision inference failed: {error}")),
+        )
+    })
 }
 
 #[cfg(native_lane)]
@@ -630,7 +632,7 @@ async fn generate_vision_json(
     image_path: PathBuf,
 ) -> WorkerResult<String> {
     use gen_core::core_llm::{
-        CancelFlag, Constraint, Content, Message, ModelRequirements, Role, Sampling, TextLlmRequest,
+        CancelFlag, Constraint, Content, Message, Role, Sampling, TextLlmRequest,
     };
 
     let image = crate::load_progress::spawn_blocking(move || {
@@ -640,16 +642,16 @@ async fn generate_vision_json(
     .map_err(|error| crate::task_join_error("catalog vision image decode", error))??;
     let cancel = CancelFlag::new();
     let blocking_cancel = cancel.clone();
-    let spec = gen_core::core_llm::LoadSpec {
-        source: weights_dir.to_string_lossy().into_owned(),
-        // Only a separable Prism GGUF load needs an explicit projector artifact. Every SceneWorks
-        // vision model is a snapshot directory whose projector is part of the model, so the
-        // default `projector_source: None` is the load this code has always performed — it does
-        // not turn vision off. Every other load option keeps its default too (dense weights, the
-        // backend's own decode defaults), so a load option the contract adds needs no edit here.
-        ..Default::default()
-    };
-    let requirements = ModelRequirements::default().with_constraint(Constraint::Json);
+    // The catalog's vision model is the Vision Captioner: it loads as batch describe loads it, so
+    // a switch between the two reuses it (SW-F394). Its snapshot directory carries its own
+    // projector, so the load names none.
+    let (mut spec, requirements) = crate::batch_describe_jobs::describer_load(
+        crate::batch_describe_jobs::DescribeModel::VisionCaptioner,
+        &weights_dir,
+        None,
+        None,
+    );
+    spec.cancel = Some(cancel.clone());
     // sc-20682: the worker-wide compressed-KV opt-in (off unless the operator enabled it); a
     // multimodal request always runs dense, with that reason, recorded as `llm_kv_cache`.
     let kv_compression = crate::llm_kv_cache::worker_default_policy();
@@ -690,7 +692,10 @@ async fn generate_vision_json(
         crate::StreamSupervisor::new(cancel, generation, std::time::Duration::from_secs(2), None)
             .wait(api, settings, &job.id)
             .await?;
-    if canceled {
+    if let Some(fatal) = crate::process_fault(&result) {
+        return Err(fatal);
+    }
+    if canceled || matches!(&result, Err(WorkerError::Canceled(_))) {
         crate::mark_job_canceled(api, &job.id, CANCEL_MESSAGE).await?;
         return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
     }
@@ -874,7 +879,7 @@ fn run_embedding_pass_blocking(
         CLIP_EMBEDDER_ID,
         &LoadSpec::new(WeightsSource::Dir(weights_dir)),
     )
-    .map_err(|error| WorkerError::Engine(format!("CLIP embedder load failed: {error}")))?;
+    .map_err(|error| crate::generation_error("CLIP embedder load failed", error))?;
     let descriptor = embedder.descriptor().clone();
     if descriptor.space != CLIP_SPACE {
         return Err(WorkerError::Engine(format!(
@@ -1103,13 +1108,13 @@ fn finish_with_index_reconciliation<T>(
     catalog_id: &str,
 ) -> WorkerResult<T> {
     let index = rebuild_embedding_index_streaming(registry, catalog_id, None);
-    match (primary, index) {
-        (Ok(counts), Ok(())) => Ok(counts),
-        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
-        (Err(primary), Err(index)) => Err(WorkerError::Engine(format!(
+    // A poisoned result on either side outranks the other; two ordinary failures are reported
+    // together as before.
+    crate::combine_outcomes(primary, index, |primary, index| {
+        WorkerError::Engine(format!(
             "{primary}; embedding index reconciliation also failed: {index}"
-        ))),
-    }
+        ))
+    })
 }
 
 fn persist_embedding_failure(
@@ -1230,6 +1235,7 @@ pub(crate) async fn run_catalog_analysis_job(
     api: &crate::ApiClient,
     settings: &crate::Settings,
     job: &sceneworks_core::contracts::JobSnapshot,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<()> {
     use sceneworks_core::contracts::{JobStatus, ProgressStage, WorkerStatus};
 
@@ -1297,7 +1303,7 @@ pub(crate) async fn run_catalog_analysis_job(
     if analyzer_config.settings.structured_analysis_enabled {
         let person_detector = crate::person_jobs::require_detector_weights(settings)?;
         let face_weights_directory =
-            crate::image_jobs::ensure_face_stack_dir(api, settings, job).await?;
+            crate::image_jobs::ensure_face_stack_dir(api, settings, job, portable_aux).await?;
         let (pose_detector, pose_model) = crate::pose_jobs::require_dwpose_weights(settings)?;
         structured_resources = Some(crate::catalog_analysis::ModelBackedCatalogAnalyzerPaths {
             person_detector,
@@ -1619,6 +1625,7 @@ pub(crate) async fn run_catalog_analysis_job(
     _api: &crate::ApiClient,
     _settings: &crate::Settings,
     _job: &sceneworks_core::contracts::JobSnapshot,
+    _portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<()> {
     Err(WorkerError::InvalidPayload(
         "Catalog semantic analysis needs the macOS MLX backend or the candle backend.".to_owned(),
@@ -1643,7 +1650,7 @@ mod tests {
         let job_id = "catalog-vision-refused";
         let error = run_vision_generation(&RefusingLlm, &request, job_id).unwrap_err();
         assert!(
-            matches!(&error, WorkerError::Engine(message) if message.contains("catalog vision inference failed")),
+            matches!(&error, WorkerError::AdmissionRefused(refusal) if refusal.message.contains("catalog vision inference failed")),
             "{error:?}"
         );
         let events = events_for(job_id);

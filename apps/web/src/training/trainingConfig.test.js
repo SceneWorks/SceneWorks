@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import trainingTargets from "../../../../tests/fixtures/rust_migration_contracts/training/target-registry.json";
+import presetRegistry from "../../../../tests/fixtures/rust_migration_contracts/training/preset-registry.json";
+
+
 
 import { summarize } from "../validation/issues.js";
 import {
@@ -30,7 +33,9 @@ import {
   latentLossCombinationRefusal,
   depthAnchoringCombinationRefusal,
   auxModelsInstallNote,
+  trainingAdapterFor,
   trainingAdapterModelId,
+  trainingAdapterVersionOptions,
   depthAnchoringEveryMax,
   depthAnchoringMaxTDefault,
   depthAnchoringModelOptions,
@@ -63,6 +68,8 @@ import {
   targetSupportsBodyLoss,
   trainingLicenseAckKey,
   trainingTargetLicense,
+  baseTierLabel,
+  baseTierSnapshot,
 } from "./trainingConfig.js";
 
 // sc-24159: the base-licence restriction is read from the Rust-owned target contract, never
@@ -144,7 +151,7 @@ it("scopes the SD3 timestep extensions without dropping the shared uniform mode"
     "uniform",
     "weighted",
   ]);
-  expect(timestepTypeOptionsForTarget({ kernel: "mage_flow_lora" })).not.toContain(
+  expect(timestepTypeOptionsForTarget({ kernel: "anima_lora" })).not.toContain(
     "logit_normal",
   );
   expect(timestepTypeOptionsForTarget({ kernel: "sd3_lora" })).toEqual([
@@ -417,6 +424,67 @@ describe("LTX-2.5 advanced workflow contract", () => {
     expect(issues.some((entry) => entry.message.includes("prepared bundle"))).toBe(true);
   });
 
+  // SW-7507: both trainers refuse any condition value but the workflow's own, so a previous
+  // draft's stale probability or scale factor never reaches the request; only its tensor key does.
+  // Mutation that reds this: the plan merge back to `{ ...entry, ...old }`.
+  it("takes every fixed condition value from the workflow and only the tensor key from the draft", () => {
+    const stale = {
+      isGenerated: false,
+      conditions: [{ type: "reference", probability: 0.3, tensorKey: "my_reference", spatialScaleFactor: 16, temporalScaleFactor: 2 }],
+    };
+    const plan = ltx25WorkflowPlan(ltxTarget, "av2av_ic_lora", stale, null);
+    expect(plan.video).toEqual({
+      isGenerated: true,
+      conditions: [{ type: "reference", probability: 1, tensorKey: "my_reference", spatialScaleFactor: 32, temporalScaleFactor: 8 }],
+    });
+    expect(plan.audio.conditions).toEqual([
+      { type: "reference", probability: 1, tensorKey: "audio_reference", spatialScaleFactor: 1, temporalScaleFactor: 4 },
+    ]);
+    const draft = configDraftFromTarget(ltxTarget, preparedDataset, ["auto"]);
+    const sent = trainingConfigSnapshot({
+      activeDataset: preparedDataset,
+      selectedTarget: ltxTarget,
+      configDraft: {
+        ...draft,
+        ltxWorkflow: "video_extend_lora",
+        ltxVideo: { isGenerated: true, conditions: [{ type: "prefix", probability: 0.25, temporalBoundary: 3 }] },
+      },
+    }).config.advanced;
+    expect(sent.ltxVideo.conditions).toEqual([{ type: "prefix", probability: 1, temporalBoundary: 8 }]);
+  });
+
+  // Mutation that reds this: dropping the tensor-key check from configValidation.
+  it("requires a tensor key where the workflow names one", () => {
+    const draft = configDraftFromTarget(ltxTarget, preparedDataset, ["auto"]);
+    const plan = ltx25WorkflowPlan(ltxTarget, "video_inpainting_lora");
+    const blank = { ...plan.video, conditions: [{ ...plan.video.conditions[0], tensorKey: " " }] };
+    const messages = (ltxVideo) =>
+      configValidation(
+        { ...draft, ltxWorkflow: "video_inpainting_lora", ltxVideo, ltxAudio: plan.audio },
+        { selectedTarget: ltxTarget, activeDataset: preparedDataset },
+      ).map((entry) => entry.message);
+    expect(messages(blank)).toContain("Mask conditions require a tensor key");
+    expect(messages(plan.video)).not.toContain("Mask conditions require a tensor key");
+  });
+
+  it("enables native preparation for verified Catalog clips and preserves the manual requirement for other workflows", () => {
+    const activeDataset = {
+      ...preparedDataset,
+      modality: "video",
+      catalogMaterialization: { mode: "kept-local-videos", videoProfile: { target: "ltx25" }, selectedRecordIds: ["clip"] },
+      items: [{ id: "clip", videoSource: { hasAudio: true }, contentHash: "a".repeat(64) }],
+    };
+    const draft = configDraftFromTarget(ltxTarget, activeDataset, ["auto"]);
+    const missing = (workflow) => configValidation(
+      { ...draft, ltxWorkflow: workflow }, { selectedTarget: ltxTarget, activeDataset },
+    ).some((entry) => entry.message.includes("prepared bundle"));
+    expect(missing("t2v_lora")).toBe(false);
+    expect(missing("i2v_lora")).toBe(false);
+    expect(missing("t2a_lora")).toBe(true);
+    activeDataset.items[0].videoSource.hasAudio = false;
+    expect(missing("t2v_lora")).toBe(true);
+  });
+
   it("round-trips and submits bounded non-default validation controls", () => {
     const overrides = {
       width: 1280,
@@ -530,14 +598,14 @@ describe("configValidation", () => {
     });
   }
 
-  it("enforces advertised numeric limits and integer fields without losing fractional alpha or learning rate", () => {
+  it("leaves advertised limits to Rust while preserving local integer and precision guards", () => {
     const advertised = { ...target, limits: { rank: [4, 128], alpha: [1, 128], steps: [10, 2000], batchSize: [1, 4], resolutions: [512, 1024] } };
     const errors = (draft, selectedTarget = advertised) => configValidation({ ...wholeDraft, ...draft }, { ...ctx, selectedTarget }).filter((entry) => entry.kind === "error");
-    expect(errors({ rank: 3 }).some((entry) => entry.field === "rank")).toBe(true);
+    expect(errors({ rank: 3 }).some((entry) => entry.field === "rank")).toBe(false);
     expect(errors({ steps: 100.5 }).some((entry) => entry.field === "steps")).toBe(true);
     expect(errors({ saveEvery: 4294967296 }).some((entry) => entry.field === "saveEvery")).toBe(true);
-    expect(errors({ resolution: 768 }).some((entry) => entry.field === "resolution")).toBe(true);
-    expect(errors({ alpha: 1.5 }).some((entry) => entry.field === "alpha")).toBe(true);
+    expect(errors({ resolution: 768 }).some((entry) => entry.field === "resolution")).toBe(false);
+    expect(errors({ alpha: 1.5 }).some((entry) => entry.field === "alpha")).toBe(false);
     expect(errors({ alpha: 1.5, learningRate: 0.00001 }, { ...advertised, limits: { ...advertised.limits, alpha: undefined } })).toEqual([]);
   });
 
@@ -726,6 +794,37 @@ describe("de-distill training adapter (sc-25213)", () => {
     expect(id("v3")).toBeNull();
     expect(id("v1", "")).toBeNull();
     expect(id("v1", "someone/else")).toBeNull();
+  });
+
+  // SW-F369: each MiniMax-H3-Image adapter is its own repo with one version; blank selects it, and
+  // a Z-Image version (or its legacy default spelling) is not one of its versions.
+  it("maps each MiniMax-H3-Image adapter to its own catalog model and offers only its versions", () => {
+    for (const [h3, modelId] of [
+      ["ostris/minimax_h3_training_adapter", "minimax_h3_image_ostris_training_adapter_v1"],
+      ["ShootTheSound/Fizgig-MiniMax-H3-Image-Training-Adapter", "minimax_h3_image_training_adapter_v1"],
+    ]) {
+      const id = (trainingAdapterVersion) => trainingAdapterModelId({ trainingAdapterRepo: h3, trainingAdapterVersion });
+      expect(id("v1")).toBe(modelId);
+      expect(id("")).toBe(modelId);
+      expect(id("v2")).toBeNull();
+      expect(id("v2-default")).toBeNull();
+      expect(trainingAdapterVersionOptions({ trainingAdapterRepo: h3 })).toEqual(["v1"]);
+      expect(trainingAdapterFor({ trainingAdapterRepo: h3 }).feature).toBe("MiniMax-H3-Image LoRA training");
+    }
+    expect(trainingAdapterVersionOptions({ trainingAdapterRepo: repo })).toEqual(["v1", "v2"]);
+    expect(trainingAdapterVersionOptions({ trainingAdapterRepo: "" })).toEqual([]);
+    expect(trainingAdapterFor({ trainingAdapterRepo: "someone/else" })).toBeNull();
+  });
+
+  // Every MiniMax-H3-Image preset in the shipped registry selects ostris' adapter (the one
+  // ai-toolkit trains this model with) by default, and the uniform six-head draw.
+  it("defaults every MiniMax-H3-Image preset to the ostris adapter and a uniform draw", () => {
+    const h3Presets = presetRegistry.presets.filter((preset) => preset.targetId.startsWith("minimax_h3_image"));
+    expect(h3Presets).toHaveLength(5);
+    for (const preset of h3Presets) {
+      expect(trainingAdapterModelId(preset.config.advanced)).toBe("minimax_h3_image_ostris_training_adapter_v1");
+      expect(preset.config.advanced.timestepType).toBe("uniform");
+    }
   });
 
   it("blocks Start training while the adapter is not installed", () => {
@@ -2163,5 +2262,92 @@ describe("FLUX.3 existing training targets", () => {
       expect(configValidation(draft, { activeDataset: dataset, selectedTarget: target }).some((issue) => issue.field === "flux3")).toBe(true);
       expect(() => trainingConfigSnapshot({ activeDataset: dataset, configDraft: draft, selectedTarget: target })).not.toThrow();
     }
+  });
+});
+
+// SW-7103: MiniMax-H3-Image trains over an installed tier; the studio sends `advanced.baseTier`
+// only for targets that advertise `limits.baseTiers`, and starts at 2048 with checkpointing on.
+describe("MiniMax-H3-Image training targets", () => {
+  it.each(["minimax_h3_image_lora", "minimax_h3_image_edit_lora"])("seeds and sends the base tier for %s", (id) => {
+    const target = trainingTargets.targets.find((candidate) => candidate.id === id);
+    expect(target).toBeDefined();
+    expect(target.family).toBe("minimax-h3-image");
+    const dataset = { id: "ds_h3", name: "H3 set" };
+    const draft = configDraftFromTarget(target, dataset, ["auto"]);
+    expect(draft.baseTier).toBe("auto");
+    expect(draft.resolution).toBe("2048");
+    let body = trainingConfigSnapshot({ activeDataset: dataset, configDraft: draft, selectedTarget: target });
+    expect(body.config.advanced.baseTier).toBe("auto");
+    expect(body.config.advanced.gradientCheckpointing).toBe(true);
+    body = trainingConfigSnapshot({ activeDataset: dataset, configDraft: { ...draft, baseTier: "q4" }, selectedTarget: target });
+    expect(body.config.advanced.baseTier).toBe("q4");
+    expect(target.ui.requiresLicenseAcknowledgment).toBe(true);
+    expect(trainingTargetLicense(target)?.name).toBe("MiniMax-H3-Image Community License Agreement");
+  });
+
+  it("sends no base tier for targets that do not advertise one", () => {
+    const target = trainingTargets.targets.find((candidate) => candidate.id === "z_image_turbo_lora");
+    const dataset = { id: "ds_z", name: "Z set" };
+    const draft = configDraftFromTarget(target, dataset, ["auto"]);
+    expect(baseTierSnapshot(target, "q4")).toBeUndefined();
+    const body = trainingConfigSnapshot({ activeDataset: dataset, configDraft: { ...draft, baseTier: "q4" }, selectedTarget: target });
+    expect(body.config.advanced).not.toHaveProperty("baseTier");
+  });
+
+  it("labels each tier", () => {
+    expect(baseTierLabel("auto")).toMatch(/densest installed/i);
+    expect(baseTierLabel("q4")).toMatch(/Q4/);
+    expect(baseTierLabel("other")).toBe("other");
+  });
+});
+
+it("submits MOSS-SFT quality defaults and preserves an explicit caption-dropout override", () => {
+  const selectedTarget = trainingTargets.targets.find((target) => target.id === "moss_image_sft_lora");
+  const activeDataset = { id: "ds_moss", name: "MOSS test" };
+  const configDraft = configDraftFromTarget(selectedTarget, activeDataset, ["auto"]);
+  const snapshot = () => trainingConfigSnapshot({ selectedTarget, activeDataset, configDraft });
+  const { config } = snapshot();
+  expect(config).toMatchObject({ rank: 32, alpha: 32, steps: 3000, learningRate: 0.0001 });
+  expect(config.advanced).toMatchObject({
+    sampleEvery: 500, sampleSteps: 8, sampleGuidanceScale: 1,
+    weightDecay: 0.0001, timestepType: "shift",
+    modelOptions: { caption_dropout_rate: 0.05 },
+  });
+  expect(config.advanced.loraTargetModules).toHaveLength(246);
+  expect(config.advanced.loraTargetModules.some((path) => path.startsWith("layers.22."))).toBe(false);
+  expect(config.advanced.resolutionBuckets.map((row) => row.resolution)).toEqual([512, 768, 1024]);
+  configDraft.captionDropoutRate = "0";
+  expect(snapshot().config.advanced.modelOptions.caption_dropout_rate).toBe(0);
+});
+
+describe("Prodigy d_coef (SW-7507)", () => {
+  const zImage = trainingTargets.targets.find((item) => item.id === "z_image_turbo_lora");
+  const prodigyPreset = presetRegistry.presets.find((preset) => preset.id === "z_image_turbo_lora.character.prodigyopt.balanced");
+  const dataset = { id: "ds", name: "Set" };
+  const sent = (configDraft) =>
+    trainingConfigSnapshot({ activeDataset: dataset, configDraft, selectedTarget: zImage }).config.advanced;
+
+  // Mutation that reds this: the snapshot dropping `optimizerDCoef` (the preset value never reached
+  // the request before SW-7507).
+  it("carries the preset's d_coef to the request only with Prodigy", () => {
+    const draft = configDraftFromTarget(zImage, dataset, ["auto"], "tok", prodigyPreset);
+    expect(draft.optimizer).toBe("prodigyopt");
+    expect(sent(draft).optimizerDCoef).toBe(1);
+    expect(sent({ ...draft, optimizerDCoef: "0.5" }).optimizerDCoef).toBe(0.5);
+    expect(sent({ ...draft, optimizerDCoef: "" })).not.toHaveProperty("optimizerDCoef");
+    expect(sent({ ...draft, optimizer: "adamw", optimizerDCoef: "0.5" })).not.toHaveProperty("optimizerDCoef");
+  });
+
+  // Mutation that reds this: dropping the d_coef rule from configValidation.
+  it("refuses a d_coef the trainer refuses", () => {
+    const draft = configDraftFromTarget(zImage, dataset, ["auto"], "tok", prodigyPreset);
+    const fields = (optimizerDCoef, optimizer = "prodigyopt") =>
+      configValidation({ ...draft, optimizer, optimizerDCoef }, { selectedTarget: zImage, activeDataset: dataset })
+        .filter((entry) => entry.kind === "error")
+        .map((entry) => entry.field);
+    for (const bad of ["0", "-1", "x", "1e300"]) expect(fields(bad)).toContain("optimizerDCoef");
+    for (const good of ["", "0.5", "2"]) expect(fields(good)).not.toContain("optimizerDCoef");
+    // Off Prodigy it is not sent, so it is not checked.
+    expect(fields("0", "adamw")).not.toContain("optimizerDCoef");
   });
 });

@@ -196,7 +196,9 @@ fn flux2_dev_candle_gpu_smoke() {
 #[test]
 #[ignore = "real-weight GPU smoke; needs the dense FLUX.2-dev diffusers snapshot + a CUDA device (cap=120)"]
 fn flux2_dev_edit_candle_gpu_smoke() {
-    use runtime_cuda::providers::flux2::{Flux2Edit, Flux2EditPaths, Flux2EditRequest};
+    use crate::inference_runtime::cuda::calibration::flux2::{
+        Flux2Edit, Flux2EditPaths, Flux2EditRequest,
+    };
 
     let weights_dir = env_path("FLUX2_DEV_DIR");
     assert!(
@@ -253,6 +255,7 @@ fn flux2_dev_edit_candle_gpu_smoke() {
         scheduler: None,
         scheduler_shift: None,
         guidance: 4.0,
+        pag: None,
         seed: 42,
         // No caption upsampling on this smoke — the prompt is used verbatim, matching candle-gen
         // Default and the worker's `generate_candle_flux2_edit_stream`.
@@ -303,7 +306,9 @@ fn flux2_dev_edit_candle_gpu_smoke() {
 #[test]
 #[ignore = "real-weight GPU smoke; needs the dense FLUX.2-dev snapshot + the Fun-Controlnet-Union ckpt + a CUDA device (cap=120)"]
 fn flux2_dev_control_candle_gpu_smoke() {
-    use runtime_cuda::providers::flux2::{Flux2Control, Flux2ControlPaths, Flux2ControlRequest};
+    use crate::inference_runtime::cuda::calibration::flux2::{
+        Flux2Control, Flux2ControlPaths, Flux2ControlRequest,
+    };
 
     let weights_dir = env_path("FLUX2_DEV_DIR");
     let control = env_path("FLUX2_CONTROL");
@@ -352,6 +357,7 @@ fn flux2_dev_control_candle_gpu_smoke() {
         scheduler_shift: None,
         guidance: 4.0,
         control_scale: 0.75,
+        pag: None,
         seed: 42,
         // Native VAE decode (no PiD backbone on this smoke) — matches candle-gen Default.
         use_pid: false,

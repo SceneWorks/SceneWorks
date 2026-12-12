@@ -62,6 +62,7 @@ fn bernini_bound(
         tier: "bf16".to_owned(),
         transformer_variant: None,
         decoder: None,
+        regime: None,
         mode: "text_to_video".to_owned(),
         overlay: None,
         reference_count: 0,
@@ -96,7 +97,11 @@ fn store_of(
         anchors: Vec::new(),
         analytic_only: Vec::new(),
         component_deltas: Vec::new(),
+        regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: bounds,
     }
 }
@@ -110,7 +115,11 @@ fn bernini_bound_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
         anchors: Vec::new(),
         analytic_only: Vec::new(),
         component_deltas: Vec::new(),
+        regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
         exceeded_bounds: vec![anchor::ExceededBound {
             id: "exceeded:bernini:mlx:bf16:base:base:fp:exc-0".to_owned(),
             model_id: "bernini".to_owned(),
@@ -121,6 +130,7 @@ fn bernini_bound_store() -> sceneworks_core::memory_anchor::MemoryAnchorStore {
             tier: "bf16".to_owned(),
             transformer_variant: None,
             decoder: None,
+            regime: None,
             mode: "text_to_video".to_owned(),
             overlay: None,
             reference_count: 0,
@@ -278,49 +288,6 @@ fn a_stale_wider_bound_does_not_shadow_a_current_narrower_one() {
         "the refusal names the CURRENT bound, not the stale one: {refusal}"
     );
     assert!(!refusal.contains("exc-stale-wide"), "{refusal}");
-}
-
-/// sc-22738 — both Bernini routes are graded on all three declared lifecycle phases again. The
-/// pin before e16c6a55e emitted no `Progress::Loading(_)` from `mlx-gen-bernini`, so the still
-/// member filed an overall-only ceiling with the conditioning phase declared unattributed;
-/// inference #963 emits `Loading(TextEncoder)` before the planner load and `Loading(Renderer)`
-/// at the expert loads on both routes, and this arm cuts on them. Read the way the sibling
-/// guards in this file read `run_bernini` — the measured render needs real weights.
-#[test]
-fn both_bernini_routes_cut_every_declared_phase_on_an_engine_boundary() {
-    let source = crate::mlx_source_for_tests();
-    let start = source
-        .find("\nfn run_bernini(")
-        .expect("the arm still exists");
-    let body = &source[start
-        ..start
-            + source[start..]
-                .find("\n}\n")
-                .expect("the arm's body closes")];
-    for cut in [
-        "Progress::Loading(LoadPhase::TextEncoder) => {",
-        "Progress::Loading(LoadPhase::Renderer) => {",
-        "Progress::Decoding => {",
-        "if [conditioning.active, denoise.active, decode.active].contains(&0) {",
-        "(\"conditioningActivePeak\", \"bytes\", conditioning.active)",
-    ] {
-        assert!(
-            body.contains(cut),
-            "the strict three-phase capture lost {cut}"
-        );
-    }
-    for relaxation in [
-        "PhaseUnattributed",
-        "overall_only_json",
-        "BERNINI_VIDEO_MODEL_ID ==",
-        "requires_bounded",
-    ] {
-        assert!(
-            !body.contains(relaxation),
-            "the Bernini arm must not grade one route more loosely than the other again \
-                 ({relaxation})"
-        );
-    }
 }
 
 /// Everything the bound does NOT claim still captures: a bigger host, a shorter clip, another

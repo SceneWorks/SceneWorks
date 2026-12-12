@@ -9,14 +9,14 @@ export const noPresetId = "__no_preset__";
 // done once, 3 -> 4/5) meant hunting scattered magic numbers and left stale "/3" badges.
 //
 // These MUST stay in sync with the worker guards (single source of truth on that side):
-//   - MAX_JOB_LORAS_TOTAL == crates/sceneworks-worker/src/image_jobs.rs::MAX_JOB_LORAS (5):
+//   - MAX_JOB_LORAS_TOTAL == crates/sceneworks-core/src/lora_family.rs::MAX_JOB_LORAS (10):
 //     the hard per-job total the generation path rejects above (builtin + user combined).
-//   - MAX_USER_JOB_LORAS (4): the user-selectable cap the studio pickers enforce, leaving
-//     headroom for one auto-applied builtin LoRA within the total (pick 4 -> total 5).
-//   - MAX_PRESET_LORAS == the recipe-preset normalizer's cap (5): LoRAs a saved preset holds.
-export const MAX_JOB_LORAS_TOTAL = 5;
-export const MAX_USER_JOB_LORAS = 4;
-export const MAX_PRESET_LORAS = 5;
+//   - MAX_USER_JOB_LORAS (9): the user-selectable cap the studio pickers enforce, leaving
+//     headroom for one auto-applied builtin LoRA within the total (pick 9 -> total 10).
+//   - MAX_PRESET_LORAS == the recipe-preset normalizer's cap (10): LoRAs a saved preset holds.
+export const MAX_JOB_LORAS_TOTAL = 10;
+export const MAX_USER_JOB_LORAS = MAX_JOB_LORAS_TOTAL - 1;
+export const MAX_PRESET_LORAS = MAX_JOB_LORAS_TOTAL;
 
 // LoRA apply-weight slider bounds. Single source of truth so the range can't drift
 // between surfaces — it used to: the studios' pickers were 0..2 while the Preset
@@ -59,6 +59,7 @@ export const defaultModesByWorkflow = {
   image_to_video: ["image_to_video"],
   text_to_video: ["text_to_video"],
   first_last_frame: ["first_last_frame"],
+  reference_to_video: ["reference_to_video"],
 };
 
 export const modeLabels = {
@@ -68,6 +69,7 @@ export const modeLabels = {
   image_to_video: "Image Video",
   text_to_video: "Text Video",
   first_last_frame: "First/Last",
+  reference_to_video: "Reference Video",
 };
 
 export function workflowModelType(workflow) {
@@ -227,7 +229,7 @@ export function loraMatchesModel(lora, model) {
     return false;
   }
   // The API WITHDREW this model's synthesized LoRA advertisement because no backend lane on this
-  // deployment can honour it — a Mage-Flow full fine-tune, whose native single-file loaders
+  // deployment can honour it — an imported checkpoint whose active loaders
   // deliberately reject inference adapters, or a ComfyUI Qwen-Image tree whose registered
   // provider accepts the imported transformer assembly but advertises no adapter format.
   // Fail CLOSED, and check this BEFORE the family test: the withdrawal also empties
@@ -297,9 +299,15 @@ export function loraMatchesModel(lora, model) {
     const engineId = model?.trainedCheckpoint?.engineModel ?? model?.id;
     if (base && engineId && base !== engineId) return false;
   }
+  // An imported MiniMax-H3 finetune keeps its own id but renders as the partition it declares, so
+  // the API serves `adapterPartitionModels` — the partition ids it also answers for — and the gate
+  // accepts a LoRA declared for any of them (the turbo adapters on a finetune).
   const declaredModelIds = loraModelIds(lora);
-  if (declaredModelIds.length && model?.id && !declaredModelIds.includes(model.id)) {
-    return false;
+  if (declaredModelIds.length && model?.id) {
+    const answersFor = [model.id, ...(Array.isArray(model.adapterPartitionModels) ? model.adapterPartitionModels : [])];
+    if (!declaredModelIds.some((id) => answersFor.includes(id))) {
+      return false;
+    }
   }
   // MOSS Base and SFT share the `moss-image` family AND accept each other's adapters
   // (epic 27933, 2026-10-29): the two checkpoints are one transformer architecture, so a
@@ -327,6 +335,28 @@ export function loraMatchesModel(lora, model) {
     );
   }
   return true;
+}
+
+// `model` as the LoRA gate should see it for a request in `mode`. A HYBRID MiniMax-H3 import serves
+// both partitions (`adapterPartitionModels` lists both), but one request runs exactly one of them —
+// a `reference_to_video` render the reference partition, every other mode the base one — and the
+// API narrows it the same way (`entry_adapter_partition_models`). Without this the picker keeps an
+// fl2v turbo adapter on a reference render that the API refuses at enqueue. Every other model
+// (and an absent mode) is returned unchanged, same identity, so memoized consumers stay stable.
+export function loraModelForMode(model, mode) {
+  const partitions = model?.adapterPartitionModels;
+  if (!Array.isArray(partitions) || partitions.length < 2 || typeof mode !== "string" || !mode.trim()) {
+    return model;
+  }
+  const isRef = mode.trim() === "reference_to_video";
+  const partition = isRef ? "minimax_h3_ref" : "minimax_h3";
+  return partitions.includes(partition)
+    ? {
+        ...model,
+        adapterPartitionModels: [partition],
+        minimaxH3Partition: isRef ? "ref2va" : "fl2va",
+      }
+    : model;
 }
 
 // The exact model ids a LoRA declares it is for (sc-19563), or `[]` when it declares none.

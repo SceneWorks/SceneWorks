@@ -21,13 +21,10 @@ function renderTimeline(onScrub = vi.fn(), zoom = 1) {
         onSelectItem={() => {}}
         onSelectKey={() => {}}
         onToggleMute={() => {}}
-        onToggleSnap={() => {}}
         onToggleSolo={() => {}}
-        onToggleVisible={() => {}}
         onZoomIn={() => {}}
         onZoomOut={() => {}}
         playheadSeconds={0}
-        snap={false}
         timeline={{ tracks: [] }}
         zoom={zoom}
       />,
@@ -62,6 +59,18 @@ afterEach(() => {
     root = null;
   }
   container.remove();
+});
+
+// SW-7506: clips are not dragged and export always renders the main track, so the header offers
+// no Snap switch and the video tracks no visibility toggle.
+describe("Timeline header controls (SW-7506)", () => {
+  it("draws no Snap switch and no video-track visibility toggle", () => {
+    renderTimeline();
+    expect(container.textContent).not.toContain("Snap");
+    expect(container.querySelector('button[title="Toggle visibility"]')).toBeNull();
+    expect(container.textContent).toContain("V1");
+    expect(container.textContent).toContain("V2");
+  });
 });
 
 describe("Timeline ruler drag lifecycle (sc-21905)", () => {

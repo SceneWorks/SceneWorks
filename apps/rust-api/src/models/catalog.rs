@@ -1,6 +1,15 @@
 use super::*;
 
+/// Import request types are an API policy, not the builtin catalog's model-type vocabulary.
+/// A builtin vector model does not provide a generic vector checkpoint import path.
 pub(super) const ALLOWED_MODEL_TYPES: &[&str] = &["image", "video", "audio", "utility"];
+
+#[cfg(test)]
+#[test]
+fn import_type_vocabulary_remains_separate_from_builtin_types() {
+    assert_eq!(ALLOWED_MODEL_TYPES, ["image", "video", "audio", "utility"]);
+    assert!(!ALLOWED_MODEL_TYPES.contains(&"vector"));
+}
 pub(crate) const MODEL_CATALOG_PROBE_CONCURRENCY: usize = 16;
 pub(super) static MODEL_CATALOG_PROBE_PERMITS: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> =
     std::sync::OnceLock::new();
@@ -24,11 +33,20 @@ pub(crate) struct ModelCatalogCache {
 #[derive(Default)]
 pub(super) struct ModelCatalogCacheState {
     pub(super) generation: u64,
-    pub(super) snapshot: Option<(u64, &'static str, Arc<Vec<Value>>)>,
+    pub(super) snapshot: Option<(u64, &'static str, Arc<ModelCatalogSnapshot>)>,
     /// Last observed resolved-cache publish key. `None` until the first observation, which is why
     /// the first reading never counts as a change — an API that has not looked yet has nothing to
     /// have gone stale against.
     pub(super) local_tier_key: Option<u64>,
+}
+
+pub(super) struct ModelCatalogSnapshot {
+    pub(super) models: Arc<Vec<Value>>,
+    pub(super) retired: Vec<Value>,
+}
+
+pub(super) fn retired_model_cleanup(model: &Value) -> bool {
+    model.get("retiredCleanupOnly").and_then(Value::as_bool) == Some(true)
 }
 
 impl ModelCatalogCache {
@@ -74,7 +92,17 @@ impl ModelCatalogCache {
 pub(crate) async fn list_models(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Value>>, ApiError> {
-    Ok(Json(model_catalog_sized(&state).await?))
+    let mut models = model_catalog_sized(&state).await?;
+    // Presentation-only hide for converted builtins. Keep the internal snapshot intact so
+    // explicit-id admission and unfiltered license/source checks still see the model.
+    models.retain(|model| {
+        let Some(id) = model.get("id").and_then(Value::as_str) else {
+            return true;
+        };
+        sceneworks_core::registry::builtin_model_spec(id).is_none()
+            || model.get("hidden").and_then(Value::as_bool) != Some(true)
+    });
+    Ok(Json(models))
 }
 
 /// Select from the current shared catalog before cloning. Linked-source availability is probed
@@ -141,14 +169,21 @@ pub(crate) async fn model_catalog_sized(state: &AppState) -> Result<Vec<Value>, 
     // begins from the cheap manifest inputs while the shared install-state
     // snapshot is being built (or joined) independently.
     let size_estimates = estimate_current_model_catalog_sizes(state);
-    let snapshot = model_catalog_snapshot(state);
+    let snapshot = model_catalog_snapshot_with_cleanup(state);
     let (size_estimates, snapshot) = tokio::join!(size_estimates, snapshot);
     let size_estimates = size_estimates?;
-    let mut models = snapshot?.as_ref().clone();
+    let snapshot = snapshot?;
+    let mut models = snapshot.models.as_ref().clone();
     crate::model_sources::refresh_live_external_availability(&state.settings.data_dir, &mut models)
         .await?;
-    let selection_catalog = models.clone();
-    for model in &mut models {
+    let selection_catalog = Arc::new(models.clone());
+    let text_encoder_options = runtime_text_encoder_options_for_catalog(
+        selection_catalog.clone(),
+        state.settings.data_dir.clone(),
+        state.settings.external_model_roots.clone(),
+    )
+    .await?;
+    for (model, text_encoder_options) in models.iter_mut().zip(text_encoder_options) {
         let context = model_download_context(model)?;
         let live_estimate = context.as_ref().and_then(|context| {
             size_estimates
@@ -157,15 +192,40 @@ pub(crate) async fn model_catalog_sized(state: &AppState) -> Result<Vec<Value>, 
                 .flatten()
         });
         apply_model_catalog_size_fields(model, context.as_ref(), live_estimate)?;
-        apply_runtime_text_encoder_options(
-            model,
-            &selection_catalog,
-            &state.settings.data_dir,
-            &state.settings.external_model_roots,
-        )?;
+        set_runtime_text_encoder_options(model, text_encoder_options)?;
         annotate_commercial_use_alternatives(model, &selection_catalog);
     }
+    models.extend(snapshot.retired.iter().map(|model| {
+        // The management card needs identity, install state, and the whole-model Delete action.
+        // Keep the original ownership metadata private to the shared snapshot for cleanup.
+        json!({
+            "id": model["id"],
+            "name": model.get("name").unwrap_or(&model["id"]),
+            "type": model["type"],
+            "family": model["family"],
+            "installState": model["installState"],
+            "cacheState": model["cacheState"],
+            "installedPath": model["installedPath"],
+            "catalogScope": model["catalogScope"],
+            "platformCleanupOnly": true,
+            "retiredCleanupOnly": true,
+            "capabilities": [],
+            "usable": false,
+            "downloadable": false,
+            "removable": true,
+        })
+    }));
     Ok(models)
+}
+
+pub(super) async fn model_catalog_for_cleanup(state: &AppState) -> Result<Vec<Value>, ApiError> {
+    let snapshot = model_catalog_snapshot_with_cleanup(state).await?;
+    Ok(snapshot
+        .models
+        .iter()
+        .chain(&snapshot.retired)
+        .cloned()
+        .collect())
 }
 
 /// Resolve a declared `commercialUse` pointer against this catalog (sc-22998): a model whose
@@ -197,34 +257,100 @@ pub(super) fn annotate_commercial_use_alternatives(model: &mut Value, catalog: &
     }
 }
 
-/// Add runtime-only text-encoder choices to the public model catalog. The worker owns enumeration so
-/// the API and generation resolver share one completeness predicate. This runs on the response clone,
-/// outside the cached catalog snapshot: an operator who stages a complete alternate and refreshes
-/// Models sees it without a server restart, while no repo/revision/download metadata is persisted.
-pub(super) fn apply_runtime_text_encoder_options(
-    model: &mut Value,
+/// Runtime-only text-encoder choices for every catalog row, element `i` belonging to `catalog[i]`.
+/// The worker owns enumeration so the API and generation resolver share one completeness predicate.
+/// This runs on the response clone, outside the cached catalog snapshot: an operator who stages a
+/// complete alternate and refreshes Models sees it without a server restart, while no
+/// repo/revision/download metadata is persisted.
+///
+/// Discovery stats, canonicalizes and reads safetensors headers across the whole model library, so
+/// it runs on the blocking pool rather than on a runtime worker thread. The worker computes every
+/// row in one pass (one source collection, one inspection per source and encoder contract, memoized
+/// across requests behind a stat fingerprint) instead of re-walking the library once per model.
+pub(super) async fn runtime_text_encoder_options_for_catalog(
+    catalog: Arc<Vec<Value>>,
+    data_dir: PathBuf,
+    external_roots: Vec<PathBuf>,
+) -> Result<Vec<Vec<Value>>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        runtime_text_encoder_options_blocking(&catalog, &data_dir, &external_roots)
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("text encoder discovery failed: {error}")))
+}
+
+fn runtime_text_encoder_options_blocking(
     catalog: &[Value],
     data_dir: &FsPath,
     external_roots: &[PathBuf],
-) -> Result<(), ApiError> {
-    let mut options =
-        sceneworks_worker::image_text_encoder_options(catalog, model, data_dir, external_roots)
-            .into_iter()
-            .map(|option| serde_json::to_value(option).expect("text encoder option serializes"))
-            .collect::<Vec<_>>();
+) -> Vec<Vec<Value>> {
+    #[cfg(feature = "worker")]
+    let image_options = sceneworks_worker::image_text_encoder_options_for_catalog(
+        catalog,
+        data_dir,
+        external_roots,
+    );
+    #[cfg(not(feature = "worker"))]
+    let image_options = {
+        let _ = external_roots;
+        sceneworks_core::text_encoder_selection::image_text_encoder_options_for_catalog_without_native_runtime(
+            catalog,
+        )
+    };
+    catalog
+        .iter()
+        .zip(image_options)
+        .map(|(model, image_options)| {
+            runtime_text_encoder_option_values(model, image_options, data_dir)
+        })
+        .collect()
+}
+
+fn runtime_text_encoder_option_values(
+    model: &Value,
+    image_options: Vec<sceneworks_core::text_encoder_selection::ImageTextEncoderOption>,
+    data_dir: &FsPath,
+) -> Vec<Value> {
+    let mut options = image_options
+        .into_iter()
+        .map(|option| serde_json::to_value(option).expect("text encoder option serializes"))
+        .collect::<Vec<_>>();
     if options.is_empty() {
         let adapter = model
             .get("adapter")
             .and_then(Value::as_str)
             .unwrap_or_default();
         options.extend(
-            sceneworks_worker::text_encoder_options_for_adapter(adapter, data_dir)
-                .into_iter()
-                .map(|option| {
-                    serde_json::to_value(option).expect("video text encoder option serializes")
-                }),
+            sceneworks_core::text_encoder_selection::text_encoder_options_for_adapter(
+                adapter, data_dir,
+            )
+            .into_iter()
+            .map(|option| {
+                serde_json::to_value(option).expect("video text encoder option serializes")
+            }),
         );
     }
+    options
+}
+
+/// The per-model computation the catalog used before the whole-catalog pass. Kept as the reference
+/// the batched response is tested against.
+#[cfg(test)]
+pub(super) fn apply_runtime_text_encoder_options(
+    model: &mut Value,
+    catalog: &[Value],
+    data_dir: &FsPath,
+    external_roots: &[PathBuf],
+) -> Result<(), ApiError> {
+    #[cfg(feature = "worker")]
+    let image_options =
+        sceneworks_worker::image_text_encoder_options(catalog, model, data_dir, external_roots);
+    #[cfg(not(feature = "worker"))]
+    let image_options = {
+        let _ = (catalog, external_roots);
+        sceneworks_core::text_encoder_selection::image_text_encoder_options_without_native_runtime()
+    };
+    let options = runtime_text_encoder_option_values(model, image_options, data_dir);
     set_runtime_text_encoder_options(model, options)
 }
 
@@ -237,25 +363,24 @@ pub(crate) async fn resolve_selected_image_text_encoder(
     model_id: &str,
     manifest_entry: &mut Value,
 ) -> Result<(), ApiError> {
-    let selected = match job_payload
-        .get("advanced")
-        .and_then(Value::as_object)
-        .and_then(|advanced| advanced.get("textEncoderModel"))
-    {
-        None => {
+    let route_options =
+        sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(job_payload);
+    let selected = match &route_options.text_encoder_model {
+        sceneworks_core::resolved_options::RouteField::Absent
+        | sceneworks_core::resolved_options::RouteField::Null => {
             if let Some(object) = manifest_entry.as_object_mut() {
                 object.remove("resolvedTextEncoder");
             }
             return Ok(());
         }
-        Some(Value::String(id)) if id == "default" => {
+        sceneworks_core::resolved_options::RouteField::Valid(id) if id == "default" => {
             if let Some(object) = manifest_entry.as_object_mut() {
                 object.remove("resolvedTextEncoder");
             }
             return Ok(());
         }
-        Some(Value::String(id)) => id.as_str(),
-        Some(_) => return Err(ApiError::bad_request(
+        sceneworks_core::resolved_options::RouteField::Valid(id) => id.as_str(),
+        sceneworks_core::resolved_options::RouteField::Invalid => return Err(ApiError::bad_request(
             "advanced.textEncoderModel must be a string option id returned by GET /api/v1/models",
         )),
     };
@@ -265,6 +390,7 @@ pub(crate) async fn resolve_selected_image_text_encoder(
         .iter()
         .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
         .unwrap_or(manifest_entry);
+    #[cfg(feature = "worker")]
     let resolution = sceneworks_worker::resolve_image_text_encoder_selection(
         catalog.as_ref(),
         catalog_model,
@@ -274,6 +400,15 @@ pub(crate) async fn resolve_selected_image_text_encoder(
     )
     .map_err(ApiError::bad_request)?
     .ok_or_else(|| ApiError::internal("non-default text encoder resolved as default"))?;
+    #[cfg(not(feature = "worker"))]
+    let resolution = {
+        let _ = catalog_model;
+        sceneworks_core::text_encoder_selection::resolve_image_text_encoder_selection_without_native_runtime(
+            selected,
+        )
+        .map_err(ApiError::bad_request)?
+        .ok_or_else(|| ApiError::internal("non-default text encoder resolved as default"))?
+    };
     let object = manifest_entry
         .as_object_mut()
         .ok_or_else(|| ApiError::internal("Model manifest entry must be an object"))?;
@@ -297,6 +432,15 @@ pub(super) fn set_runtime_text_encoder_options(
 }
 
 pub(crate) async fn model_catalog_snapshot(state: &AppState) -> Result<Arc<Vec<Value>>, ApiError> {
+    Ok(model_catalog_snapshot_with_cleanup(state)
+        .await?
+        .models
+        .clone())
+}
+
+async fn model_catalog_snapshot_with_cleanup(
+    state: &AppState,
+) -> Result<Arc<ModelCatalogSnapshot>, ApiError> {
     let backend = crate::generation::enqueue_backend(state);
     // Before trusting the cached snapshot, check whether the resolved cache's published set moved
     // under us — the worker publishes promotions in another process, so this is the only signal
@@ -330,7 +474,7 @@ pub(crate) async fn model_catalog_snapshot(state: &AppState) -> Result<Arc<Vec<V
 pub(super) async fn build_and_publish_model_catalog_snapshot(
     state: &AppState,
     backend: &'static str,
-) -> Result<Arc<Vec<Value>>, ApiError> {
+) -> Result<Arc<ModelCatalogSnapshot>, ApiError> {
     // Serialize only builders. The synchronous generation/snapshot state lock
     // is never held across the expensive filesystem sweep.
     let _build_guard = state.model_catalog_cache.build_serializer.lock().await;
@@ -349,11 +493,16 @@ pub(super) async fn build_and_publish_model_catalog_snapshot(
             cache_state.generation
         };
 
-        let mut models = build_model_catalog_snapshot(state).await?;
+        let models = build_model_catalog_snapshot(state).await?;
+        let (retired, mut models): (Vec<_>, Vec<_>) =
+            models.into_iter().partition(retired_model_cleanup);
         for model in &mut models {
             project_moss_edit_surface(model, backend);
         }
-        let snapshot = Arc::new(models);
+        let snapshot = Arc::new(ModelCatalogSnapshot {
+            models: Arc::new(models),
+            retired,
+        });
 
         #[cfg(test)]
         state.test_hooks.pause_model_catalog_before_publish().await;
@@ -601,6 +750,24 @@ pub(super) fn apply_imported_provider_surface(object: &mut JsonObject) {
     // `generation::enqueue_backend`. See that function's "Scope" note.
     let mlx_lane = cfg!(target_os = "macos");
     apply_imported_provider_surface_for_lanes(object, mlx_lane, !mlx_lane);
+    apply_imported_lossy_attention_capability(object);
+}
+
+/// SW-6132: an imported image checkpoint runs on the same candle provider as its family, so it takes
+/// the same lossy attention kernels (`lossyAttention`, the capability `advanced.lossyAttention` is
+/// validated against). Builtin rows carry it from their spec; nothing is written for a shape no
+/// candle provider loads, which leaves the option refused.
+pub(super) fn apply_imported_lossy_attention_capability(object: &mut JsonObject) {
+    let key = sceneworks_core::options::lossy_attention::CAPABILITY_KEY;
+    if object.get("catalogScope").and_then(Value::as_str) == Some("builtin") {
+        return;
+    }
+    if let Some(capability) =
+        sceneworks_core::jobs_store::imported_lossy_attention_capability(object)
+            .and_then(|capability| serde_json::to_value(capability).ok())
+    {
+        object.insert(key.to_owned(), capability);
+    }
 }
 
 /// The Mac and off-Mac support blocks for an imported, plan-backed video entry (sc-26680).
@@ -896,6 +1063,8 @@ pub(super) fn apply_imported_provider_surface_for_lanes(
     mlx_lane_available: bool,
     candle_lane_available: bool,
 ) {
+    object.remove("sourceConversion");
+    sceneworks_core::source_precision::SourcePrecision::project(object);
     if object.get("catalogScope").and_then(Value::as_str) != Some("builtin")
         && object.get("type").and_then(Value::as_str) == Some("video")
         && sceneworks_core::minimax_h3_import::entry_is_imported_minimax_h3(object)
@@ -908,15 +1077,13 @@ pub(super) fn apply_imported_provider_surface_for_lanes(
     {
         return;
     }
-    let Some(family) = object
+    if object
         .get("family")
         .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|family| !family.is_empty())
-        .map(str::to_owned)
-    else {
+        .is_none_or(|family| family.trim().is_empty())
+    {
         return;
-    };
+    }
     let Some(source) = object
         .get("importSourceShape")
         .and_then(Value::as_str)
@@ -932,9 +1099,13 @@ pub(super) fn apply_imported_provider_surface_for_lanes(
         return;
     };
 
-    let mlx_routes = sceneworks_core::jobs_store::imported_provider_routes("mlx", &family)
-        .filter(|route| route.source == source)
-        .collect::<Vec<_>>();
+    let native_nvfp4 = sceneworks_core::jobs_store::imported_entry_source_codec(object)
+        == Some(sceneworks_core::checkpoint_weight_facts::NVFP4_CODEC_ID);
+    let mlx_routes = if native_nvfp4 {
+        Vec::new()
+    } else {
+        sceneworks_core::jobs_store::imported_entry_routes("mlx", object)
+    };
     let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
     let mac_support = if mlx_routes.is_empty() {
         serde_json::to_value(sceneworks_core::jobs_store::model_mac_support(
@@ -971,24 +1142,33 @@ pub(super) fn apply_imported_provider_surface_for_lanes(
         ("candle", candle_lane_available),
     ]
     .into_iter()
-    .filter(|(_, available)| *available)
-    .flat_map(|(backend, _)| {
-        sceneworks_core::jobs_store::imported_provider_routes(backend, &family)
-    })
-    .filter(|route| route.source == source)
+    .filter(|(backend, available)| *available && (!native_nvfp4 || *backend == "candle"))
+    .flat_map(|(backend, _)| sceneworks_core::jobs_store::imported_entry_routes(backend, object))
     .collect::<Vec<_>>();
     for (backend, available) in [
         ("mlx", mlx_lane_available),
         ("candle", candle_lane_available),
     ] {
-        if available {
+        if available && (!native_nvfp4 || backend == "candle") {
             let backend_routes =
-                sceneworks_core::jobs_store::imported_provider_routes(backend, &family)
-                    .filter(|route| route.source == source)
-                    .collect::<Vec<_>>();
+                sceneworks_core::jobs_store::imported_entry_routes(backend, object);
             apply_imported_sampling_surface(object, backend, &backend_routes);
         }
     }
+    if source == "comfy_ui_tree" {
+        object.remove("pag");
+    } else if let Some(pag) = routes
+        .iter()
+        .find(|route| route.operation == "generate")
+        .and_then(|route| sceneworks_core::registry::builtin_model_spec(&route.provider_id))
+        .and_then(sceneworks_core::registry::ModelSpec::pag_value)
+    {
+        object.insert("pag".to_owned(), pag);
+    } else {
+        object.remove("pag");
+    }
+    object.remove("features");
+    object.remove("feature_details");
     project_imported_operation_surface(object, &routes);
 }
 
@@ -1037,6 +1217,10 @@ fn apply_imported_sampling_surface(
                 "negativePromptRequiresGuidance",
                 "guidanceOffValue",
                 "supportsSchedulerShift",
+                // An imported checkpoint runs on its provider's text encoder, so it has the
+                // provider's prompt limit and over-limit behaviour (SW-7163).
+                "maxPromptTokens",
+                "promptOverflow",
             ],
         };
         let target = object.entry(target.to_owned()).or_insert_with(|| json!({}));
@@ -1047,6 +1231,33 @@ fn apply_imported_sampling_surface(
                         .entry(key.to_owned())
                         .or_insert_with(|| value.clone());
                 }
+            }
+        }
+    }
+    // The request-size envelope is the PROVIDER's, exactly like its sampler menu: a fine-tune runs
+    // on the same engine, so it has the same per-side bounds, grid and area ceiling. Without these
+    // an imported Krea 2 checkpoint fell back to its preset ladder's 2048 edge in Image Studio's
+    // ratio + megapixel picker, so only a square reached the 4 MP its base model renders. A
+    // backend lane's own value wins over the top-level one; an authored value wins over both.
+    let top_limits = template.get("limits").and_then(Value::as_object);
+    let lane_limits = limits.and_then(Value::as_object);
+    let target = object
+        .entry("limits".to_owned())
+        .or_insert_with(|| json!({}));
+    if let Some(target) = target.as_object_mut() {
+        for key in [
+            "minDimension",
+            "maxDimension",
+            "requiresDimensionsMultipleOf",
+            "maxPixels",
+        ] {
+            if let Some(value) = lane_limits
+                .and_then(|limits| limits.get(key))
+                .or_else(|| top_limits.and_then(|limits| limits.get(key)))
+            {
+                target
+                    .entry(key.to_owned())
+                    .or_insert_with(|| value.clone());
             }
         }
     }
@@ -1091,6 +1302,16 @@ pub(super) fn project_imported_operation_surface(
     let pose = routes.iter().any(|route| {
         route.operation == "pose" && route.conditioning.iter().any(|kind| kind == "control")
     });
+    let control_base = pose
+        .then(|| {
+            routes
+                .iter()
+                .find(|route| route.operation == "generate")
+                .and_then(|route| {
+                    sceneworks_core::builtin_manifests::builtin_model_entry(&route.provider_id)
+                })
+        })
+        .flatten();
     let edit = routes.iter().any(|route| route.operation == "edit");
     let edit_multi_reference = routes.iter().any(|route| {
         route.operation == "edit"
@@ -1133,6 +1354,9 @@ pub(super) fn project_imported_operation_surface(
         *ui = json!({});
     }
     if let Some(ui) = ui.as_object_mut() {
+        for key in ["controlScale", "controlOverlay", "controlOverlayBaseModel"] {
+            ui.remove(key);
+        }
         if generates_reference {
             ui.insert("img2img".to_owned(), Value::Bool(true));
         } else {
@@ -1143,6 +1367,20 @@ pub(super) fn project_imported_operation_surface(
             ui.insert("poseLibrary".to_owned(), Value::Bool(true));
             ui.insert("poseControlScale".to_owned(), Value::Bool(true));
             ui.insert("controlModes".to_owned(), json!(["pose"]));
+            if let Some(base) = control_base {
+                if let Some(scale) = base.get("ui").and_then(|ui| ui.get("controlScale")) {
+                    ui.insert("controlScale".to_owned(), scale.clone());
+                }
+                if base
+                    .get("ui")
+                    .and_then(|ui| ui.get("controlOverlay"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    ui.insert("controlOverlay".to_owned(), Value::Bool(true));
+                    ui.insert("controlOverlayBaseModel".to_owned(), base["id"].clone());
+                }
+            }
         } else {
             ui.remove("poseLibrary");
             ui.remove("poseControlScale");
@@ -1181,22 +1419,10 @@ pub(super) fn project_imported_operation_surface(
 
     object.remove("runtimeQuantTiers");
 
-    // A checkpoint STORED as NVFP4 has exactly one runtime tier: its own (sc-11043, epic 11037).
-    // The q4/q8/bf16 sweep below describes what a route can quantize a dense import TO, which is a
-    // question that does not arise here — these bytes are already packed E2M1 and nothing
-    // re-quantizes them. Offering the sweep for such an entry advertised `q4` for an NVFP4
-    // checkpoint, which is precisely the alias E2 forbids, and the admission gate then refused
-    // every job the offer produced: the picker showed tiers the router would not accept.
-    //
-    // Keyed on the SOURCE codec — what the weights are stored in — never on what a load would
-    // materialize them as, which is a per-run receipt this catalog projection cannot know.
-    if sceneworks_core::jobs_store::imported_entry_source_codec(object)
-        == Some(sceneworks_core::checkpoint_weight_facts::NVFP4_CODEC_ID)
-    {
-        object.insert(
-            "runtimeQuantTiers".to_owned(),
-            Value::Array(vec![Value::String("nvfp4".to_owned())]),
-        );
+    // Load-time provider tiers apply to convertible inputs. The packed source keeps its own
+    // precision even where the runtime has to dequantize particular operations to execute them.
+    if let Some(precision) = sceneworks_core::source_precision::SourcePrecision::for_entry(object) {
+        object.insert("runtimeQuantTiers".to_owned(), json!([precision.format()]));
         return;
     }
 
@@ -1215,6 +1441,24 @@ pub(super) fn project_imported_operation_surface(
         runtime_quant_tiers.push(Value::String("bf16".to_owned()));
     }
     if !runtime_quant_tiers.is_empty() {
+        if let Some((format, label)) =
+            sceneworks_core::source_precision::SourcePrecision::dense_import(object)
+        {
+            let targets: Vec<_> = runtime_quant_tiers
+                .iter()
+                .filter(|tier| matches!(tier.as_str(), Some("q4" | "q8")))
+                .cloned()
+                .collect();
+            if !targets.is_empty() {
+                object.insert(
+                    "sourceConversion".to_owned(),
+                    json!({
+                        "sourceFormat": format, "sourceLabel": label, "targetTiers": targets,
+                        "persistence": "resolved_artifact_cache",
+                    }),
+                );
+            }
+        }
         object.insert(
             "runtimeQuantTiers".to_owned(),
             Value::Array(runtime_quant_tiers),
@@ -1512,7 +1756,16 @@ pub(super) fn apply_model_catalog_size_fields(
             Value::Bool(download_size_estimated),
         );
     }
-    refresh_variant_download_sizes(model)
+    refresh_variant_download_sizes(model)?;
+    // SW-7032: the API owns every tier-suggestion / host-floor / resolution memory number the
+    // web shows. Computed last, after the variant, convert-tier, runtime-tier and size
+    // projections it reads; a platform-cleanup tombstone has no tier surface to guide.
+    if let Some(object) = model.as_object_mut() {
+        if object.get("platformCleanupOnly").and_then(Value::as_bool) != Some(true) {
+            sceneworks_core::memory_guidance::apply_to_model_entry(object);
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn apply_model_catalog_entry(
@@ -1749,6 +2002,29 @@ pub(super) fn apply_last_only_video_capability(object: &mut JsonObject) {
         "supportsLastOnlyImageToVideo".to_owned(),
         Value::Bool(accepts_last_only),
     );
+    // SW-7032: the MiniMax-H3 turbo adapter surface is the server's own H3 predicate (typed
+    // family for a registered builtin, legacy id prefix otherwise), served so the web does not
+    // restate it. A verified imported finetune carries the surface too: it keeps its own id, but the
+    // worker renders it under its declared partition's semantics, where the turbo resolver applies.
+    let supports_turbo = imported_partition.is_some()
+        || sceneworks_core::video_request::is_minimax_h3_model(
+            object.get("id").and_then(Value::as_str).unwrap_or_default(),
+        );
+    object.insert(
+        "supportsMinimaxH3Turbo".to_owned(),
+        Value::Bool(supports_turbo),
+    );
+    // The builtin partition ids whose `modelIds`-declared adapters this row also accepts — the
+    // exact set `validate_lora_specs_for_model` honours with no mode — served so the picker's
+    // declared-partition gate matches the API's without restating the import shape. Absent on
+    // every row that is not a verified imported finetune, so stock rows are unchanged.
+    let partition_models =
+        sceneworks_core::minimax_h3_import::entry_adapter_partition_models(object, None);
+    if partition_models.is_empty() {
+        object.remove("adapterPartitionModels");
+    } else {
+        object.insert("adapterPartitionModels".to_owned(), json!(partition_models));
+    }
 }
 
 /// Give a provider-aliased model row the canonical provider's exact optional decoder donors.
@@ -1947,44 +2223,27 @@ pub(super) fn stamp_legacy_import_source_shape(
     data_dir: &FsPath,
     user_managed: bool,
 ) {
-    if !user_managed || object.contains_key("importSourceShape") {
+    if !user_managed {
         return;
     }
-    let Some(raw) = object
-        .get("modelPath")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            object
-                .get("paths")
-                .and_then(Value::as_object)
-                .and_then(|paths| paths.get("model"))
-                .and_then(Value::as_str)
-        })
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
-    else {
-        return;
-    };
-    let Ok(path) = std::fs::canonicalize(raw) else {
-        return;
-    };
-    let Ok(model_root) = std::fs::canonicalize(data_dir.join("models")) else {
-        return;
-    };
-    if !path.starts_with(model_root) {
+    if object.contains_key("importSourceShape") {
+        if needs_legacy_import_inspection(object) {
+            if let Some(file) = legacy_import_primary_weight_file(object, data_dir) {
+                if let Ok(BaseWeightDetection::Recognized(verdict)) = detect_base_weight_file(&file)
+                {
+                    object.insert(
+                        "importQuantFormat".to_owned(),
+                        json!(verdict.quant.as_str()),
+                    );
+                }
+            }
+        }
         return;
     }
-    if object.get("family").and_then(Value::as_str) == Some("mage-flow")
-        && path.is_dir()
-        && sceneworks_core::base_weights::is_mage_flow_transformer_dir(&path)
-    {
-        object.insert(
-            "importSourceShape".to_owned(),
-            Value::String("transformer_directory".to_owned()),
-        );
+    let Some(path) = legacy_import_installed_path(object, data_dir) else {
         return;
-    }
-    let Some(weight_file) = imported_model_primary_weight_file(&path) else {
+    };
+    let Some(weight_file) = confined_primary_weight_file(&path) else {
         return;
     };
     let Ok(BaseWeightDetection::Recognized(verdict)) = detect_base_weight_file(&weight_file) else {
@@ -2000,9 +2259,107 @@ pub(super) fn stamp_legacy_import_source_shape(
         "importSourceShape".to_owned(),
         Value::String(source.to_owned()),
     );
+    object.insert(
+        "importQuantFormat".to_owned(),
+        json!(verdict.quant.as_str()),
+    );
+}
+
+pub(crate) fn needs_legacy_import_inspection(object: &JsonObject) -> bool {
+    !object.contains_key("importSourceShape")
+        || (matches!(
+            object.get("importSourceShape").and_then(Value::as_str),
+            Some(
+                "transformer_file" | "transformer_directory" | "fused_checkpoint" | "comfy_ui_tree"
+            )
+        ) && matches!(
+            object.get("importQuantFormat").and_then(Value::as_str),
+            Some(
+                "int8_tensorwise_per_row"
+                    | "fp8_inline_scale"
+                    | "fp8_e4m3"
+                    | "scaled_fp8_companion"
+                    | "comfy_quant_packed"
+                    | "unrecognized_scaling"
+            ) | None,
+        ))
+}
+
+fn legacy_import_primary_weight_file(object: &JsonObject, data_dir: &FsPath) -> Option<PathBuf> {
+    if let Some(id) = sceneworks_core::jobs_store::checkpoint_plan_checkpoint_id(object) {
+        let store = sceneworks_core::checkpoint_plan_store::CheckpointPlanStore::open(data_dir);
+        // A trusted source stamp can authorize a bounded descriptor read. Rescans and admission
+        // own full-file hashing when it expires.
+        let resolved = store.resolve_hashing_only(id, &|_| false).ok()?;
+        return legacy_import_plan_primary_weight_file(object, &resolved)
+            .map(|(path, _)| path.to_path_buf());
+    }
+    confined_primary_weight_file(&legacy_import_installed_path(object, data_dir)?)
+}
+
+pub(crate) fn legacy_import_plan_primary_weight_file<'a>(
+    object: &JsonObject,
+    resolved: &'a sceneworks_core::checkpoint_plan_store::ResolvedCheckpointV1,
+) -> Option<(&'a FsPath, ComponentRole)> {
+    let (role, component) =
+        if object.get("importSourceShape").and_then(Value::as_str) == Some("fused_checkpoint") {
+            ("checkpoint", ComponentRole::Checkpoint)
+        } else {
+            ("transformer", ComponentRole::Transformer)
+        };
+    let mut layers = resolved.layers_with_role(role);
+    let primary = layers.next()?;
+    (layers.next().is_none()
+        && primary.layer.container
+            == sceneworks_core::checkpoint_import::CheckpointContainerV1::Safetensors)
+        .then_some((primary.path.as_path(), component))
+}
+
+fn confined_primary_weight_file(path: &FsPath) -> Option<PathBuf> {
+    let file = imported_model_primary_weight_file(path)?
+        .canonicalize()
+        .ok()?;
+    file.starts_with(path).then_some(file)
+}
+
+fn legacy_import_installed_path(object: &JsonObject, data_dir: &FsPath) -> Option<PathBuf> {
+    let raw = sceneworks_core::jobs_store::imported_entry_loadable_path(object)?;
+    let path = std::fs::canonicalize(raw).ok()?;
+    let root = std::fs::canonicalize(data_dir.join("models")).ok()?;
+    path.starts_with(root).then_some(path)
 }
 
 pub(super) type ModelCatalogWorkItem = (Value, Option<DownloadContext>);
+
+/// Registered builtins use one field-authority rule for catalog, license, and job reads.
+/// Other rows keep the existing manifest merge until they enter the registry.
+pub(crate) fn merge_model_entries_with_registry(
+    builtin: Vec<Value>,
+    user: Vec<Value>,
+) -> Vec<Value> {
+    let builtin_ids: std::collections::HashSet<String> = builtin
+        .iter()
+        .filter_map(|entry| entry.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    let mut merged = merge_entries_by_id(builtin, user.clone());
+    for entry in &mut merged {
+        sceneworks_core::registry::project_option_route_facts(entry);
+        let Some(id) = entry.get("id").and_then(Value::as_str).map(str::to_owned) else {
+            continue;
+        };
+        if let Some(spec) = sceneworks_core::registry::builtin_model_spec(&id) {
+            let user_entry = user
+                .iter()
+                .find(|candidate| candidate.get("id").and_then(Value::as_str) == Some(id.as_str()));
+            *entry = spec.project(user_entry);
+        }
+        if builtin_ids.contains(&id) {
+            sceneworks_core::registry::project_builtin_memory_evidence(entry)
+                .expect("validated builtin memory evidence projection");
+        }
+    }
+    merged
+}
 
 pub(super) fn group_model_catalog_work_items(
     work_items: Vec<ModelCatalogWorkItem>,
@@ -2031,21 +2388,112 @@ pub(super) fn group_model_catalog_work_items(
 /// Built-in + user model manifest entries merged by id, with NO platform filtering — the raw
 /// authored catalog. [`load_model_catalog_inputs`] narrows `downloads` to the running OS on top of
 /// this; [`license_acknowledgment_repo_index`] deliberately reads it unfiltered, because a licence
-/// requirement must not depend on which OS is asking. Both manifest reads are mtime/size-cached
-/// (`load_manifest_entries`), so the second consumer costs a stat and a clone.
-pub(super) async fn merged_model_manifest_entries(
+/// requirement must not depend on which OS is asking. Both read one content-addressed merge
+/// ([`merged_model_manifest`]), so the second consumer costs two file reads and a clone.
+pub(crate) async fn merged_model_manifest_entries(
     state: &AppState,
 ) -> Result<(Vec<Value>, std::collections::HashSet<String>), ApiError> {
+    let merged = merged_model_manifest(state).await?;
+    Ok((merged.merged.clone(), merged.user_model_ids.clone()))
+}
+
+/// The registry merge of the builtin and user model manifests: everything in a catalog read that
+/// depends on the two manifest files and on nothing else.
+pub(crate) struct MergedModelManifest {
+    /// Builtin entries alone, through the registry: the decoder/engine providers that user and
+    /// trained rows inherit from.
+    pub(crate) builtin_providers: Vec<Value>,
+    /// Builtin + user entries merged by id through the registry.
+    pub(crate) merged: Vec<Value>,
+    pub(crate) user_model_ids: std::collections::HashSet<String>,
+    /// Builtin manifest ids plus every merged id the compiled registry owns.
+    pub(crate) builtin_model_ids: std::collections::HashSet<String>,
+}
+
+/// Both model manifests' raw text, `None` for a file that does not exist.
+#[derive(PartialEq, Eq)]
+struct MergedModelManifestKey {
+    builtin: Option<String>,
+    user: Option<String>,
+}
+
+/// Process-wide memo of [`MergedModelManifest`], addressed by the manifests' exact CONTENT.
+///
+/// The merge projects every row through the compiled registry and its memory evidence. That costs
+/// far more than reading the manifests (most of a warm `GET /models` in a debug build), yet its
+/// only inputs are the two manifest texts and data compiled into this binary, so equal text always
+/// merges to an equal result. Every read still reads both files and compares them byte for byte,
+/// so there is no staleness window at all: an edit through the API or by hand is a miss on the very
+/// next read, with no reliance on mtime granularity. Nothing install-, library- or host-dependent
+/// is held here; `retain_models_for_os`, install state and availability still run per read or per
+/// snapshot build.
+///
+/// Process-wide rather than per `AppState` because the content key makes sharing exact: states
+/// serving the same manifest text (the shipped catalog, in practice) share one merge. A handful of
+/// entries is plenty; a production process serves one manifest pair.
+static MERGED_MODEL_MANIFESTS: std::sync::LazyLock<Mutex<MergedModelManifestMemo>> =
+    std::sync::LazyLock::new(Default::default);
+/// Least-recently-used first.
+type MergedModelManifestMemo = VecDeque<(MergedModelManifestKey, Arc<MergedModelManifest>)>;
+const MERGED_MODEL_MANIFEST_LIMIT: usize = 4;
+
+pub(crate) async fn merged_model_manifest(
+    state: &AppState,
+) -> Result<Arc<MergedModelManifest>, ApiError> {
     let manifest_dir = state.settings.config_dir.join("manifests");
-    let builtin =
-        load_manifest_entries(state, &manifest_dir.join("builtin.models.jsonc"), "models").await?;
-    let user =
-        load_manifest_entries(state, &manifest_dir.join("user.models.jsonc"), "models").await?;
+    let builtin_path = manifest_dir.join("builtin.models.jsonc");
+    let user_path = manifest_dir.join("user.models.jsonc");
+    let key = MergedModelManifestKey {
+        builtin: crate::manifest::read_manifest_payload(&builtin_path).await?,
+        user: crate::manifest::read_manifest_payload(&user_path).await?,
+    };
+    {
+        let mut memo = MERGED_MODEL_MANIFESTS.lock();
+        if let Some(index) = memo.iter().position(|(cached, _)| *cached == key) {
+            let entry = memo.remove(index).expect("position is in bounds");
+            let merged = entry.1.clone();
+            memo.push_back(entry);
+            return Ok(merged);
+        }
+    }
+
+    let parse = |path: &FsPath, payload: &Option<String>| match payload {
+        Some(payload) => crate::manifest::parse_manifest_entries(path, payload, "models"),
+        None => Ok(Vec::new()),
+    };
+    let builtin = parse(&builtin_path, &key.builtin)?;
+    let user = parse(&user_path, &key.user)?;
     let user_model_ids = user
         .iter()
         .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
         .collect::<std::collections::HashSet<_>>();
-    Ok((merge_entries_by_id(builtin, user), user_model_ids))
+    let mut builtin_model_ids = builtin
+        .iter()
+        .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect::<std::collections::HashSet<_>>();
+    let builtin_providers = merge_model_entries_with_registry(builtin.clone(), Vec::new());
+    let merged = merge_model_entries_with_registry(builtin, user);
+    for model in &merged {
+        if let Some(id) = model.get("id").and_then(Value::as_str) {
+            if sceneworks_core::registry::builtin_model_spec(id).is_some() {
+                builtin_model_ids.insert(id.to_owned());
+            }
+        }
+    }
+    let merged = Arc::new(MergedModelManifest {
+        builtin_providers,
+        merged,
+        user_model_ids,
+        builtin_model_ids,
+    });
+    let mut memo = MERGED_MODEL_MANIFESTS.lock();
+    // A concurrent miss on the same text may have published first; both results are equal.
+    memo.retain(|(cached, _)| *cached != key);
+    memo.push_back((key, merged.clone()));
+    while memo.len() > MERGED_MODEL_MANIFEST_LIMIT {
+        memo.pop_front();
+    }
+    Ok(merged)
 }
 
 pub(super) async fn load_model_catalog_inputs(
@@ -2059,25 +2507,41 @@ pub(super) async fn load_model_catalog_inputs(
     ),
     ApiError,
 > {
-    let manifest_dir = state.settings.config_dir.join("manifests");
-    let builtin =
-        load_manifest_entries(state, &manifest_dir.join("builtin.models.jsonc"), "models").await?;
-    let user =
-        load_manifest_entries(state, &manifest_dir.join("user.models.jsonc"), "models").await?;
-    let user_model_ids = user
-        .iter()
-        .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
-        .collect::<std::collections::HashSet<_>>();
-    let decoder_providers = builtin.clone();
-    let builtin_model_ids = builtin
-        .iter()
-        .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
-        .collect::<std::collections::HashSet<_>>();
-    let mut models = merge_entries_by_id(builtin, user);
+    let manifest = merged_model_manifest(state).await?;
+    let decoder_providers = &manifest.builtin_providers;
+    let user_model_ids = manifest.user_model_ids.clone();
+    let builtin_model_ids = manifest.builtin_model_ids.clone();
+    let mut models = manifest.merged.clone();
+    models.retain_mut(|model| {
+        use sceneworks_core::model_family::{retired_image_entry, RETIRED_BUILTIN_IMAGE_IDS};
+        let Some(object) = model.as_object_mut() else {
+            return true;
+        };
+        object.remove("retiredCleanupOnly");
+        if retired_image_entry(object).is_none() {
+            return true;
+        }
+        let Some(id) = object.get("id").and_then(Value::as_str) else {
+            return false;
+        };
+        if !user_model_ids.contains(id)
+            || builtin_model_ids.contains(id)
+            || RETIRED_BUILTIN_IMAGE_IDS.contains(&id)
+        {
+            return false;
+        }
+        // Only a persisted user checkpoint survives as a management record.
+        // The cached generation view excludes it, and the original row still owns cleanup paths.
+        object.insert("platformCleanupOnly".into(), Value::Bool(true));
+        object.insert("retiredCleanupOnly".into(), Value::Bool(true));
+        true
+    });
     // A trained checkpoint (Iris full export) takes its generation surface from its engine's entry
     // on every read, never from a registration-time snapshot.
     for model in &mut models {
-        crate::iris_training::overlay_trained_checkpoint_surface(model, &decoder_providers)?;
+        if !retired_model_cleanup(model) {
+            crate::iris_training::overlay_trained_checkpoint_surface(model, decoder_providers)?;
+        }
     }
     retain_models_for_os(&mut models, std::env::consts::OS, &state.settings.data_dir)?;
     // Resolve per-platform download sources before computing install state/size: some video models
@@ -2085,7 +2549,10 @@ pub(super) async fn load_model_catalog_inputs(
     // (Windows/Linux). Keep only the entries applicable to this OS so the download job, status,
     // size, and the frontend all agree on the right repo (sc-3240).
     for model in &mut models {
-        inherit_provider_decoder_downloads(model, &decoder_providers);
+        if retired_model_cleanup(model) {
+            continue;
+        }
+        inherit_provider_decoder_downloads(model, decoder_providers);
         if model.get("platformCleanupOnly").and_then(Value::as_bool) != Some(true) {
             retain_downloads_for_os(model, std::env::consts::OS);
         }
@@ -2152,6 +2619,9 @@ pub(super) async fn build_model_catalog_snapshot(state: &AppState) -> Result<Vec
     let (models, external) = tokio::join!(catalog_sweep, external_scan);
     let mut models = models?.into_iter().flatten().collect::<Vec<_>>();
     for model in &mut models {
+        if retired_model_cleanup(model) {
+            continue;
+        }
         let context = model_download_context(model)?;
         // The shared snapshot carries deterministic manifest fallbacks only.
         // `/models` overlays live estimates on its response clone; presets and
@@ -2161,10 +2631,17 @@ pub(super) async fn build_model_catalog_snapshot(state: &AppState) -> Result<Vec
     let mut external = external.map_err(|err| {
         ApiError::internal(format!("external model catalog scan task failed: {err}"))
     })?;
+    external.retain(|model| {
+        model
+            .as_object()
+            .and_then(sceneworks_core::model_family::retired_image_entry)
+            .is_none()
+    });
     for model in &mut external {
         if let Some(object) = model.as_object_mut() {
             apply_imported_provider_surface(object);
             apply_imported_lora_advertisement(object);
+            sceneworks_core::memory_guidance::apply_to_model_entry(object);
         }
     }
     models.extend(external);
@@ -2199,6 +2676,10 @@ pub(crate) async fn resolve_model_manifest_entry(
     state: &AppState,
     model_id: &str,
 ) -> Result<Value, ApiError> {
+    use sceneworks_core::request_validation::{
+        reject_retired_image_entry, reject_retired_image_identity,
+    };
+    reject_retired_image_identity("model", model_id).map_err(crate::jobs::retired_model_error)?;
     // External ComfyUI base models (epic 10451 Phase 2, sc-10667/10668) are synthesized in the
     // catalog, not declared in a jsonc manifest, so the jsonc lookup below would return `{}` and
     // the worker would never receive their `components[]` (the DiT/TE/VAE paths). Forward the
@@ -2218,6 +2699,9 @@ pub(crate) async fn resolve_model_manifest_entry(
         .map_err(|err| ApiError::internal(format!("external base scan task failed: {err}")))?;
         // Absent (root unconfigured, file vanished) → `{}`, the same fall-back the worker already
         // handles for an unknown model id.
+        if let Some(entry) = row.as_ref().and_then(Value::as_object) {
+            reject_retired_image_entry(entry).map_err(crate::jobs::retired_model_error)?;
+        }
         return Ok(row.unwrap_or_else(|| json!({})));
     }
     let manifest_dir = state.settings.config_dir.join("manifests");
@@ -2233,14 +2717,22 @@ pub(crate) async fn resolve_model_manifest_entry(
     };
     let builtin_entry = find(&builtin);
     let user_entry = find(&user);
-    let mut catalog_scope = if builtin_entry.is_some() {
-        Some("builtin")
-    } else if user_entry.is_some() {
-        Some("user")
+    let registered = sceneworks_core::registry::builtin_model_spec(model_id);
+    let mut catalog_scope =
+        if builtin_entry.is_some() || (registered.is_some() && user_entry.is_some()) {
+            Some("builtin")
+        } else if user_entry.is_some() {
+            Some("user")
+        } else {
+            None
+        };
+    let mut entry = if let Some(spec) =
+        registered.filter(|_| builtin_entry.is_some() || user_entry.is_some())
+    {
+        spec.project(user_entry.as_ref())
     } else {
-        None
+        merge_model_manifest_entry(builtin_entry, user_entry)
     };
-    let mut entry = merge_model_manifest_entry(builtin_entry, user_entry);
     if catalog_scope == Some("user") {
         crate::iris_training::overlay_trained_checkpoint_surface(&mut entry, &builtin)?;
     }
@@ -2256,16 +2748,37 @@ pub(crate) async fn resolve_model_manifest_entry(
             catalog_scope = Some("builtin");
         }
     }
+    if let Some(object) = entry.as_object() {
+        reject_retired_image_entry(object).map_err(crate::jobs::retired_model_error)?;
+    }
+    sceneworks_core::registry::project_option_route_facts(&mut entry);
     inherit_provider_decoder_downloads(&mut entry, &builtin);
     if let (Some(scope), Some(object)) = (catalog_scope, entry.as_object_mut()) {
         // The merged worker-facing entry must carry the same routing authority as `/models`.
         // A user manifest may override builtin presentation/defaults without turning the protected
         // builtin identity into an imported checkpoint. Genuine user-only ids remain user-scoped.
         object.insert("catalogScope".to_owned(), Value::String(scope.to_owned()));
-        stamp_legacy_import_source_shape(object, &state.settings.data_dir, scope == "user");
+        if scope == "user" && needs_legacy_import_inspection(object) {
+            let data_dir = state.settings.data_dir.clone();
+            entry = tokio::task::spawn_blocking(move || {
+                stamp_legacy_import_source_shape(
+                    entry.as_object_mut().expect("catalog entry"),
+                    &data_dir,
+                    true,
+                );
+                entry
+            })
+            .await
+            .map_err(|error| {
+                ApiError::internal(format!("Cannot inspect imported model: {error}"))
+            })?;
+        }
     }
     inject_converted_model_path(&mut entry, &state.settings.data_dir);
     if let Some(object) = entry.as_object_mut() {
+        // Job admission and overlay authorization consume this server-owned entry too.
+        // Reapply the same provider surface the catalog exposes instead of trusting client UI data.
+        apply_imported_provider_surface(object);
         // The worker receives the same descriptor-derived selection table and local pinned-file
         // availability as the catalog UI. This keeps enqueue validation and execution on one fact set.
         sceneworks_core::decoder_support::apply_to_model_entry(object);
@@ -2418,4 +2931,63 @@ pub(crate) fn video_model_withdrawn_on_platform(
         && (matches!(model_id, "ltx_2_3_eros")
             || (model_manifest_entry.get("type").and_then(Value::as_str) == Some("video")
                 && model_manifest_entry.get("macOnly").and_then(Value::as_bool) == Some(true)))
+}
+
+#[cfg(test)]
+mod pag_catalog_tests {
+    use super::*;
+
+    #[test]
+    fn imported_image_models_inherit_provider_pag_and_withdraw_comfy_or_non_pag_routes() {
+        let mut imported_krea = json!({
+            "id": "user_krea_merge",
+            "type": "image",
+            "family": "krea_2",
+            "importSourceShape": "transformer_file",
+            "mlx": { "supported": true }
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        apply_imported_provider_surface(&mut imported_krea);
+        assert_eq!(
+            imported_krea
+                .get("pag")
+                .and_then(|pag| pag.get("numBlocks")),
+            Some(&json!(28)),
+            "imported krea_2 transformer_file must inherit krea_2_turbo PAG metadata"
+        );
+
+        let mut imported_comfy = json!({
+            "id": "user_flux2_comfy",
+            "type": "image",
+            "family": "flux2",
+            "importSourceShape": "comfy_ui_tree",
+            "pag": { "numBlocks": 8 }
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        apply_imported_provider_surface(&mut imported_comfy);
+        assert!(
+            !imported_comfy.contains_key("pag"),
+            "ComfyUI tree imports do not run through a PAG-capable lane and must withdraw pag"
+        );
+
+        let mut imported_sdxl = json!({
+            "id": "user_sdxl_checkpoint",
+            "type": "image",
+            "family": "sdxl",
+            "importSourceShape": "fused_checkpoint",
+            "pag": { "numBlocks": 99 }
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        apply_imported_provider_surface(&mut imported_sdxl);
+        assert!(
+            !imported_sdxl.contains_key("pag"),
+            "non-PAG families must withdraw any stale pag metadata"
+        );
+    }
 }

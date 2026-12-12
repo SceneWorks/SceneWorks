@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ReferenceCaptionPicker from "./ReferenceCaptionPicker.jsx";
+import { TIERED_DESCRIBERS } from "../tieredDescribers.js";
 
 // Shared reference-image → prompt picker (epic 8203, sc-8208). These cover the prose/tags "describe"
 // surface; the Ideogram JSON surface is covered through StructuredPromptBuilder's reference tests.
@@ -89,6 +90,76 @@ describe("ReferenceCaptionPicker", () => {
     expect(buttonByText("✨ Describe image").disabled).toBe(true);
     await selectReference();
     expect(buttonByText("✨ Describe image").disabled).toBe(false);
+  });
+
+  it("passes multiple optional exclusions with the selected reference", async () => {
+    const onCaption = vi.fn(async () => "A carefully posed subject in a room");
+    await mount({ onCaption, showPromptOptions: true });
+    await selectReference();
+    const options = [...container.querySelectorAll('input[type="checkbox"]')];
+    expect(options).toHaveLength(5);
+    expect(options.every((option) => !option.checked)).toBe(true);
+    for (const option of options) await clickAndSettle(option);
+    await clickAndSettle(buttonByText("✨ Describe image"));
+    expect(onCaption).toHaveBeenCalledWith("ref-1", undefined,
+      ["identifyingCharacteristics", "clothingAndAccessories", "colorMode", "style", "textAndWatermarks"]);
+  });
+
+  it.each(TIERED_DESCRIBERS.flatMap((describer) => describer.tiers.map(([tier]) => [describer.name, tier, describer])))(
+    "describes with the installed %s %s tier when the 8B is missing", async (_name, tier, describer) => {
+    const onCaption = vi.fn(async () => "A posed subject on a bed");
+    await mount({ onCaption, showPromptOptions: true, visionCaptionReady: false,
+      models: [{ id: describer.id, variants: [{ variant: tier, installState: "installed" }] }] });
+    expect(container.querySelector("select").value).toBe("default");
+    await act(async () => {
+      const select = container.querySelector("select"); select.value = `${describer.choiceKey}:${tier}`;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await selectReference();
+    await clickAndSettle(container.querySelector('input[type="checkbox"]'));
+    await clickAndSettle(buttonByText("✨ Describe image"));
+    expect(onCaption).toHaveBeenCalledWith("ref-1", undefined, ["identifyingCharacteristics"],
+      { model: describer.repo, variant: tier });
+  });
+
+  it("offers the installed tiers without prompt options too, as Ideogram's caption shows it", async () => {
+    const onCaption = vi.fn(async () => ({ caption: true }));
+    await mount({ onCaption, models: TIERED_DESCRIBERS.map((describer) => (
+      { id: describer.id, variants: describer.tiers.map(([variant]) => ({ variant, installState: variant === "q8" ? "installed" : "missing" })) })) });
+    const select = container.querySelector("select");
+    expect([...select.options].map((option) => [option.value, option.textContent])).toEqual([
+      ["default", "Vision Captioner (Qwen3-VL-8B)"],
+      ["qwen38:q8", "Qwen3.8-27B — q8"],
+      ["qwen4:q8", "Qwen4-35B-A3B — q8"],
+      ["gemma4-31b:q8", "Gemma 4 31B — q8"],
+      ["gemma4-26b-a4b:q8", "Gemma 4 26B-A4B — q8"],
+    ]);
+    expect(select.value).toBe("default");
+    await act(async () => {
+      select.value = "qwen4:q8"; select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await selectReference();
+    await clickAndSettle(buttonByText("✨ Describe image"));
+    expect(onCaption).toHaveBeenCalledWith("ref-1", undefined, [],
+      { model: "aimeri/Qwen4-35B-A3B-heretic", variant: "q8" });
+  });
+
+  it("uses the selected Loop tier and keeps ordered mood-board references", async () => {
+    const onCaption = vi.fn(async () => "fox, snow, daylight");
+    const onApply = vi.fn();
+    await mount({ onCaption, onApply, visionCaptionReady: false, referenceAssets: [refAsset, refAsset2],
+      loopModel: { id: "vision_sensenova_loop_9b", name: "SenseNova-Loop-9B",
+        variants: [{ variant: "q8", installState: "installed" }] } });
+    await act(async () => {
+      const select = container.querySelector("select");
+      select.value = "loop";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await selectReference();
+    await addMoodBoardExtra();
+    await clickAndSettle(buttonByText("✨ Describe image"));
+    expect(onCaption).toHaveBeenCalledWith(["ref-1", "ref-2"], "q8");
+    expect(onApply).toHaveBeenCalledWith("fox, snow, daylight");
   });
 
   it("runs the caption for the picked asset and applies the result", async () => {

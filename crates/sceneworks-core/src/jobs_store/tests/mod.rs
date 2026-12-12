@@ -41,14 +41,26 @@ pub(crate) fn primary_rows_on(model: &serde_json::Value, os: &str) -> usize {
 }
 
 mod active_statuses_sql_tests;
+mod attempt_publication_tests;
 mod bulk_reload_tests;
 mod candle_routing_tests;
+mod claim_cache_tests;
 mod claim_projection_tests;
+mod claim_scan_index_tests;
 mod connection_pool_tests;
 mod derive_job_title_truncate_tests;
+mod llm_affinity_tests;
 mod minimax_h3_import_routing_tests;
 mod mlx_routing_tests;
 mod pending_workflow_tests;
 mod termination_failure_error_tests;
+mod typed_registry_job_contract_tests;
+mod worker_claims_lifecycle_tests;
 
 mod download_binding_tests;
+mod execution_receipt_tests;
+mod hot_query_index_tests;
+mod import_claim_capability_tests;
+mod portable_binding_tests;
+mod queue_summary_index_tests;
+mod storage_maintenance_tests;

@@ -523,33 +523,70 @@ fn validate_terminal_candidate(
 /// Pure admission decision over injected live facts. `total_bytes` is total memory in the selected
 /// backend-specific pool, not current free memory: concurrency and cache reclamation remain owned
 /// by their existing runtime guards.
+#[cfg_attr(not(test), allow(dead_code))]
 fn vector_admission_refusal(
     model: &Value,
     backend: VectorBackend,
     facts: Option<&VectorDeviceFacts>,
 ) -> Option<VectorAdmissionRefusal> {
+    vector_admission_evaluate(model, backend, facts, None, None).err()
+}
+
+/// Outcome of minimum-aware vector admission (`SW-7419`, `SW-7428` / `OPT-1`): carries any
+/// below-minimum warning together with the residency policy (`Sequential` when admission selected
+/// the optimized composition, `Resident` when the resident anchor / floor fits).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VectorAdmissionOutcome {
+    pub(crate) warning: Option<sceneworks_core::admission::MemoryWarning>,
+    pub(crate) offload_policy: gen_core::OffloadPolicy,
+}
+
+/// Minimum-aware pure vector admission decision over injected live facts (`SW-7419` / `MMA-3`,
+/// `SW-7428` / `OPT-1`).
+#[cfg_attr(not(test), allow(dead_code))]
+fn vector_admission_evaluate(
+    model: &Value,
+    backend: VectorBackend,
+    facts: Option<&VectorDeviceFacts>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> Result<Option<sceneworks_core::admission::MemoryWarning>, VectorAdmissionRefusal> {
+    vector_admission_evaluate_plan(model, backend, facts, minimum, exact_replay)
+        .map(|outcome| outcome.warning)
+}
+
+fn vector_admission_evaluate_plan(
+    model: &Value,
+    backend: VectorBackend,
+    facts: Option<&VectorDeviceFacts>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> Result<VectorAdmissionOutcome, VectorAdmissionRefusal> {
     // Preserve the manifest/provider availability refusal as the first authority. The defensive
     // 8B refusal below still prevents an accidental `available: true` edit from promoting it.
     if !provider_is_available(model, backend) {
-        return None;
+        return Ok(VectorAdmissionOutcome {
+            warning: None,
+            offload_policy: gen_core::OffloadPolicy::Resident,
+        });
     }
 
     let id = model_id(model);
     let Some(contract) = model.pointer("/vector/deviceAdmission") else {
-        return Some(VectorAdmissionRefusal::MissingContract { model: id, backend });
+        return Err(VectorAdmissionRefusal::MissingContract { model: id, backend });
     };
     if contract.get("schemaVersion").and_then(Value::as_u64) != Some(SCHEMA_VERSION) {
-        return Some(invalid(&id, backend, "schemaVersion must be 1"));
+        return Err(invalid(&id, backend, "schemaVersion must be 1"));
     }
     if contract.get("basis").and_then(Value::as_str) != Some(FLOOR_BASIS) {
-        return Some(invalid(
+        return Err(invalid(
             &id,
             backend,
             "basis must be exact_safetensors_bytes",
         ));
     }
     if contract.get("measured").and_then(Value::as_bool) != Some(false) {
-        return Some(invalid(
+        return Err(invalid(
             &id,
             backend,
             "the static weights floor must declare measured=false",
@@ -560,7 +597,7 @@ fn vector_admission_refusal(
         .and_then(Value::as_u64)
         .filter(|bytes| *bytes > 0)
     else {
-        return Some(invalid(
+        return Err(invalid(
             &id,
             backend,
             "staticWeightFloorBytes must be a positive integer",
@@ -571,7 +608,7 @@ fn vector_admission_refusal(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if declared != backend.device_class() {
-        return Some(VectorAdmissionRefusal::WrongDeviceClass {
+        return Err(VectorAdmissionRefusal::WrongDeviceClass {
             model: id,
             backend,
             declared: declared.to_owned(),
@@ -582,23 +619,32 @@ fn vector_admission_refusal(
         match validate_terminal_candidate(contract, backend) {
             Ok(devices) => Some(devices),
             Err(TerminalCandidateError::Pending) => {
-                return Some(VectorAdmissionRefusal::TerminalCandidatePending {
+                return Err(VectorAdmissionRefusal::TerminalCandidatePending {
                     model: id,
                     backend,
                 });
             }
             Err(TerminalCandidateError::Invalid(detail)) => {
-                return Some(invalid(&id, backend, detail));
+                return Err(invalid(&id, backend, detail));
             }
         }
     } else {
         None
     };
     let Some(facts) = facts else {
-        return Some(VectorAdmissionRefusal::DeviceMetadataUnavailable { model: id, backend });
+        let resolved = crate::admission::utility::admit_starvector_memory_with_minimum(
+            &id,
+            backend.manifest_key(),
+            required_bytes,
+            None,
+            minimum,
+            exact_replay,
+        );
+        debug_assert!(resolved.decision.refusal().is_some());
+        return Err(VectorAdmissionRefusal::DeviceMetadataUnavailable { model: id, backend });
     };
     if facts.device_class != backend.device_class() {
-        return Some(VectorAdmissionRefusal::WrongDeviceClass {
+        return Err(VectorAdmissionRefusal::WrongDeviceClass {
             model: id,
             backend,
             declared: facts.device_class.to_owned(),
@@ -612,50 +658,83 @@ fn vector_admission_refusal(
                 && device.device_name == facts.device_name
         })
     }) {
-        return Some(VectorAdmissionRefusal::UnsupportedTerminalDevice {
+        return Err(VectorAdmissionRefusal::UnsupportedTerminalDevice {
             model: id,
             backend,
             device_name: facts.device_name.clone(),
             total_bytes: facts.total_bytes,
         });
     }
-    (facts.total_bytes < required_bytes).then_some(
-        VectorAdmissionRefusal::InsufficientDeviceMemory {
-            model: id,
-            backend,
-            required_bytes,
-            available_bytes: facts.total_bytes,
-        },
-    )
+    let resolved = crate::admission::utility::admit_starvector_memory_with_minimum(
+        &id,
+        backend.manifest_key(),
+        required_bytes,
+        Some(facts.total_bytes),
+        minimum,
+        exact_replay,
+    );
+    match resolved.decision {
+        crate::admission::AdmissionDecision::Refuse(_) => {
+            Err(VectorAdmissionRefusal::InsufficientDeviceMemory {
+                model: id,
+                backend,
+                required_bytes,
+                available_bytes: facts.total_bytes,
+            })
+        }
+        crate::admission::AdmissionDecision::Admit(plan) => {
+            let optimized = plan.strategy != gen_core::MemoryStrategy::Resident
+                || plan.binding_stage_id == "minimum_optimized_composition";
+            Ok(VectorAdmissionOutcome {
+                warning: resolved.warning,
+                offload_policy: if optimized {
+                    gen_core::OffloadPolicy::Sequential
+                } else {
+                    gen_core::OffloadPolicy::Resident
+                },
+            })
+        }
+        crate::admission::AdmissionDecision::NotRouted { .. } => Ok(VectorAdmissionOutcome {
+            warning: resolved.warning,
+            offload_policy: gen_core::OffloadPolicy::Resident,
+        }),
+    }
 }
 
 #[cfg(target_os = "macos")]
 async fn live_device_facts(_gpu_id: &str) -> Option<VectorDeviceFacts> {
-    let total_bytes = crate::gpu::total_unified_memory_gb().await? * BYTES_PER_GIB;
+    let total_bytes = crate::admission::budget::probe_mlx_total_unified_bytes().ok()?;
     Some(VectorDeviceFacts {
         device_class: MLX_DEVICE_CLASS,
         device_name: None,
-        total_bytes: total_bytes.round() as u64,
+        total_bytes,
     })
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 async fn live_device_facts(gpu_id: &str) -> Option<VectorDeviceFacts> {
-    let budget = crate::gpu::nvidia_vram_budget_gb(gpu_id).await?;
-    let display_name = crate::gpu::query_nvidia_gpus()
+    let budget = crate::admission::budget::probe_candle_vram_budget(gpu_id)
+        .await
+        .ok()?;
+    let discovered = crate::gpu::query_nvidia_gpus()
         .await
         .into_iter()
-        .find(|gpu| gpu.id == gpu_id)?
-        .name;
-    let suffix = format!(" ({} MB)", (budget.total_gb * 1024.0).round() as u64);
-    let device_name = display_name
+        .find(|gpu| gpu.id == gpu_id)?;
+    let suffix_mb = discovered
+        .utilization
+        .as_ref()
+        .and_then(|u| u.memory_total_mb)
+        .unwrap_or_else(|| (budget.total_gb * 1024.0).round() as u64);
+    let suffix = format!(" ({suffix_mb} MB)");
+    let device_name = discovered
+        .name
         .strip_suffix(&suffix)
-        .unwrap_or(&display_name)
+        .unwrap_or(&discovered.name)
         .to_owned();
     Some(VectorDeviceFacts {
         device_class: CANDLE_DEVICE_CLASS,
         device_name: Some(device_name),
-        total_bytes: (budget.total_gb * BYTES_PER_GIB).round() as u64,
+        total_bytes: crate::admission::budget::gib_to_bytes_rounded(budget.total_gb),
     })
 }
 
@@ -664,9 +743,14 @@ async fn live_device_facts(_gpu_id: &str) -> Option<VectorDeviceFacts> {
     None
 }
 
-/// Read the active native lane's live device metadata and return a user-facing typed refusal.
-/// The vector job calls this immediately before native provider resolution/load.
-pub(crate) async fn vector_admission_error(model: &Value, gpu_id: &str) -> Option<String> {
+/// Read the active native lane's live device metadata and evaluate minimum-aware admission,
+/// returning `Ok(outcome)` on admit or `Err(message)` on typed refusal (`SW-7419` / `MMA-3`,
+/// `SW-7428` / `OPT-1`).
+pub(crate) async fn vector_admission_check(
+    model: &Value,
+    payload: &serde_json::Map<String, Value>,
+    gpu_id: &str,
+) -> Result<VectorAdmissionOutcome, String> {
     #[cfg(target_os = "macos")]
     let backend = VectorBackend::Mlx;
 
@@ -674,7 +758,17 @@ pub(crate) async fn vector_admission_error(model: &Value, gpu_id: &str) -> Optio
     let backend = VectorBackend::Candle;
 
     let facts = live_device_facts(gpu_id).await;
-    vector_admission_refusal(model, backend, facts.as_ref()).map(|refusal| refusal.to_string())
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let registry = sceneworks_core::admission::MinimumRegistry::default_providers();
+    let lookup_ctx = sceneworks_core::admission::MinimumLookupContext::new(
+        &sceneworks_core::contracts::JobType::VectorGenerate,
+        payload,
+        backend.manifest_key(),
+        store,
+    );
+    let cell_minimum = registry.compute(&lookup_ctx).resolved().cloned();
+    vector_admission_evaluate_plan(model, backend, facts.as_ref(), cell_minimum.as_ref(), None)
+        .map_err(|refusal| refusal.to_string())
 }
 
 #[cfg(test)]
@@ -967,5 +1061,54 @@ mod tests {
         .expect("premature 8B provider refuses");
         assert_eq!(terminal.code(), "vector_terminal_candidate_pending");
         assert!(terminal.to_string().starts_with(terminal.code()));
+    }
+
+    #[test]
+    fn vector_admission_selects_sequential_residency_in_optimized_composition_and_resident_above_floor(
+    ) {
+        let m = model("starvector_1b", FLOOR_1B, true);
+        let minimum = crate::admission::ComputedMinimum {
+            job_kind: crate::admission::MinimumJobKind::Image,
+            model_id: "starvector_1b".to_owned(),
+            tier: "bf16".to_owned(),
+            backend: "mlx".to_owned(),
+            domain: crate::admission::BudgetDomain::UnifiedMemory,
+            minimum_bytes: 2 * 1024 * 1024 * 1024,
+            basis: crate::admission::EvidenceBasis::Measured,
+            source_anchor_id: Some("starvector_1b:mlx:bf16:optimized".to_owned()),
+            reserve_rule: crate::admission::MinimumReserveRule::IncludedInMinimum,
+            exact_replay_pinned: false,
+            unpriced_overlay: false,
+            optimized_strategy: gen_core::MemoryStrategy::StagedResidency,
+            optimized_parameters: gen_core::MemoryStrategyParameters::default(),
+        };
+
+        // Live budget above static floor -> Resident.
+        let resident = vector_admission_evaluate_plan(
+            &m,
+            VectorBackend::Mlx,
+            Some(&facts(VectorBackend::Mlx, FLOOR_1B + 1024)),
+            Some(&minimum),
+            None,
+        )
+        .expect("above floor admits resident");
+        assert_eq!(resident.offload_policy, gen_core::OffloadPolicy::Resident);
+        assert!(resident.warning.is_none());
+
+        // Live budget between optimized minimum and static floor -> D4 admits optimized composition
+        // with Sequential residency.
+        let optimized = vector_admission_evaluate_plan(
+            &m,
+            VectorBackend::Mlx,
+            Some(&facts(VectorBackend::Mlx, 3 * 1024 * 1024 * 1024)),
+            Some(&minimum),
+            None,
+        )
+        .expect("between optimized minimum and static floor admits optimized");
+        assert_eq!(
+            optimized.offload_policy,
+            gen_core::OffloadPolicy::Sequential
+        );
+        assert!(optimized.warning.is_none());
     }
 }

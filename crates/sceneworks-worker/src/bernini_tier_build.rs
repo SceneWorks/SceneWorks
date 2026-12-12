@@ -45,8 +45,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::inference_runtime::mlx::Array;
 use crate::smoke_support::{report_tier, QUANT_TIERS};
-use mlx_rs::Array;
 
 /// The runtime files that make a Bernini tier subdir COMPLETE for the load path (mirrors
 /// `video_jobs::BERNINI_TIER_FILES`): the planner components + both renderer experts + the shared
@@ -124,13 +124,13 @@ fn quantize_file(
     out_file: &Path,
     quantize: impl FnOnce(
         HashMap<String, Array>,
-    ) -> runtime_macos::media::Result<HashMap<String, Array>>,
+    ) -> crate::inference_runtime::mlx::media::Result<HashMap<String, Array>>,
 ) {
     let dense: HashMap<String, Array> = Array::load_safetensors(bf16_file)
         .unwrap_or_else(|e| panic!("load {}: {e:?}", bf16_file.display()));
     let packed =
         quantize(dense).unwrap_or_else(|e| panic!("quantize {}: {e:?}", bf16_file.display()));
-    mlx_rs::transforms::eval(packed.values().collect::<Vec<_>>())
+    crate::inference_runtime::mlx::eval_arrays(packed.values().collect::<Vec<_>>())
         .unwrap_or_else(|e| panic!("eval packed {}: {e:?}", out_file.display()));
     Array::save_safetensors(
         packed.iter().map(|(k, v)| (k.as_str(), v)),
@@ -139,7 +139,7 @@ fn quantize_file(
     )
     .unwrap_or_else(|e| panic!("save {}: {e:?}", out_file.display()));
     drop(packed);
-    mlx_rs::memory::clear_cache();
+    crate::inference_runtime::mlx::clear_cache();
 }
 
 /// Add the `{"bits", "group_size"}` quantization block to a JSON config in place.
@@ -169,7 +169,7 @@ fn build_quant_tier(bf16_dir: &Path, out_dir: &Path, tier: &str, bits: i32) {
         &bf16_dir.join(PLANNER_WEIGHTS),
         &out_dir.join(PLANNER_WEIGHTS),
         |m| {
-            runtime_macos::providers::bernini::convert::quantize_qwen_planner_backbone(
+            crate::inference_runtime::mlx::converters::bernini::convert::quantize_qwen_planner_backbone(
                 m, bits, GROUP_SIZE,
             )
         },
@@ -180,7 +180,9 @@ fn build_quant_tier(bf16_dir: &Path, out_dir: &Path, tier: &str, bits: i32) {
     //    `WanTransformer::from_weights` loads them packed.
     for expert in RENDERER_EXPERTS {
         quantize_file(&bf16_dir.join(expert), &out_dir.join(expert), |m| {
-            runtime_macos::providers::wan::convert::quantize_wan_transformer(m, bits, GROUP_SIZE)
+            crate::inference_runtime::mlx::converters::wan::convert::quantize_wan_transformer(
+                m, bits, GROUP_SIZE,
+            )
         });
     }
     patch_config_quant(&out_dir.join(RENDERER_CONFIG), bits);
@@ -229,7 +231,7 @@ fn bernini_build_tiers() {
     // Cap the MLX buffer cache to 0 so freed buffers return to the OS immediately between the heavy
     // per-file loads (sc-5567 batch pattern) — a build-time realloc-cost trade the generation hot path
     // deliberately avoids.
-    mlx_rs::memory::set_cache_limit(0);
+    crate::inference_runtime::mlx::set_cache_limit_bytes(0);
 
     // 1. bf16 tier = verbatim copy of the lean snapshot.
     let bf16_dir = out_root.join("bf16");
@@ -246,7 +248,7 @@ fn bernini_build_tiers() {
         let out_dir = out_root.join(tier);
         eprintln!("building {tier} tier → {} (bits={bits})", out_dir.display());
         build_quant_tier(&bf16_dir, &out_dir, tier, *bits);
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
     }
 
     eprintln!(

@@ -1,14 +1,18 @@
+import { usePageDraft, usePageDraftWriter } from "../hooks/usePageDraft.js";
 import { formatResolutionLabel } from "../studioDefaults.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AdvancedSection } from "../components/AdvancedSection.jsx";
-import { AssetPickerModal } from "../components/AssetPicker.jsx";
-import { AssetThumbnail } from "../components/assetMedia.jsx";
+import { MediaSourcePickerModal } from "../components/AssetPicker.jsx";
+import { AssetThumbnail, assetCanRenderAsImage } from "../components/assetMedia.jsx";
 import { DocumentView } from "../components/DocumentView.jsx";
 import { Icon } from "../components/Icons.jsx";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
 import { StudioUpdateBadge, StudioUpdateNotice, updateOptionLabel } from "../components/StudioUpdateNotice.jsx";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
 import { WorkPanel } from "../components/WorkPanel.jsx";
+import { GeneratedOptionControl, GeneratedOptionDisclosure } from "../optionPanels/GeneratedOptionControl.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { DOCUMENT_OPTION_REGISTRY } from "../optionPanels/documentSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
 import {
   DEFAULT_INTERLEAVE_IMAGE_GUIDANCE,
   DEFAULT_INTERLEAVE_RESOLUTION,
@@ -19,9 +23,14 @@ import {
   INTERLEAVE_RESOLUTION_OPTIONS,
 } from "../constants.js";
 import { useAppContext } from "../context/AppContext.js";
-import { DEFAULT_MAC_CAPABILITIES } from "../macGating.js";
-import { documentModelUsable, downloadOffersFor } from "../modelEligibility.js";
+import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
+import { DEFAULT_CAPABILITIES, documentModelUsable, downloadOffersFor } from "../modelEligibility.js";
 import { selectStackedJobs } from "../components/generationStudio.jsx";
+import { issue, summarize } from "../validation/issues.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { documentStudioHelp } from "./documentStudio.help.js";
 
 const MAX_IMAGES_DEFAULT = 6;
 const MAX_IMAGES_LIMIT = 10;
@@ -126,18 +135,19 @@ function modelSupportsInterleave(model) {
   return Array.isArray(model?.capabilities) && model.capabilities.includes("interleave");
 }
 
+function buildInterleaveAdvanced(trimmedSystem, sourceAssetIds, referenceGuidance) {
+  const advanced = {};
+  if (trimmedSystem && trimmedSystem !== DEFAULT_INTERLEAVE_SYSTEM_MESSAGE) {
+    advanced.systemMessage = trimmedSystem;
+  }
+  if (sourceAssetIds.length > 0) advanced.imageGuidanceScale = referenceGuidance;
+  return advanced;
+}
+
 
 function documentSegments(job) {
   const segments = job.result?.segments;
   return Array.isArray(segments) && segments.length ? segments : null;
-}
-
-function clampMaxImages(value) {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) {
-    return MAX_IMAGES_DEFAULT;
-  }
-  return Math.min(MAX_IMAGES_LIMIT, Math.max(1, Math.floor(parsed)));
 }
 
 export function DocumentStudio() {
@@ -152,7 +162,7 @@ export function DocumentStudio() {
     importAsset,
     jobs = [],
     jobAction,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     models = [],
     modelCatalogStatus = "ready",
     rememberLocalGenerationJob,
@@ -177,28 +187,39 @@ export function DocumentStudio() {
     () => (jobs ?? []).filter((job) => job.type === "model_download"),
     [jobs],
   );
-  const [model, setModel] = useState("");
+  const saved = usePageDraft("Document", activeProject?.id);
+  const [model, setModel] = useState(saved.model ?? "");
   const selectedModel = interleaveModels.find((item) => item.id === model) ?? interleaveModels[0] ?? null;
-  const [prompt, setPrompt] = useState("");
-  const [quickStart, setQuickStart] = useState(null);
+  const [prompt, setPrompt] = useState(saved.prompt ?? "");
+  const [quickStart, setQuickStart] = useState(saved.quickStart ?? null);
   // Ordered, reorderable storyboard of reference frames. Replaces the flat multi-select:
   // order is significant and preserved on submit (sourceAssetIds = frames in order). Each
   // frame carries an optional reference image + a caption. Captions are a UI aid for
   // structuring the brief — the interleave worker has no per-frame caption field, so they
   // stay client-side (see submit()).
-  const [storyboardFrames, setStoryboardFrames] = useState([]);
-  const [referenceGuidance, setReferenceGuidance] = useState(DEFAULT_INTERLEAVE_IMAGE_GUIDANCE);
-  const [maxImages, setMaxImages] = useState(MAX_IMAGES_DEFAULT);
-  const [resolution, setResolution] = useState(DEFAULT_INTERLEAVE_RESOLUTION);
-  const [systemMessage, setSystemMessage] = useState(DEFAULT_INTERLEAVE_SYSTEM_MESSAGE);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [storyboardFrames, setStoryboardFrames] = useState(saved.storyboardFrames ?? []);
+  const [referenceGuidance, setReferenceGuidance] = useState(saved.referenceGuidance ?? DEFAULT_INTERLEAVE_IMAGE_GUIDANCE);
+  const [maxImages, setMaxImages] = useState(saved.maxImages ?? MAX_IMAGES_DEFAULT);
+  const [resolution, setResolution] = useState(saved.resolution ?? DEFAULT_INTERLEAVE_RESOLUTION);
+  const [systemMessage, setSystemMessage] = useState(saved.systemMessage ?? DEFAULT_INTERLEAVE_SYSTEM_MESSAGE);
+  // Back from Help returns with the Advanced section as it was (E4).
+  const restoredAdvancedSection = useRestoredSubView(documentStudioHelp, "advancedSection");
+  const [advancedOpen, setAdvancedOpen] = useState(restoredAdvancedSection === "open");
+  // The help icon opens the Advanced section while it is open (SW-7501).
+  useHelpSubView(documentStudioHelp, { advancedSection: modelReady && advancedOpen ? "open" : null });
   const [pickerFrameId, setPickerFrameId] = useState(null);
   const [dragIndex, setDragIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  usePageDraftWriter("Document", activeProject?.id, {
+    model, prompt, quickStart, storyboardFrames, referenceGuidance, maxImages, resolution, systemMessage,
+  });
 
   const promptRef = useRef(null);
-  const frameSeq = useRef(0);
+  const frameSeq = useRef(Math.max(0, ...storyboardFrames.map((frame) => {
+    const index = /^frame-(\d+)$/.exec(frame.id);
+    return index ? Number(index[1]) + 1 : 0;
+  })));
   const makeFrame = (caption = "") => ({ id: `frame-${frameSeq.current++}`, assetId: null, caption });
 
   useEffect(() => {
@@ -208,8 +229,9 @@ export function DocumentStudio() {
   }, [interleaveModels, model]);
 
   const sourceImageAssets = useMemo(
-    () => (assets ?? []).filter((asset) => asset.type === "image" || asset.type === "frame" || asset.type === "upload"),
-    [assets],
+    () => (assets ?? []).filter((asset) => asset.projectId === activeProject?.id &&
+      (assetCanRenderAsImage(asset) || asset.type === "frame") && !asset.status?.trashed && !asset.status?.rejected),
+    [assets, activeProject?.id],
   );
   const assetById = useMemo(() => new Map((assets ?? []).map((asset) => [asset.id, asset])), [assets]);
 
@@ -219,9 +241,30 @@ export function DocumentStudio() {
 
   const ready = Boolean(activeProject) && interleaveModels.length > 0;
   const canSubmit = ready && prompt.trim().length > 0 && !submitting;
+  const [requestWidth, requestHeight] = resolution.split("x").map(Number);
+  const sourceAssetIds = storyboardFrames.map((frame) => frame.assetId).filter(Boolean);
+  const trimmedSystem = systemMessage.trim();
+  const portableDraft = {
+    prompt: prompt.trim(),
+    model: model || undefined,
+    maxImages: Number(maxImages),
+    width: requestWidth,
+    height: requestHeight,
+    sourceAssetIds,
+    advanced: buildInterleaveAdvanced(trimmedSystem, sourceAssetIds, referenceGuidance),
+  };
+  const portableFeedback = usePortableFeedback("interleave", portableDraft, selectedModel, Boolean(selectedModel && prompt.trim()));
+  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  const validationSummary = portableRefusal?.field
+    ? summarize([issue.error(portableRefusal.field, portableRefusal.detail)])
+    : null;
 
   const referencedFrameCount = storyboardFrames.filter((frame) => frame.assetId).length;
   const pickerFrame = storyboardFrames.find((frame) => frame.id === pickerFrameId) ?? null;
+  const optionContext = useMemo(
+    () => buildOptionContext({ operation: "interleave", model: selectedModel ?? { type: "image", capabilities: ["interleave"] } }),
+    [selectedModel],
+  );
 
   function applyQuickStart(entry) {
     setQuickStart(entry.id);
@@ -322,36 +365,12 @@ export function DocumentStudio() {
 
   async function submit(event) {
     event.preventDefault();
-    if (!canSubmit) {
+    if (!canSubmit || portableFeedbackBlocks(portableFeedback)) {
       return;
     }
     setSubmitting(true);
-    const [width, height] = resolution.split("x").map((value) => Number(value));
-    const trimmedSystem = systemMessage.trim();
-    const advanced = {};
-    // Only send the system prompt when edited; blank/default lets the worker use
-    // its own _INTERLEAVE_SYSTEM_MESSAGE.
-    if (trimmedSystem && trimmedSystem !== DEFAULT_INTERLEAVE_SYSTEM_MESSAGE) {
-      advanced.systemMessage = trimmedSystem;
-    }
-    // Storyboard order IS the reference order the worker grounds on.
-    const sourceAssetIds = storyboardFrames.map((frame) => frame.assetId).filter(Boolean);
-    // Reference guidance only bites when the model is grounding on reference frames
-    // (advanced.imageGuidanceScale → engine img_cfg_scale). Omit it otherwise so an
-    // un-referenced run stays on the worker's plain-generation defaults.
-    if (sourceAssetIds.length > 0) {
-      advanced.imageGuidanceScale = referenceGuidance;
-    }
     try {
-      const job = await createInterleaveJob({
-        prompt: prompt.trim(),
-        model: model || undefined,
-        maxImages: clampMaxImages(maxImages),
-        width,
-        height,
-        sourceAssetIds,
-        advanced,
-      });
+      const job = await createInterleaveJob(portableDraft);
       if (job) {
         // Stack the run in the studio instead of routing to the Queue, so its output
         // streams in below the prompt as it composes.
@@ -370,7 +389,12 @@ export function DocumentStudio() {
       ready={modelReady}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Document Studio needs an interleave-capable model"
-      description="Interleaved text-image documents need a model like SenseNova-U1. Download one to get started."
+      description={
+        <>
+          Interleaved text-image documents need a model like SenseNova-U1. Download one to get started.{" "}
+          <HelpLink anchor="models-you-need" topic="document-studio" />
+        </>
+      }
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -558,15 +582,22 @@ export function DocumentStudio() {
               </span>
               <span className="doc-refguidance-value">{referenceGuidance.toFixed(1)}</span>
             </div>
-            <input
-              aria-label="Reference guidance"
-              className="doc-refguidance-slider"
-              max={INTERLEAVE_IMAGE_GUIDANCE_MAX}
-              min={INTERLEAVE_IMAGE_GUIDANCE_MIN}
-              onChange={(event) => setReferenceGuidance(Number(event.target.value))}
-              step={INTERLEAVE_IMAGE_GUIDANCE_STEP}
-              type="range"
-              value={referenceGuidance}
+            <GeneratedOptionControl
+              binding={{
+                ariaLabel: "Reference guidance",
+                className: "doc-refguidance-control",
+                inputClassName: "doc-refguidance-slider",
+                labelNode: "",
+                max: INTERLEAVE_IMAGE_GUIDANCE_MAX,
+                min: INTERLEAVE_IMAGE_GUIDANCE_MIN,
+                onChange: setReferenceGuidance,
+                parse: Number,
+                step: INTERLEAVE_IMAGE_GUIDANCE_STEP,
+                value: referenceGuidance,
+              }}
+              ctx={optionContext}
+              spec={DOCUMENT_OPTION_REGISTRY.require("advanced.imageGuidanceScale")}
+              validationSummary={validationSummary}
             />
             <div className="doc-refguidance-ends">
               <span>Follow the prompt</span>
@@ -582,85 +613,123 @@ export function DocumentStudio() {
 
         {/* Settings strip — Model / Size / Max images (GPU lives in Advanced now). */}
         <div className="settings-bar">
-          <div className="settings-bar-row">
-            <label className="settings-field settings-field-model">
-              Model
-              <StudioUpdateBadge item={selectedModel} />
-              <select onChange={(event) => setModel(event.target.value)} value={model}>
-                {interleaveModels.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {updateOptionLabel(item)}
-                  </option>
-                ))}
-              </select>
-              <StudioUpdateNotice item={selectedModel} onUpdate={createModelDownloadJob} />
-            </label>
-            <label className="settings-field settings-field-aspect">
-              Size
-              <select onChange={(event) => setResolution(event.target.value)} value={resolution}>
-                {INTERLEAVE_RESOLUTION_OPTIONS.map((option) => (
-                  <option key={option} value={option}>
-                    {formatResolutionLabel(option)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="settings-field settings-field-count">
-              Max images
-              <input
-                max={MAX_IMAGES_LIMIT}
-                min={1}
-                onChange={(event) => setMaxImages(event.target.value)}
-                type="number"
-                value={maxImages}
-              />
-            </label>
-          </div>
+          <GeneratedOptionPanel
+            className="settings-bar-row"
+            context={optionContext}
+            items={[
+              {
+                id: "interleave.model",
+                skipPredicate: true,
+                binding: {
+                  className: "settings-field settings-field-model",
+                  labelNode: (
+                    <>
+                      Model
+                      <StudioUpdateBadge item={selectedModel} />
+                    </>
+                  ),
+                  onChange: setModel,
+                  options: interleaveModels.map((item) => ({
+                    value: item.id,
+                    label: updateOptionLabel(item),
+                  })),
+                  value: model,
+                  hint: <StudioUpdateNotice item={selectedModel} onUpdate={createModelDownloadJob} />,
+                },
+              },
+              {
+                key: "size",
+                render: () => (
+                  <label className="settings-field settings-field-aspect">
+                    Size
+                    <select onChange={(event) => setResolution(event.target.value)} value={resolution}>
+                      {INTERLEAVE_RESOLUTION_OPTIONS.map((option) => (
+                        <option key={option} value={option}>
+                          {formatResolutionLabel(option)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ),
+              },
+              {
+                id: "interleave.maxImages",
+                skipPredicate: true,
+                binding: {
+                  className: "settings-field settings-field-count",
+                  max: MAX_IMAGES_LIMIT,
+                  min: 1,
+                  onChange: setMaxImages,
+                  value: maxImages,
+                },
+              },
+            ]}
+            registry={DOCUMENT_OPTION_REGISTRY}
+            validationSummary={validationSummary}
+          />
         </div>
 
-        {/* Advanced — GPU + system prompt, collapsed by default. */}
-        <AdvancedSection
+        {/* Advanced — GPU + system prompt, collapsed by default (OPT-5). */}
+        <GeneratedOptionDisclosure
           hint="GPU · system prompt"
-          onToggle={() => setAdvancedOpen((value) => !value)}
+          onToggle={() => setAdvancedOpen((v) => !v)}
           open={advancedOpen}
+          variant="section"
         >
-          <div className="advanced-panel">
-            {gpuOptions?.length ? (
-              <label className="doc-advanced-gpu">
-                GPU
-                <select onChange={(event) => setRequestedGpu?.(event.target.value)} value={requestedGpu}>
-                  {gpuOptions.map((option) => (
-                    <option key={option} value={option}>
-                      {option === "auto" ? "Auto" : option}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-            <label className="field document-system-prompt">
-              <span>System prompt</span>
-              <small>
-                Steers the model's think / no-think composition. Prefilled with the default — edit to change behavior.
-              </small>
-              <textarea
-                onChange={(event) => setSystemMessage(event.target.value)}
-                rows={6}
-                value={systemMessage}
-              />
-              {systemMessage !== DEFAULT_INTERLEAVE_SYSTEM_MESSAGE ? (
-                <button
-                  className="secondary-action"
-                  onClick={() => setSystemMessage(DEFAULT_INTERLEAVE_SYSTEM_MESSAGE)}
-                  type="button"
-                >
-                  Reset to default
-                </button>
-              ) : null}
-            </label>
-          </div>
-        </AdvancedSection>
+          <GeneratedOptionPanel
+            className="advanced-panel"
+            context={optionContext}
+            items={[
+              {
+                id: "interleave.requestedGpu",
+                skipPredicate: true,
+                visible: Boolean(gpuOptions?.length),
+                binding: {
+                  className: "doc-advanced-gpu",
+                  onChange: (value) => setRequestedGpu?.(value),
+                  options: (gpuOptions ?? []).map((option) => ({
+                    value: option,
+                    label: option === "auto" ? "Auto" : option,
+                  })),
+                  value: requestedGpu,
+                },
+              },
+              {
+                id: "advanced.systemMessage",
+                skipPredicate: true,
+                binding: {
+                  className: "field document-system-prompt",
+                  inputProps: { rows: 6 },
+                  labelNode: (
+                    <>
+                      <span>System prompt</span>
+                      <small>
+                        Steers the model&apos;s think / no-think composition. Prefilled with the default — edit to change behavior.
+                      </small>
+                    </>
+                  ),
+                  onChange: setSystemMessage,
+                  value: systemMessage,
+                  hint: systemMessage !== DEFAULT_INTERLEAVE_SYSTEM_MESSAGE ? (
+                    <button
+                      className="secondary-action"
+                      onClick={() => setSystemMessage(DEFAULT_INTERLEAVE_SYSTEM_MESSAGE)}
+                      type="button"
+                    >
+                      Reset to default
+                    </button>
+                  ) : null,
+                },
+              },
+            ]}
+            registry={DOCUMENT_OPTION_REGISTRY}
+            validationSummary={validationSummary}
+          />
+        </GeneratedOptionDisclosure>
 
-        <button className="primary-action" disabled={!canSubmit} type="submit">
+        {portableRefusal ? <p role="alert">{portableRefusal.detail}</p> : null}
+        {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
+        <button className="primary-action" disabled={!canSubmit || portableFeedbackBlocks(portableFeedback)} type="submit">
           {submitting ? "Submitting…" : "Compose document"}
         </button>
       </form>
@@ -683,13 +752,17 @@ export function DocumentStudio() {
             })}
           </div>
         ) : (
-          <p className="empty-panel">Your generated document will appear here.</p>
+          <p className="empty-panel">
+            Your generated document will appear here.{" "}
+            <HelpLink anchor="compose-document" topic="document-studio">How a document is composed</HelpLink>
+          </p>
         )}
       </section>
 
       {pickerFrame ? (
-        <AssetPickerModal
+        <MediaSourcePickerModal
           assets={sourceImageAssets}
+          importAsset={importAsset}
           initialSelectedIds={pickerFrame.assetId ? [pickerFrame.assetId] : []}
           multiple={false}
           onCancel={() => setPickerFrameId(null)}
@@ -698,6 +771,7 @@ export function DocumentStudio() {
             setPickerFrameId(null);
           }}
           title="Reference frame"
+          showCharacters={false}
         />
       ) : null}
     </section>

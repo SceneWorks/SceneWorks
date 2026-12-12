@@ -1,5 +1,6 @@
 use super::adapters::resolve_adapters;
 use super::admit_conditioning_paths;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::conditioning::load_reference_image;
 use super::conditioning::non_empty;
 use super::conditioning::resolve_character_image_likeness_source;
@@ -11,25 +12,23 @@ use super::memory::candle_resolved_tier_key;
 use super::resolve_seed;
 use super::sampling::curated_image_menu;
 use super::sampling::normalize_sampling_knob;
-use super::sampling::read_advanced_sampling_knobs;
-use super::sampling::resolve_advanced_or_manifest_f32;
-use super::sampling::resolve_advanced_or_manifest_u32;
-use super::standard_tier_subdir;
+use super::sampling::read_resolved_image_sampling_knobs;
+use super::sampling::resolved_option_or_manifest_f32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items_scored;
 use super::stream::start_gen_stream;
+use super::GenerationOutput;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
 use super::IpAdapterKolors;
 use super::IpAdapterKolorsPaths;
 use super::IpAdapterKolorsRequest;
-use crate::advanced;
 use crate::ensure_hf_cached_file;
 use crate::resolve_app_managed_model_dir;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -95,22 +94,20 @@ fn resolve_kolors_ipadapter_base(
     request: &ImageRequest,
     settings: &Settings,
 ) -> WorkerResult<Option<PathBuf>> {
-    if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
-        .map(str::to_owned)
-    {
+    if let Some(path) = super::artifact_resolution::model_path_override(request) {
         return resolve_app_managed_model_dir(settings, &path, "Kolors IP-Adapter modelPath")
             .map(Some);
     }
-    Ok(crate::model_jobs::huggingface_pinned_snapshot_dir(
-        &settings.data_dir,
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
         KOLORS_BASE_REPO,
-        KOLORS_BASE_REVISION,
-    )
-    .map(|root| standard_tier_subdir(&root, request)))
+        crate::model_jobs::huggingface_pinned_snapshot_dir(
+            &settings.data_dir,
+            KOLORS_BASE_REPO,
+            KOLORS_BASE_REVISION,
+        ),
+    ))
 }
 
 /// True when this is a candle-eligible Kolors IP-Adapter job: the `kolors` model with a reference image
@@ -130,12 +127,12 @@ pub(super) fn kolors_ipadapter_available(request: &ImageRequest, settings: &Sett
 
 /// Resolve denoise steps: `advanced.steps` (clamped 1..=80) → manifest `steps` → default (50).
 fn kolors_ipadapter_steps(request: &ImageRequest) -> u32 {
-    resolve_advanced_or_manifest_u32(request, "steps", KOLORS_IPADAPTER_DEFAULT_STEPS, 1..=80)
+    resolved_option_or_manifest_u32(request, "steps", KOLORS_IPADAPTER_DEFAULT_STEPS, 1..=80)
 }
 
 /// Resolve guidance: `advanced.guidanceScale` → manifest `guidanceScale` → default (5.0), clamped.
 fn kolors_ipadapter_guidance(request: &ImageRequest) -> f32 {
-    resolve_advanced_or_manifest_f32(
+    resolved_option_or_manifest_f32(
         request,
         "guidanceScale",
         KOLORS_IPADAPTER_DEFAULT_GUIDANCE,
@@ -152,7 +149,16 @@ async fn ensure_kolors_ipadapter_weights(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<PathBuf> {
+    if portable_aux.has_paths() {
+        return portable_aux
+            .path("kolors_ip_adapter")
+            .map(Path::to_path_buf)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload("missing bound Kolors IP-Adapter source".to_owned())
+            });
+    }
     let has_layout = |dir: &Path| {
         dir.join(KOLORS_IPADAPTER_BUNDLE).is_file()
             && dir
@@ -208,28 +214,6 @@ async fn ensure_kolors_ipadapter_weights(
     Ok(cache)
 }
 
-/// Flat telemetry recorded on candle Kolors IP-Adapter assets (parity with the SDXL/InstantID recipe-key
-/// shape).
-fn kolors_ipadapter_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    ip_scale: f32,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("ipAdapterScale".to_owned(), json!(ip_scale));
-    raw.insert(
-        "ipAdapterEngine".to_owned(),
-        Value::String(KOLORS_IPADAPTER_ENGINE.to_owned()),
-    );
-    raw
-}
-
 /// Real candle Kolors IP-Adapter generation: resolve the reference + weights on the async side, then
 /// load the `IpAdapterKolors` provider once + generate each image on the blocking thread. `request.count`
 /// images, each its own seed; `generate` takes the per-job `CancelFlag` + a `Progress` callback, so
@@ -263,7 +247,8 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
         reference_id,
         project_path,
     )?;
-    let ip_adapter = ensure_kolors_ipadapter_weights(api, settings, job).await?;
+    let ip_adapter =
+        ensure_kolors_ipadapter_weights(api, settings, job, &request.portable_aux).await?;
 
     // Identity-likeness scoring (epic 4406, sc-4411 plain With-Character): the candle Kolors IP-Adapter
     // lane is the With-Character route for a Kolors model — score every output against the reference face
@@ -281,6 +266,7 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
         api,
         settings,
         job,
+        &request.portable_aux,
         score_likeness,
         "character_image face-stack staging failed; likeness scores omitted",
     )
@@ -290,8 +276,8 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
 
     let steps = kolors_ipadapter_steps(request);
     let guidance = kolors_ipadapter_guidance(request);
-    let ip_scale = advanced::f32_clamped(
-        &request.advanced,
+    let ip_scale = super::sampling::resolved_f32_clamped(
+        request,
         "ipAdapterScale",
         KOLORS_IPADAPTER_IP_SCALE,
         0.0..=1.0,
@@ -300,7 +286,7 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
     // honors a curated solver/scheduler via the shared `denoise_curated` primitive (#130). Read +
     // N3-normalize against the shared curated menu. N1: unset ⇒ `None` ⇒ the native default, byte-exact.
     let (curated_samplers, curated_schedulers) = curated_image_menu();
-    let (sampler, scheduler, _shift) = read_advanced_sampling_knobs(&request.advanced);
+    let (sampler, scheduler, _shift) = read_resolved_image_sampling_knobs(request);
     let sampler = normalize_sampling_knob(
         sampler,
         &curated_samplers,
@@ -323,7 +309,14 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
                 .unwrap_or(KOLORS_IPADAPTER_DEFAULT_REPO)
         })
         .to_owned();
-    let mut raw_settings = kolors_ipadapter_raw_settings(request, &repo, steps, guidance, ip_scale);
+    let mut raw_settings = super::sampling::ipadapter_raw_settings(
+        request,
+        &repo,
+        steps,
+        guidance,
+        ip_scale,
+        KOLORS_IPADAPTER_ENGINE,
+    );
 
     // Per-image work items: (seed, prompt) — `request.count` images at the reference identity.
     let (width, height) = (request.width, request.height);
@@ -343,11 +336,10 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
         adapters: adapters.clone(),
     };
     let tier = candle_resolved_tier_key(request, &kolors_base, false);
-    let contract =
-        runtime_cuda::providers::kolors::memory_strategy::provider_contract_for_ip(&contract_paths)
-            .map_err(|error| {
-                WorkerError::Engine(format!("Kolors IP memory contract failed: {error}"))
-            })?;
+    let contract = crate::inference_runtime::cuda::memory_helpers::kolors::memory_strategy::provider_contract_for_ip(
+        &contract_paths,
+    )
+    .map_err(|error| crate::generation_error("Kolors IP memory contract failed", error))?;
     let overlay_receipt = crate::candle_memory_strategy::kolors_overlay_receipt_identity(
         KOLORS_IPADAPTER_ENGINE,
         &contract,
@@ -359,7 +351,9 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
     let strategy_spec = gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(kolors_base.clone()))
         .with_adapters(adapters.clone())
         .with_ip_adapter(gen_core::WeightsSource::Dir(ip_adapter.clone()));
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let predicted_peak = crate::vram_gate::predicted_peak_gb(&request.model_manifest_entry, tier);
     let pinned_ip = candle_certified_hf_artifact_path(
         settings,
@@ -381,45 +375,88 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
         &kolors_base,
     ) && (pinned_ip
         || candle_artifact_path_matches(&ip_adapter, &revision_cache));
-    let memory_evaluation = crate::candle_memory_strategy::evaluate_shared_bespoke_image(
-        KOLORS_IPADAPTER_ENGINE,
-        "kolors",
-        &strategy_spec,
-        artifact_is_certified,
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes = crate::admission::image::request_overlay_bytes_for_minimum(
+        &request.loras,
+        Some(&strategy_spec),
+    );
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
         &request.model_manifest_entry,
+        "candle",
         tier,
+        width,
+        height,
+        1,
+        1,
+        overlay_bytes,
         "character_image",
-        Some("identity"),
-        gen_core::MemoryGeometry {
-            width,
-            height,
-            batch: 1,
-            frames: 1,
-            reference_count: 1,
-        },
-        true,
-        false,
-        false,
-        raw_budget,
-        raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
-        predicted_peak,
-        0,
-        gen_core::MemoryCacheState::Cold,
-        contract,
-        crate::candle_memory_strategy::KOLORS_REQUEST_EVIDENCE_REVISION,
-    )?
-    .ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "Kolors IP request has no exact authoritative memory candidate; refusing before load"
-                .into(),
-        )
-    })?;
-    raw_settings.insert(
-        "memoryStrategy".to_owned(),
-        Value::String(format!(
-            "{:?}",
-            memory_evaluation.context.selection.strategy
-        )),
+        exact_replay_pin.is_some(),
+    );
+    let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+    let live_budget_bytes = raw_budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
+    let memory_evaluation =
+        crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_minimum(
+            KOLORS_IPADAPTER_ENGINE,
+            "kolors",
+            &strategy_spec,
+            artifact_is_certified,
+            &request.model_manifest_entry,
+            tier,
+            "character_image",
+            Some("identity"),
+            gen_core::MemoryGeometry {
+                width,
+                height,
+                batch: 1,
+                frames: 1,
+                reference_count: 1,
+            },
+            true,
+            false,
+            false,
+            raw_budget,
+            reserve_gb,
+            predicted_peak,
+            0,
+            gen_core::MemoryCacheState::Cold,
+            contract,
+            crate::candle_memory_strategy::KOLORS_REQUEST_EVIDENCE_REVISION,
+            cell_minimum.as_ref(),
+        )?
+        .ok_or_else(|| {
+            crate::admission::refusal_to_worker_error(
+                sceneworks_core::admission::AdmissionRefusal::unpriced_recipe(
+                    sceneworks_core::admission::AdmissionPhase::Plan,
+                    "kolors_ipadapter",
+                    sceneworks_core::admission::BudgetDomain::DeviceVram,
+                    vec![tier.to_owned()],
+                    Vec::new(),
+                    "Kolors IP request has no exact authoritative memory candidate; refusing before load",
+                ),
+            )
+        })?;
+    if let Some(warning) = crate::admission::image::below_minimum_warning_for_candle_budget(
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+        sceneworks_core::admission::MemoryWarningPhase::Claim,
+    ) {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
+    sceneworks_core::admission::stamp_memory_strategy_rung(
+        &mut raw_settings,
+        memory_evaluation.context.selection.strategy,
+        "candle",
+        Some(tier),
+        Some(memory_evaluation.context.predicted_peak_bytes),
     );
     raw_settings.insert(
         "memoryEvidenceRevision".to_owned(),
@@ -462,15 +499,24 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
     // `generator_cache` `apply_residency_policy`; before this it allocated unchecked.
     let mut admission_overlays = vec![ip_adapter.as_path()];
     admission_overlays.extend(adapters.iter().map(|adapter| adapter.path.as_path()));
-    admit_conditioning_paths(
+    if let Some(warning) = admit_conditioning_paths(
         settings,
         "Kolors",
         "IP-Adapter",
         &kolors_base,
         &admission_overlays,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
     )
-    .await?;
+    .await?
+    {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
 
+    // Admitted `LaneHooks` compatibility bridge (`SW-7058`): pending `inference` adding
+    // `memory_strategy_contract()` / admitted `load_with_memory_context` to
+    // `KolorsIpAdapterGenerator`, execute through `IpAdapterKolors::load_with_memory_context` +
+    // `generate_with_memory_context_with_execution_report`.
     let (cancel, rx, blocking) = start_gen_stream(
         job.id.clone(),
         "kolors_ipadapter",
@@ -482,15 +528,16 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
                 adapters,
             };
             let model = IpAdapterKolors::load_with_memory_context(&paths, load_memory_context)
-                .map_err(|error| {
-                    WorkerError::Engine(format!("Kolors IP-Adapter load failed: {error}"))
-                })?;
+                .map_err(|error| crate::generation_error("Kolors IP-Adapter load failed", error))?;
+            // Guard the loaded model BEFORE anything below can exit with `?` (a poisoned scorer build
+            // included): a classified fault then forgets it instead of running its destructor.
+            let model = crate::DeviceOwned::new(model);
             // Per-job identity-likeness scorer built ONCE here (`!Send` face stack on the blocking
             // thread); source embedded once, reused across every output (sc-4411). `None` ⇒ non-fatal
             // staging / construction failure ⇒ scores omitted.
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some(source)) => {
-                    crate::face_likeness::build_face_likeness_scorer(dir, source)
+                    crate::face_likeness::build_face_likeness_scorer(dir, source)?
                 }
                 _ => None,
             };
@@ -501,9 +548,9 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
             // before the denoise), so the per-item closure mutates `model`.
             let mut model = model;
             drive_gen_items_scored(
-                tx,
+                tx.clone(),
                 work,
-                move |_index, (seed, prompt), preview, on_progress| {
+                move |index, (seed, prompt), preview, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
@@ -521,33 +568,61 @@ pub(super) async fn generate_candle_kolors_ipadapter_stream(
                         preview,
                         cancel: cancel.clone(),
                     };
-                    let out = match model.generate_with_memory_context(
+                    let completed = match model.generate_with_memory_context_with_execution_report(
                         &memory_context,
                         &req,
                         &reference,
                         &mut *on_progress,
                     ) {
-                        Ok(out) => out,
+                        Ok(completed) => completed,
+                        // A poisoned process keeps its fatal class even when cancellation raced it.
+                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
+                            return Err(super::render::generation_error(
+                                "Kolors IP-Adapter generation failed",
+                                error,
+                            ));
+                        }
                         Err(_) if cancel.is_cancelled() => return Ok(None),
                         Err(error) => {
-                            return Err(WorkerError::Engine(format!(
-                                "Kolors IP-Adapter generation failed: {error}"
-                            )));
+                            return Err(crate::generation_error(
+                                "Kolors IP-Adapter generation failed",
+                                error,
+                            ));
                         }
                     };
+                    let out = match completed.generation.output {
+                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
+                            images.remove(0)
+                        }
+                        _ => {
+                            return Err(WorkerError::Engine(
+                                "Kolors IP-Adapter returned an incomplete image".into(),
+                            ))
+                        }
+                    };
+                    let mut facts = crate::JsonObject::new();
+                    facts.insert(
+                        "workerExecutionReport".into(),
+                        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
+                    );
+                    let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     // Score this finished image against the cached source embedding (sc-4411). Clone paid
                     // ONLY when a scorer exists; non-frontal → honest detected:false N/A; `None` ⇒ omitted.
-                    let face_likeness = scorer.as_ref().and_then(|scorer| {
-                        crate::face_likeness::score_generated_image(
-                            Some(scorer),
-                            &Image {
-                                width: out.width,
-                                height: out.height,
-                                pixels: out.pixels.clone(),
-                            },
-                            Some(likeness_source_ref.as_str()),
-                        )
-                    });
+                    let face_likeness = scorer
+                        .as_ref()
+                        .map(|scorer| {
+                            crate::face_likeness::score_generated_image(
+                                Some(scorer),
+                                &Image {
+                                    width: out.width,
+                                    height: out.height,
+                                    pixels: out.pixels.clone(),
+                                },
+                                Some(likeness_source_ref.as_str()),
+                            )
+                        })
+                        .transpose()?
+                        .flatten();
                     Ok(Some((
                         seed,
                         out.width,

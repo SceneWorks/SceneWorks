@@ -17,8 +17,11 @@ export function isHostNvidiaDriverLibrary(name) {
 
 export function inspectAppDir(directory) {
   const root = resolve(directory);
-  if (!statSync(join(root, "usr/bin/sceneworks-api")).isFile()) {
-    throw new Error("AppDir must contain usr/bin/sceneworks-api");
+  for (const sidecar of ["usr/bin/sceneworks-api", "usr/bin/sceneworks-api-candle"]) {
+    const file = join(root, sidecar);
+    if (!existsSync(file) || !statSync(file).isFile()) {
+      throw new Error(`AppDir must contain ${sidecar}`);
+    }
   }
   const forbidden = [];
   const walk = (dir) => {

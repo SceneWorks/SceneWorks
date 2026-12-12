@@ -1,3 +1,4 @@
+import { upgradeCarrier } from "./requestUpgrade.js";
 import { jobsApi } from "./api/jobsResources.js";
 import { imageApi } from "./api/imageResources.js";
 
@@ -6,18 +7,19 @@ import { isMossImage, isMossEdit, mossComponentState, mossEditReferenceIds, moss
 
 // Older assets can outlive their job row. Replay their recorded inputs without opening a form.
 // The prompt is already composed; reapplying its preset/style would wrap it a second time.
-export function imageRecipeRequest(asset) {
-  const shared = asset.generationSet?.recipe ?? {};
-  const own = asset.recipe ?? {};
+export function imageRecipeRequest(asset, models = []) {
+  const shared = upgradeCarrier(asset.generationSet?.recipe ?? {}, "recipe");
+  const own = upgradeCarrier(asset.recipe ?? {}, "recipe");
   const recipe = { ...shared, ...own,
     normalizedSettings: { ...shared.normalizedSettings, ...own.normalizedSettings },
     rawAdapterSettings: { ...shared.rawAdapterSettings, ...own.rawAdapterSettings } };
   if (!recipe.model) throw new Error("This image has no recorded generation model.");
   const settings = recipe.normalizedSettings;
   const raw = recipe.rawAdapterSettings;
+  const selectedModel = models.find((model) => model.id === recipe.model) ?? recipe.model;
   // Old sidecars did not record all edit inputs. Never turn a masked/multi-reference edit into
   // an unmasked single-source generation just because the original job has been purged.
-  if (recipe.mode === "edit_image" && !isMossEdit(recipe.model, recipe.mode) && !["sourceAssetId", "referenceAssetIds", "maskAssetId", "fitMode"].every((key) => Object.hasOwn(raw, key) || Object.hasOwn(settings, key))) {
+  if (recipe.mode === "edit_image" && !isMossEdit(selectedModel, recipe.mode) && !["sourceAssetId", "referenceAssetIds", "maskAssetId", "fitMode"].every((key) => Object.hasOwn(raw, key) || Object.hasOwn(settings, key))) {
     throw new Error("The original edit job is no longer stored and this recipe lacks its complete source/mask settings. Use this recipe to review the inputs before generating.");
   }
   const [width, height] = (recipeResolution(recipe) ?? "").split("x").map(Number);
@@ -28,8 +30,17 @@ export function imageRecipeRequest(asset) {
   delete advanced.upscale;
   delete advanced.hiresFix;
   delete advanced.mossImageExecutionReport;
+  delete advanced.moss_image_execution_report;
   delete advanced.mossImageEditExecutionReport;
   delete advanced.moss_image_edit_execution_report;
+  delete advanced.nagExecutionReport;
+  delete advanced.nag_execution_report;
+  delete advanced.pagExecutionReport;
+  delete advanced.pag_execution_report;
+  delete advanced.stepCacheExecutionReport;
+  delete advanced.step_cache_execution_report;
+  // SW-6132: the worker-owned lossy attention receipt; the request (`lossyAttention`) replays whole.
+  delete advanced.attentionExecution;
   delete advanced.mossImageSampleIndex;
   delete advanced.checkpointWeightFacts;
   delete advanced.memoryStrategy;
@@ -47,9 +58,12 @@ export function imageRecipeRequest(asset) {
     count: settings.count ?? 1,
     ...(width && height ? { width, height } : {}),
     loras: recipe.loras ?? [],
+    // SW-7367: the saved RefMods, pinned to the files this image used, and their composition.
+    ...(settings.refModIds?.length ? { refModIds: settings.refModIds } : {}),
+    ...(settings.refModComposition ? { refModComposition: settings.refModComposition } : {}),
     characterId: settings.characterId ?? null,
     characterLookId: settings.characterLookId ?? null,
-    sourceAssetId: raw.sourceAssetId ?? settings.sourceAssetId ?? (isMossEdit(recipe.model, recipe.mode) ? null : asset.lineage?.sourceAssetId ?? null),
+    sourceAssetId: raw.sourceAssetId ?? settings.sourceAssetId ?? (isMossEdit(selectedModel, recipe.mode) ? null : asset.lineage?.sourceAssetId ?? null),
     referenceAssetId: raw.referenceAssetId ?? settings.referenceAssetId ?? null,
     referenceAssetIds: raw.referenceAssetIds ?? settings.referenceAssetIds ?? [],
     maskAssetId: raw.maskAssetId ?? settings.maskAssetId ?? null,
@@ -63,14 +77,28 @@ export function imageRecipeRequest(asset) {
 }
 
 // Background replay uses the same MOSS pre-enqueue checks as the visible Studio.
-async function validateMossReplay(request, { models = [], assets = [], projectId }) {
-  if (!isMossImage(request?.model)) return;
-  const advanced = request.advanced ?? {}, model = models.find((item) => item.id === request.model);
+async function validateMossReplay(request, { models = [], assets = [], projectId, loadAsset, isCurrentProject }) {
+  const advanced = request?.advanced ?? {}, model = models.find((item) => item.id === request?.model);
+  if (!isMossImage(model ?? request?.model)) return;
   if (!model) throw new Error("The recorded MOSS model is unavailable. Refresh Models before regenerating.");
   if (!mossComponentState(model, advanced.mossImage, request.mode).ready) throw new Error("Install or repair the exact selected MOSS component before regenerating.");
-  if (!isMossEdit(request.model, request.mode)) return;
+  if (!isMossEdit(model, request.mode)) return;
   if (advanced.mossImage?.acceleration && advanced.mossImage.acceleration !== "off") throw new Error("Disable 8-step acceleration before regenerating a MOSS edit.");
   const references = mossEditReferenceIds(request);
+  if (loadAsset) {
+    const { mossTensorReferences } = await import("./mossImageAdvanced.js");
+    const ids = [...new Set([...references, ...mossTensorReferences(advanced.mossImageAdvanced).map(([, ref]) => ref.assetId)])];
+    const known = new Map(assets.map((item) => [item.id, item]));
+    // Replay owns these records only for this enqueue. Queue keeps its output-only
+    // catalog, and large input libraries never become resident as a side effect.
+    for (const id of ids) {
+      if (!isCurrentProject()) return;
+      if (known.has(id)) continue;
+      try { const item = await loadAsset(id); if (item?.id) known.set(item.id, item); }
+      catch (error) { if (error.status !== 404) throw error; }
+    }
+    assets = [...known.values()];
+  }
   if (references.some((id) => !assets.some((item) => item.id === id && item.type === "image" && item.projectId === projectId))) throw new Error("A MOSS reference is missing from this project. Reacquire that exact slot before regenerating.");
   mossEditWireOptions(advanced.mossImageEdit);
   const issue = mossEditControlsError({ ...advanced, ...advanced.mossImage });
@@ -81,7 +109,7 @@ async function validateMossReplay(request, { models = [], assets = [], projectId
   if (advancedIssue) throw new Error(advancedIssue);
 }
 
-export async function regenerateImage({ asset, projectId, projectName, token, requestedGpu, models, assets, beforeCreate, onCreated, isCurrentProject }) {
+export async function regenerateImage({ asset, projectId, projectName, token, requestedGpu, models, assets, loadModels, loadAsset, beforeCreate, onCreated, isCurrentProject }) {
   if (asset?.type !== "image") return null;
   if (!projectId || asset.projectId !== projectId) throw new Error("Open this image's project before regenerating it.");
   const jobId = asset.generationSet?.jobId ?? asset.lineage?.jobId;
@@ -94,9 +122,12 @@ export async function regenerateImage({ asset, projectId, projectName, token, re
     }
   }
   if (!isCurrentProject()) return null;
+  if (!models?.length && loadModels) models = await loadModels();
+  if (!isCurrentProject()) return null;
   if (!original) {
-    const request = imageRecipeRequest(asset);
-    await validateMossReplay(request, { models, assets, projectId });
+    const request = imageRecipeRequest(asset, models);
+    await validateMossReplay(request, { models, assets, projectId, loadAsset, isCurrentProject });
+    if (!isCurrentProject()) return null;
     if ((await beforeCreate()) === false || !isCurrentProject()) return null;
     const job = await imageApi.imageJobs(token, {
       method: "POST",
@@ -108,11 +139,13 @@ export async function regenerateImage({ asset, projectId, projectName, token, re
   if (original.projectId !== projectId || !["image_generate", "image_edit"].includes(original.type)) {
     throw new Error("This image's original job is not an image-generation job in this project.");
   }
-  await validateMossReplay(original.payload, { models, assets, projectId });
+  await validateMossReplay(original.payload, { models, assets, projectId, loadAsset, isCurrentProject });
+  if (!isCurrentProject()) return null;
   if ((await beforeCreate()) === false || !isCurrentProject()) return null;
   // Duplicate bypasses the typed image route's random-seed generation. A null seed would reuse
   // the old seeds array (or the worker's deterministic fallback), so supply fresh randomness.
-  const seed = isMossEdit(original.payload?.model, original.payload?.mode) && original.payload?.advanced?.mossImageAdvanced?.noise ? null : crypto.getRandomValues(new Uint32Array(1))[0];
+  const originalModel = models?.find((model) => model.id === original.payload?.model) ?? original.payload?.model;
+  const seed = isMossEdit(originalModel, original.payload?.mode) && original.payload?.advanced?.mossImageAdvanced?.noise ? null : crypto.getRandomValues(new Uint32Array(1))[0];
   const job = await jobsApi.duplicate(jobId, token, {
     method: "POST",
     body: JSON.stringify({ requestedGpu, payloadChanges: { seed, seeds: [] } }),

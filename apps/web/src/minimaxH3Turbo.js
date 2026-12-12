@@ -49,13 +49,12 @@ export function turboVariantsForModel(selectedModel, compatibleLoras = []) {
   return compatibleLoras.filter(isTurboVariant);
 }
 
-/// Whether `selectedModel` is a MiniMax-H3 catalog entry. Mirrors
-/// `sceneworks_core::video_request::is_minimax_h3_model` (an `id` prefix test), which is what every
-/// MiniMax-H3 gate in the Rust half already keys on — both catalog partitions (`minimax_h3` and
-/// `minimax_h3_ref`) are in scope, since both load the same DiT architecture and both have a
-/// published turbo adapter.
+/// Whether `selectedModel` is a MiniMax-H3 catalog entry with the turbo adapter surface: the API's
+/// served `supportsMinimaxH3Turbo` verdict of `sceneworks_core::video_request::is_minimax_h3_model`
+/// (SW-7032), which every MiniMax-H3 gate in the Rust half keys on — both catalog partitions
+/// (`minimax_h3` and `minimax_h3_ref`) load the same DiT and have a published turbo adapter.
 export function modelIsMinimaxH3(selectedModel) {
-  return typeof selectedModel?.id === "string" && selectedModel.id.startsWith("minimax_h3");
+  return selectedModel?.supportsMinimaxH3Turbo === true;
 }
 
 /// The variant a fresh MiniMax-H3 studio defaults to, or `null` when none is installed.
@@ -74,10 +73,31 @@ export function modelIsMinimaxH3(selectedModel) {
 /// Returns `null` — not a variant — when nothing is installed. Selecting an uninstalled adapter
 /// would 400 at enqueue, so "no turbo" is the honest default state on a fresh install, and the
 /// control says so rather than pretending.
+/// Whether `selectedModel` serves ONLY the reference-conditioned H3 partition (derived from served
+/// `minimaxH3Partition` / `capabilities`, never from a hardcoded model-id literal).
+function isReferenceOnlyPartition(selectedModel) {
+  if (selectedModel?.minimaxH3Partition === "ref2va") return true;
+  if (
+    selectedModel?.minimaxH3Partition === "fl2va" ||
+    selectedModel?.minimaxH3Partition === "hybrid"
+  ) {
+    return false;
+  }
+  const capabilities = Array.isArray(selectedModel?.capabilities) ? selectedModel.capabilities : [];
+  return (
+    capabilities.includes("reference_to_video") &&
+    !capabilities.includes("text_to_video") &&
+    !capabilities.includes("image_to_video")
+  );
+}
+
 export function defaultTurboVariant(selectedModel, variants = []) {
   if (!variants.length) return null;
+  // An imported Ref2VA finetune or the reference-only partition takes the ref2v adapter. A hybrid
+  // or base partition defaults to the validated 768p 4-step adapter for non-reference modes.
+  const referencePartition = isReferenceOnlyPartition(selectedModel);
   const preferred =
-    selectedModel?.id === "minimax_h3_ref"
+    referencePartition
       ? ["minimax_h3_ref2v_turbo_4step"]
       : ["minimax_h3_turbo_4step_768p", "minimax_h3_turbo_8step", "minimax_h3_turbo_4step_v01"];
   for (const id of preferred) {

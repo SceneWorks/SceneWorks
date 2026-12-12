@@ -1,9 +1,12 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::requested_receipt_variant;
+use super::conditioning::build_reference_conditioning;
 use super::conditioning::candle_conditioned_edit_work;
 use super::conditioning::load_reference_image;
+#[cfg(test)]
 use super::conditioning::parse_poses;
 use super::conditioning::PoseInput;
+use super::conditioning::ResolvedImageExecution;
 use super::events::consume_gen_events;
 use super::load_policy::apply_candle_qwen_load_shape;
 use super::load_spec::attach_manifest_text_encoder;
@@ -12,29 +15,30 @@ use super::load_spec::candle_certified_load_spec;
 use super::load_spec::candle_pinned_hf_artifact_path;
 use super::load_spec::load_spec;
 use super::memory::apply_request_scoped_candle_residency;
-use super::memory::gate_with_evict_reclaim;
 use super::memory::installed_tier_keys;
 use super::memory::vram_reject_tail_for_tier;
 use super::memory::ResolutionLever;
 use super::nvfp4_host_eligible;
 use super::nvfp4_selected;
+#[cfg(test)]
 use super::quantization::gate_tier_key;
+use super::quantization::gate_tier_key_resolved;
 use super::quantization::tier_key_from_resolved_dir;
+use super::render::compile_render_plan;
+use super::render::execute_planned_or_direct_single_image;
+use super::render::send_execution_and_pag_report;
 use super::resolve_seed;
-use super::sampling::resolve_advanced_or_manifest_u32_with;
-use super::standard_tier_subdir;
+use super::sampling::resolved_option_or_manifest_u32_with;
 #[cfg(test)]
 use super::standard_tier_subdir_gated;
 use super::stream::drive_gen_items;
-use super::stream::start_gen_stream;
+use super::stream::start_cached_gen_stream_prepared;
 use super::AdapterKind;
 use super::AdapterSpec;
+use super::GenerationRequest;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
-use super::QwenEdit;
-use super::QwenEditPaths;
-use super::QwenEditRequest;
 use crate::huggingface_snapshot_dir;
 use crate::read_safetensors_header;
 use crate::resolve_app_managed_model_dir;
@@ -47,7 +51,6 @@ use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 
 /// User-adapter residency for the pinned Qwen Edit provider. Packed tiers always use deferred
 /// residuals. Dense tiers do so for plain LoRA and PEFT-stamped LoKr, but fold LoHa and untagged
@@ -146,11 +149,6 @@ const QWEN_EDIT_CANDLE_DEFAULT_GUIDANCE: f32 = 4.0;
 pub(super) const QWEN_EDIT_CANDLE_ENGINE: &str = "candle_qwen_edit";
 /// Inference descriptor/provider id. Keep distinct from the SceneWorks telemetry adapter label.
 const QWEN_EDIT_PROVIDER_ID: &str = "qwen_image_edit";
-/// Current catalog ids whose bespoke Candle Qwen-Edit lane carries the live [`PreviewSink`] below.
-/// Stage 2 of the checked-in preview catalog parses this declaration from the same source that wires
-/// the sink, because this bespoke provider does not appear in the generic media registry dump.
-pub(super) const QWEN_EDIT_CANDLE_PREVIEW_MODELS: &[&str] =
-    &["qwen_image_edit_2511", "qwen_image_edit_2511_lightning"];
 /// The SceneWorks pre-packed Qwen-Image-Edit-2511 quant-matrix turnkey (sc-8669, epic 8506): self-
 /// contained `q4/` (manifest default) + `q8/` + `bf16/` subdirs, only the transformer packed (the
 /// Qwen2.5-VL TE + VAE stay dense bf16 in every tier). Shared by all four edit ids + the Lightning
@@ -175,56 +173,23 @@ const QWEN_EDIT_CANDLE_LIGHTNING_LORA_FILE: &str =
 pub(super) const QWEN_EDIT_CANDLE_LIGHTNING_LORA_REVISION: &str =
     "d74eba145674fd7e31b949324e148e21e7118abd";
 
-/// Compatibility bridge for the epic's one-final-pin rule. The feature branch still compiles against
-/// the pre-SC-20798 inference pin, where the bespoke Qwen provider has only `load_with_spec`/`generate`.
-/// The paired inference PR adds inherent methods with these exact signatures; Rust prefers those after
-/// the final epic pin. Optimized admission below is separately gated on the v2 provider fingerprint, so
-/// this fallback can only carry the conservative resident selection under the old pin.
-#[allow(dead_code)]
-trait QwenEditMemoryContextCompat: Sized {
-    fn load_with_memory_context(
-        paths: &QwenEditPaths,
-        spec: &gen_core::LoadSpec,
-        context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Self>;
-
-    fn generate_with_memory_context(
-        &self,
-        context: &gen_core::MemoryRunContext,
-        request: &QwenEditRequest,
-        references: &[Image],
-        on_progress: &mut dyn FnMut(gen_core::Progress),
-    ) -> gen_core::Result<Image>;
-}
-
-#[allow(dead_code)]
-impl QwenEditMemoryContextCompat for QwenEdit {
-    fn load_with_memory_context(
-        paths: &QwenEditPaths,
-        spec: &gen_core::LoadSpec,
-        _context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Self> {
-        Ok(Self::load_with_spec(paths, spec)?)
-    }
-
-    fn generate_with_memory_context(
-        &self,
-        _context: &gen_core::MemoryRunContext,
-        request: &QwenEditRequest,
-        references: &[Image],
-        on_progress: &mut dyn FnMut(gen_core::Progress),
-    ) -> gen_core::Result<Image> {
-        Ok(self.generate(request, references, on_progress)?)
-    }
-}
-
 /// Qwen-Image-Edit model ids the candle edit route accepts. The base variants map to the single edit
 /// engine (the architecture is identical; `-2511` only flips `zero_cond_t`, which `QwenEdit` auto-detects
 /// from `transformer/config.json`). The `-2511_lightning` distill is the same `-2511` base with the
 /// lightx2v 4-step LoRA folded into the MMDiT at load + the CFG-off static-shift lightning schedule (sc-6220).
 fn is_qwen_edit_candle_model(model: &str) -> bool {
-    QWEN_EDIT_CANDLE_PREVIEW_MODELS.contains(&model)
-        || matches!(model, "qwen_image_edit" | "qwen_image_edit_2509")
+    sceneworks_core::registry::builtin_model_spec(model).is_some_and(|spec| {
+        spec.product.family == "qwen-image"
+            && spec.routes.get("candle").is_some_and(|route| {
+                matches!(
+                    route.id.as_str(),
+                    "qwen_image_edit"
+                        | "qwen_image_edit_2509"
+                        | "qwen_image_edit_2511"
+                        | "qwen_image_edit_2511_lightning"
+                )
+            })
+    }) || matches!(model, "qwen_image_edit" | "qwen_image_edit_2509")
 }
 
 /// The Qwen-Image-Edit-2511-Lightning few-step distill variant (sc-6220): `QwenEdit` folds the lightx2v
@@ -233,15 +198,35 @@ fn is_qwen_edit_lightning(model: &str) -> bool {
     model == "qwen_image_edit_2511_lightning"
 }
 
-fn qwen_manifest_has_exact_base_download(manifest: &JsonObject, tier: &str) -> bool {
+fn qwen_manifest_has_exact_base_download(
+    manifest: &JsonObject,
+    model_id: &str,
+    tier: &str,
+) -> bool {
     let Some(downloads) = manifest.get("downloads").and_then(Value::as_array) else {
         return false;
     };
+    // SW-7285: off-Mac the packed q4/q8 tiers install from the catalog's Candle-native twin, so the
+    // exact base is the twin row this OS installs (its repo and its own pin), never the MLX re-host.
+    let (repo, revision) = crate::platform_tier_roots::tier_source(
+        manifest,
+        model_id,
+        tier,
+        QWEN_EDIT_CANDLE_TURNKEY_REPO,
+    )
+    .map_or_else(
+        || {
+            (
+                QWEN_EDIT_CANDLE_TURNKEY_REPO.to_owned(),
+                QWEN_EDIT_CANDLE_TURNKEY_REVISION.to_owned(),
+            )
+        },
+        |source| (source.repo, source.revision),
+    );
     let mut matches = downloads.iter().filter(|download| {
         download.get("provider").and_then(Value::as_str) == Some("huggingface")
-            && download.get("repo").and_then(Value::as_str) == Some(QWEN_EDIT_CANDLE_TURNKEY_REPO)
-            && download.get("revision").and_then(Value::as_str)
-                == Some(QWEN_EDIT_CANDLE_TURNKEY_REVISION)
+            && download.get("repo").and_then(Value::as_str) == Some(repo.as_str())
+            && download.get("revision").and_then(Value::as_str) == Some(revision.as_str())
             && download.get("variant").and_then(Value::as_str) == Some(tier)
             && !download
                 .get("coRequisite")
@@ -287,7 +272,7 @@ fn qwen_edit_artifact_recipe_is_certified(
     ) || manifest.get("id").and_then(Value::as_str) != Some(model_id)
         || spec.resolved_route.as_deref() != Some(model_id)
         || spec.quantize != expected_quant
-        || !qwen_manifest_has_exact_base_download(manifest, tier)
+        || !qwen_manifest_has_exact_base_download(manifest, model_id, tier)
         || !candle_certified_load_spec(QWEN_EDIT_PROVIDER_ID, settings, spec, manifest, tier)
         || !spec.adapters.iter().all(|adapter| {
             matches!(spec.prepared_file_pin_for(&adapter.path), Ok(Some(_)))
@@ -337,17 +322,16 @@ fn qwen_shared_load_plan(selected: Option<gen_core::MemoryStrategy>) -> crate::v
 }
 
 fn qwen_edit_candle_unsupported_request_axis(request: &ImageRequest) -> Option<&'static str> {
-    if !matches!(
-        request.advanced.get("usePid"),
-        None | Some(Value::Null | Value::Bool(false))
-    ) {
+    if request.advanced_bool("usePid").unwrap_or(false) {
         return Some("PiD decode");
     }
-    let phases_requested = match request.advanced.get("phases") {
-        None | Some(Value::Null) => false,
-        Some(Value::Array(phases)) => !phases.is_empty(),
-        Some(_) => true,
-    };
+    let phases_requested = request
+        .resolved_advanced
+        .as_ref()
+        .expect("image options must be resolved")
+        .phases
+        .as_ref()
+        .is_some_and(|phases| !phases.value.is_empty());
     phases_requested.then_some("multi-phase denoise")
 }
 
@@ -364,12 +348,40 @@ pub(super) fn qwen_edit_candle_mode(request: &ImageRequest) -> bool {
         && (pose_count == 0 || (request.mode == "character_image" && references.len() == 1))
 }
 
+pub(super) fn qwen_edit_candle_mode_resolved(execution: &ResolvedImageExecution) -> bool {
+    let request: &ImageRequest = execution;
+    if !matches!(request.mode.as_str(), "edit_image" | "character_image") {
+        return false;
+    }
+    let references = qwen_edit_candle_reference_ids(request);
+    let Some(pose_count) = qwen_edit_candle_pose_count_resolved(execution) else {
+        return false;
+    };
+    !references.is_empty()
+        && (pose_count == 0 || (request.mode == "character_image" && references.len() == 1))
+}
+
+pub(super) fn qwen_edit_candle_pose_count_resolved(
+    execution: &ResolvedImageExecution,
+) -> Option<usize> {
+    (execution.pose_source_count() <= sceneworks_core::image_request::MAX_JOB_POSES
+        && execution.invalid_pose_entries().is_empty())
+    .then_some(execution.pose_source_count())
+}
+
 /// Strict mirror of the scheduler's optional Qwen Edit pose carrier. Missing/null/empty selects the
 /// ordinary edit path; a supplied set is object-only and bounded by the shared request contract.
 pub(super) fn qwen_edit_candle_pose_count(request: &ImageRequest) -> Option<usize> {
-    match request.advanced.get("poses") {
-        None | Some(Value::Null) => Some(0),
-        Some(Value::Array(poses))
+    match request
+        .resolved_advanced
+        .as_ref()
+        .expect("image options must be resolved")
+        .poses
+        .as_ref()
+        .map(|bound| &bound.value)
+    {
+        None => Some(0),
+        Some(poses)
             if poses.len() <= sceneworks_core::image_request::MAX_JOB_POSES
                 && poses.iter().all(Value::is_object) =>
         {
@@ -381,8 +393,20 @@ pub(super) fn qwen_edit_candle_pose_count(request: &ImageRequest) -> Option<usiz
 
 /// Work contract for Qwen Edit. Pose sets render once per pose at one shared seed, matching the
 /// established MLX Character Studio recipe; ordinary edits retain angle-set/count behavior.
+#[cfg(test)]
 fn qwen_edit_candle_work(request: &ImageRequest) -> Vec<(i64, String)> {
     match qwen_edit_candle_pose_count(request) {
+        Some(count) if count > 0 => {
+            let seed = resolve_seed(request, 0);
+            (0..count).map(|_| (seed, request.prompt.clone())).collect()
+        }
+        _ => candle_conditioned_edit_work(request),
+    }
+}
+
+fn qwen_edit_candle_work_resolved(execution: &ResolvedImageExecution) -> Vec<(i64, String)> {
+    let request: &ImageRequest = execution;
+    match qwen_edit_candle_pose_count_resolved(execution) {
         Some(count) if count > 0 => {
             let seed = resolve_seed(request, 0);
             (0..count).map(|_| (seed, request.prompt.clone())).collect()
@@ -505,24 +529,54 @@ pub(crate) fn resolve_qwen_edit_candle_base(
     settings: &Settings,
 ) -> WorkerResult<Option<PathBuf>> {
     if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
+        .advanced_text("modelPath")
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .or_else(|| {
+            request
+                .model_manifest_entry
+                .get("modelPath")
+                .and_then(crate::payload::trimmed_value_str)
+        })
         .map(str::to_owned)
     {
         return resolve_app_managed_model_dir(settings, &path, "Qwen edit modelPath").map(Some);
     }
     let repo = qwen_edit_candle_repo(request);
+    let variant = requested_receipt_variant(request);
+    // SW-7285: a packed tier the catalog platform-splits onto a Candle twin is installed (and
+    // receipted) under the twin repo on this OS; its tier descent probes the twin snapshot too.
+    let entry = Value::Object(request.model_manifest_entry.clone());
+    let os = crate::platform_tier_roots::worker_os();
+    let receipt_repo = variant
+        .as_deref()
+        .and_then(|variant| {
+            sceneworks_core::model_artifacts::platform_tiers::platform_tier_source(
+                &entry, variant, os, &repo,
+            )
+        })
+        .map_or_else(|| repo.clone(), |source| source.repo);
     let receipt = crate::model_jobs::huggingface_receipt_weights_dir(
         &settings.data_dir,
-        &repo,
+        &receipt_repo,
         Some(&request.model),
-        requested_receipt_variant(request).as_deref(),
+        variant.as_deref(),
     );
-    Ok(qwen_edit_candle_base_dir(
+    let twin_receipt = receipt_repo != repo;
+    let snapshot = huggingface_snapshot_dir(&settings.data_dir, &repo);
+    Ok(qwen_edit_candle_base_dir_in_roots(
         receipt,
-        huggingface_snapshot_dir(&settings.data_dir, &repo),
+        twin_receipt,
+        |default| {
+            crate::platform_tier_roots::TierRoots::for_entry(
+                &settings.data_dir,
+                &entry,
+                os,
+                &repo,
+                default,
+            )
+        },
+        snapshot,
         request,
     ))
 }
@@ -552,8 +606,14 @@ pub(crate) fn resolve_qwen_edit_candle_base(
 ///
 /// Everything `None` ⇒ `None`: an absent turnkey stays "not candle-runnable" rather than becoming a bogus
 /// path that fails deep inside the loader.
-fn qwen_edit_candle_base_dir(
+///
+/// SW-7285: `roots_for` turns the resolved default root into per-tier roots, so a platform-split q4/q8
+/// is probed in its Candle-twin snapshot; a `twin_receipt` (a receipt of the TWIN repo) is never
+/// used as the family root.
+fn qwen_edit_candle_base_dir_in_roots(
     receipt: Option<PathBuf>,
+    twin_receipt: bool,
+    roots_for: impl FnOnce(Option<PathBuf>) -> crate::platform_tier_roots::TierRoots,
     snapshot: Option<PathBuf>,
     request: &ImageRequest,
 ) -> Option<PathBuf> {
@@ -566,9 +626,32 @@ fn qwen_edit_candle_base_dir(
     {
         return receipt;
     }
-    receipt
-        .or(snapshot)
-        .map(|root| standard_tier_subdir(&root, request))
+    let default = receipt.filter(|_| !twin_receipt).or(snapshot);
+    super::tier_resolver::standard_tier_subdir_in_roots(
+        &roots_for(default),
+        request,
+        super::nvfp4_host_eligible(),
+    )
+}
+
+/// [`qwen_edit_candle_base_dir_in_roots`] for an untwinned family: every tier under one root.
+#[cfg(test)]
+fn qwen_edit_candle_base_dir(
+    receipt: Option<PathBuf>,
+    snapshot: Option<PathBuf>,
+    request: &ImageRequest,
+) -> Option<PathBuf> {
+    qwen_edit_candle_base_dir_in_roots(
+        receipt,
+        false,
+        |default| {
+            default
+                .map(crate::platform_tier_roots::TierRoots::single)
+                .unwrap_or_default()
+        },
+        snapshot,
+        request,
+    )
 }
 
 /// True when this is a candle-eligible Qwen edit job (a Qwen-Image-Edit `edit_image` job with a source)
@@ -583,10 +666,23 @@ pub(super) fn qwen_edit_candle_available(request: &ImageRequest, settings: &Sett
         )
 }
 
+pub(super) fn qwen_edit_candle_available_resolved(
+    execution: &ResolvedImageExecution,
+    settings: &Settings,
+) -> bool {
+    let request: &ImageRequest = execution;
+    is_qwen_edit_candle_model(&request.model)
+        && qwen_edit_candle_mode_resolved(execution)
+        && matches!(
+            resolve_qwen_edit_candle_base(request, settings),
+            Ok(Some(_))
+        )
+}
+
 /// Resolve denoise steps: `advanced.steps` (clamped 1..=50) → manifest `steps` → family default
 /// (Lightning → 4, else 30).
 fn qwen_edit_candle_steps(request: &ImageRequest) -> u32 {
-    resolve_advanced_or_manifest_u32_with(
+    resolved_option_or_manifest_u32_with(
         request,
         "steps",
         || {
@@ -604,15 +700,9 @@ fn qwen_edit_candle_steps(request: &ImageRequest) -> u32 {
 /// payloads keep their `guidanceScale`/manifest fallback.
 fn qwen_edit_candle_guidance(request: &ImageRequest) -> f32 {
     if let Some(value) = request
-        .advanced
-        .get("guidanceScale")
-        .or_else(|| request.advanced.get("trueCfgScale"))
-        .or_else(|| request.advanced.get("imageGuidanceScale"))
-        .and_then(|value| {
-            value
-                .as_f64()
-                .or_else(|| value.as_str()?.trim().parse().ok())
-        })
+        .authored_advanced_f64("guidanceScale")
+        .or_else(|| request.authored_advanced_f64("trueCfgScale"))
+        .or_else(|| request.authored_advanced_f64("imageGuidanceScale"))
     {
         return value as f32;
     }
@@ -634,40 +724,6 @@ fn qwen_edit_candle_guidance(request: &ImageRequest) -> f32 {
         })
 }
 
-/// Flat telemetry recorded on candle Qwen-Image-Edit assets. `base_dir` is the RESOLVED base
-/// ([`resolve_qwen_edit_candle_base`]) — the tier label is read back off it, so the record names the
-/// weights that actually loaded.
-fn qwen_edit_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    base_dir: &Path,
-    steps: u32,
-    guidance: f32,
-    reference_count: usize,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("referenceCount".to_owned(), json!(reference_count));
-    raw.insert(
-        "editEngine".to_owned(),
-        Value::String(QWEN_EDIT_CANDLE_ENGINE.to_owned()),
-    );
-    // sc-13534: record the TIER that ran, not just the repo. Every tier of this family lives in one
-    // turnkey repo, so `repo` is constant while the tier is the thing that varies — without this the
-    // asset record cannot say whether q4 or q8 produced the image, which is precisely the question this
-    // story exists to answer. Read from the RESOLVED dir (the same basename the fit-gate budgets), so
-    // the label describes what loaded rather than what was requested — mirroring `nvfp4_selected`'s
-    // "the recorded label is gated on the resolver's own output" rule. `None` for a `modelPath` override
-    // or any dir with no recognizable tier basename: omit the key rather than assert a tier we can't see.
-    if let Some(tier) = tier_key_from_resolved_dir(base_dir) {
-        raw.insert("quantTier".to_owned(), Value::String(tier.to_owned()));
-    }
-    raw
-}
-
 /// Load the ordered Qwen edit reference set.
 fn load_qwen_edit_references(
     request: &ImageRequest,
@@ -681,7 +737,16 @@ fn load_qwen_edit_references(
         ));
     }
     ids.iter()
-        .map(|id| load_reference_image(&settings.data_dir, &request.project_id, id, project_path))
+        .map(|id| {
+            let image =
+                load_reference_image(&settings.data_dir, &request.project_id, id, project_path)?;
+            super::geometry::fit_reference_image(
+                image,
+                request.width,
+                request.height,
+                &request.fit_mode,
+            )
+        })
         .collect()
 }
 
@@ -768,24 +833,54 @@ async fn ensure_qwen_lightning_lora_cached(
     Ok(path)
 }
 
+/// Flat telemetry recorded on candle Qwen-Image-Edit assets (`SW-7060`, sc-13534): wraps the
+/// shared [`super::sampling::edit_raw_settings`] builder and stamps `quantTier` from the resolved
+/// tier directory so production and tests share one definition.
+fn qwen_edit_candle_raw_settings(
+    request: &ImageRequest,
+    repo: &str,
+    resolved_dir: &Path,
+    steps: u32,
+    guidance: f32,
+    reference_count: usize,
+) -> JsonObject {
+    let mut raw_settings = super::sampling::edit_raw_settings(
+        request,
+        repo,
+        steps,
+        Some(guidance),
+        None,
+        QWEN_EDIT_CANDLE_ENGINE,
+        Some(reference_count),
+    );
+    // sc-13534: record the resolved tier that actually loaded.
+    if let Some(tier) = tier_key_from_resolved_dir(resolved_dir) {
+        raw_settings.insert("quantTier".to_owned(), Value::String(tier.to_owned()));
+    }
+    raw_settings
+}
+
 /// Real candle Qwen-Image-Edit generation: resolve the source + base on the async side, then load
 /// `QwenEdit` once + generate each image on the blocking thread. The provider condition-resizes the
 /// reference internally, so the source is passed as-is (no render-size pre-fit). `request.count` edits
 /// of the same source, each its own seed. `generate` takes `&self`, so the per-item closure needs no
 /// `mut`. Reuses [`consume_gen_events`].
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn generate_candle_qwen_edit_stream(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     plan: &ImagePlan,
+    execution: &ResolvedImageExecution,
     project_path: &Path,
     backend: &str,
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
+    let _ = super::sampling::resolve_bespoke_pag(request)?;
     let qwen_base = resolve_qwen_edit_candle_base(request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("Qwen-Image-Edit base not found".to_owned()))?;
-    if !qwen_edit_candle_mode(request) {
+    if !qwen_edit_candle_mode_resolved(execution) {
         return Err(WorkerError::InvalidPayload(
             "Qwen edit requires edit_image mode + a source image".to_owned(),
         ));
@@ -826,9 +921,9 @@ pub(super) async fn generate_candle_qwen_edit_stream(
     // keeps the exact ordered stack [built-in distill, user...] for resident/direct execution; the
     // shared selector certifies optimized Lightning evidence only for the singleton built-in stack.
     let adapter_count = adapters.len();
-    let pose_inputs = qwen_edit_candle_pose_count(request)
+    let pose_inputs = qwen_edit_candle_pose_count_resolved(execution)
         .filter(|count| *count > 0)
-        .map(|_| parse_poses(request));
+        .map(|_| execution.poses().to_vec());
     let reference_count = if pose_inputs.is_some() {
         2
     } else {
@@ -848,7 +943,7 @@ pub(super) async fn generate_candle_qwen_edit_stream(
     }
 
     // Per-image work items: ordinary count/angle edits or one shared-seed edit per pose.
-    let work = qwen_edit_candle_work(request);
+    let work = qwen_edit_candle_work_resolved(execution);
     let total = work.len();
     let negative = request.negative_prompt.clone();
     let mut attached_provider_spec = attach_manifest_text_encoder(
@@ -861,9 +956,11 @@ pub(super) async fn generate_candle_qwen_edit_stream(
     attached_provider_spec
         .prepare_file_sources()
         .map_err(|error| {
-            WorkerError::InvalidPayload(format!(
-                "Qwen Edit could not retain the exact adapter file receipts: {error}"
-            ))
+            crate::provider_error(error, |error| {
+                WorkerError::InvalidPayload(format!(
+                    "Qwen Edit could not retain the exact adapter file receipts: {error}"
+                ))
+            })
         })?;
     let prepared_provider_spec = attached_provider_spec.into_load_spec();
 
@@ -905,29 +1002,26 @@ pub(super) async fn generate_candle_qwen_edit_stream(
         // Reading the resolved basename makes both cases self-correcting. `convrot_resolved = false`:
         // ConvRot is a Krea tier, not a Qwen-Image-Edit one. `nvfp4_selected` takes the resolved dir, so
         // an `nvfp4/` pick that fell back to an installed tier is budgeted as what it fell back TO.
-        let tier = gate_tier_key(
+        let tier = gate_tier_key_resolved(
             /* convrot_resolved */ false,
             &qwen_base,
-            &request.advanced,
-            &request.model_manifest_entry,
+            request,
             nvfp4_selected(request, nvfp4_host_eligible(), Some(&qwen_base)),
         );
         // The manifest's Lightning rows already include the built-in distill LoRA. Charge only user
         // adapters, and only when the provider keeps them independently resident for this tier.
         let user_adapter_bytes = qwen_user_adapter_resident_bytes(&user_adapters, tier)?;
-        let needed = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
+        let pag_workspace_bytes = crate::execution_planner::request_pag_workspace_bytes(
+            request, width, height, 1, steps, None,
+        );
+        let selector_needed = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
             &request.model_manifest_entry,
             tier,
             user_adapter_bytes,
         );
-        // Second-stage gate input (sc-10856): the tier's MEASURED sequential peak (the largest single
-        // working set once the VL encoder is dropped). `None` for an unmeasured tier ⇒ best-effort stage.
-        let sequential_needed = crate::vram_gate::predicted_sequential_peak_gb_with_adapter_bytes(
-            &request.model_manifest_entry,
-            tier,
-            user_adapter_bytes,
-        );
-        let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+        let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+            .await
+            .ok();
         let quant = match tier {
             "q4" => Some(gen_core::Quant::Q4),
             "q8" => Some(gen_core::Quant::Q8),
@@ -953,8 +1047,23 @@ pub(super) async fn generate_candle_qwen_edit_stream(
         );
         let provider_protocol_available = qwen_provider_context_protocol_available(&strategy_spec);
         let optimized_evidence_is_certified = artifact_is_certified && provider_protocol_available;
+        let exact_replay_pin = request.exact_replay_memory_pin();
+        let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+            &request.model,
+            &request.model_manifest_entry,
+            "candle",
+            tier,
+            width,
+            height,
+            1,
+            reference_count as u32,
+            user_adapter_bytes.saturating_add(pag_workspace_bytes),
+            &request.mode,
+            exact_replay_pin.is_some(),
+        );
+        let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
         let evaluate_memory = |budget| {
-            crate::candle_memory_strategy::evaluate_shared_image(
+            crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
                 QWEN_EDIT_PROVIDER_ID,
                 &request.model,
                 &strategy_spec,
@@ -975,18 +1084,23 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                 false,
                 false,
                 budget,
-                raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
-                needed,
+                reserve_gb,
+                selector_needed,
                 // The manifest rows include Lightning's built-in distill. User adapters remain a
                 // request-local overlay and are charged to every candidate independently.
                 user_adapter_bytes,
                 gen_core::MemoryCacheState::Cold,
+                None,
+                None,
+                pag_workspace_bytes,
+                None,
+                cell_minimum.as_ref(),
             )
         };
         // sc-13960 two-pass: ask the shared selector against raw free, then — only if reclaiming the
         // pool changes its result — evict the resident generator and ask it again. The legacy gate's
         // coarse plan type is only an adapter for that reclaim helper; it never selects a rung.
-        let (plan, budget) = gate_with_evict_reclaim(
+        let (plan, budget) = crate::admission::budget::probe_candle_vram_with_evict_reclaim(
             &settings.gpu_id,
             raw_budget,
             |budget| {
@@ -998,9 +1112,28 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                 )
             },
             |raw, reclaimed| raw != reclaimed,
+            crate::generator_cache::evict_cached_generator,
         )
         .await?;
         let evaluation = evaluate_memory(budget)?;
+        if !matches!(plan, crate::vram_gate::LoadPlan::Reject) {
+            let live_budget_bytes = budget.map(|b| {
+                let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+                let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+                let res = cell_minimum.as_ref().map_or(default_res, |m| {
+                    m.reserve_rule.resolve_reserve_bytes(default_res)
+                });
+                free_b.saturating_sub(res)
+            });
+            if let Some(warning) = crate::admission::image::below_minimum_warning_for_candle_budget(
+                live_budget_bytes,
+                cell_minimum.as_ref(),
+                exact_replay_pin.as_ref(),
+                sceneworks_core::admission::MemoryWarningPhase::Claim,
+            ) {
+                crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+            }
+        }
         if matches!(plan, crate::vram_gate::LoadPlan::Reject) {
             let available_gb = budget.map_or(0.0, |item| item.free_gb);
             let reject_tail = vram_reject_tail_for_tier(
@@ -1011,7 +1144,12 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                 // the measured hull it can price at all, so the knob is real (issue #3197).
                 ResolutionLever::Priced,
             );
-            return Err(WorkerError::InvalidPayload(format!(
+            return Err(crate::admission::memory_refusal(
+                crate::admission::BudgetDomain::DeviceVram,
+                "memory_strategy",
+                0,
+                crate::admission::budget::gib_to_bytes_rounded(available_gb),
+                format!(
                 "{model} at the {tier} tier has no exact memory strategy that fits GPU {gpu}'s \
                  ~{available} GB available budget (artifact certified: {artifact_certified}; \
                  context protocol available: {protocol_available}). {tail}",
@@ -1021,7 +1159,8 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                 artifact_certified = artifact_is_certified,
                 protocol_available = provider_protocol_available,
                 tail = reject_tail,
-            )));
+            ),
+            ));
         }
         let Some(evaluation) = evaluation else {
             return Err(WorkerError::Engine(
@@ -1031,9 +1170,12 @@ pub(super) async fn generate_candle_qwen_edit_stream(
         let generation_memory = evaluation.memory;
         let memory_context = evaluation.context.clone();
         let provider_load_spec = strategy_spec.clone();
-        raw_settings.insert(
-            "memoryStrategy".to_owned(),
-            Value::String(format!("{:?}", evaluation.context.selection.strategy)),
+        sceneworks_core::admission::stamp_memory_strategy_rung(
+            &mut raw_settings,
+            evaluation.context.selection.strategy,
+            "candle",
+            None,
+            Some(evaluation.context.predicted_peak_bytes),
         );
         raw_settings.insert(
             "memoryEvidenceRevision".to_owned(),
@@ -1074,27 +1216,13 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                     "candle Qwen-Edit shared selector admitted constrained residency (VL encoder \
                      dropped before the DiT)"
                 );
-                // sc-13588: record the admitted SEQUENTIAL peak as the reclaimable high-water for the next
-                // gate — the QwenEdit this admits is dropped when `start_gen_stream`'s closure returns, so
-                // its pages return to cudarc's process pool; a later gate (base.rs / video, or a repeated
-                // edit via `gate_with_evict_reclaim`) that evicts + reclaims must credit this peak or it
-                // under-counts the pool and false-rejects a load that fits.
-                if let Some(peak_gb) = sequential_needed {
-                    crate::vram_gate::note_loaded_peak(&settings.gpu_id, peak_gb);
-                }
                 true
             }
             crate::vram_gate::LoadPlan::Reject => {
                 unreachable!("Qwen Reject is handled before an execution context is consumed")
             }
-            // Resident admit. Record the historical resident peak as reclaimable high-water when one is
-            // available; it is accounting only and cannot affect the already-authoritative selection.
-            crate::vram_gate::LoadPlan::Resident => {
-                if let Some(peak_gb) = needed {
-                    crate::vram_gate::note_loaded_peak(&settings.gpu_id, peak_gb);
-                }
-                false
-            }
+            // Resident admit (SW-7060 / LANE-3: peak residency is recorded by `generator_cache`).
+            crate::vram_gate::LoadPlan::Resident => false,
         };
         (
             use_sequential,
@@ -1105,27 +1233,91 @@ pub(super) async fn generate_candle_qwen_edit_stream(
     };
     apply_request_scoped_candle_residency(use_sequential, &mut generation_memory);
 
-    let (cancel, rx, blocking) = start_gen_stream(
+    let qwen_edit_engine_id: &'static str = match request.model.as_str() {
+        "qwen_image_edit_2509" => "qwen_image_edit_2509",
+        "qwen_image_edit_2511" => "qwen_image_edit_2511",
+        "qwen_image_edit_2511_lightning" => "qwen_image_edit_2511_lightning",
+        _ => "qwen_image_edit",
+    };
+    let build_qwen_edit_request =
+        move |seed: i64,
+              prompt: String,
+              negative: &str,
+              active_references: &[Image],
+              sampling: &gen_core::GenerationRequest,
+              preview: gen_core::PreviewSink,
+              cancel: &gen_core::CancelFlag| {
+            let mut req = GenerationRequest {
+                prompt,
+                negative_prompt: (!negative.is_empty()).then(|| negative.to_owned()),
+                width,
+                height,
+                count: 1,
+                seed: Some(seed as u64),
+                steps: Some(steps),
+                guidance: Some(guidance),
+                true_cfg: Some(guidance),
+                sampler: sampling.sampler.clone(),
+                scheduler: sampling.scheduler.clone(),
+                scheduler_shift: sampling.scheduler_shift,
+                memory: generation_memory,
+                conditioning: build_reference_conditioning(active_references),
+                // Live per-image preview sink (epic 16948, sc-16962).
+                preview,
+                cancel: cancel.clone(),
+                ..Default::default()
+            };
+            req.features.pag = sampling.features.pag.clone();
+            req
+        };
+    let planning_work = work.clone();
+    let planning_negative = negative.clone();
+    let planning_sampling = sampling.clone();
+    let planning_poses = pose_inputs.clone();
+    let plan_spec = provider_load_spec.clone();
+
+    let (cancel, rx, blocking) = start_cached_gen_stream_prepared(
         job.id.clone(),
-        "qwen_edit",
+        qwen_edit_engine_id,
         adapter_count,
-        move || {
-            let model = QwenEdit::load_with_memory_context(
-                &QwenEditPaths {
-                    root: qwen_base,
-                    text_encoder: None,
-                    adapters,
-                    // Compatibility-only load field. The fit gate's lifecycle decision is carried by
-                    // each request below so one loaded provider can serve both residency modes.
-                    offload_policy: gen_core::OffloadPolicy::Resident,
-                },
-                &provider_load_spec,
-                &memory_context,
-            )
-            .map_err(|error| WorkerError::Engine(format!("Qwen edit load failed: {error}")))?;
-            Ok((model, references, memory_context))
+        provider_load_spec,
+        "Qwen edit load failed".to_owned(),
+        move |planning_cancel| {
+            let registry = crate::inference_runtime::media();
+            let plans = planning_work
+                .into_iter()
+                .enumerate()
+                .map(|(index, (seed, prompt))| {
+                    let pose_references = planning_poses.as_ref().map(|poses| {
+                        qwen_edit_candle_pose_references(
+                            &references[0],
+                            &poses[index],
+                            width,
+                            height,
+                        )
+                    });
+                    let active_references = pose_references.as_deref().unwrap_or(&references);
+                    let req = build_qwen_edit_request(
+                        seed,
+                        prompt,
+                        &planning_negative,
+                        active_references,
+                        &planning_sampling,
+                        gen_core::PreviewSink::default(),
+                        planning_cancel,
+                    );
+                    compile_render_plan(registry, qwen_edit_engine_id, &plan_spec, &req)
+                })
+                .collect::<WorkerResult<Vec<_>>>()?;
+            if planning_cancel.is_cancelled() {
+                return Err(WorkerError::Canceled(
+                    "Qwen edit generation canceled before load".into(),
+                ));
+            }
+            Ok((references, plans))
         },
-        move |(model, references, memory_context), tx, cancel| {
+        move |generator, (references, plans), tx, cancel| {
+            let facts_tx = tx.clone();
             drive_gen_items(
                 tx,
                 work,
@@ -1133,34 +1325,6 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let req = QwenEditRequest {
-                        prompt,
-                        negative: negative.clone(),
-                        width,
-                        height,
-                        steps: steps as usize,
-                        sampler: sampling.sampler.clone(),
-                        scheduler: sampling.scheduler.clone(),
-                        scheduler_shift: sampling.scheduler_shift,
-                        guidance,
-                        seed: seed as u64,
-                        lightning,
-                        stage_residency: use_sequential,
-                        memory: generation_memory,
-                        cancel: cancel.clone(),
-                        // The job's LIVE per-image preview sink (epic 16948, sc-16962), built by
-                        // `preview_sink_for` and handed in by `drive_gen_items`. Qwen-Image-Edit emits
-                        // per-step latent previews at inference `5b6d6aa` (introduced by sc-16952);
-                        // the frames are of the TARGET only — the reference latents are concatenated
-                        // onto the DiT sequence inside the predict closure and narrowed straight back
-                        // off, so the sampler's running latent never carries a reference token.
-                        //
-                        // This closure used to bind `_preview` and drop it. `Default::default()` — or
-                        // `..Default::default()`, which reads more innocent and does the same thing —
-                        // would compile and ship an inert sink: green, and no previews on this lane.
-                        // `crate::candle_preview_wiring_tests` reads this source and fails on both.
-                        preview,
-                    };
                     let pose_references = pose_inputs.as_ref().map(|poses| {
                         qwen_edit_candle_pose_references(
                             &references[0],
@@ -1170,21 +1334,31 @@ pub(super) async fn generate_candle_qwen_edit_stream(
                         )
                     });
                     let active_references = pose_references.as_deref().unwrap_or(&references);
-                    let result = model.generate_with_memory_context(
-                        &memory_context,
-                        &req,
+                    let mut req = build_qwen_edit_request(
+                        seed,
+                        prompt,
+                        &negative,
                         active_references,
-                        &mut *on_progress,
+                        &sampling,
+                        preview,
+                        &cancel,
                     );
-                    let out = match result {
-                        Ok(out) => out,
+                    let render_plan = plans.get(index).and_then(Option::as_ref);
+                    let (out, execution, pag) = match execute_planned_or_direct_single_image(
+                        generator,
+                        &mut req,
+                        render_plan,
+                        Some(&memory_context),
+                        "Qwen edit",
+                        on_progress,
+                    ) {
+                        Ok(result) => result,
+                        Err(error @ WorkerError::ProcessPoisoned(_)) => return Err(error),
                         Err(_) if cancel.is_cancelled() => return Ok(None),
-                        Err(error) => {
-                            return Err(WorkerError::Engine(format!(
-                                "Qwen edit generation failed: {error}"
-                            )));
-                        }
+                        Err(error) => return Err(error),
                     };
+                    let _ =
+                        send_execution_and_pag_report(&facts_tx, index, execution, pag.as_ref())?;
                     Ok(Some((seed, out.width, out.height, out.pixels)))
                 },
             )
@@ -1229,6 +1403,25 @@ mod qwen_edit_tier_reconcile_tests {
 
     #[test]
     fn edit_guidance_keeps_standard_and_lightning_defaults_and_explicit_values() {
+        let authored = json!({"projectId":"p","model":"qwen_image_edit_2511",
+            "advanced":{"trueCfgScale":6.0}});
+        let effective = json!({"projectId":"p","model":"qwen_image_edit_2511",
+            "advanced":{"trueCfgScale":6.0,"guidanceScale":1.0}});
+        let request = ImageRequest::from_resolved(
+            authored.as_object().unwrap(),
+            effective.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(qwen_edit_candle_guidance(&request), 6.0);
+        let omitted = json!({"projectId":"p","model":"qwen_image_edit_2511"});
+        let effective = json!({"projectId":"p","model":"qwen_image_edit_2511",
+            "advanced":{"guidanceScale":1.0}});
+        let request = ImageRequest::from_resolved(
+            omitted.as_object().unwrap(),
+            effective.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(qwen_edit_candle_guidance(&request), 4.0);
         for (model, default) in [
             ("qwen_image_edit_2511", 4.0),
             ("qwen_image_edit_2511_lightning", 1.0),
@@ -1236,7 +1429,8 @@ mod qwen_edit_tier_reconcile_tests {
             for (advanced, expected) in [(json!({}), default), (json!({"guidanceScale":1.5}), 1.5)]
             {
                 let value = json!({"projectId":"p","model":model,"advanced":advanced});
-                let mut request = ImageRequest::from_payload(value.as_object().unwrap());
+                let payload = value.as_object().unwrap();
+                let mut request = ImageRequest::from_resolved(payload, payload).unwrap();
                 // This nested scale is embedded guidance, separate from native true CFG.
                 request
                     .model_manifest_entry
@@ -1264,7 +1458,8 @@ mod qwen_edit_tier_reconcile_tests {
             "referenceAssetIds": ["first", "second"],
             "advanced": { "trueCfgScale": 6.0, "imageGuidanceScale": 2.0 }
         });
-        let request = ImageRequest::from_payload(value.as_object().expect("image request object"));
+        let payload = value.as_object().expect("image request object");
+        let request = ImageRequest::from_resolved(payload, payload).unwrap();
         assert_eq!(
             qwen_edit_candle_reference_ids(&request),
             vec!["first".to_owned(), "second".to_owned()]
@@ -1285,9 +1480,13 @@ mod qwen_edit_tier_reconcile_tests {
                 ]
             }
         });
-        let request = ImageRequest::from_payload(value.as_object().expect("image request object"));
+        let payload = value.as_object().expect("image request object");
+        let request = ImageRequest::from_resolved(payload, payload).unwrap();
+        let execution = ResolvedImageExecution::new(&request).unwrap();
         assert_eq!(qwen_edit_candle_pose_count(&request), Some(2));
         assert!(qwen_edit_candle_mode(&request));
+        assert_eq!(qwen_edit_candle_pose_count_resolved(&execution), Some(2));
+        assert!(qwen_edit_candle_mode_resolved(&execution));
         assert_eq!(
             qwen_edit_candle_work(&request),
             vec![
@@ -1295,6 +1494,11 @@ mod qwen_edit_tier_reconcile_tests {
                 (42, "keep the person".to_owned())
             ],
             "one output per pose must share the identity seed"
+        );
+
+        assert_eq!(
+            qwen_edit_candle_work_resolved(&execution),
+            qwen_edit_candle_work(&request)
         );
 
         let poses = parse_poses(&request);
@@ -1325,26 +1529,40 @@ mod qwen_edit_tier_reconcile_tests {
             });
             let mut payload = value.as_object().expect("image request object").clone();
             payload.extend(references.as_object().expect("reference object").clone());
-            ImageRequest::from_payload(&payload)
+            let mut effective = payload.clone();
+            if let Some(advanced) = effective.get_mut("advanced").and_then(Value::as_object_mut) {
+                if advanced.get("poses").is_some_and(Value::is_null) {
+                    advanced.remove("poses");
+                }
+            }
+            ImageRequest::from_resolved(&payload, &effective)
         };
         for poses in [Value::Null, json!([])] {
             let request = make(
                 "character_image",
                 json!({ "referenceAssetId": "identity" }),
                 poses,
-            );
+            )
+            .unwrap();
             assert_eq!(qwen_edit_candle_pose_count(&request), Some(0));
             assert!(qwen_edit_candle_mode(&request));
         }
-        for poses in [json!({}), json!(false), json!([{}, null])] {
-            let request = make(
+        for poses in [json!({}), json!(false)] {
+            assert!(make(
                 "character_image",
                 json!({ "referenceAssetId": "identity" }),
-                poses,
-            );
-            assert_eq!(qwen_edit_candle_pose_count(&request), None);
-            assert!(!qwen_edit_candle_mode(&request));
+                poses
+            )
+            .is_err());
         }
+        let request = make(
+            "character_image",
+            json!({ "referenceAssetId": "identity" }),
+            json!([{}, null]),
+        )
+        .unwrap();
+        assert_eq!(qwen_edit_candle_pose_count(&request), None);
+        assert!(!qwen_edit_candle_mode(&request));
         let oversize = make(
             "character_image",
             json!({ "referenceAssetId": "identity" }),
@@ -1353,7 +1571,8 @@ mod qwen_edit_tier_reconcile_tests {
                     .map(|_| json!({}))
                     .collect(),
             ),
-        );
+        )
+        .unwrap();
         assert_eq!(qwen_edit_candle_pose_count(&oversize), None);
         assert!(!qwen_edit_candle_mode(&oversize));
 
@@ -1361,7 +1580,8 @@ mod qwen_edit_tier_reconcile_tests {
             "character_image",
             json!({ "referenceAssetIds": ["identity", "extra"] }),
             json!([{}]),
-        );
+        )
+        .unwrap();
         assert!(!qwen_edit_candle_mode(&plural));
         let conflicting = make(
             "character_image",
@@ -1370,14 +1590,16 @@ mod qwen_edit_tier_reconcile_tests {
                 "referenceAssetId": "other"
             }),
             json!([{}]),
-        );
+        )
+        .unwrap();
         assert!(qwen_edit_candle_reference_ids(&conflicting).is_empty());
         assert!(!qwen_edit_candle_mode(&conflicting));
         let edit = make(
             "edit_image",
             json!({ "sourceAssetId": "source" }),
             json!([{}]),
-        );
+        )
+        .unwrap();
         assert!(!qwen_edit_candle_mode(&edit));
     }
 
@@ -1477,14 +1699,20 @@ mod qwen_edit_tier_reconcile_tests {
 
     #[test]
     fn qwen_candle_refuses_pid_and_phases_before_memory_admission() {
-        for advanced in [
-            json!({"usePid": true}),
-            json!({"usePid": "malformed"}),
-            json!({"phases": [{}]}),
-            json!({"phases": {"malformed": true}}),
-        ] {
+        for advanced in [json!({"usePid": true}), json!({"phases": [{}]})] {
             let request = request("qwen_image_edit_2511", live_manifest(), advanced);
             assert!(qwen_edit_candle_unsupported_request_axis(&request).is_some());
+        }
+        for advanced in [
+            json!({"usePid": "malformed"}),
+            json!({"phases": {"malformed": true}}),
+        ] {
+            let value = json!({
+                "model": "qwen_image_edit_2511", "modelManifestEntry": live_manifest(),
+                "advanced": advanced,
+            });
+            let payload = value.as_object().unwrap();
+            assert!(ImageRequest::from_resolved(payload, payload).is_err());
         }
         for advanced in [
             json!({}),
@@ -1659,6 +1887,77 @@ mod qwen_edit_tier_reconcile_tests {
         ));
     }
 
+    /// SW-7285: off-Mac the packed tiers install from the Candle-native GGML twin, so the exact base
+    /// an optimized recipe certifies is the twin row's repo and pin, loaded with `quantize` equal to
+    /// the tier (the engine's edit memory path requires it). The MLX re-host root no longer
+    /// certifies there, and neither does a twin root loaded without the tier's quant.
+    #[test]
+    fn optimized_recipe_certification_binds_the_candle_twin_off_mac() {
+        const TWIN_REPO: &str = "SceneWorks/qwen-image-edit-2511-candle";
+        const TWIN_REVISION: &str = "c8cb2566415852b1f3c9929b3462b3e828e49b5f";
+        let _env = crate::test_env::EnvVars::set(&[
+            ("HF_HUB_CACHE", ""),
+            ("HUGGINGFACE_HUB_CACHE", ""),
+            ("HF_HOME", ""),
+        ]);
+        let data = tempfile::tempdir().expect("temp data dir");
+        let mut settings = crate::test_env::offline_settings();
+        settings.data_dir = data.path().to_path_buf();
+        let tier_root = |repo: &str, revision: &str, tier: &str| {
+            let dir = sceneworks_core::hf_home::huggingface_repo_cache_path(data.path(), repo)
+                .expect("safe repo")
+                .join("snapshots")
+                .join(revision)
+                .join(tier);
+            std::fs::create_dir_all(&dir).expect("tier root");
+            dir
+        };
+        let twin_q4 = tier_root(TWIN_REPO, TWIN_REVISION, "q4");
+        let mlx_q4 = tier_root(
+            QWEN_EDIT_CANDLE_TURNKEY_REPO,
+            QWEN_EDIT_CANDLE_TURNKEY_REVISION,
+            "q4",
+        );
+
+        // The shipped entry as the API installs it on this (non-macOS) host.
+        let mut entry = serde_json::to_value(
+            sceneworks_core::registry::builtin_model_spec("qwen_image_edit_2511")
+                .expect("builtin qwen edit")
+                .product
+                .fields
+                .clone(),
+        )
+        .expect("entry json");
+        entry["id"] = json!("qwen_image_edit_2511");
+        sceneworks_core::model_artifacts::artifact_selection::retain_downloads_for_os(
+            &mut entry,
+            crate::platform_tier_roots::worker_os(),
+        );
+        let manifest = request("qwen_image_edit_2511", entry, json!({})).model_manifest_entry;
+        let spec = |dir: &Path, quant: Option<gen_core::Quant>| {
+            let spec = gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(dir.to_path_buf()))
+                .with_resolved_route("qwen_image_edit_2511");
+            match quant {
+                Some(quant) => spec.with_quant(quant),
+                None => spec,
+            }
+        };
+        let certified = |dir: &Path, quant: Option<gen_core::Quant>| {
+            qwen_edit_artifact_recipe_is_certified(
+                &settings,
+                "qwen_image_edit_2511",
+                &spec(dir, quant),
+                &manifest,
+                "q4",
+                None,
+            )
+        };
+        assert!(certified(&twin_q4, Some(gen_core::Quant::Q4)));
+        assert!(!certified(&twin_q4, None), "quantize must equal the tier");
+        assert!(!certified(&twin_q4, Some(gen_core::Quant::Q8)));
+        assert!(!certified(&mlx_q4, Some(gen_core::Quant::Q4)));
+    }
+
     /// The upstream repos this lane used to default to. No download flow ever fetches either — they are
     /// named here ONLY so the tests can assert we never resolve them again.
     const UPSTREAM_ORIGINAL: &str = "Qwen/Qwen-Image-Edit";
@@ -1669,15 +1968,19 @@ mod qwen_edit_tier_reconcile_tests {
         manifest: serde_json::Value,
         advanced: serde_json::Value,
     ) -> ImageRequest {
-        ImageRequest::from_payload(
-            json!({
-                "model": model,
-                "modelManifestEntry": manifest,
-                "advanced": advanced,
-            })
-            .as_object()
-            .unwrap(),
-        )
+        let value = json!({
+            "model": model,
+            "modelManifestEntry": manifest,
+            "advanced": advanced,
+        });
+        let payload = value.as_object().unwrap();
+        let mut effective = payload.clone();
+        if let Some(advanced) = effective.get_mut("advanced").and_then(Value::as_object_mut) {
+            if advanced.get("phases").is_some_and(Value::is_null) {
+                advanced.remove("phases");
+            }
+        }
+        ImageRequest::from_resolved(payload, &effective).unwrap()
     }
 
     /// The real manifest shape for both live edit ids (config/manifests/builtin.models.jsonc): the

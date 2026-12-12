@@ -28,56 +28,7 @@ pub(crate) struct ModelRow {
 }
 
 pub(crate) const MODEL_TABLE: &[ModelRow] = &[
-    // Mage-Flow's six physical tiers carry the variant-specific transformer; the shared text
     // encoder and VAE are caller-staged from the manifest's per-tier co-requisites.
-    ModelRow {
-        sceneworks_id: "mage_flow_base",
-        engine_id: "mage_flow_base",
-        default_repo: "SceneWorks/Mage-Flow-Base",
-        default_steps: 30,
-        default_guidance: 5.0,
-        adapter_label: "mlx_mage",
-    },
-    ModelRow {
-        sceneworks_id: "mage_flow",
-        engine_id: "mage_flow",
-        default_repo: "SceneWorks/Mage-Flow",
-        default_steps: 20,
-        default_guidance: 5.0,
-        adapter_label: "mlx_mage",
-    },
-    ModelRow {
-        sceneworks_id: "mage_flow_turbo",
-        engine_id: "mage_flow_turbo",
-        default_repo: "SceneWorks/Mage-Flow-Turbo",
-        default_steps: 4,
-        default_guidance: 1.0,
-        adapter_label: "mlx_mage",
-    },
-    ModelRow {
-        sceneworks_id: "mage_flow_edit_base",
-        engine_id: "mage_flow_edit_base",
-        default_repo: "SceneWorks/Mage-Flow-Edit-Base",
-        default_steps: 30,
-        default_guidance: 5.0,
-        adapter_label: "mlx_mage",
-    },
-    ModelRow {
-        sceneworks_id: "mage_flow_edit",
-        engine_id: "mage_flow_edit",
-        default_repo: "SceneWorks/Mage-Flow-Edit",
-        default_steps: 30,
-        default_guidance: 5.0,
-        adapter_label: "mlx_mage",
-    },
-    ModelRow {
-        sceneworks_id: "mage_flow_edit_turbo",
-        engine_id: "mage_flow_edit_turbo",
-        default_repo: "SceneWorks/Mage-Flow-Edit-Turbo",
-        default_steps: 4,
-        default_guidance: 1.0,
-        adapter_label: "mlx_mage",
-    },
     ModelRow {
         sceneworks_id: "z_image_turbo",
         engine_id: "z_image_turbo",
@@ -268,6 +219,27 @@ pub(crate) const MODEL_TABLE: &[ModelRow] = &[
         default_steps: 50,
         default_guidance: 3.0,
         adapter_label: "mlx_supra2",
+    },
+    ModelRow {
+        sceneworks_id: "ideogram_4_6_dev",
+        engine_id: "ideogram_4_6_dev",
+        default_repo: "ideogram-ai/Ideogram-4.6-dev",
+        default_steps: 12,
+        default_guidance: 1.0,
+        adapter_label: "mlx_ideogram_4_6_dev",
+    },
+    // MiniMax-H3-Image (SW-7100, feature SW-F363) — `mlx-gen-minimax-h3` and
+    // `candle-gen-minimax-h3` register `minimax_h3_image`. The weights dir is the resolved TIER
+    // directory, re-rooted on the upstream snapshot with the tier's DiT and MiniMax-H3's text encoder
+    // staged by `image_jobs::minimax_h3_image`. Six steps is the only count the distilled sampler
+    // has (`gen_core::h3_image::FIXED_STEPS`); guidance is the no-op 1.0 (no CFG).
+    ModelRow {
+        sceneworks_id: "minimax_h3_image",
+        engine_id: "minimax_h3_image",
+        default_repo: "MiniMaxAI/MiniMax-H3-Image",
+        default_steps: 6,
+        default_guidance: 1.0,
+        adapter_label: "mlx_minimax_h3_image",
     },
     // Qwen-Image-Edit (sc-3397) — the three base edit ids all resolve to the engine's
     // single `qwen_image_edit` model (Reference/MultiReference, true CFG, LoRA/LoKr, Q4/Q8);
@@ -596,35 +568,6 @@ pub(crate) const MODEL_TABLE: &[ModelRow] = &[
         default_guidance: 1.0,
         adapter_label: "mlx_sensenova",
     },
-    // Microsoft Lens / Lens-Turbo (epic 3164 engine / sc-5105 cutover) — gpt-oss-20b MoE text
-    // encoder + 48-layer dual-stream MMDiT + the Flux.2 VAE. Pure **T2I** (the descriptor advertises
-    // no conditioning — no img2img / ControlNet / IP), so both ids ride the base [`generate_stream`]
-    // path with quant (Q8 default) + LoRA/LoKr. Standard guidance family: `supports_guidance=true` +
-    // `supports_negative_prompt=true` (NOT [`uses_true_cfg`]), so the CFG scale flows through
-    // `guidance` and the negative prompt is forwarded. `mac_only` — this row is the MLX path; the
-    // off-Mac native candle lane is registered separately.
-    // The two SceneWorks ids map 1:1 to the engine registry ids of the same name and differ only in
-    // their step/guidance defaults: base `lens` is 20-step / CFG 5.0, distilled `lens_turbo` is
-    // 4-step / guidance 1.0 (≈ no CFG) — Python `MODEL_TARGETS` parity. Each variant resolves its own
-    // SceneWorks re-host: base `lens` → `SceneWorks/lens-mlx` (recovered/rebuilt from Comfy-Org/Lens,
-    // sc-8767; original microsoft/Lens source is dead), distilled `lens_turbo` → `SceneWorks/lens-turbo-mlx`.
-    // Both are pre-quantized per-tier turnkey snapshots (q4/q8/bf16, standardTierLayout).
-    ModelRow {
-        sceneworks_id: "lens",
-        engine_id: "lens",
-        default_repo: "SceneWorks/lens-mlx",
-        default_steps: 20,
-        default_guidance: 5.0,
-        adapter_label: "mlx_lens",
-    },
-    ModelRow {
-        sceneworks_id: "lens_turbo",
-        engine_id: "lens_turbo",
-        default_repo: "SceneWorks/lens-turbo-mlx",
-        default_steps: 4,
-        default_guidance: 1.0,
-        adapter_label: "mlx_lens",
-    },
     // Bernini still-image companion (epic 4699 / sc-5424) — the image-typed catalog id maps to the
     // SAME engine registry id (`bernini`) the video `bernini` id uses (`Modality::Both`), mirroring
     // the `z_image_edit → z_image_turbo` two-id/one-engine row above. The dedicated
@@ -643,44 +586,6 @@ pub(crate) const MODEL_TABLE: &[ModelRow] = &[
         default_steps: 40,
         default_guidance: 4.0,
         adapter_label: "mlx_bernini",
-    },
-    // Boogu-Image-0.1 (epic 6387) — native MLX, ungated (Apache-2.0). ~10.3B Lumina-Image-2.0 /
-    // OmniGen2-lineage flow-matching DiT + Qwen3-VL-8B condition encoder + FLUX.1 VAE. Three variants,
-    // one engine crate (`mlx-gen-boogu`); each id maps 1:1 to its gen_core descriptor id. The turnkey
-    // `SceneWorks/boogu-image-mlx` ships pre-packed Q8 `base/ turbo/ edit/` subfolders (default) +
-    // `*-bf16/`; `resolve_boogu_model_dir` (image_jobs/base.rs) points the engine at the variant
-    // subfolder. The packed weights auto-detect their quant on load, so the worker's Q8 quant spec is
-    // a no-op there. Base = true-CFG T2I (50 steps / guidance 4.0).
-    ModelRow {
-        sceneworks_id: "boogu_image",
-        engine_id: "boogu_image",
-        default_repo: "SceneWorks/boogu-image-mlx",
-        default_steps: 50,
-        default_guidance: 4.0,
-        adapter_label: "mlx_boogu",
-    },
-    // Boogu Turbo — the DMD few-step, CFG-free distilled variant (`turbo/` checkpoint). 4 steps;
-    // guidance is INERT (the `boogu_image_turbo` descriptor advertises supports_guidance=false, so
-    // `resolve_guidance` returns None and never forwards a value).
-    ModelRow {
-        sceneworks_id: "boogu_image_turbo",
-        engine_id: "boogu_image_turbo",
-        default_repo: "SceneWorks/boogu-image-mlx",
-        default_steps: 4,
-        default_guidance: 0.0,
-        adapter_label: "mlx_boogu",
-    },
-    // Boogu Edit — instruction image-edit (`edit/` checkpoint). The source image is read by the
-    // Qwen3-VL vision tower + VAE-encoded into the DiT's spatial reference latent; the prompt is the
-    // edit instruction. true-CFG (50 steps / guidance 4.0). The worker's `resolve_boogu_edit` builds
-    // the source `Conditioning::Reference` (no mask path).
-    ModelRow {
-        sceneworks_id: "boogu_image_edit",
-        engine_id: "boogu_image_edit",
-        default_repo: "SceneWorks/boogu-image-mlx",
-        default_steps: 50,
-        default_guidance: 4.0,
-        adapter_label: "mlx_boogu",
     },
     // Krea 2 Turbo (epic 7565) — native MLX, CFG-free rectified-flow few-step T2I (Qwen3-VL-4B TE +
     // 28-block single-stream DiT + Qwen-Image VAE). 8 steps; guidance is INERT (the `krea_2_turbo`
@@ -863,7 +768,6 @@ pub(crate) const TRAINER_IDS: &[&str] = &[
     "z_image_turbo",
     "sdxl",
     "kolors",
-    "lens",
     // SD3.5 LoRA-training bases (epic 7841 T3 sc-7884): the engine registers the LoRA/LoKr trainer
     // under the same id as the inference generator of the training base — Large (sc-7883) and the
     // MMDiT-X Medium (sc-7885). Both native backends register these ids.
@@ -881,7 +785,6 @@ pub(crate) const TRAINER_IDS: &[&str] = &[
     "anima_turbo",
     // Mage-Flow Base is the sole Mage training base. One trainer id serves LoRA, LoKr, and full
     // fine-tuning; the network type remains part of TrainingConfig rather than registry identity.
-    "mage_flow_base",
 ];
 
 /// A [`ModelRow`] paired with the linked gen_core descriptor for its engine id — the merged
@@ -970,7 +873,18 @@ pub(crate) fn mlx_model(sceneworks_id: &str) -> Option<ResolvedModel> {
         .find(|r| r.sceneworks_id == sceneworks_id)?;
     let descriptor = crate::inference_runtime::generators()
         .map(|reg| (reg.descriptor)())
-        .find(|d| d.id == row.engine_id)?;
+        .find(|d| d.id == sceneworks_id)
+        .or_else(|| {
+            crate::inference_runtime::generators()
+                .map(|reg| (reg.descriptor)())
+                .find(|d| d.id == row.engine_id)
+        })?;
+    if let Some(spec) = sceneworks_core::registry::builtin_model_spec(sceneworks_id) {
+        let route = spec.routes.get(descriptor.backend)?;
+        if route.id != descriptor.id {
+            return None;
+        }
+    }
     Some(ResolvedModel { row, descriptor })
 }
 
@@ -999,10 +913,19 @@ pub(crate) fn default_repo_for(sceneworks_id: &str) -> Option<&'static str> {
 /// Registry id paired with a SceneWorks catalog id. Unlike [`mlx_model`], this pure lookup is
 /// available to the API-side text-encoder catalog builder before a descriptor is joined.
 pub(crate) fn engine_id_for_model(sceneworks_id: &str) -> Option<&'static str> {
-    MODEL_TABLE
+    let row = MODEL_TABLE
         .iter()
-        .find(|row| row.sceneworks_id == sceneworks_id)
-        .map(|row| row.engine_id)
+        .find(|row| row.sceneworks_id == sceneworks_id)?;
+    if let Some(spec) = sceneworks_core::registry::builtin_model_spec(sceneworks_id) {
+        let route = spec
+            .routes
+            .get("mlx")
+            .or_else(|| spec.routes.get("candle"))?;
+        if route.id != row.engine_id {
+            return None;
+        }
+    }
+    Some(row.engine_id)
 }
 
 /// Capabilities backed by linked media or text descriptors whose backend is enabled in
@@ -1070,7 +993,12 @@ fn registry_capabilities_from(
         if !backends.contains(&d.backend) {
             continue;
         }
-        let in_image = MODEL_TABLE.iter().any(|r| r.engine_id == d.id);
+        let in_image = MODEL_TABLE.iter().any(|row| {
+            row.engine_id == d.id
+                && sceneworks_core::registry::builtin_model_spec(row.sceneworks_id)
+                    .and_then(|spec| spec.routes.get(d.backend))
+                    .is_some_and(|route| route.id == d.id)
+        });
         let in_video = VIDEO_ENGINE_IDS.contains(&d.id);
         match d.modality {
             gen_core::Modality::Image if in_image => push(Cap::ImageGenerate, &mut caps),
@@ -1085,6 +1013,21 @@ fn registry_capabilities_from(
             }
             _ => {}
         }
+    }
+
+    // SW-6056: RefMod creation encodes images with the MiniMax-H3 video VAE, so it lights up exactly
+    // when the H3 video provider (`minimax_h3`) is registered on an enabled backend — the same
+    // provider whose VAE the RefMod engine loads. A worker without it leaves `ref_mod_create` queued.
+    if media.generators().any(|reg| {
+        let d = (reg.descriptor)();
+        backends.contains(&d.backend)
+            && d.id == "minimax_h3"
+            && matches!(
+                d.modality,
+                gen_core::Modality::Video | gen_core::Modality::Both
+            )
+    }) {
+        push(Cap::RefModCreate, &mut caps);
     }
 
     // Trainers/captioners now carry `backend` (sc-4906), so gate them per-backend exactly like the
@@ -1159,6 +1102,33 @@ fn registry_capabilities_from(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn public_worker_defaults_are_joined_to_typed_image_routes() {
+        let mut checked = 0;
+        for row in super::MODEL_TABLE {
+            let Some(spec) = sceneworks_core::registry::builtin_model_spec(row.sceneworks_id)
+            else {
+                assert!(matches!(
+                    row.sceneworks_id,
+                    "qwen_image_edit" | "qwen_image_edit_2509"
+                ));
+                continue;
+            };
+            assert_eq!(spec.product.model_type, "image");
+            assert!(
+                spec.routes.values().any(|route| route.id == row.engine_id),
+                "{}",
+                row.sceneworks_id
+            );
+            assert!(spec.product.fields["downloads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|download| download["repo"] == row.default_repo));
+            checked += 1;
+        }
+        assert!(checked >= 49, "only {checked} retained image rows joined");
+    }
     use super::*;
     use sceneworks_core::contracts::WorkerCapability as Cap;
 
@@ -1192,7 +1162,6 @@ mod tests {
         for id in [
             "anima_base",
             "kolors",
-            "mage_flow_base",
             "sd3_5_large",
             "sd3_5_medium",
             "wan2_2_ti2v_5b",
@@ -1605,50 +1574,6 @@ mod tests {
 
     #[cfg(native_lane)]
     #[test]
-    fn mage_split_tiers_stage_every_provider_required_component() {
-        let manifest = parse_builtin_models();
-        for model in manifest["models"]
-            .as_array()
-            .expect("models array")
-            .iter()
-            .filter(|model| model["family"] == "mage-flow")
-        {
-            let id = model["id"].as_str().expect("Mage model id");
-            let descriptor = mlx_model(id)
-                .unwrap_or_else(|| panic!("{id}: Mage requires an active provider descriptor"))
-                .descriptor;
-            let required = descriptor
-                .required_components
-                .iter()
-                .copied()
-                .collect::<std::collections::BTreeSet<_>>();
-            assert_eq!(
-                required,
-                std::collections::BTreeSet::from(["text_encoder", "vae"]),
-                "{id}: split layout must advertise both shared components"
-            );
-
-            for tier in ["q4", "q8", "bf16"] {
-                let staged = model["downloads"]
-                    .as_array()
-                    .expect("Mage downloads")
-                    .iter()
-                    .filter(|download| {
-                        download["coRequisite"].as_bool() == Some(true)
-                            && download["variant"].as_str() == Some(tier)
-                    })
-                    .filter_map(|download| download["componentId"].as_str())
-                    .collect::<std::collections::BTreeSet<_>>();
-                assert_eq!(
-                    staged, required,
-                    "{id}/{tier}: manifest co-requisites must cover the provider load contract"
-                );
-            }
-        }
-    }
-
-    #[cfg(native_lane)]
-    #[test]
     fn manifest_menu_is_subset_of_descriptor() {
         // The active backend's registry: MLX on macOS, candle on the `backend-candle` build.
         let backend = if cfg!(target_os = "macos") {
@@ -1795,77 +1720,6 @@ mod tests {
         }
     }
 
-    /// Every image model in the shipped `builtin.models.jsonc`. A model added, removed, or renamed
-    /// without updating this list trips the count tripwire in
-    /// [`shipped_image_geometry_is_within_the_pinned_engine_envelope`], so a new image model cannot
-    /// silently ship with its advertised geometry unchecked against its engine (sc-12384 — the image
-    /// twin of [`pinned_engine_geometry`]'s `EXPECTED_VIDEO_IDS`). Backend-independent: this is the
-    /// full catalog set, and each id is size-checked on whichever backend(s) resolve its engine.
-    #[cfg(native_lane)]
-    const EXPECTED_IMAGE_IDS: &[&str] = &[
-        "flux3_klein",
-        "flux3_klein_base",
-        "iris_3b",
-        "supra2_img",
-        "moss_image_base",
-        "moss_image_sft",
-        "mage_flow_base",
-        "mage_flow",
-        "mage_flow_turbo",
-        "mage_flow_edit_base",
-        "mage_flow_edit",
-        "mage_flow_edit_turbo",
-        "z_image_turbo",
-        "z_image",
-        "z_image_edit",
-        "qwen_image",
-        "qwen_image_2_1",
-        "qwen_image_2_1_turbo",
-        "qwen_image_edit_2511",
-        "qwen_image_edit_2511_lightning",
-        "lens",
-        "lens_turbo",
-        "sensenova_u1_8b",
-        "sensenova_u1_8b_infographic_v2",
-        "sensenova_u1_8b_infographic_v3",
-        "sensenova_u1_8b_fast",
-        "sensenova_u1_8b_infographic_v2_fast",
-        "sensenova_u1_8b_infographic_v3_fast",
-        "flux_schnell",
-        "flux_dev",
-        "ideogram_4",
-        "ideogram_4_turbo",
-        "boogu_image",
-        "boogu_image_turbo",
-        "boogu_image_edit",
-        "krea_2_turbo",
-        "krea_2_raw",
-        "flux2_klein_9b",
-        "flux2_klein_9b_kv",
-        "flux2_klein_9b_true_v2",
-        "flux2_dev",
-        "chroma1_hd",
-        "chroma1_base",
-        "chroma1_flash",
-        "kolors",
-        "sd3_5_large",
-        "sd3_5_large_turbo",
-        "sd3_5_medium",
-        "sana_1600m",
-        "sana_sprint_1600m",
-        "anima_base",
-        "anima_aesthetic",
-        "anima_turbo",
-        "sdxl",
-        "realvisxl",
-        "realvisxl_lightning",
-        "illustrious_xl_v1",
-        "illustrious_xl_v2",
-        "instantid_realvisxl",
-        "pulid_flux_dev",
-        "bernini_image",
-    ];
-
     /// The backend-effective default resolution (`<backend>.defaults.resolution` overriding the base
     /// `defaults.resolution`) — the scalar companion to [`effective_list`], which handles the
     /// per-backend list axes. `None` when the model declares no default at all.
@@ -1877,6 +1731,35 @@ mod tests {
                 .and_then(|d| d.get("resolution"))
                 .and_then(|r| r.as_str())
                 .map(str::to_owned)
+        };
+        model.get(backend).and_then(pick).or_else(|| pick(model))
+    }
+
+    /// The backend-effective declared side bound `limits[key]` (`minDimension` / `maxDimension`):
+    /// the `<backend>.limits[key]` override if present, else the base `limits[key]` — the scalar
+    /// twin of [`effective_list`]. `None` when the model declares nothing for that edge.
+    ///
+    /// A key that IS present must be a positive integer that fits `u32`. The enqueue reader
+    /// (`image_dimension_envelope`) silently treats anything else as undeclared, so a typo there
+    /// would quietly fall back to the API's blanket bounds while the web picker read something
+    /// else; here it is RED instead.
+    #[cfg(native_lane)]
+    fn effective_dimension_limit(
+        model: &serde_json::Value,
+        backend: &str,
+        key: &str,
+    ) -> Option<u32> {
+        let id = model["id"].as_str().unwrap_or("<no id>");
+        let pick = |scope: &serde_json::Value| {
+            scope.get("limits").and_then(|l| l.get(key)).map(|value| {
+                value
+                    .as_u64()
+                    .filter(|v| *v >= 1)
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or_else(|| {
+                        panic!("{id}: limits.{key} must be a positive integer side, got {value}")
+                    })
+            })
         };
         model.get(backend).and_then(pick).or_else(|| pick(model))
     }
@@ -1900,32 +1783,24 @@ mod tests {
     /// `SIZE_MULTIPLE` vs `SIZE_ALIGN`): mlx spells sana/anima/boogu/ideogram/krea `RES_MULTIPLE` and
     /// sensenova `CELL`; candle spells those `SIZE_MULTIPLE` (sana/anima stay `RES_MULTIPLE`); lens is
     /// `VAE_SCALE_FACTOR` on both — so the mapping is compiled per backend.
-    #[cfg(target_os = "macos")]
-    fn pinned_image_stride(engine_id: &str) -> Option<u32> {
-        use runtime_macos::providers as p;
+    #[cfg(native_lane)]
+    fn legacy_pinned_image_stride(engine_id: &str) -> Option<u32> {
+        use crate::inference_runtime::memory_helpers::image_strides as s;
         Some(match engine_id {
-            "sana_1600m" | "sana_sprint_1600m" => p::sana::RES_MULTIPLE,
-            "sensenova_u1_8b" | "sensenova_u1_8b_fast" => p::sensenova::CELL,
-            "sd3_5_large" | "sd3_5_large_turbo" | "sd3_5_medium" => p::sd3::SIZE_MULTIPLE,
-            "sdxl" => p::sdxl::SIZE_MULTIPLE,
-            "kolors" => p::kolors::SIZE_MULTIPLE,
-            "chroma1_hd" | "chroma1_base" | "chroma1_flash" => p::chroma::SIZE_MULTIPLE,
-            "flux1_schnell" | "flux1_dev" => p::flux::SIZE_MULTIPLE,
-            "flux2_dev" | "flux2_klein_9b" => p::flux2::SIZE_MULTIPLE,
-            "ideogram_4" | "ideogram_4_turbo" => p::ideogram::RES_MULTIPLE,
-            "anima_base" | "anima_aesthetic" | "anima_turbo" => p::anima::RES_MULTIPLE,
-            "boogu_image" | "boogu_image_turbo" | "boogu_image_edit" => p::boogu::RES_MULTIPLE,
-            "krea_2_turbo" | "krea_2_raw" => p::krea::RES_MULTIPLE,
+            "sana_1600m" | "sana_sprint_1600m" => s::SANA,
+            "sensenova_u1_8b" | "sensenova_u1_8b_fast" => s::SENSENOVA,
+            "sd3_5_large" | "sd3_5_large_turbo" | "sd3_5_medium" => s::SD3,
+            "sdxl" => s::SDXL,
+            "kolors" => s::KOLORS,
+            "chroma1_hd" | "chroma1_base" | "chroma1_flash" => s::CHROMA,
+            "flux1_schnell" | "flux1_dev" => s::FLUX,
+            "flux2_dev" | "flux2_klein_9b" => s::FLUX2,
+            "ideogram_4" | "ideogram_4_turbo" => s::IDEOGRAM,
+            "anima_base" | "anima_aesthetic" | "anima_turbo" => s::ANIMA,
+            "krea_2_turbo" | "krea_2_raw" => s::KREA,
             // Mage's provider currently keeps SIZE_MULTIPLE private; the descriptor validates the
             // same VAE-derived ÷16 lattice, pinned here until the const is re-exported.
-            "mage_flow_base"
-            | "mage_flow"
-            | "mage_flow_turbo"
-            | "mage_flow_edit_base"
-            | "mage_flow_edit"
-            | "mage_flow_edit_turbo" => 16,
-            "lens" | "lens_turbo" => p::lens::VAE_SCALE_FACTOR,
-            "qwen_image" | "qwen_image_edit" => p::qwen_image::SIZE_MULTIPLE,
+            "qwen_image" | "qwen_image_edit" => s::QWEN_IMAGE,
             // Qwen-Image 2.1 (sc-24108) enforces a DIFFERENT lattice from 2512: 32, not 16
             // (its 16x-spatial 64-channel latent is patched on a 2x grid). Spelled as a literal for
             // the same reason the Mage arm above is — the provider keeps its `SIZE_MULTIPLE`
@@ -1946,67 +1821,60 @@ mod tests {
             // Supra2-IMG (sc-24213) renders exactly one 256x256 geometry (min = max =
             // gen_core_checkpoint::supra2::IMAGE_SIZE), so its only legal stride is the whole edge.
             "supra2_img" => 256,
-            "z_image" | "z_image_turbo" => p::z_image::SIZE_MULTIPLE,
+            "ideogram_4_6_dev" => 16,
+            // MiniMax-H3-Image (SW-7100) accepts ANY positive size: it generates on its own 32 px
+            // canvas and resizes back (`gen_core::h3_image::generation_canvas`), so the request
+            // carries no lattice.
+            "minimax_h3_image" => 1,
+            "z_image" | "z_image_turbo" => s::Z_IMAGE,
             // bernini_image renders on a Wan2.2-A14B snapshot; its stride is wan's, not a bernini const.
-            "bernini" => p::wan::config::SIZE_MULTIPLE_14B,
+            "bernini" => s::WAN_14B,
             _ => return None,
         })
     }
 
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    #[cfg(native_lane)]
+    fn model_spec_dimension_multiple(spec: &sceneworks_core::registry::ModelSpec) -> Option<u32> {
+        spec.product
+            .fields
+            .get("limits")
+            .and_then(|limits| limits.get("requiresDimensionsMultipleOf"))
+            .and_then(|value| value.as_u64())
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|&value| value > 0)
+    }
+
+    /// Derive the request-dimension stride for `engine_id` from the linked descriptor's
+    /// [`gen_core::Capabilities::size_floor`] first, then from the registered model's compiled
+    /// [`sceneworks_core::registry::ModelSpec`] (`limits.requiresDimensionsMultipleOf`), falling
+    /// back to [`legacy_pinned_image_stride`] for pre-`SizeFloor` providers (`SW-7066` / `PAT-3`).
+    ///
+    /// An unseen route in an existing class declaring `SizeFloor::RangeCheckedOnGrid { multiple }`
+    /// or `limits.requiresDimensionsMultipleOf` therefore requires ZERO hardcoded stride arms.
+    #[cfg(native_lane)]
+    fn pinned_image_stride_in(
+        registry: &gen_core::ProviderRegistry,
+        engine_id: &str,
+        model_spec: Option<&sceneworks_core::registry::ModelSpec>,
+    ) -> Option<u32> {
+        if let Some(desc) = registry.generator_descriptor(engine_id) {
+            if let Some(multiple) = desc.capabilities.size_floor.explicit_size_multiple() {
+                return Some(multiple);
+            }
+            if let Some(multiple) = model_spec.and_then(model_spec_dimension_multiple) {
+                return Some(multiple);
+            }
+        }
+        legacy_pinned_image_stride(engine_id)
+    }
+
+    #[cfg(native_lane)]
     fn pinned_image_stride(engine_id: &str) -> Option<u32> {
-        use runtime_cuda::providers as p;
-        Some(match engine_id {
-            "sana_1600m" | "sana_sprint_1600m" => p::sana::RES_MULTIPLE,
-            "sensenova_u1_8b" | "sensenova_u1_8b_fast" => p::sensenova::SIZE_MULTIPLE,
-            "sd3_5_large" | "sd3_5_large_turbo" | "sd3_5_medium" => p::sd3::SIZE_MULTIPLE,
-            "sdxl" => p::sdxl::SIZE_MULTIPLE,
-            "kolors" => p::kolors::SIZE_MULTIPLE,
-            "chroma1_hd" | "chroma1_base" | "chroma1_flash" => p::chroma::SIZE_MULTIPLE,
-            "flux1_schnell" | "flux1_dev" => p::flux::SIZE_MULTIPLE,
-            "flux2_dev" | "flux2_klein_9b" => p::flux2::SIZE_MULTIPLE,
-            "ideogram_4" | "ideogram_4_turbo" => p::ideogram::SIZE_MULTIPLE,
-            "anima_base" | "anima_aesthetic" | "anima_turbo" => p::anima::RES_MULTIPLE,
-            "boogu_image" | "boogu_image_turbo" | "boogu_image_edit" => p::boogu::SIZE_MULTIPLE,
-            "krea_2_turbo" | "krea_2_raw" => p::krea::SIZE_MULTIPLE,
-            // Mage now has native MLX and Candle providers. Its Candle facade does not export a
-            // stride constant through `runtime_cuda::providers`, so keep the shared ÷16 contract
-            // explicit here and checked against the all-target MODEL_TABLE lattice.
-            "mage_flow_base"
-            | "mage_flow"
-            | "mage_flow_turbo"
-            | "mage_flow_edit_base"
-            | "mage_flow_edit"
-            | "mage_flow_edit_turbo" => 16,
-            "lens" | "lens_turbo" => p::lens::VAE_SCALE_FACTOR,
-            "qwen_image" | "qwen_image_edit" => p::qwen_image::SIZE_MULTIPLE,
-            // Qwen-Image 2.1 (sc-24108) enforces a DIFFERENT lattice from 2512: 32, not 16
-            // (its 16x-spatial 64-channel latent is patched on a 2x grid). Spelled as a literal for
-            // the same reason the Mage arm above is — the provider keeps its `SIZE_MULTIPLE`
-            // private, so there is no const to re-export.
-            //
-            // A literal here is only an ASSERTION, not a reading of the engine, so on its own it
-            // could not catch a pin bump that moved the real grid — the lattice test below would be
-            // comparing this literal with itself. What closes that is
-            // `shipped_image_geometry_is_within_the_pinned_engine_envelope`, which on the lane that
-            // LINKS the provider reads `Capabilities::size_floor` and asserts the advertised grid
-            // equals this value — live for this id since the pin carries the provider.
-            "qwen_image_2_1" | "qwen_image_2_1_turbo" => 32,
-            "moss_image_base" | "moss_image_sft" => 16,
-            // Iris-3B (sc-25679): the backend-neutral contract publishes the patch lattice.
-            "iris_3b" => gen_core_iris::SIZE_MULTIPLE,
-            // FLUX 3 Image Klein (sc-26234): 16 pixels per packed token (8× VAE × 2×2 patchify).
-            // An ASSERTION-only literal on this lane: no Candle provider exists until sc-26235,
-            // which replaces it with that provider's constant.
-            "flux3_klein" | "flux3_klein_base" => 16,
-            // Supra2-IMG (sc-24213) renders exactly one 256x256 geometry (min = max =
-            // gen_core_checkpoint::supra2::IMAGE_SIZE), so its only legal stride is the whole edge.
-            "supra2_img" => 256,
-            "z_image" | "z_image_turbo" => p::z_image::SIZE_MULTIPLE,
-            // bernini_image renders on a Wan2.2-A14B snapshot; its stride is wan's, not a bernini const.
-            "bernini" => p::wan::config::SIZE_MULTIPLE_14B,
-            _ => return None,
-        })
+        pinned_image_stride_in(
+            crate::inference_runtime::media(),
+            engine_id,
+            sceneworks_core::registry::builtin_model_spec(engine_id),
+        )
     }
 
     /// sc-12384 — the image-lane twin of [`shipped_manifest_matches_each_engines_real_geometry`]
@@ -2031,8 +1899,8 @@ mod tests {
     /// Runs on whichever backend the current lane compiles — mlx on macOS CI, candle on the
     /// `backend-candle` Windows CI — each checking the binary its own platform ships. A model that
     /// registers on only one backend is size-checked on that backend's lane (every shipped image
-    /// model registers on at least one); the count tripwire is backend-independent, so a new image
-    /// model must still be assessed on both.
+    /// model registers on at least one); a typed image route the lane cannot resolve is red, so a
+    /// new image model is assessed on every backend its compiled `ModelSpec` routes it to.
     ///
     /// SCOPE: the `[min, max]` size envelope — the axis `Capabilities` exposes, and the axis both
     /// live bugs sat on. The per-engine ÷8/÷16/÷32 STRIDE is checked inside each engine's `validate`
@@ -2040,6 +1908,11 @@ mod tests {
     /// to a pinned const (as sc-12409 did for the wan-14B family, and sc-12587 tracks for the
     /// remaining VIDEO strides) is a coverage extension tracked in sc-12612 — the image twin — not a
     /// live miss.
+    ///
+    /// DECLARED ENVELOPE: a model's `limits.minDimension` / `limits.maxDimension` (backend-effective)
+    /// must also sit inside the pinned `[min_size, max_size]`. Those bounds are trusted verbatim by
+    /// the Image Studio size picker and the image API's enqueue check, neither of which sees the
+    /// engine caps, so an over-declared edge is an advertised size the engine cannot render.
     #[cfg(native_lane)]
     #[test]
     fn shipped_image_geometry_is_within_the_pinned_engine_envelope() {
@@ -2055,31 +1928,24 @@ mod tests {
             .filter(|m| m["type"].as_str() == Some("image"))
             .collect();
 
-        // Count/rename tripwire (backend-independent): the shipped image set must be exactly
-        // EXPECTED_IMAGE_IDS. A new or renamed image model is RED here until it is added — and thereby
-        // consciously assessed against its engine's envelope — rather than shipping unguarded.
-        let mut shipped_ids: Vec<&str> = image_models
-            .iter()
-            .filter_map(|m| m["id"].as_str())
-            .collect();
-        shipped_ids.sort_unstable();
-        let mut expected = EXPECTED_IMAGE_IDS.to_vec();
-        expected.sort_unstable();
-        assert_eq!(
-            shipped_ids, expected,
-            "the shipped image-model set changed — add the new/renamed id to EXPECTED_IMAGE_IDS and \
-             confirm its advertised buckets + default fit its engine's [min_size, max_size] envelope \
-             (sc-12384); do not let a new image model ship with unchecked geometry"
-        );
-
         let mut checked = 0usize;
         for model in image_models {
             let id = model["id"].as_str().expect("image model has an id");
             // The PINNED engine's size envelope on THIS backend, or skip: a model that registers only
             // on the other backend (a mac-only edit lane on the candle lane) or runs through a bespoke
             // provider with no gen-core descriptor (InstantID; candle PuLID) is size-checked on the
-            // lane that does resolve it — the count tripwire above still forces every id to be listed.
+            // lane that does resolve it. Every shipped image model is joined to its compiled
+            // `ModelSpec` (as `pinned_engine_geometry` does for video), and a typed image route on
+            // THIS backend that no pinned engine resolves is RED rather than skipped, so a new image
+            // model cannot ship with its geometry unchecked (sc-12384).
+            let spec = sceneworks_core::registry::builtin_model_spec(id)
+                .unwrap_or_else(|| panic!("{id}: shipped image model has no compiled ModelSpec"));
             let Some(resolved) = mlx_model(id) else {
+                assert!(
+                    !spec.routes.contains_key(backend),
+                    "{id}: the typed registry declares a {backend} image route, but no pinned \
+                     engine resolves it, so its advertised geometry would go unchecked (sc-12384)"
+                );
                 continue;
             };
             let min = resolved.descriptor.capabilities.min_size;
@@ -2111,7 +1977,11 @@ mod tests {
             // `runtime-*` pin bump that moves the lattice — is RED here instead of a job-time reject
             // (candle) / silent refit (mlx). `None` = no exposed stride on this backend (the bespoke
             // InstantID/PuLID ids never reach here — `mlx_model` returned `None` and we `continue`d).
-            let stride = pinned_image_stride(resolved.engine_id());
+            let stride = pinned_image_stride_in(
+                crate::inference_runtime::media(),
+                resolved.engine_id(),
+                Some(spec),
+            );
             // sc-24108: tie the hand-written table to the DESCRIPTOR wherever the descriptor has an
             // opinion. `pinned_image_stride` spells some strides as a provider const and others as
             // a bare literal (Mage, and Qwen-Image 2.1, whose providers keep `SIZE_MULTIPLE`
@@ -2119,7 +1989,7 @@ mod tests {
             // catch someone editing one of the two copies, never a pin bump that moved the real
             // grid. `Capabilities::size_floor` advertises that grid weights-free
             // (`SizeFloor::RangeCheckedOnGrid { multiple }`), so where it is advertised it is the
-            // authority and the table must agree with it.
+            // authority and any legacy table entry must agree with it.
             //
             // `None` = this descriptor's floor makes no grid claim (plain `RangeChecked`), so the
             // table's value stays a SceneWorks-side assertion for that engine and is checked only
@@ -2137,6 +2007,54 @@ mod tests {
                      `size_floor`, but `pinned_image_stride` says {stride:?}. The descriptor is \
                      the authority — correct the table (sc-24108).",
                     resolved.engine_id()
+                );
+                if let Some(legacy) = legacy_pinned_image_stride(resolved.engine_id()) {
+                    assert_eq!(
+                        legacy,
+                        advertised,
+                        "{id}: legacy_pinned_image_stride ({legacy}) drifted from descriptor size_floor ({advertised})"
+                    );
+                }
+            }
+            // The DECLARED free-size envelope (`limits.minDimension` / `limits.maxDimension`) is a
+            // claim too, and a stronger one than any bucket: Image Studio's ratio + megapixel picker
+            // (`apps/web/src/aspectResolution.js`, `resolutionEnvelope`) derives sizes from it, and
+            // the image API's enqueue check (`sceneworks_options::image_limits::image_dimension_envelope`)
+            // admits any side inside it. Neither knows the engine's own caps — those are not in the
+            // served catalog — so a `maxDimension` above the pinned engine's `max_size` would let
+            // the picker offer, and the API admit, a size the shipped engine rejects (candle) or
+            // silently clamps to a wrong shape (SenseNova's >2048 squash, sc-12384). Each declared
+            // bound must therefore sit inside the PINNED engine's `[min_size, max_size]` on this
+            // backend: a manifest edit that over-declares, or a `runtime-*` pin bump that narrows an
+            // engine under an existing declaration, is RED here.
+            let declared_min = effective_dimension_limit(model, backend, "minDimension");
+            let declared_max = effective_dimension_limit(model, backend, "maxDimension");
+            if let Some(declared_min) = declared_min {
+                assert!(
+                    declared_min >= min,
+                    "{id}: declares limits.minDimension {declared_min}, below its PINNED engine {:?}'s \
+                     min_size {min} on the {backend} backend — the size picker and the enqueue check \
+                     would admit a side the shipped engine rejects. Raise minDimension to the engine \
+                     floor, or move the `runtime-*` pin and the catalog in lockstep.",
+                    resolved.engine_id()
+                );
+            }
+            if let Some(declared_max) = declared_max {
+                assert!(
+                    declared_max <= max,
+                    "{id}: declares limits.maxDimension {declared_max}, above its PINNED engine {:?}'s \
+                     max_size {max} on the {backend} backend — the size picker and the enqueue check \
+                     would admit a side the shipped engine rejects (candle) or silently clamps to a \
+                     wrong shape (sc-12384). Lower maxDimension to the engine cap, or move the \
+                     `runtime-*` pin and the catalog in lockstep.",
+                    resolved.engine_id()
+                );
+            }
+            if let (Some(declared_min), Some(declared_max)) = (declared_min, declared_max) {
+                assert!(
+                    declared_min <= declared_max,
+                    "{id}: declares limits.minDimension {declared_min} above limits.maxDimension \
+                     {declared_max} on the {backend} backend — an empty envelope admits no size"
                 );
             }
             for res in buckets.iter().chain(default.iter()) {
@@ -2169,59 +2087,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn mage_edit_exposes_output_max_size_without_exposing_vision_preprocess_size() {
-        for id in [
-            "mage_flow_edit_base",
-            "mage_flow_edit",
-            "mage_flow_edit_turbo",
-        ] {
-            let caps = &mlx_model(id)
-                .expect("Mage Edit engine registration")
-                .descriptor
-                .capabilities;
-            assert_eq!(caps.max_size, 2048, "{id}: longest output side");
-            assert!(
-                caps.conditioning
-                    .contains(&gen_core::ConditioningKind::Reference)
-                    && caps
-                        .conditioning
-                        .contains(&gen_core::ConditioningKind::MultiReference),
-                "{id}: source and ordered multi-reference conditioning"
-            );
-        }
-        // The Qwen3-VL 384px conditioning edge is intentionally an engine-internal preprocessing
-        // constant, not a manifest request limit or Studio control.
-        assert!(
-            !include_str!("../../../config/manifests/builtin.models.jsonc")
-                .contains("vl_cond_long_edge")
-        );
-    }
-
-    #[test]
-    fn mage_rows_match_pinned_variant_defaults() {
-        let expected = [
-            ("mage_flow_base", 30, 5.0),
-            ("mage_flow", 20, 5.0),
-            ("mage_flow_turbo", 4, 1.0),
-            ("mage_flow_edit_base", 30, 5.0),
-            ("mage_flow_edit", 30, 5.0),
-            ("mage_flow_edit_turbo", 4, 1.0),
-        ];
-        for (id, steps, guidance) in expected {
-            let row = MODEL_TABLE
-                .iter()
-                .find(|row| row.sceneworks_id == id)
-                .unwrap_or_else(|| panic!("{id}: MODEL_TABLE registration"));
-            assert_eq!(row.default_steps, steps, "{id}: pinned MageVariant default");
-            assert_eq!(
-                row.default_guidance, guidance,
-                "{id}: pinned MageVariant CFG default"
-            );
-        }
-    }
-
     /// sc-12612: the mutation guard for [`pinned_image_stride`] and the on-stride assert in
     /// [`shipped_image_geometry_is_within_the_pinned_engine_envelope`]. That loop can only go RED when
     /// a SHIPPED bucket drifts off-lattice; this pins the lattice VALUES themselves, so a wrong mapping
@@ -2250,11 +2115,7 @@ mod tests {
             ("flux2_klein_9b", 16),
             ("ideogram_4", 16),
             ("anima_base", 16),
-            ("boogu_image", 16),
             ("krea_2_turbo", 16),
-            ("mage_flow_base", 16),
-            ("mage_flow_edit_base", 16),
-            ("lens", 16),
             ("qwen_image", 16),
             // sc-24108: 2.1 is ÷32, not ÷16 like 2512 — the contrast is the point of pinning it.
             ("qwen_image_2_1", 32),
@@ -2263,6 +2124,7 @@ mod tests {
             ("flux3_klein", 16),
             ("flux3_klein_base", 16),
             ("supra2_img", 256),
+            ("minimax_h3_image", 1),
             ("z_image_turbo", 16),
             ("bernini", 16),
         ];
@@ -2288,6 +2150,95 @@ mod tests {
         assert_eq!(pinned_image_stride("instantid_realvisxl"), None);
         assert_eq!(pinned_image_stride("pulid_flux_dev"), None);
         assert_eq!(pinned_image_stride("definitely_not_an_engine"), None);
+    }
+
+    #[cfg(native_lane)]
+    #[test]
+    fn sw7066_pinned_image_stride_derives_from_descriptor_size_floor_and_model_spec_without_hardcoded_arm(
+    ) {
+        fn fixture_load(
+            _spec: &gen_core::LoadSpec,
+        ) -> gen_core::Result<Box<dyn gen_core::Generator>> {
+            Err(gen_core::Error::Msg("fixture only".into()))
+        }
+        fn descriptor_on_grid() -> gen_core::ModelDescriptor {
+            gen_core::ModelDescriptor {
+                id: "pat3_demo_z_image",
+                family: "z-image",
+                backend: "mlx",
+                modality: gen_core::Modality::Image,
+                capabilities: gen_core::Capabilities {
+                    min_size: 256,
+                    max_size: 2048,
+                    size_floor: gen_core::SizeFloor::RangeCheckedOnGrid { multiple: 16 },
+                    ..Default::default()
+                },
+                denoiser_output_latent_space: None,
+                control_kinds: None,
+                encoder_contract: None,
+                required_components: &[],
+            }
+        }
+        fn descriptor_range_only() -> gen_core::ModelDescriptor {
+            gen_core::ModelDescriptor {
+                id: "pat3_demo_range_only",
+                family: "z-image",
+                backend: "mlx",
+                modality: gen_core::Modality::Image,
+                capabilities: gen_core::Capabilities {
+                    min_size: 256,
+                    max_size: 2048,
+                    size_floor: gen_core::SizeFloor::RangeChecked,
+                    ..Default::default()
+                },
+                denoiser_output_latent_space: None,
+                control_kinds: None,
+                encoder_contract: None,
+                required_components: &[],
+            }
+        }
+        let registry = gen_core::ProviderRegistryBuilder::new()
+            .register_generator(gen_core::ModelRegistration {
+                descriptor: descriptor_on_grid,
+                load: fixture_load,
+                footprint: None,
+            })
+            .register_generator(gen_core::ModelRegistration {
+                descriptor: descriptor_range_only,
+                load: fixture_load,
+                footprint: None,
+            })
+            .build()
+            .expect("build fixture registry");
+
+        // 1. Descriptor `SizeFloor::RangeCheckedOnGrid { multiple }` derives stride directly with
+        //    zero legacy table arm.
+        assert_eq!(legacy_pinned_image_stride("pat3_demo_z_image"), None);
+        assert_eq!(
+            pinned_image_stride_in(&registry, "pat3_demo_z_image", None),
+            Some(16)
+        );
+
+        // 2. When descriptor is plain `RangeChecked`, a registered model's compiled `ModelSpec`
+        //    `limits.requiresDimensionsMultipleOf` supplies the stride without a hardcoded arm.
+        let spec: sceneworks_core::registry::ModelSpec =
+            serde_json::from_value(serde_json::json!({
+                "product": {
+                    "id": "pat3_demo_range_only",
+                    "name": "PAT-3 Demo Range Only",
+                    "family": "z-image",
+                    "type": "image",
+                    "limits": { "requiresDimensionsMultipleOf": 32 }
+                },
+                "routes": {},
+                "evidence": {}
+            }))
+            .expect("parse fixture ModelSpec");
+        assert_eq!(legacy_pinned_image_stride("pat3_demo_range_only"), None);
+        assert_eq!(
+            pinned_image_stride_in(&registry, "pat3_demo_range_only", Some(&spec)),
+            Some(32)
+        );
     }
 
     /// The API's Candle routing table mirrors this provider fact. Pin it at the registry boundary so
@@ -2319,7 +2270,7 @@ mod tests {
     fn mochi_resolves_one_engine_id_to_the_gen_core_descriptor() {
         assert!(
             VIDEO_ENGINE_IDS.contains(&"mochi_1"),
-            "mochi_1 must be in VIDEO_ENGINE_IDS or the registry-derived video_generate \
+            "mochi_1 must be in VIDEO_ENGINE_IDS or video_generate \
              advertisement drops it"
         );
         // ONE engine id covers both backends — unlike LTX's `ltx_2_3` + `ltx_2_3_distilled` split,
@@ -2360,10 +2311,10 @@ mod tests {
             !caps.supports_lora && !caps.supports_lokr,
             "mochi has no LoRA/LoKr path on either backend"
         );
-        // Everything stays resident: the basis for the manifest's mlx.minMemoryGb derivation.
+        // SW-F398 added selectable staged/sequential residency for Mochi's T5 + DiT + VAE phases.
         assert!(
-            !caps.supports_sequential_offload,
-            "mochi holds T5 + DiT + VAE resident (the minMemoryGb derivation assumes it)"
+            caps.supports_sequential_offload,
+            "mochi declares sequential offload support (SW-F398)"
         );
         assert_eq!(caps.max_count, 1, "mochi renders one clip per run");
         // The manifest's `requiresDimensionsMultipleOf: 16` + the 848x480 bucket ride these.
@@ -2570,6 +2521,52 @@ mod tests {
             .build()
             .expect("test LLM registry");
         registry_capabilities_from(settings, &media, &text)
+    }
+
+    fn stub_minimax_h3_descriptor() -> gen_core::ModelDescriptor {
+        gen_core::ModelDescriptor {
+            id: "minimax_h3",
+            family: "test",
+            backend: "candle",
+            modality: gen_core::Modality::Video,
+            capabilities: gen_core::Capabilities::default(),
+            encoder_contract: None,
+            denoiser_output_latent_space: None,
+            required_components: &[],
+            control_kinds: None,
+        }
+    }
+
+    #[test]
+    fn ref_mod_create_follows_the_minimax_h3_video_provider() {
+        // SW-6056: RefMod creation needs the H3 video VAE, so the capability follows the
+        // `minimax_h3` video provider on an ENABLED backend and nothing else.
+        let text = gen_core::core_llm::TextLlmRegistryBuilder::new()
+            .build()
+            .expect("empty LLM registry");
+        let with_h3 = gen_core::ProviderRegistryBuilder::new()
+            .register_generator(STUB_CANDLE)
+            .register_generator(gen_core::ModelRegistration {
+                descriptor: stub_minimax_h3_descriptor,
+                load: stub_candle_load,
+                footprint: None,
+            })
+            .build()
+            .expect("test media registry");
+        let caps =
+            registry_capabilities_from(&settings_with_backends(false, true), &with_h3, &text);
+        assert!(caps.contains(&Cap::RefModCreate));
+        let caps =
+            registry_capabilities_from(&settings_with_backends(true, false), &with_h3, &text);
+        assert!(
+            !caps.contains(&Cap::RefModCreate),
+            "candle provider, candle disabled"
+        );
+        let caps = registry_capabilities_with_stubs(&settings_with_backends(true, true));
+        assert!(
+            !caps.contains(&Cap::RefModCreate),
+            "no H3 provider registered"
+        );
     }
 
     #[test]

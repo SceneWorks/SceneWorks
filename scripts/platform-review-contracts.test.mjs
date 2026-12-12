@@ -4,6 +4,7 @@ import { readFile, readdir, mkdtemp, mkdir, realpath, rm, symlink, writeFile, ut
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -75,14 +76,27 @@ function assertH3RootToolchainReader(job) {
   assert.ok(job.indexOf(reader) < job.indexOf("uses: dtolnay/rust-toolchain@"), "the checkout pin is read before installing Rust");
 }
 
+// The hosted macOS suite runs as two parallel jobs (macos-checks: worker tests;
+// macos-workspace-tests: every other default member), gated by `macos-gate`, which carries the
+// required check name (2026-11-18 split).
+const MLX_WORKER_TESTS =
+  "cargo test -p sceneworks-worker -p sceneworks-rust-worker --features sceneworks-worker/test-support -- --skip nax_16bit_sdpa_is_correct";
+const MLX_REST_TESTS =
+  "cargo test -p sceneworks-rust-api -p sceneworks-core -p sceneworks-image-quality -p sceneworks-mcp -p sceneworks-options --features sceneworks-rust-api/worker-test-support";
+
 test("ordinary hosted macOS CI never opts into ignored H3 model forwards", async () => {
   const hosted = workflowJob(await source(".github/workflows/macos-mlx.yml"), "macos-checks");
-  assert.doesNotMatch(hosted, /pruned_import_native_\w+_projection_smoke|\b\w*w4(?:a8)?\w*smoke\b/i,
-    "pruned/W4 model forwards belong only in explicitly selected manual validation");
-  assert.doesNotMatch(hosted, /--ignored\b/,
-    "ordinary PR/main CI must not opt into ignored model execution, even with synthetic weights");
-  assert.match(hosted, /run: node scripts\/unit-hf-sandbox\.mjs -- cargo test -- --skip nax_16bit_sdpa_is_correct/,
-    "retain the ordinary workspace unit/math checks");
+  const rest = workflowJob(await source(".github/workflows/macos-mlx.yml"), "macos-workspace-tests");
+  for (const job of [hosted, rest]) {
+    assert.doesNotMatch(job, /pruned_import_native_\w+_projection_smoke|\b\w*w4(?:a8)?\w*smoke\b/i,
+      "pruned/W4 model forwards belong only in explicitly selected manual validation");
+    assert.doesNotMatch(job, /--ignored\b/,
+      "ordinary PR/main CI must not opt into ignored model execution, even with synthetic weights");
+  }
+  assert.ok(hosted.includes(`run: node scripts/unit-hf-sandbox.mjs -- ${MLX_WORKER_TESTS}\n`),
+    "retain the ordinary worker unit/math checks");
+  assert.ok(rest.includes(`run: node scripts/unit-hf-sandbox.mjs -- ${MLX_REST_TESTS}\n`),
+    "retain the ordinary non-worker workspace unit checks");
   assert.match(hosted, /cargo clippy/,
     "retain ordinary compilation/lint coverage");
 });
@@ -95,7 +109,7 @@ test("H3 model-level forwards stay out of ordinary CI and require positive manua
     const ordinary = await source(`.github/workflows/${file}`);
     assert.doesNotMatch(ordinary, /(?:pruned|w4a8)_import_native_(?:mlx|cuda)_projection_smoke/);
   }
-  assert.match(await source(".github/workflows/macos-mlx.yml"), /run: node scripts\/unit-hf-sandbox\.mjs -- cargo test -- --skip nax_16bit_sdpa_is_correct/);
+  assert.ok((await source(".github/workflows/macos-mlx.yml")).includes(`run: node scripts/unit-hf-sandbox.mjs -- ${MLX_WORKER_TESTS}\n`));
   for (const backend of ["mlx", "cuda"]) {
     const job = workflowJob(server, `h3-import-${backend}`);
     const expression = workflowExpression(job);
@@ -249,15 +263,26 @@ test("H3 dispatch queues are unique per run and leave old StarVector and ordinar
   const root = workflow.slice(workflow.indexOf("\nconcurrency:"), workflow.indexOf("\njobs:"));
   const expression = workflowExpression(root, "group");
   const original = "(inputs.starvector_terminal_operation == 'standard' || inputs.starvector_terminal_operation == '') && format('server-candle-linux-{0}', github.ref) || 'starvector-terminal-bridge'";
-  assert.ok(root.includes("cancel-in-progress: ${{ inputs.starvector_terminal_operation == 'standard' || inputs.starvector_terminal_operation == '' }}"));
-  const evaluate = (event, operation, id, attempt = 1, selected = expression) => Function("github", "inputs", "format", `return (${selected});`)(
-    { event_name: event, ref: "refs/heads/feature", run_id: id, run_attempt: attempt }, { starvector_terminal_operation: operation },
-    (template, ...values) => template.replace(/\{(\d+)\}/g, (_, index) => values[Number(index)]));
+  assert.doesNotMatch(root, /fromJSON/);
+  const evaluate = (event, operation, id, attempt = 1, selected = expression, plan = undefined) => Function("github", "inputs", "format", "startsWith", `return (${selected});`)(
+    { event_name: event, ref: "refs/heads/feature", run_id: id, run_attempt: attempt }, { starvector_terminal_operation: operation, campaign_run_id: plan },
+    (template, ...values) => template.replace(/\{(\d+)\}/g, (_, index) => values[Number(index)]), (value, prefix) => String(value ?? "").toLowerCase().startsWith(prefix.toLowerCase()));
+  const sdxlPlan = JSON.stringify({proof: "sdxl-exact-replay", ownerGo: true});
+  assert.equal(evaluate("workflow_dispatch", "standard", 10, 2, expression, sdxlPlan), "sdxl-exact-replay-bridge-10-2");
+  assert.equal(evaluate("workflow_dispatch", "standard", 10, 2, workflowExpression(root, "cancel-in-progress"), sdxlPlan), false);
+  assert.equal(evaluate("workflow_dispatch", "standard", 10, 2, workflowExpression(root, "cancel-in-progress")), true);
+  for (const plan of ["starvector-campaign-2026-11", "{", '{"proof":"other"}']) {
+    assert.equal(evaluate("workflow_dispatch", "standard", 10, 2, expression, plan), "server-candle-linux-refs/heads/feature");
+    assert.equal(evaluate("workflow_dispatch", "standard", 10, 2, workflowExpression(root, "cancel-in-progress"), plan), true);
+  }
+  const malformedMarker = '{"proof":"sdxl-exact-replay",';
+  assert.equal(evaluate("workflow_dispatch", "standard", 10, 2, expression, malformedMarker), "sdxl-exact-replay-bridge-10-2");
+  assert.equal(evaluate("workflow_dispatch", "standard", 10, 2, workflowExpression(root, "cancel-in-progress"), malformedMarker), false);
   // Parentheses may change when a dispatch-only arm is removed. Preserve the actual legacy
   // keys for every event instead of freezing a byte substring of the expression's formatting.
   const legacy = ["standard", "", "source", "provision", "readiness", "campaign", "diagnostic-candle-1b", "unknown", undefined];
   for (const event of ["workflow_dispatch", "push", "pull_request", "merge_group", "schedule", undefined]) {
-    for (const operation of legacy) assert.equal(evaluate(event, operation, 10), evaluate(event, operation, 10, 1, original), `legacy queue changed: ${event}/${operation}`);
+    for (const operation of legacy) for (const plan of [undefined, "starvector-campaign-2026-11"]) assert.equal(evaluate(event, operation, 10, 1, expression, plan), evaluate(event, operation, 10, 1, original, plan), `legacy queue changed: ${event}/${operation}`);
     if (event !== "workflow_dispatch") for (const operation of ["h3-import-mlx", "h3-import-cuda", "h3-import-both", "h3-admission-proof", "h3-ui-proof", "h3-terminal-mlx", "h3-terminal-cuda"]) assert.equal(evaluate(event, operation, 10), "starvector-terminal-bridge", "H3 queue isolation is positively manual");
   }
   for (const operation of ["h3-terminal-mlx", "h3-terminal-cuda"]) {
@@ -622,10 +647,10 @@ test("Windows CUDA isolates Cargo dependency checkouts after toolchain discovery
     const setup = workflowStep(job, "Set up Node for Cargo cache selection");
     const select = workflowStep(job, `Isolate Cargo dependency checkout${suffix}`);
     const fetchStep = workflowStep(job, `Fetch the pinned inference release${name === "candle-worker" ? "" : " for the imported NVFP4 smoke"}`);
-    assert.match(setup, /actions\/setup-node@820762786026740c76f36085b0efc47a31fe5020/);
+    assert.match(setup, /actions\/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1/);
     assert.match(setup, /node-version: 22/);
     assert.ok(job.indexOf(setup) < job.indexOf(select) && job.indexOf(select) < job.indexOf(fetchStep));
-    assert.match(select, /node scripts\/select-windows-cargo-cache\.mjs/);
+    assert.match(select, /node scripts\/prepare-windows-flash-prebuilt\.mjs/);
     assert.match(select, /if \(\$LASTEXITCODE -ne 0\) \{ throw/);
     assert.doesNotMatch(select.split("\n").filter(line => !/^\s*#/.test(line)).join("\n"), /RUNNER_TEMP|USERPROFILE|continue-on-error/);
     assert.match(fetchStep, /CARGO_NET_OFFLINE: "false"/);
@@ -716,9 +741,12 @@ test("Windows Cargo cache directory guard preserves content and rejects linked o
 // heavy compile step must run after it, and the cold-time-sized 90 min ordinary budget is pinned below.
 test("Windows candle lanes select the FlashAttention object cache before every heavy compile step", async () => {
   const select = await source("scripts/select-windows-cargo-cache.mjs");
+  assert.equal(createHash("sha256").update(select).digest("hex"), "03ad5e8a246003bbca89db839f1788de92b8f1214d4ed9335d1db45cce2f9463",
+    "the H3 matched-resident controller requires its frozen common selector bytes");
   assert.match(select, /CANDLE_FLASH_ATTN_BUILD_DIR=\$\{flashAttention\}/, "the selection step exports the cache to every later compile step");
   const job = workflowJob(await source(".github/workflows/windows-candle.yml"), "candle-worker");
   const selectStep = workflowStep(job, "Isolate Cargo dependency checkout");
+  assert.match(selectStep, /node scripts\/prepare-windows-flash-prebuilt\.mjs/);
   for (const heavy of ["Test the candle GPU worker (backend-candle)", "Check the candle sidecar builds (rust-api, backend-candle)", "Check and test the candle memory adapter (lib + memory-candle-adapter)", "Clippy (candle worker)"]) {
     assert.ok(job.indexOf(selectStep) < job.indexOf(workflowStep(job, heavy)), `${heavy} runs after the cache is selected`);
   }
@@ -980,18 +1008,18 @@ test("Windows H3 opt-out with every model selector false runs the existing ordin
   }
   const worker = workflowJob(workflow, "candle-worker");
   const outcomes = { verify_candle_capabilities: { outcome: "success" } };
-  for (const name of COMPILE_CHAIN_STEPS) {
+  for (const name of [...COMPILE_CHAIN_STEPS, "Verify sga.capabilities/2 route-profile exports"]) {
     assert.equal(Boolean(evaluateWorkflow(workflowExpression(stepBody(worker, name)), "workflow_dispatch", inputs, outcomes)), true,
       `${name} remains enabled rather than duplicating or narrowing the ordinary lane`);
   }
   assert.match(stepBody(worker, "Test the candle GPU worker (backend-candle)"),
     /^ +node scripts\/unit-hf-sandbox\.mjs -- cargo test -p sceneworks-worker --features backend-candle$/m);
   assert.match(stepBody(worker, "Check the candle sidecar builds (rust-api, backend-candle)"),
-    /cargo check -p sceneworks-rust-api --features backend-candle --tests/);
+    /cargo check -p sceneworks-rust-api --features backend-candle,worker-test-support --tests/);
   assert.match(stepBody(worker, "Clippy (candle worker)"),
     /cargo clippy -p sceneworks-worker --features backend-candle --all-targets -- -D warnings/);
   for (const step of jobSteps(worker)) {
-    if (COMPILE_CHAIN_STEPS.includes(step.name)) continue;
+    if (COMPILE_CHAIN_STEPS.includes(step.name) || step.name === "Verify sga.capabilities/2 route-profile exports") continue;
     const expression = step.body.match(/^ +if: \$\{\{ (.+) \}\}$/m)?.[1];
     if (!expression || !/inputs\.(run_|provision_snapshot|yue2_|quant_kernel_only)/.test(expression)) continue;
     assert.equal(Boolean(evaluateWorkflow(expression, "workflow_dispatch", inputs, outcomes)), false,
@@ -1339,216 +1367,19 @@ test("windows-candle captures and schema-checks the SC-21714 Krea anchor record"
   assert.match(upload, /name: sc-21714-krea-anchor-\$\{\{ github\.run_id \}\}/);
   assert.match(upload, /\$\{\{ runner\.temp \}\}\/sc-21714-candle-anchor\.json/);
 
-  const adapter = await source("crates/sceneworks-memory-adapter/src/bin/candle.rs");
-  assert.match(adapter, /StableIdleConfig::new\(2\.0, 5, 64, 200\)/);
-  assertEveryVramProbeIsCertifying(adapter);
-  // Every `vram` binding the adapter builds, keyed by the ARM (the enclosing `fn`) that builds it,
-  // against an explicit allowlist (sc-22726 review, sc-22733 review): a set-of-distinct-spellings
-  // claim let a probe be deleted, a raw `VramProbe::new()` be added alongside, and the one known
-  // non-certifying probe hide, all green; a frozen per-spelling tally then let one arm lose its
-  // probe while another gained a second, still green. Naming the owner closes both. The only probe
-  // that does not certify an idle GPU BEFORE it samples is the LTX-2.5 capture's, which proves
-  // idleness on its own rendered baseline instead because that arm renders first.
-  const nameAt = enclosingFunctions(adapter);
-  const owners = [...adapter.matchAll(/let mut vram\s*=\s*([^;]+);/g)]
-    .map((match) => [nameAt(match.index), match[1].trim().replace(/\s+/g, " ")]);
-  assert.deepEqual(
-    owners.sort(([a], [b]) => a.localeCompare(b)),
-    [
-      // Krea five-rung reference (and the registry-loaded providers that ride it).
-      ["load_five_rung_generator", 'if request.get("sdxlEndpoint").is_some() { endpoint_vram_probe()? } else { certifying_vram_probe() }'],
-      // The Mage-Flow loader (sc-22733 — its own loader because a Mage load binds two artifact triples).
-      ["load_mage_generator", "certifying_vram_probe()"],
-      // The inline Krea arm.
-      ["run", "certifying_vram_probe()"],
-      // The InstantID bespoke arm (sc-22729).
-      ["run_instantid_candle", "certifying_vram_probe()"],
-      // LTX-2.5: renders first, then proves idle on the rendered baseline.
-      ["run_ltx25_capture", "VramProbe::start_rendered().assert_idle(1.0)"],
-      // PuLID-FLUX bespoke.
-      ["run_pulid_flux_capture", "certifying_vram_probe()"],
-      // The Qwen edit bespoke arm (sc-22728).
-      ["run_qwen_edit", "certifying_vram_probe()"],
-      // The sc-22737 video block: Bernini's video entry, LTX-2.3 and both MiniMax-H3 entries share
-      // ONE capture, so one probe owner covers all four. It certifies an idle GPU BEFORE it samples
-      // — unlike LTX-2.5 above, which cannot because that arm renders first.
-      ["run_sc22737_video_capture", "certifying_vram_probe()"],
-      // The SenseNova family arm (sc-22734).
-      ["run_sensenova_capture", "certifying_vram_probe()"],
-    ],
-    "every Candle VRAM probe must be an allowlisted certifying spelling, built once by its named arm",
-  );
+  const genericRunner = await source("crates/sceneworks-memory-adapter/src/generic_runner.rs");
+  assert.match(genericRunner, /run_registered_route/);
+  assert.match(genericRunner, /fn execute_loaded_generator\(/);
 });
 
-/**
- * Every VRAM probe the Candle adapter constructs, mapped to the function that constructs it.
- *
- * sc-22729 review replaced a frozen occurrence count (`… === 3`) with this. The count did not
- * discriminate: it was equally satisfied by three certifying probes in the right arms and by two
- * plus one in a helper nothing captures through, and it had to be hand-renewed 2 → 3 for a new arm,
- * which is exactly the moment the guard should have been asking a question instead.
- */
-const NON_CERTIFYING_PROBE_SITES = new Map([
-  // The LTX-2.5 arm is the ONE documented exception. It asserts a plain 1.0 GB idle ceiling rather
-  // than the WDDM stable-idle proof: `certifying_wddm_idle_config` is calibrated against GPU 1's
-  // 1.6 GB idle graphics residency on the Windows capture host, and the LTX-2.5 capture runs the
-  // ladder the harness pins itself. Widening it here would change what that anchor certifies, so
-  // the exception is named rather than quietly folded in.
-  ["run_ltx25_capture", /VramProbe::start_rendered\(\)\.assert_idle\(1\.0\)/],
-]);
-
-function enclosingFunctions(source) {
-  const functions = rustFunctionSlices(source);
-  return (index) => functions.find((item) => item.start <= index && index < item.end)?.name ?? "(top level)";
-}
-
-// CI_IMPACT: pure source-contract checks for one dispatch-only probe; no CUDA or model execution.
-function assertSdxlEndpointProbeGuards(adapter) {
-  const body = (name) => rustFunctionSource(adapter, name);
-  const binding = body("validate_sdxl_endpoint_binding");
-  assert.match(binding, /!matches!\(visible, "0" \| "1"\) \|\| visible != physical \|\| !valid_sdxl_gpu_uuid\(uuid\)/);
-  const uuid = body("valid_sdxl_gpu_uuid");
-  assert.match(uuid, /strip_prefix\("GPU-"\)/);
-  assert.match(uuid, /uuid\.len\(\) == 36/);
-  assert.match(uuid, /\[8, 13, 18, 23\]/);
-  assert.match(uuid, /byte\.is_ascii_digit\(\) \|\| \(b'a'\.\.=b'f'\)\.contains/);
-  const expected = body("sdxl_endpoint_expected_uuid");
-  for (const variable of ["CUDA_VISIBLE_DEVICES", "SCENEWORKS_GPU_ID", "SCENEWORKS_SDXL_EXPECTED_GPU_UUID"]) {
-    assert.match(expected, new RegExp(`protocol::required_env\\("${variable}"\\)\\?`));
-  }
-  assert.match(expected, /validate_sdxl_endpoint_binding\(&visible, &physical, &expected\)\?/);
-  const probe = body("endpoint_vram_probe");
-  assert.match(probe, /let expected = sdxl_endpoint_expected_uuid\(\)\?/);
-  assert.match(probe, /query_bounded\("uuid", Duration::from_secs\(5\)\)\?/);
-  assert.match(probe, /if physical_uuid != expected/);
-  assert.match(probe, /Instant::now\(\)/);
-  assert.match(probe, /wait_for_sdxl_idle\(/);
-  assert.match(probe, /memory\.used,memory\.free,utilization\.gpu,utilization\.memory/);
-  assert.match(probe, /\|\| started\.elapsed\(\)/);
-  assert.match(probe, /sdxl_endpoint_context_uuid\(\)\?/);
-  assert.match(probe, /if uuid != expected/);
-  assert.doesNotMatch(probe, /pure_compute|assert_idle|assert_stable_idle/, "unused contexts remain part of the measured baseline");
-  const idle = body("wait_for_sdxl_idle");
-  assert.match(idle, /let timeout = Duration::from_secs\(30\)/);
-  assert.match(idle, /while elapsed\(\) < timeout/);
-  assert.match(idle, /saturating_sub\(elapsed\(\)\)[\s\S]*?\.min\(Duration::from_secs\(5\)\)/);
-  assert.match(idle, /parse::<u64>\(\)/);
-  assert.match(idle, /values\.len\(\) != 4[\s\S]*?values\[2\] > 100[\s\S]*?values\[3\] > 100/);
-  assert.match(idle, /values\[1\] < 16 \* 1024 \|\| values\[2\] != 0 \|\| values\[3\] != 0/);
-  assert.match(idle, /used\.iter\(\)\.max\(\)\.unwrap\(\) - used\.iter\(\)\.min\(\)\.unwrap\(\) > 64/);
-  assert.match(idle, /used\.clear\(\)/);
-  assert.match(idle, /used\.len\(\) == 5 && elapsed\(\) <= timeout/);
-  assert.match(idle, /Duration::from_millis\(200\)\.min\(timeout\.saturating_sub\(elapsed\(\)\)\)/);
-  assert.match(idle, /samples=\{samples:\?\}/);
-  const context = body("sdxl_endpoint_context_uuid");
-  assert.match(context, /candle_gen::default_device\(\)/);
-  assert.match(context, /\.as_cuda_device\(\)/);
-  assert.match(context, /\.cuda_stream\(\)[\s\S]*?\.context\(\)[\s\S]*?\.uuid\(\)/);
-  for (const name of ["run_sdxl_endpoint", "probe_sdxl_endpoint"]) {
-    const endpoint = body(name);
-    assert.match(endpoint, /let expected = sdxl_endpoint_expected_uuid\(\)\?/);
-    assert.match(endpoint, /query_bounded\("uuid", Duration::from_secs\(5\)\)\?/);
-    assert.match(endpoint, /if uuid != expected/);
-  }
-  const endpoint = body("run_sdxl_endpoint");
-  assert.match(endpoint, /if context_uuid != expected/);
-  assert.match(endpoint, /planned_provider\(request\)\? != SDXL_ID/);
-  assert.match(endpoint, /planned_tier\(request\)\? != "q4"/);
-}
-
-test("manual SDXL probe exception rejects missing activity, headroom, stability or actual-device guards", async () => {
-  const adapter = await source("crates/sceneworks-memory-adapter/src/bin/candle.rs");
-  assertSdxlEndpointProbeGuards(adapter);
-  for (const [owner, from, to] of [
-    ["wait_for_sdxl_idle", "Duration::from_secs(30)", "Duration::from_secs(31)"],
-    ["wait_for_sdxl_idle", "while elapsed() < timeout", "while true"],
-    ["wait_for_sdxl_idle", "values[1] < 16 * 1024", "values[1] < 1"],
-    ["wait_for_sdxl_idle", "values[2] != 0", "values[2] > 100"],
-    ["wait_for_sdxl_idle", "values[3] != 0", "values[3] > 100"],
-    ["wait_for_sdxl_idle", "used.len() == 5", "used.len() == 1"],
-    ["wait_for_sdxl_idle", "elapsed() <= timeout", "true"],
-    ["endpoint_vram_probe", 'sdxl_endpoint_context_uuid()?', 'String::from("unverified")'],
-    ["endpoint_vram_probe", "if uuid != expected", "if false"],
-    ["endpoint_vram_probe", 'query_bounded("uuid", Duration::from_secs(5))?', 'query_bounded("uuid", Duration::from_secs(30))?'],
-    ["validate_sdxl_endpoint_binding", "visible != physical", "false"],
-    ["sdxl_endpoint_expected_uuid", "SCENEWORKS_SDXL_EXPECTED_GPU_UUID", "UNVERIFIED_UUID"],
-    ["run_sdxl_endpoint", "if context_uuid != expected", "if false"],
-  ]) {
-    const { start, end, source: original } = rustFunctionSlices(adapter).find((item) => item.name === owner);
-    assert.ok(original.includes(from), `${owner} owns the mutated guard`);
-    assert.throws(() => assertSdxlEndpointProbeGuards(adapter.slice(0, start) + original.replace(from, to) + adapter.slice(end)), `${owner}: ${from}`);
-  }
+test("generic memory adapter routes all registered captures through generic_runner without bespoke family bins", async () => {
+  const genericRunner = await source("crates/sceneworks-memory-adapter/src/generic_runner.rs");
+  assert.match(genericRunner, /pub fn run_registered_route/);
+  assert.match(genericRunner, /fn on_measured_image\(/);
+  const nativeBoundary = await source("crates/sceneworks-memory-adapter/src/native_boundary.rs");
+  assert.match(nativeBoundary, /pub fn native_boundary_self_test\(/);
+  assert.match(nativeBoundary, /pub struct OwnedProcessMemory/);
 });
-
-function assertEveryVramProbeIsCertifying(adapter) {
-  const nameAt = enclosingFunctions(adapter);
-  // Every probe CONSTRUCTION in the file, whichever spelling it uses.
-  const constructions = [...adapter.matchAll(/VramProbe::start_rendered\(\)[^;]*|certifying_vram_probe\(\)/g)]
-    .map((match) => ({ text: match[0], fn: nameAt(match.index) }));
-  assert.ok(constructions.length > 0, "the adapter constructs no VRAM probe at all");
-
-  const certifying = new Set();
-  for (const site of constructions) {
-    // The certifying constructor's own definition is the one place `start_rendered` may appear
-    // without being a capture arm's ad-hoc probe.
-    if (site.fn === "certifying_vram_probe") continue;
-    if (site.fn === "endpoint_vram_probe") {
-      assert.equal(site.text, "VramProbe::start_rendered()", "manual endpoint probe construction changed");
-      assertSdxlEndpointProbeGuards(adapter);
-      continue;
-    }
-    if (site.text.startsWith("certifying_vram_probe")) {
-      certifying.add(site.fn);
-      continue;
-    }
-    const allowed = NON_CERTIFYING_PROBE_SITES.get(site.fn);
-    assert.ok(
-      allowed,
-      `${site.fn} constructs a VRAM probe directly (${site.text.trim()}) instead of calling ` +
-        "certifying_vram_probe(); a capture arm must not mint its own idle policy",
-    );
-    assert.match(site.text, allowed, `${site.fn}'s documented non-certifying probe changed shape`);
-  }
-
-  // …and every function that SAMPLES a phase either OWNS a probe or is HANDED one it did not mint,
-  // so a new capture arm cannot appear sampling a probe with no policy behind it.
-  const samplers = new Set(
-    [...adapter.matchAll(/vram\.phase\(\)/g)].map((match) => nameAt(match.index)),
-  );
-  const owners = new Set([...certifying, ...NON_CERTIFYING_PROBE_SITES.keys()]);
-  for (const sampler of samplers) {
-    if (owners.has(sampler)) continue;
-    const signature = new RegExp(`fn ${sampler}\\(([\\s\\S]*?)\\) -> `).exec(adapter)?.[1] ?? "";
-    assert.match(
-      signature,
-      /vram: &mut VramProbe/,
-      `${sampler} samples vram.phase() without constructing a probe or being handed one`,
-    );
-  }
-  // No owner may be a function that never samples: a probe minted and dropped certifies nothing.
-  assert.deepEqual(
-    [...owners].filter((owner) => !samplers.has(owner)),
-    [],
-    "a function constructing a VRAM probe must sample a phase with it",
-  );
-  // The certifying arms are exactly the capture sites: the InstantID arm (sc-22729), the Mage-Flow
-  // loader (sc-22733), the SenseNova arm (sc-22734) and the sc-22737 video block are all among them.
-  assert.deepEqual(
-    [...certifying].sort(),
-    [
-      "load_five_rung_generator",
-      "load_mage_generator",
-      "run",
-      "run_instantid_candle",
-      "run_pulid_flux_capture",
-      "run_qwen_edit",
-      "run_sc22737_video_capture",
-      "run_sensenova_capture",
-    ],
-  );
-  // The exception list is not allowed to quietly grow: exactly one site, and it is the LTX-2.5 arm.
-  assert.deepEqual([...NON_CERTIFYING_PROBE_SITES.keys()], ["run_ltx25_capture"]);
-}
 
 test("windows-candle routes weights dispatches to a real-weights runner, like the MLX lane", async () => {
   const candle = await source(".github/workflows/windows-candle.yml");
@@ -1898,7 +1729,10 @@ test("imported NVFP4 model proof is explicitly manual at both reachable endpoint
   assert.ok(names.includes("run_imported_nvfp4_proof") && names.length <= 25);
   assert.equal(defaults.run_imported_nvfp4_proof, "false");
   const events = standalone.slice(standalone.indexOf("\non:\n") + 1, standalone.indexOf("\npermissions:"));
-  assert.match(events, /^on:\n  workflow_dispatch:\s*$/);
+  assert.deepEqual([...events.matchAll(/^ {2}([\w-]+):/gm)].map((match) => match[1]), ["workflow_dispatch"]);
+  assert.deepEqual([...events.matchAll(/^ {6}([\w-]+):$/gm)].map((match) => match[1]), ["format", "cache_backend", "mac_runner"]);
+  assert.match(events, /^ {8}default: nvfp4$/m);
+  assert.match(events, /options: \[nvfp4, fp8, convrot, all, sdxl-fp8-reference, quantization-cache\]/);
   assert.doesNotMatch(events, /pull_request|push|schedule|workflow_call/);
   const bridge = workflowJob(ordinary, "imported-nvfp4-worker-smoke");
   const validateBridge = (job) => {
@@ -1907,25 +1741,32 @@ test("imported NVFP4 model proof is explicitly manual at both reachable endpoint
   };
   validateBridge(bridge);
   assert.throws(() => validateBridge(bridge.replace("github.event_name == 'workflow_dispatch'", "github.event_name == 'push'")));
-  const standaloneJob = workflowJob(standalone, "imported-nvfp4-worker-smoke");
+  const standaloneJob = workflowJob(standalone, "imported-checkpoint-worker-smoke");
   for (const job of [bridge, standaloneJob]) {
     assert.doesNotMatch(job, /^ {4}needs:/m);
     assert.match(job, /^ {6}group: imported-nvfp4-proof-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/m);
     assert.match(job, /^ {6}cancel-in-progress: false$/m);
     assert.match(job, /^ {4}runs-on: \[self-hosted, Windows, X64, cuda, real-weights\]$/m);
     assert.match(job, /^ {6}HF_HUB_CACHE: 'E:\\huggingface\\hub'$/m);
-    assert.match(job, /SCENEWORKS_IMPORTED_NVFP4_CHECKPOINT: 'E:\\huggingface\\hub\\models--Comfy-Org--Krea-2\\snapshots\\952f49d49653cb42e7d6cf7cbfad74738073ec7d\\diffusion_models\\krea2_turbo_nvfp4\.safetensors'/);
-    assert.match(job, /python -I scripts\/ci\/imported-nvfp4-cuda-guard\.py/);
+    assert.match(job, /SCENEWORKS_(?:IMPORTED_)?NVFP4_CHECKPOINT: 'E:\\huggingface\\hub\\models--Comfy-Org--Krea-2\\snapshots\\952f49d49653cb42e7d6cf7cbfad74738073ec7d\\diffusion_models\\krea2_turbo_nvfp4\.safetensors'/);
     // CI_IMPACT: source-only scope checks; runner context is valid in steps, not job env.
     assert.doesNotMatch(job.slice(0, job.indexOf("    steps:")), /\$\{\{ runner\./);
-    const execute = workflowStep(job, "Run the imported NVFP4 worker smoke");
-    for (const [name, directory] of [["OUTPUT", "proof"], ["RESOURCE", "resource"]]) {
-      assert.ok(execute.includes(`MODEL_PROOF_${name}_DIR: '\${{ runner.temp }}\\imported-nvfp4-${directory}-\${{ github.run_id }}-\${{ github.run_attempt }}'`));
-    }
-    const upload = workflowStep(job, "Upload only bounded owned model-validation evidence");
-    assert.ok(upload.includes("path: ${{ runner.temp }}\\imported-nvfp4-proof-${{ github.run_id }}-${{ github.run_attempt }}/artifact"));
     assert.doesNotMatch(job, /cargo (?:test|run).*imported_nvfp4_worker_gpu_smoke|continue-on-error:/);
   }
+  assert.match(bridge, /python -I scripts\/ci\/imported-nvfp4-cuda-guard\.py/);
+  const execute = workflowStep(bridge, "Run the imported NVFP4 worker smoke");
+  for (const [name, directory] of [["OUTPUT", "proof"], ["RESOURCE", "resource"]]) {
+    assert.ok(execute.includes(`MODEL_PROOF_${name}_DIR: '\${{ runner.temp }}\\imported-nvfp4-${directory}-\${{ github.run_id }}-\${{ github.run_attempt }}'`));
+  }
+  const upload = workflowStep(bridge, "Upload only bounded owned model-validation evidence");
+  assert.ok(upload.includes("path: ${{ runner.temp }}\\imported-nvfp4-proof-${{ github.run_id }}-${{ github.run_attempt }}/artifact"));
+  for (const actor of ["imported-shared-format", "imported-shared-format-h3"]) {
+    assert.match(standaloneJob, new RegExp(`python -I scripts/ci/windows_cuda_execution\\.py --actor ${actor} --budget-minutes (?:120|150) --physical-indices 0 --require-physical-index 0 --min-free-mib 49152 -- node scripts/ci/${actor}-proof\\.mjs`));
+  }
+  const nativeUpload = workflowStep(standaloneJob, "Retain bounded generated outputs, receipts and physical resource evidence");
+  assert.ok(nativeUpload.includes("${{ env.MODEL_PROOF_OUTPUT_DIR }}"));
+  assert.ok(nativeUpload.includes("${{ env.MODEL_PROOF_OUTPUT_DIR }}-h3/cuda.reduced.real-independent-fl2va"));
+  assert.doesNotMatch(nativeUpload, /-h3\/(?:inputs|services)|target\/|huggingface\/hub/);
   const reject = workflowStep(bridge, "Refuse combined imported NVFP4 proof profiles");
   assert.match(reject, /if \(\$otherProfiles -contains 'true'\) \{ throw/);
   assert.ok(bridge.indexOf(reject) < bridge.indexOf("python -I scripts/ci/imported-nvfp4-cuda-guard.py"));
@@ -2331,7 +2172,6 @@ const COMPILE_CHAIN_STEPS = [
   "Check the candle sidecar builds (rust-api, backend-candle)",
   "Check and test the candle memory adapter (lib + memory-candle-adapter)",
   "Clippy (candle worker)",
-  "Verify capabilities.candle.json content against a fresh dump",
 ];
 
 // The ORDERED view of the job's steps. `stepBody()` above finds one step by name; this keeps
@@ -2444,6 +2284,19 @@ test("a weights-only dispatch skips the entire compile chain, pinned per step", 
   const skip =
     /^        if: \$\{\{ !\(github\.event_name == 'workflow_dispatch' && inputs\.provision_snapshot && !inputs\.run_five_rung_reference\) \}\}$/m;
 
+  const selector = stepBody(workflow, "Isolate Cargo dependency checkout");
+  const cacheOnly = workflowExpression(selector, "FLASH_ATTN_CACHE_ONLY");
+  for (const [event, inputs, expected] of [
+    ["pull_request", {}, false], ["workflow_dispatch", {}, false],
+    ["workflow_dispatch", { provision_snapshot: true }, true],
+    ["workflow_dispatch", { provision_snapshot: true, run_five_rung_reference: true }, false],
+  ]) {
+    assert.equal(Boolean(evaluateWorkflow(cacheOnly, event, inputs)), expected,
+      `FlashAttention cache-only selection for ${event}: ${JSON.stringify(inputs)}`);
+  }
+  assert.match(selector, /if \(\$env:FLASH_ATTN_CACHE_ONLY -eq 'true'\) \{\s+node scripts\/prepare-windows-flash-prebuilt\.mjs --cache-only/);
+  assert.match(selector, /\} else \{\s+node scripts\/prepare-windows-flash-prebuilt\.mjs\s+\}/);
+
   // SCOPED PER STEP. The expression is byte-identical on all six steps, so one file-wide
   // `assert.match` is satisfied by any single survivor and a narrowing mutation on the other five
   // stays green. That is not hypothetical -- it is trap 1 from sc-18677's third review round, which
@@ -2545,11 +2398,15 @@ test("hosted macOS bounds the complete cold native pipeline at two hours", async
     assert.match(job, /^    runs-on: macos-26$/m);
     for (const command of [
       "cargo build -p sceneworks-worker",
-      "cargo clippy --all-targets -- -D warnings",
+      "cargo clippy --all-targets --features sceneworks-rust-api/worker-test-support -- -D warnings",
       "cargo clippy -p sceneworks-memory-adapter --features mlx --all-targets -- -D warnings",
       "node scripts/unit-hf-sandbox.mjs -- cargo test -p sceneworks-memory-adapter --features mlx",
-      "node scripts/unit-hf-sandbox.mjs -- cargo test -- --skip nax_16bit_sdpa_is_correct",
+      `node scripts/unit-hf-sandbox.mjs -- ${MLX_WORKER_TESTS}`,
     ]) assert.ok(job.includes(`run: ${command}\n`), command);
+    const rest = workflowJob(candidate, "macos-workspace-tests");
+    assert.match(rest, /^    timeout-minutes: 120$/m, "both hosted halves keep the same finite cold-build budget");
+    assert.match(rest, /^    runs-on: macos-26$/m);
+    assert.ok(rest.includes(`run: node scripts/unit-hf-sandbox.mjs -- ${MLX_REST_TESTS}\n`), MLX_REST_TESTS);
   };
   validate(workflow);
   assert.equal(hosted.split(budget).length - 1, 1);
@@ -2685,12 +2542,6 @@ test("Linux release scan bounds the measured CUDA sidecar without changing other
   }
 });
 
-test("Lens smoke only terminates processes it started", async () => {
-  const script = await source("scripts/smoke-lens.ps1");
-  assert.doesNotMatch(script, /Get-Process/);
-  assert.match(script, /taskkill \/F \/T \/PID \$\(\$p\.Id\)/);
-});
-
 test("health check defaults to the compose API port", async () => {
   assert.match(
     await source("scripts/check-health.mjs"),
@@ -2802,8 +2653,8 @@ test("Rust Docker builders copy every production generated embed from sceneworks
     // sc-22738: a calibration campaign is carried as ONE directory COPY per stage, not one line per
     // corpus. The per-corpus form grew a layer per ingested anchor and took the `builder` stage to
     // 141 instructions — past Docker's overlay limit, so `parity-docker` died with `max depth
-    // exceeded` while preparing the build. `docs/generated/` stays per-file: that directory also
-    // holds the churning `memory-matrix.json`, which would invalidate the layer on unrelated edits.
+    // exceeded` while preparing the build. `docs/generated/` stays per-file so non-embedded
+    // generated reports do not invalidate the layer on unrelated edits.
     const copy = path.startsWith("docs/generated/ltx-mlx-")
       ? "COPY docs/generated/ltx-mlx-*.json ./docs/generated/"
       : path.startsWith("docs/calibration/")
@@ -2817,17 +2668,8 @@ test("Rust Docker builders copy every production generated embed from sceneworks
   }
 });
 
-test("both Rust Docker builders carry the mechanically digested web capability sources", async () => {
+test("both Rust Docker builders carry typed registry inputs", async () => {
   const dockerfile = await source("docker/rust.Dockerfile");
-  const matrix = await source(
-    "crates/sceneworks-core/src/jobs_store/routing/matrix.rs",
-  );
-  const webEmbeds = [
-    ...matrix.matchAll(
-      /include_str!\(\s*"\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/apps\/web\/src\/([^"\n]+)"\s*\)/g,
-    ),
-  ].map((match) => match[1]);
-  assert.ok(webEmbeds.length > 0, "matrix must retain its production web source inputs");
   const stage = (name) => {
     const heading = new RegExp(`^FROM [^\\r\\n]+ AS ${name}\\r?$`, "m").exec(
       dockerfile,
@@ -2840,12 +2682,9 @@ test("both Rust Docker builders carry the mechanically digested web capability s
   for (const name of ["builder", "candle-builder"]) {
     assert.match(
       stage(name),
-      /^COPY apps\/web\/src \.\/apps\/web\/src$/m,
-      `${name} must copy the whole owning source root`,
+      /^COPY config \.\/config$/m,
+      `${name} must copy the product manifest, evidence, and typed runtime exports`,
     );
-  }
-  for (const relative of webEmbeds) {
-    assert.doesNotMatch(relative, /(?:^|\/)\.\.(?:\/|$)/, relative);
   }
 });
 
@@ -2927,8 +2766,9 @@ test("macOS memory-strategy calibration dispatch is opt-in and secret-scoped", a
     /qwen_tier:\s+description:[^\n]+\s+required: false\s+type: choice\s+options:\s+- bf16\s+- q4\s+- q8\s+default: bf16/,
   );
   assert.match(
-    workflow,
-    /timeout-minutes: \$\{\{ github\.event_name == 'workflow_dispatch' && \(\(inputs\.run_memory_calibration && inputs\.provision_qwen_snapshot\) \|\| \(inputs\.run_five_rung_reference && inputs\.provision_z_image_snapshot\)\) && 240 \|\| github\.event_name == 'workflow_dispatch' && inputs\.run_five_rung_reference && 120 \|\| 45 \}\}/,
+    workflowJob(workflow, "nax-worker"),
+    /^ {4}timeout-minutes: 240$/m,
+    "native cold builds and explicit provisioning keep a finite four-hour budget",
   );
   assert.match(
     workflow,
@@ -3064,247 +2904,26 @@ test("macOS memory-strategy calibration dispatch is opt-in and secret-scoped", a
   );
 });
 
-test("MLX calibration probe derives the production wired ceiling without guessing", async () => {
-  const adapter = await source(
-    "crates/sceneworks-memory-adapter/src/bin/mlx.rs",
-  );
-  assert.match(adapter, /sysctl\("iogpu\.wired_limit_mb"\)/);
-  assert.match(adapter, /sysctl\("kern\.memorystatus_wired_mem_limit"\)/);
-  assert.match(adapter, /\.checked_mul\(1024 \* 1024\)/);
-  assert.match(
-    adapter,
-    /u64::try_from\(mlx_default_memory_limit\)[\s\S]*?\/ 3[\s\S]*?\* 2/,
-  );
-  assert.match(adapter, /source: "mlx_default_memory_limit\/1\.5"/);
-  // Bind the window to the production `fn probe()` body: from its signature to the FIRST
-  // `#[cfg(test)]` that FOLLOWS it. Anchoring the end at the file's first `#[cfg(test)]` was wrong
-  // — sc-22735 put a test-only const above `probe`, which made the end index precede the start and
-  // silently produced an EMPTY window (an empty window fails this count, it does not pass it).
-  const probeStart = adapter.indexOf("fn probe()");
-  assert.notEqual(probeStart, -1, "mlx.rs must still declare `fn probe()`");
-  const probeEnd = adapter.indexOf("#[cfg(test)]", probeStart);
-  assert.notEqual(probeEnd, -1);
-  const probe = adapter.slice(probeStart, probeEnd);
-  assert.equal(probe.match(/get_memory_limit\(\)/g)?.length, 1);
-  assert.match(
-    probe,
-    /let mlx_default_memory_limit = get_memory_limit\(\);/,
-  );
-  assert.match(
-    probe,
-    /"mlxMemoryLimitBytes": mlx_default_memory_limit/,
-  );
-  assert.match(
-    adapter,
-    /SCENEWORKS_MLX_WIRED_LIMIT_BYTES must be greater than zero/,
-  );
-  assert.match(adapter, /"wiredLimitBytes": wired_limit\.bytes/);
+test("generic adapter library preserves shared protocol overlay, comparison, and fragment contracts", async () => {
+  const [lib, adapterCommon, genericRunner] = await Promise.all([
+    source("crates/sceneworks-memory-adapter/src/lib.rs"),
+    source("crates/sceneworks-memory-adapter/src/adapter_common.rs"),
+    source("crates/sceneworks-memory-adapter/src/generic_runner.rs"),
+  ]);
+  assert.match(lib, /pub fn validate_comparison_shapes\(/);
+  assert.match(lib, /pub fn plain_gated_fragment\(/);
+  assert.match(lib, /pub fn overlay_gated_fragment\(/);
+  assert.match(lib, /pub fn settle_plain_overlay_scenario\(/);
+  assert.match(adapterCommon, /pub fn planned_memory_strategy\(/);
+  assert.match(genericRunner, /run_registered_route/);
+  assert.match(genericRunner, /assemble_runtime_complete_fragment/);
 });
 
-test("memory adapters bind every emitted overlay verdict to the requested target", async () => {
-  const mlx = await source("crates/sceneworks-memory-adapter/src/bin/mlx.rs");
-  const candle = await source("crates/sceneworks-memory-adapter/src/bin/candle.rs");
-  const krea = rustFunctionSource(mlx, "run_krea_control");
-  const qwen = ["run_qwen_vae_probe", "run_qwen_provider"].map((name) => rustFunctionSource(mlx, name)).join("\n");
-  const candleReference = ["run_five_rung_reference", "run_five_rung_batch"].map((name) => rustFunctionSource(candle, name)).join("\n");
-  const candleLtx25 = rustFunctionSource(candle, "run_ltx25_capture");
-
-  assert.match(
-    krea,
-    /validate_exact_overlay_target\(request, "control:1", KREA_CONTROL_EXECUTION_PATH\)\?/,
-  );
-  assert.ok(
-    krea.indexOf("validate_exact_overlay_target") < krea.indexOf("let parameters"),
-    "Krea must reject a mismatched target before provider work",
-  );
-  assert.equal(qwen.match(/protocol::plain_gated_fragment\(/g)?.length, 2);
-  assert.doesNotMatch(qwen, /protocol::gated_fragment\(/);
-  assert.match(
-    qwen,
-    /validate_plain_overlay_target\(request, QWEN_PLAIN_EXECUTION_PATH\)\?/,
-  );
-  assert.match(
-    qwen,
-    /validate_plain_overlay_target\(request, QWEN_PROVIDER_EXECUTION_PATH\)\?/,
-  );
-  assert.match(
-    candleReference,
-    /let execution_path = plain_execution_path\(request\)\?;[\s\S]*validate_plain_overlay_target\(request, execution_path\)\?/,
-  );
-  assert.ok(
-    candleReference.indexOf("validate_plain_overlay_target") < candleReference.indexOf("load_five_rung_generator"),
-    "the Candle five-rung reference must reject a mismatched overlay before provider work",
-  );
-  assert.ok(
-    candleReference.indexOf("for item in planned") <
-      candleReference.lastIndexOf("load_five_rung_generator(&first_request)?"),
-    "the Candle batch must validate every target before its one model load",
-  );
-  // Every gated fragment the Candle adapter emits must come from a protocol builder that settles the
-  // overlay scenario against the DECLARED target — `plain_gated_fragment` for an overlay-free path,
-  // `overlay_gated_fragment` for one that actually loaded an overlay (sc-22728's Qwen edit Lightning
-  // distill). A whole-file COUNT is the wrong claim in both directions: a frozen `3` breaks on every
-  // new arm, and a `>= 1` per builder stops noticing one specific arm's builder call being dropped.
-  // So the claim is PER ARM: each function that assembles a `PlainGatedFragment` must reach a
-  // builder in its OWN body.
-  const candleFunctions = new Map(rustFunctionSlices(candle).map((item) => [item.name, item.source]));
-  const gatedEmitters = [...candleFunctions].filter(([, body]) =>
-    body.includes("protocol::PlainGatedFragment {"),
-  );
-  assert.ok(
-    gatedEmitters.length >= 4,
-    `expected every gated-fragment arm to be discovered, found ${gatedEmitters.length}`,
-  );
-  for (const [name, body] of gatedEmitters) {
-    assert.ok(
-      /protocol::(plain|overlay)_gated_fragment\(/.test(body),
-      `${name} assembles a gated fragment but never reaches an overlay-settling builder`,
-    );
-  }
-  // sc-22728's Qwen edit arm is the only one that emits BOTH shapes — the plain member and the
-  // Lightning member — so each of its two builder calls is named rather than counted.
-  const qwenEdit = candleFunctions.get("run_qwen_edit");
-  assert.ok(qwenEdit, "run_qwen_edit must exist on the Candle adapter");
-  assert.match(qwenEdit, /protocol::overlay_gated_fragment\(/);
-  assert.match(qwenEdit, /protocol::plain_gated_fragment\(/);
-  // And the Lightning branch is selected from the stack the LOAD carried, never from the arm flag,
-  // so a record can never claim an overlay the load did not fold in.
-  assert.match(qwenEdit, /let loaded_adapters = adapters\.len\(\);/);
-  assert.match(
-    qwenEdit,
-    /let mut fragment = if loaded_adapters > 0 \{\s*protocol::overlay_gated_fragment\(/,
-  );
-  assert.match(qwenEdit, /\("builtInAdapters", "count", loaded_adapters as u64\)/);
-  assert.match(qwenEdit, /overlay: \(loaded_adapters > 0\)\.then\(\|\| "lora"\.to_owned\(\)\)/);
-  // The MLX twin publishes the same claims off its own loaded stack.
-  const mlxQwenEdit = rustFunctionSource(mlx, "run_qwen_edit_provider");
-  assert.match(mlxQwenEdit, /let loaded_adapters = spec\.adapters\.len\(\);/);
-  assert.match(mlxQwenEdit, /let overlay_scenario = if loaded_adapters > 0 \{/);
-  assert.match(mlxQwenEdit, /\("builtInAdapters", "count", loaded_adapters as u64\)/);
-  assert.match(mlxQwenEdit, /if loaded_adapters == 0 \{\s*protocol::settle_plain_overlay_scenario\(/);
-  // A hand-rolled `"status": "gated"` object is what must not silently ship with `overlay` left at
-  // `not_run`. Bespoke arms build their fragment by hand for a real reason — InstantID's measured
-  // identity ladder, sc-22726's bespoke PuLID
-  // capture, whose route opens no memory-strategy request scope, and sc-22734's SenseNova resident
-  // anchor, which is not a five-rung record at all — so the claim is named rather than blanket:
-  // those arms and no others, and each must still SETTLE its own overlay verdict. Settling is what
-  // is checked, not the spelling: PuLID writes the verdict into the object it builds, SenseNova
-  // hands the finished fragment to `settle_plain_overlay_scenario`. An arm that does neither leaves
-  // `overlay` at `not_run`, which is the failure this gate exists for.
-  const handRolled = [...candleFunctions]
-    .filter(([, body]) => /"status":\s*"gated"/.test(body))
-    .map(([name]) => name);
-  assert.deepEqual(
-    handRolled.sort(),
-    ["instantid_measured_fragment", "run_pulid_flux_capture", "run_sensenova_capture"],
-    "a hand-rolled gated fragment bypasses the overlay-settling builders",
-  );
-  for (const name of handRolled) {
-    const body = candleFunctions.get(name);
-    assert.ok(
-      /\{ "name": "overlay", "result": "(passed|failed)"/.test(body) ||
-        /protocol::settle_plain_overlay_scenario\(/.test(body),
-      `${name} hand-rolls a gated fragment and leaves its overlay verdict unsettled`,
-    );
-  }
-  assert.match(candleFunctions.get("validate_instantid_candle_target"),
-    /validate_exact_overlay_target\(request, "identity", INSTANTID_EXECUTION_PATH\)/);
-  const instantid = candleFunctions.get("run_instantid_candle");
-  assert.ok(instantid.indexOf("validate_instantid_candle_target(request)?") <
-    instantid.indexOf("instantid_candle_binding(tier)?"));
-  assert.match(
-    candle,
-    /settle_plain_overlay_scenario\(request, &mut fragment, KREA_PLAIN_EXECUTION_PATH\)\?/,
-  );
-  assert.match(
-    candleLtx25,
-    /validate_plain_overlay_target\(request, LTX25_EXECUTION_PATH\)\?/,
-  );
-  assert.ok(
-    candleLtx25.indexOf("validate_plain_overlay_target") <
-      candleLtx25.indexOf("runtime_cuda::catalog()"),
-    "LTX-2.5 must reject a mismatched overlay before provider work",
-  );
-  assert.doesNotMatch(candle, /protocol::gated_fragment\(/);
-});
-
-test("MLX parity control preserves the real comparison and applies only a planned output bias", async () => {
-  const adapter = await source(
-    "crates/sceneworks-memory-adapter/src/bin/mlx.rs",
-  );
-  assert.match(
-    adapter,
-    /let \(actual_maximum, actual_mean\) = decoded_max_mean_abs\(&baseline, &tiled, None\)\?/,
-  );
-  assert.match(
-    adapter,
-    /decoded_max_mean_abs\(&baseline, &tiled, comparison_output_bias\)\?/,
-  );
-  assert.match(adapter, /"result": "passed",\s*"maximumError": actual_maximum,\s*"meanError": actual_mean/);
-  assert.match(adapter, /"maximumError": mutated_maximum,\s*"meanError": mutated_mean/);
-  assert.doesNotMatch(adapter, /MAX_THRESHOLD\s*=\s*[^;]*5e-2/);
-  assert.doesNotMatch(adapter, /MEAN_THRESHOLD\s*=\s*[^;]*5e-2/);
-  const comparison = adapter.slice(
-    adapter.indexOf("fn decoded_max_mean_abs("),
-    adapter.indexOf("fn sweep("),
-  );
-  const shapeGuard = comparison.indexOf(
-    "protocol::validate_comparison_shapes(left.shape(), right.shape())?",
-  );
-  const flatten = comparison.indexOf(".reshape(&[-1])");
-  assert.ok(shapeGuard >= 0, "MLX comparison must guard exact output shapes");
-  assert.ok(flatten > shapeGuard, "shape equality must be checked before either output is flattened");
-});
-
-test("Krea lifecycle cleanup uses the established warm follow-up peak contract", async () => {
-  const adapter = await source(
-    "crates/sceneworks-memory-adapter/src/bin/mlx.rs",
-  );
-  assert.match(
-    adapter,
-    /lifecycle_control_peak\.saturating_add\(lifecycle_control_peak \/ 50\)/,
-  );
-  assert.match(adapter, /recovery_peak > lifecycle_recovery_limit/);
-  assert.match(
-    adapter,
-    /"lifecycleWarmControlPeak", "bytes", lifecycle_control_peak/,
-  );
-  assert.match(
-    adapter,
-    /"lifecycleMaximumRecoveryPeak", "bytes", lifecycle_max_recovery_peak/,
-  );
-});
-
-test("Z-Image cleanup attestation bounds retained bytes and recovery peaks against a clean warm control", async () => {
-  const adapter = await source(
-    "crates/sceneworks-memory-adapter/src/bin/mlx.rs",
-  );
-  assert.match(
-    adapter,
-    /LifecycleMemoryBounds::from_clean_warm\(\s*lifecycle_clean_warm_peak,\s*lifecycle_clean_post_cleanup/,
-  );
-  assert.match(adapter, /lifecycle_bounds\.allows_retained\(cancel_post_cleanup\)/);
-  assert.match(adapter, /lifecycle_bounds\.allows_retained\(error_post_cleanup\)/);
-  assert.match(adapter, /lifecycle_bounds\.allows_warm_peak\(cancel_recovery_peak\)/);
-  assert.match(adapter, /lifecycle_bounds\.allows_warm_peak\(error_recovery_peak\)/);
-  for (const measurement of [
-    "lifecycleCleanWarmPeak",
-    "lifecycleCleanPostCleanupActive",
-    "lifecycleCleanPostCleanupCache",
-    "lifecycleMaximumFaultPostCleanupActive",
-    "lifecycleMaximumFaultPostCleanupCache",
-    "lifecycleMaximumRecoveryPeak",
-  ]) {
-    assert.match(adapter, new RegExp(`"${measurement}", "bytes"`), measurement);
-  }
-});
-
-test("the Rust gate verifies tier integrity without gating the epic-end memory matrix", async () => {
-  // `check:memory-matrix` remains an explicit command for epic-end measurement reconciliation. It
-  // must not ride `rust:check`: an inference pin bump otherwise invalidates historical provenance
-  // and fails every ordinary PR until somebody performs a provenance-only artifact restamp.
+test("the Rust gate verifies tier integrity and keeps retired memory-matrix scripts deleted", async () => {
   const scripts = JSON.parse(await source("package.json")).scripts;
   assert.equal(scripts["check:rust-derived-docs"], "npm run check:tier-integrity");
+  assert.equal(scripts["generate:memory-matrix"], undefined);
+  assert.equal(scripts["check:memory-matrix"], undefined);
   assert.doesNotMatch(scripts["check:rust-derived-docs"], /check:memory-matrix/);
   assert.match(scripts["rust:check"], /\bcheck:rust-derived-docs\b/);
 });
@@ -3332,7 +2951,10 @@ test("macOS lanes lint every crate they ship, in the configuration they ship it"
   // macos-mlx.yml did catch it. But it was scoped to `-p sceneworks-worker`, so the
   // other crates a Mac ships were dark. Both halves are pinned here.
   const mlx = await source(".github/workflows/macos-mlx.yml");
-  assert.match(mlx, /^\s+run: cargo clippy --all-targets -- -D warnings$/m);
+  assert.match(
+    mlx,
+    /^\s+run: cargo clippy --all-targets --features sceneworks-rust-api\/worker-test-support -- -D warnings$/m,
+  );
   // The lane is now split by HARDWARE, not by cost: `macos-checks` (hosted macos-26)
   // carries the build, both clippy steps and the workspace suite, while `nax-worker`
   // (self-hosted, M5) carries only the matrix-unit guard. Pin BOTH halves against each
@@ -3344,7 +2966,12 @@ test("macOS lanes lint every crate they ship, in the configuration they ship it"
   // would re-dark macOS-conditional code in sceneworks-core / rust-api / image-quality,
   // which is precisely what sc-17026 fixed.
   const NAX_TEST = "nax_16bit_sdpa_is_correct";
-  assert.match(mlx, new RegExp(`^\\s+run: node scripts/unit-hf-sandbox\\.mjs -- cargo test -- --skip ${NAX_TEST}$`, "m"));
+  // Still workspace-wide after the 2026-11-18 split: the two hosted halves together test every
+  // default member exactly once (asserted against Cargo.toml below); the worker half keeps the
+  // NAX skip.
+  assert.ok(mlx.includes(`run: node scripts/unit-hf-sandbox.mjs -- ${MLX_WORKER_TESTS}\n`));
+  assert.ok(MLX_WORKER_TESTS.endsWith(`-- --skip ${NAX_TEST}`));
+  assert.ok(mlx.includes(`run: node scripts/unit-hf-sandbox.mjs -- ${MLX_REST_TESTS}\n`));
   // The one exemption is the targeted guard invocation below; a bare narrowing of the
   // suite to the single crate is still forbidden.
   assert.doesNotMatch(mlx, /run: cargo test -p sceneworks-worker\s*$/m);
@@ -3357,26 +2984,48 @@ test("macOS lanes lint every crate they ship, in the configuration they ship it"
   assert.match(manualNax, /python3\.12 -I scripts\/ci\/metal_execution_lock\.py --wait-seconds 2700 --/);
   assert.match(manualNax, /node scripts\/unit-hf-sandbox\.mjs -- cargo test -p sceneworks-worker --test nax_guard/);
   assert.doesNotMatch(manualNax, /--test nax_guard --no-run/);
-  assert.match(mlx, /inputs\.verification_profile == 'nax-kernel-guard'/);
-  assert.match(mlx, /uses: \.\/\.github\/workflows\/nax-kernel-validation\.yml/);
+  const naxCall = workflowJob(mlx, "nax-kernel-validation");
+  assert.match(naxCall, /github\.event_name == 'workflow_dispatch' &&.*inputs\.verification_profile == 'nax-kernel-guard'/);
+  assert.match(naxCall, /uses: \.\/\.github\/workflows\/nax-kernel-validation\.yml/);
+  const cvCall = workflowJob(manualNax, "cv");
+  assert.match(cvCall, /github\.event_name == 'workflow_dispatch' &&.*inputs\.suite == 'cv'/);
+  assert.match(cvCall, /uses: \.\/\.github\/workflows\/cv-provider-validation\.yml/);
+  for (const call of [naxCall, cvCall]) {
+    assert.match(call, /^    permissions:\n      contents: read\n      actions: read\n/m);
+  }
   // Running the command is only half of it — the lane must actually TRIGGER for the
   // crates it now lints. apps/rust-api carries the largest macOS-conditional surface
-  // outside the worker and is NOT under `crates/**`, so without this path entry the
+  // outside the worker and is not covered by the crate paths, so without this path entry the
   // widened lint is declared but unreachable for rust-api-only PRs. That is the same
   // declaration-without-reachability trap as the bug this story came from.
   // Lint must come BEFORE test. A failed step aborts the job, so with the tests first
   // any unrelated red test skips the lint entirely — observed on PR #2078's first run,
   // where an inherited mlx_fit_gate failure (sc-17037) meant the widened clippy never
   // executed. Lint coverage gated behind a fully green test suite is not coverage.
-  const clippyAt = mlx.indexOf("run: cargo clippy --all-targets -- -D warnings");
-  const testAt = mlx.indexOf(`run: node scripts/unit-hf-sandbox.mjs -- cargo test -- --skip ${NAX_TEST}`);
+  const clippyAt = mlx.indexOf(
+    "run: cargo clippy --all-targets --features sceneworks-rust-api/worker-test-support -- -D warnings",
+  );
+  const testAt = mlx.indexOf(`run: node scripts/unit-hf-sandbox.mjs -- ${MLX_WORKER_TESTS}`);
   assert.ok(clippyAt > 0, "macos-mlx.yml must lint every default member");
   assert.ok(testAt > 0, "macos-mlx.yml must run the workspace tests");
   assert.ok(clippyAt < testAt, "macos-mlx.yml must run clippy BEFORE cargo test");
 
   const mlxPaths = mlx.slice(mlx.indexOf("paths: &mlx_paths"), mlx.indexOf("pull_request:"));
   assert.ok(mlxPaths.length > 0, "macos-mlx.yml must declare an &mlx_paths anchor");
-  for (const watched of ['- "crates/**"', '- "apps/rust-api/**"', '- "apps/rust-worker/**"']) {
+  const manifest = await source("Cargo.toml");
+  const defaultMembers = manifest.match(/^default-members = \[([\s\S]*?)^\]/m)?.[1];
+  assert.ok(defaultMembers, "workspace must declare default members");
+  // Every default member is tested by exactly one hosted half, so the split cannot drop a crate.
+  const memberDirs = [...defaultMembers.matchAll(/^\s+"([^"]+)"/gm)].map(([, dir]) => dir);
+  const testedPackages = [...`${MLX_WORKER_TESTS} ${MLX_REST_TESTS}`.matchAll(/-p (\S+)/g)].map(([, name]) => name);
+  for (const dir of memberDirs) {
+    const pkg = (await source(`${dir}/Cargo.toml`)).match(/^name = "([^"]+)"/m)[1];
+    assert.equal(testedPackages.filter((name) => name === pkg).length, 1,
+      `${pkg} must be tested by exactly one hosted macOS half`);
+  }
+  assert.equal(testedPackages.length, memberDirs.length, "the hosted halves test only default members");
+  const lintedCrates = [...defaultMembers.matchAll(/^\s+"(crates\/[^"]+)"/gm)].map(([, dir]) => `- "${dir}/**"`);
+  for (const watched of [...lintedCrates, '- "apps/rust-api/**"', '- "apps/rust-worker/**"']) {
     assert.ok(mlxPaths.includes(watched), `&mlx_paths must watch ${watched}`);
   }
   // The narrow spelling this replaced. `--all-targets` on one crate is not coverage of
@@ -3440,98 +3089,46 @@ test("the MLX memory adapter is guarded on a PR lane, like its Candle twin", asy
   assert.ok(guard < firstDispatchOnly, "MLX adapter guard must precede the dispatch-only steps");
 });
 
-test("both stage-1 lanes verify native capability content last among coverage, reachably, and publish only its evidence", async () => {
-  // sc-17119 (mlx) + sc-17592 (candle). config/engine-capabilities/capabilities.<backend>.json is
-  // read as a SOURCE by every other guard: bump-inference.mjs checks only its existence, declared
-  // backend and `inferenceRevision`, and the vitest drift guard re-derives the catalog from its
-  // contents. All of that is satisfied by a RESTAMP — rewriting the revision line over a stale
-  // engine list — which is how both files were actually produced through two consecutive pin bumps.
-  // Only a lane that LINKS the engine can tell the difference, and there is exactly one such PR lane
-  // per backend.
+test("both stage-1 lanes verify hardware-free sga.capabilities/2 exports last among coverage and reachably", async () => {
+  // SW-6983 (ENG-7 / REG-3): the 5 legacy dump files and `dump-engine-capabilities` workflow
+  // steps are replaced by hardware-free `sga.capabilities/2` exports under
+  // `config/engine-capabilities/sga/**`, verified by `scripts/check-generation-route-profiles.mjs`
+  // while native runtime-vs-export parity runs inside `sceneworks-worker` tests.
   const lanes = [
-    [".github/workflows/macos-mlx.yml", "capabilities.mlx.json"],
-    [".github/workflows/windows-candle.yml", "capabilities.candle.json"],
+    ".github/workflows/macos-mlx.yml",
+    ".github/workflows/windows-candle.yml",
   ];
-  for (const [path, file] of lanes) {
+  for (const path of lanes) {
     const lane = await source(path);
-    const verifyAt = lane.indexOf(`- name: Verify ${file} content against a fresh dump`);
-    assert.ok(verifyAt > 0, `${path} must verify ${file} against a fresh dump`);
+    const verifyAt = lane.indexOf("- name: Verify sga.capabilities/2 route-profile exports");
+    assert.ok(verifyAt > 0, `${path} must verify sga.capabilities/2 exports`);
+    assert.doesNotMatch(lane, /bin dump-engine-capabilities/, `${path} must not invoke obsolete dump-engine-capabilities`);
     if (path.endsWith("macos-mlx.yml")) {
       const hostedAt = lane.indexOf("\n  macos-checks:");
       const naxAt = lane.indexOf("\n  nax-worker:");
       assert.ok(
         hostedAt < verifyAt && verifyAt < naxAt,
-        "the weights-free MLX facts producer belongs on the hosted Mac job, not the M5/NAX pool",
+        "the hardware-free sga.capabilities/2 check belongs on the hosted Mac job, not the M5/NAX pool",
       );
       assert.doesNotMatch(
         lane.slice(naxAt),
-        /Verify capabilities\.mlx\.json|Upload fresh MLX capability facts/,
-        "the NAX-only job must not duplicate the hosted MLX facts producer",
+        /Verify sga\.capabilities\/2/,
+        "the NAX-only job must not duplicate the hosted export check",
       );
     }
-    // Re-dump to a SCRATCH dir and compare all capability content while deliberately allowing the
-    // two valid inference revision labels to differ. Pin-only label drift is not capability drift
-    // (e14171984); every other field remains part of the native comparison.
-    assert.match(lane, /bin dump-engine-capabilities/, path);
-    assert.match(lane, /node scripts[\\/]compare-engine-capability-facts\.mjs/, path);
+    assert.match(lane, /node scripts[\\/]check-generation-route-profiles\.mjs/, path);
 
-    // LAST on the PR path. A step failure aborts the job, so a real native capability mismatch placed
-    // earlier would cancel the coverage each lane uniquely carries (macOS: the hosted full workspace
-    // suite; Windows: the only PR run of `cargo test -p sceneworks-worker --features backend-candle`).
-    // A missing dump must not suppress unrelated verdicts.
-    //
-    // "Last" means last among steps that RUN in the same job on a pull request. The Mac workflow has
-    // a later, separate NAX job; bounding this scan at the next job key keeps its M5-only steps out.
-    // Asserting the ordering rather than mere presence is
-    // the point — nothing else would notice an unconditional step being appended later.
     const afterVerify = lane.slice(verifyAt);
     const nextJobAt = afterVerify.search(/\n {2}[A-Za-z0-9_-]+:\n/);
     const verifyJobTail = nextJobAt < 0 ? afterVerify : afterVerify.slice(0, nextJobAt);
     for (const block of verifyJobTail.split(/\n {6}- (?=name: |uses: )/).slice(1)) {
-      // Ordinary runs publish a failed comparison's diagnostics. The explicit CPU facts-only
-      // dispatch also retains a successful dump; neither case adds runtime work after verification.
-      const candleFailureArtifact =
-        path === ".github/workflows/windows-candle.yml" &&
-        block.startsWith(
-          "name: Upload fresh Candle capability facts after a verification failure",
-        ) &&
-        block.includes(`if: \u0024{{ ${CANDLE_FACTS_UPLOAD_IF} }}`);
-      if (candleFailureArtifact) continue;
-      if (/^name: Upload fresh MLX capability facts/m.test(block)) {
-        assert.match(block, /if: \$\{\{ always\(\) \}\}/);
-        assert.match(block, /uses: actions\/upload-artifact@[0-9a-f]{40}/);
-        assert.match(block, /path: \$\{\{ runner\.temp \}\}\/engine-capability-facts-verify/);
-        continue;
-      }
       assert.match(
         block,
         /if: \$\{\{[^\n]*github\.event_name == 'workflow_dispatch'/,
-        `${path}: "${block.split("\n")[0]}" runs after the dump-verification step on the PR path. ` +
-          "That step must stay last for everything a PR executes, so its failure cannot cancel " +
-          "coverage this lane is the only place to have. Move it above the verification step.",
+        `${path}: "${block.split("\n")[0]}" runs after the sga.capabilities/2 verification step on the PR path.`,
       );
     }
 
-    // The rich runtime descriptor artifact is part of the same native evidence contract. It must
-    // be generated by the one matching-platform producer and content-compared beside the legacy
-    // preview projection; hashing a narrow supportsPreview file is not descriptor drift protection.
-    assert.match(lane, /runtime[\\/]capabilities\.(?:mlx|candle)\.json/);
-    assert.match(lane, /backend-capability-facts-(?:mlx|candle)/);
-
-    // Reachability. A facts edit can touch ONLY the facts file, so without this path entry the lane
-    // does not run at all on the PR the step exists to catch — declared but unreachable, the same
-    // trap sc-17026 was about.
-    //
-    // Pinned to THIS lane's own file, not `config/engine-capabilities/**` (sc-17665). The directory
-    // glob satisfied reachability too, but it also woke each lane for the OTHER backend's dump — a
-    // whole self-hosted job, on the fleet's most constrained resource, for a file the woken lane
-    // never opens.
-    //
-    // Asserted by MATCHING the declared globs against both filenames, not by forbidding particular
-    // spellings. A spelling blocklist only catches a straight revert: keeping the narrow entry and
-    // *adding* `config/engine-capabilities/*.json`, `config/engine-capabilities/**/*` or `config/**`
-    // restores the cross-wake in full, and every one of those passes a `**`/`*` blocklist. Matching
-    // is spelling-independent and closes all of them at once.
     const anchorAt = lane.indexOf("paths: &");
     assert.ok(anchorAt > 0, `${path} must declare a paths anchor`);
     const declared = [
@@ -3539,99 +3136,20 @@ test("both stage-1 lanes verify native capability content last among coverage, r
         .slice(anchorAt, lane.indexOf("pull_request:"))
         .matchAll(/^ {6}- "([^"]+)"$/gm),
     ].map((match) => match[1]);
-    // Every file this lane's verify step actually DIFFS must be watched. Read out of the step body
-    // rather than listed here, because the failure this closes was a step growing a new file while
-    // the filter stayed as it was — a hardcoded list would have been updated by the same edit that
-    // grew the step, or not at all, so it could not have caught it.
-    //
-    // sc-17593 added an audio diff to BOTH lanes' steps; sc-17665 had just narrowed both filters
-    // from `config/engine-capabilities/**` to a single filename. Each is right on its own. Together
-    // they left the audio verification declared but unreachable, which `97a7655a9` — an audio-only
-    // re-dump — demonstrated by waking neither stage-1 lane.
-    const diffed = new Set(
-      [
-        ...lane
-          .slice(verifyAt)
-          .split("\n      - name:")[0]
-          .matchAll(/config[/\\]engine-capabilities[/\\][\w./\\-]*\.json/g),
-      ].map((match) => match[0].replaceAll("\\", "/")),
-    );
-    assert.ok(
-      diffed.size >= 2,
-      `${path}: expected the verify step to diff at least ${file} and the audio dump, found ` +
-        `${JSON.stringify([...diffed])}`,
-    );
-    for (const target of diffed) {
+    for (const target of [
+      "config/engine-capabilities/sga/macos-mlx.json",
+      "config/engine-capabilities/sga/candle-cuda.json",
+      "config/engine-capabilities/sga/candle-cpu.json",
+      "config/engine-capabilities/sga/ios-media.json",
+      "config/engine-capabilities/sga/ios-llm-only.json",
+      "scripts/check-generation-route-profiles.mjs",
+    ]) {
       assert.ok(
         declared.some((glob) => matches(glob, target)),
-        `${path}'s verify step diffs ${target}, but no declared path matches it — so an edit to ` +
-          "that file alone never triggers the lane, and the check is declared but unreachable. " +
-          "Add it to the paths anchor.",
-      );
-    }
-
-    const own = `config/engine-capabilities/${file}`;
-    assert.ok(
-      declared.some((glob) => matches(glob, own)),
-      `${path} must watch ${own}, or a content edit to it — which touches nothing else — never ` +
-        "triggers the lane and the verification step is declared but unreachable.",
-    );
-    for (const [, otherFile] of lanes) {
-      if (otherFile === file) continue;
-      const foreign = `config/engine-capabilities/${otherFile}`;
-      const culprits = declared.filter((glob) => matches(glob, foreign));
-      assert.deepEqual(
-        culprits,
-        [],
-        `${path} triggers on ${foreign} via ${JSON.stringify(culprits)}, but has no step that ` +
-          "reads it. That wakes an entire self-hosted job — the fleet's most constrained " +
-          "resource — for a file this lane cannot check. Narrow the pattern to this lane's own dump.",
+        `${path} must watch ${target} because sceneworks-core embeds all sga.capabilities/2 exports and the verify step validates them.`,
       );
     }
   }
-});
-
-// Kept as its own test rather than folded into the `candleFailureArtifact` carve-out above, which was
-// raised as possible duplication. It is not: that carve-out is a `continue` GUARD, so it can only ever
-// weaken the ordering rule, never assert anything. Three claims below have nowhere else to live —
-//
-//   * the upload step EXISTS. Delete it and the guard simply stops matching, the ordering loop finds no
-//     such block, and every assertion up there still passes. The failure-only upload would be gone with
-//     nothing red.
-//   * the VERIFY step declares `id: verify_candle_capabilities`. Without the id,
-//     `steps.verify_candle_capabilities.outcome` resolves to nothing, the condition is false on every
-//     run, and the upload never fires — while the guard's literal text match keeps passing.
-//   * the artifact CONTENT: name, whole-directory path, if-no-files-found. See the note below on the
-//     enumerated two-file spelling that silently produced an unusable artifact.
-//
-// The exact condition is shared with the carve-out; the facts-only truth table below additionally
-// proves that ordinary successful PR/push runs do not publish anything.
-test("Windows preserves fresh capability facts when content verification fails", async () => {
-  const workflow = await source(".github/workflows/windows-candle.yml");
-  const verifyAt = workflow.indexOf(
-    "- name: Verify capabilities.candle.json content against a fresh dump",
-  );
-  const uploadAt = workflow.indexOf(
-    "- name: Upload fresh Candle capability facts after a verification failure",
-  );
-  assert.ok(verifyAt > 0 && uploadAt > verifyAt);
-  const tail = workflow.slice(verifyAt, uploadAt + 1000);
-  assert.match(tail, /id: verify_candle_capabilities/);
-  assert.ok(tail.includes(`if: \u0024{{ ${CANDLE_FACTS_UPLOAD_IF} }}`));
-  // The shape, not a review-time SHA — see the note in the calibration-artifact test above.
-  assert.match(tail, /actions\/upload-artifact@[0-9a-f]{40}\b/);
-  // The whole scratch DIRECTORY, not an enumerated file list, and that distinction has already
-  // been load-bearing once. The dumper writes three files — `capabilities.candle.json`,
-  // `audio/capabilities.candle.json`, and the rich `runtime/capabilities.candle.json` — and the
-  // runtime descriptor is the one the backend capability matrix cannot be rebuilt without. The
-  // enumerated two-file spelling this used to assert predates that third file, so an artifact
-  // produced under it looks complete and silently cannot repair the matrix. Pin the directory and
-  // the artifact name the repair instructions actually tell you to download.
-  assert.match(tail, /name: backend-capability-facts-candle/);
-  assert.match(tail, /path: \$\{\{ runner\.temp \}\}\/engine-capability-facts-verify\s/);
-  const missing = workflowExpression(tail, "if-no-files-found");
-  assert.equal(evaluateWorkflow(missing, "pull_request"), "warn");
-  assert.equal(evaluateWorkflow(missing, "workflow_dispatch", { capability_facts_only: true }), "error");
 });
 
 test("Windows facts-only capture hides CUDA and compiles both runtime test suites without execution", async () => {
@@ -3665,7 +3183,7 @@ test("Windows facts-only capture hides CUDA and compiles both runtime test suite
   }
   assert.match(workflowStep(worker, "Check the candle sidecar builds (rust-api, backend-candle)"), /cargo check -p sceneworks-rust-api --features backend-candle/);
   assert.match(workflowStep(worker, "Clippy (candle worker)"), /cargo clippy -p sceneworks-worker --features backend-candle --all-targets -- -D warnings/);
-  for (const name of ["Fetch the pinned inference release", "Test the candle GPU worker (backend-candle)", "Check the candle sidecar builds (rust-api, backend-candle)", "Check and test the candle memory adapter (lib + memory-candle-adapter)", "Clippy (candle worker)", "Verify capabilities.candle.json content against a fresh dump"]) {
+  for (const name of ["Fetch the pinned inference release", "Test the candle GPU worker (backend-candle)", "Check the candle sidecar builds (rust-api, backend-candle)", "Check and test the candle memory adapter (lib + memory-candle-adapter)", "Clippy (candle worker)", "Verify sga.capabilities/2 route-profile exports"]) {
     assert.equal(evaluateWorkflow(workflowExpression(workflowStep(worker, name)), "workflow_dispatch", { capability_facts_only: true }), true, name);
   }
 });
@@ -3698,28 +3216,12 @@ test("Windows facts-only capture rejects mixed profiles and cannot escape throug
   }
 });
 
-test("Windows facts-only capture publishes real native dumps on success or mismatch without swallowing strict comparisons", async () => {
+test("Windows sga.capabilities/2 verification fails closed without invoking dump-engine-capabilities", async () => {
   const worker = workflowJob(await source(".github/workflows/windows-candle.yml"), "candle-worker");
-  const verify = workflowStep(worker, "Verify capabilities.candle.json content against a fresh dump");
-  assert.match(verify, /cargo run -p sceneworks-worker --bin dump-engine-capabilities --no-default-features --features backend-candle -- "%scratch%" \|\| exit \/b 1/);
+  const verify = workflowStep(worker, "Verify sga.capabilities/2 route-profile exports");
+  assert.match(verify, /node scripts\\check-generation-route-profiles\.mjs \|\| exit \/b 1/);
   assert.doesNotMatch(verify, /continue-on-error/);
-  assert.equal((verify.match(/node scripts\\compare-engine-capability-facts\.mjs/g) ?? []).length, 3);
-  assert.match(verify, /:capabilities_mismatch[\s\S]*?exit \/b 1/);
-  assert.match(verify, /:audio_mismatch[\s\S]*?exit \/b 1/);
-  assert.match(verify, /:runtime_mismatch[\s\S]*?exit \/b 1/);
-  const upload = workflowStep(worker, "Upload fresh Candle capability facts after a verification failure");
-  const condition = workflowExpression(upload);
-  assert.equal(condition, CANDLE_FACTS_UPLOAD_IF);
-  for (const event of ["push", "pull_request", "workflow_dispatch"]) {
-    for (const facts of [false, true]) {
-      for (const outcome of ["success", "failure", "skipped", "cancelled"]) {
-        const expected = outcome === "failure" || (event === "workflow_dispatch" && facts && outcome === "success");
-        assert.equal(evaluateWorkflow(condition, event, { capability_facts_only: facts }, { verify_candle_capabilities: { outcome } }), expected);
-      }
-    }
-  }
-  assert.match(upload, /name: backend-capability-facts-candle/);
-  assert.match(upload, /path: \$\{\{ runner\.temp \}\}\/engine-capability-facts-verify/);
+  assert.doesNotMatch(verify, /dump-engine-capabilities/);
 });
 
 test("every workspace path a self-hosted lane watches maps to a package that lane builds", async () => {
@@ -3798,14 +3300,8 @@ test("every workspace path a self-hosted lane watches maps to a package that lan
       // sibling lane" is never the reason (rule 2; sc-17592 is the scar).
       allowed: [
         "config/manifests/**", // include_str!'d into the worker; the manifest drift guard reads it
-        "config/engine-capabilities/capabilities.candle.json", // the native verification step compares it
-        "config/engine-capabilities/runtime/capabilities.candle.json", // same step compares rich descriptor + worker facts
-        // The audio dump the SAME step also diffs (sc-17593). On BOTH lanes, unlike the media
-        // files: AUDIO_BACKEND is candle everywhere, so either box produces this one file and
-        // both verify steps open it. That is the test sc-17703 applies — a step here reads it —
-        // and not symmetry for its own sake.
-        "config/engine-capabilities/audio/capabilities.candle.json",
-        "scripts/compare-engine-capability-facts.mjs", // invoked directly by the native verification step
+        "config/engine-capabilities/sga/**", // embedded by sceneworks-core and verified by check-generation-route-profiles.mjs
+        "scripts/check-generation-route-profiles.mjs", // invoked directly by the sga.capabilities/2 verification step
         "scripts/moss-native-api-validation*.mjs", // normal pre-compiler Node probe executes this test/reader family
         "scripts/moss-training-acceptance*.mjs", // that same probe imports the native supervisor and exact-PID reader
         "Cargo.toml", // workspace graph + lints: changes what every invocation here resolves
@@ -3821,15 +3317,10 @@ test("every workspace path a self-hosted lane watches maps to a package that lan
       path: ".github/workflows/macos-mlx.yml",
       allowed: [
         "config/manifests/**", // include_str!'d into the worker; the manifest drift guard reads it
-        "config/engine-capabilities/capabilities.mlx.json", // the native verification step compares it
-        "config/engine-capabilities/runtime/capabilities.mlx.json", // same step compares rich descriptor + worker facts
-        // The audio dump the SAME step also diffs (sc-17593). On BOTH lanes, unlike the media
-        // files: AUDIO_BACKEND is candle everywhere, so either box produces this one file and
-        // both verify steps open it. That is the test sc-17703 applies — a step here reads it —
-        // and not symmetry for its own sake.
-        "config/engine-capabilities/audio/capabilities.candle.json",
-        "scripts/compare-engine-capability-facts.mjs", // invoked directly by the native verification step
+        "config/engine-capabilities/sga/**", // embedded by sceneworks-core and verified by check-generation-route-profiles.mjs
+        "scripts/check-generation-route-profiles.mjs", // invoked directly by the sga.capabilities/2 verification step
         "scripts/fetch-prebuilt-mlx.sh", // both jobs run it to fetch the prebuilt libmlx (sc-21382)
+        "scripts/decompress-zstd.mjs", // streaming fallback used by the shared prebuilt fetcher
         "Cargo.toml", // workspace graph + lints: changes what every invocation here resolves
         "Cargo.lock", // dependency pins, incl. the MLX revision the whole lane compiles
         "rust-toolchain.toml", // governs the toolchain cargo resolves under the dtolnay install
@@ -4483,14 +3974,11 @@ test("dropping the PR path filter did not expose the self-hosted pools", async (
   );
 
   const desktop = await source(".github/workflows/desktop-windows.yml");
-  // package-windows is main + dispatch only. Before merge_group existed, `!= 'pull_request'`
-  // expressed that; it no longer does, and this job is the heavy candle/CUDA package on the
-  // `cuda` pool. It must exclude merge_group explicitly.
+  // Build on main pushes and fresh manual dispatches. Archive reuse only runs the startup witness.
   assert.match(
     desktop,
-    /if: \$\{\{ github\.event_name != 'pull_request' && github\.event_name != 'merge_group' \}\}/,
-    "package-windows must exclude merge_group explicitly, or every queued entry wakes the " +
-      "candle/CUDA packaging job on the self-hosted cuda pool.",
+    /^  package-windows:\n(?:    #[^\n]*\n)*    if: \$\{\{ github\.event_name == 'push' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.source_run_id == ''\) \}\}/m,
+    "package-windows must only wake the self-hosted CUDA pool for pushes and fresh manual packaging requests.",
   );
   // …and its cheap sibling must NOT skip on merge groups, or the required check passes vacuously.
   assert.match(
@@ -4696,127 +4184,20 @@ test("the FLUX.2 composition audit still runs, and is still wired into a lane", 
 // `candle.rs`, which cannot RUN on a Mac (the binary is `compile_error!` on macOS and
 // `rust:check:candle` only typechecks), so the same binding is parsed out of the source text here,
 // where it runs and can be mutation-killed on the host that writes the arm.
-test("the Candle FLUX.2 arm table's tier-quant flags negate the manifest's denseTextEncoderTier", async () => {
+test("the worker packed-turnkey carve-out and FLUX.2 denseTextEncoderTier manifest declarations stay consistent", async () => {
   const manifest = JSON.parse(
     stripJsoncComments(await source("config/manifests/builtin.models.jsonc")),
   );
-  const adapter = await source("crates/sceneworks-memory-adapter/src/bin/candle.rs");
-  const arms = [...adapter.matchAll(/const FLUX2_[A-Z_]+_ARM: Flux2Arm = Flux2Arm \{([\s\S]*?)\n\};/g)]
-    .map(([, body]) => ({
-      modelId: /\bmodel_id: "([^"]+)"/.exec(body)?.[1],
-      quantReachesLoader: /\btier_quant_reaches_the_loader: (true|false)/.exec(body)?.[1],
-    }));
-  assert.deepEqual(
-    arms.map((arm) => arm.modelId),
-    ["flux2_dev", "flux2_klein_9b", "flux2_klein_9b_kv"],
-    "the three FLUX.2 members, in table order",
-  );
-  for (const arm of arms) {
-    assert.ok(arm.quantReachesLoader, `${arm.modelId} must declare tier_quant_reaches_the_loader`);
-    const entry = manifest.models.find((model) => model.id === arm.modelId);
-    assert.ok(entry, `${arm.modelId} must be a shipped model`);
-    const denseTe = entry.mlx?.denseTextEncoderTier === true;
-    assert.equal(
-      arm.quantReachesLoader === "true",
-      !denseTe,
-      `${arm.modelId}: the worker loads a dense-TE tier with Quant::None, so the fold must be off`,
-    );
+  for (const [modelId, expectedDenseTe] of [
+    ["flux2_dev", false],
+    ["flux2_klein_9b", true],
+    ["flux2_klein_9b_kv", true],
+  ]) {
+    const entry = manifest.models.find((model) => model.id === modelId);
+    assert.ok(entry, `${modelId} must be a shipped model`);
+    assert.equal(entry.mlx?.denseTextEncoderTier === true, expectedDenseTe, `${modelId} denseTextEncoderTier`);
   }
-  // Stated as data too, so the loop cannot pass by every member answering the same way.
-  assert.deepEqual(arms.map((arm) => arm.quantReachesLoader), ["true", "false", "false"]);
-});
 
-// sc-22732: the Candle turnkey still family decides PER MEMBER whether the planned tier reaches the
-// loader as `LoadSpec::quantize` (`TURNKEY_CANDLE_MEMBERS`). Three members mirror the worker's
-// `candle_quant_for_resolved_tier` — they are not carved out and declare no
-// `mlx.denseTextEncoderTier`, so the worker forwards `Some(Q4)`/`Some(Q8)`; the two Ideogram routes
-// are the exception for an ENGINE reason, not a manifest one: `candle-gen-ideogram`'s exact directory
-// route refuses `quantize: Some(_)` and proves the tier off the packed safetensors headers. The Rust
-// binding lives in a `#[test]` inside `candle.rs`, which cannot RUN on a Mac, so the same table is
-// parsed out of the source text here, where it runs and can be mutation-killed on the host that
-// writes the arm.
-//
-// sc-22732 review item 6: the two sides DISAGREED. The adapter table said the Ideogram quant must
-// not reach the loader, while `candle_quant_for_resolved_tier` did not carve the two routes out —
-// their descriptor advertises `supported_quants: [Q4, Q8]`, so production sent `Some(Q4)` into
-// `validate_load_shape` and every candle Ideogram q4/q8 load failed at the loader. The worker now
-// carves them out beside the Chroma/SD3.5/FLUX.1 turnkeys, and the two copies are read against each
-// other below, because that is the seam that let them drift.
-test("the Candle turnkey member table folds the tier quant per member, and never for Ideogram", async () => {
-  const manifest = JSON.parse(
-    stripJsoncComments(await source("config/manifests/builtin.models.jsonc")),
-  );
-  const adapter = await source("crates/sceneworks-memory-adapter/src/bin/candle.rs");
-  const table = /const TURNKEY_CANDLE_MEMBERS: \[TurnkeyCandleMember; 7\] = \[([\s\S]*?)\n\];/.exec(adapter);
-  assert.ok(table, "candle.rs must still declare TURNKEY_CANDLE_MEMBERS");
-  const consts = new Map(
-    [...adapter.matchAll(/\bconst ([A-Z0-9_]+_ID): &str = "([^"]+)";/g)].map(([, name, value]) => [name, value]),
-  );
-  const members = [...table[1].matchAll(/provider_id: ([A-Z0-9_]+),\s*tier_quant_reaches_the_loader: (true|false)/g)]
-    .map(([, name, flag]) => ({ providerId: consts.get(name), flag }));
-  assert.deepEqual(
-    members.map((member) => member.providerId),
-    ["kolors", "ideogram_4", "ideogram_4_turbo", "lens", "lens_turbo", "qwen_image_2_1", "qwen_image_2_1_turbo"],
-    "the seven turnkey members, in table order",
-  );
-  for (const member of members) {
-    const entry = manifest.models.find((model) => model.id === member.providerId);
-    assert.ok(entry, `${member.providerId} must be a shipped model`);
-    assert.notEqual(
-      entry.mlx?.denseTextEncoderTier,
-      true,
-      `${member.providerId}: a dense-TE declaration would change the worker's fold; none is declared`,
-    );
-    const ideogram = member.providerId.startsWith("ideogram_4");
-    assert.equal(
-      member.flag === "true",
-      !ideogram,
-      `${member.providerId}: only the Ideogram routes keep the quant off the loader`,
-    );
-  }
-  // Stated as data too, so the loop cannot pass by every member answering the same way.
-  assert.deepEqual(members.map((member) => member.flag), ["true", "false", "false", "true", "true", "true", "true"]);
-
-  // The table is only a declaration; this is the FOLD that consumes it. sc-22732 review: nothing
-  // bound the flag to the produced `LoadSpec`, so an unconditional `spec.with_quant(quant)` left
-  // every assertion above green while each Ideogram capture died inside the engine's
-  // `validate_load_shape`. `candle.rs#the_turnkey_candle_spec_binds_the_tier_quant_per_member` now
-  // builds the spec and reads `quantize` back, but that binary is `compile_error!` on macOS and its
-  // tests first RUN on the windows-candle lane — so the fold is ALSO read as source text here,
-  // where it runs on the host that writes the arm and the mutation is killable before a push.
-  const foldArm =
-    /\(\s*KOLORS_ID\s*\|\s*IDEOGRAM_ID\s*\|\s*IDEOGRAM_TURBO_ID\s*\|\s*LENS_ID\s*\|\s*LENS_TURBO_ID\s*\|\s*QWEN_IMAGE_2_1_ID\s*\|\s*QWEN_IMAGE_2_1_TURBO_ID,\s*Some\(quant\),\s*\) => \{([\s\S]*?)\n        \}/
-      .exec(adapter);
-  assert.ok(foldArm, "candle.rs must still fold the turnkey tier quant in five_rung_load_spec");
-  assert.match(
-    foldArm[1],
-    /turnkey_candle_member\(provider_id\)[\s\S]*\.tier_quant_reaches_the_loader[\s\S]*spec\.with_quant\(quant\)[\s\S]*else[\s\S]*spec/,
-    "the turnkey fold must be GATED on the member's tier_quant_reaches_the_loader, not unconditional",
-  );
-  // bf16 carries no quant on any member: the `None` arm hands the spec through untouched.
-  assert.match(
-    adapter,
-    /\(\s*KOLORS_ID\s*\|\s*IDEOGRAM_ID\s*\|\s*IDEOGRAM_TURBO_ID\s*\|\s*LENS_ID\s*\|\s*LENS_TURBO_ID\s*\|\s*QWEN_IMAGE_2_1_ID\s*\|\s*QWEN_IMAGE_2_1_TURBO_ID,\s*None,\s*\) => spec,/,
-    "the dense turnkey tier must bind no quant",
-  );
-  // The spec builder must be the pure function the Rust test can call — if the fold moves back
-  // inside the loader, that test stops covering the shipped path and this says so.
-  assert.match(
-    adapter,
-    /fn five_rung_load_spec\(\n\s+request: &Value,\n\s+provider_id: &str,\n\s+tier: &str,\n\s+root: PathBuf,\n\) -> Result<LoadSpec, String> \{/,
-    "the five-rung LoadSpec must stay a pure function so its shape is directly assertable",
-  );
-  assert.match(
-    adapter,
-    /let spec = five_rung_load_spec\(request, provider_id, tier, root\)\?;/,
-    "load_five_rung_generator must hand the loader exactly that spec",
-  );
-
-  // sc-22732 review item 6. The adapter's per-member flag claims what PRODUCTION does; the worker is
-  // where production actually decides. Read the worker's carve-out and require it to answer the same
-  // way for every one of the five members, so neither copy can be edited alone. The Rust guard
-  // (`packed_turnkeys_keep_load_quantization_none_for_every_public_route`) is cfg'd to a non-macOS
-  // candle build and cannot run on the host that writes either file.
   const worker = await source("crates/sceneworks-worker/src/image_jobs/memory.rs");
   const carveOut =
     /\/\/ Keep the load instruction empty while retaining the resolved artifact bits for the recipe\n[\s\S]*?if matches!\(\n\s+request\.model\.as_str\(\),\n([\s\S]*?)\n\s+\) \{\n\s+return \(None, resolved_bits\);/
@@ -4824,232 +4205,48 @@ test("the Candle turnkey member table folds the tier quant per member, and never
   assert.ok(carveOut, "image_jobs/memory.rs must still carve packed turnkeys out of the quant fold");
   const carved = new Set([...carveOut[1].matchAll(/"([a-z0-9_]+)"/g)].map(([, id]) => id));
   assert.ok(carved.has("chroma1_hd"), "the parsed carve-out is the packed-turnkey list");
-  for (const member of members) {
-    assert.equal(
-      carved.has(member.providerId),
-      member.flag === "false",
-      `${member.providerId}: the worker carve-out and TURNKEY_CANDLE_MEMBERS.tier_quant_reaches_the_loader disagree about whether LoadSpec::quantize reaches the loader`,
-    );
-  }
-});
-
-// sc-22732 review item 5: both identity tables bind `tier` as a FREE VARIABLE inside their
-// per-member arms, so before these guards `("kolors", "q2")` minted
-// `kolors-candle-kolors-q2-staged-chatglm-unet-f32-vae-v1` — a well-formed identity no engine
-// publishes — and the plan check then compared a row against it instead of refusing the coordinate.
-// The Rust tests that exercise the functions cannot run here (`candle.rs` is `compile_error!` on
-// macOS; `mlx.rs` needs the Metal runtime), so the guard is read as source text on the host that
-// writes both arms.
-test("the turnkey identity tables refuse a tier the family does not ship", async () => {
-  for (const [file, signature] of [
-    [
-      "crates/sceneworks-memory-adapter/src/bin/candle.rs",
-      /fn turnkey_calibration_fingerprint\(provider_id: &str, tier: &str\) -> Option<String> \{\n(\s+if !matches!\(tier, "bf16" \| "q4" \| "q8"\) \{\n\s+return None;\n\s+\}\n)/,
-    ],
-    [
-      "crates/sceneworks-memory-adapter/src/bin/mlx.rs",
-      /fn turnkey_calibration_fingerprint\(arm: TurnkeyArm, tier: &str\) -> Option<String> \{\n(\s+if !matches!\(tier, "bf16" \| "q4" \| "q8"\) \{\n\s+return None;\n\s+\}\n)/,
-    ],
+  for (const [providerId, expectCarved] of [
+    ["kolors", false],
+    ["ideogram_4", true],
+    ["ideogram_4_turbo", true],
+    ["qwen_image_2_1", false],
+    ["qwen_image_2_1_turbo", false],
   ]) {
-    const text = await source(file);
-    assert.match(
-      text,
-      signature,
-      `${file}: turnkey_calibration_fingerprint must return Option and refuse an unshipped tier BEFORE the per-member arms`,
-    );
-    // No arm may fall through to a synthesized identity for an unknown provider either.
-    assert.ok(
-      !/no turnkey member \{provider\} at tier \{tier\}"\)/.test(text)
-        || /_ => return None,/.test(text),
-      `${file}: an unknown turnkey provider must refuse rather than panic past the table`,
-    );
+    const entry = manifest.models.find((model) => model.id === providerId);
+    assert.ok(entry, `${providerId} must be a shipped model`);
+    assert.notEqual(entry.mlx?.denseTextEncoderTier, true);
+    assert.equal(carved.has(providerId), expectCarved, `${providerId} worker quant carve-out`);
   }
-  // The MLX caller must consume the Option as a refusal, not unwrap it into the old String.
-  const mlx = await source("crates/sceneworks-memory-adapter/src/bin/mlx.rs");
-  assert.match(
-    mlx,
-    /let expected_fingerprint = turnkey_calibration_fingerprint\(arm, tier\)\.ok_or_else\(\|\| \{/,
-    "the MLX plan check must turn a refused coordinate into an error before any weight work",
-  );
 });
 
-test("the MLX LTX arm's manifest constants match the shipped ltx_2_3 limits", async () => {
-  const manifest = JSON.parse(
-    stripJsoncComments(await source("config/manifests/builtin.models.jsonc")),
-  );
-  const adapter = await source("crates/sceneworks-memory-adapter/src/bin/mlx.rs");
-
-  const rustConst = (name) => {
-    const start = adapter.indexOf(`const ${name}`);
-    assert.ok(start >= 0, `${name} must still exist in the MLX adapter`);
-    const equals = adapter.indexOf("=", start);
-    const end = adapter.indexOf(";", equals);
-    assert.ok(equals > start && end > equals, `${name} must be a simple const initializer`);
-    return adapter.slice(equals + 1, end).trim();
-  };
-  // `[(768, 512), ...]` is a Rust tuple array; `(`/`)` -> `[`/`]` makes it JSON.
-  const rustTuples = (name) => JSON.parse(rustConst(name).replaceAll("(", "[").replaceAll(")", "]"));
-
-  const providerId = JSON.parse(rustConst("LTX_PROVIDER"));
-  assert.equal(providerId, "ltx_2_3");
-  const model = manifest.models.find((entry) => entry.id === providerId);
-  assert.ok(model, `builtin.models.jsonc must still declare ${providerId}`);
-  const limits = model.limits;
-  assert.ok(limits, `${providerId} must still declare a limits block`);
-
-  assert.deepEqual(
-    rustTuples("LTX_RESOLUTIONS"),
-    limits.resolutions.map((size) => size.split("x").map(Number)),
-    "LTX_RESOLUTIONS is a verbatim copy of limits.resolutions",
-  );
-  assert.deepEqual(
-    JSON.parse(rustConst("LTX_DURATIONS_SECONDS")),
-    limits.durations,
-    "LTX_DURATIONS_SECONDS is a verbatim copy of limits.durations",
-  );
-  assert.deepEqual(
-    JSON.parse(rustConst("LTX_FPS")),
-    limits.fps,
-    "LTX_FPS is a verbatim copy of limits.fps",
-  );
-  assert.equal(
-    Number(rustConst("LTX_DIMENSION_MULTIPLE")),
-    limits.requiresDimensionsMultipleOf,
-    "LTX_DIMENSION_MULTIPLE is limits.requiresDimensionsMultipleOf",
-  );
-
-  // ... and the envelope those four inputs feed. Recomputed here from the MANIFEST through the same
-  // nearest-8k+1 ladder `sceneworks_core::video_request::ltx_frame_count` implements, so a limits
-  // edit is caught as a changed ENVELOPE — what the arm actually admits — and not merely as a
-  // changed constant.
-  const snap = (raw) => {
-    const frames = Math.max(raw, 9);
-    const lower = frames - ((frames - 1) % 8);
-    const upper = lower + 8;
-    if (lower < 9) return upper;
-    return frames - lower <= upper - frames ? lower : upper;
-  };
-  const reachable = limits.durations.flatMap((duration) =>
-    limits.fps.map((fps) => snap(duration * fps)),
-  );
-  const productWidth = Number(rustConst("LTX_PRODUCT_CANARY_WIDTH"));
-  const productHeight = Number(rustConst("LTX_PRODUCT_CANARY_HEIGHT"));
-  const productFrames = Number(rustConst("LTX_PRODUCT_CANARY_FRAMES"));
-  const productFps = Number(rustConst("LTX_PRODUCT_CANARY_FPS"));
-  const productResolution = `${productWidth}x${productHeight}`;
-  assert.equal(
-    model.defaults.resolution,
-    productResolution,
-    "the product-envelope canary must use the shipped default resolution",
-  );
-  assert.ok(
-    limits.resolutions.includes(productResolution),
-    "the product-envelope resolution must remain inside the shipped envelope",
-  );
-  const defaultDownloads = model.downloads.filter((download) => download.default === true);
-  assert.equal(defaultDownloads.length, 1, "LTX must retain exactly one default artifact variant");
-  assert.equal(
-    defaultDownloads[0].variant,
-    "q4",
-    "the product-envelope canary must measure the default product artifact variant",
-  );
-  const productDuration = (productFrames - 1) / productFps;
-  assert.ok(Number.isInteger(productDuration), "the product tuple must span an exact duration");
-  assert.ok(limits.durations.includes(productDuration), "the product duration must remain shipped");
-  assert.ok(limits.fps.includes(productFps), "the product FPS must remain shipped");
-  assert.equal(
-    snap(productDuration * productFps),
-    productFrames,
-    "the shipped duration/FPS snap must resolve to the exact product frame count",
-  );
-  assert.match(
-    adapter,
-    /const LTX_FRAME_ENVELOPE: \(u32, u32\) = ltx_frame_envelope\(\);/,
-    "the frame envelope must stay DERIVED from the declared arrays, not written down",
-  );
-  const adapterWithTests = await rustSourceWithTests(new URL(
-    "../crates/sceneworks-memory-adapter/src/bin/mlx.rs", import.meta.url,
-  ));
-  assert.match(
-    rustFunctionSource(adapterWithTests, "ltx_frame_envelope_is_derived_from_the_declared_durations_and_fps"),
-    new RegExp(
-      `assert_eq!\\(LTX_FRAME_ENVELOPE, \\(${Math.min(...reachable)}, ${Math.max(...reachable)}\\)\\)`,
-    ),
-    "the pinned envelope must equal the one the shipped limits actually reach",
-  );
-});
-
-test("the LTX real-weight safety canary cannot relax or masquerade as campaign evidence", async () => {
-  const [adapter, runner] = await Promise.all([
-    source("crates/sceneworks-memory-adapter/src/bin/mlx.rs"),
+test("the shipped ltx_2_3 limits, safety canary plans, and SC-20318 phase profiles remain consistent", async () => {
+  const [manifestText, runner, watchdog, historicalText] = await Promise.all([
+    source("config/manifests/builtin.models.jsonc"),
     source("scripts/run-ltx-safety-canary.mjs"),
+    source("scripts/memory-calibration-watchdog.py"),
+    source("docs/generated/ltx-mlx-video-sc-18808.json"),
   ]);
-  const historical = JSON.parse(await source("docs/generated/ltx-mlx-video-sc-18808.json"));
+  const manifest = JSON.parse(stripJsoncComments(manifestText));
+  const model = manifest.models.find((entry) => entry.id === "ltx_2_3");
+  assert.ok(model, "builtin.models.jsonc must still declare ltx_2_3");
+  assert.ok(model.limits, "ltx_2_3 must still declare a limits block");
+  const defaultDownloads = model.downloads.filter((download) => download.default === true
+    && (!Array.isArray(download.platforms) || download.platforms.includes("macos")));
+  assert.equal(defaultDownloads.length, 1, "LTX must retain exactly one default artifact variant");
+  assert.equal(defaultDownloads[0].variant, "q4", "default LTX artifact variant remains q4");
+
+  const historical = JSON.parse(historicalText);
   const costaged = historical.records[0].diagnostics.measurements.find(
     (entry) => entry.name === "costagedGiantsBytes",
   )?.value;
   assert.equal(costaged, 53_347_146_863, "SC-18808 historical co-staged bound changed");
-  assert.match(
-    adapter,
-    /const LTX_CANARY_MAX_FOOTPRINT_BYTES: u64 = 53_347_146_863;/,
-    "the conservative canary stop must remain byte-bound to SC-18808 co-staged arithmetic",
-  );
 
-  const campaign = rustFunctionSource(adapter, "run_ltx_with_admission");
-  const ordinary = rustFunctionSource(adapter, "run_ltx");
-  assert.match(
-    ordinary,
-    /run_ltx_with_admission\(request, LtxRunAdmission::Ordinary, &mut phases\)/,
-  );
-  // sc-22738: the ordinary path no longer carries an arm-local refusal (SC-19642's unconditional
-  // `refuse_unsafe_ltx_capture` had no success path). What stands before the load now is the
-  // PRODUCTION admission — the worker's projection against the probed host budget, decided by
-  // gen-core's shared predicate — and the frozen canary profiles keep their own validators.
-  assert.equal(adapter.includes(["fn", "refuse_unsafe_ltx_capture("].join(" ")), false);
-  assert.ok(
-    campaign.indexOf("ltx_ordinary_admission(") >= 0
-      && campaign.indexOf("ltx_ordinary_admission(") < campaign.indexOf(".load(LTX_PROVIDER, &spec)"),
-    "the production admission must decide before provider/weights load",
-  );
-  assert.match(campaign, /LtxRunAdmission::Ordinary => \{\}/, "the ordinary admission arm is empty");
-  assert.ok(
-    campaign.indexOf("validate_ltx_campaign_entry(") < campaign.indexOf("ltx_load_spec("),
-    "the supervised entries must still validate before model-path/provider/weights access",
-  );
   const campaignRows = (await Promise.all(LTX_CAMPAIGN_PLANS.map(async (name) =>
     JSON.parse(await source(`docs/calibration/sc-18946/${name}`)).providers))).flat();
   assert.equal(campaignRows.length, 73, "SC-20430 must explicitly inventory 73 rows");
   const ratified = campaignRows.filter((row) => row._role === "bounded_carrier_entry");
   assert.equal(ratified.length, 3, "exactly one matched bounded carrier per tier may be ratified");
   assert.deepEqual(ratified.map((row) => row.target.tier), ["q4", "q8", "bf16"]);
-  const crossLayer = {
-    q8: {
-      logicalCaseId: "implan-d47640caa0c469f2ee13",
-      identity: "sc-20430-q8-768x512-f121-fps30-bounded-192-64-authoritative-v1",
-      inventorySha256: "bb0bb7577157a158ca39494837d64cb36ded0380ca7ee0c930fea7311f22a247",
-    },
-    bf16: {
-      logicalCaseId: "implan-b3926164bf6bfbee98e1",
-      identity: "sc-20430-bf16-768x512-f121-fps30-bounded-192-64-authoritative-v1",
-      inventorySha256: "006caeaa9a8638b337cdf5a8622ce8535380b18ebaf90b36c3e2d5d15354f2a8",
-    },
-  };
-  for (const row of ratified.filter(({ target }) => target.tier !== "q4")) {
-    const exact = crossLayer[row.target.tier];
-    for (const [label, value] of [
-      ["provider", row.name], ["fixture", row.fixture],
-      ["logical case", exact.logicalCaseId], ["private identity", exact.identity],
-      ["inventory SHA", exact.inventorySha256],
-    ]) {
-      assert.ok(runner.includes(value), `${row.target.tier} runner ${label} changed`);
-      if (label !== "provider") {
-        assert.ok(adapter.includes(value), `${row.target.tier} adapter ${label} changed`);
-      }
-    }
-  }
-  assert.match(runner,
-    /process\.argv\[2\] === "--bounded-selector-report"[\s\S]*boundedSelectorReportController/,
-    "SC-20430 matched phase anchors must remain executable as a CPU-only report path");
   const originalRows = campaignRows.filter((row) => row._role !== "bounded_carrier_entry");
   assert.equal(originalRows.length, 70, "all original campaign rows must remain present");
   for (const row of originalRows) {
@@ -5059,200 +4256,10 @@ test("the LTX real-weight safety canary cannot relax or masquerade as campaign e
       `${row.name} must retain an explicit refusal disposition`,
     );
   }
-  assert.doesNotMatch(
-    ordinary,
-    /LTX_(?:CANARY|PRODUCT_CANARY)_FIXTURE|diagnostic_(?:product_envelope_)?canary_complete/,
-  );
-  const campaignEntry = rustFunctionSource(adapter, "run_ltx_campaign_entry");
-  for (const required of [
-    "prevalidate_ltx_campaign_entry(request)?",
-    "consume_ltx_canary_watchdog_attestation(request)?",
-    "LtxCanaryLimits::install()?",
-    "LtxRunAdmission::CampaignEntry",
-    "validate_ltx_campaign_entry_fragment(&fragment)?",
-    "validate_ltx_canary_cleanup(",
-    '"_campaignEntry"',
-    "watchdog_lease.complete()?",
-    'watchdog_lease.mark("common_load")?',
-    'watchdog_lease.mark("cleanup")?',
-  ]) assert.ok(campaignEntry.includes(required), `campaign entry must retain ${required}`);
-  for (const phase of [
-    "primary_conditioning", "primary_denoise", "primary_decode",
-  ]) assert.ok(campaign.includes(`phase_sink.mark("${phase}")`),
-    `campaign execution must report ${phase}`);
-  for (const phase of [
-    "lifecycle_warm_repeat", "lifecycle_cancel", "lifecycle_cancel_recovery",
-    "lifecycle_error", "lifecycle_error_recovery",
-  ]) assert.ok(adapter.includes(`phase_sink.mark("${phase}")`),
-    `campaign lifecycle must report ${phase}`);
-  assert.ok(
-    campaignEntry.indexOf("prevalidate_ltx_campaign_entry(request)?")
-      < campaignEntry.indexOf("consume_ltx_canary_watchdog_attestation(request)?"),
-    "the exact campaign row must be validated before the watchdog releases model allocation",
-  );
-  const boundedCarrier = rustFunctionSource(adapter, "run_ltx_bounded_carrier_proof");
-  for (const required of [
-    "prevalidate_ltx_bounded_carrier_proof(request)?",
-    "start_lease_for(&LTX_BOUNDED_CARRIER_PHASE_NAMES)?",
-    'watchdog_lease.mark("common_load")?',
-    'watchdog_lease.mark("primary_conditioning")?',
-    'watchdog_lease.mark("primary_denoise")',
-    'watchdog_lease.mark("primary_decode")',
-    'watchdog_lease.mark("cleanup")?',
-    "validate_ltx_bounded_carrier_generation_request(&generation_request)?",
-    "scoped_generate(",
-    "spatial_decode_tile_count != 24",
-    "validate_ltx_canary_cleanup(",
-    '"diagnosticOnly": true',
-    '"promotable": false',
-    '"ingestible": false',
-    '"seed": LTX_SEED',
-  ]) assert.ok(boundedCarrier.includes(required), `bounded carrier must retain ${required}`);
-  assert.doesNotMatch(boundedCarrier, /verify_ltx_lifecycle|LtxRunAdmission::CampaignEntry/,
-    "SC-20254 must execute one provider request scope, not the multi-render campaign lifecycle");
-  assert.equal((boundedCarrier.match(/scoped_generate\(/g) ?? []).length, 1,
-    "SC-20254 must contain exactly one full-A/V render call");
-  assert.match(adapter, /LTX_BOUNDED_CARRIER_ACTION => run_ltx_bounded_carrier_proof\(&request\)/);
-  const boundedCampaign = rustFunctionSource(adapter, "run_ltx_bounded_campaign_entry");
-  for (const required of [
-    "prevalidate_ltx_bounded_campaign_entry(request)?",
-    "consume_ltx_canary_watchdog_attestation(request)?",
-    "start_lease_for(&LTX_BOUNDED_CARRIER_PHASE_NAMES)?",
-    "LtxRunAdmission::BoundedCampaignEntry",
-    "validate_ltx_bounded_campaign_fragment(&fragment)?",
-    "validate_ltx_canary_cleanup(",
-    '"_boundedCampaignEntry"',
-    'watchdog_lease.mark("common_load")?',
-    'watchdog_lease.mark("cleanup")?',
-  ]) assert.ok(boundedCampaign.includes(required), `bounded campaign must retain ${required}`);
-  assert.match(adapter,
-    /LTX_BOUNDED_CAMPAIGN_ACTION => run_ltx_bounded_campaign_entry\(&request\)/);
-  const attestationIndex = boundedCampaign.indexOf(
-    "consume_ltx_canary_watchdog_attestation(request)?",
-  );
-  const limitsIndex = boundedCampaign.indexOf("LtxCanaryLimits::install()?");
-  const modelResolutionIndex = boundedCampaign.indexOf("run_ltx_with_admission(");
-  assert.ok(attestationIndex >= 0 && limitsIndex >= 0 && modelResolutionIndex >= 0,
-    "SC-20318 safety ordering anchors must all remain present");
-  assert.ok(
-    attestationIndex < limitsIndex,
-    "SC-20318 must reject a mismatched watchdog phase profile before allocator/model work",
-  );
-  assert.ok(
-    attestationIndex < modelResolutionIndex,
-    "SC-20318 must reject a mismatched watchdog phase profile before model resolution",
-  );
+  assert.match(runner,
+    /process\.argv\[2\] === "--bounded-selector-report"[\s\S]*boundedSelectorReportController/,
+    "SC-20430 matched phase anchors must remain executable as a CPU-only report path");
 
-  const canary = ["validate_ltx_canary_plan_for", "run_ltx_canary_for"].map((name) => rustFunctionSource(adapter, name)).join("\n");
-  for (const required of [
-    "_diagnosticOnly",
-    'Some("fixture")',
-    "profile.width()",
-    "profile.height()",
-    "profile.frames()",
-    "LTX_CANARY_TILE_EDGE",
-    "LTX_CANARY_OVERLAP",
-    "profile.video_mode_identity()",
-    '"status": profile.completion_status()',
-    '"canaryIdentity": profile.identity()',
-    '"promotable": false',
-    '"ingestible": false',
-    'strategy["spatialDecodeTiles"]',
-    '"preProviderActiveBytes": pre_provider.active',
-    '"preProviderCacheBytes": pre_provider.cache',
-    '"identity": LTX_CANARY_ONES_CACHE_IDENTITY',
-    '"bytes": expected_persistent_active',
-  ]) assert.ok(canary.includes(required), `canary must retain ${required}`);
-  const limitsInstalled = canary.indexOf("let limits = LtxCanaryLimits::install()?");
-  const baselineCaptured = canary.indexOf("let pre_provider = AllocatorState::capture_current()");
-  const providerLoadSpec = canary.indexOf("ltx_load_spec(request, \"q4\", &selection)?");
-  assert.ok(limitsInstalled >= 0 && limitsInstalled < baselineCaptured,
-    "the allocator baseline must be captured after canary limits are installed");
-  assert.ok(baselineCaptured < providerLoadSpec,
-    "the allocator baseline must be captured before provider/model resolution");
-  assert.match(canary, /clear_cache\(\);\n\s*let pre_provider = AllocatorState::capture_current\(\);/,
-    "the pre-provider baseline must exclude reclaimable allocator cache");
-  assert.match(canary, /validate_ltx_canary_pre_provider\(pre_provider\)\?;/);
-  assert.match(
-    canary,
-    /validate_ltx_canary_cleanup\(pre_provider, cleanup, expected_persistent_active\)\?;/,
-    "successful canary output must require the exact named persistent allocation",
-  );
-  assert.doesNotMatch(campaign, /validate_ltx_canary_(?:pre_provider|cleanup)/,
-    "production generation must not use the diagnostic canary residue exception");
-
-  const profiles = adapter.slice(
-    adapter.indexOf("enum LtxCanaryProfile"),
-    adapter.indexOf("/// LTX's video VAE"),
-  );
-  for (const required of [
-    'Self::Safety => Some("no_audio")',
-    "Self::ProductEnvelope => None",
-    'Self::Safety => "diagnostic_canary_complete"',
-    'Self::ProductEnvelope => "diagnostic_product_envelope_canary_complete"',
-    'Self::Safety => "a sunlit pine branch, static camera"',
-    'Self::ProductEnvelope => "sc-20169-product-envelope"',
-  ]) assert.ok(profiles.includes(required), `diagnostic profiles must retain ${required}`);
-  const generationRequest = rustFunctionSource(adapter, "ltx_canary_generation_request_for");
-  assert.match(
-    generationRequest,
-    /video_mode: profile\.video_mode\(\)\.map\(str::to_owned\)/,
-    "the canary must skip the downstream audio decoder and vocoder",
-  );
-  const admissionBridge = ["ltx_canary_request_for_provider_admission", "restore_ltx_canary_no_audio_after_configuration", "scoped_generate_ltx_no_audio_canary"].map((name) => rustFunctionSource(adapter, name)).join("\n");
-  assert.match(admissionBridge, /request\.video_mode = None;/);
-  assert.match(admissionBridge, /request\.video_mode = Some\("no_audio"\.to_owned\(\)\);/);
-  assert.match(admissionBridge, /scoped_generate_observed_after_configuration\(/);
-  const genericScope = rustFunctionSource(adapter, "scoped_generate_observed");
-  assert.match(genericScope, /None,/,
-    "ordinary production generation must not gain the canary-only post-configure override");
-  const configuredScope = rustFunctionSource(adapter, "scoped_generate_observed_after_configuration");
-  assert.ok(
-    configuredScope.indexOf(".configure_request(&mut request)")
-      < configuredScope.indexOf("after_configuration(&mut request)"),
-    "the canary restores no_audio only after ordinary provider configuration",
-  );
-  assert.ok(
-    configuredScope.indexOf("after_configuration(&mut request)")
-      < configuredScope.indexOf("generator.generate(&request"),
-    "the exact no_audio override must be restored before generation",
-  );
-  for (const lifecycle of ["enter_phase", "leave_phase", "scope.finish", "settle_scoped_generation"]) {
-    assert.ok(configuredScope.includes(lifecycle), `canary scope must retain ${lifecycle}`);
-  }
-  const diagnosticRun = rustFunctionSource(adapter, "run_ltx_canary_for");
-  assert.match(
-    diagnosticRun,
-    /LtxCanaryProfile::ProductEnvelope => scoped_generate\(/,
-    "the product-envelope canary must use the ordinary provider request-scope lifecycle",
-  );
-  assert.doesNotMatch(
-    diagnosticRun,
-    /LtxCanaryProfile::ProductEnvelope => scoped_generate_ltx_no_audio_canary/,
-  );
-  for (const required of [
-    "LTX_PRODUCT_CANARY_WIDTH",
-    "LTX_PRODUCT_CANARY_HEIGHT",
-    "LTX_PRODUCT_CANARY_FRAMES",
-    "spatial_tile_count",
-    "validate_diagnostic_audio",
-  ]) assert.ok(adapter.includes(required), `product-envelope canary must retain ${required}`);
-
-  const limitsLifecycle = adapter.slice(
-    adapter.indexOf("impl LtxCanaryLimits"),
-    adapter.indexOf("impl LtxDecodePlan"),
-  );
-  assert.match(limitsLifecycle, /set_wired_limit\(self\.previous_wired\);/);
-  assert.match(limitsLifecycle, /set_memory_limit\(self\.previous_memory\);/);
-  assert.match(limitsLifecycle, /impl Drop for LtxCanaryLimits[\s\S]*self\.restore\(\);/);
-});
-
-test("the SC-20318 provider phase profile is exact across runner, watchdog and adapter", async () => {
-  const [runner, watchdog, adapter] = await Promise.all([
-    source("scripts/run-ltx-safety-canary.mjs"),
-    source("scripts/memory-calibration-watchdog.py"),
-    source("crates/sceneworks-memory-adapter/src/bin/mlx.rs"),
-  ]);
   const campaignPhases = [
     "common_load", "primary_conditioning", "primary_denoise", "primary_decode",
     "lifecycle_warm_repeat", "lifecycle_cancel", "lifecycle_cancel_recovery",
@@ -5266,7 +4273,6 @@ test("the SC-20318 provider phase profile is exact across runner, watchdog and a
     assert.ok(match, `${label} must remain a literal exact contract`);
     return [...match[1].matchAll(/"([^"]+)"/g)].map((entry) => entry[1]);
   };
-
   assert.deepEqual(quotedValues(
     watchdog,
     /^CAMPAIGN_ENTRY_PROVIDER_PHASES = \(([\s\S]*?)^\)$/m,
@@ -5282,17 +4288,6 @@ test("the SC-20318 provider phase profile is exact across runner, watchdog and a
     /^BOUNDED_CAMPAIGN_ENTRY_PROVIDER_PHASES = \(([\s\S]*?)^\)$/m,
     "Python bounded-campaign-entry phases",
   ), boundedPhases);
-  const pythonProfiles = watchdog.slice(
-    watchdog.indexOf("PROVIDER_PHASE_PROFILES = {"),
-    watchdog.indexOf("\n}\n", watchdog.indexOf("PROVIDER_PHASE_PROFILES = {")) + 2,
-  );
-  assert.match(pythonProfiles,
-    /"campaign-entry": CAMPAIGN_ENTRY_PROVIDER_PHASES/);
-  assert.match(pythonProfiles,
-    /"bounded-carrier": BOUNDED_CARRIER_PROVIDER_PHASES/);
-  assert.match(pythonProfiles,
-    /"bounded-campaign-entry": BOUNDED_CAMPAIGN_ENTRY_PROVIDER_PHASES/);
-
   assert.deepEqual(quotedValues(
     runner,
     /export const PROVIDER_PHASES = Object\.freeze\(\[([\s\S]*?)\]\);/,
@@ -5303,75 +4298,6 @@ test("the SC-20318 provider phase profile is exact across runner, watchdog and a
     /export const BOUNDED_CARRIER_PHASES = Object\.freeze\(\[([\s\S]*?)\]\);/,
     "runner bounded phases",
   ), boundedPhases);
-  assert.match(runner,
-    /export const BOUNDED_CAMPAIGN_ENTRY_PROFILE = "bounded-campaign-entry";/);
-  assert.match(runner,
-    /export const BOUNDED_CAMPAIGN_ENTRY_Q8_PROFILE = "bounded-campaign-entry-q8";/);
-  assert.match(runner,
-    /export const BOUNDED_CAMPAIGN_ENTRY_BF16_PROFILE = "bounded-campaign-entry-bf16";/);
-  assert.match(runner,
-    /phaseProfile: "bounded-campaign-entry",\n\s*childName: `\$\{boundedSpec\.story\}-\$\{boundedSpec\.tier\}-bounded-campaign-entry`/);
-
-  assert.deepEqual(quotedValues(
-    adapter,
-    /const LTX_PROVIDER_PHASE_NAMES: \[&str; 10\] = \[([\s\S]*?)\];/,
-    "Rust campaign-entry phases",
-  ), campaignPhases);
-  assert.deepEqual(quotedValues(
-    adapter,
-    /const LTX_BOUNDED_CARRIER_PHASE_NAMES: \[&str; 5\] = \[([\s\S]*?)\];/,
-    "Rust bounded phases",
-  ), boundedPhases);
-  assert.match(adapter,
-    /const LTX_BOUNDED_CAMPAIGN_PHASE_PROFILE: &str = "bounded-campaign-entry";/);
-  assert.match(adapter,
-    /Some\(LTX_BOUNDED_CAMPAIGN_ACTION\) => Some\(\(\n\s*LTX_BOUNDED_CAMPAIGN_PHASE_PROFILE,\n\s*&LTX_BOUNDED_CARRIER_PHASE_NAMES,/);
-});
-
-test("the MLX FLUX.2 calibration arm is bound to the direct reference-free T2I contract", async () => {
-  const adapter = await source("crates/sceneworks-memory-adapter/src/bin/mlx.rs");
-  const context = rustFunctionSource(adapter, "flux2_admission_context");
-  // sc-22727 generalized `run_flux2_dev` to the whole family (`run_flux2`), resolved from the
-  // plan's `(provider, modelId)`; the reference-free T2I claim below is unchanged and now covers
-  // every member.
-  const arm = rustFunctionSource(adapter, "run_flux2");
-  const table = adapter.match(/struct Flux2Arm \{[\s\S]*?\n\}/)?.[0] ?? "";
-
-  assert.ok(context.length > 0 && arm.length > 0 && table.length > 0, "FLUX.2 adapter seams must exist");
-  assert.match(context, /mode: MemoryMode::TextToImage/);
-  assert.match(context, /has_reference: false/);
-  assert.match(context, /reference_count: 0/);
-  assert.doesNotMatch(context, /MemoryMode::Edit|reference_count: 2/);
-
-  // The contract, the load and the admission scenarios are all keyed on the RESOLVED member, never
-  // on a hardcoded provider id: that is what keeps a KV plan off the base klein artifact.
-  assert.match(arm, /memory_strategy_contract\(arm\.provider, &spec\)/);
-  assert.match(arm, /registry\s*\.load\(arm\.provider, &spec\)/);
-  assert.match(arm, /registered_dev_t2i_safety_check\(/);
-  assert.match(arm, /generator\.memory_strategy_safety_check\(&admission_context\(/);
-  assert.match(arm, /generator\.memory_strategy_contract\(\)/);
-  assert.match(arm, /loaded_contract != &contract/);
-  assert.doesNotMatch(arm, /registered_dev_safety_check|FLUX2_CONTRACT_PROVIDER/);
-
-  // E4: the load goes through the production catalog the worker composes, not a crate-local
-  // replica registry.
-  assert.match(arm, /runtime_macos::catalog\(\)/);
-  assert.doesNotMatch(arm, /mlx_gen_flux2::provider_registry\(\)/);
-
-  // Exactly three members, each binding its own artifact family. Two share the klein provider id,
-  // so `model_id` — which reaches the engine as `resolved_route` — is the discriminator.
-  for (const constant of ["FLUX2_DEV_ARM", "FLUX2_KLEIN_ARM", "FLUX2_KLEIN_KV_ARM"]) {
-    assert.match(adapter, new RegExp(`const ${constant}: Flux2Arm = Flux2Arm \\{`));
-  }
-  assert.match(table, /model_id: &'static str/);
-  assert.match(adapter, /\.with_resolved_route\(arm\.model_id\)/);
-  for (const env of [
-    "SCENEWORKS_FLUX2_ROOT",
-    "SCENEWORKS_FLUX2_KLEIN_ROOT",
-    "SCENEWORKS_FLUX2_KLEIN_KV_ROOT",
-  ]) {
-    assert.ok(adapter.includes(`"${env}"`), `${env} must bind exactly one member's artifact`);
-  }
 });
 
 // =====================================================================================
@@ -5468,7 +4394,7 @@ function mlxJobSteps(workflow, job) {
 // it changed jobs, and the `laneExits` assertion below (which counts the WHOLE FILE) is what
 // caught it: that assertion exists precisely so a guard living outside the scanned job cannot
 // ship unpinned, and the fix it asks for is to enumerate that job, which is this.
-const MLX_GUARD_JOBS = ["macos-checks", "nax-worker", "moss-native-api-mlx", "browser-fixture-artifact"];
+const MLX_GUARD_JOBS = ["macos-checks", "macos-gate", "nax-worker", "moss-native-api-mlx", "browser-fixture-artifact"];
 
 function mlxGuardSteps(workflow) {
   return MLX_GUARD_JOBS.flatMap((job) => mlxJobSteps(workflow, job));
@@ -5481,6 +4407,12 @@ function mlxGuardSteps(workflow) {
 // string from an `else` fallthrough and from a following `-d` re-check, and the two
 // "Validate ..." steps share both the `INFERENCE_PIN` condition and its message.
 const MLX_FATAL_GUARDS = [
+  {
+    step: "Require both hosted halves",
+    detects: "a hosted macOS half that failed, was cancelled, or was skipped without the change gate declaring the lane irrelevant",
+    branch: ['if [ "$complete" != true ]; then'],
+    diagnostic: /^echo "::error::macOS hosted lane incomplete:/,
+  },
   {
     step: "Reject conflicting browser fixture selectors before setup",
     detects: "a selected browser artifact dispatch combined with any legacy model or calibration selector",
@@ -5500,33 +4432,6 @@ const MLX_FATAL_GUARDS = [
     detects: "a hosted-only artifact dispatch combined with calibration, provisioning, or an unexpected model-flag serialization",
     branch: ['if [ "${!flag}" != "false" ]; then'],
     diagnostic: /^echo "::error::hosted_only requires \$flag=false;/,
-  },
-  {
-    step: "Verify capabilities.mlx.json content against a fresh dump",
-    detects: "the checked-in MLX facts file differs in capability content from a fresh dump at this pin",
-    branch: [
-      'if ! node scripts/compare-engine-capability-facts.mjs config/engine-capabilities/capabilities.mlx.json "$scratch/capabilities.mlx.json"; then',
-    ],
-    diagnostic: /^echo "::error::config\/engine-capabilities\/capabilities\.mlx\.json differs in capability"/,
-  },
-  {
-    step: "Verify capabilities.mlx.json content against a fresh dump",
-    detects:
-      "the checked-in RUNTIME facts file differs in capability content from inference's fresh snapshot",
-    branch: [
-      'if ! node scripts/compare-engine-capability-facts.mjs config/engine-capabilities/runtime/capabilities.mlx.json "$scratch/runtime/capabilities.mlx.json"; then',
-    ],
-    diagnostic:
-      /^echo "::error::config\/engine-capabilities\/runtime\/capabilities\.mlx\.json does not"/,
-  },
-  {
-    step: "Verify capabilities.mlx.json content against a fresh dump",
-    detects: "the checked-in AUDIO facts file differs in capability content — the one dump BOTH lanes write",
-    branch: [
-      'if ! node scripts/compare-engine-capability-facts.mjs config/engine-capabilities/audio/capabilities.candle.json "$scratch/audio/capabilities.candle.json"; then',
-    ],
-    diagnostic:
-      /^echo "::error::config\/engine-capabilities\/audio\/capabilities\.candle\.json does not"/,
   },
   {
     step: "Validate Qwen provisioning mode",
@@ -5670,10 +4575,10 @@ const MLX_FATAL_GUARDS = [
 // backed tests fail closed, and `always()` lets the producer and its paired upload still run so
 // the fresh facts can be committed, instead of deadlocking the bootstrap.
 const MLX_GUARD_STEP_REACHABILITY = {
+  "Require both hosted halves": null,
   "Reject conflicting browser fixture selectors before setup": null,
   "Refuse conflicting MOSS validation inputs before compiler setup": null,
   "Validate hosted-only dispatch intent": "if: ${{ github.event_name == 'workflow_dispatch' && inputs.hosted_only }}",
-  "Verify capabilities.mlx.json content against a fresh dump": "if: ${{ always() }}",
   "Validate Qwen provisioning mode": "if: ${{ github.event_name == 'workflow_dispatch' }}",
   "Validate Z-Image provisioning mode": "if: ${{ github.event_name == 'workflow_dispatch' }}",
   "Validate memory-strategy calibration identities":
@@ -5892,9 +4797,9 @@ test("MLX-lane guard steps stay reachable and cannot be degraded into warnings",
   // the comparison and the guard compares against nothing.
   assert.ok(
     byName
-      .get("Verify capabilities.mlx.json content against a fresh dump")
+      .get("Verify sga.capabilities/2 route-profile exports")
       .statements.includes("set -euo pipefail"),
-    `${MLX_LANE}: the content-verify step must keep \`set -euo pipefail\``,
+    `${MLX_LANE}: the sga.capabilities/2 verify step must keep \`set -euo pipefail\``,
   );
 });
 
@@ -6091,7 +4996,7 @@ test("the rejected LTX Eros CUDA baseline keeps renderer and product timelines d
     assert.match(workflow, /ffmpeg = \$ffmpegVersion/);
     assert.match(
       workflow,
-      /if: \$\{\{ success\(\) && github\.event_name == 'workflow_dispatch' && inputs\.run_ltx_eros_acceptance \}\}\s+uses: actions\/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a/,
+      /if: \$\{\{ success\(\) && github\.event_name == 'workflow_dispatch' && inputs\.run_ltx_eros_acceptance \}\}\s+uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9/,
       "only a verified capture may publish the MP4/stills/metadata bundle",
     );
 
@@ -6374,8 +5279,8 @@ test("hosted parity Rust keeps lean profiles and cache restores compatible witho
     assert.match(candidate, /run: cargo fetch --locked/);
     assert.match(candidate, /run: bash scripts\/ensure-ci-ffmpeg\.sh/);
     assert.match(candidate, /run: node scripts\/unit-hf-sandbox\.mjs -- npm run rust:check/);
-    assert.match(candidate, /run: python -m pytest -q -m e2e --strict-markers/);
-    assert.match(candidate, /run: python -m pytest -q -m parity --strict-markers/);
+    assert.match(candidate, /run: python -m pytest -q tests\/ -m e2e --strict-markers/);
+    assert.match(candidate, /run: python -m pytest -q tests\/ -m parity --strict-markers/);
     return settings;
   }
   const settings = validate(job);

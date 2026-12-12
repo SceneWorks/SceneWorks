@@ -17,11 +17,27 @@ use crate::project_store::{ProjectStoreError, ProjectStoreResult};
 /// use BEGIN IMMEDIATE before reading, since SQLite cannot wait on lock upgrades.
 pub(crate) const SQLITE_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Jobs DB auto-checkpoint interval in WAL pages (4 KiB each): SQLite's default,
+/// stated explicitly so the contract test pins it.
+pub(crate) const JOBS_WAL_AUTOCHECKPOINT_PAGES: u32 = 1000;
+
+/// Size a jobs WAL is truncated back to whenever a checkpoint resets it. Without a
+/// limit SQLite reuses the file from the start but never shrinks it, so one burst
+/// (a multi-MB worker claim rewrite, a retention purge) left a 224 MB WAL behind.
+pub(crate) const JOBS_JOURNAL_SIZE_LIMIT_BYTES: i64 = 64 * 1024 * 1024;
+
 /// Preserve each store's established durability and concurrency policy.
 /// Project (including character, voice and training indexes) keeps SQLite's
 /// rollback journal and default synchronization. Jobs attempts WAL but warns and
-/// continues if unavailable; Catalog requires WAL and uses NORMAL synchronization,
-/// disk-backed temporary sorts and a bounded page cache/checkpoint interval.
+/// continues if unavailable; once in WAL it uses NORMAL synchronization (a power
+/// loss can roll back the last few commits but never corrupts the file — the same
+/// trade the catalog makes), an explicit auto-checkpoint interval, and a
+/// [`JOBS_JOURNAL_SIZE_LIMIT_BYTES`] cap so a WAL inflated by one large burst is
+/// truncated back after its next checkpoint instead of keeping its high-water size
+/// forever. The jobs store also checkpoints with TRUNCATE at startup and
+/// periodically while running (`JobsStore::checkpoint_wal_truncate`). Catalog
+/// requires WAL and uses NORMAL synchronization, disk-backed temporary sorts and a
+/// bounded page cache/checkpoint interval.
 pub(crate) enum Profile<'a> {
     Project,
     Jobs { database_path: &'a Path },
@@ -47,6 +63,15 @@ pub(crate) fn configure_connection(
                 );
             }
             connection.pragma_update(None, "foreign_keys", "on")?;
+            // NORMAL is only crash-safe in WAL mode; a connection left in the
+            // rollback journal by the warning above keeps SQLite's FULL default.
+            let journal_mode: String =
+                connection.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+            if journal_mode.eq_ignore_ascii_case("wal") {
+                connection.pragma_update(None, "synchronous", "normal")?;
+            }
+            connection.pragma_update(None, "wal_autocheckpoint", JOBS_WAL_AUTOCHECKPOINT_PAGES)?;
+            connection.pragma_update(None, "journal_size_limit", JOBS_JOURNAL_SIZE_LIMIT_BYTES)?;
         }
         Profile::Catalog {
             wal_autocheckpoint_pages,
@@ -68,7 +93,39 @@ pub(crate) fn configure_connection(
 
 pub(crate) fn read_json(path: &Path) -> ProjectStoreResult<Value> {
     let payload = fs::read_to_string(path)?;
-    Ok(serde_json::from_str(&payload)?)
+    let value: Value = serde_json::from_str(&payload)?;
+    if !value.is_object() {
+        return Ok(value);
+    }
+    crate::options::upgrade::upgrade(&value, crate::options::upgrade::Carrier::Recipe).map_err(
+        |error| ProjectStoreError::FieldInvalid {
+            field: "options",
+            code: error.code,
+            detail: error.to_string(),
+        },
+    )
+}
+
+/// Read-only history/index readers retain unsupported carriers visibly. Mutation and execution
+/// callers must continue using `read_json`, which refuses rather than rewriting unknown options.
+pub(crate) fn read_json_history(path: &Path) -> ProjectStoreResult<Value> {
+    let payload = fs::read_to_string(path)?;
+    let value = serde_json::from_str(&payload)?;
+    upgrade_history(value)
+}
+
+pub(crate) fn upgrade_history(value: Value) -> ProjectStoreResult<Value> {
+    if !value.is_object() {
+        return Ok(value);
+    }
+    match crate::options::upgrade::upgrade(&value, crate::options::upgrade::Carrier::Recipe) {
+        Ok(upgraded) => Ok(upgraded),
+        Err(error) => {
+            let mut original = value;
+            original["optionsUpgradeError"] = serde_json::to_value(error)?;
+            Ok(original)
+        }
+    }
 }
 
 /// Store-error adapter for the shared neutral filesystem writer.
@@ -117,10 +174,29 @@ pub(crate) fn lock_project_files(project_path: &Path) -> ReentrantMutexGuard<'st
 /// read -> mutate -> write. Same scope caveat as [`lock_project_files`]: it
 /// serializes threads within one process, not separate OS processes.
 pub(crate) fn lock_store_path(path: &Path) -> ReentrantMutexGuard<'static, ()> {
+    project_locks()[store_lock_index(path)].lock()
+}
+
+fn store_lock_index(path: &Path) -> usize {
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
-    let index = (hasher.finish() as usize) % PROJECT_LOCK_STRIPES;
-    project_locks()[index].lock()
+    (hasher.finish() as usize) % PROJECT_LOCK_STRIPES
+}
+
+/// Order by lock stripe rather than path: unrelated paths can share a stripe.
+pub(crate) fn lock_two_project_files(
+    a: &Path,
+    b: &Path,
+) -> (
+    ReentrantMutexGuard<'static, ()>,
+    ReentrantMutexGuard<'static, ()>,
+) {
+    let a = store_lock_index(a);
+    let b = store_lock_index(b);
+    (
+        project_locks()[a.min(b)].lock(),
+        project_locks()[a.max(b)].lock(),
+    )
 }
 
 pub(crate) fn relative_string(root: &Path, path: &Path) -> ProjectStoreResult<String> {
@@ -160,6 +236,25 @@ pub(crate) fn optional_bool(value: &Value, key: &str) -> Option<bool> {
 
 pub(crate) fn optional_u64(value: &Value, key: &str) -> Option<u64> {
     value.get(key).and_then(Value::as_u64)
+}
+
+/// Bind an unsigned quantity to a SQLite integer column.
+///
+/// SQLite integers are signed 64-bit, and rusqlite 0.41 removed the implicit
+/// `u64` `ToSql`/`FromSql` impls rather than keep accepting values it cannot
+/// represent exactly. Every unsigned quantity the stores bind or read through
+/// these helpers (counts, revisions, pixel dimensions, frame rates, durations,
+/// byte sizes) is non-negative by construction, so the boundary converts
+/// explicitly and the narrowing is lossless for every value our own writes
+/// produce. Centralizing the casts here keeps each call site a named
+/// conversion instead of a bare `as`, and one doc comment instead of twenty.
+pub(crate) fn sql_int(value: u64) -> i64 {
+    value as i64
+}
+
+/// Read an unsigned SQLite column. The mirror of [`sql_int`].
+pub(crate) fn unsigned_int(value: i64) -> u64 {
+    value as u64
 }
 
 pub(crate) fn optional_f64(value: &Value, key: &str) -> Option<f64> {
@@ -223,6 +318,52 @@ pub(crate) fn ensure_column(
     Ok(())
 }
 
+/// Copy a regular directory tree, refusing symlinks and Windows reparse points.
+pub fn copy_dir_recursive(source: &Path, destination: &Path) -> ProjectStoreResult<()> {
+    let source_metadata = fs::symlink_metadata(source)?;
+    if crate::safe_path::is_link_or_reparse_point(&source_metadata) || !source_metadata.is_dir() {
+        return Err(ProjectStoreError::BadRequest(
+            "Transfer source must be a regular directory".to_owned(),
+        ));
+    }
+    if fs::symlink_metadata(destination)
+        .is_ok_and(|metadata| crate::safe_path::is_link_or_reparse_point(&metadata))
+    {
+        return Err(ProjectStoreError::BadRequest(
+            "Transfer destination must not be a symlink".to_owned(),
+        ));
+    }
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let source_path = entry.path();
+        let destination_path = destination.join(entry.file_name());
+        if fs::symlink_metadata(&destination_path)
+            .is_ok_and(|metadata| crate::safe_path::is_link_or_reparse_point(&metadata))
+        {
+            return Err(ProjectStoreError::BadRequest(
+                "Transfer destination contains a symlink".to_owned(),
+            ));
+        }
+        let metadata = fs::symlink_metadata(&source_path)?;
+        if crate::safe_path::is_link_or_reparse_point(&metadata) {
+            return Err(ProjectStoreError::BadRequest(
+                "Transfer source contains a symlink".to_owned(),
+            ));
+        }
+        if metadata.is_dir() {
+            copy_dir_recursive(&source_path, &destination_path)?;
+        } else if metadata.is_file() {
+            fs::copy(&source_path, &destination_path)?;
+        } else {
+            return Err(ProjectStoreError::BadRequest(
+                "Transfer source must contain regular files".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{atomic_write, ensure_column, lock_project_files, parse_string_enum, random_hex};
@@ -242,7 +383,7 @@ mod tests {
                 },
                 Some("wal"),
                 Some(1),
-                None,
+                Some(1),
             ),
             (
                 "catalog",
@@ -283,6 +424,20 @@ mod tests {
                     .pragma_query_value(None, pragma, |row| row.get(0))
                     .unwrap();
                 assert_eq!(actual, expected, "{name} {pragma}");
+            }
+            if name == "jobs" {
+                for (pragma, expected) in [
+                    (
+                        "wal_autocheckpoint",
+                        i64::from(super::JOBS_WAL_AUTOCHECKPOINT_PAGES),
+                    ),
+                    ("journal_size_limit", super::JOBS_JOURNAL_SIZE_LIMIT_BYTES),
+                ] {
+                    let actual: i64 = connection
+                        .pragma_query_value(None, pragma, |row| row.get(0))
+                        .unwrap();
+                    assert_eq!(actual, expected, "jobs {pragma}");
+                }
             }
             if name == "catalog" {
                 for (pragma, expected) in [

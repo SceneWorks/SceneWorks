@@ -68,10 +68,10 @@ jobs:
             } >> "${GITHUB_OUTPUT}"
           fi
 
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "20"
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+          node-version: "22"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
@@ -116,6 +116,14 @@ jobs:
           set -euo pipefail
           git fetch --no-tags --depth=1 origin 7090f742a7d2973dc3cc1c144aa8a272cdc293c9
           test "$(git rev-parse 7090f742a7d2973dc3cc1c144aa8a272cdc293c9:Cargo.lock)" = 93b2c6e0634b1493ae8621f85e5154fc25ca2aab
+          # The Krea scoped-acceptance planner test reads the FROZEN baseline catalog (SW-F336 app
+          # 2aa525df) from Git; one more immutable commit, same posture as the fixture above.
+          git fetch --no-tags --depth=1 origin 2aa525dfb2fb1ab889bd6a15f80c0a0cc1df1e2d
+          git cat-file -e 2aa525dfb2fb1ab889bd6a15f80c0a0cc1df1e2d:config/manifests/builtin.models.jsonc
+          # The candidate-only SCAIL tests read the pre-plural catalog and its file inventory.
+          git fetch --no-tags --depth=1 origin 01344e8bad35885d2a4c3ac6a3e5c313810c9267
+          git cat-file -e 01344e8bad35885d2a4c3ac6a3e5c313810c9267:config/manifests/builtin.models.jsonc
+          git cat-file -e 01344e8bad35885d2a4c3ac6a3e5c313810c9267:config/download-pattern-evidence.json
 
       # Do the cheap repository invariants before spending runner time on nvcc.
       # The Dockerfile itself performs the web + embed-web/backend-candle release
@@ -137,7 +145,7 @@ jobs:
           bash scripts/check-gen-core-skew.sh sceneworks-worker --features backend-candle
           bash scripts/check-gen-core-skew.sh sceneworks-rust-api --features embed-web,backend-candle
 
-      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

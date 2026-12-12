@@ -920,10 +920,18 @@ mod stub_fallback_gate {
         value.as_object().expect("object").clone()
     }
 
+    fn image_request(payload: &Map<String, serde_json::Value>) -> ImageRequest {
+        ImageRequest::from_resolved(payload, payload).expect("resolved image request")
+    }
+
+    fn video_request(payload: &Map<String, serde_json::Value>) -> VideoRequest {
+        VideoRequest::from_resolved(payload, payload).expect("resolved video request")
+    }
+
     #[test]
     fn image_engine_model_without_weights_is_a_precise_error_not_a_stub() {
         let (_dir, settings, _environment) = settings_with_empty_data_dir();
-        let request = ImageRequest::from_payload(&object(json!({ "model": "z_image_turbo" })));
+        let request = image_request(&object(json!({ "model": "z_image_turbo" })));
         let gap = mlx_weights_gap(&request, &settings).expect("missing weights flagged");
         assert!(gap.contains("z_image_turbo"), "{gap}");
         assert!(gap.contains("Re-download"), "{gap}");
@@ -932,14 +940,14 @@ mod stub_fallback_gate {
     #[test]
     fn image_non_engine_model_keeps_the_stub_path() {
         let (_dir, settings, _environment) = settings_with_empty_data_dir();
-        let request = ImageRequest::from_payload(&object(json!({ "model": "base-model" })));
+        let request = image_request(&object(json!({ "model": "base-model" })));
         assert_eq!(mlx_weights_gap(&request, &settings), None);
     }
 
     #[test]
     fn image_explicit_model_path_resolves_and_passes_the_gate() {
         let (dir, settings, _environment) = settings_with_empty_data_dir();
-        let request = ImageRequest::from_payload(&object(json!({
+        let request = image_request(&object(json!({
             "model": "z_image_turbo",
             "advanced": { "modelPath": dir.path().to_string_lossy() },
         })));
@@ -950,7 +958,7 @@ mod stub_fallback_gate {
     fn image_explicit_model_path_outside_data_dir_is_rejected() {
         let (_dir, settings, _environment) = settings_with_empty_data_dir();
         let outside = tempdir().expect("outside tempdir");
-        let request = ImageRequest::from_payload(&object(json!({
+        let request = image_request(&object(json!({
             "model": "z_image_turbo",
             "advanced": { "modelPath": outside.path().to_string_lossy() },
         })));
@@ -962,7 +970,7 @@ mod stub_fallback_gate {
     #[test]
     fn video_engine_model_without_weights_is_a_precise_error_not_a_stub() {
         let (_dir, settings, _environment) = settings_with_empty_data_dir();
-        let request = VideoRequest::from_payload(&object(json!({ "model": "wan_2_2_i2v_14b" })));
+        let request = video_request(&object(json!({ "model": "wan_2_2_i2v_14b" })));
         let error = ensure_video_engine_weights(&request, &settings)
             .expect_err("missing Wan weights flagged");
         assert!(
@@ -974,7 +982,7 @@ mod stub_fallback_gate {
     #[test]
     fn video_svd_without_source_asset_is_an_invalid_payload_error() {
         let (_dir, settings, _environment) = settings_with_empty_data_dir();
-        let request = VideoRequest::from_payload(&object(json!({ "model": "svd" })));
+        let request = video_request(&object(json!({ "model": "svd" })));
         let error = ensure_video_engine_weights(&request, &settings)
             .expect_err("svd without a source image flagged");
         assert!(error.to_string().contains("source image"), "{error}");
@@ -983,7 +991,7 @@ mod stub_fallback_gate {
     #[test]
     fn video_non_engine_model_keeps_the_stub_path() {
         let (_dir, settings, _environment) = settings_with_empty_data_dir();
-        let request = VideoRequest::from_payload(&object(json!({ "model": "stub-model" })));
+        let request = video_request(&object(json!({ "model": "stub-model" })));
         ensure_video_engine_weights(&request, &settings).expect("non-engine model passes");
     }
 }
@@ -1402,6 +1410,53 @@ async fn heartbeat_while_blocking_keeps_worker_live_through_a_long_pass() {
     );
 }
 
+/// A resumed multi-shard download verifies each already-present shard with its own
+/// `heartbeat_while_blocking` call, back to back. Each shard of a Wan2.2 14B snapshot hashed in ~3s,
+/// under the 5-15s heartbeat interval; when every call restarted its own clock and skipped the
+/// immediate tick, none of them ever fired, so the job posted "Verifying ... integrity" progress
+/// every 3s while sending no heartbeat, and the stale sweep interrupted it exactly 90s after its
+/// claim (job_85aafcb0..., 4 attempts). The cadence must carry across calls: a run of sub-interval
+/// tasks that together outlast one interval has to heartbeat.
+#[tokio::test]
+async fn heartbeat_while_blocking_keeps_cadence_across_back_to_back_short_tasks() {
+    let (base_url, beats) = spawn_heartbeat_counting_stub().await;
+    let mut settings = test_settings(base_url.clone(), None);
+    settings.api_url = base_url;
+    settings.heartbeat_seconds = 5; // progress_report_interval floor
+    // The last-sent clock is process-wide per worker id; keep this test's clock its own.
+    settings.worker_id = "worker-back-to-back-verify".to_owned();
+    let api = ApiClient::new(&settings);
+
+    // The worker's own heartbeat (claim / last progress tick) starts the cadence.
+    crate::heartbeat(
+        &api,
+        &settings,
+        sceneworks_core::contracts::WorkerStatus::Busy,
+        Some("job-1"),
+    )
+        .await
+        .expect("seed heartbeat posts");
+    let seeded = beats.load(Ordering::SeqCst);
+
+    // Five ~1.3s shard hashes: each is well under the 5s interval, together ~6.5s.
+    for _ in 0..5 {
+        let task = tokio::task::spawn_blocking(|| {
+            std::thread::sleep(Duration::from_millis(1_300));
+            Ok::<(), WorkerError>(())
+        });
+        heartbeat_while_blocking(&api, &settings, "job-1", "test shard verify", task)
+            .await
+            .expect("each shard verify returns its Ok result");
+    }
+
+    assert!(
+        beats.load(Ordering::SeqCst) > seeded,
+        "a run of sub-interval verifies outlasting one interval must heartbeat (got {} after the \
+         seed's {seeded})",
+        beats.load(Ordering::SeqCst)
+    );
+}
+
 /// A managed model import's staging copy is one checkpoint-sized await with no progress of its own.
 /// Run under `with_job_heartbeat`, a region that outlasts one heartbeat interval must still beat:
 /// the H3 terminal campaign's ~2 minute copy was swept to `interrupted` without it.
@@ -1413,19 +1468,101 @@ async fn with_job_heartbeat_keeps_worker_live_through_a_long_staging_copy() {
     settings.heartbeat_seconds = 5; // progress_report_interval floor
     let api = ApiClient::new(&settings);
 
-    let copied = with_job_heartbeat(&api, &settings, "job-1", async {
-        tokio::time::sleep(Duration::from_millis(5_400)).await;
+    // The region outlasts the interval by running until the stub has counted a beat,
+    // rather than sleeping a fixed 5.4 s against the 5 s interval: under full-suite
+    // load the first beat's HTTP round trip can land after a fixed deadline. The bound
+    // turns a missing heartbeat into a failure instead of a hang.
+    let region_beats = beats.clone();
+    let copied = with_job_heartbeat(&api, &settings, "job-1", async move {
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while region_beats.load(Ordering::SeqCst) == 0 {
+            if std::time::Instant::now() >= deadline {
+                return Err(WorkerError::Engine(
+                    "no heartbeat fired within 60 s while the region ran".into(),
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         Ok::<_, WorkerError>("staged")
     })
     .await
-    .expect("the region's result is returned once it finishes");
+    .expect("a heartbeat fires while a >interval region runs");
 
     assert_eq!(copied, "staged");
-    assert!(
-        beats.load(Ordering::SeqCst) >= 1,
-        "at least one heartbeat must fire while a >interval region runs (got {})",
-        beats.load(Ordering::SeqCst)
+    assert!(beats.load(Ordering::SeqCst) >= 1);
+}
+
+/// A terminal commit the API is slow to acknowledge must not silence the worker. The API promotes
+/// and indexes a job's assets before it answers, and redelivery retries up to five 30s timeouts;
+/// with no heartbeat meanwhile the 90s stale sweep marked both GPU workers offline mid-commit, and
+/// the stranded-candle sweep then failed every queued edit with `candle_unavailable`. The stub
+/// holds the terminal POST open until it has counted a heartbeat, so the commit only returns a
+/// heartbeat-observed answer when one fired while it waited.
+#[tokio::test]
+async fn terminal_commit_keeps_worker_live_while_the_api_is_slow_to_answer() {
+    use std::sync::atomic::AtomicUsize;
+    type Beats = Arc<AtomicUsize>;
+    async fn heartbeat_route(
+        State(beats): State<Beats>,
+        axum::extract::Path(worker_id): axum::extract::Path<String>,
+    ) -> Response {
+        beats.fetch_add(1, Ordering::SeqCst);
+        Json(worker_snapshot_json(&worker_id)).into_response()
+    }
+    async fn progress_route(State(beats): State<Beats>) -> Response {
+        // Bounded so a missing heartbeat fails the test instead of hanging it.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while beats.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let mut snapshot = serde_json::to_value(placeholder_job_snapshot()).unwrap();
+        snapshot["status"] = json!("completed");
+        snapshot["message"] = json!(format!("beats={}", beats.load(Ordering::SeqCst)));
+        Json(snapshot).into_response()
+    }
+    let beats: Beats = Arc::new(AtomicUsize::new(0));
+    let app = Router::new()
+        .route(
+            "/api/v1/workers/:worker_id/heartbeat",
+            post(heartbeat_route),
+        )
+        .route("/api/v1/jobs/:job_id/progress", post(progress_route))
+        .with_state(beats.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listener binds");
+    let address = listener.local_addr().expect("listener has address");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("stub serves");
+    });
+    let base_url = format!("http://{address}");
+    let mut settings = test_settings(base_url.clone(), None);
+    settings.api_url = base_url;
+    settings.heartbeat_seconds = 5; // progress_report_interval floor
+    settings.worker_id = "worker-slow-terminal-commit".to_owned();
+    let api = ApiClient::new(&settings);
+
+    let payload = crate::progress::progress_payload(
+        sceneworks_core::contracts::JobStatus::Completed,
+        sceneworks_core::contracts::ProgressStage::Completed,
+        1.0,
+        "Done",
+        None,
+        None,
+        None,
     );
+    let committed = crate::progress::with_job_settings(
+        settings.clone(),
+        crate::progress::update_job_terminal_with_redelivery(&api, "job-1", payload),
+    )
+    .await
+    .expect("the terminal commit is acknowledged");
+
+    assert_ne!(
+        committed.message, "beats=0",
+        "a heartbeat must fire while the API holds the terminal commit open"
+    );
+    assert!(beats.load(Ordering::SeqCst) >= 1);
 }
 
 /// F-005/F-035: arbitrary lane events, the independent progress cadence, and heartbeat cadence
@@ -1577,4 +1714,75 @@ async fn stream_supervisor_keeps_result_completed_during_cancel_poll() {
     assert!(!cancel.is_cancelled());
     assert_eq!(result.expect("task joined"), 7);
     assert!(state.progress.lock().expect("progress").is_empty());
+}
+
+/// A restarted API refuses a keyed heartbeat that omits claims with
+/// `PORTABLE_SOURCE_CLAIMS_REQUIRED_CODE`. The worker must republish its WHOLE current claim vector
+/// in the same heartbeat (an empty one included, and even though it already acknowledged that
+/// inventory generation) rather than surfacing an error or waiting for the inventory to change.
+#[tokio::test]
+async fn heartbeat_republishes_the_full_inventory_when_the_api_requires_it() {
+    use sceneworks_core::model_artifacts::portable_binding::PORTABLE_SOURCE_CLAIMS_REQUIRED_CODE;
+    type Bodies = std::sync::Arc<std::sync::Mutex<Vec<Value>>>;
+    async fn heartbeat_route(State(bodies): State<Bodies>, Json(body): Json<Value>) -> Response {
+        let first = {
+            let mut bodies = bodies.lock().unwrap();
+            bodies.push(body);
+            bodies.len() == 1
+        };
+        if first {
+            (
+                AxumStatusCode::CONFLICT,
+                Json(json!({
+                    "detail": "Worker source claims must be republished to this API process",
+                    "code": PORTABLE_SOURCE_CLAIMS_REQUIRED_CODE
+                })),
+            )
+                .into_response()
+        } else {
+            Json(worker_snapshot_json("republish-worker")).into_response()
+        }
+    }
+    let bodies: Bodies = Default::default();
+    let app = Router::new()
+        .route(
+            "/api/v1/workers/:worker_id/heartbeat",
+            post(heartbeat_route),
+        )
+        .with_state(bodies.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listener binds");
+    let address = listener.local_addr().expect("listener has address");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("stub serves");
+    });
+    let base_url = format!("http://{address}");
+    let mut settings = test_settings(base_url.clone(), None);
+    settings.api_url = base_url;
+    settings.worker_id = "republish-worker".to_owned();
+    let api = ApiClient::new(&settings);
+    // The worker already published and acknowledged its current inventory generation.
+    let (generation, _) =
+        crate::portable_source_claims::inventory_claims_for_republication(&settings.worker_id);
+    crate::portable_source_claims::mark_inventory_published(&settings.worker_id, generation);
+
+    crate::heartbeat(&api, &settings, sceneworks_core::contracts::WorkerStatus::Idle, None)
+        .await
+        .expect("the heartbeat succeeds after republishing");
+
+    let bodies = bodies.lock().unwrap();
+    assert_eq!(bodies.len(), 2, "one refusal, one republication: {bodies:?}");
+    assert!(
+        bodies[0]
+            .get("portableSourceClaims")
+            .is_none_or(Value::is_null),
+        "the acknowledged generation is not resent unprompted: {}",
+        bodies[0]
+    );
+    assert!(
+        bodies[1]["portableSourceClaims"].is_array(),
+        "the republication carries the whole claim vector: {}",
+        bodies[1]
+    );
 }

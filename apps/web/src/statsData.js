@@ -91,6 +91,7 @@ const GENERATION_TYPES = new Set([
   "image_generate",
   "image_edit",
   "image_detail",
+  "image_dlss5",
   "video_generate",
 ]);
 

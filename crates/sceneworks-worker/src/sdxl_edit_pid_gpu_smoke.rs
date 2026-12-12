@@ -24,9 +24,9 @@
 use super::smoke_support::{env_or_allow_empty as env_or, image_std, save_png};
 use std::path::PathBuf;
 
+use crate::inference_runtime::cuda::calibration::sdxl::{SdxlEdit, SdxlEditPaths, SdxlEditRequest};
 use gen_core::runtime::CancelFlag;
 use gen_core::{Image, PidWeights, WeightsSource};
-use runtime_cuda::providers::sdxl::{SdxlEdit, SdxlEditPaths, SdxlEditRequest};
 
 fn env_path(key: &str) -> PathBuf {
     super::smoke_support::env_path(key)

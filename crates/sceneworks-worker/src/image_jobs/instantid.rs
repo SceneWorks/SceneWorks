@@ -4,7 +4,6 @@ use super::admit_conditioning_paths;
 use super::conditioning::augment_prompt_for_angle;
 use super::conditioning::load_reference_image;
 use super::conditioning::non_empty;
-use super::conditioning::parse_poses;
 use super::conditioning::pose_entries;
 use super::events::consume_gen_events;
 #[cfg(not(target_os = "macos"))]
@@ -16,9 +15,9 @@ use super::pid::resolve_pid_weights;
 use super::resolve_seed;
 use super::sampling::curated_image_menu;
 use super::sampling::normalize_sampling_knob;
-use super::sampling::read_advanced_sampling_knobs;
-use super::sampling::resolve_advanced_or_manifest_f32;
-use super::sampling::resolve_advanced_or_manifest_u32;
+use super::sampling::read_resolved_image_sampling_knobs;
+use super::sampling::resolved_option_or_manifest_f32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items_scored;
 use super::stream::start_gen_stream;
 use super::tier_components_present;
@@ -29,7 +28,9 @@ use super::AdapterSpec;
 use super::BodyPoint;
 #[cfg(target_os = "macos")]
 use super::BodyPoint;
+use super::GenerationOutput;
 use super::Image;
+use super::ImageOutputTarget;
 use super::ImagePlan;
 use super::ImageRequest;
 #[cfg(not(target_os = "macos"))]
@@ -59,7 +60,6 @@ use super::COMPONENT_VAE_FP16_FIX;
 use super::FACE_RESTORE_PROMPT;
 #[cfg(target_os = "macos")]
 use super::FACE_RESTORE_PROMPT;
-use crate::advanced;
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
 use crate::quant_int;
@@ -174,10 +174,7 @@ pub(super) const INSTANTID_ENGINE: &str = "candle_instantid";
 // route/identity/overlay-key/evidence-revision are deliberately backend-neutral
 // so cross-backend evidence is not split); only `provider_contract` differs — the
 // MLX one takes the numeric tier, the candle one is dense-only.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::providers::instantid::memory_strategy as instantid_memory;
-#[cfg(target_os = "macos")]
-use runtime_macos::providers::instantid::memory_strategy as instantid_memory;
+use crate::inference_runtime::memory_helpers::instantid::memory_strategy as instantid_memory;
 
 use instantid_memory::{InstantIdMemoryIdentity, InstantIdRoute};
 
@@ -373,9 +370,8 @@ async fn instantid_memory_budget(
     _settings: &Settings,
     predicted_peak_bytes: u64,
 ) -> gen_core::MemoryBudget {
-    let total_bytes = crate::gpu::total_unified_memory_gb()
-        .await
-        .map(instantid_gib_bytes)
+    let total_bytes = crate::admission::budget::probe_mlx_total_unified_bytes()
+        .ok()
         .unwrap_or(predicted_peak_bytes);
     gen_core::MemoryBudget {
         total_bytes,
@@ -390,7 +386,9 @@ async fn instantid_memory_budget(
     settings: &Settings,
     predicted_peak_bytes: u64,
 ) -> gen_core::MemoryBudget {
-    let budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     match budget {
         Some(budget) => gen_core::MemoryBudget {
             total_bytes: instantid_gib_bytes(budget.total_gb),
@@ -407,6 +405,39 @@ async fn instantid_memory_budget(
     }
 }
 
+fn instantid_admit_memory_with_minimum(
+    contract: &gen_core::MemoryProviderContract,
+    tier: gen_core::MemoryNumericTier,
+    predicted_peak_bytes: u64,
+    budget: gen_core::MemoryBudget,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let tier_label = match tier.quant {
+        Some(gen_core::Quant::Q4) => "q4",
+        Some(gen_core::Quant::Q8) => "q8",
+        _ => "bf16",
+    };
+    let resolved = crate::admission::image::admit_instantid_with_minimum(
+        backend,
+        tier_label,
+        contract.calibration.is_some(),
+        predicted_peak_bytes,
+        Some(budget.effective_bytes()),
+        minimum,
+        exact_replay,
+    );
+    if let crate::admission::AdmissionDecision::Refuse(refusal) = resolved.decision {
+        return Err(crate::admission::refusal_to_worker_error(refusal));
+    }
+    Ok(resolved.warning)
+}
+
 /// Build the exact `MemoryRunContext` the InstantID provider admits.
 ///
 /// Every field is pinned by the provider's own safety check: `character_image` mode, one reference,
@@ -420,6 +451,7 @@ async fn instantid_memory_budget(
 ///
 /// A contract with no calibration identity is an error, not a default: the InstantID contract
 /// declares one, and silently substituting a blank fingerprint would make the handshake vacuous.
+#[cfg_attr(not(test), allow(dead_code))]
 fn instantid_memory_context(
     contract: &gen_core::MemoryProviderContract,
     tier: gen_core::MemoryNumericTier,
@@ -429,39 +461,80 @@ fn instantid_memory_context(
     budget: gen_core::MemoryBudget,
     predicted_peak_bytes: u64,
 ) -> WorkerResult<gen_core::MemoryRunContext> {
+    instantid_memory_context_with_minimum(
+        contract,
+        tier,
+        identity,
+        width,
+        height,
+        budget,
+        predicted_peak_bytes,
+        None,
+        None,
+    )
+    .map(|(context, _)| context)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn instantid_memory_context_with_minimum(
+    contract: &gen_core::MemoryProviderContract,
+    tier: gen_core::MemoryNumericTier,
+    identity: &InstantIdMemoryIdentity,
+    width: u32,
+    height: u32,
+    budget: gen_core::MemoryBudget,
+    predicted_peak_bytes: u64,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<(
+    gen_core::MemoryRunContext,
+    Option<sceneworks_core::admission::MemoryWarning>,
+)> {
+    let warning = instantid_admit_memory_with_minimum(
+        contract,
+        tier,
+        predicted_peak_bytes,
+        budget,
+        minimum,
+        exact_replay,
+    )?;
     let calibration = contract.calibration.as_ref().ok_or_else(|| {
         WorkerError::InvalidPayload(
             "InstantID memory contract declares no calibration identity".to_owned(),
         )
     })?;
-    Ok(gen_core::MemoryRunContext {
-        selection: gen_core::MemorySelection {
-            strategy: gen_core::MemoryStrategy::Resident,
-            parameters: Default::default(),
-            tier,
+    Ok((
+        gen_core::MemoryRunContext {
+            selection: gen_core::MemorySelection {
+                strategy: gen_core::MemoryStrategy::Resident,
+                parameters: Default::default(),
+                tier,
+            },
+            optimization_authority: gen_core::MemoryOptimizationAuthority::Resident,
+            calibration_abi: calibration.abi,
+            calibration_fingerprint: calibration.fingerprint.clone(),
+            load_shape: calibration.load_shape,
+            mode: gen_core::MemoryMode::Other("character_image".to_owned()),
+            has_reference: true,
+            use_pid: identity.use_pid,
+            has_phases: identity.face_restore,
+            geometry: gen_core::MemoryGeometry {
+                width,
+                height,
+                batch: 1,
+                frames: 1,
+                reference_count: 1,
+            },
+            reference_resources: None,
+            overlay: Some(identity.overlay_key()),
+            budget,
+            predicted_peak_bytes,
+            cache_state: gen_core::MemoryCacheState::Cold,
+            evidence_revision: instantid_memory::REQUEST_EVIDENCE_REVISION.to_owned(),
+            low_res_start: None,
         },
-        optimization_authority: gen_core::MemoryOptimizationAuthority::Resident,
-        calibration_abi: calibration.abi,
-        calibration_fingerprint: calibration.fingerprint.clone(),
-        load_shape: calibration.load_shape,
-        mode: gen_core::MemoryMode::Other("character_image".to_owned()),
-        has_reference: true,
-        use_pid: identity.use_pid,
-        has_phases: identity.face_restore,
-        geometry: gen_core::MemoryGeometry {
-            width,
-            height,
-            batch: 1,
-            frames: 1,
-            reference_count: 1,
-        },
-        reference_resources: None,
-        overlay: Some(identity.overlay_key()),
-        budget,
-        predicted_peak_bytes,
-        cache_state: gen_core::MemoryCacheState::Cold,
-        evidence_revision: instantid_memory::REQUEST_EVIDENCE_REVISION.to_owned(),
-    })
+        warning,
+    ))
 }
 
 /// Fail-closed pre-load validation of the admission context, on the ASYNC side — so a refusal is a
@@ -470,27 +543,72 @@ fn instantid_memory_context(
 /// the same context inside the load (defense in depth); this call is what makes the refusal typed
 /// and pre-load. There is deliberately NO fallback to the unadmitted `InstantId::load` path.
 #[cfg(target_os = "macos")]
+#[cfg_attr(not(test), allow(dead_code))]
 fn instantid_validate_admission(
     contract: &gen_core::MemoryProviderContract,
     tier: gen_core::MemoryNumericTier,
     identity: &InstantIdMemoryIdentity,
     context: &gen_core::MemoryRunContext,
 ) -> WorkerResult<()> {
+    instantid_validate_admission_with_minimum(contract, tier, identity, context, None, None)
+}
+
+#[cfg(target_os = "macos")]
+fn instantid_validate_admission_with_minimum(
+    contract: &gen_core::MemoryProviderContract,
+    tier: gen_core::MemoryNumericTier,
+    identity: &InstantIdMemoryIdentity,
+    context: &gen_core::MemoryRunContext,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<()> {
+    instantid_admit_memory_with_minimum(
+        contract,
+        tier,
+        context.predicted_peak_bytes,
+        context.budget,
+        minimum,
+        exact_replay,
+    )?;
     instantid_memory::validate_context(contract, tier, identity, context).map_err(|error| {
-        WorkerError::InvalidPayload(format!("InstantID memory admission: {error}"))
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!("InstantID memory admission: {error}"))
+        })
     })
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[cfg_attr(not(test), allow(dead_code))]
 fn instantid_validate_admission(
     contract: &gen_core::MemoryProviderContract,
     tier: gen_core::MemoryNumericTier,
     identity: &InstantIdMemoryIdentity,
     context: &gen_core::MemoryRunContext,
 ) -> WorkerResult<()> {
-    let _ = tier;
+    instantid_validate_admission_with_minimum(contract, tier, identity, context, None, None)
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn instantid_validate_admission_with_minimum(
+    contract: &gen_core::MemoryProviderContract,
+    tier: gen_core::MemoryNumericTier,
+    identity: &InstantIdMemoryIdentity,
+    context: &gen_core::MemoryRunContext,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<()> {
+    instantid_admit_memory_with_minimum(
+        contract,
+        tier,
+        context.predicted_peak_bytes,
+        context.budget,
+        minimum,
+        exact_replay,
+    )?;
     instantid_memory::validate_context(contract, identity, context).map_err(|error| {
-        WorkerError::InvalidPayload(format!("InstantID memory admission: {error}"))
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!("InstantID memory admission: {error}"))
+        })
     })
 }
 
@@ -535,7 +653,7 @@ enum InstantIdMode {
 
 /// The 11-view Character-Studio angle set flag.
 fn instantid_angle_set(request: &ImageRequest) -> bool {
-    advanced::flag(&request.advanced, "angleSet")
+    request.advanced_bool("angleSet").unwrap_or(false)
 }
 
 /// Classify the InstantID iteration mode (pose set > angle set > plain identity).
@@ -544,6 +662,18 @@ fn instantid_mode(request: &ImageRequest) -> InstantIdMode {
     if poses > 0 {
         InstantIdMode::PoseSet(poses)
     } else if instantid_angle_set(request) {
+        InstantIdMode::AngleSet
+    } else {
+        InstantIdMode::Identity
+    }
+}
+
+fn instantid_mode_resolved(
+    execution: &super::conditioning::ResolvedImageExecution,
+) -> InstantIdMode {
+    if !execution.poses().is_empty() {
+        InstantIdMode::PoseSet(execution.poses().len())
+    } else if instantid_angle_set(execution) {
         InstantIdMode::AngleSet
     } else {
         InstantIdMode::Identity
@@ -584,13 +714,7 @@ fn resolve_instantid_sdxl_base(
     request: &ImageRequest,
     settings: &Settings,
 ) -> WorkerResult<Option<PathBuf>> {
-    if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
-        .map(str::to_owned)
-    {
+    if let Some(path) = super::artifact_resolution::model_path_override(request) {
         return resolve_app_managed_model_dir(settings, &path, "InstantID SDXL modelPath")
             .map(Some);
     }
@@ -684,6 +808,17 @@ pub(super) fn instantid_image_count(request: &ImageRequest, settings: &Settings)
     }
 }
 
+pub(super) fn instantid_image_count_resolved(
+    execution: &super::conditioning::ResolvedImageExecution,
+    settings: &Settings,
+) -> u32 {
+    match instantid_mode_resolved(execution) {
+        InstantIdMode::PoseSet(_) => execution.poses().len() as u32,
+        InstantIdMode::AngleSet => active_angle_collection(execution, settings).1.len() as u32,
+        InstantIdMode::Identity => execution.count,
+    }
+}
+
 /// Resolve the active angle-set collection for this job (sc-4450): the per-generation override
 /// (`advanced.keypointCollectionId`) → the user default → the built-in 11. Built-in fallback on
 /// any store error so angle generation never hard-fails on a Key Point Library hiccup.
@@ -701,7 +836,7 @@ fn active_angle_collection(
     Vec<sceneworks_core::project_store::ResolvedAnglePreset>,
 ) {
     let store = ProjectStore::new(settings.data_dir.clone(), "worker");
-    let override_id = advanced::str(&request.advanced, "keypointCollectionId", "");
+    let override_id = super::sampling::resolved_text(request, "keypointCollectionId", "");
     let override_id = override_id.trim();
     let override_id = (!override_id.is_empty()).then_some(override_id);
     store
@@ -732,13 +867,13 @@ fn builtin_angle_presets() -> Vec<sceneworks_core::project_store::ResolvedAngleP
 /// Resolve InstantID denoise steps: `advanced.steps` (clamped 1..=80) → manifest `steps` →
 /// the torch-parity default (30).
 fn instantid_steps(request: &ImageRequest) -> u32 {
-    resolve_advanced_or_manifest_u32(request, "steps", INSTANTID_DEFAULT_STEPS, 1..=80)
+    resolved_option_or_manifest_u32(request, "steps", INSTANTID_DEFAULT_STEPS, 1..=80)
 }
 
 /// Resolve InstantID guidance: `advanced.guidanceScale` → manifest `guidanceScale` → the
 /// RealVisXL-tuned default (3.0). Clamped to a sane CFG range.
 fn instantid_guidance(request: &ImageRequest) -> f32 {
-    resolve_advanced_or_manifest_f32(
+    resolved_option_or_manifest_f32(
         request,
         "guidanceScale",
         INSTANTID_DEFAULT_GUIDANCE,
@@ -746,12 +881,25 @@ fn instantid_guidance(request: &ImageRequest) -> f32 {
     )
 }
 
+pub(super) fn instantid_controlnet_scale(request: &ImageRequest, angle_set: bool) -> f32 {
+    let default = if angle_set {
+        INSTANTID_ANGLE_CONTROLNET_SCALE
+    } else {
+        INSTANTID_CONTROLNET_SCALE
+    };
+    request
+        .authored_advanced_f64("controlnetConditioningScale")
+        .map(|value| value as f32)
+        .unwrap_or(default)
+        .clamp(0.0, 2.0)
+}
+
 /// Resolve InstantID quantization. **fp16 (dense) is the default** — the validated identity
 /// envelope (ArcFace-cosine 0.82 @1024²); Q8/Q4 only on an explicit `advanced.mlxQuantize` /
 /// manifest opt-in (identity drops to ~0.64 @512² and full-res quant is unvalidated). Returns
 /// the engine `bits` (`Some(4)`/`Some(8)`/`None`) + the recipe bit count.
 fn instantid_quant(request: &ImageRequest) -> (Option<i32>, Option<i64>) {
-    let raw = request.quant_bits().or_else(|| {
+    let raw = request.resolved_quant_bits().or_else(|| {
         request
             .model_manifest_entry
             .get("mlx")
@@ -779,7 +927,7 @@ fn instantid_raw_settings(
     controlnet_scale: f32,
     angle_set: bool,
 ) -> JsonObject {
-    let mut raw = request.advanced.clone();
+    let mut raw = request.effective_advanced_wire();
     raw.insert("realModelInference".to_owned(), Value::Bool(true));
     raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
     raw.insert("numInferenceSteps".to_owned(), json!(steps));
@@ -847,6 +995,44 @@ pub(super) async fn ensure_instantid_file(
 /// face detection but neither ArcFace nor the SDXL/IdentityNet stack. Shares the env override
 /// (`SCENEWORKS_INSTANTID_WEIGHTS`) + app cache + download-on-first-use with
 /// [`ensure_instantid_weights`], so a prior InstantID run leaves it already cached.
+fn bound_utility_face_stack(
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
+) -> WorkerResult<PathBuf> {
+    portable_aux
+        .path("utility_face_stack")
+        .map(Path::to_path_buf)
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload("face utility lacks bound face stack".to_owned())
+        })
+}
+
+#[cfg(test)]
+mod utility_face_source_tests {
+    use super::*;
+
+    #[test]
+    fn utility_face_loader_requires_verified_dispatch_map() {
+        let absent = sceneworks_core::portable_aux_bindings::PortableAuxBindings::default();
+        assert!(bound_utility_face_stack(&absent).is_err());
+        let snapshot = tempfile::tempdir().unwrap();
+        let face_stack = snapshot.path().join("face");
+        let mut bound = JsonObject::new();
+        bound.insert(
+            "advanced".to_owned(),
+            serde_json::json!({
+                "__portableFrozenSources": true,
+                "__portableAuxPaths": {"utility_face_stack": face_stack}
+            }),
+        );
+        assert_eq!(
+            bound_utility_face_stack(
+                &sceneworks_core::portable_aux_bindings::PortableAuxBindings::from_trusted_dispatch(&bound).unwrap()
+            ).unwrap(),
+            face_stack
+        );
+    }
+}
+
 // The standalone kps-extraction capability is a macOS path; the candle lane only loads SCRFD via the
 // InstantID face stack (`with_face`), so this helper is unused off-Mac — allow it dead there.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -854,7 +1040,14 @@ pub(crate) async fn ensure_scrfd_weights(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<PathBuf> {
+    if matches!(
+        job.job_type,
+        sceneworks_core::contracts::JobType::KpsExtract
+    ) {
+        return Ok(bound_utility_face_stack(portable_aux)?.join(INSTANTID_SCRFD_FILE));
+    }
     let client = crate::downloads::streaming_download_client();
     let context = DownloadContext {
         api,
@@ -890,7 +1083,20 @@ pub(crate) async fn ensure_face_stack_dir(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<PathBuf> {
+    if let Some(dir) = portable_aux.path("instantid_mlx") {
+        return Ok(dir.to_path_buf());
+    }
+    if matches!(
+        job.job_type,
+        sceneworks_core::contracts::JobType::KpsExtract
+            | sceneworks_core::contracts::JobType::DatasetFaceAnalysis
+            | sceneworks_core::contracts::JobType::FaceLikenessCompare
+            | sceneworks_core::contracts::JobType::CatalogAnalysis
+    ) {
+        return bound_utility_face_stack(portable_aux);
+    }
     let client = crate::downloads::streaming_download_client();
     let context = DownloadContext {
         api,
@@ -1057,11 +1263,18 @@ pub(super) async fn generate_instantid_stream(
     settings: &Settings,
     job: &JobSnapshot,
     plan: &ImagePlan,
-    project_path: &Path,
-    backend: &str,
+    execution: &super::conditioning::ResolvedImageExecution,
+    target: ImageOutputTarget<'_>,
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
+    let ImageOutputTarget {
+        project_path,
+        backend,
+    } = target;
     let request = &plan.request;
+    request
+        .reject_chained_denoise_passes("InstantID")
+        .map_err(WorkerError::InvalidPayload)?;
     let sdxl_base = resolve_instantid_sdxl_base(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("InstantID base (RealVisXL) not found".to_owned())
     })?;
@@ -1080,8 +1293,24 @@ pub(super) async fn generate_instantid_stream(
         project_path,
     )?;
 
-    let (controlnet, ip_adapter, scrfd_path, arcface_path) =
-        ensure_instantid_weights(api, settings, job).await?;
+    let (controlnet, ip_adapter, scrfd_path, arcface_path) = if request.portable_aux.has_paths() {
+        let bound = |id| {
+            request
+                .portable_aux
+                .path(id)
+                .map(std::path::Path::to_path_buf)
+                .ok_or_else(|| WorkerError::InvalidPayload(format!("missing bound {id} source")))
+        };
+        let bundle = bound("instantid_mlx")?;
+        (
+            WeightsSource::Dir(bound("instantid_controlnet")?),
+            bundle.join(INSTANTID_IP_ADAPTER_FILE),
+            bundle.join(INSTANTID_SCRFD_FILE),
+            bundle.join(INSTANTID_ARCFACE_FILE),
+        )
+    } else {
+        ensure_instantid_weights(api, settings, job).await?
+    };
 
     // User style/character LoRAs (sc-6038). InstantID is a stock SDXL (RealVisXL) UNet, so SDXL
     // adapters apply on top of IdentityNet + the identity IP-Adapter — and the manifest advertises
@@ -1103,42 +1332,32 @@ pub(super) async fn generate_instantid_stream(
         let _ = (quant_bits, recipe_bits);
         None
     };
-    let ip_scale = advanced::f32_clamped(
-        &request.advanced,
+    let ip_scale = super::sampling::resolved_f32_clamped(
+        request,
         "ipAdapterScale",
         INSTANTID_IP_SCALE,
         0.0..=1.0,
     );
-    let mode = instantid_mode(request);
+    let mode = instantid_mode_resolved(execution);
     let angle_set = matches!(mode, InstantIdMode::AngleSet);
     let pose_set = matches!(mode, InstantIdMode::PoseSet(_));
     // The angle set runs a softer landmark lock by default (sc-8354) so the off-axis views clear the
     // blur floor; identity/pose modes keep the standard 0.80. An explicit slider value (now surfaced
     // on the Angle Set card) still wins via the same `controlnetConditioningScale` key.
-    let controlnet_default = if angle_set {
-        INSTANTID_ANGLE_CONTROLNET_SCALE
-    } else {
-        INSTANTID_CONTROLNET_SCALE
-    };
-    let controlnet_scale = advanced::f32_clamped(
-        &request.advanced,
-        "controlnetConditioningScale",
-        controlnet_default,
-        0.0..=2.0,
-    );
+    let controlnet_scale = instantid_controlnet_scale(request, angle_set);
     let repo = crate::payload::trimmed_string(request.model_manifest_entry.get("repo"))
         .unwrap_or(INSTANTID_SDXL_REPO)
         .to_owned();
     // The active Key Point Library collection drives the angle set (sc-4450): per-generation
     // override > user default > built-in 11. Resolved once (and only for angle jobs).
     let angle_collection = angle_set.then(|| active_angle_collection(request, settings));
-    let openpose_scale = advanced::f32_clamped(
-        &request.advanced,
+    let openpose_scale = super::sampling::resolved_f32_clamped(
+        request,
         "openPoseScale",
         INSTANTID_OPENPOSE_SCALE,
         0.0..=2.0,
     );
-    let face_restore = advanced::flag(&request.advanced, "faceRestore");
+    let face_restore = request.advanced_bool("faceRestore").unwrap_or(false);
     // PiD decoder overlay (epic 7840, sc-8371 mlx / sc-8373 candle): decode Angles/Poses through the
     // `sdxl` PiD super-resolving student (2K/4K) instead of the SDXL VAE when the request opted in
     // (`advanced.usePid`) AND the checkpoint + Gemma snapshots are cached. `resolve_pid_weights`
@@ -1153,7 +1372,21 @@ pub(super) async fn generate_instantid_stream(
     // Load the xinsir OpenPose ControlNet only for pose mode (it is the MultiControlNet second
     // branch; identity/angle modes don't need it).
     let openpose = if pose_set {
-        Some(ensure_instantid_openpose(api, settings, job).await?)
+        Some(if request.portable_aux.has_paths() {
+            WeightsSource::Dir(
+                request
+                    .portable_aux
+                    .path("instantid_openpose")
+                    .map(std::path::Path::to_path_buf)
+                    .ok_or_else(|| {
+                        WorkerError::InvalidPayload(
+                            "missing bound InstantID OpenPose source".to_owned(),
+                        )
+                    })?,
+            )
+        } else {
+            ensure_instantid_openpose(api, settings, job).await?
+        })
     } else {
         None
     };
@@ -1219,8 +1452,9 @@ pub(super) async fn generate_instantid_stream(
     let work: Vec<(i64, String, InstantIdAction)> = match &mode {
         InstantIdMode::PoseSet(_) => {
             let set_seed = resolve_seed(request, 0);
-            parse_poses(request)
-                .into_iter()
+            execution
+                .poses()
+                .iter()
                 .map(|pose| {
                     (
                         set_seed,
@@ -1269,7 +1503,7 @@ pub(super) async fn generate_instantid_stream(
     // engine default + emits an event rather than hard-failing `validate_request`. N1: with neither set
     // the request carries `None` ⇒ the bespoke ancestral default loop runs byte-for-byte unchanged.
     let (curated_samplers, curated_schedulers) = curated_image_menu();
-    let (sampler, scheduler, _shift) = read_advanced_sampling_knobs(&request.advanced);
+    let (sampler, scheduler, _shift) = read_resolved_image_sampling_knobs(request);
     let sampler = normalize_sampling_knob(
         sampler,
         &curated_samplers,
@@ -1315,7 +1549,9 @@ pub(super) async fn generate_instantid_stream(
                 .with_component(COMPONENT_VAE_FP16_FIX, vae_fp16_fix),
         )
         .map_err(|error| {
-            WorkerError::InvalidPayload(format!("InstantID SDXL components: {error}"))
+            crate::provider_error(error, |error| {
+                WorkerError::InvalidPayload(format!("InstantID SDXL components: {error}"))
+            })
         })?
     };
     // Conditioning-overlay VRAM admission (sc-16069, epic 15448) — candle only: the macOS MLX InstantID
@@ -1357,14 +1593,36 @@ pub(super) async fn generate_instantid_stream(
         ];
         overlays.extend(openpose_files.iter().map(std::path::PathBuf::as_path));
         overlays.extend(crate::conditioning_fit::pid_paths(pid_weights.as_ref()));
-        admit_conditioning_paths(
+        let cond_exact_replay = request.exact_replay_memory_pin();
+        let cond_overlay_bytes =
+            crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, None);
+        let (_, cond_tier_key) = instantid_memory_backend_keys(request);
+        let cond_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+            &request.model,
+            &request.model_manifest_entry,
+            "candle",
+            cond_tier_key,
+            width,
+            height,
+            1,
+            1,
+            cond_overlay_bytes,
+            "character_image",
+            cond_exact_replay.is_some(),
+        );
+        if let Some(warning) = admit_conditioning_paths(
             settings,
             "InstantID",
             "face-identity conditioning stack",
             &sdxl_base,
             &overlays,
+            cond_minimum.as_ref(),
+            cond_exact_replay.as_ref(),
         )
-        .await?;
+        .await?
+        {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
     }
 
     // ---- Request-scoped memory admission (sc-20799) --------------------------------------------
@@ -1403,7 +1661,23 @@ pub(super) async fn generate_instantid_stream(
     drop(artifact_entries);
     let memory_tier = instantid_memory_tier(request);
     let memory_contract = instantid_provider_contract(memory_tier);
-    let memory_context = instantid_memory_context(
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, None);
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        manifest_backend_key,
+        manifest_tier_key,
+        width,
+        height,
+        1,
+        1,
+        overlay_bytes,
+        "character_image",
+        exact_replay_pin.is_some(),
+    );
+    let (memory_context, warning) = instantid_memory_context_with_minimum(
         &memory_contract,
         memory_tier,
         &memory_identity,
@@ -1411,18 +1685,30 @@ pub(super) async fn generate_instantid_stream(
         height,
         instantid_memory_budget(settings, predicted_peak_bytes).await,
         predicted_peak_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
     )?;
-    instantid_validate_admission(
+    if let Some(warning) = warning {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
+    instantid_validate_admission_with_minimum(
         &memory_contract,
         memory_tier,
         &memory_identity,
         &memory_context,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
     )?;
     // The load closure needs its own copies; the originals are moved into the per-item drive closure
     // below, which revalidates the SAME context against each request through `begin_memory_request`.
     let load_memory_identity = memory_identity.clone();
     let load_memory_context = memory_context.clone();
 
+    // Admitted `LaneHooks` compatibility bridge (`SW-7058`): at pinned `inference c254600cc656`,
+    // `InstantIdGenerator` (MLX & Candle) omits `memory_strategy_contract()` / admitted
+    // `load_with_memory_context` as well as Pose/Angle/restore_face hooks. Keep routing through
+    // `DataDrivenImageRouteResolver` / `GenerationLane::plan` / `consume_gen_events` while
+    // executing through `InstantId::load_with_memory_context` + `begin_memory_request`.
     let (cancel, rx, blocking) = start_gen_stream(
         job.id.clone(),
         "instantid",
@@ -1470,20 +1756,20 @@ pub(super) async fn generate_instantid_stream(
                 load_memory_identity,
                 load_memory_context,
             )
-            .map_err(|error| WorkerError::Engine(format!("InstantID load failed: {error}")))?;
+            .map_err(|error| crate::generation_error("InstantID load failed", error))?;
             #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
             let model = InstantId::load_with_memory_context(
                 &paths,
                 load_memory_identity,
                 load_memory_context,
             )
-            .map_err(|error| WorkerError::Engine(format!("InstantID load failed: {error}")))?;
+            .map_err(|error| crate::generation_error("InstantID load failed", error))?;
             // Attach OpenPose (pose mode) BEFORE quantize so it quantizes with the stack; quantize
             // before with_face (the engine's documented order). `with_openpose` is backend-neutral
             // (both engines take `&WeightsSource` and consume+return `self`).
             let model = match &openpose {
                 Some(source) => model.with_openpose(source).map_err(|error| {
-                    WorkerError::Engine(format!("InstantID OpenPose load failed: {error}"))
+                    crate::generation_error("InstantID OpenPose load failed", error)
                 })?,
                 None => model,
             };
@@ -1491,9 +1777,9 @@ pub(super) async fn generate_instantid_stream(
             // `quantize` method (the candle lane already forced `quant_bits` out, above).
             #[cfg(target_os = "macos")]
             let model = match quant_bits {
-                Some(bits) => model.quantize(bits).map_err(|error| {
-                    WorkerError::Engine(format!("InstantID quantize failed: {error}"))
-                })?,
+                Some(bits) => model
+                    .quantize(bits)
+                    .map_err(|error| crate::generation_error("InstantID quantize failed", error))?,
                 None => model,
             };
             // Attach the SCRFD + ArcFace face stack. The MLX engine loads the two weight files
@@ -1510,18 +1796,16 @@ pub(super) async fn generate_instantid_stream(
                         "InstantID ArcFace weights {arcface_path:?}: {error}"
                     ))
                 })?;
-                model.with_face(&scrfd, &arcface).map_err(|error| {
-                    WorkerError::Engine(format!("InstantID face stack: {error}"))
-                })?
+                let with_face = model.with_face(&scrfd, &arcface);
+                with_face.map_err(|error| crate::generation_error("InstantID face stack", error))?
             };
             #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
             let model = {
                 let face_dir = scrfd_path.parent().unwrap_or(scrfd_path.as_path());
                 // `arcface_path` is staged in the same dir; `with_face(dir)` resolves it by name.
                 let _ = &arcface_path;
-                model.with_face(face_dir).map_err(|error| {
-                    WorkerError::Engine(format!("InstantID face stack: {error}"))
-                })?
+                let with_face = model.with_face(face_dir);
+                with_face.map_err(|error| crate::generation_error("InstantID face stack", error))?
             };
             // Attach the optional PiD super-resolving decoder (epic 7840, sc-8371 mlx / sc-8373 candle):
             // the `sdxl` student InstantID reuses (it composes the SDXL VAE). `pid_weights` is `Some`
@@ -1537,7 +1821,7 @@ pub(super) async fn generate_instantid_stream(
             #[cfg(native_lane)]
             let mut model = match &pid_weights {
                 Some(pid) => model.with_pid(pid).map_err(|error| {
-                    WorkerError::Engine(format!("InstantID PiD decoder load failed: {error}"))
+                    crate::generation_error("InstantID PiD decoder load failed", error)
                 })?,
                 None => model,
             };
@@ -1553,24 +1837,31 @@ pub(super) async fn generate_instantid_stream(
                         reference.width as usize,
                     )
                     .map_err(|error| {
-                        WorkerError::InvalidPayload(format!(
-                            "InstantID face-restore reference: {error}"
-                        ))
+                        crate::provider_error(error, |error| {
+                            WorkerError::InvalidPayload(format!(
+                                "InstantID face-restore reference: {error}"
+                            ))
+                        })
                     })?
                     .embedding;
                 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
                 let embedding = model
                     .largest_face(&reference)
                     .map_err(|error| {
-                        WorkerError::InvalidPayload(format!(
-                            "InstantID face-restore reference: {error}"
-                        ))
+                        crate::provider_error(error, |error| {
+                            WorkerError::InvalidPayload(format!(
+                                "InstantID face-restore reference: {error}"
+                            ))
+                        })
                     })?
                     .embedding;
                 Some(embedding)
             } else {
                 None
             };
+            // Guard the loaded model BEFORE anything below can exit with `?` (a poisoned scorer build
+            // included): a classified fault then forgets it instead of running its destructor.
+            let model = crate::DeviceOwned::new(model);
             // Identity-likeness scorer (epic 4406, sc-4409 angles / sc-4410 poses / sc-4411 plain
             // With-Character): for EVERY InstantID character_image job — single identity (the plain
             // With-Character generation, sc-4411), an angle set, OR a pose set — embed the source
@@ -1585,13 +1876,14 @@ pub(super) async fn generate_instantid_stream(
             #[cfg(native_lane)]
             let scorer: Option<crate::face_likeness::FaceLikenessScorer> = {
                 let face_weights_dir = scrfd_path.parent().unwrap_or(scrfd_path.as_path());
-                crate::face_likeness::build_face_likeness_scorer(face_weights_dir, &reference)
+                crate::face_likeness::build_face_likeness_scorer(face_weights_dir, &reference)?
             };
             #[cfg(not(native_lane))]
             let scorer: Option<()> = None;
             Ok((model, reference, restore_embedding, scorer))
         },
         move |(model, reference, restore_embedding, scorer), tx, cancel| {
+            let facts_tx = tx.clone();
             // The candle `generate*` / `restore_face` take `&mut self` (each call sets the face IP
             // tokens on the UNet before the denoise), so the per-item closure mutates `model`; the MLX
             // engine's are `&self`. Bind `mut` for the candle lane and allow the unused-mut on macOS.
@@ -1603,7 +1895,7 @@ pub(super) async fn generate_instantid_stream(
             drive_gen_items_scored(
                 tx,
                 work,
-                move |_index, (seed, prompt, action), _preview, on_progress| {
+                move |index, (seed, prompt, action), _preview, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
@@ -1633,50 +1925,113 @@ pub(super) async fn generate_instantid_stream(
                         scheduler: scheduler.clone(),
                         cancel: cancel.clone(),
                     };
-                    // ONE request scope per generated item, held across BOTH engine calls for that
+                    // ONE execution handle per generated item, held across BOTH engine calls for that
                     // item. The admitted identity carries `face_restore` as `has_phases`, i.e. the
                     // context that was admitted already describes the restore pass — so the restore
-                    // re-render belongs INSIDE this scope, not in a second one it was never admitted
-                    // for. `begin_memory_request` re-checks the route/composition and the request's
-                    // own geometry + PiD route against the admitted context, so a request that
-                    // crossed its admission fails here rather than allocating.
-                    let mut scope = model
-                        .begin_memory_request(&memory_context, &memory_identity, &req, memory_route)
+                    // re-render belongs INSIDE this handle, not in a second one it was never admitted
+                    // for. `prepare_memory_execution` re-checks the route/composition and the
+                    // request's own geometry + PiD route against the admitted context, so a request
+                    // that crossed its admission fails here rather than allocating.
+                    let scope = model
+                        .prepare_memory_execution(
+                            &memory_context,
+                            &memory_identity,
+                            &req,
+                            memory_route,
+                        )
                         .map_err(|error| {
-                            WorkerError::InvalidPayload(format!(
-                                "InstantID memory request refused: {error}"
-                            ))
+                            crate::provider_error(error, |error| {
+                                WorkerError::InvalidPayload(format!(
+                                    "InstantID memory request refused: {error}"
+                                ))
+                            })
                         })?;
-                    let result = match &action {
-                        InstantIdAction::Identity => {
-                            model.generate(&req, &reference, &mut *on_progress)
-                        }
-                        InstantIdAction::Angle(kps) => {
-                            model.generate_with_kps(&req, &reference, kps, &mut *on_progress)
-                        }
-                        InstantIdAction::Pose(keypoints) => {
-                            model.generate_pose(&req, &reference, keypoints, &mut *on_progress)
-                        }
+                    let stage = match &action {
+                        InstantIdAction::Identity => "identity",
+                        InstantIdAction::Angle(_) => "angle",
+                        InstantIdAction::Pose(_) => "pose",
                     };
-                    let mut out = match result {
-                        Ok(out) => out,
+                    let result = match &action {
+                        InstantIdAction::Identity => model.generate_with_execution_report(
+                            &req,
+                            &reference,
+                            &mut *on_progress,
+                        ),
+                        InstantIdAction::Angle(kps) => model
+                            .generate_with_kps_with_execution_report(
+                                &req,
+                                &reference,
+                                kps,
+                                &mut *on_progress,
+                            ),
+                        InstantIdAction::Pose(keypoints) => model
+                            .generate_pose_with_execution_report(
+                                &req,
+                                &reference,
+                                keypoints,
+                                &mut *on_progress,
+                            ),
+                    };
+                    let completed = match result {
+                        Ok(completed) => completed,
                         // A cancel tripped mid-denoise surfaces as the engine's cancelled error —
                         // stop cleanly (consume_gen_events posts the Canceled update). The scope
                         // still gets its terminal `finish`, which is what synchronizes the device and
                         // releases the request-local allocations. A cleanup error on an already-
                         // failing path is not allowed to mask the reason we are leaving.
+                        // A poisoned process keeps its fatal class even when cancellation raced it, and
+                        // its scope is never finished: like the shared memory-strategy seam, nothing may
+                        // submit more device work after the provider declared the process unsafe.
+                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
+                            std::mem::forget(scope);
+                            return Err(super::render::generation_error(
+                                "InstantID generation failed",
+                                error,
+                            ));
+                        }
                         Err(_) if cancel.is_cancelled() => {
-                            let _ = scope.finish(gen_core::MemoryRunOutcome::Canceled);
+                            crate::finish_scope_after_failure(
+                                scope,
+                                |scope| scope.finish(gen_core::MemoryRunOutcome::Canceled),
+                                "InstantID memory scope cleanup failed",
+                            )?;
                             return Ok(None);
                         }
                         Err(error) => {
                             let message = format!("InstantID generation failed: {error}");
-                            let _ = scope.finish(gen_core::MemoryRunOutcome::Error {
-                                message: message.clone(),
-                            });
+                            crate::finish_scope_after_failure(
+                                scope,
+                                |scope| {
+                                    scope.finish(gen_core::MemoryRunOutcome::Error {
+                                        message: message.clone(),
+                                    })
+                                },
+                                "InstantID memory scope cleanup failed",
+                            )?;
                             return Err(WorkerError::Engine(message));
                         }
                     };
+                    let mut out = match completed.generation.output {
+                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
+                            images.remove(0)
+                        }
+                        _ => {
+                            crate::finish_scope_after_failure(
+                                scope,
+                                |scope| {
+                                    scope.finish(gen_core::MemoryRunOutcome::Error {
+                                        message: "InstantID returned an incomplete image".into(),
+                                    })
+                                },
+                                "InstantID memory scope cleanup failed",
+                            )?;
+                            return Err(WorkerError::Engine(
+                                "InstantID returned an incomplete image".into(),
+                            ));
+                        }
+                    };
+                    let base_execution = completed.execution;
+                    let mut execution_stages = Vec::new();
                     // Optional ADetailer-style face-restore re-render (sc-3380), imposing the
                     // reference identity on the cropped face with the gender-neutral restore prompt.
                     if let Some(embedding) = &restore_embedding {
@@ -1701,38 +2056,112 @@ pub(super) async fn generate_instantid_stream(
                             scheduler: scheduler.clone(),
                             cancel: cancel.clone(),
                         };
-                        out = match model.restore_face(
+                        let restored = match model.restore_face_with_execution_report(
                             &restore_req,
                             &out,
                             embedding,
                             &mut *on_progress,
                         ) {
-                            Ok(out) => out,
+                            Ok(completed) => completed,
+                            // A poisoned process keeps its fatal class even when cancellation raced it, and
+                            // its scope is never finished: like the shared memory-strategy seam, nothing may
+                            // submit more device work after the provider declared the process unsafe.
+                            Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
+                                std::mem::forget(scope);
+                                return Err(super::render::generation_error(
+                                    "InstantID face-restore failed",
+                                    error,
+                                ));
+                            }
                             Err(_) if cancel.is_cancelled() => {
-                                let _ = scope.finish(gen_core::MemoryRunOutcome::Canceled);
+                                crate::finish_scope_after_failure(
+                                    scope,
+                                    |scope| scope.finish(gen_core::MemoryRunOutcome::Canceled),
+                                    "InstantID memory scope cleanup failed",
+                                )?;
                                 return Ok(None);
                             }
                             Err(error) => {
                                 let message = format!("InstantID face-restore failed: {error}");
-                                let _ = scope.finish(gen_core::MemoryRunOutcome::Error {
-                                    message: message.clone(),
-                                });
+                                crate::finish_scope_after_failure(
+                                    scope,
+                                    |scope| {
+                                        scope.finish(gen_core::MemoryRunOutcome::Error {
+                                            message: message.clone(),
+                                        })
+                                    },
+                                    "InstantID memory scope cleanup failed",
+                                )?;
                                 return Err(WorkerError::InvalidPayload(message));
                             }
                         };
+                        out = match restored.generation.output {
+                            Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
+                                images.remove(0)
+                            }
+                            _ => {
+                                crate::finish_scope_after_failure(
+                                    scope,
+                                    |scope| {
+                                        scope.finish(gen_core::MemoryRunOutcome::Error {
+                                    message: "InstantID face-restore returned an incomplete image"
+                                        .into(),
+                                })
+                                    },
+                                    "InstantID memory scope cleanup failed",
+                                )?;
+                                return Err(WorkerError::Engine(
+                                    "InstantID face-restore returned an incomplete image".into(),
+                                ));
+                            }
+                        };
+                        execution_stages = vec![
+                            sceneworks_core::execution_receipt::ExecutionStageBinding {
+                                stage: stage.into(),
+                                execution: serde_json::to_value(&base_execution)
+                                    .map_err(WorkerError::Json)?,
+                            },
+                            sceneworks_core::execution_receipt::ExecutionStageBinding {
+                                stage: "restore_face".into(),
+                                execution: serde_json::to_value(restored.execution)
+                                    .map_err(WorkerError::Json)?,
+                            },
+                        ];
                     }
                     // Both engine calls for this item are done: run the scope's terminal cleanup
                     // (synchronize + release the request-local allocations) and drop it, so the next
                     // item begins from a released state. A cleanup failure fails the job — it means
                     // the release the admission promised did not happen.
-                    scope
-                        .finish(gen_core::MemoryRunOutcome::Complete)
-                        .map_err(|error| {
-                            WorkerError::Engine(format!(
-                                "InstantID memory scope cleanup failed: {error}"
-                            ))
-                        })?;
-                    drop(scope);
+                    crate::finish_scope(scope, |scope| {
+                        scope.finish(gen_core::MemoryRunOutcome::Complete)
+                    })
+                    .map_err(|error| {
+                        crate::generation_error("InstantID memory scope cleanup failed", error)
+                    })?;
+                    let execution = if execution_stages.is_empty() {
+                        base_execution
+                    } else {
+                        gen_core::generator::ExecutionIdentity::unavailable(
+                            gen_core::generator::ExecutionUnavailable {
+                                code: "instantid_face_restore_composite_replay_unavailable".into(),
+                                detail: "the final image combines an InstantID render with a separate face restoration pass".into(),
+                                missing_facts: vec!["cross-stage crop and paste-back replay contract".into()],
+                            },
+                        )
+                    };
+                    let mut facts = JsonObject::new();
+                    facts.insert(
+                        "workerExecutionReport".into(),
+                        serde_json::to_value(execution).map_err(WorkerError::Json)?,
+                    );
+                    if !execution_stages.is_empty() {
+                        facts.insert(
+                            "workerExecutionStages".into(),
+                            serde_json::to_value(execution_stages).map_err(WorkerError::Json)?,
+                        );
+                    }
+                    let _ = facts_tx
+                        .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     // Identity-likeness post-pass (sc-4409 angles / sc-4410 poses / sc-4411 plain
                     // With-Character): score this finished image against the per-job cached source
                     // embedding, on this blocking thread (the `!Send` face stack lives here). CRITICAL
@@ -1744,17 +2173,21 @@ pub(super) async fn generate_instantid_stream(
                     // scorer (a failed construction) ⇒ no block ⇒ the field is omitted. The Image build +
                     // pixel clone is paid ONLY when a scorer exists.
                     #[cfg(native_lane)]
-                    let face_likeness = scorer.as_ref().and_then(|scorer| {
-                        crate::face_likeness::score_generated_image(
-                            Some(scorer),
-                            &Image {
-                                width: out.width,
-                                height: out.height,
-                                pixels: out.pixels.clone(),
-                            },
-                            Some(face_likeness_source_ref.as_str()),
-                        )
-                    });
+                    let face_likeness = scorer
+                        .as_ref()
+                        .map(|scorer| {
+                            crate::face_likeness::score_generated_image(
+                                Some(scorer),
+                                &Image {
+                                    width: out.width,
+                                    height: out.height,
+                                    pixels: out.pixels.clone(),
+                                },
+                                Some(face_likeness_source_ref.as_str()),
+                            )
+                        })
+                        .transpose()?
+                        .flatten();
                     #[cfg(not(native_lane))]
                     let face_likeness: Option<JsonObject> = {
                         let _ = (&scorer, &face_likeness_source_ref);
@@ -1968,6 +2401,69 @@ mod instantid_memory_tests {
                 "crossing {axis} must fail closed"
             );
         }
+    }
+
+    /// Both missing-calibration and over-budget InstantID requests must refuse through
+    /// `AdmissionPipeline` in `instantid_memory_context` and `instantid_validate_admission`
+    /// rather than discarding pipeline refusals.
+    #[test]
+    fn missing_calibration_and_over_budget_refuse_via_admission_pipeline() {
+        let identity = identity(InstantIdRoute::Identity, 0, false, false);
+        let tier = dense_tier();
+        let contract = instantid_provider_contract(tier);
+        let backend = if cfg!(target_os = "macos") {
+            "mlx"
+        } else {
+            "candle"
+        };
+
+        // 1. Missing calibration refuses via AdmissionPipeline in both entrypoints with the
+        //    preserved missing-calibration message.
+        let mut uncalibrated = contract.clone();
+        uncalibrated.calibration = None;
+        let expected_no_cal_msg = "InstantID memory contract declares no calibration identity";
+        let err =
+            instantid_memory_context(&uncalibrated, tier, &identity, 1024, 1024, budget(64), 8)
+                .expect_err("missing calibration contract must refuse in instantid_memory_context");
+        assert!(
+            matches!(&err, WorkerError::AdmissionRefused(refusal) if refusal.message == expected_no_cal_msg),
+            "expected AdmissionRefused({expected_no_cal_msg:?}), got {err:?}"
+        );
+
+        let (_, _, valid_context) = admitted(&identity, 8, 64);
+        let err = instantid_validate_admission(&uncalibrated, tier, &identity, &valid_context)
+            .expect_err("missing calibration contract must refuse in instantid_validate_admission");
+        assert!(
+            matches!(&err, WorkerError::AdmissionRefused(refusal) if refusal.message == expected_no_cal_msg),
+            "expected AdmissionRefused({expected_no_cal_msg:?}), got {err:?}"
+        );
+
+        // 2. Over-budget request refuses via AdmissionPipeline in both entrypoints, propagating
+        //    the exact AdmissionPipeline refusal message.
+        let expected_budget_refusal =
+            crate::admission::image::admit_instantid(backend, "bf16", true, 65, Some(64))
+                .refusal()
+                .cloned()
+                .expect("65 B peak against 64 B budget must refuse in AdmissionPipeline");
+        let err = instantid_memory_context(&contract, tier, &identity, 1024, 1024, budget(64), 65)
+            .expect_err("over-budget InstantID request must refuse in instantid_memory_context");
+        assert!(
+            matches!(&err, WorkerError::AdmissionRefused(refusal) if **refusal == expected_budget_refusal),
+            "expected AdmissionRefused({:?}), got {err:?}",
+            expected_budget_refusal.message
+        );
+
+        let mut over_budget_context = valid_context;
+        over_budget_context.predicted_peak_bytes = 65;
+        let err = instantid_validate_admission(&contract, tier, &identity, &over_budget_context)
+            .expect_err(
+                "over-budget InstantID context must refuse in instantid_validate_admission",
+            );
+        assert!(
+            matches!(&err, WorkerError::AdmissionRefused(refusal) if **refusal == expected_budget_refusal),
+            "expected AdmissionRefused({:?}), got {err:?}",
+            expected_budget_refusal.message
+        );
     }
 
     /// The overlay key is the identity, so a job whose composition differs in ANY axis cannot be
@@ -2216,11 +2712,9 @@ mod instantid_memory_tests {
     #[test]
     fn declared_tier_matches_the_tier_this_lane_loads() {
         let request = |advanced: serde_json::Value| {
-            ImageRequest::from_payload(
-                json!({ "model": "instantid_realvisxl", "advanced": advanced })
-                    .as_object()
-                    .unwrap(),
-            )
+            let payload = json!({ "model": "instantid_realvisxl", "advanced": advanced });
+            let authored = payload.as_object().unwrap();
+            ImageRequest::from_resolved(authored, authored).unwrap()
         };
         let dense = instantid_memory_tier(&request(json!({})));
         assert_eq!(dense.quant, None);
@@ -2273,11 +2767,19 @@ mod instantid_tier_tests {
     use serde_json::json;
 
     fn request(advanced: serde_json::Value) -> ImageRequest {
-        ImageRequest::from_payload(
-            json!({ "model": "instantid_realvisxl", "advanced": advanced })
-                .as_object()
-                .unwrap(),
-        )
+        let payload = json!({ "model": "instantid_realvisxl", "advanced": advanced });
+        let authored = payload.as_object().unwrap();
+        let mut effective = authored.clone();
+        if let Some(bits) = effective
+            .get_mut("advanced")
+            .and_then(Value::as_object_mut)
+            .and_then(|advanced| advanced.get_mut("mlxQuantize"))
+        {
+            if let Some(lowered) = sceneworks_core::options::legacy_integer(bits) {
+                *bits = lowered;
+            }
+        }
+        ImageRequest::from_resolved(authored, &effective).unwrap()
     }
 
     /// Seed a present `<tier>/unet/<file>` so [`instantid_tier_subdir`]'s probe sees it downloaded

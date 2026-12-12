@@ -3,8 +3,12 @@ import React from "react";
 import { AssetCard } from "../../components/assetPanels.jsx";
 import { AssetMedia } from "../../components/assetMedia.jsx";
 import { WorkerProgressCard } from "../../components/WorkerProgressCard.jsx";
+import { minimaxH3ContinuationModel } from "../../minimaxH3Composition.js";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 export function VideoReviewPanel({
+  // SW-6060: continue a MiniMax-H3 clip on the entry that rendered it.
+  onContinueClip = null,
   localJobs,
   assets,
   onPreview,
@@ -22,16 +26,10 @@ export function VideoReviewPanel({
   setAbSide
 }) {
   return (
-<div className="studio-results">
-          <section className="review-panel">
-            <div className="review-panel-head">
-              <h2>Latest batch</h2>
-              <span className="kbd-hint">
-                <kbd>⌘</kbd>
-                <kbd>↵</kbd>
-                to render
-              </span>
-            </div>
+<>
+          {/* The results switch above names this view ("Latest batch") and the ⌘ ↵ shortcut now
+              sits inside the Render clip button, so the panel no longer carries its own head. */}
+          <section aria-label="Latest batch" className="review-panel">
             {localJobs.length ? (
               <div className="worker-progress-card-stack local-job-stack">
                 {localJobs.map((job) => {
@@ -62,12 +60,26 @@ export function VideoReviewPanel({
                       onPreview={(previewed) => onPreview(previewed, latestAssets)}
                       purgeAsset={purgeAsset}
                       updateAssetStatus={updateAssetStatus}
+                      actions={
+                        onContinueClip && minimaxH3ContinuationModel(asset) ? (
+                          <button
+                            onClick={() => onContinueClip(asset)}
+                            title="Extend this clip on the same MiniMax-H3 model, carrying its last frames and soundtrack forward"
+                            type="button"
+                          >
+                            Continue clip
+                          </button>
+                        ) : null
+                      }
                     />
                   ))}
                 </div>
               </div>
             ) : localJobs.length ? null : (
-              <div className="empty-panel">No fresh clip batch</div>
+              <div className="empty-panel">
+                No fresh clip batch{" "}
+                <HelpLink anchor="make-a-clip" topic="video-studio">How to make a clip</HelpLink>
+              </div>
             )}
           </section>
 
@@ -114,6 +126,6 @@ export function VideoReviewPanel({
               )}
             </div>
           ) : null}
-        </div>
+        </>
   );
 }

@@ -51,22 +51,62 @@ pub(crate) fn mochi_fit_error(
     gpu_id: &str,
     budget: Option<VramBudget>,
 ) -> Option<WorkerError> {
-    let (needed_gb, budget) = (
-        crate::fit_gate::mochi_needed_gb(weight_bytes, frames, width, height, HEADROOM_GB)?,
-        budget?,
+    let needed_gb =
+        crate::fit_gate::mochi_needed_gb(weight_bytes, frames, width, height, HEADROOM_GB);
+    let decision = crate::admission::video::admit_video_plan_gib(
+        crate::admission::AdmissionRouteFamily::VideoStandard,
+        model_label,
+        "candle",
+        "mochi",
+        "mochi_decode",
+        crate::admission::BudgetDomain::DeviceVram,
+        needed_gb,
+        budget.map(|b| b.free_gb),
+        crate::admission::EvidenceBasis::Floor,
     );
-    crate::fit_gate::exceeds_budget(needed_gb, budget.free_gb).then(|| {
-        mochi_too_big_error(
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(_) => Some(mochi_too_big_error(
             model_label,
-            needed_gb,
-            budget.free_gb,
+            needed_gb.unwrap_or(0.0),
+            budget.map_or(0.0, |b| b.free_gb),
             frames,
             width,
             height,
             weight_bytes as f64 / BYTES_PER_GIB,
             gpu_id,
-        )
-    })
+        )),
+        _ => None,
+    }
+}
+
+/// D4-aware Candle Mochi admission (`SW-7420` / `MMA-4`, `D4`, `E10`): when an anchor-backed
+/// minimum exists and the live budget covers it, never refuse; otherwise delegate to today's
+/// Mochi refusal rule (`mochi_fit_error`, where the on-disk weight scan stays strictly as an input
+/// of today's rule only).
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn mochi_fit_error_with_minimum(
+    model_label: &str,
+    weight_bytes: u64,
+    frames: u32,
+    width: u32,
+    height: u32,
+    gpu_id: &str,
+    budget: Option<VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> Option<WorkerError> {
+    if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
+        return None;
+    }
+    mochi_fit_error(
+        model_label,
+        weight_bytes,
+        frames,
+        width,
+        height,
+        gpu_id,
+        budget,
+    )
 }
 
 /// Build Mochi's actionable over-budget rejection for the candle lane. Follows this module's existing
@@ -92,7 +132,7 @@ pub(super) fn mochi_too_big_error(
     weights_gb: f64,
     gpu_id: &str,
 ) -> WorkerError {
-    WorkerError::InvalidPayload(format!(
+    crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::DeviceVram, "video_decode", needed_gb, available_gb, format!(
         "{model_label} needs ~{needed} GB of VRAM to render a {frames}-frame {width}x{height} clip \
          (~{weights} GB of weights, held resident for the whole run, plus an untiled VAE decode whose \
          peak grows with clip length) but GPU {gpu_id} has ~{available} GB available. Shorten the \
@@ -127,18 +167,20 @@ pub(crate) fn svd_fit_error(
     gpu_id: &str,
     budget: Option<VramBudget>,
 ) -> Option<WorkerError> {
-    let budget = budget?;
-    if !crate::fit_gate::svd_profile_needs_larger_card(
+    let decision = crate::admission::video::admit_video_svd_plan(
+        "svd_xt",
         frames,
         decode_chunk_size,
         steps,
         width,
         height,
-        budget.total_gb,
-    ) {
+        budget.map(|b| b.total_gb),
+    );
+    let crate::admission::AdmissionDecision::Refuse(refusal) = decision else {
         return None;
-    }
-    Some(WorkerError::InvalidPayload(format!(
+    };
+    let total_gb = budget.map_or(0.0, |b| b.total_gb);
+    let message = format!(
         "Stable Video Diffusion's {frames}-frame, decode-chunk-{decode_chunk_size}, {steps}-step \
          {width}x{height} CUDA profile is outside the measured admission envelope on \
          GPU {gpu_id}'s {total} GB VRAM class. A real 32 GB RTX PRO 4500 completed up to \
@@ -148,14 +190,46 @@ pub(crate) fn svd_fit_error(
          beyond any measured dimension remain unvalidated through 32 GB. Use a card and recipe \
          inside that measured envelope, or choose a larger GPU. The job was rejected before model \
          load.",
-        total = budget.total_gb.round() as i64,
+        total = total_gb.round() as i64,
         validated_width = crate::fit_gate::SVD_32GB_VALIDATED_MAX_WIDTH,
         validated_height = crate::fit_gate::SVD_32GB_VALIDATED_MAX_HEIGHT,
         validated_frames = crate::fit_gate::SVD_32GB_VALIDATED_MAX_FRAMES,
         validated_chunk = crate::fit_gate::SVD_32GB_VALIDATED_MAX_DECODE_CHUNK,
         validated_steps = crate::fit_gate::SVD_32GB_VALIDATED_MAX_STEPS,
         minimum = crate::fit_gate::SVD_VALIDATED_PROFILE_MIN_VRAM_GB.round() as i64,
-    )))
+    );
+    Some(crate::admission::refusal_to_worker_error(
+        refusal.with_message(message),
+    ))
+}
+
+/// D4-aware Candle SVD admission (`SW-7420` / `MMA-4`, `D4`, `E10`): when an anchor-backed
+/// minimum exists and the live budget covers it, never refuse; otherwise delegate to today's
+/// 18 GB / validated-profile refusal rule (`svd_fit_error`).
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn svd_fit_error_with_minimum(
+    frames: u32,
+    decode_chunk_size: u32,
+    steps: u32,
+    width: u32,
+    height: u32,
+    gpu_id: &str,
+    budget: Option<VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> Option<WorkerError> {
+    if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
+        return None;
+    }
+    svd_fit_error(
+        frames,
+        decode_chunk_size,
+        steps,
+        width,
+        height,
+        gpu_id,
+        budget,
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -354,16 +428,44 @@ pub(crate) fn video_weights_fit_error(
     gpu_id: &str,
     budget: Option<VramBudget>,
 ) -> Option<WorkerError> {
-    let (needed_gb, budget) = (video_weights_needed_gb(weight_bytes)?, budget?);
-    crate::fit_gate::exceeds_budget(needed_gb, budget.free_gb).then(|| {
-        video_weights_too_big_error(
+    let needed_gb = video_weights_needed_gb(weight_bytes);
+    let decision = crate::admission::video::admit_video_plan_gib(
+        crate::admission::AdmissionRouteFamily::VideoStandard,
+        model_label,
+        "candle",
+        "floor",
+        "video_weights_floor",
+        crate::admission::BudgetDomain::DeviceVram,
+        needed_gb,
+        budget.map(|b| b.free_gb),
+        crate::admission::EvidenceBasis::Floor,
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(_) => Some(video_weights_too_big_error(
             model_label,
-            needed_gb,
-            budget.free_gb,
+            needed_gb.unwrap_or(0.0),
+            budget.map_or(0.0, |b| b.free_gb),
             weight_bytes as f64 / BYTES_PER_GIB,
             gpu_id,
-        )
-    })
+        )),
+        _ => None,
+    }
+}
+
+/// D4-aware weights-floor admission (`SW-7420`, `D4`, `E5`): never refuses when an anchor-backed
+/// minimum exists and the live budget covers it.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn video_weights_fit_error_with_minimum(
+    model_label: &str,
+    weight_bytes: u64,
+    gpu_id: &str,
+    budget: Option<VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> Option<WorkerError> {
+    if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
+        return None;
+    }
+    video_weights_fit_error(model_label, weight_bytes, gpu_id, budget)
 }
 
 /// The candle **video** admission decision (sc-12402): budget on the MEASURED per-tier peak
@@ -440,9 +542,55 @@ pub(crate) fn wan_video_fit_error_with_adapter_bytes(
         );
     };
     let needed_gb = needed_gb + adapter_bytes as f64 / BYTES_PER_GIB;
-    let budget = budget?;
-    crate::fit_gate::exceeds_budget(needed_gb, budget.free_gb)
-        .then(|| video_peak_too_big_error(model_label, tier_key, needed_gb, budget.free_gb, gpu_id))
+    let decision = crate::admission::video::admit_video_plan_gib(
+        crate::admission::AdmissionRouteFamily::VideoStandard,
+        model_label,
+        "candle",
+        tier_key,
+        "wan_measured_peak",
+        crate::admission::BudgetDomain::DeviceVram,
+        Some(needed_gb),
+        budget.map(|b| b.free_gb),
+        crate::admission::EvidenceBasis::Measured,
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(_) => Some(video_peak_too_big_error(
+            model_label,
+            tier_key,
+            needed_gb,
+            budget.map_or(0.0, |b| b.free_gb),
+            gpu_id,
+        )),
+        _ => None,
+    }
+}
+
+/// D4-aware Candle Wan admission (`SW-7420`, `D4`, `E5`): never refuses when an anchor-backed
+/// minimum exists and the live budget covers it.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn wan_video_fit_error_with_adapter_bytes_and_minimum(
+    model_label: &str,
+    manifest_entry: &JsonObject,
+    tier_key: &str,
+    weight_bytes: u64,
+    adapter_bytes: u64,
+    gpu_id: &str,
+    budget: Option<VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> Option<WorkerError> {
+    if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
+        return None;
+    }
+    wan_video_fit_error_with_adapter_bytes(
+        model_label,
+        manifest_entry,
+        tier_key,
+        weight_bytes,
+        adapter_bytes,
+        gpu_id,
+        budget,
+    )
 }
 
 /// Archived MiniMax-H3 catalog-row regression fixture. Keep the measured baseline and its
@@ -498,14 +646,6 @@ pub(crate) fn minimax_h3_fit_error_with_sparse(
              weights; update SceneWorks before retrying."
         )));
     };
-    let Some(budget) = budget else {
-        return Some(WorkerError::InvalidPayload(
-            "MiniMax-H3 Candle admission could not read free GPU VRAM from nvidia-smi. Refusing \
-             to load the measured tier without proving that it fits; verify the NVIDIA \
-             driver/runtime and retry."
-                .to_owned(),
-        ));
-    };
     // This catalog row remains the dense baseline; sparse has its own explicit additional
     // requirement including predictor loading, retained state and forced dense fallback.
     let needed_gb = crate::video_admission::veda_cold_peak_gb(
@@ -517,15 +657,39 @@ pub(crate) fn minimax_h3_fit_error_with_sparse(
     } else {
         ""
     };
-    crate::fit_gate::exceeds_budget(needed_gb, budget.free_gb).then(|| {
-        WorkerError::InvalidPayload(format!(
-            "MiniMax-H3 needs ~{needed} GB of free GPU VRAM for its measured {tier_key} render \
-             peak plus CUDA reserve{sparse_reason}, but GPU {gpu_id} has ~{available} GB available. Select a \
-             smaller quant tier or use a GPU with more free VRAM.",
-            needed = needed_gb.ceil() as u64,
-            available = budget.free_gb.round() as u64,
-        ))
-    })
+    let decision = crate::admission::video::admit_video_plan_gib(
+        crate::admission::AdmissionRouteFamily::VideoFailClosed,
+        "minimax_h3",
+        "candle",
+        tier_key,
+        "minimax_h3_measured",
+        crate::admission::BudgetDomain::DeviceVram,
+        Some(needed_gb),
+        budget.map(|b| b.free_gb),
+        crate::admission::EvidenceBasis::Measured,
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            let message = if refusal.reason_code == "budget_probe_unavailable" {
+                "MiniMax-H3 Candle admission could not read free GPU VRAM from nvidia-smi. Refusing \
+                 to load the measured tier without proving that it fits; verify the NVIDIA \
+                 driver/runtime and retry."
+                    .to_owned()
+            } else {
+                format!(
+                    "MiniMax-H3 needs ~{needed} GB of free GPU VRAM for its measured {tier_key} render \
+                     peak plus CUDA reserve{sparse_reason}, but GPU {gpu_id} has ~{available} GB available. Select a \
+                     smaller quant tier or use a GPU with more free VRAM.",
+                    needed = needed_gb.ceil() as u64,
+                    available = budget.map_or(0.0, |b| b.free_gb).round() as u64,
+                )
+            };
+            Some(crate::admission::refusal_to_worker_error(
+                refusal.with_message(message),
+            ))
+        }
+        _ => None,
+    }
 }
 
 /// Fail-closed admission for the shared SCAIL-2 Candle bf16 package. Unlike the generic Wan gate,
@@ -589,24 +753,64 @@ pub(crate) fn scail2_video_fit_error_with_adapter_bytes(
         )));
     }
     let needed_gb = base_needed_gb + adapter_bytes as f64 / BYTES_PER_GIB;
-    let Some(budget) = budget else {
-        return Some(WorkerError::InvalidPayload(
-            format!(
-                "SCAIL-2 Candle admission could not read free GPU VRAM from nvidia-smi. Refusing to \
-                 load the selected {tier_key} package without proving that its measured render peak \
-                 fits; verify the NVIDIA driver/runtime and retry."
-            ),
-        ));
-    };
-    crate::fit_gate::exceeds_budget(needed_gb, budget.free_gb).then(|| {
-        WorkerError::InvalidPayload(format!(
-            "SCAIL-2 shared {tier_key} needs ~{needed} GB of free GPU VRAM (the measured 832x480, \
-             81-frame render peak plus CUDA reserve), but GPU {gpu_id} has ~{available} GB \
-             available. Select a measured SCAIL-2 tier that fits, or use a GPU with more free VRAM.",
-            needed = needed_gb.ceil() as i64,
-            available = budget.free_gb.round() as i64,
-        ))
-    })
+    let decision = crate::admission::video::admit_video_plan_gib(
+        crate::admission::AdmissionRouteFamily::VideoFailClosed,
+        "scail2_14b",
+        "candle",
+        tier_key,
+        "scail2_measured",
+        crate::admission::BudgetDomain::DeviceVram,
+        Some(needed_gb),
+        budget.map(|b| b.free_gb),
+        crate::admission::EvidenceBasis::Measured,
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            let message = if refusal.reason_code == "budget_probe_unavailable" {
+                format!(
+                    "SCAIL-2 Candle admission could not read free GPU VRAM from nvidia-smi. Refusing to \
+                     load the selected {tier_key} package without proving that its measured render peak \
+                     fits; verify the NVIDIA driver/runtime and retry."
+                )
+            } else {
+                format!(
+                    "SCAIL-2 shared {tier_key} needs ~{needed} GB of free GPU VRAM (the measured 832x480, \
+                     81-frame render peak plus CUDA reserve), but GPU {gpu_id} has ~{available} GB \
+                     available. Select a measured SCAIL-2 tier that fits, or use a GPU with more free VRAM.",
+                    needed = needed_gb.ceil() as i64,
+                    available = budget.map_or(0.0, |b| b.free_gb).round() as i64,
+                )
+            };
+            Some(crate::admission::refusal_to_worker_error(
+                refusal.with_message(message),
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// D4-aware Candle SCAIL-2 admission (`SW-7420`, `D4`, `E5`, `AC1`): never refuses when an
+/// anchor-backed minimum exists and the live budget covers it; otherwise runs today's exact
+/// fail-closed SCAIL-2 refusal rule unchanged.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn scail2_video_fit_error_with_adapter_bytes_and_minimum(
+    manifest_entry: &JsonObject,
+    tier_key: &str,
+    adapter_bytes: u64,
+    gpu_id: &str,
+    budget: Option<VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> Option<WorkerError> {
+    if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
+        return None;
+    }
+    scail2_video_fit_error_with_adapter_bytes(
+        manifest_entry,
+        tier_key,
+        adapter_bytes,
+        gpu_id,
+        budget,
+    )
 }
 
 /// Build the MEASURED-peak candle video rejection (sc-12402). The measured sibling of
@@ -628,7 +832,7 @@ pub(super) fn video_peak_too_big_error(
     available_gb: f64,
     gpu_id: &str,
 ) -> WorkerError {
-    WorkerError::InvalidPayload(format!(
+    crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::DeviceVram, "video_peak", needed_gb, available_gb, format!(
         "{model_label} needs ~{needed} GB of VRAM to render at its {tier_key} tier (the measured peak of \
          the whole render — the resident weights plus the denoise and VAE-decode transient, at whatever \
          component residency the engine uses) but GPU {gpu_id} has ~{available} GB available. \
@@ -668,7 +872,7 @@ pub(super) fn video_weights_too_big_error(
     weights_gb: f64,
     gpu_id: &str,
 ) -> WorkerError {
-    WorkerError::InvalidPayload(format!(
+    crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::DeviceVram, "video_weights", needed_gb, available_gb, format!(
         "{model_label} needs at least ~{needed} GB of VRAM just to hold its weights (~{weights} GB, \
          every component held resident for the whole run — this engine does not stage components) but \
          GPU {gpu_id} has ~{available} GB available. Select a smaller quant tier, or run on a GPU with \

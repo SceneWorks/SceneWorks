@@ -1100,68 +1100,6 @@ fn ideogram_4_text_to_image_and_edit_route_to_mlx() {
 }
 
 #[test]
-fn boogu_text_to_image_and_edit_route_to_mlx() {
-    // sc-6399 (epic 6387): the three Boogu ids are in MLX_ROUTED_MODELS and route to the native
-    // `mlx-gen-boogu` engine. Base + Turbo are text-to-image; Edit is the instruction image-edit.
-    for model in ["boogu_image", "boogu_image_turbo", "boogu_image_edit"] {
-        assert!(
-            image_request_mlx_eligible(model, &object(json!({ "model": model, "prompt": "p" }))),
-            "{model} text-to-image must route to MLX"
-        );
-        assert!(
-            image_request_mlx_eligible(model, &Map::new()),
-            "{model} bare payload"
-        );
-    }
-
-    // Edit routes to MLX for the Edit checkpoint only — Base/Turbo are text-to-image (their
-    // semantic-edit path is incoherent without the Edit fine-tune, E7b-3).
-    let edit_payload = |model: &str| {
-        object(json!({ "model": model, "mode": "edit_image", "sourceAssetId": "asset_1" }))
-    };
-    assert!(image_request_mlx_eligible(
-        "boogu_image_edit",
-        &edit_payload("boogu_image_edit")
-    ));
-    assert!(!image_request_mlx_eligible(
-        "boogu_image",
-        &edit_payload("boogu_image")
-    ));
-    assert!(!image_request_mlx_eligible(
-        "boogu_image_turbo",
-        &edit_payload("boogu_image_turbo")
-    ));
-
-    // UI gating oracle: all three are Mac-supported (reach the Text → Image picker); only Edit
-    // advertises `features.edit` (Base/Turbo are T2I — the catalog `edit_image` capability +
-    // this flag both gate the Edit tab to `boogu_image_edit`).
-    for model in ["boogu_image", "boogu_image_turbo", "boogu_image_edit"] {
-        assert!(
-            model_mac_support(model, "image", None).supported,
-            "{model} must be Mac-supported"
-        );
-    }
-    assert!(
-        model_mac_support("boogu_image_edit", "image", None)
-            .features
-            .edit,
-        "boogu_image_edit supports edit"
-    );
-    assert!(
-        !model_mac_support("boogu_image", "image", None)
-            .features
-            .edit,
-        "boogu_image (Base) is text-to-image only"
-    );
-    assert!(
-        !model_mac_support("boogu_image_turbo", "image", None)
-            .features
-            .edit,
-        "boogu_image_turbo is text-to-image only"
-    );
-}
-
-#[test]
 fn krea_2_turbo_text_to_image_and_edit_route_to_mlx() {
     // sc-7572: Krea 2 Turbo has a native `mlx-gen-krea` text-to-image engine. sc-11640: it ALSO serves
     // the Kontext-style edit surface on the CFG-free distilled few-step recipe (`krea_2_turbo_edit`) —
@@ -1839,6 +1777,10 @@ fn minimax_h3_partitions_are_mlx_routed_and_serve_exactly_their_declared_capabil
         "minimax_h3_ref advertises reference_to_video — its only mode — and must serve it \
          (sc-18650)"
     );
+    // SW-6060: both entries continue clips through a guide clip on their own checkpoint.
+    for id in ["minimax_h3", "minimax_h3_ref"] {
+        assert!(video_mode_is_mlx_eligible(id, "extend_clip"), "{id}");
+    }
     for mode in ["text_to_video", "image_to_video", "first_last_frame"] {
         assert!(
             !video_mode_is_mlx_eligible("minimax_h3_ref", mode),
@@ -1855,7 +1797,6 @@ fn minimax_h3_partitions_are_mlx_routed_and_serve_exactly_their_declared_capabil
     // be allow-lists rather than "true for everything I did not think of".
     for id in ["minimax_h3", "minimax_h3_ref"] {
         for mode in [
-            "extend_clip",
             "video_bridge",
             "replace_person",
             "animate_character",
@@ -1919,11 +1860,19 @@ fn minimax_h3_partitions_are_mlx_routed_and_serve_exactly_their_declared_capabil
     for (id, served) in [
         (
             "minimax_h3",
-            ["text_to_video", "image_to_video", "first_last_frame"].as_slice(),
+            [
+                "text_to_video",
+                "image_to_video",
+                "first_last_frame",
+                "extend_clip",
+            ]
+            .as_slice(),
         ),
-        // Exactly its one advertised mode (sc-18650 restored the route): the Ref2VA tab is on,
-        // and only that tab.
-        ("minimax_h3_ref", ["reference_to_video"].as_slice()),
+        // Exactly its advertised modes: Ref2VA (sc-18650) and continuation (SW-6060).
+        (
+            "minimax_h3_ref",
+            ["reference_to_video", "extend_clip"].as_slice(),
+        ),
     ] {
         let support = model_mac_support(id, "video", None);
         assert!(
@@ -2117,8 +2066,9 @@ fn candle_video_routed_models_have_an_installable_off_mac_download() {
                     "SceneWorks/minimax-h3-mlx",
                     "bf16/transformer_ref/*"
                 ),
-                ("q4", "SceneWorks/minimax-h3-mlx", "q4/transformer_ref/*"),
-                ("q8", "SceneWorks/minimax-h3-mlx", "q8/transformer_ref/*"),
+                // Off-Mac q4/q8 are the Candle-native GGML tiers; the MLX-affine ones are macOS-only.
+                ("q4", "SceneWorks/minimax-h3-candle", "q4/transformer_ref/*"),
+                ("q8", "SceneWorks/minimax-h3-candle", "q8/transformer_ref/*"),
             ])
         );
         for component in [
@@ -2139,6 +2089,103 @@ fn candle_video_routed_models_have_an_installable_off_mac_download() {
             );
         }
     }
+}
+
+/// Off-Mac q4/q8 tiers of every platform-split family are the Candle-native GGML twin, never the
+/// MLX-affine re-host (SW-7285; MiniMax-H3 was the first, PR #3523).
+///
+/// An MLX q4/q8 row visible on Windows/Linux makes Candle repack every packed projection into the
+/// saved-quantization cache on first load (~60 GB for MiniMax-H3 at q4); a GGML row visible on macOS
+/// would hand the MLX engine blocks it cannot read. The contract is manifest-driven
+/// ([`crate::model_artifacts::platform_tiers::candle_twin_violations`]): every entry that declares a
+/// `<stem>-candle` twin of a `<stem>-mlx` packed tier is checked, so adding a twin to a family needs
+/// no edit here. The floor below keeps the guard from passing vacuously if the pairing ever stops
+/// recognising the families that ship a twin today.
+#[test]
+fn every_candle_twin_family_platform_splits_its_packed_tiers() {
+    use super::builtin_models;
+    use crate::model_artifacts::platform_tiers::{candle_twin_repo_pairs, candle_twin_violations};
+
+    let models = builtin_models();
+    let twinned: Vec<&str> = models
+        .iter()
+        .filter(|model| !candle_twin_repo_pairs(model).is_empty())
+        .filter_map(|model| model["id"].as_str())
+        .collect();
+    for id in [
+        "minimax_h3",
+        "minimax_h3_ref",
+        "minimax_h3_image",
+        "wan_2_2",
+        "wan_2_2_t2v_14b",
+        "wan_2_2_i2v_14b",
+        // SW-7285: the twelve Candle-native GGML image/video re-hosts.
+        "flux2_dev",
+        "qwen_image",
+        "qwen_image_edit_2511",
+        "qwen_image_edit_2511_lightning",
+        "flux_dev",
+        "pulid_flux_dev",
+        "flux_schnell",
+        "flux2_klein_9b_kv",
+        "krea_2_turbo",
+        "krea_2_raw",
+        "scail2_14b",
+        "sd3_5_large",
+        "sd3_5_large_turbo",
+        "sd3_5_medium",
+        // SW-7285 wave 2.
+        "qwen_image_2_1",
+        "qwen_image_2_1_turbo",
+        "ltx_2_5",
+        "ltx_2_3",
+        "ideogram_4",
+        "ideogram_4_turbo",
+        // SW-7285 wave 3.
+        "flux2_klein_9b",
+        "chroma1_hd",
+        "chroma1_base",
+        "chroma1_flash",
+        "sensenova_u1_8b",
+        "sensenova_u1_8b_fast",
+        "sensenova_u1_8b_infographic_v2",
+        "sensenova_u1_8b_infographic_v2_fast",
+        "sensenova_u1_8b_infographic_v3",
+        "sensenova_u1_8b_infographic_v3_fast",
+    ] {
+        assert!(
+            twinned.contains(&id),
+            "{id} ships a Candle twin, so the guard must cover it (covered: {twinned:?})"
+        );
+    }
+    let violations: Vec<String> = models.iter().flat_map(candle_twin_violations).collect();
+    assert!(violations.is_empty(), "{violations:#?}");
+}
+
+/// The guard is not vacuous: a twin family whose MLX q4 row is left visible off-Mac fails it.
+#[test]
+fn the_candle_twin_guard_rejects_an_mlx_tier_left_visible_off_mac() {
+    use super::builtin_models;
+    use crate::model_artifacts::platform_tiers::candle_twin_violations;
+
+    let mut broken = builtin_models()
+        .into_iter()
+        .find(|model| model["id"] == "minimax_h3")
+        .expect("minimax_h3 is builtin");
+    let row = broken["downloads"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["repo"] == "SceneWorks/minimax-h3-mlx" && row["variant"] == "q4")
+        .unwrap();
+    row["platforms"] = serde_json::json!(["macos", "windows", "linux"]);
+    let violations = candle_twin_violations(&broken);
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("q4 on windows must come from SceneWorks/minimax-h3-candle")),
+        "{violations:#?}"
+    );
 }
 
 /// sc-25679: Iris-3B generation routes to MLX only as plain text-to-image. Every carrier the
@@ -2232,6 +2279,18 @@ fn flux3_routes_base_and_distilled_text_to_image_with_explicit_lora() {
         ] {
             assert!(!eligible(refused.clone()), "{model}: {refused}");
         }
+        // SW-7183: the lane follows the tier admission selects, so a top-level variant outranks
+        // the advanced carriers: a CUDA package stays off MLX, an MLX package over a bit count
+        // MLX does not serve routes here.
+        for variant in ["fp8r", "nvfp4"] {
+            assert!(
+                !eligible(json!({"model":model,"variant":variant})),
+                "{model}: {variant}"
+            );
+        }
+        assert!(eligible(
+            json!({"model":model,"variant":"q4","advanced":{"mlxQuantize":6}})
+        ));
         let support = model_mac_support(model, "image", Some("flux3"));
         assert!(support.supported);
         assert!(support.features.edit && support.features.reference && !support.features.pose);
@@ -2309,4 +2368,54 @@ fn dataset_subject_mask_routes_by_the_sam3_image_segment_capability() {
         &worker("cpu", &["image_segment"]),
         &job
     ));
+}
+
+/// SW-7100 / SW-7101: a MiniMax-H3-Image job routes to the MLX worker for text-to-image AND the
+/// ordered-reference edit (1..=16 references, LoRAs and a tier carrier included); every carrier
+/// outside that surface keeps it off the lane. Off-Mac the same model routes to Candle
+/// (`minimax_h3_image_routes_to_candle_for_text_to_image`).
+#[test]
+fn minimax_h3_image_routes_text_to_image_to_mlx() {
+    assert!(MLX_ROUTED_MODELS.contains(&"minimax_h3_image"));
+    assert!(CANDLE_ROUTED_MODELS.contains(&"minimax_h3_image"));
+    let eligible =
+        |payload: Value| image_request_mlx_eligible("minimax_h3_image", &object(payload));
+    let sixteen: Vec<String> = (1..=16).map(|i| format!("ref{i}")).collect();
+    for admitted in [
+        json!({ "model": "minimax_h3_image", "mode": "text_to_image" }),
+        json!({ "model": "minimax_h3_image", "advanced": { "mlxQuantize": 4 } }),
+        json!({ "model": "minimax_h3_image", "advanced": { "quantTier": "q8" } }),
+        json!({ "model": "minimax_h3_image", "hiresFix": { "enabled": false }, "loras": [] }),
+        json!({ "model": "minimax_h3_image", "loras": [{ "id": "l", "weight": 0.8 }] }),
+        json!({ "model": "minimax_h3_image", "mode": "edit_image", "referenceAssetIds": ["a"] }),
+        json!({ "model": "minimax_h3_image", "mode": "edit_image", "referenceAssetIds": sixteen,
+                "loras": [{ "id": "l", "weight": 0.8 }], "advanced": { "mlxQuantize": 8 } }),
+    ] {
+        assert!(eligible(admitted.clone()), "{admitted}");
+        assert!(
+            worker_supports_job(&mlx_worker(), &image_generate_job(admitted.clone())),
+            "the MLX worker must claim {admitted}"
+        );
+    }
+    let job = image_generate_job(json!({ "model": "minimax_h3_image", "prompt": "a lighthouse" }));
+    assert!(image_job_is_mlx_eligible(&job));
+    assert!(worker_supports_job(&mlx_worker(), &job));
+    for refused in [
+        json!({ "mode": "image_to_image", "sourceAssetId": "a" }),
+        json!({ "mode": "character_image", "referenceAssetId": "a" }),
+        json!({ "mode": "edit_image", "referenceAssetIds": [""] }),
+        json!({ "mode": "edit_image", "referenceAssetIds": "a" }),
+        json!({ "controls": [{}] }),
+        json!({ "advanced": { "poses": [{}] } }),
+        json!({ "advanced": { "phases": [{}] } }),
+        json!({ "hiresFix": { "enabled": true } }),
+    ] {
+        let mut payload = refused.clone();
+        payload["model"] = json!("minimax_h3_image");
+        assert!(!eligible(payload.clone()), "{refused}");
+        assert!(
+            !worker_supports_job(&mlx_worker(), &image_generate_job(payload)),
+            "the MLX worker must not claim {refused}"
+        );
+    }
 }

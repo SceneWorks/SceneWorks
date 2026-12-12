@@ -1,16 +1,25 @@
+import { usePageLeaveGuard } from "../hooks/usePageLeaveGuard.js";
+import { LOOP_CAPTIONER, LOOP_UTILITY_REPO, loopUtilityModel, loopUtilityTier } from "../loopUtility.js";
+import { portableFeedbackBlocks } from "../portableFeedbackState.js";
 import { formatDecimalGb } from "../formatting.js";
 import React, { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
 import { isImageUpload, isCaptionUpload, uploadFileBaseName, uploadFileExtension, uploadFiles } from "../uploadFiles.js";
 import { useAppContext } from "../context/AppContext.js";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
-import { DEFAULT_MAC_CAPABILITIES, macTrainingKernelBlocked } from "../macGating.js";
-import { candleTrainingKernelBlocked } from "../candleGating.js";
+import {
+  DEFAULT_CAPABILITIES,
+  activeGatingBackend,
+  lokrOnWanBlocked,
+  missingRequiredModels,
+  trainingKernelBlocked,
+} from "../modelEligibility.js";
 import { API_BASE_URL, checkIrisDataset, irisItemSidecar, isAbortError } from "../api.js";
 import { errorMessage } from "../errorMessage.js";
 import { Icon } from "../components/Icons.jsx";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
+import { TrainingRunHistory } from "./training/TrainingRunHistory.jsx";
+import { RefModPanel } from "./training/RefModPanel.jsx";
 import { JOY_CAPTION_MODEL_ID, POSE_DETECT_MODEL_ID, terminalStatuses } from "../constants.js";
-import { missingRequiredModels } from "../modelEligibility.js";
 import {
   buildJoyCaptionPrompt,
   defaultCaptionSettings,
@@ -28,7 +37,9 @@ import {
   datasetPayload,
   datasetReferenceAssets,
   datasetReferenceCap,
-  imageAssetName,
+  assetDisplayName,
+  isDatasetItemExtrasMerge,
+  mergeDatasetItemExtras,
   preserveUneditedDatasetCaptions,
   normalizeDatasetAssetIds,
   referenceDraftsFromDataset,
@@ -53,6 +64,7 @@ import {
   defaultOptimizerOptions,
   defaultPresetForTarget,
   isFullFinetuneNetworkType,
+  loraTargetModulesDraft,
   lrSchedulerOptions,
   mergeCustomizedConfigDraft,
   presetForQualityTier,
@@ -61,6 +73,7 @@ import {
   qualityTiersForPreset,
   rangeOptions,
   samplePromptsFromTrigger,
+  trainingAdapterFor,
   trainingAdapterModelId,
   trainingAdapterVersionOptions,
   trainingConfigSnapshot,
@@ -76,11 +89,14 @@ import {
 } from "../training/trainedLoraOffer.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { useValidation } from "../validation/useValidation.js";
+import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
 import { ConfigureJobPanel } from "./training/ConfigureJobPanel.jsx";
 import {
+  IRIS_TRAINING_KERNEL,
   irisCaptionFieldOptions,
   irisObjective,
   irisPreviousRuns,
+  isIrisGenerationTarget,
   trainingLaneFromCapabilities,
 } from "../training/irisOptions.js";
 import { irisTrainingResourceIds } from "../training/irisTaskOptions.js";
@@ -91,10 +107,15 @@ import { collectCaptionSidecars, isJsonCaptionSidecar } from "../training/captio
 import { useLatestHandlers } from "../training/useLatestHandlers.js";
 import { useDatasetDraft } from "../training/useDatasetDraft.js";
 import { DatasetEditorPanel } from "./training/DatasetEditorPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { trainingStudioHelp } from "./training/trainingStudio.help.js";
+import { dataSetsHelp } from "./training/dataSets.help.js";
 
 // Re-exported for callers/tests that import the pure config builders from the
 // screen; the implementations now live in ../training/trainingConfig.js (sc-4199).
 export { configDraftFromTarget, trainingConfigSnapshot };
+const emptyProjects = Object.freeze([]);
 
 // Lowercased stem used to pair an image upload with its caption sidecar
 // (e.g. `Mira_01.png` and `Mira_01.txt` both resolve to `mira_01`).
@@ -139,8 +160,8 @@ function resolveSavedItemId(dataset, member) {
   if (byKey) {
     return byKey.id;
   }
-  const name = member?.displayName ?? imageAssetName(member);
-  return items.find((item) => (item.displayName ?? imageAssetName(item)) === name)?.id ?? null;
+  const name = assetDisplayName(member);
+  return items.find((item) => assetDisplayName(item) === name)?.id ?? null;
 }
 
 
@@ -152,12 +173,15 @@ function trainingCaptionJobPayload(settings) {
   // refuses a caller prompt alongside it) and trigger-only runs no captioner.
   const captionPrompt = mode === "default" ? String(settings.captionPrompt || buildJoyCaptionPrompt(settings)).trim() : "";
   return {
-    captioner: "joy_caption",
+    captioner: settings.captioner === LOOP_CAPTIONER ? LOOP_CAPTIONER : "joy_caption",
+    ...(settings.captioner === LOOP_CAPTIONER && mode !== "triggerOnly" ? { variant: settings.variant } : {}),
     mode,
     // The dialog's trigger words (sc-24829): the API fills them into every item without its own,
     // so trigger-only has words to write and default/subject-only captions get them prepended.
     triggerWords: parseCaptionTriggerWords(settings.triggerWords),
-    modelNameOrPath: String(settings.modelNameOrPath ?? "").trim() || joyCaptionModel,
+    modelNameOrPath: settings.captioner === LOOP_CAPTIONER
+      ? LOOP_UTILITY_REPO
+      : String(settings.modelNameOrPath ?? "").trim() || joyCaptionModel,
     recaption: Boolean(settings.recaption),
     requestedGpu: settings.requestedGpu || "auto",
     options: {
@@ -273,23 +297,43 @@ export function trainingSampleGroups(job, projectId) {
 }
 
 // A live Iris run's holdout validation (sc-25689), re-read while it trains.
-function LiveIrisMetrics({ job, token }) {
-  return <IrisRunMetrics metrics={useIrisMetrics(job.id, token, { live: true })} />;
+function LiveIrisMetrics({ job, token, live = true }) {
+  return <IrisRunMetrics metrics={useIrisMetrics(job.id, token, { live })} />;
 }
 
-function TrainingLiveProgress({ jobs, projectId, onCancel, onPreview, token }) {
-  if (!jobs.length) {
-    return null;
-  }
+// A stopped Iris run that left a complete checkpoint resumes only through New training's Iris
+// resume picker (`resumeFromJobId`): the generic retry refuses a checkpointed Iris run, and Iris
+// never takes a retry's `resume`. One stopped before its first checkpoint can only restart from
+// step 0, which the retry allows. The saved-runs API reports which (`irisResumable`, from disk).
+function isResumableStoppedIrisRun(job) {
+  return job.payload?.plan?.target?.kernel === IRIS_TRAINING_KERNEL &&
+    ["canceled", "interrupted"].includes(job.status) && job.irisResumable === true;
+}
+
+function savedRunTargetId(job) {
+  return job?.payload?.plan?.target?.targetId ?? job?.payload?.targetId ?? "";
+}
+
+function savedRunDatasetId(job) {
+  return job?.payload?.plan?.dataset?.datasetId ?? job?.payload?.datasetId ?? "";
+}
+
+// A resume continues the SAME adapter: the API refuses a different network type, and the
+// checkpoint's factors fix the rank, alpha, LoKr factor and target modules. Carry them from the
+// saved plan into the freshly seeded draft (which holds the target's defaults).
+function savedRunAdapterDraft(job) {
+  const config = job?.payload?.plan?.config ?? {};
+  const advanced = config.advanced ?? {};
+  const fields = { networkType: String(advanced.networkType ?? "").trim() || "lora" };
+  if (Number.isFinite(config.rank)) fields.rank = String(config.rank);
+  if (Number.isFinite(config.alpha)) fields.alpha = String(config.alpha);
+  if (Number.isFinite(advanced.decomposeFactor)) fields.decomposeFactor = String(advanced.decomposeFactor);
+  if (Array.isArray(advanced.loraTargetModules)) fields.loraTargetModules = loraTargetModulesDraft(advanced.loraTargetModules);
+  return fields;
+}
+
+function TrainingRunCards({ jobs, projectId, onCancel, onContinueTraining, onRetry, onResumeIris, canResumeIris, onRemove, removing, removeDisabled = false, onPreview, token, completed = false }) {
   return (
-    <section className="training-live-panel" aria-label="Active training progress">
-      <div className="training-live-title">
-        <div>
-          <p className="eyebrow">Runs</p>
-          <h3>Training in progress</h3>
-        </div>
-        <span>{jobs.length} active</span>
-      </div>
       <div className="training-live-list worker-progress-card-stack">
         {jobs.map((job) => {
           const sampleGroups = trainingSampleGroups(job, projectId);
@@ -304,13 +348,42 @@ function TrainingLiveProgress({ jobs, projectId, onCancel, onPreview, token }) {
                 thumbnailGroups={sampleGroups}
                 expectedThumbnailCount={4}
                 onCancel={onCancel}
+                onContinueTraining={onContinueTraining}
+                onRetry={isResumableStoppedIrisRun(job) ? undefined : onRetry}
+                extraActions={(
+                  <>
+                    {onResumeIris && isResumableStoppedIrisRun(job) ? (
+                      canResumeIris?.(job) === false ? (
+                        <span className="training-field-hint">This run's training target is no longer available.</span>
+                      ) : (
+                        <button className="secondary-action" type="button" onClick={() => onResumeIris(job)}>Resume in New training</button>
+                      )
+                    ) : null}
+                    {onRemove ? (
+                      <button className="secondary-action danger" type="button" disabled={removeDisabled || removing?.has(job.id)}
+                        onClick={() => onRemove(job)}>{removing?.has(job.id) ? "Removing…" : "Remove"}</button>
+                    ) : null}
+                  </>
+                )}
                 onThumbnailClick={onPreview ? (asset) => onPreview(asset, sampleScope) : undefined}
               />
-              {job.payload?.plan?.target?.kernel === "iris_train" ? <LiveIrisMetrics job={job} token={token} /> : null}
+              {job.payload?.plan?.target?.kernel === "iris_train" ? <LiveIrisMetrics job={job} token={token} live={!completed} /> : null}
             </React.Fragment>
           );
         })}
       </div>
+  );
+}
+
+function TrainingLiveProgress(props) {
+  if (!props.jobs.length) return null;
+  return (
+    <section className="training-live-panel" aria-label="Active training progress">
+      <div className="training-live-title">
+        <div><p className="eyebrow">Runs</p><h3>Training in progress</h3></div>
+        <span>{props.jobs.length} active</span>
+      </div>
+      <TrainingRunCards {...props} />
     </section>
   );
 }
@@ -329,7 +402,7 @@ function TrainedLoraOfferCard({ attaching, error, offer, onAccept, onDecline }) 
         </h3>
         <span>
           The adapter is already in your LoRA library. Attaching it links it to {offer.characterName}, so
-          Character Studio and the generation studios pick it up without a trip through the Attach dropdown.
+          Character Studio's test images use it. In Image Studio and Video Studio, add it in the LoRA picker.
         </span>
         {error ? <span className="trained-lora-offer-error">{error}</span> : null}
       </div>
@@ -351,8 +424,17 @@ export function TrainingDataSetsLibrary() {
 
 export function TrainingStudio({ mode = "training" } = {}) {
   const datasetLibraryMode = mode === "datasets";
+  // Back from Help returns to this action (new, continue or RefMod) (E4).
+  const restoredAction = useRestoredSubView(trainingStudioHelp, "action");
+  const [trainingAction, setTrainingAction] = useState(restoredAction ?? "new");
+  // A stopped Iris run picked from Continue training, waiting for its target (and dataset) to be
+  // selected before it becomes the draft's `resumeFromJobId`. The picked runs also join the
+  // resume picker's choices: a queue-cleared run is no longer in the live `jobs`.
+  const [pendingIrisResume, setPendingIrisResume] = useState(null);
+  const [irisResumeSources, setIrisResumeSources] = useState([]);
   const {
     activeProject,
+    projects = emptyProjects,
     token,
     authenticated = true,
     assets = [],
@@ -370,13 +452,16 @@ export function TrainingStudio({ mode = "training" } = {}) {
     refreshTrainingDatasets,
     loadTrainingDataset,
     loadTrainingDatasetReadiness,
+    loadTrainingDatasetReadinessProgress,
     setTrainingDatasetItemQualityAck,
     createTrainingDataset,
     uploadTrainingDatasetItem,
     uploadLtxPreparedBundle,
+    removeLtxPreparedBundle,
     updateTrainingDataset,
     batchRenameTrainingDataset,
     deleteTrainingDataset,
+    moveTrainingDataset,
     createTrainingDatasetCaptionJob,
     createTrainingDatasetParquetImportJob,
     createTrainingDatasetUpscaleJob,
@@ -385,6 +470,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     createTrainingDatasetSubjectMaskJob,
     loadTrainingDatasetSubjectMasks,
     uploadTrainingDatasetSubjectMask,
+    removeTrainingDatasetSubjectMask,
     smartCropTrainingDataset,
     stripExifTrainingDataset,
     createTrainingJob,
@@ -398,7 +484,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     models = [],
     modelCatalogStatus = "ready",
     createModelDownloadJob,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     registerProjectSwitchGuard,
   } = useAppContext();
   // Memoized (sc-24815): the trained-LoRA offer effect reads it as a dependency, and the
@@ -454,6 +540,12 @@ export function TrainingStudio({ mode = "training" } = {}) {
     health, dirty, dirtyRef, activeDatasetIdRef, hasUnsavedDatasetDraft, saveValidity, canSave,
     removeUnavailableAsset, clearDatasetDraft, discardDraft, setItemReferences, updateCaption
   } = useDatasetDraft({ activeProject, assets });
+  const [movingDataset, setMovingDataset] = useState(false);
+  // SW-7466: the dataset a draft's first save created. The editor keeps its large-viewer controller
+  // (and an open viewer) across that save, since the user did not open another dataset.
+  const [savedDraft, setSavedDraft] = useState(null);
+  const moveDatasetGuardRef = useRef(false);
+  const destinationWorkspaces = useMemo(() => projects.filter((project) => project.id !== activeProject?.id), [projects, activeProject?.id]);
   const [importingAssets, setImportingAssets] = useState(false);
   const [importProgress, setImportProgress] = useState("");
   function cancelDatasetImport() {
@@ -494,6 +586,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // a neutral "not assessed" state rather than flashing green while a fetch is in flight.
   const [readiness, setReadiness] = useState(null);
   const [readinessLoading, setReadinessLoading] = useState(false);
+  const [readinessProgress, setReadinessProgress] = useState(null);
   // Bumped after a per-image override write (sc-6534) to re-fetch readiness — an ack is a metadata
   // write that doesn't change the dataset version, so it isn't caught by the version-keyed effect.
   const [readinessRefreshTick, setReadinessRefreshTick] = useState(0);
@@ -516,6 +609,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // until the user edits them (sc-8671), mirroring configTriggerFollowsCaptions.
   const [configPromptsFollowTrigger, setConfigPromptsFollowTrigger] = useState(true);
   const [submittingJob, setSubmittingJob] = useState(false);
+  const queuedTrainingRequestRef = useRef(null);
+  const trainingSubmissionEpochRef = useRef(0);
   // Subject masks (sc-2126): the saved dataset's /subject-masks report (coverage + per-image status),
   // refetched on dataset version / mask-job completion, replaced by an upload's response.
   const [subjectMasks, setSubjectMasks] = useState(null);
@@ -576,9 +671,10 @@ export function TrainingStudio({ mode = "training" } = {}) {
     () => models.find((entry) => entry.id === JOY_CAPTION_MODEL_ID),
     [models],
   );
+  const loopCaptionModel = loopUtilityModel(models);
   const selectedCaptionModel = String(captionSettings.modelNameOrPath ?? "").trim() || joyCaptionModel;
   const captionModelMissing =
-    Boolean(macCapabilities?.macGatingActive) &&
+    activeGatingBackend(macCapabilities) === "mlx" &&
     captionModel?.installState === "missing" &&
     selectedCaptionModel === joyCaptionModel;
   const captionModelSizeLabel = useMemo(() => {
@@ -589,19 +685,13 @@ export function TrainingStudio({ mode = "training" } = {}) {
     ? () => createModelDownloadJob(captionModel)
     : undefined;
   const firstTarget = trainingTargets[0] ?? null;
-  // Mac UI gating (sc-3486): a target whose kernel has no native mlx-gen Rust trainer
-  // (kolors_lora / lens_lora) can't train on a gated Mac — disable it and snap off it.
-  // sc-24161: off-Mac the twin gate disables a target whose kernel has no candle trainer — from
-  // the server's candle-routed set — so it is neither selectable nor drives the dataset editor's
-  // edit-pair affordances.
-  const targetBlockReason = (target) => {
-    if (macTrainingKernelBlocked(macCapabilities, target?.kernel)) return "mac";
-    if (candleTrainingKernelBlocked(macCapabilities, target?.kernel)) return "candle";
-    return null;
-  };
-  const macTargetBlocked = (target) => Boolean(targetBlockReason(target));
-  const targetBlockedLabel = (target) =>
-    targetBlockReason(target) === "candle" ? " — Apple Silicon only" : " — not on Mac (Cuda only)";
+  // Served backend training-kernel gating: disable any target whose kernel is absent from the
+  // active backend's served trainer set and snap off it.
+  const macTargetBlocked = (target) => trainingKernelBlocked(macCapabilities, target?.kernel);
+  const targetBlockedLabel = () =>
+    activeGatingBackend(macCapabilities) === "candle"
+      ? " — Apple Silicon only"
+      : " — not on Mac (Cuda only)";
   // Model-availability gate (sc-5947): training needs a trainable target whose base model is
   // downloaded. A target's base counts as missing only when it's present in the catalog AND
   // installState === "missing" (so a thin test context with no `models` stays ready, and a real
@@ -609,7 +699,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // missing — a target-registry error keeps its own "registry unavailable" message.
   const usableTrainingTargets = trainingTargets.filter((target) => !macTargetBlocked(target));
   // Readiness + the install offer track the tier LoRA training actually needs — a dedicated `training`
-  // variant (Lens), packed `q4` for LTX QLoRA, or else dense `bf16` for a quant-matrix base —
+  // variant, packed `q4` for LTX QLoRA, or else dense `bf16` for a quant-matrix base —
   // not merely whichever inference tier happens to be installed. Resolution lives in the
   // pure, unit-tested `trainingBase.js` (sc-8966). A non-matrix base (z-image / sdxl) uses its default tier.
   const trainingBaseMissing = (target) => {
@@ -640,6 +730,10 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // model's own `maxReferenceAssets`, capped by the target contract — Qwen Image 2.1: 10). 0 hides
   // the dataset editor's edit-pair affordances (sc-24161).
   const datasetReferenceLimit = datasetReferenceCap(usableTrainingTargets, models);
+  // SW-7508: a data set records no training target, and Data Sets has no target picker, so holdout
+  // (an Iris generation split) is offered while an Iris generation target is usable on this
+  // machine, the same way the Iris depth and restoration extras are offered on every image set.
+  const irisHoldoutAvailable = usableTrainingTargets.some(isIrisGenerationTarget);
   const selectedTarget = useMemo(
     () => trainingTargets.find((target) => target.id === selectedTargetId) ?? firstTarget,
     [firstTarget, selectedTargetId, trainingTargets],
@@ -682,6 +776,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // (more than just lora). LoKr targets gain the picker + the LoKr factor field.
   const networkTypeOptions = rangeOptions(selectedTarget?.limits, "networkTypes");
   const showNetworkType = networkTypeOptions.length > 1;
+  // SW-7103: the base tier picker, only on targets that advertise `limits.baseTiers`.
+  const baseTierOptions = rangeOptions(selectedTarget?.limits, "baseTiers");
   const isLokrNetwork = asText(configDraft.networkType).trim() === "lokr";
   // sc-14056 — the full base fine-tune. Not an adapter: it trains every base weight. Gradient
   // (activation) checkpointing has no full-tune implementation yet (sc-14989) and the engine hard-
@@ -690,12 +786,9 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // sc-15036: one shared predicate with `outputKindLabel`, so what the panel LABELS the run and
   // what it hides for the run can never disagree about which runs are full fine-tunes.
   const isFullFinetune = isFullFinetuneNetworkType(configDraft.networkType);
-  // Mac UI gating (sc-3486): the mlx Wan trainer can't merge a Kronecker (LoKr) adapter, so
-  // disable the LoKr network type for Wan targets on a gated Mac (LoKr on Z-Image/SDXL/LTX is fine).
-  const macLokrOnWanBlocked =
-    Boolean(macCapabilities?.macGatingActive) &&
-    (selectedTarget?.kernel ?? "").startsWith("wan") &&
-    macCapabilities?.training?.lokrOnWanSupported === false;
+  // Served training-capability gating: disable LoKr on Wan targets when the active backend
+  // reports `lokrOnWanSupported === false`.
+  const macLokrOnWanBlocked = lokrOnWanBlocked(macCapabilities, selectedTarget?.kernel);
   useEffect(() => {
     if (macLokrOnWanBlocked && isLokrNetwork) {
       updateConfigDraft("networkType", "lora");
@@ -708,18 +801,30 @@ export function TrainingStudio({ mode = "training" } = {}) {
     configDraft.lrScheduler && !lrSchedulerSelectOptions.includes(configDraft.lrScheduler)
       ? [...lrSchedulerSelectOptions, configDraft.lrScheduler]
       : lrSchedulerSelectOptions;
-  // De-distill training adapter is Z-Image-Turbo-only: show the version selector
-  // only when the resolved config declares a trainingAdapterRepo.
+  // De-distill training adapter (Z-Image-Turbo, MiniMax-H3-Image): show the version selector
+  // only when the resolved config declares a trainingAdapterRepo; its versions are that repo's.
   const showTrainingAdapter = Boolean(asText(configDraft.trainingAdapterRepo).trim());
+  const trainingAdapter = trainingAdapterFor(configDraft);
+  const adapterVersionOptions = trainingAdapterVersionOptions(configDraft);
   const visibleTrainingAdapterVersions =
-    configDraft.trainingAdapterVersion && !trainingAdapterVersionOptions.includes(configDraft.trainingAdapterVersion)
-      ? [...trainingAdapterVersionOptions, configDraft.trainingAdapterVersion]
-      : trainingAdapterVersionOptions;
+    configDraft.trainingAdapterVersion && !adapterVersionOptions.includes(configDraft.trainingAdapterVersion)
+      ? [...adapterVersionOptions, configDraft.trainingAdapterVersion]
+      : adapterVersionOptions;
   const activeTrainingJobs = useMemo(
     () =>
       jobs
         .filter((job) => job.type === "lora_train" && job.projectId === activeProject?.id && !terminalStatuses.has(job.status))
         .slice(0, 3),
+    [activeProject?.id, jobs],
+  );
+  // Saved-run history reloads when a run finishes or stops, and when a resume queues a new
+  // run (which supersedes the stopped one). A running job's progress ticks change only its
+  // updatedAt, so a live run is keyed by status alone.
+  const savedTrainingRefreshKey = useMemo(
+    () => jobs
+      .filter((job) => job.type === "lora_train" && job.projectId === activeProject?.id)
+      .map((job) => (terminalStatuses.has(job.status) ? `${job.id}:${job.status}:${job.updatedAt}` : `${job.id}:${job.status}`))
+      .join("|"),
     [activeProject?.id, jobs],
   );
   const gpuOptionsKey = gpuOptions.join("\u0000");
@@ -801,6 +906,27 @@ export function TrainingStudio({ mode = "training" } = {}) {
     ],
   );
   const configValidity = useValidation(configValidation, configDraft, configContext);
+  // Build the same body used by Start training while the user edits. Dataset readiness,
+  // installation and licence checks remain live server-owned gates.
+  let trainingRequest = null;
+  if (selectedTarget && activeDataset) {
+    try {
+      const snapshot = trainingConfigSnapshot({
+        activeDataset, configDraft, selectedPreset, selectedTarget, dryRun: false,
+        trainingLane: trainingLaneFromCapabilities(macCapabilities),
+      });
+      trainingRequest = {
+        targetId: snapshot.targetId, datasetId: snapshot.datasetId,
+        datasetVersion: snapshot.datasetVersion, presetId: snapshot.presetId,
+        presetVersion: snapshot.presetVersion, outputName: snapshot.outputName,
+        dryRun: false, config: snapshot.config,
+        ...(selectedTargetLicense ? { licenseAcknowledged: licenseAcknowledged === true } : {}),
+      };
+    } catch { /* The existing draft validation and server retain the gate. */ }
+  }
+  const trainingFeedback = usePortableFeedback("training", trainingRequest, selectedTarget, Boolean(trainingRequest));
+  const trainingRequestKey = trainingRequest ? JSON.stringify(trainingRequest) : null;
+  const trainingRefusal = trainingFeedback?.state === "invalid" ? trainingFeedback.refusal : null;
 
   // Iris-3B (sc-25685): the previous runs a new run can resume / start from, the dataset's caption
   // field names, the active lane for the declared memory floor, and the data-walk preflight.
@@ -826,11 +952,15 @@ export function TrainingStudio({ mode = "training" } = {}) {
   }, [irisSelected, activeDataset, configDraft, selectedPreset, selectedTarget, macCapabilities]);
   const irisPlanCheck = useIrisPlanCheck({ enabled: irisSelected, targetId: selectedTarget?.id, config: irisPlanConfig, token });
   const irisResumeMetrics = useIrisMetrics(irisSelected ? configDraft.resumeFromJobId : "", token);
+  const irisRunPool = useMemo(
+    () => [...jobs, ...irisResumeSources.filter((saved) => !jobs.some((job) => job.id === saved.id))],
+    [jobs, irisResumeSources],
+  );
   const irisContext = useMemo(() => {
     if (irisSelected) {
       return {
-        previousRuns: irisPreviousRuns(jobs, { projectId: activeProject?.id }),
-        fullRuns: irisPreviousRuns(jobs, { projectId: activeProject?.id, fullOnly: true }),
+        previousRuns: irisPreviousRuns(irisRunPool, { projectId: activeProject?.id }),
+        fullRuns: irisPreviousRuns(irisRunPool, { projectId: activeProject?.id, fullOnly: true }),
         captionFieldOptions: irisCaptionFieldOptions(activeDataset),
         trainingLane: trainingLaneFromCapabilities(macCapabilities),
         dataWalk: irisDataWalk,
@@ -848,7 +978,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     // training-only resources still to install, and the pre-launch dataset check of THIS config.
     if (!irisObjectiveSelected) return {};
     return {
-      previousRuns: irisPreviousRuns(jobs, { projectId: activeProject?.id, baseModel: selectedTarget.baseModel }),
+      previousRuns: irisPreviousRuns(irisRunPool, { projectId: activeProject?.id, baseModel: selectedTarget.baseModel }),
       trainingLane: trainingLaneFromCapabilities(macCapabilities),
       missingResources: missingRequiredModels(models, irisTrainingResourceIds(selectedTarget)),
       checkDataset: () =>
@@ -863,7 +993,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
         ),
     };
   }, [
-    irisSelected, irisObjectiveSelected, jobs, activeProject?.id, activeDataset, macCapabilities, irisDataWalk,
+    irisSelected, irisObjectiveSelected, irisRunPool, activeProject?.id, activeDataset, macCapabilities, irisDataWalk,
     models, selectedTarget, selectedPreset, configDraft, token,
     irisPresets, irisPlanCheck, irisResumeMetrics, gpuOptions,
   ]);
@@ -887,13 +1017,15 @@ export function TrainingStudio({ mode = "training" } = {}) {
       }),
     [configDraft.resolution, selectedTarget?.recommendedFor, selectedPreset?.recommendedFor, datasetCharacterType],
   );
+  // A report describes one dataset; never leave the previous one's on screen while the next loads.
+  useEffect(() => setReadiness(null), [activeDataset?.id]);
   // Fetch the readiness report for the SAVED dataset whenever the saved version or the
   // training context changes. Kept entirely off the save-gate path: the first (uncached)
   // pass decodes every image, so a slow assessment must never block editing or saving.
   useEffect(() => {
     const projectId = activeProject?.id;
     const datasetId = activeDataset?.id;
-    if (!projectId || !datasetId || typeof loadTrainingDatasetReadiness !== "function") {
+    if (!projectId || !datasetId || activeDataset.modality === "video" || typeof loadTrainingDatasetReadiness !== "function") {
       setReadiness(null);
       setReadinessLoading(false);
       return undefined;
@@ -922,10 +1054,40 @@ export function TrainingStudio({ mode = "training" } = {}) {
     activeProject?.id,
     activeDataset?.id,
     activeDataset?.version,
+    activeDataset?.modality,
     readinessQuery,
     readinessRefreshTick,
     loadTrainingDatasetReadiness,
   ]);
+
+  // While a check runs, poll how far it has got. A dataset that was measured before answers well
+  // inside the first interval and never polls.
+  useEffect(() => {
+    const projectId = activeProject?.id;
+    const datasetId = activeDataset?.id;
+    setReadinessProgress(null);
+    if (
+      !readinessLoading || !projectId || !datasetId ||
+      typeof loadTrainingDatasetReadinessProgress !== "function"
+    ) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      loadTrainingDatasetReadinessProgress(datasetId, projectId, { signal: controller.signal })
+        .then((progress) => {
+          if (!controller.signal.aborted) {
+            setReadinessProgress(progress);
+          }
+        })
+        // Progress is decoration on a check that reports its own outcome.
+        .catch(() => {});
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [activeProject?.id, activeDataset?.id, readinessLoading, loadTrainingDatasetReadinessProgress]);
 
   // Subject-mask report for the SAVED dataset (sc-2126). Advisory like readiness: a failed fetch
   // drops back to "no masks yet" rather than blocking editing.
@@ -981,6 +1143,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
   }
 
   useEffect(() => {
+    queuedTrainingRequestRef.current = null;
+    trainingSubmissionEpochRef.current += 1;
     setActiveDataset(null);
     setDatasetError("");
     setDatasetMessage("");
@@ -1021,7 +1185,18 @@ export function TrainingStudio({ mode = "training" } = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [datasetLibraryMode, studioLaunch?.id]);
 
+  // SW-6062: open the RefMod action when another studio asks for it (one-shot by launch id).
   useEffect(() => {
+    if (!datasetLibraryMode && studioLaunch?.view === "Train" && studioLaunch?.action === "refmod") {
+      setTrainingAction("refmod");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [datasetLibraryMode, studioLaunch?.id]);
+
+  useEffect(() => {
+    // An immediate per-item extras action (LTX bundle, Iris sidecar) folds only that item's extras
+    // into the dataset: the unsaved drafts stay (SW-7468).
+    if (isDatasetItemExtrasMerge(activeDataset)) return;
     const datasetTriggerPhrase = triggerPhraseFromText(activeDataset?.name);
     // Seed caption drafts from the (re)loaded dataset; switching datasets or
     // saving (which swaps activeDataset) resets edits to the persisted state.
@@ -1092,6 +1267,37 @@ export function TrainingStudio({ mode = "training" } = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDataset?.id, selectedTarget?.id, trainingPresets]);
 
+  // Declared after the reseed above so, in the commit that selects the run's target or dataset,
+  // the resume choice lands on top of the freshly seeded draft rather than being wiped by it.
+  useEffect(() => {
+    const job = pendingIrisResume;
+    if (!job || selectedTarget?.id !== savedRunTargetId(job)) return;
+    const datasetId = savedRunDatasetId(job);
+    if (datasetId && activeDataset?.id !== datasetId && datasets.some((dataset) => dataset.id === datasetId)) return;
+    setPendingIrisResume(null);
+    const adapter = savedRunAdapterDraft(job);
+    setCustomizedConfigFields((current) => new Set([...current, "resumeFromJobId", ...Object.keys(adapter)]));
+    setConfigDraft((current) => ({ ...current, ...adapter, resumeFromJobId: job.id, loadFromJobId: "" }));
+    setConfigSnapshot(null);
+  }, [pendingIrisResume, selectedTarget?.id, activeDataset?.id, datasets]);
+
+  function canResumeIrisRun(job) {
+    return trainingTargets.some((target) => target.id === savedRunTargetId(job));
+  }
+
+  function resumeIrisRunInNewTraining(job) {
+    const targetId = savedRunTargetId(job);
+    if (!canResumeIrisRun(job)) return;
+    setIrisResumeSources((current) => [job, ...current.filter((saved) => saved.id !== job.id)]);
+    setPendingIrisResume(job);
+    setTrainingAction("new");
+    setSelectedTargetId(targetId);
+    const datasetId = savedRunDatasetId(job);
+    if (datasetId && datasetId !== activeDataset?.id && datasets.some((dataset) => dataset.id === datasetId)) {
+      openDatasetRef.current?.(datasetId);
+    }
+  }
+
   useEffect(() => {
     if (!configTriggerFollowsCaptions) {
       return;
@@ -1151,6 +1357,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // (sc-11970). Resolves true (proceed) when there's nothing unsaved or the user confirms.
   // Uses appConfirm (a real Modal) — window.confirm silently no-ops in the Tauri WebView.
   function confirmDiscardUnsavedDraft() {
+    if (moveDatasetGuardRef.current) return Promise.resolve(false);
     if (!hasUnsavedDatasetDraftRef.current) {
       return Promise.resolve(true);
     }
@@ -1163,12 +1370,21 @@ export function TrainingStudio({ mode = "training" } = {}) {
     });
   }
 
-  // Register a project-switch guard with App (sc-11970). Switching the active project
-  // resets this screen (the reset effect above), silently discarding the dataset draft.
-  // The guard is consulted BEFORE the switch and defers it until the user answers. Scoped
-  // to Data Sets mode — that's where a dataset draft is authored — so the single App-level
-  // registration slot isn't contended by the Train-mode twin. Keep-alive keeps this mounted
-  // across plain nav, so the guard stays live even when Data Sets isn't the foreground view.
+  // Both dataset edits and customized run settings need an explicit discard before
+  // the foreground page is released. Data Sets also owns its project-switch guard.
+  usePageLeaveGuard(() => {
+    if (datasetLibraryMode) return confirmDiscardUnsavedDraft();
+    const queued = queuedTrainingRequestRef.current;
+    const queuedRequestKey = queued && queued.projectId === activeProject?.id ? queued.requestKey : null;
+    if (trainingRequestKey && trainingRequestKey === queuedRequestKey) return true;
+    const defaultPreset = defaultPresetForTarget(trainingPresets, selectedTarget?.id);
+    if (!customizedConfigFields.size && (!selectedTargetId || selectedTargetId === firstTarget?.id) &&
+        (!selectedPresetId || selectedPresetId === defaultPreset?.id)) return true;
+    return appConfirm({ title: "Leave Training Studio?",
+      message: "Your customized training configuration will be discarded.",
+      confirmLabel: "Discard", cancelLabel: "Keep editing", tone: "danger" });
+  });
+
   useEffect(() => {
     if (!datasetLibraryMode || typeof registerProjectSwitchGuard !== "function") {
       return undefined;
@@ -1250,6 +1466,37 @@ export function TrainingStudio({ mode = "training" } = {}) {
     await openDataset(refreshDatasetId, { preserveCurrentDraft: true });
   }
 
+  async function handleMoveDataset(destinationProjectId) {
+    if (!activeDataset || dirty || savingDataset || deletingDataset || moveDatasetGuardRef.current || !moveTrainingDataset) return;
+    const dataset = activeDataset;
+    const projectId = activeProject?.id;
+    const destination = destinationWorkspaces.find((project) => project.id === destinationProjectId);
+    if (!destination) return;
+    const generation = datasetLoadGenerationRef.current;
+    moveDatasetGuardRef.current = true;
+    try {
+      const proceed = await appConfirm({
+        title: "Move dataset to another workspace?",
+        message: `Move “${dataset.name}” to “${destination.name}”? Its images, captions, and analysis data will move with it. Its character association will be cleared.`,
+        confirmLabel: "Move dataset", cancelLabel: "Cancel",
+      });
+      if (!proceed || generation !== datasetLoadGenerationRef.current || activeDatasetIdRef.current !== dataset.id || dirtyRef.current) return;
+      setMovingDataset(true);
+      setDatasetError("");
+      await moveTrainingDataset(dataset.id, destinationProjectId, dataset.version, projectId);
+      if (generation !== datasetLoadGenerationRef.current || activeDatasetIdRef.current !== dataset.id) return;
+      clearDatasetDraft();
+      setDatasetMessage(`Dataset moved to ${destination.name}`);
+    } catch (error) {
+      if (generation === datasetLoadGenerationRef.current) setDatasetError(error.message);
+      // The Move dialog shows the failure of the move it started (see DatasetMoveDialog).
+      return error.message;
+    } finally {
+      moveDatasetGuardRef.current = false;
+      setMovingDataset(false);
+    }
+  }
+
   // Permanently delete the OPEN dataset — the backend wipes its on-disk root (images,
   // caption sidecars, embedding/face sidecars, manifest) and the SQLite index row. A
   // danger confirm gates it (window.confirm no-ops in the Tauri WebView); if any caption/
@@ -1258,7 +1505,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   // open-nothing branch of openDataset, and the hook's refresh drops it from the picker.
   async function handleDeleteDataset() {
     const dataset = activeDataset;
-    if (!dataset?.id || deleteDatasetGuardRef.current || typeof deleteTrainingDataset !== "function") {
+    if (!dataset?.id || moveDatasetGuardRef.current || deleteDatasetGuardRef.current || typeof deleteTrainingDataset !== "function") {
       return;
     }
     const itemCount = (dataset.items ?? []).length;
@@ -1828,6 +2075,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
       ? await updateDataset(base.id, preserveUneditedDatasetCaptions(payload, activeDataset ?? base))
       : await createDataset(payload);
     if (dataset) {
+      if (!base) setSavedDraft(dataset);
       setActiveDataset(dataset);
       setDraftName(dataset.name ?? draftName.trim());
       setUploadedDatasetAssets([]);
@@ -1841,7 +2089,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
   }
 
   async function saveDataset() {
-    if (!canSave) {
+    if (!canSave || moveDatasetGuardRef.current) {
       return;
     }
     setSavingDataset(true);
@@ -1865,16 +2113,38 @@ export function TrainingStudio({ mode = "training" } = {}) {
     if (!activeDataset?.id || !itemId || typeof uploadLtxPreparedBundle !== "function") {
       throw new Error("Save this dataset item before uploading its prepared bundle.");
     }
+    const owner = committedSidecarContext.current?.owner;
     setDatasetError("");
     setDatasetMessage("");
     try {
       const dataset = await uploadLtxPreparedBundle(activeDataset.id, itemId, file);
-      setActiveDataset(dataset);
-      setSelectedAssetIds(normalizeDatasetAssetIds(dataset, assets));
-      setDatasetMessage(`Prepared LTX bundle attached to ${member.displayName ?? imageAssetName(member)}.`);
+      if (applyItemExtrasAnswer(owner, dataset, itemId)) {
+        setDatasetMessage(`Prepared LTX bundle attached to ${assetDisplayName(member)}.`);
+      }
       return dataset;
     } catch (error) {
-      setDatasetError(error.message);
+      if (isActiveDatasetOwner(owner)) setDatasetError(error.message);
+      throw error;
+    }
+  }
+
+  // SW-7468: detach one saved item's LTX prepared bundle; the API answers with the updated dataset.
+  async function removePreparedBundle(member) {
+    const itemId = resolveSavedItemId(activeDataset, member);
+    if (!activeDataset?.id || !itemId || typeof removeLtxPreparedBundle !== "function") {
+      throw new Error("Save this dataset item before removing its prepared bundle.");
+    }
+    const owner = committedSidecarContext.current?.owner;
+    setDatasetError("");
+    setDatasetMessage("");
+    try {
+      const dataset = await removeLtxPreparedBundle(activeDataset.id, itemId);
+      if (applyItemExtrasAnswer(owner, dataset, itemId)) {
+        setDatasetMessage(`Prepared LTX bundle removed from ${assetDisplayName(member)}.`);
+      }
+      return dataset;
+    } catch (error) {
+      if (isActiveDatasetOwner(owner)) setDatasetError(error.message);
       throw error;
     }
   }
@@ -1885,20 +2155,30 @@ export function TrainingStudio({ mode = "training" } = {}) {
     [activeProject?.id, activeDataset?.id, token]);
   const committedSidecarContext = useRef(null);
   useInsertionEffect(() => {
-    committedSidecarContext.current = { owner: sidecarOwner, assets };
+    committedSidecarContext.current = { owner: sidecarOwner };
     return () => { committedSidecarContext.current = null; };
-  }, [sidecarOwner, assets]);
+  }, [sidecarOwner]);
+  // An immediate per-item extras answer (LTX bundle, Iris sidecar) applies only while the dataset it
+  // was sent for is still the one open, and then only that item's extras and the dataset version
+  // change (SW-7468): unsaved captions, added/removed images and references stay as they are.
+  const isActiveDatasetOwner = useCallback((owner) => {
+    const current = committedSidecarContext.current?.owner;
+    return Boolean(owner && current && current.projectId === owner.projectId && current.datasetId === owner.datasetId);
+  }, []);
+  const applyItemExtrasAnswer = useCallback((owner, dataset, itemId) => {
+    if (!isActiveDatasetOwner(owner)) return false;
+    setActiveDataset((current) => mergeDatasetItemExtras(current, dataset, itemId));
+    return true;
+  }, [isActiveDatasetOwner, setActiveDataset]);
   const irisSidecar = useCallback(async (item, kind, file, fields) => {
     if (committedSidecarContext.current?.owner !== sidecarOwner) throw new Error("Dataset changed.");
     const dataset = await irisItemSidecar(
       { projectId: sidecarOwner.projectId, datasetId: sidecarOwner.datasetId, itemId: item.id, kind, file, fields },
       { token: sidecarOwner.token },
     );
-    if (committedSidecarContext.current?.owner !== sidecarOwner) return dataset;
-    setActiveDataset(dataset);
-    setSelectedAssetIds(normalizeDatasetAssetIds(dataset, committedSidecarContext.current.assets));
+    applyItemExtrasAnswer(sidecarOwner, dataset, item.id);
     return dataset;
-  }, [sidecarOwner, setActiveDataset, setSelectedAssetIds]);
+  }, [sidecarOwner, applyItemExtrasAnswer]);
 
   async function importParquetDataset(settings) {
     setDatasetError("");
@@ -1957,12 +2237,14 @@ export function TrainingStudio({ mode = "training" } = {}) {
         const flagged = new Set(captionDialog.itemIds ?? []);
         itemIds = (saved.items ?? []).map((item) => item.id).filter((id) => flagged.has(id));
         if (!itemIds.length) {
-          setDatasetError("No flagged images to re-caption.");
+          setDatasetError("No mismatched images to re-caption.");
           return;
         }
       }
       const payload = {
-        ...trainingCaptionJobPayload(captionSettings),
+        ...trainingCaptionJobPayload({
+          ...captionSettings, variant: loopUtilityTier(loopCaptionModel, captionSettings.variant),
+        }),
         ...(itemIds ? { itemIds, recaption: true } : {}),
       };
       const job = await createCaptionJob(saved.id, payload);
@@ -2151,7 +2433,20 @@ export function TrainingStudio({ mode = "training" } = {}) {
     const report = await uploadTrainingDatasetSubjectMask(activeDataset.id, itemId, file);
     // The upload answers with the updated report — authoritative, so no refetch.
     setSubjectMasks(report ?? null);
-    setDatasetMessage(`Subject mask replaced for ${member.displayName ?? imageAssetName(member)}.`);
+    setDatasetMessage(`Subject mask replaced for ${assetDisplayName(member)}.`);
+    return report;
+  }
+
+  // SW-7468: remove one image's subject mask (generated or uploaded). Like an upload, the API answers
+  // with the updated report. "Generate subject masks" writes it again.
+  async function removeSubjectMask(member) {
+    const itemId = resolveSavedItemId(activeDataset, member);
+    if (!activeDataset?.id || !itemId || typeof removeTrainingDatasetSubjectMask !== "function") {
+      throw new Error("Save this dataset item before removing its subject mask.");
+    }
+    const report = await removeTrainingDatasetSubjectMask(activeDataset.id, itemId);
+    setSubjectMasks(report ?? null);
+    setDatasetMessage(`Subject mask removed from ${assetDisplayName(member)}.`);
     return report;
   }
 
@@ -2207,12 +2502,13 @@ export function TrainingStudio({ mode = "training" } = {}) {
   }
 
   async function submitTrainingJob() {
-    if (!configValidity.ready || submittingJob) {
+    if (!configValidity.ready || portableFeedbackBlocks(trainingFeedback) || submittingJob) {
       return;
     }
     setSubmittingJob(true);
     setConfigError("");
     setConfigMessage("");
+    const submissionEpoch = trainingSubmissionEpochRef.current;
     try {
       // The dry-run mode selector is gone (sc-10492); the studio only ever queues a
       // real training job. The API still accepts dryRun, so send it explicitly.
@@ -2225,19 +2521,12 @@ export function TrainingStudio({ mode = "training" } = {}) {
         dryRun,
         trainingLane: trainingLaneFromCapabilities(macCapabilities),
       });
-      const job = await createTrainingJob({
-        targetId: snapshot.targetId,
-        datasetId: snapshot.datasetId,
-        datasetVersion: snapshot.datasetVersion,
-        presetId: snapshot.presetId,
-        presetVersion: snapshot.presetVersion,
-        outputName: snapshot.outputName,
-        dryRun,
-        config: snapshot.config,
-        // Only reachable once the licence notice was accepted (configValidity holds Start until
-        // then); the API refuses an unacknowledged real run against a licence-bound base.
-        ...(selectedTargetLicense ? { licenseAcknowledged: licenseAcknowledged === true } : {}),
-      });
+      const job = await createTrainingJob(trainingRequest);
+      // Compare with the request captured by this submission, rather than clearing
+      // customization tracking: the user can keep editing while enqueue is pending.
+      if (job?.id && submissionEpoch === trainingSubmissionEpochRef.current) {
+        queuedTrainingRequestRef.current = { projectId: activeProject?.id, requestKey: trainingRequestKey };
+      }
       setConfigSnapshot(snapshot);
       setConfigMessage(`Queued training job ${job?.id ?? ""}`.trim() + ". Track it in the Queue.");
     } catch (err) {
@@ -2279,6 +2568,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
     () => ({
       report: readiness,
       loading: readinessLoading,
+      progress: readinessProgress,
       onRemoveDuplicates: (...args) => doctorHandlersRef.current.onRemoveDuplicates(...args),
       onDeleteSelected: (...args) => doctorHandlersRef.current.onDeleteSelected(...args),
       onUpscaleLowRes: (...args) => doctorHandlersRef.current.onUpscaleLowRes(...args),
@@ -2288,17 +2578,18 @@ export function TrainingStudio({ mode = "training" } = {}) {
       onAnalyzeFaces: (...args) => doctorHandlersRef.current.onAnalyzeFaces(...args),
     }),
     // The wrappers are stable (they only read the ref); the bundle need only change when the
-    // report or its loading flag changes.
-    [readiness, readinessLoading],
+    // report, its loading flag or its progress changes.
+    [readiness, readinessLoading, readinessProgress],
   );
 
   const sessionHandlers = useLatestHandlers({
     onRefreshDatasets, startNewDataset, openDataset, setDraftName, discardDraft,
     setAddDialogOpen, setRenamePrefix, applyOrderedNames, setCaptionDialog, saveDataset,
-    removeUnavailableAsset, importParquetDataset, handleDeleteDataset, setItemReferences, addItemReferences,
+    removeUnavailableAsset, importParquetDataset, handleDeleteDataset, handleMoveDataset, setItemReferences, addItemReferences,
     importItemReferences, setEditPairsMode, onPreview, updateCaption, addAssets, handleImport,
     updateCaptionSetting, runCaptionJob, toggleCaptionExtraOption, toggleItemQualityAck, setActiveView,
-    cancelDatasetImport, uploadPreparedBundle, generateSubjectMasks, uploadSubjectMask,
+    cancelDatasetImport, uploadPreparedBundle, removePreparedBundle, generateSubjectMasks, uploadSubjectMask,
+    removeSubjectMask,
     onToggleHoldout: (id, on) => setHoldoutById((current) => ({ ...current, [id]: on })),
     onDownloadCaptionModel,
   });
@@ -2311,28 +2602,31 @@ export function TrainingStudio({ mode = "training" } = {}) {
     renaming, memberAssets, applyOrderedNames: sessionHandlers.applyOrderedNames, setCaptionDialog: sessionHandlers.setCaptionDialog, health,
     canSave, saveValidity, saveDataset: sessionHandlers.saveDataset, savingDataset, unavailableAssetIds, removeUnavailableAsset: sessionHandlers.removeUnavailableAsset, onImportParquet: sessionHandlers.importParquetDataset,
     onDeleteDataset: sessionHandlers.handleDeleteDataset, deletingDataset,
+    onMoveDataset: moveTrainingDataset ? sessionHandlers.handleMoveDataset : undefined, movingDataset, destinationWorkspaces, savedDraft,
   }), [loadingDatasets, sessionHandlers, busyDatasetId, datasetThumbAsset, datasets, activeDataset, selectedDatasetId,
   datasetsError, datasetError, datasetMessage, draftName, dirty, renamePrefix, renaming, memberAssets, health,
-  canSave, saveValidity, savingDataset, unavailableAssetIds, deletingDataset]);
+  canSave, saveValidity, savingDataset, unavailableAssetIds, deletingDataset, moveTrainingDataset, movingDataset, destinationWorkspaces, savedDraft]);
   const editPairSession = useMemo(() => ({
     referenceCap: datasetReferenceLimit, referenceDraftById, setItemReferences: sessionHandlers.setItemReferences, addItemReferences: sessionHandlers.addItemReferences, importItemReferences: sessionHandlers.importItemReferences, editPairsMode, setEditPairsMode: sessionHandlers.setEditPairsMode,
   }), [datasetReferenceLimit, referenceDraftById, sessionHandlers, editPairsMode]);
   const captionDownloadAvailable = Boolean(onDownloadCaptionModel);
   const captionSession = useMemo(() => ({
     captionDraftById, namedCaptionsById, holdoutById,
-    onToggleHoldout: irisSelected ? sessionHandlers.onToggleHoldout : undefined, onPreview: sessionHandlers.onPreview, updateCaption: sessionHandlers.updateCaption, captioning, addDialogOpen,
+    onToggleHoldout: irisHoldoutAvailable ? sessionHandlers.onToggleHoldout : undefined, onPreview: sessionHandlers.onPreview, updateCaption: sessionHandlers.updateCaption, captioning, addDialogOpen,
     selectedAssetIds, addAssets: sessionHandlers.addAssets, handleImport: sessionHandlers.handleImport, captionDialog, updateCaptionSetting: sessionHandlers.updateCaptionSetting, runCaptionJob: sessionHandlers.runCaptionJob, toggleCaptionExtraOption: sessionHandlers.toggleCaptionExtraOption,
     displayedCaptionPrompt, captionSettings, captionModelMissing, onDownloadCaptionModel: captionDownloadAvailable ? sessionHandlers.onDownloadCaptionModel : undefined, captionModelSizeLabel,
     captionModelName: captionModel?.name ?? "JoyCaption",
-  }), [captionDownloadAvailable, captionDraftById, namedCaptionsById, holdoutById, irisSelected,
+    loopCaptionModel, onDownloadLoopModel: createModelDownloadJob,
+  }), [captionDownloadAvailable, captionDraftById, namedCaptionsById, holdoutById, irisHoldoutAvailable,
   sessionHandlers, captioning, addDialogOpen, selectedAssetIds, captionDialog, displayedCaptionPrompt,
-  captionSettings, captionModelMissing, captionModelSizeLabel, captionModel]);
+  captionSettings, captionModelMissing, captionModelSizeLabel, captionModel, loopCaptionModel, createModelDownloadJob]);
   const doctorSession = useMemo(() => ({
     datasetDoctor, readinessByKey, onToggleItemAck: sessionHandlers.toggleItemQualityAck,
   }), [datasetDoctor, readinessByKey, sessionHandlers]);
   const config = useMemo(() => ({
     imageAssets, characters, associatedCharacterId, setActiveView: sessionHandlers.setActiveView,
     importingAssets, importProgress, onCancelImport: sessionHandlers.cancelDatasetImport, gpuOptions, onUploadPreparedBundle: sessionHandlers.uploadPreparedBundle,
+    onRemovePreparedBundle: sessionHandlers.removePreparedBundle,
     onIrisSidecar: activeDataset?.id ? irisSidecar : undefined,
   }), [imageAssets, characters, associatedCharacterId, sessionHandlers, importingAssets, importProgress, gpuOptions, activeDataset, irisSidecar]);
   const maskSession = useMemo(() => ({
@@ -2340,20 +2634,19 @@ export function TrainingStudio({ mode = "training" } = {}) {
     report: subjectMasks,
     onGenerateMasks: sessionHandlers.generateSubjectMasks,
     onUploadMask: sessionHandlers.uploadSubjectMask,
+    onRemoveMask: sessionHandlers.removeSubjectMask,
   }), [activeProject, subjectMasks, sessionHandlers]);
+  // The help icon follows the action row, or opens "Before you start" while a message covers the
+  // page: locked, no workspace, or the base-model gate (which New training and Data Sets sit behind).
+  const pageGated = !authenticated || !activeProject
+    || (!trainingReady && (datasetLibraryMode || trainingAction === "new"));
+  useHelpSubView(trainingStudioHelp, {
+    gate: !datasetLibraryMode && pageGated ? "setup" : null,
+    action: !datasetLibraryMode && !pageGated ? trainingAction : null,
+  });
+  useHelpSubView(dataSetsHelp, { gate: datasetLibraryMode && pageGated ? "setup" : null });
 
   return (
-    <ModelAvailabilityGate
-      ready={trainingReady}
-      initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
-      title="Training needs a trainable base model"
-      description="LoRA training needs a downloaded base model (e.g. Z-Image-Turbo or SDXL). Download one to get started."
-      offers={trainingOffers}
-      downloadJobs={trainingDownloadJobs}
-      onDownload={installTrainingBase}
-      onOpenModels={() => setActiveView("Models")}
-      onOpenQueue={() => setActiveView("Queue")}
-    >
     <section className="page-frame training-studio">
       <div className="training-studio-shell">
         {/* Both modes are named by the topbar and lead straight into their work-panel
@@ -2364,6 +2657,7 @@ export function TrainingStudio({ mode = "training" } = {}) {
             <div>
               <strong>Pairing required</strong>
               <span>Unlock SceneWorks to load project datasets.</span>
+              <HelpLink topic="training-studio" anchor="before-you-start" />
             </div>
           </div>
         ) : !activeProject ? (
@@ -2372,10 +2666,43 @@ export function TrainingStudio({ mode = "training" } = {}) {
             <div>
               <strong>No workspace open</strong>
               <span>Create or select a workspace before building a training dataset.</span>
+              <HelpLink topic="workspaces" />
             </div>
           </div>
         ) : (
           <>
+            {!datasetLibraryMode ? (
+              <div className="training-run-actions" role="group" aria-label="Training action">
+                <button className={trainingAction === "new" ? "primary-action" : "secondary-action"}
+                  type="button" aria-pressed={trainingAction === "new"}
+                  onClick={() => {
+                    setTrainingAction("new");
+                    setConfigDraft((current) => ({ ...current, resumeFromJobId: "", loadFromJobId: "" }));
+                  }}>New training</button>
+                <button className={trainingAction === "continue" ? "primary-action" : "secondary-action"}
+                  type="button" aria-pressed={trainingAction === "continue"}
+                  onClick={() => setTrainingAction("continue")}>Continue training</button>
+                {/* SW-6056: build a MiniMax-H3 RefMod (a saved reference latent) — its own job
+                    type and catalog, not a training target. */}
+                <button className={trainingAction === "refmod" ? "primary-action" : "secondary-action"}
+                  type="button" aria-pressed={trainingAction === "refmod"}
+                  onClick={() => setTrainingAction("refmod")}>RefMod</button>
+              </div>
+            ) : null}
+            {!datasetLibraryMode && trainingAction === "refmod" ? (
+              <RefModPanel key={activeProject.id} />
+            ) : (
+            <ModelAvailabilityGate
+              ready={trainingReady || (!datasetLibraryMode && trainingAction === "continue")}
+              initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
+              title="Training needs a trainable base model"
+              description={<>LoRA training needs a downloaded base model (e.g. Z-Image-Turbo or SDXL). Download one to get started. <HelpLink topic="training-studio" anchor="before-you-start" /></>}
+              offers={trainingOffers}
+              downloadJobs={trainingDownloadJobs}
+              onDownload={installTrainingBase}
+              onOpenModels={() => setActiveView("Models")}
+              onOpenQueue={() => setActiveView("Queue")}
+            >
             {datasetLibraryMode ? (
               <DatasetEditorPanel
                 datasetSession={datasetSession}
@@ -2385,6 +2712,17 @@ export function TrainingStudio({ mode = "training" } = {}) {
                 config={config}
                 maskSession={maskSession}
               />
+            ) : trainingAction === "continue" ? (
+              <TrainingRunHistory key={activeProject.id} projectId={activeProject.id} token={token}
+                refreshKey={savedTrainingRefreshKey}
+                renderRuns={(savedJobs, { onRemove, removing, removeDisabled }) => (
+                  <TrainingRunCards jobs={savedJobs} projectId={activeProject.id} token={token} completed
+                    onRemove={onRemove} removing={removing} removeDisabled={removeDisabled}
+                    onResumeIris={resumeIrisRunInNewTraining} canResumeIris={canResumeIrisRun}
+                    onPreview={setPreviewAsset}
+                    onContinueTraining={jobAction ? (job, additionalSteps) => jobAction(job, "continue-training", { body: { additionalSteps } }) : undefined}
+                    onRetry={jobAction ? (job, payload) => jobAction(job, "retry", { body: payload ?? {} }) : undefined} />
+                )} />
             ) : (
               <>
                 {trainedLoraOffer ? (
@@ -2412,6 +2750,8 @@ export function TrainingStudio({ mode = "training" } = {}) {
                   onOpenQueue={() => setActiveView("Queue")}
                   onCancelJob={jobAction ? (job) => jobAction(job, "cancel") : undefined}
                   configValidity={configValidity}
+                  trainingRefusal={trainingRefusal}
+                  trainingFeedback={trainingFeedback}
                   trainingTargetsError={trainingTargetsError}
                   trainingPresetsError={trainingPresetsError}
                   configError={configError}
@@ -2437,12 +2777,14 @@ export function TrainingStudio({ mode = "training" } = {}) {
                   setShowAdvancedConfig={setShowAdvancedConfig}
                   showNetworkType={showNetworkType}
                   networkTypeOptions={networkTypeOptions}
+                  baseTierOptions={baseTierOptions}
                   macLokrOnWanBlocked={macLokrOnWanBlocked}
                   isLokrNetwork={isLokrNetwork}
                   isFullFinetune={isFullFinetune}
                   visibleOptimizerOptions={visibleOptimizerOptions}
                   visibleLrSchedulerOptions={visibleLrSchedulerOptions}
                   showTrainingAdapter={showTrainingAdapter}
+                  trainingAdapter={trainingAdapter}
                   visibleTrainingAdapterVersions={visibleTrainingAdapterVersions}
                   visibleResolutionOptions={visibleResolutionOptions}
                   submittingJob={submittingJob}
@@ -2463,10 +2805,11 @@ export function TrainingStudio({ mode = "training" } = {}) {
                 />
               </>
             )}
+            </ModelAvailabilityGate>
+            )}
           </>
         )}
       </div>
     </section>
-    </ModelAvailabilityGate>
   );
 }

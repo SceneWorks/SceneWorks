@@ -77,6 +77,9 @@ pub(super) struct MinimaxH3StallRequest<'a> {
     pub(super) reference_image_short_edge: Option<u32>,
     /// The request's `advanced.referenceImageResizeMode` (sc-26691); `None` ⇒ the engine's `match`.
     pub(super) reference_image_resize_mode: Option<gen_core::ReferenceImageResizeMode>,
+    /// The request-level RefMod composition (SW-6059); copies, axes and scrambling change how many
+    /// RefMod rows the engine packs. `None` = the identity composition.
+    pub(super) refmods: Option<&'a gen_core::refmod::RefModComposition>,
 }
 
 #[cfg(test)]
@@ -87,6 +90,7 @@ impl MinimaxH3StallRequest<'_> {
         conditioning: &[],
         reference_image_short_edge: None,
         reference_image_resize_mode: None,
+        refmods: None,
     };
 }
 
@@ -115,6 +119,11 @@ pub(super) fn minimax_h3_packed_rows(
         conditioning: request.conditioning,
         reference_image_short_edge: request.reference_image_short_edge,
         reference_image_resize_mode: request.reference_image_resize_mode,
+        // SW-6059: RefMod rows resolve under the request's own composition, exactly as packed.
+        refmods: request.refmods,
+        // The packed layout is the same on both checkpoints (they share one geometry), so the row
+        // bound does not depend on which one SceneWorks states (SW-6060).
+        checkpoint: None,
     })
     .ok()
     .map(|(packed, _)| packed)
@@ -425,7 +434,7 @@ mod tests {
         );
         assert_eq!(
             minimax_h3_stall_timeout(1344, 768, u32::MAX, MinimaxH3StallRequest::EMPTY),
-            minimax_h3_stall_timeout(1344, 768, 345, MinimaxH3StallRequest::EMPTY)
+            minimax_h3_stall_timeout(1344, 768, 481, MinimaxH3StallRequest::EMPTY)
         );
         // A huge reference load saturates at the ceilings instead of growing without bound.
         let heavy: Vec<Conditioning> = (0..9)

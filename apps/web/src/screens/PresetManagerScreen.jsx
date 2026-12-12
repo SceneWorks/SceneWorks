@@ -1,3 +1,4 @@
+import { usePageLeaveGuard } from "../hooks/usePageLeaveGuard.js";
 import { useSamplerControls } from "../hooks/useSamplerControls.js";
 import { PresetCard } from "./presets/PresetCard.jsx";
 import { EditorHeadSection } from "./presets/EditorHeadSection.jsx";
@@ -11,11 +12,12 @@ import { GeneralDefaultsSection } from "./presets/GeneralDefaultsSection.jsx";
 import { LorasSection } from "./presets/LorasSection.jsx";
 import { PresetAdvancedSection } from "./presets/PresetAdvancedSection.jsx";
 import { FooterSection } from "./presets/FooterSection.jsx";
+import { SAVED_BUILDS_TYPE, SavedBuildsSection } from "./presets/SavedBuildsSection.jsx";
 import { downloadSizeText } from "../formatting.js";
 import { slugifyPresetId } from "../presetUtils.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 
-import { AdvancedSection } from "../components/AdvancedSection.jsx";
+import { GeneratedOptionDisclosure } from "../optionPanels/GeneratedOptionControl.jsx";
 import { Icon } from "../components/Icons.jsx";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 import { MAX_PRESET_LORAS, loraMatchesModel, loraWeight, presetLoraId, presetLoras, presetSaveValidation, presetValidation, workflowModes } from "../presetUtils.js";
@@ -26,6 +28,9 @@ import { useAppStatic } from "../context/AppContext.js";
 import { qualityChoices } from "../jobTypes.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { errorMessage } from "../errorMessage.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { presetsHelp } from "./presets/presets.help.js";
 
 // The Workflow segment a preset editor offers, and how each choice persists.
 //
@@ -45,6 +50,7 @@ const WORKFLOW_SEGMENTS = [
   { key: "text_to_video", label: "Text → Video", workflow: "text_to_video", mode: "text_to_video", type: "video" },
   { key: "image_to_video", label: "Image → Video", workflow: "image_to_video", mode: "image_to_video", type: "video" },
   { key: "first_last_frame", label: "First–Last Frame", workflow: "first_last_frame", mode: "first_last_frame", type: "video" },
+  { key: "reference_to_video", label: "Reference → Video", workflow: "reference_to_video", mode: "reference_to_video", type: "video" },
 ];
 
 // Short mono flags for the model helper line, in the order a reader scans them.
@@ -55,6 +61,7 @@ const CAPABILITY_FLAGS = [
   ["text_to_video", "txt2vid"],
   ["image_to_video", "img2vid"],
   ["first_last_frame", "first-last"],
+  ["reference_to_video", "ref2vid"],
 ];
 
 // Fallbacks for a model that declares no `limits.resolutions` / `.durations` / `.fps`
@@ -334,6 +341,7 @@ export function PresetManagerScreen() {
   const [showLoraPicker, setShowLoraPicker] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const nameInputRef = useRef(null);
+  useHelpSubView(presetsHelp, { view: editing ? "editor" : "list" });
 
   const editable = !selectedPreset || selectedPreset.scope !== "builtin";
   const busy = saving;
@@ -669,13 +677,9 @@ export function PresetManagerScreen() {
     }
   }
 
-  // Guard a DESTRUCTIVE in-screen transition (leave to the list, start a new preset, or
-  // switch to a different preset) that would silently drop an in-progress edit. A clean
-  // form proceeds synchronously — the long-standing no-op path, so nothing that isn't
-  // genuinely dirty ever prompts — while a dirty edit confirms first via the desktop-safe
-  // appConfirm. Plain app navigation is deliberately NOT guarded here: keep-alive
-  // (sc-11959) leaves this screen mounted, so an edit survives a nav round trip untouched
-  // and a nav prompt would be misleading noise (sc-11969).
+  // Navigation and destructive transitions share the same discard confirmation.
+  usePageLeaveGuard(() => !dirty || appConfirm(DISCARD_CONFIRM));
+
   function guardDiscard(proceed) {
     if (!dirty) {
       proceed();
@@ -781,6 +785,20 @@ export function PresetManagerScreen() {
   }, [presets, search, scopeFilter, typeFilter, sort]);
 
   const globalCount = visiblePresets.filter((preset) => preset.scope === "global").length;
+  const savedBuildsOnly = typeFilter === SAVED_BUILDS_TYPE;
+  const sortSelect = (
+    <select
+      aria-label={savedBuildsOnly ? "Sort saved builds" : "Sort presets"}
+      onChange={(event) => setSort(event.target.value)}
+      value={sort}
+    >
+      {SORT_CHOICES.map(([value, label]) => (
+        <option key={value} value={value}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
 
   if (editing) {
     return (
@@ -803,13 +821,14 @@ export function PresetManagerScreen() {
                 {renderDefaults()}
                 {renderLoras()}
                 <div className="preset-form-section">
-                  <AdvancedSection
+                  <GeneratedOptionDisclosure
                     hint="cleared values → model default"
                     onToggle={() => setAdvancedOpen((value) => !value)}
                     open={advancedOpen}
+                    variant="section"
                   >
                     {renderAdvanced()}
-                  </AdvancedSection>
+                  </GeneratedOptionDisclosure>
                 </div>
               </>
             )}
@@ -874,6 +893,7 @@ export function PresetManagerScreen() {
                 {segment.label}
               </option>
             ))}
+            <option value={SAVED_BUILDS_TYPE}>Saved builds</option>
           </select>
         </div>
       </WorkPanel>
@@ -882,35 +902,42 @@ export function PresetManagerScreen() {
         <p className={message.tone === "success" ? "inline-success" : "inline-warning"}>{message.text}</p>
       ) : null}
 
-      <section className="preset-results">
-        <div className="preset-results-head">
-          <div>
-            <p className="eyebrow">Results</p>
-            <h2>Saved presets</h2>
+      {/* The "Saved builds" type shows no presets: their section (header and count included) gives
+          way to the saved builds, which then carry the sort control. */}
+      {savedBuildsOnly ? null : (
+        <section className="preset-results">
+          <div className="preset-results-head">
+            <div>
+              <p className="eyebrow">Results</p>
+              <h2>Saved presets</h2>
+            </div>
+            <span className="preset-results-count">
+              {visiblePresets.length} preset{visiblePresets.length === 1 ? "" : "s"} · {globalCount} global
+            </span>
+            {sortSelect}
           </div>
-          <span className="preset-results-count">
-            {visiblePresets.length} preset{visiblePresets.length === 1 ? "" : "s"} · {globalCount} global
-          </span>
-          <select aria-label="Sort presets" onChange={(event) => setSort(event.target.value)} value={sort}>
-            {SORT_CHOICES.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
 
-        {visiblePresets.length ? (
-          <div className="preset-grid">{visiblePresets.map(renderPresetCard)}</div>
-        ) : (
-          <div className="empty-panel compact-panel">
-            <span>{presets.length ? "No presets match these filters." : "No presets yet."}</span>
-            <button onClick={startNewPreset} type="button">
-              New preset
-            </button>
-          </div>
-        )}
-      </section>
+          {visiblePresets.length ? (
+            <div className="preset-grid">{visiblePresets.map(renderPresetCard)}</div>
+          ) : (
+            <div className="empty-panel compact-panel">
+              <span>{presets.length ? "No presets match these filters." : "No presets yet."}</span>
+              {presets.length ? null : <HelpLink topic="presets">What presets are for</HelpLink>}
+              <button onClick={startNewPreset} type="button">
+                New preset
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      <SavedBuildsSection
+        scopeFilter={scopeFilter}
+        search={search}
+        sort={sort}
+        sortControl={savedBuildsOnly ? sortSelect : null}
+        typeFilter={typeFilter}
+      />
     </section>
   );
 

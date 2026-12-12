@@ -1,4 +1,9 @@
 use super::adapters::resolve_adapters;
+use super::artifact_resolution::standard_tier_dir_for_repo;
+use super::candle_strict_control::{
+    completed_control_image, start_admitted_strict_control_stream, AdmittedCandleStrictControl,
+    StrictControlStreamContext,
+};
 use super::conditioning::pose_entries;
 use super::load_spec::attach_manifest_text_encoder;
 use super::load_spec::candle_certified_hf_artifact_path;
@@ -8,12 +13,9 @@ use super::pid::pid_effective_dims;
 use super::pid::pid_output_tier;
 use super::pid::resolve_pid_weights;
 use super::run_candle_strict_control;
-use super::sampling::resolve_advanced_or_manifest_f32;
-use super::sampling::resolve_advanced_or_manifest_u32_with;
-use super::standard_tier_subdir;
+use super::sampling::resolved_option_or_manifest_f32;
+use super::sampling::resolved_option_or_manifest_u32_with;
 use super::strict_control::trusted_control_weight_revision;
-#[cfg(target_os = "macos")]
-use super::zimage::zimage_control_raw_settings;
 use super::CancelFlag;
 use super::CandleStrictControl;
 use super::Image;
@@ -23,7 +25,6 @@ use super::Progress;
 use super::ZImageControl;
 use super::ZImageControlPaths;
 use super::ZImageControlRequest;
-use crate::advanced;
 use crate::conditioning_fit::{ConditioningAdmission, ConditioningFootprint};
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
@@ -32,7 +33,6 @@ use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -135,10 +135,15 @@ pub(super) fn resolve_zimage_control_base(
     settings: &Settings,
 ) -> WorkerResult<Option<PathBuf>> {
     if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
+        .advanced_text("modelPath")
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .or_else(|| {
+            request
+                .model_manifest_entry
+                .get("modelPath")
+                .and_then(crate::payload::trimmed_value_str)
+        })
         .map(str::to_owned)
     {
         return resolve_app_managed_model_dir(settings, &path, "Z-Image control modelPath")
@@ -156,23 +161,40 @@ pub(super) fn resolve_zimage_control_base(
     } else {
         huggingface_snapshot_dir(&settings.data_dir, repo)
     };
-    Ok(snapshot.map(|root| standard_tier_subdir(&root, request)))
+    Ok(standard_tier_dir_for_repo(
+        settings, request, repo, snapshot,
+    ))
 }
 
 /// True when this is a candle-eligible Z-Image strict-control job: `z_image_turbo` or the base `z_image`
 /// (sc-8379) with a non-empty `advanced.poses`, not edit mode, whose base resolves locally. Mirrors
 /// `jobs_store::zimage_control_candle_eligible` so the worker and router agree.
 pub(super) fn zimage_control_available(request: &ImageRequest, settings: &Settings) -> bool {
+    zimage_control_available_with_pose_count(request, settings, pose_entries(request).len())
+}
+
+pub(super) fn zimage_control_available_resolved(
+    execution: &super::conditioning::ResolvedImageExecution,
+    settings: &Settings,
+) -> bool {
+    zimage_control_available_with_pose_count(execution, settings, execution.pose_source_count())
+}
+
+fn zimage_control_available_with_pose_count(
+    request: &ImageRequest,
+    settings: &Settings,
+    pose_count: usize,
+) -> bool {
     is_zimage_control_model(&request.model)
         && request.mode != "edit_image"
-        && !pose_entries(request).is_empty()
+        && pose_count > 0
         && matches!(resolve_zimage_control_base(request, settings), Ok(Some(_)))
 }
 
 /// Resolve denoise steps: `advanced.steps` (clamped 1..=50) → manifest `steps` → model default (Turbo 8,
 /// base 50; sc-8379). The base undistilled model runs the longer schedule for its real-CFG quality.
 pub(super) fn zimage_control_steps(request: &ImageRequest) -> u32 {
-    resolve_advanced_or_manifest_u32_with(
+    resolved_option_or_manifest_u32_with(
         request,
         "steps",
         || {
@@ -191,7 +213,7 @@ pub(super) fn zimage_control_steps(request: &ImageRequest) -> u32 {
 /// `z_image` control path (real CFG); Turbo ignores it (guidance-distilled). Mirrors
 /// `kolors_control_guidance`.
 pub(super) fn zimage_control_guidance(request: &ImageRequest) -> f32 {
-    resolve_advanced_or_manifest_f32(
+    resolved_option_or_manifest_f32(
         request,
         "guidanceScale",
         if is_zimage_base_model(&request.model) {
@@ -213,15 +235,15 @@ pub(super) fn zimage_control_repo_file(request: &ImageRequest) -> WorkerResult<(
     } else {
         (ZIMAGE_CTRL_REPO, ZIMAGE_CTRL_FILE)
     };
-    let cw = request
-        .advanced
-        .get("controlWeights")
-        .and_then(Value::as_object);
+    let cw = super::strict_control::resolved_control_weights(request);
     let pick = |key: &str, default: &str| {
-        cw.and_then(|m| m.get(key))
-            .and_then(crate::payload::trimmed_value_str)
-            .unwrap_or(default)
-            .to_owned()
+        cw.and_then(|fields| match key {
+            "repo" => fields.repo.valid_trimmed(),
+            "filename" => fields.filename.valid_trimmed(),
+            _ => None,
+        })
+        .unwrap_or(default)
+        .to_owned()
     };
     let repo = pick("repo", default_repo);
     let file = safe_weight_filename(
@@ -246,6 +268,17 @@ async fn ensure_zimage_control_weights(
     job: &JobSnapshot,
     request: &ImageRequest,
 ) -> WorkerResult<PathBuf> {
+    if request.portable_aux.has_paths() {
+        return request
+            .portable_aux
+            .path("strict_control")
+            .map(std::path::Path::to_path_buf)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "portable strict control source is not bound".to_owned(),
+                )
+            });
+    }
     let (repo, file) = zimage_control_repo_file(request)?;
     if let Ok(p) = std::env::var("SCENEWORKS_CONTROLNET_ZIMAGE") {
         let p = PathBuf::from(p);
@@ -286,29 +319,6 @@ async fn ensure_zimage_control_weights(
     // own immutable pin.
     ensure_hf_cached_file(&context, &repo, &revision, &file, &dst).await?;
     Ok(dst)
-}
-
-/// Flat telemetry recorded on candle Z-Image control assets. `guidance` is recorded only for the base
-/// `z_image` model (sc-8680, real CFG); Turbo is guidance-distilled (single cond forward), so it omits it.
-fn zimage_control_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    control_scale: f32,
-    pose_count: usize,
-    is_base: bool,
-    guidance: f32,
-) -> JsonObject {
-    super::tier_resolver::control_raw_settings(
-        request,
-        repo,
-        steps,
-        control_scale,
-        pose_count,
-        super::tier_resolver::ControlBackend::Candle,
-        is_base.then_some(guidance),
-        Some(ZIMAGE_CTRL_ENGINE),
-    )
 }
 
 /// The per-lane half of the candle Z-Image strict-control [`CandleStrictControl`] driver (sc-8304): the
@@ -387,8 +397,6 @@ pub(super) fn zimage_strict_control_test_cfg(control: &ZImageStrictControl) -> (
 }
 
 impl CandleStrictControl for ZImageStrictControl {
-    type Model = ZImageControl;
-
     fn engine_id(&self) -> &'static str {
         self.engine_id
     }
@@ -449,6 +457,23 @@ impl CandleStrictControl for ZImageStrictControl {
         ))
     }
 
+    fn start_stream(
+        self,
+        ctx: StrictControlStreamContext,
+    ) -> (
+        CancelFlag,
+        tokio::sync::mpsc::Receiver<super::stream::GenEvent>,
+        tokio::task::JoinHandle<WorkerResult<()>>,
+    ) {
+        start_admitted_strict_control_stream(self, ctx)
+    }
+}
+
+// Admitted `LaneHooks` compatibility bridge pending `inference` adding `memory_strategy_contract()`
+// / load-time `GenerationMemory` support to `ZImageControlGenerator` (`SW-7058`).
+impl AdmittedCandleStrictControl for ZImageStrictControl {
+    type Model = ZImageControl;
+
     fn load(&self) -> WorkerResult<Self::Model> {
         let paths = ZImageControlPaths {
             snapshot: self.snapshot.clone(),
@@ -469,7 +494,7 @@ impl CandleStrictControl for ZImageStrictControl {
                 }
             })
             .map_err(|error| {
-                WorkerError::Engine(format!("Z-Image strict-pose control load failed: {error}"))
+                crate::generation_error("Z-Image strict-pose control load failed", error)
             })
     }
 
@@ -477,12 +502,14 @@ impl CandleStrictControl for ZImageStrictControl {
         &self,
         model: &Self::Model,
         control: &Image,
+        // This lane renders without a pre-load plan (`requires_preload_plan` is false).
+        _plan: Option<&gen_core::RenderPlan>,
         seed: u64,
         cancel: &CancelFlag,
         // Forward the per-item preview sink into the provider; `None` remains the zero-cost default.
         preview: &gen_core::PreviewSink,
         on_progress: &mut dyn FnMut(Progress),
-    ) -> WorkerResult<Image> {
+    ) -> WorkerResult<super::candle_strict_control::CompletedControlImage> {
         // `guidance` + `negative_prompt` drive the base-mode real-CFG denoise; the distilled Turbo path
         // ignores both (single cond forward), so a `None`/value is inert there. We always forward the
         // resolved base values — they only take effect when `base = true` in the loaded `ZImageControl`.
@@ -508,9 +535,12 @@ impl CandleStrictControl for ZImageStrictControl {
             preview: preview.clone(),
             cancel: cancel.clone(),
         };
-        model.generate(&req, control, on_progress).map_err(|error| {
-            WorkerError::Engine(format!("Z-Image strict-pose generation failed: {error}"))
-        })
+        let completed = model
+            .generate_with_execution_report(&req, control, on_progress)
+            .map_err(|error| {
+                super::render::generation_error("Z-Image strict-pose generation failed", error)
+            })?;
+        completed_control_image(completed)
     }
 }
 
@@ -522,16 +552,27 @@ impl CandleStrictControl for ZImageStrictControl {
 /// driver, which validates the requested kind against the model's `supported_kinds`, preprocesses each
 /// pose's control map, runs the per-pose loop, and scores against any identity reference. The pose path is
 /// byte-preserved.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn generate_candle_zimage_control_stream(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     plan: &ImagePlan,
+    execution: &super::conditioning::ResolvedImageExecution,
     project_path: &Path,
     backend: &str,
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
+    request
+        .reject_active_nag("dedicated pose/control generation")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_active_pag("Candle Z-Image pose control")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_active_nag("Candle Z-Image pose control")
+        .map_err(WorkerError::InvalidPayload)?;
     let is_base = is_zimage_base_model(&request.model);
     let engine_id = if is_base {
         ZIMAGE_CTRL_BASE_ENGINE_ID
@@ -548,8 +589,8 @@ pub(super) async fn generate_candle_zimage_control_stream(
     let controlnet = ensure_zimage_control_weights(api, settings, job, request).await?;
 
     let steps = zimage_control_steps(request);
-    let control_scale = advanced::f32_clamped(
-        &request.advanced,
+    let control_scale = super::sampling::resolved_f32_clamped(
+        request,
         "controlScale",
         ZIMAGE_CTRL_DEFAULT_SCALE,
         0.0..=2.0,
@@ -563,7 +604,7 @@ pub(super) async fn generate_candle_zimage_control_stream(
     let guidance = zimage_control_guidance(request);
     let negative_prompt = request.negative_prompt.clone();
 
-    let pose_count = pose_entries(request).len();
+    let pose_count = execution.pose_source_count();
     // Per-generation PiD decode (epic 7840, sc-8044): resolve the `zimage-turbo`/`flux` PiD student + Gemma
     // when `advanced.usePid` is set and the snapshots are cached; else `None` → native Z-Image VAE.
     let pid_weights = resolve_pid_weights(request, &settings.data_dir, &request.model)?;
@@ -578,14 +619,15 @@ pub(super) async fn generate_candle_zimage_control_stream(
         pid_output_tier(request),
     );
 
-    let mut raw_settings = zimage_control_raw_settings(
+    let mut raw_settings = super::tier_resolver::control_raw_settings(
         request,
         &repo,
         steps,
         control_scale,
         pose_count,
-        is_base,
-        guidance,
+        super::tier_resolver::ControlBackend::Candle,
+        is_base.then_some(guidance),
+        Some(ZIMAGE_CTRL_ENGINE),
     );
     // Mark PiD output on the sidecar (NSCLv1 NC flows to PiD output); record whether PiD actually ran.
     raw_settings.insert("usePid".to_owned(), Value::Bool(use_pid));
@@ -630,19 +672,44 @@ pub(super) async fn generate_candle_zimage_control_stream(
             Path::new(&control_file),
             &controlnet,
         );
-    let budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let needed = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
         &request.model_manifest_entry,
         tier,
         control_bytes,
     );
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier,
+        width,
+        height,
+        1,
+        1,
+        control_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    let reserve_gb = budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+    let live_budget_bytes = budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
     // Declaration refusal is terminal. In particular, Control+PiD is not the declared
     // SingleControl profile; it must keep the historical dense/default request memory and cannot
     // re-enter the generic selector through its provider contract or estimate fallback.
     let evaluation = if selected_spec.load_shape_declaration_result
         == gen_core::LoadShapeDeclarationResult::Applied
     {
-        crate::candle_memory_strategy::evaluate_shared_image(
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
             engine_id,
             &request.model,
             &selected_spec,
@@ -663,27 +730,43 @@ pub(super) async fn generate_candle_zimage_control_stream(
             false,
             false,
             budget,
-            budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
+            reserve_gb,
             needed,
             control_bytes,
             gen_core::MemoryCacheState::Cold,
+            None,
+            None,
+            0,
+            None,
+            cell_minimum.as_ref(),
         )?
     } else {
         None
     };
+    if let Some(warning) = crate::admission::image::below_minimum_warning_for_candle_budget(
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+        sceneworks_core::admission::MemoryWarningPhase::Claim,
+    ) {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     let memory = evaluation
         .as_ref()
         .and_then(|evaluation| evaluation.memory)
         .unwrap_or_default();
     if let Some(evaluation) = evaluation {
-        raw_settings.insert(
-            "memoryStrategy".to_owned(),
-            Value::String(format!("{:?}", evaluation.context.selection.strategy)),
+        sceneworks_core::admission::stamp_memory_strategy_rung(
+            &mut raw_settings,
+            evaluation.context.selection.strategy,
+            "candle",
+            None,
+            Some(evaluation.context.predicted_peak_bytes),
         );
     }
 
     let (sampler, scheduler, scheduler_shift) =
-        super::sampling::read_advanced_sampling_knobs(&request.advanced);
+        super::sampling::read_resolved_image_sampling_knobs(request);
     let provider = ZImageStrictControl {
         snapshot: base,
         load_spec: selected_spec,
@@ -713,6 +796,7 @@ pub(super) async fn generate_candle_zimage_control_stream(
         backend,
         provider,
         raw_settings,
+        execution,
         asset_writes,
     )
     .await

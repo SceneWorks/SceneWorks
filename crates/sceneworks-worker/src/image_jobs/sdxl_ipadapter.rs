@@ -1,5 +1,6 @@
 use super::adapters::resolve_adapters;
 use super::artifact_resolution::dense_tier_subdir;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::conditioning::load_reference_image;
 use super::conditioning::non_empty;
 use super::conditioning::resolve_character_image_likeness_source;
@@ -14,34 +15,31 @@ use super::pid::resolve_pid_weights;
 use super::resolve_seed;
 use super::sampling::curated_image_menu;
 use super::sampling::normalize_sampling_knob;
-use super::sampling::read_advanced_sampling_knobs;
-use super::sampling::resolve_advanced_or_manifest_f32;
-use super::sampling::resolve_advanced_or_manifest_u32;
-use super::standard_tier_subdir;
+use super::sampling::read_resolved_image_sampling_knobs;
+use super::sampling::resolved_option_or_manifest_f32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items_scored;
 use super::stream::start_gen_stream;
 use super::uses_standard_tier_layout;
+use super::GenerationOutput;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
 use super::IpAdapterSdxl;
 use super::IpAdapterSdxlPaths;
 use super::IpAdapterSdxlRequest;
-use crate::advanced;
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 
 // Candle (Windows/CUDA) SDXL IP-Adapter-Plus reference route (sc-5488, epic 5480) â€” reference-image
 // (identity) conditioning on SDXL/RealVisXL off-Mac via `runtime_cuda::providers::sdxl::IpAdapterSdxl`. The
@@ -117,10 +115,15 @@ fn resolve_sdxl_ipadapter_base(
     settings: &Settings,
 ) -> WorkerResult<Option<PathBuf>> {
     if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
+        .advanced_text("modelPath")
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .or_else(|| {
+            request
+                .model_manifest_entry
+                .get("modelPath")
+                .and_then(crate::payload::trimmed_value_str)
+        })
         .map(str::to_owned)
     {
         return resolve_app_managed_model_dir(settings, &path, "SDXL IP-Adapter modelPath")
@@ -134,15 +137,12 @@ fn resolve_sdxl_ipadapter_base(
     // packed-detects the tier. A flat upstream diffusers snapshot (no q4/q8/bf16 subdirs) has no present
     // tier, so `standard_tier_subdir` returns its root untouched; a NON-standard tiered turnkey keeps the
     // dense `bf16/` descent (sc-10614). Both fall through `dense_tier_subdir` on the non-standard branch.
-    Ok(
-        huggingface_snapshot_dir(&settings.data_dir, repo).map(|root| {
-            if uses_standard_tier_layout(request) {
-                standard_tier_subdir(&root, request)
-            } else {
-                dense_tier_subdir(root)
-            }
-        }),
-    )
+    let root = huggingface_snapshot_dir(&settings.data_dir, repo);
+    Ok(if uses_standard_tier_layout(request) {
+        standard_tier_dir_for_repo(settings, request, repo, root)
+    } else {
+        root.map(dense_tier_subdir)
+    })
 }
 
 /// True when this is a candle-eligible SDXL IP-Adapter job: an sdxl-family model with a reference image
@@ -159,13 +159,13 @@ pub(super) fn sdxl_ipadapter_available(request: &ImageRequest, settings: &Settin
 
 /// Resolve denoise steps: `advanced.steps` (clamped 1..=80) â†’ manifest `steps` â†’ default (30).
 fn sdxl_ipadapter_steps(request: &ImageRequest) -> u32 {
-    resolve_advanced_or_manifest_u32(request, "steps", SDXL_IPADAPTER_DEFAULT_STEPS, 1..=80)
+    resolved_option_or_manifest_u32(request, "steps", SDXL_IPADAPTER_DEFAULT_STEPS, 1..=80)
 }
 
 /// Resolve guidance: `advanced.guidanceScale` â†’ manifest `guidanceScale` â†’ the reference-tuned default
 /// (5.0), clamped to a sane CFG range.
 fn sdxl_ipadapter_guidance(request: &ImageRequest) -> f32 {
-    resolve_advanced_or_manifest_f32(
+    resolved_option_or_manifest_f32(
         request,
         "guidanceScale",
         SDXL_IPADAPTER_DEFAULT_GUIDANCE,
@@ -181,7 +181,25 @@ async fn ensure_sdxl_ipadapter_weights(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<(PathBuf, PathBuf)> {
+    if portable_aux.has_paths() {
+        let adapter = portable_aux
+            .path("sdxl_ip_adapter")
+            .map(Path::to_path_buf)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "portable SDXL IP-Adapter source is not bound".to_owned(),
+                )
+            })?;
+        let encoder = portable_aux
+            .path("sdxl_ip_encoder")
+            .map(Path::to_path_buf)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload("portable SDXL image encoder is not bound".to_owned())
+            })?;
+        return Ok((adapter, encoder));
+    }
     // Env override: a directory laid out like the h94 repo (or its HF snapshot), pre-staged for local
     // validation (`SCENEWORKS_IPADAPTER_SDXL`).
     if let Ok(root) = std::env::var("SCENEWORKS_IPADAPTER_SDXL") {
@@ -238,28 +256,6 @@ async fn ensure_sdxl_ipadapter_weights(
     Ok((bundle, encoder))
 }
 
-/// Flat telemetry recorded on candle SDXL IP-Adapter assets (parity with the InstantID/`mlx_raw_settings`
-/// recipe-key shape).
-fn sdxl_ipadapter_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    ip_scale: f32,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("ipAdapterScale".to_owned(), json!(ip_scale));
-    raw.insert(
-        "ipAdapterEngine".to_owned(),
-        Value::String(SDXL_IPADAPTER_ENGINE.to_owned()),
-    );
-    raw
-}
-
 /// Real candle SDXL IP-Adapter generation: resolve the reference + weights on the async side, then load
 /// the `IpAdapterSdxl` provider once + generate each image on the blocking thread. `request.count`
 /// images, each its own seed; the engine `generate` takes the per-job `CancelFlag` + a `Progress`
@@ -293,7 +289,8 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
         reference_id,
         project_path,
     )?;
-    let (ip_bundle, image_encoder) = ensure_sdxl_ipadapter_weights(api, settings, job).await?;
+    let (ip_bundle, image_encoder) =
+        ensure_sdxl_ipadapter_weights(api, settings, job, &request.portable_aux).await?;
 
     // Identity-likeness scoring (epic 4406, sc-4411 plain With-Character): the candle SDXL IP-Adapter
     // lane is the With-Character route for an SDXL-family model â€” score every output against the
@@ -312,6 +309,7 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
         api,
         settings,
         job,
+        &request.portable_aux,
         score_likeness,
         "character_image face-stack staging failed; likeness scores omitted",
     )
@@ -321,8 +319,8 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
 
     let steps = sdxl_ipadapter_steps(request);
     let guidance = sdxl_ipadapter_guidance(request);
-    let ip_scale = advanced::f32_clamped(
-        &request.advanced,
+    let ip_scale = super::sampling::resolved_f32_clamped(
+        request,
         "ipAdapterScale",
         SDXL_IPADAPTER_IP_SCALE,
         0.0..=1.0,
@@ -333,7 +331,7 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
     // unset â‡’ `None` â‡’ the native ancestral default loop runs byte-exact. (`sdxl`/`realvisxl` are
     // MODEL_TABLE rows already advertising the curated menu â€” guarded by the existing drift guard.)
     let (curated_samplers, curated_schedulers) = curated_image_menu();
-    let (sampler, scheduler, _shift) = read_advanced_sampling_knobs(&request.advanced);
+    let (sampler, scheduler, _shift) = read_resolved_image_sampling_knobs(request);
     let sampler = normalize_sampling_knob(
         sampler,
         &curated_samplers,
@@ -360,7 +358,14 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
     let pid_weights = resolve_pid_weights(request, &settings.data_dir, &request.model)?;
     let use_pid = pid_weights.is_some();
 
-    let mut raw_settings = sdxl_ipadapter_raw_settings(request, &repo, steps, guidance, ip_scale);
+    let mut raw_settings = super::sampling::ipadapter_raw_settings(
+        request,
+        &repo,
+        steps,
+        guidance,
+        ip_scale,
+        SDXL_IPADAPTER_ENGINE,
+    );
     // Mark PiD output on the sidecar (epic 7840): the NSCLv1 NC restriction flows to PiD output. Record
     // whether PiD ACTUALLY ran (opted in AND snapshots cached), not merely whether it was requested.
     raw_settings.insert("usePid".to_owned(), Value::Bool(use_pid));
@@ -415,7 +420,7 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
         Path::new("models/image_encoder"),
         &image_encoder,
     );
-    let (memory_evaluation, provider_spec) = admit_sdxl_bespoke_memory(
+    let (memory_evaluation, provider_spec, warning) = admit_sdxl_bespoke_memory(
         request,
         settings,
         provider_spec,
@@ -427,12 +432,15 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
         ip_artifacts_certified,
     )
     .await?;
-    raw_settings.insert(
-        "memoryStrategy".to_owned(),
-        Value::String(format!(
-            "{:?}",
-            memory_evaluation.context.selection.strategy
-        )),
+    if let Some(warning) = warning {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
+    sceneworks_core::admission::stamp_memory_strategy_rung(
+        &mut raw_settings,
+        memory_evaluation.context.selection.strategy,
+        "candle",
+        None,
+        Some(memory_evaluation.context.predicted_peak_bytes),
     );
     raw_settings.insert(
         "memoryEvidenceRevision".to_owned(),
@@ -440,6 +448,10 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
     );
     let memory_context = memory_evaluation.context;
 
+    // Admitted `LaneHooks` compatibility bridge (`SW-7058`): pending `inference` adding
+    // `memory_strategy_contract()` / admitted `load_with_memory_context` to
+    // `SdxlIpAdapterGenerator`, execute through `IpAdapterSdxl::load_admitted` so `StagedResidency`,
+    // `decode_tiling`, and `enter_attention_memory` remain enforced.
     let (cancel, rx, blocking) = start_gen_stream(
         job.id.clone(),
         "sdxl_ipadapter",
@@ -455,23 +467,24 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
                 adapters,
             };
             let model = IpAdapterSdxl::load_admitted(&paths, &provider_spec, memory_context)
-                .map_err(|error| {
-                    WorkerError::Engine(format!("SDXL IP-Adapter load failed: {error}"))
-                })?;
+                .map_err(|error| crate::generation_error("SDXL IP-Adapter load failed", error))?;
             // Attach the optional PiD decoder (sc-8044): `Some` only when this generation opted in AND the
             // snapshots are cached, so a native-VAE generation is a no-op here.
             let model = match &pid_weights {
                 Some(pid) => model.with_pid(pid).map_err(|error| {
-                    WorkerError::Engine(format!("SDXL IP-Adapter PiD decoder load failed: {error}"))
+                    crate::generation_error("SDXL IP-Adapter PiD decoder load failed", error)
                 })?,
                 None => model,
             };
+            // Guard the loaded model BEFORE anything below can exit with `?` (a poisoned scorer build
+            // included): a classified fault then forgets it instead of running its destructor.
+            let model = crate::DeviceOwned::new(model);
             // Per-job identity-likeness scorer built ONCE here (on the blocking thread where the `!Send`
             // face stack is allowed); source embedded once, reused across every output (sc-4411 caching
             // AC). `None` â‡’ non-fatal staging / construction failure â‡’ scores omitted.
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some(source)) => {
-                    crate::face_likeness::build_face_likeness_scorer(dir, source)
+                    crate::face_likeness::build_face_likeness_scorer(dir, source)?
                 }
                 _ => None,
             };
@@ -482,9 +495,9 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
             // the denoise), so the per-item closure mutates `model`.
             let mut model = model;
             drive_gen_items_scored(
-                tx,
+                tx.clone(),
                 work,
-                move |_index, (seed, prompt), preview, on_progress| {
+                move |index, (seed, prompt), preview, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
@@ -504,29 +517,61 @@ pub(super) async fn generate_candle_sdxl_ipadapter_stream(
                         preview,
                         cancel: cancel.clone(),
                     };
-                    let out = match model.generate(&req, &reference, &mut *on_progress) {
-                        Ok(out) => out,
+                    let completed = match model.generate_with_execution_report(
+                        &req,
+                        &reference,
+                        &mut *on_progress,
+                    ) {
+                        Ok(completed) => completed,
+                        // A poisoned process keeps its fatal class even when cancellation raced it.
+                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
+                            return Err(super::render::generation_error(
+                                "SDXL IP-Adapter generation failed",
+                                error,
+                            ));
+                        }
                         Err(_) if cancel.is_cancelled() => return Ok(None),
                         Err(error) => {
-                            return Err(WorkerError::Engine(format!(
-                                "SDXL IP-Adapter generation failed: {error}"
-                            )));
+                            return Err(crate::generation_error(
+                                "SDXL IP-Adapter generation failed",
+                                error,
+                            ));
                         }
                     };
+                    let out = match completed.generation.output {
+                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
+                            images.remove(0)
+                        }
+                        _ => {
+                            return Err(WorkerError::Engine(
+                                "SDXL IP-Adapter returned an incomplete image".into(),
+                            ))
+                        }
+                    };
+                    let mut facts = crate::JsonObject::new();
+                    facts.insert(
+                        "workerExecutionReport".into(),
+                        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
+                    );
+                    let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     // Score this finished image against the cached source embedding (sc-4411). Image build +
                     // pixel clone paid ONLY when a scorer exists; non-frontal â†’ honest detected:false N/A;
                     // `None` scorer â‡’ field omitted.
-                    let face_likeness = scorer.as_ref().and_then(|scorer| {
-                        crate::face_likeness::score_generated_image(
-                            Some(scorer),
-                            &Image {
-                                width: out.width,
-                                height: out.height,
-                                pixels: out.pixels.clone(),
-                            },
-                            Some(likeness_source_ref.as_str()),
-                        )
-                    });
+                    let face_likeness = scorer
+                        .as_ref()
+                        .map(|scorer| {
+                            crate::face_likeness::score_generated_image(
+                                Some(scorer),
+                                &Image {
+                                    width: out.width,
+                                    height: out.height,
+                                    pixels: out.pixels.clone(),
+                                },
+                                Some(likeness_source_ref.as_str()),
+                            )
+                        })
+                        .transpose()?
+                        .flatten();
                     Ok(Some((
                         seed,
                         out.width,

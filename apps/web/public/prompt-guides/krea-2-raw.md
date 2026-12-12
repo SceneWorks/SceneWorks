@@ -11,7 +11,7 @@ composition**.
 > **Krea 2 Raw** is the full-fidelity base — it runs **TRUE classifier-free guidance**: a real guidance
 > scale, an optional **negative prompt**, and ~52 steps. That extra control is exactly what makes it the
 > sharpest, most faithful Krea variant. (The distilled **Krea 2 Turbo** is the opposite regime —
-> few-step and CFG-free, with no guidance slider and no negative prompt.)
+> few-step with CFG off by default.)
 
 ## Prompt Shape
 
@@ -73,14 +73,17 @@ realistic subjects you don't need to say "photorealistic"; that's already the de
 ## Quality & Speed Notes
 
 - **Resolution:** use a native bucket (1024² / 768×1024 / 1024×768 / 1280×720 / 720×1280 / 1536²); width
-  and height must be multiples of 16. 1024² is the default.
+  and height must be multiples of 16. 1024² is the default. Hires.fix can refine the generated image
+  at up to 4096 pixels per side.
 - **Steps:** ~52 (Raw is undistilled — it needs the full step budget, unlike few-step Turbo).
 - **Guidance:** a real classifier-free-guidance scale; **~1.0** is the default and renders the most
   natural look. Note Krea's nominal 3.5 is defined differently from standard CFG — it is effectively
   standard-CFG **4.5**, which oversaturates on this pipeline (over-warm, crunchy). Start at ~1.0; raise it
   only a little for stronger prompt adherence, and expect saturation/contrast to climb quickly.
-- **Negative prompt:** supported but **off by default** — the box starts empty. Add a short, targeted
-  negative only to push away a specific artifact you see; you don't need one for normal renders (see above).
+- **Negative prompt:** available while CFG is active. Add a short, targeted negative to push away a specific artifact.
+- **Normalized Attention Guidance (NAG):** Set Guidance to **0** and keep PAG off. Enable NAG in
+  **Sampling** and enter a separate NAG negative prompt. The initial values are Phi **4.0**, Tau **2.5**,
+  and Alpha **0.25**. Setting Phi or Alpha to **0** disables the effect.
 - **Sampler / scheduler:** `default` is the native rectified-flow loop and the best starting point; the
   curated samplers/schedulers are exposed for experimentation.
 - **Quantization:** Q8 is the default (near-lossless, ~20.5 GB download — needs a 48 GB-class Mac or a

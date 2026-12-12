@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Icon } from "../../components/Icons.jsx";
 import { commercialAlternatives, installJobStatusLabel, yue2TierRows } from "../../yue2Lab.js";
 import { ErrorNotice, PolicyChips } from "../audioYue2Parts.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 // ---- gate -----------------------------------------------------------------------------------
 
@@ -73,7 +74,8 @@ export function Yue2Install({ model, downloads, onInstall, decoder }) {
       <span className="eyebrow">Install YuE2</span>
       <p className="yue2-muted">
         BF16 is the released checkpoint. Q8 and Q4 are derived on this machine from it (the BF16 original is fetched
-        first); they are never downloaded pre-quantized.
+        first); they are never downloaded pre-quantized.{" "}
+        <HelpLink anchor="install-yue2" topic="audio-studio" />
       </p>
       <ul className="yue2-tier-list">
         {rows.map((row) => (

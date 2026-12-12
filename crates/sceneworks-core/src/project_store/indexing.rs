@@ -4,7 +4,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct ReindexCounts {
-    assets: u32,
+    pub(super) assets: u32,
     generation_sets: u32,
     timelines: u32,
 }
@@ -15,6 +15,9 @@ pub(super) fn reindex_project_path(
     prune_orphans: bool,
 ) -> ProjectStoreResult<ReindexCounts> {
     let index_mutation = AssetIndexMutation::begin_reindex(project_path)?;
+    // The records this rebuild recovers, taken before it reads the disk. Purge
+    // intents are only settled by a pruning rebuild.
+    let recovered = snapshot_abandoned_recovery_records(project_path, prune_orphans);
     // sc-10117: rewrite inline-upscaled sidecars missing their fold link BEFORE indexing, so the
     // rebuilt index — and the Library, which reads the sidecars directly — sees the healed lineage.
     // Additive + idempotent, so it is safe to run on every reindex.
@@ -31,7 +34,7 @@ pub(super) fn reindex_project_path(
     let mut counts = ReindexCounts::default();
     for sidecar_path in asset_sidecars(project_path)? {
         record_asset_list_filesystem_operation(AssetListFilesystemOperation::SidecarRead);
-        let asset = match read_json(&sidecar_path) {
+        let asset = match crate::store_util::read_json_history(&sidecar_path) {
             Ok(asset) => asset,
             Err(error) => {
                 tracing::warn!(event = "asset_reindex_sidecar_invalid", sidecar = %sidecar_path.display(), error = %error, "skipping malformed asset sidecar during reindex");
@@ -64,7 +67,7 @@ pub(super) fn reindex_project_path(
             continue;
         }
         record_asset_list_filesystem_operation(AssetListFilesystemOperation::GenerationSetRead);
-        let generation_set = match read_json(&entry) {
+        let generation_set = match crate::store_util::read_json_history(&entry) {
             Ok(generation_set) => generation_set,
             Err(error) => {
                 tracing::warn!(event = "generation_set_reindex_sidecar_invalid", sidecar = %entry.display(), error = %error, "skipping malformed generation set sidecar during reindex");
@@ -105,7 +108,7 @@ pub(super) fn reindex_project_path(
             continue;
         }
         record_asset_list_filesystem_operation(AssetListFilesystemOperation::TimelineRead);
-        let timeline = match read_json(&entry) {
+        let timeline = match crate::store_util::read_json_history(&entry) {
             Ok(timeline) => timeline,
             Err(error) => {
                 tracing::warn!(event = "timeline_reindex_sidecar_invalid", sidecar = %entry.display(), error = %error, "skipping malformed timeline sidecar during reindex");
@@ -131,9 +134,9 @@ pub(super) fn reindex_project_path(
                 optional_str(&timeline, "name").unwrap_or("Timeline"),
                 rel_path,
                 optional_str(&timeline, "aspectRatio").unwrap_or("16:9"),
-                optional_u64(&timeline, "width").unwrap_or(1280),
-                optional_u64(&timeline, "height").unwrap_or(720),
-                optional_u64(&timeline, "fps").unwrap_or(30),
+                sql_int(optional_u64(&timeline, "width").unwrap_or(1280)),
+                sql_int(optional_u64(&timeline, "height").unwrap_or(720)),
+                sql_int(optional_u64(&timeline, "fps").unwrap_or(30)),
                 optional_f64(&timeline, "duration").unwrap_or(0.0),
                 optional_str(&timeline, "createdAt").unwrap_or(""),
                 optional_str(&timeline, "updatedAt")
@@ -147,7 +150,7 @@ pub(super) fn reindex_project_path(
     reindex_characters_on_connection(&transaction, project_path)?;
     transaction.execute(
         "insert or replace into project_metadata (key, value) values (?1, ?2)",
-        params![ASSET_INDEX_VERSION_KEY, PROJECT_SCHEMA_VERSION.to_string()],
+        params![ASSET_INDEX_VERSION_KEY, ASSET_INDEX_VERSION.to_string()],
     )?;
 
     transaction.commit()?;
@@ -159,6 +162,7 @@ pub(super) fn reindex_project_path(
         let pruned = prune_orphaned_asset_rows(project_path)?;
         counts.assets = counts.assets.saturating_sub(pruned as u32);
     }
+    clear_recovered_records(project_path, &recovered);
     index_mutation.commit();
     Ok(counts)
 }
@@ -177,28 +181,35 @@ fn prune_orphaned_asset_rows(project_path: &Path) -> ProjectStoreResult<usize> {
     let _guard = lock_project_files(project_path);
     let mut connection = connect_project_db(project_path)?;
     apply_project_migrations(&connection)?;
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    // (asset id, media path, orphaned sidecar to quarantine) for every row whose media is gone.
-    let orphans: Vec<(String, String, Option<PathBuf>)> = {
-        let mut statement =
-            transaction.prepare("select id, file_path, sidecar_path from assets")?;
-        let rows = statement.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<String>>(2)?,
-            ))
-        })?;
+    // Read the rows and stat their media OUTSIDE any write transaction: a project
+    // has tens of thousands of rows, and holding SQLite's write lock across one
+    // stat each (every startup, every repair) blocked every other writer on the
+    // project, workers included, for the whole pass.
+    let rows: Vec<(String, Option<String>, Option<String>)> = {
+        let mut statement = connection.prepare("select id, file_path, sidecar_path from assets")?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+    // (asset id, indexed media path, normalized media path, orphaned sidecar to
+    // quarantine) for every row whose media is gone.
+    let candidates: Vec<(String, String, String, Option<PathBuf>)> = {
         let mut orphans = Vec::new();
-        for row in rows {
-            let (asset_id, file_rel, sidecar_rel) = row?;
-            let Some(file_rel) = file_rel else {
+        for (asset_id, indexed_file_rel, sidecar_rel) in rows {
+            let Some(indexed_file_rel) = indexed_file_rel else {
                 continue;
             };
             // Normalize separators before joining — matching `normalize_asset_cached`'s
             // URL builder — so a Windows-authored sidecar (backslash paths) isn't
             // misread as missing on a POSIX host and wrongly pruned.
-            let file_rel = file_rel.replace('\\', "/");
+            let file_rel = indexed_file_rel.replace('\\', "/");
             if project_path.join(&file_rel).exists() {
                 continue;
             }
@@ -213,12 +224,26 @@ fn prune_orphaned_asset_rows(project_path: &Path) -> ProjectStoreResult<usize> {
                         .with_extension("sceneworks.json");
                     derived.exists().then_some(derived)
                 });
-            orphans.push((asset_id, file_rel, sidecar));
+            orphans.push((asset_id, indexed_file_rel, file_rel, sidecar));
         }
         orphans
     };
-    for (asset_id, _, _) in &orphans {
-        transaction.execute("delete from assets where id = ?1", params![asset_id])?;
+    // A short write transaction for the (usually few) orphans. Each is re-checked
+    // inside it: another process may have re-pointed or restored the row since the
+    // read above.
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut orphans = Vec::with_capacity(candidates.len());
+    for (asset_id, indexed_file_rel, file_rel, sidecar) in candidates {
+        if project_path.join(&file_rel).exists() {
+            continue;
+        }
+        let deleted = transaction.execute(
+            "delete from assets where id = ?1 and file_path = ?2",
+            params![asset_id, indexed_file_rel],
+        )?;
+        if deleted > 0 {
+            orphans.push((asset_id, file_rel, sidecar));
+        }
     }
     transaction.commit()?;
     // The row(s) are gone from the registry; now move each orphaned sidecar OUT of

@@ -1,7 +1,9 @@
 import React from "react";
+import { LoraPickerList } from "../../components/LoraPickerList.jsx";
 import { Icon } from "../../components/Icons.jsx";
 import { LORA_WEIGHT_MAX, LORA_WEIGHT_MIN, LORA_WEIGHT_STEP, MAX_PRESET_LORAS, loraMatchesModel } from "../../presetUtils.js";
 import { LoraKeywordSummary } from "../../components/LoraKeywordSummary.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 export function LorasSection({
   addLoraById,
@@ -89,35 +91,22 @@ export function LorasSection({
               <button onClick={onOpenModels} type="button">
                 Open Models
               </button>
+              <HelpLink anchor="import-lora" topic="models">How to add a LoRA</HelpLink>
             </div>
           ) : null}
 
           {form.loras.length < MAX_PRESET_LORAS ? (
             showLoraPicker ? (
               <div className="lora-picker-panel">
-                <strong>Pick a LoRA</strong>
-                {addableLoras.length ? (
-                  <div className="lora-picker-list">
-                    {addableLoras.map((lora) => (
-                      <button
-                        className="lora-pick-row"
-                        key={lora.id}
-                        onClick={() => {
-                          addLoraById(lora.id);
-                          setShowLoraPicker(false);
-                        }}
-                        type="button"
-                      >
-                        <span>
-                          <strong>{lora.name ?? lora.id}</strong> {lora.family ? <span className="chip">{lora.family}</span> : null}
-                        </span>
-                        <Icon.Plus size={14} />
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="lora-pick-empty">{loraEmptyMessage}</p>
-                )}
+                <LoraPickerList
+                  loras={addableLoras}
+                  onAdd={(lora) => {
+                    addLoraById(lora.id);
+                    setShowLoraPicker(false);
+                  }}
+                  isDisabled={() => !editable}
+                  emptyMessage={loraEmptyMessage}
+                />
                 <div className="lora-picker-actions">
                   <button onClick={() => setShowLoraPicker(false)} type="button">
                     Cancel

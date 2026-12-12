@@ -1,6 +1,255 @@
 //! rust-api training tests (split from tests.rs, sc-11217 F-030).
 use super::support::*;
 
+#[tokio::test]
+async fn training_continuation_creates_independent_linked_outputs_and_keeps_source_unchanged() {
+    let _env = isolate_hf_cache();
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let (app, state) = create_app_with_state(settings.clone()).unwrap();
+    let (_, project) = crate::tests::support::create_project_with_request(
+        app.clone(),
+        &"Continue training",
+        request,
+    )
+    .await;
+    let project_id = project["id"].as_str().unwrap();
+    let (id, directory, adapter) =
+        submit_real_training_job(app.clone(), project_id, &settings.data_dir).await;
+    let payload = private_training_payload(&settings.data_dir, &id);
+    let steps = payload["plan"]["config"]["steps"].as_u64().unwrap();
+    let path = format!("/api/v1/training/jobs/{id}/continue");
+    let (status, _) = request(app.clone(), "POST", &path, json!({"additionalSteps":1000})).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "queued runs cannot be continued"
+    );
+    let claim = claim_training_job(&app, &id).await;
+    std::fs::create_dir_all(&directory).unwrap();
+    write_test_safetensors(&adapter);
+    let (status, completed) = request(app.clone(), "POST", &format!("/api/v1/jobs/{id}/progress"), with_attempt_claim(json!({
+        "status":"completed", "stage":"completed", "progress":1, "message":"Training completed.", "workerId":TEST_TRAINING_WORKER_ID,
+        "result":{"outputPath":adapter.display().to_string()}
+    }), &claim)).await;
+    assert_eq!(status, StatusCode::OK, "{completed}");
+    let (_, original_snapshot) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/jobs/{id}"),
+        Value::Null,
+    )
+    .await;
+    for invalid in [
+        json!({"additionalSteps":0}),
+        json!({"additionalSteps":-1}),
+        json!({"additionalSteps":1.5}),
+        json!({"additionalSteps":4294967295u64}),
+        json!({"additionalSteps":1,"outputDir":"elsewhere"}),
+    ] {
+        let (status, error) = request(app.clone(), "POST", &path, invalid).await;
+        assert!(
+            matches!(
+                status,
+                StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY
+            ),
+            "{error}"
+        );
+    }
+    let (status, missing) =
+        request(app.clone(), "POST", &path, json!({"additionalSteps":1000})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{missing}");
+    assert!(
+        missing.to_string().contains("no recovery checkpoint"),
+        "{missing}"
+    );
+    let stem = adapter.file_stem().unwrap().to_str().unwrap();
+    let checkpoint = directory.join(format!("{stem}-step{steps:06}.resume.safetensors"));
+    let header = serde_json::to_vec(&json!({
+        "__metadata__":{"format":"candle-gen-resume-v1","step":steps.to_string(),"update_idx":steps.to_string(),
+            "training_config":format!("steps={steps};accum=1;scheduler=Cosine"),"request_fingerprint":"dataset-identity"},
+        "factor.test":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}
+    })).unwrap();
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend(header);
+    bytes.extend(1.25f32.to_le_bytes());
+    std::fs::write(&checkpoint, &bytes).unwrap();
+    let adapter_before = std::fs::read(&adapter).unwrap();
+    // A saved run remains discoverable and continuable after both queue clearing and retention.
+    let (status, _) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{id}/clear"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    state
+        .jobs_store
+        .purge_terminal_jobs_completed_before("2999-01-01T00:00:00Z")
+        .unwrap();
+    let (_, queue) = request(app.clone(), "GET", "/api/v1/jobs", Value::Null).await;
+    assert!(queue.as_array().unwrap().is_empty(), "{queue}");
+    let runs_path = format!("/api/v1/projects/{project_id}/training/runs?limit=1");
+    let (status, history) = request(app.clone(), "GET", &runs_path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    assert_eq!(history["jobs"][0]["id"], id);
+    assert!(history["nextOffset"].is_null());
+    assert!(
+        history["jobs"][0]["payload"]["plan"]["output"]
+            .get("outputDir")
+            .is_none(),
+        "private paths stay redacted"
+    );
+    let (_, other_project) = crate::tests::support::create_project_with_request(
+        app.clone(),
+        &"Other training workspace",
+        request,
+    )
+    .await;
+    let (_, other_history) = request(
+        app.clone(),
+        "GET",
+        &format!(
+            "/api/v1/projects/{}/training/runs",
+            other_project["id"].as_str().unwrap()
+        ),
+        Value::Null,
+    )
+    .await;
+    assert!(other_history["jobs"].as_array().unwrap().is_empty());
+    let (_, cleared_snapshot) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/jobs/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(cleared_snapshot["payload"], original_snapshot["payload"]);
+    assert_eq!(cleared_snapshot["result"], original_snapshot["result"]);
+    assert_eq!(private_training_payload(&settings.data_dir, &id), payload);
+    let original_snapshot = cleared_snapshot;
+    let manifest = directory.parent().unwrap().join("manifest.jsonc");
+    let manifest_before = std::fs::read(&manifest).unwrap();
+    let loras_path = format!("/api/v1/loras?projectId={project_id}");
+    let (_, original_loras) = request(app.clone(), "GET", &loras_path, Value::Null).await;
+    let mut outputs = Vec::new();
+    let mut continued_ids = Vec::new();
+    // Siblings may be queued concurrently: each has its own independent state.
+    for additional in [1000, 2000] {
+        let (status, continued) = request(
+            app.clone(),
+            "POST",
+            &path,
+            json!({"additionalSteps":additional}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{continued}");
+        assert_eq!(continued["sourceJobId"], id);
+        assert_eq!(continued["status"], "queued");
+        assert_ne!(continued["id"], id);
+        let new_id = continued["id"].as_str().unwrap();
+        let next = private_training_payload(&settings.data_dir, new_id);
+        assert_eq!(next["plan"]["config"]["steps"], steps + additional);
+        assert_eq!(next["plan"]["config"]["advanced"]["resume"], true);
+        assert_eq!(next["continuation"]["sourceJobId"], id);
+        assert_eq!(next["continuation"]["initialStep"], steps);
+        assert_ne!(
+            next["plan"]["output"]["loraId"],
+            payload["plan"]["output"]["loraId"]
+        );
+        assert_eq!(next["manifestEntry"]["provenance"]["trainingJobId"], new_id);
+        assert_eq!(next["plan"]["provenance"]["sourceJobId"], new_id);
+        assert_eq!(next["plan"]["dataset"], payload["plan"]["dataset"]);
+        let output =
+            std::path::PathBuf::from(next["plan"]["output"]["outputDir"].as_str().unwrap());
+        assert_ne!(output, directory);
+        assert!(output.join(checkpoint.file_name().unwrap()).exists());
+        assert!(!output.join(adapter.file_name().unwrap()).exists());
+        outputs.push(output);
+        continued_ids.push(new_id.to_owned());
+    }
+    assert_ne!(outputs[0], outputs[1]);
+    assert_eq!(std::fs::read(&checkpoint).unwrap(), bytes);
+    assert_eq!(std::fs::read(&adapter).unwrap(), adapter_before);
+    assert_eq!(std::fs::read(&manifest).unwrap(), manifest_before);
+    // Registering the continued export must add an adapter, preserving the parent's entry.
+    let first = &continued_ids[0];
+    let first_claim = claim_training_job(&app, first).await;
+    let new_adapter = outputs[0].join(adapter.file_name().unwrap());
+    write_test_safetensors(&new_adapter);
+    let (status, finished) = request(app.clone(), "POST", &format!("/api/v1/jobs/{first}/progress"), with_attempt_claim(json!({
+        "status":"completed", "stage":"completed", "progress":1, "message":"Continued LoRA saved.",
+        "workerId":TEST_TRAINING_WORKER_ID, "result":{"outputPath":new_adapter.display().to_string()}
+    }), &first_claim)).await;
+    assert_eq!(status, StatusCode::OK, "{finished}");
+    assert_eq!(finished["result"]["loraRegistered"], true, "{finished}");
+    let (_, first_page) = request(app.clone(), "GET", &runs_path, Value::Null).await;
+    assert_eq!(first_page["jobs"][0]["id"], first.as_str());
+    assert_eq!(first_page["nextOffset"], 1);
+    let (_, older_page) = request(
+        app.clone(),
+        "GET",
+        &format!("{runs_path}&offset=1"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(older_page["jobs"][0]["id"], id);
+    assert!(older_page["nextOffset"].is_null());
+    let (_, loras_after) = request(app.clone(), "GET", &loras_path, Value::Null).await;
+    for original_entry in original_loras.as_array().unwrap() {
+        assert!(loras_after.as_array().unwrap().contains(original_entry));
+    }
+    assert_eq!(
+        loras_after.as_array().unwrap().len(),
+        original_loras.as_array().unwrap().len() + 1
+    );
+    assert_eq!(std::fs::read(&adapter).unwrap(), adapter_before);
+    let (_, source_after) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/jobs/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(source_after, original_snapshot);
+    // Removing a saved run is scoped to its project, permanent, and leaves its files and LoRA.
+    let other_remove = format!(
+        "/api/v1/projects/{}/training/runs/{id}",
+        other_project["id"].as_str().unwrap()
+    );
+    let (status, _) = request(app.clone(), "DELETE", &other_remove, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let remove = format!("/api/v1/projects/{project_id}/training/runs/{id}");
+    let (status, body) = request(app.clone(), "DELETE", &remove, Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, _) = request(app.clone(), "DELETE", &remove, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let all_runs = format!("/api/v1/projects/{project_id}/training/runs");
+    let (_, remaining) = request(app.clone(), "GET", &all_runs, Value::Null).await;
+    let remaining = remaining["jobs"].as_array().unwrap();
+    assert!(remaining.iter().all(|job| job["id"] != id), "{remaining:?}");
+    assert!(remaining.iter().any(|job| job["id"] == first.as_str()));
+    assert_eq!(std::fs::read(&adapter).unwrap(), adapter_before);
+    assert_eq!(std::fs::read(&checkpoint).unwrap(), bytes);
+    let (_, loras_removed) = request(app, "GET", &loras_path, Value::Null).await;
+    assert_eq!(loras_removed, loras_after);
+}
+
+// Training endpoint fixtures use small staged snapshots; bind their exact local bytes as the
+// test publisher metadata instead of querying the real multi-gigabyte model repositories.
+fn create_app(
+    settings: Settings,
+) -> Result<axum::Router, sceneworks_core::jobs_store::JobsStoreError> {
+    create_training_fixture_app(settings)
+}
+
+fn create_app_with_state(
+    settings: Settings,
+) -> Result<(axum::Router, crate::AppState), sceneworks_core::jobs_store::JobsStoreError> {
+    create_training_fixture_app_with_state(settings)
+}
+
 /// Shape errors precede even dataset lookup, for both checkpoints/methods and dry/real submits.
 /// No worker is dispatched and no model fixture is installed by this test.
 #[tokio::test]
@@ -25,8 +274,8 @@ async fn moss_field_shapes_refuse_submission_before_queueing() {
             for dry_run in [false, true] {
                 for (field, invalid, remedy) in [
                     ("cacheLatents", json!("false"), "true or false"),
-                    ("cacheTextEmbeddings", json!(0), "true or false"),
-                    ("loraTargetModules", json!([7]), "only strings"),
+                    ("cacheTextEmbeddings", json!(0), "must be a boolean"),
+                    ("loraTargetModules", json!([7]), "wrong JSON type"),
                     (
                         "modelOptions",
                         json!({"vae_posterior":"sample"}),
@@ -173,9 +422,8 @@ fn ltx_workflow_options(name: &str) -> (Option<Value>, Option<Value>) {
 }
 
 /// sc-24826 review, updated for sc-24827: the targets endpoint advertises adapter-noise support
-/// per target. Every LoRA/LoKr trainer declares weight AND gradient noise on both backends, so both
-/// platform catalogs advertise both flags on every target except the Krea control branch (a
-/// full-weight ControlNet branch whose trainer declares neither).
+/// per target. Both platform catalogs advertise weight and gradient noise only for trainers
+/// that declare those techniques. The Ideogram BF16 trainer declares neither.
 #[test]
 fn platform_effective_training_catalog_advertises_adapter_noise_support() {
     for candle in [false, true] {
@@ -184,7 +432,8 @@ fn platform_effective_training_catalog_advertises_adapter_noise_support() {
             // The Iris-3B trainers declare no epic 2123 technique.
             let adapter = target.id != "krea_2_control"
                 && !sceneworks_core::training::iris::is_iris_training_kernel(&target.kernel)
-                && !sceneworks_core::training::flux3::KERNELS.contains(&target.kernel.as_str());
+                && !sceneworks_core::training::flux3::KERNELS.contains(&target.kernel.as_str())
+                && !sceneworks_core::training::ideogram::KERNELS.contains(&target.kernel.as_str());
             assert_eq!(
                 sceneworks_core::training::target_supports_weight_noise(target),
                 adapter,
@@ -201,10 +450,8 @@ fn platform_effective_training_catalog_advertises_adapter_noise_support() {
     }
 }
 
-/// sc-24830: the targets endpoint advertises depth-anchoring support identically on both
-/// platforms — excluding Krea ControlNet, Iris and MOSS, whose trainers do not advertise
-/// this technique. Mutation:
-/// re-introduce a Candle-only removal of the flag (or drop it from one target) ⇒ red.
+/// sc-24830: both platform catalogs advertise depth anchoring for the same trainers.
+/// The Ideogram BF16 trainer does not declare this technique.
 #[test]
 fn platform_effective_training_catalog_projects_depth_anchoring_support() {
     let advertising = |candle: bool| -> Vec<String> {
@@ -226,13 +473,17 @@ fn platform_effective_training_catalog_projects_depth_anchoring_support() {
     let all: Vec<String> = crate::training::effective_training_targets_for_candle(false)
         .targets
         .iter()
-        .map(|target| target.id.clone())
-        .filter(|id| {
+        .filter(|target| {
+            let id = target.id.as_str();
             id != "krea_2_control"
                 && !id.starts_with("iris_3b")
-                && !matches!(id.as_str(), "moss_image_base_lora" | "moss_image_sft_lora")
+                && !matches!(id, "moss_image_base_lora" | "moss_image_sft_lora")
                 && !id.starts_with("flux3_klein")
+                // SW-7103: the H3-Image trainer declares adapter noise and buckets only.
+                && !id.starts_with("minimax_h3_image")
+                && !sceneworks_core::training::ideogram::KERNELS.contains(&target.kernel.as_str())
         })
+        .map(|target| target.id.clone())
         .collect();
     assert_eq!(mlx, all);
     for candle in [false, true] {
@@ -255,9 +506,9 @@ fn platform_effective_training_catalog_projects_depth_anchoring_support() {
         }
     }
     assert!(mlx.iter().any(|id| id == "z_image_turbo_lora"));
-    assert!(mlx
+    assert!(!mlx
         .iter()
-        .any(|id| id == "mage_flow_base_lora" || id.starts_with("mage")));
+        .any(|id| id.starts_with("mage_flow") || id.starts_with("lens")));
 }
 
 /// MOSS must not advertise or accept depth anchoring through the HTTP training surface.
@@ -425,7 +676,7 @@ fn platform_effective_training_catalog_preserves_mlx_defaults_and_seeds_candle_l
     let mlx = crate::training::effective_training_targets_for_candle(false);
     let candle = crate::training::effective_training_targets_for_candle(true);
 
-    for kernel in ["kolors_lora", "sd3_lora", "mage_flow_lora"] {
+    for kernel in ["kolors_lora", "sd3_lora"] {
         let mlx_target = mlx
             .targets
             .iter()
@@ -453,20 +704,6 @@ fn platform_effective_training_catalog_preserves_mlx_defaults_and_seeds_candle_l
             "{kernel} Candle metadata must not advertise unsupported checkpointing"
         );
         assert_eq!(candle_target.defaults.advanced["sampleEvery"], json!(0));
-        if kernel == "mage_flow_lora" {
-            assert!(mlx_target
-                .defaults
-                .advanced
-                .get("fullFinetuneConfig")
-                .is_none());
-            assert_eq!(
-                candle_target.defaults.advanced["fullFinetuneConfig"],
-                json!({
-                    "mixedPrecision": "f32",
-                    "gradientCheckpointing": false
-                })
-            );
-        }
     }
 
     let candle_wan5 = candle
@@ -568,7 +805,7 @@ async fn parquet_import_job_queues_for_empty_dataset_and_finalizes_staged_items(
     }
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let settings = test_settings(&temp_dir);
-    let app = create_app(settings).expect("app creates");
+    let app = create_app(settings.clone()).expect("app creates");
     let (_, project) = crate::tests::support::create_project_with_request(
         app.clone(),
         &"Parquet Import Project",
@@ -638,6 +875,15 @@ async fn parquet_import_job_queues_for_empty_dataset_and_finalizes_staged_items(
     assert_eq!(job["payload"]["captionExcludes"], json!(["logo"]));
 
     let job_id = job["id"].as_str().expect("job id");
+    let connection = rusqlite::Connection::open(&settings.jobs_db_path).expect("jobs db opens");
+    let binding_json: Option<String> = connection
+        .query_row(
+            "SELECT portable_model_binding_json FROM jobs WHERE id = ?1",
+            [job_id],
+            |row| row.get(0),
+        )
+        .expect("parquet job exists");
+    assert!(binding_json.is_none(), "parquet import loads no model");
     let staging = project_path
         .join("training")
         .join("datasets")
@@ -693,8 +939,10 @@ async fn parquet_import_job_queues_for_empty_dataset_and_finalizes_staged_items(
 // source (it loads no captioner), and persists the mode a caption sidecar reports.
 #[tokio::test]
 async fn caption_job_modes_validate_and_the_stored_caption_records_the_mode() {
+    let _env = isolate_hf_cache();
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let settings = test_settings(&temp_dir);
+    seed_pinned_training_base_fixture(&settings.data_dir, "joycaption_beta_one");
     let app = create_app(settings).expect("app creates");
     let (_, project) =
         crate::tests::support::create_project_with_request(app.clone(), &"Caption Modes", request)
@@ -863,8 +1111,10 @@ async fn caption_job_modes_validate_and_the_stored_caption_records_the_mode() {
 // dataset write paths is a field error, never stored.
 #[tokio::test]
 async fn caption_job_request_trigger_words_fill_items_and_caption_mode_is_validated_on_writes() {
+    let _env = isolate_hf_cache();
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let settings = test_settings(&temp_dir);
+    seed_pinned_training_base_fixture(&settings.data_dir, "joycaption_beta_one");
     let app = create_app(settings).expect("app creates");
     let (_, project) = crate::tests::support::create_project_with_request(
         app.clone(),
@@ -1053,8 +1303,12 @@ async fn caption_job_request_trigger_words_fill_items_and_caption_mode_is_valida
 
 #[tokio::test]
 async fn training_dataset_routes_persist_and_validate_project_assets() {
+    let _env = isolate_hf_cache();
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let settings = test_settings(&temp_dir);
+    seed_pinned_training_base_fixture(&settings.data_dir, "joycaption_beta_one");
+    seed_pinned_training_base_fixture(&settings.data_dir, "clip_vit_l14");
+    seed_pinned_training_base_fixture(&settings.data_dir, "instantid_face_stack");
     let app = create_app(settings.clone()).expect("app creates");
 
     let (_, project) = crate::tests::support::create_project_with_request(
@@ -1823,6 +2077,21 @@ async fn ltx_prepared_upload_saves_reopens_and_rejects_wrong_schema() {
             updated["items"][0]["ltxPreparedBundlePath"],
             "{workflow} forwards the prepared item extra"
         );
+        if workflow == "t2v_lora" {
+            let job_id = job["id"].as_str().unwrap();
+            let (status, duplicate) = request(
+                app.clone(),
+                "POST",
+                &format!("/api/v1/jobs/{job_id}/duplicate"),
+                json!({"payloadChanges": {}}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "{duplicate}");
+            assert_eq!(
+                duplicate["payload"]["plan"]["dataset"]["items"][0]["ltxPreparedBundlePath"],
+                updated["items"][0]["ltxPreparedBundlePath"]
+            );
+        }
     }
 
     let (status, error) = request_multipart_upload(
@@ -1835,6 +2104,86 @@ async fn ltx_prepared_upload_saves_reopens_and_rejects_wrong_schema() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
     assert!(error.to_string().contains("ltx-prepared-v1"));
+}
+
+/// SW-7468: the Training extras LTX cell removes a bundle. DELETE detaches the item's
+/// `ltxPreparedBundle*` fields, persists that, and deletes the file the upload installed.
+#[tokio::test]
+async fn ltx_prepared_bundle_delete_detaches_the_item_and_removes_its_file() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let app = create_app(test_settings(&temp_dir)).expect("app creates");
+    let (_, project) =
+        crate::tests::support::create_project(app.clone(), &"LTX bundle removal").await;
+    let project_id = project["id"].as_str().unwrap();
+    let (status, upload) = request_multipart_upload(
+        app.clone(),
+        &format!("/api/v1/projects/{project_id}/training/uploads"),
+        "item.png",
+        "image/png",
+        b"dataset-only-png",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "Prepared",
+            "items": [{ "path": upload["file"]["path"], "displayName": "item.png" }]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{dataset}");
+    let dataset_id = dataset["id"].as_str().unwrap();
+    let item_id = dataset["items"][0]["id"].as_str().unwrap();
+    let base = format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}");
+    let endpoint = format!("{base}/items/{item_id}/ltx-prepared-bundle");
+    let bundle_file = format!(
+        "/api/v1/projects/{project_id}/files/training/datasets/{dataset_id}/prepared/{item_id}.safetensors"
+    );
+    let (status, attached) = request_multipart_upload(
+        app.clone(),
+        &endpoint,
+        "prepared.safetensors",
+        "application/octet-stream",
+        &ltx_prepared_bundle_bytes("ltx-prepared-v1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{attached}");
+    let (status, _, _) = request_raw(app.clone(), "GET", &bundle_file, Body::empty(), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, removed) = request(app.clone(), "DELETE", &endpoint, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    for field in [
+        "ltxPreparedBundlePath",
+        "ltxPreparedBundleSize",
+        "ltxPreparedBundleSha256",
+    ] {
+        assert!(
+            removed["items"][0].get(field).is_none(),
+            "{field}: {removed}"
+        );
+    }
+    assert!(removed["version"].as_u64() > attached["version"].as_u64());
+    let (_, reopened) = request(app.clone(), "GET", &base, Value::Null).await;
+    assert!(reopened["items"][0].get("ltxPreparedBundlePath").is_none());
+    let (status, _, _) = request_raw(app.clone(), "GET", &bundle_file, Body::empty(), &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Removing again is a no-op (no version bump); an unknown item is not found.
+    let (status, again) = request(app.clone(), "DELETE", &endpoint, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again["version"], removed["version"], "{again}");
+    let (status, _) = request(
+        app,
+        "DELETE",
+        &format!("{base}/items/not_an_item/ltx-prepared-bundle"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -1953,6 +2302,17 @@ async fn training_dataset_readiness_fixture(execute_aesthetic: bool) -> Option<f
         .as_array()
         .expect("phash array")
         .is_empty());
+
+    // Progress is listed only while a check is running.
+    let (status, progress) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}/readiness/progress"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(progress, json!({ "checked": 0, "total": 0 }));
 
     // sc-6535 read-back: once the analysis worker POSTs an embedding sidecar (keyed by content hash),
     // the readiness report folds the Tier-1 diversity sub-score in. This is the seam that lights up
@@ -2566,7 +2926,7 @@ async fn asset_library_scope_excludes_character_studio_outputs() {
 async fn create_training_job_resolves_plan_and_queues_lora_train() {
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let settings = test_settings(&temp_dir);
-    let app = create_app(settings).expect("app creates");
+    let app = create_app(settings.clone()).expect("app creates");
 
     let (_, project) = crate::tests::support::create_project_with_request(
         app.clone(),
@@ -2625,7 +2985,8 @@ async fn create_training_job_resolves_plan_and_queues_lora_train() {
     assert_eq!(job["payload"]["dryRun"], true);
 
     let job_id = job["id"].as_str().expect("job id").to_owned();
-    let plan = &job["payload"]["plan"];
+    let private_payload = private_training_payload(&settings.data_dir, &job_id);
+    let plan = &private_payload["plan"];
     // The resolved plan is self-referential and fully normalized in Rust.
     assert_eq!(plan["jobId"], job_id);
     assert_eq!(plan["provenance"]["sourceJobId"], job_id);
@@ -2679,7 +3040,7 @@ async fn create_training_job_resolves_plan_and_queues_lora_train() {
         job["payload"]["manifestEntry"]["provenance"]["trainingJobId"],
         job_id
     );
-    assert!(job["payload"]["manifestPath"].is_null());
+    assert!(job["payload"].get("manifestPath").is_none());
 
     // The job is queued and visible to the queue/worker surface.
     let (status, queued) = request(
@@ -3010,6 +3371,89 @@ async fn create_training_job_validates_the_training_adapter_selection() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{repo}/{version}");
         assert_eq!(error["code"], "training_field_error", "{repo}/{version}");
         assert_eq!(error["context"]["field"], field, "{repo}/{version}");
+    }
+}
+
+/// SW-F369: the MiniMax-H3-Image targets (text-to-image and edit) advertise
+/// `supportsTrainingAdapter`, both H3 adapters — ostris' (the presets' default) and Fizgig's —
+/// pass validation (`v1`, and blank; then hit the missing-dataset tripwire), and each base's
+/// adapter on the other base's target is a field error on `trainingAdapterRepo` before any dataset
+/// lookup.
+#[tokio::test]
+async fn minimax_h3_image_targets_accept_only_their_own_training_adapter() {
+    use sceneworks_core::training::training_adapter::{
+        MINIMAX_H3_IMAGE_TRAINING_ADAPTER_REPO as FIZGIG,
+        MINIMAX_H3_OSTRIS_TRAINING_ADAPTER_REPO as OSTRIS,
+        ZIMAGE_TURBO_TRAINING_ADAPTER_REPO as ZIMAGE,
+    };
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let app = create_app(test_settings(&temp_dir)).expect("app creates");
+    let (_, project) = crate::tests::support::create_project_with_request(
+        app.clone(),
+        &"H3 training adapter boundary",
+        request,
+    )
+    .await;
+    let project_id = project["id"].as_str().expect("project id");
+    let (_, registry) = request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
+    let target = |id: &str| {
+        registry["targets"]
+            .as_array()
+            .expect("target list")
+            .iter()
+            .find(|target| target["id"] == id)
+            .unwrap_or_else(|| panic!("{id} target"))
+            .clone()
+    };
+    let path = format!("/api/v1/projects/{project_id}/training/jobs");
+    let submit = |target: Value, repo: &str, version: &str| {
+        let mut config = target["defaults"].clone();
+        config["advanced"]["trainingAdapterRepo"] = json!(repo);
+        config["advanced"]["trainingAdapterVersion"] = json!(version);
+        request(
+            app.clone(),
+            "POST",
+            &path,
+            json!({
+                "targetId": target["id"],
+                "datasetId": "ds_missing",
+                "config": config,
+                "outputName": "H3 training adapter",
+                "licenseAcknowledged": true,
+                "dryRun": true
+            }),
+        )
+    };
+    for id in ["minimax_h3_image_lora", "minimax_h3_image_edit_lora"] {
+        let h3 = target(id);
+        assert_eq!(
+            h3["limits"]["supportsTrainingAdapter"].as_bool(),
+            Some(true),
+            "{id} advertises training-adapter support"
+        );
+        for repo in [OSTRIS, FIZGIG] {
+            for version in ["v1", ""] {
+                let (status, error) = submit(h3.clone(), repo, version).await;
+                assert_eq!(
+                    status,
+                    StatusCode::NOT_FOUND,
+                    "{id}/{repo}/{version}: {error}"
+                );
+                assert_eq!(error["detail"], "Training dataset not found", "{id}");
+            }
+            let (status, error) = submit(h3.clone(), repo, "v2").await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{id}/{repo}: {error}");
+            assert_eq!(error["context"]["field"], "trainingAdapterVersion", "{id}");
+        }
+        let (status, error) = submit(h3, ZIMAGE, "v2").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{id}: {error}");
+        assert_eq!(error["code"], "training_field_error", "{id}");
+        assert_eq!(error["context"]["field"], "trainingAdapterRepo", "{id}");
+    }
+    for repo in [OSTRIS, FIZGIG] {
+        let (status, error) = submit(target("z_image_turbo_lora"), repo, "v1").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{repo}: {error}");
+        assert_eq!(error["context"]["field"], "trainingAdapterRepo");
     }
 }
 
@@ -3437,12 +3881,46 @@ async fn create_training_job_rejects_out_of_range_subject_mask_weights_with_a_fi
 
 #[tokio::test]
 async fn create_training_job_queues_real_run_when_not_dry_run() {
-    let _env = isolate_hf_cache(); // hermetic: resolve the seeded base under the tempdir, never a dev's real HF cache (sc-13834/sc-13860)
+    // A training base must be bound to the bytes selected by its pinned revision. Serve only the
+    // dense training tier: admission must not silently attest the q4 generation default.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("pinned metadata listener");
+    let address = listener.local_addr().expect("listener address");
+    let metadata = axum::Router::new().fallback(|| async {
+        axum::Json(json!([{
+            "type": "file",
+            "path": "bf16/transformer/weights.safetensors",
+            "size": 1,
+            "lfs": { "oid": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881" }
+        }]))
+    });
+    let metadata_server = tokio::spawn(async move {
+        axum::serve(listener, metadata)
+            .await
+            .expect("pinned metadata server");
+    });
+    let endpoint = format!("http://{address}");
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let hub = temp_dir.path().join("hub");
+    let hub_string = hub.display().to_string();
+    let _env = HfCacheEnvGuard::set(&[
+        ("HF_HUB_CACHE", &hub_string),
+        ("HUGGINGFACE_HUB_CACHE", ""),
+        ("HF_HOME", ""),
+        ("SCENEWORKS_HUGGINGFACE_BASE_URL", &endpoint),
+    ]);
     let settings = test_settings(&temp_dir);
-    let app = create_app(settings.clone()).expect("app creates");
-    // A real run requires the base model installed (story 1419 guardrail).
-    seed_installed_base_model(&settings.data_dir);
+    let repo_root = huggingface_repo_cache_path(&settings.data_dir, "SceneWorks/z-image-turbo-mlx")
+        .expect("pinned publisher cache root");
+    let bf16 = repo_root.join("snapshots/bb2bc9893b3c49ae96c813350775f791a2e8bc80/bf16");
+    std::fs::create_dir_all(bf16.join("transformer")).expect("dense backbone");
+    std::fs::create_dir_all(bf16.join("text_encoder")).expect("text encoder");
+    std::fs::create_dir_all(bf16.join("vae")).expect("vae");
+    std::fs::write(bf16.join("transformer/weights.safetensors"), b"x")
+        .expect("pinned fixture bytes");
+    let (app, state) = crate::create_app_with_state(settings.clone()).expect("app creates");
+    *state.test_hooks.huggingface_base_url.lock() = Some(endpoint.clone());
     let (_, project) = crate::tests::support::create_project_with_request(
         app.clone(),
         &"Training Project",
@@ -3493,7 +3971,7 @@ async fn create_training_job_queues_real_run_when_not_dry_run() {
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(status, StatusCode::CREATED, "{job}");
     assert_eq!(job["type"], "lora_train");
     assert_eq!(job["status"], "queued");
     assert_eq!(job["payload"]["dryRun"], false);
@@ -3502,6 +3980,30 @@ async fn create_training_job_queues_real_run_when_not_dry_run() {
     assert_eq!(job["payload"]["plan"]["target"]["kernel"], "z_image_lora");
 
     let job_id = job["id"].as_str().expect("job id").to_owned();
+    let connection = rusqlite::Connection::open(&settings.jobs_db_path).expect("jobs db opens");
+    let binding_json: String = connection
+        .query_row(
+            "SELECT portable_model_binding_json FROM jobs WHERE id = ?1",
+            [&job_id],
+            |row| row.get(0),
+        )
+        .expect("real training job has a portable binding");
+    let binding: Value = serde_json::from_str(&binding_json).expect("binding JSON");
+    let routes = binding["routes"].as_object().expect("frozen worker routes");
+    assert!(!routes.is_empty());
+    for route in routes.values() {
+        let model = route["models"]
+            .as_array()
+            .and_then(|models| {
+                models
+                    .iter()
+                    .find(|model| model["modelId"] == "z_image_turbo")
+            })
+            .expect("training base model slot");
+        assert_eq!(model["tier"], "bf16", "training loads the dense tier");
+        assert_eq!(model["variant"], "bf16");
+    }
+    metadata_server.abort();
     let (status, queued) = request(
         app.clone(),
         "GET",
@@ -3531,7 +4033,7 @@ async fn canceled_non_iris_training_job_registers_nothing_even_when_marked_expor
     let project_id = project["id"].as_str().expect("project id").to_owned();
     let (job_id, output_dir, adapter_path) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
-    claim_training_job(&app, &job_id).await;
+    let claim = claim_training_job(&app, &job_id).await;
     std::fs::create_dir_all(&output_dir).expect("output dir creates");
     write_test_safetensors(&adapter_path);
 
@@ -3539,17 +4041,20 @@ async fn canceled_non_iris_training_job_registers_nothing_even_when_marked_expor
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "canceled",
-            "stage": "canceled",
-            "progress": 1,
-            "message": "canceled",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": {
-                "outputPath": adapter_path.display().to_string(),
-                "trainedArtifactExported": true
-            }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "canceled",
+                "stage": "canceled",
+                "progress": 1,
+                "message": "canceled",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": {
+                    "outputPath": adapter_path.display().to_string(),
+                    "trainedArtifactExported": true
+                }
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{canceled}");
@@ -3576,7 +4081,7 @@ async fn completed_training_job_registers_lora_with_provenance() {
 
     let (job_id, output_dir, adapter_path) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
-    claim_training_job(&app, &job_id).await;
+    let claim = claim_training_job(&app, &job_id).await;
 
     // The worker writes the final adapter into the resolved output dir before
     // it reports completion, alongside step checkpoints it does not clean up.
@@ -3598,14 +4103,17 @@ async fn completed_training_job_registers_lora_with_provenance() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Trained LoRA saved.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": { "outputPath": adapter_path.display().to_string() }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Trained LoRA saved.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": { "outputPath": adapter_path.display().to_string() }
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -3683,7 +4191,7 @@ async fn completed_moss_lokr_registers_exact_provenance_for_library_selection() 
     let _env = isolate_hf_cache();
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let settings = test_settings(&temp_dir);
-    seed_installed_training_base(&settings.data_dir, "moss_image_base");
+    seed_pinned_training_base_fixture(&settings.data_dir, "moss_image_base");
     let app = create_app(settings.clone()).expect("app creates");
     let (_, project) =
         crate::tests::support::create_project_with_request(app.clone(), &"MOSS Library", request)
@@ -3735,28 +4243,27 @@ async fn completed_moss_lokr_registers_exact_provenance_for_library_selection() 
     .await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
     let job_id = job["id"].as_str().expect("job id").to_owned();
-    let output_dir = std::path::PathBuf::from(
-        job["payload"]["plan"]["output"]["outputDir"]
-            .as_str()
-            .expect("output dir"),
-    );
+    let output_dir = private_training_output_dir(&settings.data_dir, &job_id);
     let adapter_path = output_dir.join(
         job["payload"]["plan"]["output"]["fileName"]
             .as_str()
             .expect("output file"),
     );
-    claim_training_job_as_mlx_worker(&app, &job_id).await;
+    let claim = claim_training_job_as_mlx_worker(&app, &job_id).await;
     std::fs::create_dir_all(&output_dir).expect("output dir creates");
     write_test_safetensors(&adapter_path);
     let (status, completed) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed", "stage": "completed", "progress": 1,
-            "message": "MOSS LoKr saved.", "workerId": TEST_TRAINING_WORKER_ID,
-            "result": { "outputPath": adapter_path.display().to_string() }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed", "stage": "completed", "progress": 1,
+                "message": "MOSS LoKr saved.", "workerId": TEST_TRAINING_WORKER_ID,
+                "result": { "outputPath": adapter_path.display().to_string() }
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{completed}");
@@ -3777,9 +4284,12 @@ async fn completed_moss_lokr_registers_exact_provenance_for_library_selection() 
     // Exercise the campaign's actual library resolver on this real API result.
     // Windows canonical output paths carry a verbatim prefix while the API's
     // installed directory can retain its ordinary path and mixed separators.
-    #[cfg(any(
-        target_os = "macos",
-        all(not(target_os = "macos"), feature = "backend-candle")
+    #[cfg(all(
+        feature = "worker-test-support",
+        any(
+            target_os = "macos",
+            all(not(target_os = "macos"), feature = "backend-candle")
+        )
     ))]
     assert_eq!(
         super::moss_training_acceptance::resolve_training_library_adapter(entry, &adapter_path)
@@ -3805,16 +4315,51 @@ async fn completed_moss_lokr_registers_exact_provenance_for_library_selection() 
 fn seed_installed_wan_i2v_a14b_training_base(data_dir: &std::path::Path) {
     #[cfg(target_os = "macos")]
     {
+        // Admission also freezes the mandatory Wan Lightning high/low pair. Seed the complete
+        // pinned declaration before adding the native trainer's dual-expert tier layout.
+        seed_pinned_training_base_fixture(data_dir, "wan_2_2_i2v_14b");
         let snapshot = materialize_snapshot(
             data_dir,
             "SceneWorks/wan2.2-i2v-a14b-mlx",
-            "test-wan-i2v-a14b-training",
+            "c6c786170031eccc3a1fac0f98f1ad4ff988271e",
         );
         seed_wan_mlx_tier(&snapshot.join("bf16"), true);
     }
 
     #[cfg(not(target_os = "macos"))]
-    seed_installed_training_base(data_dir, "wan_2_2_i2v_14b");
+    {
+        // The off-Mac trainer reads the pinned upstream Diffusers snapshot. A
+        // managed install marker alone cannot provide the exact file closure
+        // required by portable admission.
+        let repo = "Wan-AI/Wan2.2-I2V-A14B-Diffusers";
+        let revision = "596658fd9ca6b7b71d5057529bbf319ecbc61d74";
+        let cache = huggingface_repo_cache_path(data_dir, repo).expect("Wan cache path");
+        let snapshot = cache.join("snapshots").join(revision);
+        std::fs::create_dir_all(cache.join("refs")).expect("Wan refs dir");
+        std::fs::write(cache.join("refs/main"), revision).expect("Wan pinned ref");
+        std::fs::create_dir_all(snapshot.join("transformer")).expect("Wan transformer dir");
+        std::fs::write(snapshot.join("model_index.json"), b"{}").expect("Wan model index");
+        std::fs::write(
+            snapshot.join("transformer/diffusion_pytorch_model.safetensors"),
+            b"fixture",
+        )
+        .expect("Wan model weights");
+    }
+}
+
+async fn claim_wan_i2v_a14b_training_job(
+    app: &axum::Router,
+    job_id: &str,
+) -> sceneworks_core::attempt_staging::AttemptClaim {
+    #[cfg(target_os = "macos")]
+    let route = TestPortableRoute::MlxMacos;
+    #[cfg(not(target_os = "macos"))]
+    let route = TestPortableRoute::CandleLinux;
+    #[cfg(target_os = "macos")]
+    let capabilities = &["gpu", "lora_train", "lora_train_execute"][..];
+    #[cfg(not(target_os = "macos"))]
+    let capabilities = &["gpu", "candle", "lora_train", "lora_train_execute"][..];
+    claim_job_as_worker_on_route(app, job_id, TEST_TRAINING_WORKER_ID, capabilities, route).await
 }
 
 #[tokio::test]
@@ -3823,7 +4368,7 @@ async fn wan_a14b_registration_requires_and_registers_both_expert_files() {
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let settings = test_settings(&temp_dir);
     seed_installed_wan_i2v_a14b_training_base(&settings.data_dir);
-    let app = create_app(settings).expect("app creates");
+    let app = create_app(settings.clone()).expect("app creates");
     let (_, project) = crate::tests::support::create_project_with_request(
         app.clone(),
         &"Wan Experts Project",
@@ -3876,28 +4421,27 @@ async fn wan_a14b_registration_requires_and_registers_both_expert_files() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{missing_job}");
     let missing_job_id = missing_job["id"].as_str().expect("missing job id");
-    claim_training_job(&app, missing_job_id).await;
-    let missing_output_dir = std::path::PathBuf::from(
-        missing_job["payload"]["plan"]["output"]["outputDir"]
-            .as_str()
-            .expect("missing output dir"),
-    );
+    let missing_claim = claim_wan_i2v_a14b_training_job(&app, missing_job_id).await;
+    let missing_output_dir = private_training_output_dir(&settings.data_dir, missing_job_id);
     std::fs::create_dir_all(&missing_output_dir).expect("missing output dir creates");
     write_test_safetensors(&missing_output_dir.join("wan_missing.high_noise.safetensors"));
     let (status, missing_completed) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{missing_job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Only one Wan expert was written.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": {
-                "outputPath": missing_output_dir.join("wan_missing.high_noise.safetensors").display().to_string()
-            }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Only one Wan expert was written.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": {
+                    "outputPath": missing_output_dir.join("wan_missing.high_noise.safetensors").display().to_string()
+                }
+            }),
+            &missing_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -3929,12 +4473,8 @@ async fn wan_a14b_registration_requires_and_registers_both_expert_files() {
     );
 
     let job_id = job["id"].as_str().expect("job id");
-    claim_training_job(&app, job_id).await;
-    let output_dir = std::path::PathBuf::from(
-        job["payload"]["plan"]["output"]["outputDir"]
-            .as_str()
-            .expect("output dir"),
-    );
+    let claim = claim_wan_i2v_a14b_training_job(&app, job_id).await;
+    let output_dir = private_training_output_dir(&settings.data_dir, job_id);
     std::fs::create_dir_all(&output_dir).expect("output dir creates");
     for name in [
         "wan_pair.high_noise.safetensors",
@@ -3946,23 +4486,26 @@ async fn wan_a14b_registration_requires_and_registers_both_expert_files() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Trained both Wan experts.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": {
-                "outputPath": output_dir.join("wan_pair.high_noise.safetensors").display().to_string()
-            }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Trained both Wan experts.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": {
+                    "outputPath": output_dir.join("wan_pair.high_noise.safetensors").display().to_string()
+                }
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(completed["result"]["loraRegistered"], true);
 
     let (_, loras) = request(
-        app,
+        app.clone(),
         "GET",
         &format!("/api/v1/loras?projectId={project_id}"),
         Value::Null,
@@ -3981,6 +4524,40 @@ async fn wan_a14b_registration_requires_and_registers_both_expert_files() {
             "wan_pair.low_noise.safetensors"
         ])
     );
+    // A completed Wan job retains its output ID when duplicated. Once promoted,
+    // that historical job must not recreate project ownership on another completion.
+    let lora_id = registered["id"].as_str().unwrap();
+    let (status, promoted) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/loras/{lora_id}/promote?projectId={project_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{promoted}");
+    let (status, refused) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/duplicate"),
+        json!({"payloadChanges":{}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    let (_, catalog) = request(
+        app,
+        "GET",
+        &format!("/api/v1/loras?projectId={project_id}"),
+        Value::Null,
+    )
+    .await;
+    let entries = catalog
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["id"] == lora_id)
+        .collect::<Vec<_>>();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["scope"], "global");
 }
 
 #[test]
@@ -4019,19 +4596,22 @@ async fn failed_or_unwritten_training_job_registers_no_lora() {
     // A failed job never registers, even though a manifest entry was staged.
     let (failed_job_id, _output_dir, _adapter_path) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
-    claim_training_job(&app, &failed_job_id).await;
+    let failed_claim = claim_training_job(&app, &failed_job_id).await;
     let (status, _) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{failed_job_id}/progress"),
-        json!({
-            "status": "failed",
-            "stage": "failed",
-            "progress": 1,
-            "message": "Training failed.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "error": "CUDA out of memory"
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "failed",
+                "stage": "failed",
+                "progress": 1,
+                "message": "Training failed.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "error": "CUDA out of memory"
+            }),
+            &failed_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -4040,18 +4620,21 @@ async fn failed_or_unwritten_training_job_registers_no_lora() {
     // broken registry entry either, and the failure is surfaced in the result.
     let (completed_no_weights_id, _, _) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
-    claim_training_job(&app, &completed_no_weights_id).await;
+    let completed_claim = claim_training_job(&app, &completed_no_weights_id).await;
     let (status, completed) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{completed_no_weights_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Reported complete without weights.",
-            "workerId": TEST_TRAINING_WORKER_ID
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Reported complete without weights.",
+                "workerId": TEST_TRAINING_WORKER_ID
+            }),
+            &completed_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -4168,26 +4751,30 @@ async fn racing_terminal_training_report_loses_before_lora_side_effects() {
     let (job_id, output_dir, adapter_path) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
     stage_trained_adapter(&output_dir, &adapter_path);
-    claim_training_job(&app, &job_id).await;
+    let claim = claim_training_job(&app, &job_id).await;
 
     let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
     *state.test_hooks.progress_before_accept_once.lock() = Some(barrier.clone());
     let completing_app = app.clone();
     let completing_job_id = job_id.clone();
     let completing_adapter_path = adapter_path.display().to_string();
+    let completing_claim = claim.clone();
     let completing = tokio::spawn(async move {
         request(
             completing_app,
             "POST",
             &format!("/api/v1/jobs/{completing_job_id}/progress"),
-            json!({
-                "status": "completed",
-                "stage": "completed",
-                "progress": 1,
-                "message": "Trained LoRA saved.",
-                "workerId": TEST_TRAINING_WORKER_ID,
-                "result": { "outputPath": completing_adapter_path }
-            }),
+            with_attempt_claim(
+                json!({
+                    "status": "completed",
+                    "stage": "completed",
+                    "progress": 1,
+                    "message": "Trained LoRA saved.",
+                    "workerId": TEST_TRAINING_WORKER_ID,
+                    "result": { "outputPath": completing_adapter_path }
+                }),
+                &completing_claim,
+            ),
         )
         .await
     });
@@ -4199,14 +4786,17 @@ async fn racing_terminal_training_report_loses_before_lora_side_effects() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "failed",
-            "stage": "failed",
-            "progress": 1,
-            "message": "Competing terminal report won.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "error": "training failed"
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "failed",
+                "stage": "failed",
+                "progress": 1,
+                "message": "Competing terminal report won.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "error": "training failed"
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(failed_status, StatusCode::OK);
@@ -4271,16 +4861,19 @@ async fn startup_drain_recovers_accepted_terminal_side_effect_failure_without_su
     let (job_id, output_dir, adapter_path) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
     stage_trained_adapter(&output_dir, &adapter_path);
-    claim_training_job(&app, &job_id).await;
+    let claim = claim_training_job(&app, &job_id).await;
 
-    let completion = json!({
-        "status": "completed",
-        "stage": "completed",
-        "progress": 1,
-        "message": "Trained LoRA saved.",
-        "workerId": TEST_TRAINING_WORKER_ID,
-        "result": { "outputPath": adapter_path.display().to_string() }
-    });
+    let completion = with_attempt_claim(
+        json!({
+            "status": "completed",
+            "stage": "completed",
+            "progress": 1,
+            "message": "Trained LoRA saved.",
+            "workerId": TEST_TRAINING_WORKER_ID,
+            "result": { "outputPath": adapter_path.display().to_string() }
+        }),
+        &claim,
+    );
     let mut failure_events = state.events.subscribe();
     *state.test_hooks.progress_side_effects_fail_once.lock() = true;
     let (first_status, _) = request(
@@ -4343,7 +4936,11 @@ async fn startup_drain_recovers_accepted_terminal_side_effect_failure_without_su
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(accepted["status"], "completed");
+    // SW-7481: until the pending terminal tail runs, `GET /jobs/:id` reports the job still
+    // saving rather than completed without its outputs.
+    assert_eq!(accepted["status"], "running");
+    assert_eq!(accepted["stage"], "saving");
+    assert_eq!(accepted["completedAt"], Value::Null);
     assert_eq!(
         accepted["result"]["loraRegistered"],
         Value::Null,
@@ -4542,7 +5139,10 @@ async fn terminal_side_effect_recovery_backoff_prevents_poison_batch_starvation(
             worker_id: "recovery-fairness-worker".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: Some("Test GPU".to_owned()),
-            capabilities: vec![WorkerCapability::ImageGenerate],
+            // Terminal side-effect recovery is job-type agnostic; a model-free placeholder keeps
+            // this fixture on the versionless claim it has always used (an unbound model job is
+            // unclaimable for every protocol version).
+            capabilities: vec![WorkerCapability::Placeholder],
             loaded_models: Vec::new(),
             utilization: None,
         })
@@ -4552,7 +5152,7 @@ async fn terminal_side_effect_recovery_backoff_prevents_poison_batch_starvation(
         state
             .jobs_store
             .create_job(CreateJob {
-                job_type: JobType::ImageGenerate,
+                job_type: JobType::Placeholder,
                 project_id: None,
                 project_name: None,
                 payload: serde_json::Map::new(),
@@ -4561,6 +5161,7 @@ async fn terminal_side_effect_recovery_backoff_prevents_poison_batch_starvation(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .expect("recovery fixture job creates");
         let claimed = state
@@ -4824,21 +5425,24 @@ async fn winning_completed_report_still_registers_lora() {
     let (job_id, output_dir, adapter_path) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
     stage_trained_adapter(&output_dir, &adapter_path);
-    claim_training_job(&app, &job_id).await;
+    let claim = claim_training_job(&app, &job_id).await;
 
     // The claimed worker's completion wins the race and registers normally.
     let (status, completed) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Trained LoRA saved.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": { "outputPath": adapter_path.display().to_string() }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Trained LoRA saved.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": { "outputPath": adapter_path.display().to_string() }
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -4875,193 +5479,74 @@ async fn crafted_training_job_cannot_register_outside_canonical_manifest() {
     .await;
     let project_id = project["id"].as_str().expect("project id").to_owned();
     let project_path = std::path::PathBuf::from(project["path"].as_str().unwrap());
-
-    // A `lora_train` job can be crafted directly via the generic job endpoint
-    // with an attacker-chosen payload. Stage a real adapter under the canonical
-    // project output dir so registration would succeed if (and only if) it uses
-    // the recomputed path.
-    let crafted_lora_id = "lora_crafted01";
-    let adapter_dir = project_path.join("loras").join(crafted_lora_id);
-    std::fs::create_dir_all(&adapter_dir).expect("adapter dir creates");
-    write_test_safetensors(&adapter_dir.join("crafted.safetensors"));
-
-    // The payload points the manifest write and the source path at locations
-    // outside the canonical project manifest. Both must be ignored.
     let evil_manifest = temp_dir.path().join("evil-manifest.jsonc");
-    let (status, job) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/jobs",
+
+    // Supply a valid target and config so the test reaches the missing frozen-source guard.
+    let targets = sceneworks_core::training::effective_training_targets_for_candle(!cfg!(
+        target_os = "macos"
+    ));
+    let target = targets
+        .targets
+        .iter()
+        .find(|target| target.kernel == "z_image_lora")
+        .expect("Z-Image training target");
+    let plan = json!({
+        "target": {"targetId": target.id, "kernel": target.kernel, "baseModel": target.base_model},
+        "config": target.defaults,
+    });
+    // Reject each attacker-authored manifest before a worker can register anything.
+    for manifest_entry in [
         json!({
-            "type": "lora_train",
-            "projectId": project_id,
-            "projectName": "Training Project",
-            "requestedGpu": "auto",
-            "payload": {
-                "dryRun": false,
-                "manifestPath": evil_manifest.display().to_string(),
-                "manifestEntry": {
-                    "id": crafted_lora_id,
-                    "name": "Crafted LoRA",
-                    "scope": "project",
-                    "family": "z-image",
-                    "source": { "provider": "evil", "path": "../../../../escape/loras" },
-                    "files": ["crafted.safetensors"]
+            "id": "lora_crafted01", "name": "Crafted LoRA", "scope": "project",
+            "family": "z-image", "source": {"provider": "evil", "path": "../../../../escape/loras"},
+            "files": ["crafted.safetensors"]
+        }),
+        json!({
+            "id": "../../pwned", "name": "Traversal", "scope": "project",
+            "source": {"provider": "evil", "path": "loras/x"}
+        }),
+        json!({
+            "id": "lora_filestrav01", "name": "Files Traversal", "scope": "project",
+            "source": {"provider": "evil", "path": "loras/x"},
+            "files": ["../../../../escape/evil.safetensors"]
+        }),
+    ] {
+        let (status, refused) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/jobs",
+            json!({
+                "type": "lora_train", "projectId": project_id,
+                "projectName": "Training Project", "requestedGpu": "auto",
+                "payload": {
+                    "dryRun": false,
+                    "plan": plan,
+                    "manifestPath": evil_manifest.display().to_string(),
+                    "manifestEntry": manifest_entry
                 }
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let job_id = job["id"].as_str().expect("job id").to_owned();
-    claim_training_job(&app, &job_id).await;
-
-    let (status, completed) = request(
-        app.clone(),
-        "POST",
-        &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Crafted completion.",
-            "workerId": TEST_TRAINING_WORKER_ID
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-
-    // The write went to the canonical project manifest, not the payload path.
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert_eq!(refused["code"], "model_artifact_incomplete", "{refused}");
+    }
     assert!(
         !evil_manifest.exists(),
-        "payload manifestPath must be ignored"
+        "the payload cannot choose a manifest path"
     );
-    assert_eq!(completed["result"]["loraRegistered"], true);
-    assert_eq!(
-        completed["result"]["loraManifestPath"]
-            .as_str()
-            .expect("manifest path"),
-        project_path
-            .join("loras")
-            .join("manifest.jsonc")
-            .display()
-            .to_string()
-    );
-
-    // The registered entry's source path was recomputed, not taken from the
-    // attacker payload.
+    assert!(!project_path.join("loras/manifest.jsonc").exists());
+    let (status, jobs) = request(app.clone(), "GET", "/api/v1/jobs", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(jobs.as_array().unwrap().is_empty(), "{jobs}");
     let (status, loras) = request(
-        app.clone(),
+        app,
         "GET",
         &format!("/api/v1/loras?projectId={project_id}"),
         Value::Null,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let entry = loras
-        .as_array()
-        .expect("loras array")
-        .iter()
-        .find(|item| item["id"] == json!(crafted_lora_id))
-        .expect("crafted LoRA registered under canonical manifest")
-        .clone();
-    assert_eq!(entry["scope"], "project");
-    assert_eq!(entry["source"]["provider"], "training");
-    assert_eq!(entry["source"]["path"], format!("loras/{crafted_lora_id}"));
-    // `files` was validated against the recomputed output dir (the declared
-    // name exists there), so the registered entry points only inside the
-    // canonical LoRA directory.
-    assert_eq!(entry["files"], json!(["crafted.safetensors"]));
-
-    // A traversal id is rejected outright: nothing registers and the failure
-    // is visible.
-    let (_, evil_job) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/jobs",
-        json!({
-            "type": "lora_train",
-            "projectId": project_id,
-            "projectName": "Training Project",
-            "requestedGpu": "auto",
-            "payload": {
-                "dryRun": false,
-                "manifestEntry": {
-                    "id": "../../pwned",
-                    "name": "Traversal",
-                    "scope": "project",
-                    "source": { "provider": "evil", "path": "loras/x" }
-                }
-            }
-        }),
-    )
-    .await;
-    let evil_job_id = evil_job["id"].as_str().expect("job id").to_owned();
-    claim_training_job(&app, &evil_job_id).await;
-    let (status, completed) = request(
-        app.clone(),
-        "POST",
-        &format!("/api/v1/jobs/{evil_job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Traversal completion.",
-            "workerId": TEST_TRAINING_WORKER_ID
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(completed["result"]["loraRegistered"], false);
-    assert!(completed["result"]["loraRegistrationError"].is_string());
-
-    // A `..`-traversing files entry is rejected even when a valid adapter
-    // exists under the canonical output dir: registration only accepts plain
-    // in-tree file names, so generation can never be pointed outside it.
-    let traversal_lora_id = "lora_filestrav01";
-    let traversal_dir = project_path.join("loras").join(traversal_lora_id);
-    std::fs::create_dir_all(&traversal_dir).expect("adapter dir creates");
-    write_test_safetensors(&traversal_dir.join("real.safetensors"));
-    let (_, files_job) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/jobs",
-        json!({
-            "type": "lora_train",
-            "projectId": project_id,
-            "projectName": "Training Project",
-            "requestedGpu": "auto",
-            "payload": {
-                "dryRun": false,
-                "manifestEntry": {
-                    "id": traversal_lora_id,
-                    "name": "Files Traversal",
-                    "scope": "project",
-                    "source": { "provider": "evil", "path": "loras/x" },
-                    "files": ["../../../../escape/evil.safetensors"]
-                }
-            }
-        }),
-    )
-    .await;
-    let files_job_id = files_job["id"].as_str().expect("job id").to_owned();
-    claim_training_job(&app, &files_job_id).await;
-    let (status, completed) = request(
-        app.clone(),
-        "POST",
-        &format!("/api/v1/jobs/{files_job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Files traversal completion.",
-            "workerId": TEST_TRAINING_WORKER_ID
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(completed["result"]["loraRegistered"], false);
-    assert!(completed["result"]["loraRegistrationError"].is_string());
+    assert!(loras.as_array().unwrap().is_empty(), "{loras}");
 }
 
 #[tokio::test]
@@ -5638,6 +6123,160 @@ fn ltx25_training_resolves_and_requires_the_nested_dev_q4_tier() {
     assert!(message.contains("packed q4"), "{message}");
 }
 
+/// Only the rows visible to the native installer land in this cache. In particular, the
+/// LTX-2.3 MLX repo has just the shared Gemma encoder, and 2.5 must train on Dev.
+#[test]
+fn ltx_training_resolves_only_native_visible_packed_rows() {
+    use sceneworks_core::model_artifacts::platform_tiers::{
+        download_visible_on_os, tier_download_for_os,
+    };
+
+    let _env = isolate_hf_cache();
+    for os in ["windows", "linux"] {
+        for id in ["ltx_video_lora", "ltx_2_5_video_lora"] {
+            let temporary = tempfile::tempdir().expect("tempdir");
+            let data = temporary.path().join("data");
+            let target = crate::builtin_training_targets()
+                .targets
+                .into_iter()
+                .find(|target| target.id == id)
+                .expect("builtin training target");
+            let model = serde_json::Value::Object(
+                sceneworks_core::builtin_manifests::builtin_model_entry(&target.base_model)
+                    .expect("builtin model")
+                    .clone(),
+            );
+            let snapshot = |row: &serde_json::Value| {
+                huggingface_repo_cache_path(&data, row["repo"].as_str().unwrap())
+                    .unwrap()
+                    .join("snapshots")
+                    .join(row["revision"].as_str().unwrap())
+            };
+            let row = tier_download_for_os(&model, "q4", os).expect("OS-visible q4 download");
+            assert_ne!(row["repo"].as_str(), target.base_model_repo.as_deref());
+            let root = snapshot(&row);
+            let core = [
+                "transformer.safetensors",
+                "connector.safetensors",
+                "vae_decoder.safetensors",
+                "vae_encoder.safetensors",
+            ];
+            let (tier, extra): (_, &[&str]) = if id == "ltx_video_lora" {
+                assert_eq!(row["files"], json!(["q4/*"]));
+                (root.join("q4"), &["quantize_config.json"])
+            } else {
+                assert_eq!(row["files"], json!(["distilled/q4/*", "dev/q4/*"]));
+                std::fs::create_dir_all(root.join("distilled").join("q4")).unwrap();
+                (
+                    root.join("dev").join("q4"),
+                    &[
+                        "split_model.json",
+                        "text_encoder.safetensors",
+                        "diffusion_vae_encoder.safetensors",
+                        "vae_diffusion_decoder.safetensors",
+                        "audio_vae.safetensors",
+                        "vocoder.safetensors",
+                        "spatial_upsampler.safetensors",
+                        "temporal_upsampler.safetensors",
+                        "duration_head.safetensors",
+                    ],
+                )
+            };
+            std::fs::create_dir_all(&tier).unwrap();
+            for file in core.into_iter().chain(extra.iter().copied()) {
+                std::fs::write(tier.join(file), "metadata fixture").unwrap();
+            }
+
+            let resolve = || crate::training::platform_ltx_training_tier(&target, &data, os);
+            if id == "ltx_video_lora" {
+                assert_eq!(
+                    resolve(),
+                    Some((
+                        tier.clone(),
+                        TrainingBaseStatus::TrainingCoRequisiteMissing(LTX_GEMMA_CO_REQUISITE),
+                    ))
+                );
+                let gemma_row = model["downloads"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|candidate| {
+                        candidate["coRequisite"] == true
+                            && candidate["files"] == json!(["gemma/*"])
+                            && download_visible_on_os(candidate, os)
+                    })
+                    .expect("same OS-visible Gemma co-requisite installer row");
+                let gemma_snapshot = snapshot(gemma_row);
+                let current = gemma_snapshot.join("gemma");
+                let older = gemma_snapshot
+                    .with_file_name("254989c3ca7ee691187647f350b112c0c448789d")
+                    .join("gemma");
+                std::fs::create_dir_all(&older).unwrap();
+                std::fs::write(older.join("config.json"), r#"{"model_type":"gemma3_text"}"#)
+                    .unwrap();
+                std::fs::write(older.join("tokenizer.json"), r#"{"model":{"type":"BPE"}}"#)
+                    .unwrap();
+                write_test_safetensors_with_keys(
+                    &older.join("model.safetensors"),
+                    &["model.embed_tokens.weight".to_owned()],
+                );
+                assert_eq!(
+                    sceneworks_core::text_encoder_selection::ltx_catalog_gemma_dir(&data),
+                    Some(older.clone())
+                );
+                assert_eq!(resolve(), Some((tier.clone(), TrainingBaseStatus::Ready)));
+
+                std::fs::create_dir_all(&current).unwrap();
+                std::fs::copy(older.join("config.json"), current.join("config.json")).unwrap();
+                assert_eq!(
+                    sceneworks_core::text_encoder_selection::ltx_catalog_gemma_dir(&data),
+                    Some(older.clone())
+                );
+                assert_eq!(resolve(), Some((tier.clone(), TrainingBaseStatus::Ready)));
+
+                for file in ["tokenizer.json", "model.safetensors"] {
+                    std::fs::copy(older.join(file), current.join(file)).unwrap();
+                }
+                assert_eq!(
+                    sceneworks_core::text_encoder_selection::ltx_catalog_gemma_dir(&data),
+                    Some(current)
+                );
+            }
+            assert_eq!(resolve(), Some((tier.clone(), TrainingBaseStatus::Ready)));
+            assert!(crate::training::platform_ltx_training_tier(&target, &data, "macos").is_none());
+            if std::env::consts::OS == os {
+                // Exercise the actual user-facing readiness and plan-path entrypoints as well.
+                assert_eq!(
+                    training_base_model_status(&data, &target),
+                    TrainingBaseStatus::Ready
+                );
+                assert_eq!(
+                    resolve_base_model_path(&target, &data),
+                    tier.display().to_string()
+                );
+            }
+
+            // An older q4 tree under the same repo's cache cannot stand in for the complete pin.
+            let repo_dir = root.parent().unwrap().parent().unwrap();
+            std::fs::create_dir_all(repo_dir.join("refs")).unwrap();
+            std::fs::write(repo_dir.join("refs").join("main"), "unrelated").unwrap();
+            let stale_tier = repo_dir
+                .join("snapshots")
+                .join("unrelated")
+                .join(tier.strip_prefix(&root).unwrap());
+            std::fs::create_dir_all(&stale_tier).unwrap();
+            for file in core.into_iter().chain(extra.iter().copied()) {
+                std::fs::write(stale_tier.join(file), "older fixture").unwrap();
+            }
+            std::fs::remove_file(tier.join("connector.safetensors")).unwrap();
+            assert_eq!(
+                resolve(),
+                Some((tier, TrainingBaseStatus::TrainingTierMissing))
+            );
+        }
+    }
+}
+
 #[test]
 fn huggingface_snapshot_dirs_ranks_materialized_over_torn_refs_main() {
     // sc-13915: a torn/empty `refs/main` (or a partial download) must not front an empty snapshot over a
@@ -5824,291 +6463,6 @@ fn flat_diffusers_snapshot_is_not_treated_as_a_tiered_turnkey() {
         snapshot.display().to_string(),
         "a flat diffusers snapshot resolves to the snapshot root, not a bf16 tier"
     );
-}
-
-#[test]
-fn mage_flow_foundation_targets_resolve_the_installed_flat_mirrors() {
-    // sc-14054: Mage's q4/q8/bf16 catalog variants all materialize the same flat dense snapshot on
-    // every platform. The training targets must therefore resolve their live SceneWorks mirrors
-    // directly and report them ready without inventing a physical `bf16/` subdirectory.
-    // Base only since sc-15277: `mage_flow_edit_base` is still a catalog GENERATION model, but it
-    // is no longer a training target (no `mlx-gen-mage` edit trainer exists — sc-15320), so there is
-    // no training pre-flight to resolve for it.
-    {
-        let (base_model, expected_repo) = ("mage_flow_base", "SceneWorks/Mage-Flow-Base");
-        let _env = isolate_hf_cache();
-        let temp = tempfile::tempdir().expect("tempdir");
-        let data_dir = temp.path().join("data");
-        let target = crate::builtin_training_targets()
-            .targets
-            .into_iter()
-            .find(|target| target.base_model == base_model)
-            .unwrap_or_else(|| panic!("{base_model} target present"));
-        assert_eq!(target.base_model_repo.as_deref(), Some(expected_repo));
-
-        let repo_root =
-            huggingface_repo_cache_path(&data_dir, expected_repo).expect("repo cache path");
-        let revision = "rev14054";
-        let snapshot = repo_root.join("snapshots").join(revision);
-        std::fs::create_dir_all(&snapshot).expect("snapshot dir");
-        std::fs::create_dir_all(repo_root.join("refs")).expect("refs dir");
-        std::fs::write(repo_root.join("refs").join("main"), revision).expect("refs/main");
-        // A readable config/payload certifies a materialized flat snapshot for the resolver path.
-        std::fs::write(snapshot.join("config.json"), "{}").expect("flat snapshot config");
-
-        assert_eq!(
-            resolve_base_model_path(&target, &data_dir),
-            snapshot.display().to_string(),
-            "{base_model}: training resolves the installed flat mirror root"
-        );
-        assert_eq!(
-            training_base_model_status(&data_dir, &target),
-            TrainingBaseStatus::Ready,
-            "{base_model}: the installed flat mirror is training-ready"
-        );
-    }
-}
-
-#[test]
-fn mage_flow_foundation_targets_are_missing_when_not_installed() {
-    // sc-14056: the counterpart to the "installed ⇒ Ready" case above. An absent install is
-    // `Missing` — the generic "install it" message, not the tier-specific one — whatever the mirror
-    // layout is.
-    //
-    // This case is NOT evidence that a tiered layout is handled: an empty data dir yields `Missing`
-    // under either layout, so it does not discriminate, and an earlier revision of this file wrongly
-    // cited it as proof that "a future tiered re-host fails loudly". The layout-sensitivity proof is
-    // `mage_flow_training_base_status_discriminates_flat_from_tiered_layouts` below. That is now the
-    // live case rather than a hypothetical: sc-14980 re-hosts Mage to PHYSICAL per-tier artifacts
-    // with shared TE/VAE co-requisites, so `TrainingTierMissing` is genuinely REACHABLE for Mage —
-    // a q4/q8-only install must produce it rather than a false `Ready`.
-    // Base only since sc-15277 (see `mage_flow_foundation_targets_resolve_the_installed_flat_mirrors`).
-    {
-        let base_model = "mage_flow_base";
-        let _env = isolate_hf_cache();
-        let temp = tempfile::tempdir().expect("tempdir");
-        let data_dir = temp.path().join("data");
-        let target = crate::builtin_training_targets()
-            .targets
-            .into_iter()
-            .find(|target| target.base_model == base_model)
-            .unwrap_or_else(|| panic!("{base_model} target present"));
-
-        // Nothing on disk (no repo cache, no managed install) ⇒ Missing, not TrainingTierMissing.
-        assert_eq!(
-            training_base_model_status(&data_dir, &target),
-            TrainingBaseStatus::Missing,
-            "{base_model}: an uninstalled flat mirror is Missing"
-        );
-        let message = training_base_unavailable_message(
-            training_base_model_status(&data_dir, &target),
-            &target.base_model,
-        )
-        .unwrap_or_else(|| panic!("{base_model}: a real run must be blocked when uninstalled"));
-        assert!(
-            message.contains("not installed"),
-            "{base_model}: Missing message should say 'not installed': {message}"
-        );
-    }
-}
-
-/// sc-14056 / sc-14980 — the "a future tiered re-host fails loudly" guard, made DISCRIMINATING.
-///
-/// The first cut of this coverage asserted `Missing` against an EMPTY data dir. That outcome is
-/// identical whether the resolver understands tiered layouts or not, so the test could not have
-/// failed if the tiered guard were deleted — it proved nothing about the claim it was cited for.
-/// sc-14980 is concurrently re-hosting Mage to a tiered layout, so this is a live risk, not a
-/// hypothetical: a tiered snapshot whose dense `bf16/` tier was never downloaded must be reported as
-/// `TrainingTierMissing`, not silently green-lit and then discovered mid-run.
-///
-/// Fabricate the three reachable on-disk shapes and assert they land on THREE distinct outcomes.
-/// Delete the `snapshot_is_tiered_turnkey` branch in `training_base_model_status` and the third case
-/// flips to `Ready`; break the flat path and the first flips.
-#[test]
-fn mage_flow_training_base_status_discriminates_flat_from_tiered_layouts() {
-    // Base only since sc-15277 (see `mage_flow_foundation_targets_resolve_the_installed_flat_mirrors`).
-    {
-        let (base_model, repo) = ("mage_flow_base", "SceneWorks/Mage-Flow-Base");
-        let target = crate::builtin_training_targets()
-            .targets
-            .into_iter()
-            .find(|target| target.base_model == base_model)
-            .unwrap_or_else(|| panic!("{base_model} target present"));
-
-        // Materialize one HF snapshot for `repo` whose layout the closure builds, and report the
-        // status + the path training would load from.
-        let status_for = |layout: &dyn Fn(&std::path::Path)| {
-            let _env = isolate_hf_cache();
-            let temp = tempfile::tempdir().expect("tempdir");
-            let data_dir = temp.path().join("data");
-            let repo_root = huggingface_repo_cache_path(&data_dir, repo).expect("repo cache path");
-            let revision = "rev14980";
-            let snapshot = repo_root.join("snapshots").join(revision);
-            std::fs::create_dir_all(&snapshot).expect("snapshot dir");
-            std::fs::create_dir_all(repo_root.join("refs")).expect("refs dir");
-            std::fs::write(repo_root.join("refs").join("main"), revision).expect("refs/main");
-            layout(&snapshot);
-            (
-                training_base_model_status(&data_dir, &target),
-                resolve_base_model_path(&target, &data_dir),
-                snapshot,
-            )
-        };
-
-        // 1. TODAY'S mirror: a flat dense diffusers snapshot. Ready, resolved at the snapshot root.
-        let (status, path, snapshot) = status_for(&|snapshot: &std::path::Path| {
-            std::fs::write(snapshot.join("config.json"), "{}").expect("flat config");
-            for component in ["transformer", "text_encoder", "vae"] {
-                std::fs::create_dir_all(snapshot.join(component)).expect("flat component");
-            }
-        });
-        assert_eq!(
-            status,
-            TrainingBaseStatus::Ready,
-            "{base_model}: a flat dense snapshot is training-ready"
-        );
-        assert_eq!(
-            path,
-            snapshot.display().to_string(),
-            "{base_model}: a flat snapshot resolves at its root, never a bf16 tier"
-        );
-
-        // 2. A tiered re-host (sc-14980) WITH the dense tier installed. Still Ready — but now the
-        //    trainer must be pointed INTO `bf16/`, which is the other half of the guard.
-        let (status, path, snapshot) = status_for(&|snapshot: &std::path::Path| {
-            for tier in ["q4", "q8", "bf16"] {
-                std::fs::create_dir_all(snapshot.join(tier)).expect("tier dir");
-            }
-            for component in ["transformer", "text_encoder", "vae"] {
-                std::fs::create_dir_all(snapshot.join("bf16").join(component))
-                    .expect("bf16 component");
-            }
-        });
-        assert_eq!(
-            status,
-            TrainingBaseStatus::Ready,
-            "{base_model}: a tiered re-host with a complete bf16/ tier is training-ready"
-        );
-        assert_eq!(
-            path,
-            snapshot.join("bf16").display().to_string(),
-            "{base_model}: a tiered re-host must train from the dense bf16/ tier"
-        );
-
-        // 3. The failure this guard exists for: a tiered re-host where only the quantized generation
-        //    tiers were downloaded. There ARE weights on disk and the repo-level completion marker
-        //    would say "installed" — but none of them are dense, so training must refuse LOUDLY with
-        //    the tier-specific status rather than the generic Missing (or, worse, Ready).
-        let (status, _, _) = status_for(&|snapshot: &std::path::Path| {
-            for tier in ["q4", "q8"] {
-                for component in ["transformer", "text_encoder", "vae"] {
-                    std::fs::create_dir_all(snapshot.join(tier).join(component))
-                        .expect("quant component");
-                }
-            }
-        });
-        assert_eq!(
-            status,
-            TrainingBaseStatus::TrainingTierMissing,
-            "{base_model}: a tiered re-host without the dense bf16/ tier must fail loudly as \
-             TrainingTierMissing — NOT Ready, and not the generic Missing"
-        );
-        let message = training_base_unavailable_message(status, &target.base_model)
-            .unwrap_or_else(|| panic!("{base_model}: TrainingTierMissing must block a real run"));
-        // It must be the TIER message, not the generic "install the model" one: the repo IS
-        // installed, just not with dense weights, and the actionable step is different.
-        assert!(
-            message.contains("training tier") || message.contains("bf16"),
-            "{base_model}: TrainingTierMissing must produce the tier-specific message naming the \
-             dense tier, not the generic install prompt: {message}"
-        );
-        assert_ne!(
-            message,
-            training_base_unavailable_message(TrainingBaseStatus::Missing, &target.base_model)
-                .expect("Missing blocks too"),
-            "{base_model}: the tier message must differ from the plain not-installed message"
-        );
-    }
-}
-
-#[test]
-fn training_is_full_finetune_reads_the_network_type() {
-    // sc-14056: the submit-gate predicate that routes a run to the full base fine-tune memory envelope.
-    let mut config = crate::builtin_training_targets()
-        .targets
-        .into_iter()
-        .find(|target| target.base_model == "mage_flow_base")
-        .expect("mage_flow_base target present")
-        .defaults;
-    // The Mage default (advanced.networkType == "lora") is an adapter run, not a full fine-tune.
-    assert!(!training_is_full_finetune(&config));
-    // A LoKr adapter is also not a full fine-tune.
-    config
-        .advanced
-        .insert("networkType".to_owned(), serde_json::json!("lokr"));
-    assert!(!training_is_full_finetune(&config));
-    // Only "full" selects the full base fine-tune path (case/whitespace-insensitive).
-    config
-        .advanced
-        .insert("networkType".to_owned(), serde_json::json!("  Full "));
-    assert!(training_is_full_finetune(&config));
-}
-
-/// sc-14056 review — the full-tune rejection named the TARGET ("Mage-Flow Base LoRA"), producing
-/// "A full base fine-tune of Mage-Flow Base LoRA at 1024px…". A target is named for the artifact it
-/// normally produces, which is exactly the wrong noun in a message about fine-tuning the base itself.
-#[test]
-fn training_base_model_label_strips_the_output_kind_suffix() {
-    let registry = crate::builtin_training_targets();
-    let label_of = |base_model: &str| {
-        let target = registry
-            .targets
-            .iter()
-            .find(|target| target.base_model == base_model)
-            .unwrap_or_else(|| panic!("{base_model} target present"));
-        (target.name.clone(), training_base_model_label(target))
-    };
-
-    let (name, label) = label_of("mage_flow_base");
-    assert_eq!(name, "Mage-Flow Base LoRA", "the target name is unchanged");
-    assert_eq!(
-        label, "Mage-Flow Base",
-        "the rejection must name the base model, not the LoRA target"
-    );
-
-    // The rule is the trailing output-kind word ONLY — never more. Across the whole built-in
-    // registry, every label must be its target name minus exactly that suffix.
-    assert_eq!(label_of("sdxl").1, "Stable Diffusion XL");
-    assert_eq!(label_of("z_image_turbo").1, "Z-Image-Turbo");
-    for target in &registry.targets {
-        let label = training_base_model_label(target);
-        assert!(
-            target.name.starts_with(&label) && !label.is_empty(),
-            "label {label:?} must be a non-empty prefix of target name {:?}",
-            target.name
-        );
-        assert!(
-            target.name.len() - label.len() <= " ControlNet".len(),
-            "label {label:?} dropped more than one trailing word from {:?}",
-            target.name
-        );
-    }
-
-    // Degenerate inputs stay safe rather than producing an empty label.
-    let mut bare = registry
-        .targets
-        .iter()
-        .find(|target| target.base_model == "mage_flow_base")
-        .expect("target")
-        .clone();
-    bare.name = "LoRA".to_owned();
-    assert_eq!(
-        training_base_model_label(&bare),
-        "LoRA",
-        "a name that is ONLY the suffix must not strip to empty"
-    );
-    bare.name = "Anima".to_owned();
-    assert_eq!(training_base_model_label(&bare), "Anima");
 }
 
 #[test]
@@ -6615,336 +6969,7 @@ fn resolve_base_model_path_prefers_converted_mlx_dir_for_conversion_models() {
     );
 }
 
-/// sc-15036 (epic 14034 F6) — the whole point of the story, end to end through the real API.
-///
-/// A completed FULL base fine-tune must register its checkpoint as a **model**, not a LoRA, and
-/// that model must be selectable at generation. Before this, the same run registered nothing: the
-/// plan declared `outputKind: "lora"`, the LoRA registrar claimed it, and `trusted_adapter_files`
-/// (which requires `is_file()` on a declared adapter name) found no adapter — so an ~8 GB trained
-/// checkpoint sat on disk with no home.
-///
-/// Discriminating on four independent axes, each of which fails under a different regression:
-///   1. the output dir is in the MODEL tree, not the LoRA tree (submit-side fork);
-///   2. the result carries `baseCheckpointRegistered` and NOT `loraRegistered` (the LoRA registrar
-///      must defer, and the base registrar must claim);
-///   3. `/api/v1/models` — the exact payload the Image Studio picker filters — offers the entry
-///      with the family surface that makes it selectable, and `/api/v1/loras` does NOT;
-///   4. a second completion of the same job does not duplicate the catalog entry.
-#[tokio::test]
-async fn completed_full_finetune_registers_a_selectable_model_not_a_lora() {
-    let _env = isolate_hf_cache();
-    let temp_dir = tempfile::tempdir().expect("temp dir creates");
-    let settings = test_settings(&temp_dir);
-    let app = create_app(settings.clone()).expect("app creates");
-    let (_, project) = crate::tests::support::create_project_with_request(
-        app.clone(),
-        &"Training Project",
-        request,
-    )
-    .await;
-    let project_id = project["id"].as_str().expect("project id").to_owned();
-
-    let (job_id, output_dir) =
-        submit_full_finetune_job(app.clone(), &project_id, &settings.data_dir).await;
-
-    // (1) A full fine-tune produces a MODEL, so its weights land in the model tree — never
-    // `loras/`, whose entries the Studio offers as adapters to stack onto a base.
-    assert!(
-        output_dir.starts_with(settings.data_dir.join("models").join("finetunes")),
-        "a full fine-tune must not write into the LoRA tree: {}",
-        output_dir.display()
-    );
-
-    claim_training_job_as_mlx_worker(&app, &job_id).await;
-    stage_trained_base_checkpoint(&output_dir);
-
-    let progress_path = format!("/api/v1/jobs/{job_id}/progress");
-    let complete = || {
-        request(
-            app.clone(),
-            "POST",
-            &progress_path,
-            json!({
-                "status": "completed",
-                "stage": "completed",
-                "progress": 1,
-                "message": "Fine-tuned base saved.",
-                "workerId": TEST_TRAINING_WORKER_ID,
-                "result": {}
-            }),
-        )
-    };
-    let (status, completed) = complete().await;
-    assert_eq!(status, StatusCode::OK);
-
-    // (2) Exactly one registrar claims the job, and it is the base-checkpoint one.
-    assert_eq!(
-        completed["result"]["baseCheckpointRegistered"], true,
-        "registration outcome: {}",
-        completed["result"]
-    );
-    assert!(
-        completed["result"].get("loraRegistered").is_none(),
-        "the LoRA registrar must DEFER on a base checkpoint, not claim or fail it: {}",
-        completed["result"]
-    );
-    let model_id = completed["result"]["baseCheckpointModelId"]
-        .as_str()
-        .expect("model id")
-        .to_owned();
-    assert!(
-        model_id.starts_with("finetune_"),
-        "an 8 GB base checkpoint must not be labelled lora_…: {model_id}"
-    );
-    assert!(completed["result"]["baseCheckpointManifestPath"]
-        .as_str()
-        .is_some_and(|path| path.ends_with("user.models.jsonc")));
-
-    // (3) The trained base is a normal, installed, selectable image model. This is the exact
-    // payload `generationModelsForType` / `imageModelServesMode` filter in the Image Studio, so
-    // asserting it here IS the selectability contract.
-    let (status, models) = request(app.clone(), "GET", "/api/v1/models", Value::Null).await;
-    assert_eq!(status, StatusCode::OK);
-    let entry = models
-        .as_array()
-        .expect("models array")
-        .iter()
-        .find(|model| model["id"] == json!(model_id.as_str()))
-        .unwrap_or_else(|| panic!("the fine-tuned base must appear in the model catalog"))
-        .clone();
-    assert_eq!(entry["type"], "image");
-    assert_eq!(entry["family"], "mage-flow");
-    assert_eq!(entry["catalogScope"], "user");
-    assert_eq!(
-        entry["importSourceShape"], "transformer_directory",
-        "the completion trust boundary must stamp the exact Mage directory route"
-    );
-    // The common picker gates remain healthy. Operation capabilities come from the exact active
-    // provider topology: Mage is MLX-only, so macOS advertises t2i while a Candle-only host
-    // truthfully withdraws it. The lane-parameterized projection test covers both directions.
-    assert_eq!(entry["installState"], "installed");
-    assert_ne!(
-        entry["usable"],
-        json!(false),
-        "an explicitly unusable entry is dropped from every picker"
-    );
-    let serves_t2i = entry["capabilities"]
-        .as_array()
-        .expect("capabilities")
-        .contains(&json!("text_to_image"));
-    assert_eq!(serves_t2i, cfg!(target_os = "macos"));
-    assert_eq!(entry["macSupport"]["supported"], json!(true));
-    // The family surface it inherits from its base, without which the Studio falls back to a bare
-    // 4-option resolution list.
-    assert_eq!(entry["adapter"], "mlx_mage");
-    assert_eq!(entry["defaults"]["resolution"], "1024x1024");
-    assert_eq!(entry["limits"]["requiresDimensionsMultipleOf"], json!(16));
-    // ...and `paths.model` is the recomputed output dir the worker's render lane resolves.
-    assert_eq!(
-        entry["paths"]["model"],
-        json!(output_dir.display().to_string())
-    );
-    assert_eq!(entry["provenance"]["kind"], "training");
-    assert_eq!(entry["provenance"]["trainingJobId"], json!(job_id.as_str()));
-    // sc-15328 — and it must NOT advertise adapters. `apply_model_manifest_defaults` synthesizes
-    // `loraCompatibility.families = [family]` from the family token, which for a fine-tune is an
-    // advertisement nothing can honour: the router's `mage-flow` arm, `mage_finetuned_available`
-    // and `mlx_gen_mage::load_finetuned` all refuse adapters. Advertised, the API accepted the job
-    // and no worker could claim it — it queued forever with no error.
-    //
-    // 🔴 This originally asserted only that the manifest KEY was absent, and passed while the hang
-    // was still live: `families_from_value_chain` falls back to the top-level `family` (asserted
-    // present above), so the "no declared LoRA families" branch never fired and the strip was a
-    // no-op. Assert the WITHDRAWAL SHAPE the projection emits, and — below — that a submission
-    // carrying a LoRA is actually refused. Absence of a key proves nothing; the 400 does.
-    //
-    // Generated Mage full fine-tunes render plain text-to-image on both native lanes after
-    // sc-18480. Neither provider accepts adapters, so every deployment projection must publish the
-    // same explicit withdrawal while leaving the full model selectable.
-    assert_eq!(
-        entry["loraCompatibility"]["families"],
-        json!([]),
-        "the withdrawal must be an EXPLICIT empty family list — removing the key alone falls back \
-         to `family` and silently re-advertises: {:?}",
-        entry.get("loraCompatibility")
-    );
-    assert_eq!(
-        entry["loraCompatibility"]["supported"],
-        json!(false),
-        "the web picker fails OPEN on an empty family list, so it needs this explicit signal"
-    );
-
-    // ...and the withdrawal is LOAD-BEARING, not decorative: a generation carrying a LoRA is
-    // refused at submit, terminally, instead of being accepted and queued forever.
-    //
-    // This is the assertion whose absence let the original no-op ship. The two failure modes
-    // are distinguishable by their message, and only one of them is this gate: "has no declared
-    // LoRA families" means the advertisement was withdrawn and the request died here; "LoRA not
-    // found" would mean the families check PASSED (the `family` fallback fired) and we only got
-    // as far as hydrating the adapter — which is exactly what the pre-fix code did.
-    let (status, refused) = request(
-        app.clone(),
-        "POST",
-        "/api/v1/image/jobs",
-        json!({
-            "projectId": project_id,
-            "model": model_id,
-            "prompt": "a fine-tune with an adapter it cannot load",
-            "loras": [{ "id": "any_adapter" }]
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "a fine-tune + LoRA submission must be refused, not queued: {refused}"
-    );
-    let detail = refused["detail"].as_str().unwrap_or_default().to_owned();
-    assert!(
-        detail.contains("no declared LoRA families"),
-        "the refusal must come from the withdrawn advertisement; \"LoRA not found\" would mean \
-         the `family` fallback re-advertised it and the hang is still live. Got: {detail}"
-    );
-
-    // It is NOT a LoRA — registering it as one would offer it as an adapter the engine cannot load.
-    let (status, loras) = request(
-        app.clone(),
-        "GET",
-        &format!("/api/v1/loras?projectId={project_id}"),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(
-        !loras
-            .as_array()
-            .expect("loras array")
-            .iter()
-            .any(|lora| lora["id"] == json!(model_id.as_str())),
-        "a full fine-tune must never appear in the LoRA library"
-    );
-
-    // (4) A repeated terminal report refreshes rather than duplicates.
-    let created_at = entry["createdAt"].clone();
-    let (status, _) = complete().await;
-    assert_eq!(status, StatusCode::OK);
-    let (_, models) = request(app.clone(), "GET", "/api/v1/models", Value::Null).await;
-    let matches: Vec<Value> = models
-        .as_array()
-        .expect("models array")
-        .iter()
-        .filter(|model| model["id"] == json!(model_id.as_str()))
-        .cloned()
-        .collect();
-    assert_eq!(matches.len(), 1, "a re-run must not duplicate the entry");
-    assert_eq!(
-        matches[0]["createdAt"], created_at,
-        "the original createdAt is preserved across a re-registration"
-    );
-
-    // (5) …and it is REMOVABLE. An ~8 GB base checkpoint that the catalog offers but the Models
-    // page cannot delete would be a one-way disk leak, so the lifecycle is closed here rather than
-    // assumed: `<data>/models/finetunes/<id>` sits under the `<data>/models` root
-    // `remove_owned_artifacts` allows, and `paths.model` is what `model_artifact_paths` resolves.
-    let (status, deleted) = request(
-        app.clone(),
-        "DELETE",
-        &format!("/api/v1/models/{model_id}?permanent=true"),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "delete failed: {deleted}");
-    assert_eq!(deleted["removedManifestEntry"], true);
-    assert!(
-        !output_dir.exists(),
-        "the checkpoint directory must be removed from disk: {}",
-        output_dir.display()
-    );
-    let (_, models) = request(app.clone(), "GET", "/api/v1/models", Value::Null).await;
-    assert!(
-        !models
-            .as_array()
-            .expect("models array")
-            .iter()
-            .any(|model| model["id"] == json!(model_id.as_str())),
-        "the deleted fine-tune must leave the catalog without a restart"
-    );
-}
-
-/// sc-15036 — a TORN checkpoint (weights written, architecture config missing, or vice versa) must
-/// be refused rather than registered as a model that then fails at load. Surfaced on the job result
-/// so the outcome is observable, never silently dropped.
-///
-/// Discriminating: the same job, same everything, differing only in which of the two component
-/// files exists.
-#[tokio::test]
-async fn a_torn_full_finetune_checkpoint_is_refused_with_a_reason() {
-    let _env = isolate_hf_cache();
-    let temp_dir = tempfile::tempdir().expect("temp dir creates");
-    let settings = test_settings(&temp_dir);
-    let app = create_app(settings.clone()).expect("app creates");
-    let (_, project) = crate::tests::support::create_project_with_request(
-        app.clone(),
-        &"Training Project",
-        request,
-    )
-    .await;
-    let project_id = project["id"].as_str().expect("project id").to_owned();
-
-    let (job_id, output_dir) =
-        submit_full_finetune_job(app.clone(), &project_id, &settings.data_dir).await;
-    claim_training_job_as_mlx_worker(&app, &job_id).await;
-
-    // Weights, but no architecture config — `MageTransformer::load` cannot read it.
-    std::fs::create_dir_all(&output_dir).expect("output dir creates");
-    write_test_safetensors(
-        &output_dir.join(sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_WEIGHTS_FILE),
-    );
-
-    let (status, completed) = request(
-        app.clone(),
-        "POST",
-        &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Fine-tuned base saved.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": {}
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(completed["result"]["baseCheckpointRegistered"], false);
-    let reason = completed["result"]["baseCheckpointRegistrationError"]
-        .as_str()
-        .expect("a refusal reason");
-    assert!(
-        reason.contains("config.json"),
-        "the refusal must name what was missing: {reason}"
-    );
-
-    // Nothing was written to the catalog.
-    let (_, models) = request(app.clone(), "GET", "/api/v1/models", Value::Null).await;
-    assert!(
-        !models
-            .as_array()
-            .expect("models array")
-            .iter()
-            .any(|model| model["catalogScope"] == json!("user")),
-        "a torn checkpoint must not register a user model"
-    );
-}
-
-/// Epic 2123 feature review (E6): every decoded-x0 / latent aux section's submit-time refusal
-/// reaches the HTTP route as a `training_field_error` naming that section's weight key — out of
-/// range, a full fine-tune on Mage, and a no-video LTX-2.5 workflow — while the same weight on a
-/// supporting LoRA config passes validation (and then hits the missing-dataset tripwire), so each
-/// refusal below is the combination, not the value. E-LatentLPIPS, which Mage and LTX-2.5 do not
-/// advertise, gets its support refusal there and its full fine-tune refusal on Z-Image. Mutation:
-/// attach any section's refusal to a different field, drop its `*_combination_refusal` check, or
-/// skip the full fine-tune refusal for E-LatentLPIPS ⇒ red.
+/// Every decoded-x0 and latent auxiliary loss refusal names its weight field in the HTTP error.
 #[tokio::test]
 async fn create_training_job_reports_each_aux_section_on_its_weight_key() {
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
@@ -6966,11 +6991,8 @@ async fn create_training_job_reports_each_aux_section_on_its_weight_key() {
             .unwrap_or_else(|| panic!("{id} target"))
             .clone()
     };
-    let (z_image, mage, ltx25) = (
-        target("z_image_turbo_lora"),
-        target("mage_flow_base_lora"),
-        target("ltx_2_5_video_lora"),
-    );
+    let z_image = target("z_image_turbo_lora");
+    let ltx25 = target("ltx_2_5_video_lora");
     let path = format!("/api/v1/projects/{project_id}/training/jobs");
     let submit = |target: &Value, extra: Value| {
         let mut config = target["defaults"].clone();
@@ -6990,10 +7012,7 @@ async fn create_training_job_reports_each_aux_section_on_its_weight_key() {
             }),
         )
     };
-    // (weight key, Mage and LTX-2.5 advertise it). E-LatentLPIPS has no Mage / LTX weights: there
-    // every case is its support refusal, and the one combination it can hit — a full fine-tune — is
-    // asked on a target that does advertise it (below the loop).
-    for (key, advertised_on_mage_and_ltx) in [
+    for (key, advertised_on_ltx) in [
         ("depthAnchoringWeight", true),
         ("bodyProportionWeight", true),
         ("bodyShapeWeight", true),
@@ -7016,39 +7035,25 @@ async fn create_training_job_reports_each_aux_section_on_its_weight_key() {
         assert_eq!(status, StatusCode::NOT_FOUND, "{key} in range: {error}");
         assert_eq!(error["detail"], "Training dataset not found", "{key}");
 
-        // Not advertised on Mage / LTX-2.5, the same cases are E-LatentLPIPS's support refusal
-        // (still a field error on its weight key).
-        for (case, target, extra) in [
-            (
-                "mage full",
-                &mage,
-                json!({ key: 0.01, "networkType": "full" }),
-            ),
-            (
-                "ltx-2.5 t2a",
-                &ltx25,
-                json!({ key: 0.01, "ltxWorkflow": "t2a_lora" }),
-            ),
-        ] {
-            let (status, error) = submit(target, extra).await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{key} {case}: {error}");
-            assert_eq!(
-                error["code"], "training_field_error",
-                "{key} {case}: {error}"
-            );
-            assert_eq!(error["context"]["field"], key, "{key} {case}: {error}");
-            let detail = error["detail"].as_str().unwrap_or_default();
-            let expected = if advertised_on_mage_and_ltx {
-                if case == "mage full" {
-                    "not a full fine-tune"
-                } else {
-                    "generates none"
-                }
-            } else {
-                "does not support"
-            };
-            assert!(detail.contains(expected), "{key} {case}: {error}");
-        }
+        let (status, error) = submit(&ltx25, json!({ key: 0.01, "ltxWorkflow": "t2a_lora" })).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{key} LTX-2.5 T2A: {error}"
+        );
+        assert_eq!(error["code"], "training_field_error", "{key}: {error}");
+        assert_eq!(error["context"]["field"], key, "{key}: {error}");
+        let expected = if advertised_on_ltx {
+            "generates none"
+        } else {
+            "does not support"
+        };
+        assert!(
+            error["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains(expected)),
+            "{key} LTX-2.5 T2A: {error}",
+        );
     }
     // E-LatentLPIPS's combination refusal (a full fine-tune) on a target that advertises it.
     let (status, error) = submit(
@@ -7205,6 +7210,7 @@ fn flux3_training_base_requires_exact_publisher_revision_and_receipt() {
 async fn flux3_training_surface_preserves_both_targets_and_adapter_identity() {
     async fn duplicate_isolated(
         app: &axum::Router,
+        data_dir: &std::path::Path,
         source_id: &str,
         checkpoint: &std::path::Path,
     ) -> Value {
@@ -7219,7 +7225,8 @@ async fn flux3_training_surface_preserves_both_targets_and_adapter_identity() {
             ["running", "queued"].contains(&before["status"].as_str().unwrap()),
             "{before}"
         );
-        let source_plan = &before["payload"]["plan"];
+        let source_payload = private_training_payload(data_dir, source_id);
+        let source_plan = &source_payload["plan"];
         let bytes = std::fs::read(checkpoint).unwrap();
         // Explicitly resend the old bindings and a resume request: server-owned duplicate bindings
         // must win in the ACTUALLY STORED job, not just in a pre-validation temporary value.
@@ -7237,7 +7244,8 @@ async fn flux3_training_surface_preserves_both_targets_and_adapter_identity() {
         )
         .await;
         assert_eq!(stored["payload"], duplicate["payload"]);
-        let plan = &stored["payload"]["plan"];
+        let stored_payload = private_training_payload(data_dir, duplicate_id);
+        let plan = &stored_payload["plan"];
         let entry = &stored["payload"]["manifestEntry"];
         let id = entry["id"].as_str().unwrap();
         assert_ne!(
@@ -7306,7 +7314,7 @@ async fn flux3_training_surface_preserves_both_targets_and_adapter_identity() {
     let placeholder = settings.data_dir.join("models").join("flux3_klein_base");
     std::fs::create_dir_all(&placeholder).unwrap();
     std::fs::write(placeholder.join("config.json"), "{}").unwrap();
-    let app = create_app(settings).unwrap();
+    let app = create_app(settings.clone()).unwrap();
     let (_, project) =
         crate::tests::support::create_project_with_request(app.clone(), &"Flux3 Training", request)
             .await;
@@ -7384,27 +7392,31 @@ async fn flux3_training_surface_preserves_both_targets_and_adapter_identity() {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(error.to_string().contains("queue entry"), "{error}");
         let id = job["id"].as_str().unwrap();
-        claim_training_job_as_mlx_worker(&app, id).await;
+        let claim = claim_training_job_as_mlx_worker(&app, id).await;
         // Declared synthetic host checkpoint: no real model/training claim is made by this API
         // filename-discovery fixture. The worker test covers native identity/admission separately.
-        let output = std::path::Path::new(plan["output"]["outputDir"].as_str().unwrap());
-        std::fs::create_dir_all(output).unwrap();
-        let stem =
-            sceneworks_worker::training_resume_stem(plan["output"]["fileName"].as_str().unwrap());
+        let output = private_training_output_dir(&settings.data_dir, id);
+        std::fs::create_dir_all(&output).unwrap();
+        let stem = sceneworks_core::training_paths::training_resume_stem(
+            plan["output"]["fileName"].as_str().unwrap(),
+        );
         let checkpoint = output.join(format!("{stem}-step000100.resume.safetensors"));
         write_test_safetensors(&checkpoint);
         let checkpoint_bytes = std::fs::read(&checkpoint).unwrap();
-        let (status, progress) = request(app.clone(), "POST", &format!("/api/v1/jobs/{id}/progress"), json!({"status":"running","stage":"training","progress":0.1,"message":"Synthetic checkpoint saved","workerId":TEST_TRAINING_WORKER_ID,"result":{"resumeCheckpointStep":100}})).await;
+        let (status, progress) = request(app.clone(), "POST", &format!("/api/v1/jobs/{id}/progress"), with_attempt_claim(json!({"status":"running","stage":"training","progress":0.1,"message":"Synthetic checkpoint saved","workerId":TEST_TRAINING_WORKER_ID,"result":{"resumeCheckpointStep":100}}), &claim)).await;
         assert_eq!(status, StatusCode::OK, "{progress}");
-        let active_duplicate = duplicate_isolated(&app, id, &checkpoint).await;
+        let active_duplicate = duplicate_isolated(&app, &settings.data_dir, id, &checkpoint).await;
         let (status, _) = request(
             app.clone(),
             "POST",
             &format!("/api/v1/jobs/{id}/progress"),
-            json!({
-                "status":"canceled", "stage":"canceled", "progress":1,
-                "workerId":TEST_TRAINING_WORKER_ID, "message":"Synthetic stopped run"
-            }),
+            with_attempt_claim(
+                json!({
+                    "status":"canceled", "stage":"canceled", "progress":1,
+                    "workerId":TEST_TRAINING_WORKER_ID, "message":"Synthetic stopped run"
+                }),
+                &claim,
+            ),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -7452,7 +7464,8 @@ async fn flux3_training_surface_preserves_both_targets_and_adapter_identity() {
                 resumed["payload"]["plan"]["config"]["advanced"]["resume"],
                 true
             );
-            let resumed_duplicate = duplicate_isolated(&app, resumed_id, &checkpoint).await;
+            let resumed_duplicate =
+                duplicate_isolated(&app, &settings.data_dir, resumed_id, &checkpoint).await;
             assert_ne!(
                 resumed_duplicate["payload"]["plan"]["output"]["loraId"],
                 active_duplicate["payload"]["plan"]["output"]["loraId"]
@@ -7574,8 +7587,7 @@ async fn qwen_image_2_1_real_training_requires_the_licence_and_records_it_on_the
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let settings = test_settings(&temp_dir);
     let app = create_app(settings.clone()).expect("app creates");
-    let dense = seed_hf_snapshot(&settings.data_dir, "Qwen/Qwen-Image-2.1", "dense-rev");
-    std::fs::write(dense.join("config.json"), "{}").expect("dense snapshot marker");
+    seed_pinned_training_base_fixture(&settings.data_dir, "qwen_image_2_1");
 
     let (_, project) =
         crate::tests::support::create_project_with_request(app.clone(), &"Qwen Training", request)
@@ -8043,8 +8055,10 @@ async fn qwen_image_2_1_edit_dataset_round_trips_ordered_references_and_refuses_
         "{body}"
     );
 
-    // Over the cap: 11 references on one item is refused, and the message names the cap (10).
-    let (status, body) = request(
+    // Over the cap: 11 references on one item is refused, and the message names the cap (10). The
+    // dataset store holds up to the largest target cap (MiniMax-H3-Image's 16, SW-7103), so the
+    // 2.1 edit target's own cap refuses the run at plan time.
+    let (status, dataset) = request(
         app.clone(),
         "POST",
         &datasets_path,
@@ -8056,6 +8070,15 @@ async fn qwen_image_2_1_edit_dataset_round_trips_ordered_references_and_refuses_
                 "references": refs.iter().map(|id| json!({ "assetId": id })).collect::<Vec<_>>()
             }]
         }),
+    )
+    .await;
+    assert!(status.is_success(), "{dataset}");
+    let over_cap_id = dataset["id"].as_str().expect("dataset id").to_owned();
+    let (status, body) = request(
+        app.clone(),
+        "POST",
+        &jobs_path,
+        dry_run(&edit, &over_cap_id),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -8092,7 +8115,7 @@ async fn training_retry_resume_flag_resumes_or_restarts_without_resending_the_pl
         Value::Null,
     )
     .await;
-    claim_training_job(&app, &job_id).await;
+    let claim = claim_training_job(&app, &job_id).await;
 
     let stem = adapter_path
         .file_stem()
@@ -8113,14 +8136,17 @@ async fn training_retry_resume_flag_resumes_or_restarts_without_resending_the_pl
             app.clone(),
             "POST",
             &format!("/api/v1/jobs/{job_id}/progress"),
-            json!({
-                "status": "running",
-                "stage": "training",
-                "progress": 0.5,
-                "message": "Training step 101 of 200 (loss 0.1000).",
-                "workerId": TEST_TRAINING_WORKER_ID,
-                "result": result
-            }),
+            with_attempt_claim(
+                json!({
+                    "status": "running",
+                    "stage": "training",
+                    "progress": 0.5,
+                    "message": "Training step 101 of 200 (loss 0.1000).",
+                    "workerId": TEST_TRAINING_WORKER_ID,
+                    "result": result
+                }),
+                &claim,
+            ),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -8129,13 +8155,16 @@ async fn training_retry_resume_flag_resumes_or_restarts_without_resending_the_pl
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": "canceled",
-            "stage": "canceled",
-            "progress": 1,
-            "message": "LoRA training canceled by user.",
-            "workerId": TEST_TRAINING_WORKER_ID
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "canceled",
+                "stage": "canceled",
+                "progress": 1,
+                "message": "LoRA training canceled by user.",
+                "workerId": TEST_TRAINING_WORKER_ID
+            }),
+            &claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -8179,19 +8208,22 @@ async fn training_retry_resume_flag_resumes_or_restarts_without_resending_the_pl
 
     // The resumed run fails; restarting it must turn resume back off.
     let resumed_id = resumed["id"].as_str().expect("resumed id").to_owned();
-    claim_training_job(&app, &resumed_id).await;
+    let resumed_claim = claim_training_job(&app, &resumed_id).await;
     let (status, _) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{resumed_id}/progress"),
-        json!({
-            "status": "failed",
-            "stage": "failed",
-            "progress": 1,
-            "message": "Training failed.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "error": "out of memory"
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "failed",
+                "stage": "failed",
+                "progress": 1,
+                "message": "Training failed.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "error": "out of memory"
+            }),
+            &resumed_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -8227,21 +8259,24 @@ async fn training_retry_resume_is_refused_when_there_is_nothing_to_resume() {
 
     let (failed_id, failed_dir, _) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
-    claim_training_job(&app, &failed_id).await;
+    let failed_claim = claim_training_job(&app, &failed_id).await;
     std::fs::create_dir_all(&failed_dir).expect("output dir creates");
     write_test_safetensors(&failed_dir.join("another-run-step000500.resume.safetensors"));
     let (status, _) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{failed_id}/progress"),
-        json!({
-            "status": "failed",
-            "stage": "failed",
-            "progress": 1,
-            "message": "Training failed.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "error": "out of memory"
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "failed",
+                "stage": "failed",
+                "progress": 1,
+                "message": "Training failed.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "error": "out of memory"
+            }),
+            &failed_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -8261,7 +8296,7 @@ async fn training_retry_resume_is_refused_when_there_is_nothing_to_resume() {
     // A completed run is not resumable even with its own bundle on disk.
     let (completed_id, completed_dir, completed_adapter) =
         submit_real_training_job(app.clone(), &project_id, &settings.data_dir).await;
-    claim_training_job(&app, &completed_id).await;
+    let completed_claim = claim_training_job(&app, &completed_id).await;
     stage_trained_adapter(&completed_dir, &completed_adapter);
     let stem = completed_adapter
         .file_stem()
@@ -8272,14 +8307,17 @@ async fn training_retry_resume_is_refused_when_there_is_nothing_to_resume() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{completed_id}/progress"),
-        json!({
-            "status": "completed",
-            "stage": "completed",
-            "progress": 1,
-            "message": "Trained LoRA saved.",
-            "workerId": TEST_TRAINING_WORKER_ID,
-            "result": { "outputPath": completed_adapter.display().to_string() }
-        }),
+        with_attempt_claim(
+            json!({
+                "status": "completed",
+                "stage": "completed",
+                "progress": 1,
+                "message": "Trained LoRA saved.",
+                "workerId": TEST_TRAINING_WORKER_ID,
+                "result": { "outputPath": completed_adapter.display().to_string() }
+            }),
+            &completed_claim,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -8546,4 +8584,1778 @@ async fn canceling_parquet_validation_cannot_commit_a_dataset() {
     assert_eq!(current["version"], fixture.payload["datasetVersion"]);
     assert_eq!(current["items"], json!([]));
     assert!(fixture.staged_path.is_file());
+}
+
+/// Seed a complete MiniMax-H3-Image bf16 install (the upstream snapshot's DiT, image VAE and
+/// tokenizer, and MiniMax-H3's bf16 text encoder) under `data_dir`, at the shipped catalog pins.
+fn seed_minimax_h3_image_bf16_install(data_dir: &std::path::Path) {
+    let touch = |path: std::path::PathBuf| {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("parent dir");
+        std::fs::write(path, b"{}").expect("write marker");
+    };
+    let root = seed_hf_snapshot(
+        data_dir,
+        "MiniMaxAI/MiniMax-H3-Image",
+        "492fd8c4eca666f1085f57e30738c1e0d86b3439",
+    );
+    // Every selector of every member needs an installed file: a portable job binds each member's
+    // file closure from the pinned snapshot, and a member with an unmatched selector is refused
+    // as incomplete.
+    for file in [
+        "transformer_diffusers/config.json",
+        "pdd_fused_heads.safetensors",
+        "vae_diffusers/config.json",
+        "tokenizer/tokenizer.json",
+        "processor/processor_config.json",
+    ] {
+        touch(root.join(file));
+    }
+    let text_encoder = seed_hf_snapshot(
+        data_dir,
+        "MiniMaxAI/MiniMax-H3",
+        "939557dc319dd91227e30195a763f272ba7f8765",
+    );
+    touch(text_encoder.join("text_encoder").join("config.json"));
+}
+
+fn minimax_h3_image_training_target(id: &str) -> sceneworks_core::training::TrainingTarget {
+    crate::builtin_training_targets()
+        .targets
+        .into_iter()
+        .find(|target| target.id == id)
+        .unwrap_or_else(|| panic!("{id} ships"))
+}
+
+/// SW-7103 (E19/E20): a MiniMax-H3-Image run is gated on an installed tier (the worker's own tier
+/// resolution, so the gate and the trainer agree), refuses an explicit tier that is not installed,
+/// requires the community-licence acceptance, and its adapter's library entry records the
+/// `minimax-h3-image` family Image Studio's `loraCompatibility` admits, the base and the licence.
+#[tokio::test]
+async fn minimax_h3_image_real_training_needs_an_installed_tier_and_records_the_family() {
+    let _env = isolate_hf_cache();
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let app = create_app(settings.clone()).expect("app creates");
+    let (_, project) =
+        crate::tests::support::create_project_with_request(app.clone(), &"H3 Training", request)
+            .await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let assets = upload_distinct_assets(&app, &project_id, "Portrait", 1).await;
+    let (_, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "H3 set",
+            "items": [{ "assetId": assets[0], "caption": { "text": "h3style portrait" } }]
+        }),
+    )
+    .await;
+    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+    let target = minimax_h3_image_training_target("minimax_h3_image_lora");
+    let jobs_path = format!("/api/v1/projects/{project_id}/training/jobs");
+    let body = |base_tier: Option<&str>, acknowledged: bool, dry_run: bool| {
+        let mut config = serde_json::to_value(&target.defaults).expect("defaults serialize");
+        if let Some(tier) = base_tier {
+            config["advanced"]["baseTier"] = json!(tier);
+        }
+        json!({
+            "targetId": target.id,
+            "datasetId": dataset_id,
+            "config": config,
+            "outputName": "H3 Style",
+            "dryRun": dry_run,
+            "licenseAcknowledged": acknowledged
+        })
+    };
+
+    // A dry run needs no install and records what the adapter's library entry will carry.
+    let (status, dry) = request(app.clone(), "POST", &jobs_path, body(None, true, true)).await;
+    assert_eq!(status, StatusCode::CREATED, "{dry}");
+    assert_eq!(
+        dry["payload"]["plan"]["target"]["kernel"],
+        "minimax_h3_image_lora"
+    );
+    assert_eq!(dry["payload"]["plan"]["config"]["resolution"], json!(2048));
+    let entry = &dry["payload"]["manifestEntry"];
+    assert_eq!(entry["family"], "minimax-h3-image");
+    assert_eq!(entry["baseModel"], "minimax_h3_image");
+    assert_eq!(
+        entry["license"],
+        json!(sceneworks_core::training::MINIMAX_H3_IMAGE_LICENSE)
+    );
+    assert!(
+        entry.get("trainingMode").is_none(),
+        "a T2I adapter: {entry}"
+    );
+
+    // The licence gate binds a real run.
+    let (status, refused) =
+        request(app.clone(), "POST", &jobs_path, body(None, false, false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["code"], json!("license_acknowledgment_required"));
+
+    // Nothing installed: refused before a job exists.
+    let (status, refused) = request(app.clone(), "POST", &jobs_path, body(None, true, false)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(
+        refused["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("installed tier"),
+        "{refused}"
+    );
+
+    seed_minimax_h3_image_bf16_install(&settings.data_dir);
+    // An explicit packed tier that is not installed (q4 is not published) is refused by name.
+    let (status, refused) = request(
+        app.clone(),
+        "POST",
+        &jobs_path,
+        body(Some("q4"), true, false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(
+        refused["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("q4"),
+        "{refused}"
+    );
+    // A malformed tier is a field error on the typed route.
+    let (status, refused) = request(
+        app.clone(),
+        "POST",
+        &jobs_path,
+        body(Some("q2"), true, false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    // The installed bf16 tier (auto or named) queues a real run on every host: both native
+    // backends register the trainer.
+    for tier in [None, Some("bf16")] {
+        let (status, job) = request(app.clone(), "POST", &jobs_path, body(tier, true, false)).await;
+        assert_eq!(status, StatusCode::CREATED, "{tier:?}: {job}");
+        assert_eq!(
+            job["payload"]["manifestEntry"]["family"],
+            "minimax-h3-image"
+        );
+    }
+}
+
+/// Seed a complete MiniMax-H3-Image q4 install WITHOUT the bf16 DiT: the upstream snapshot's
+/// tier-agnostic image VAE, tokenizer and processor, the re-host's `q4/transformer_diffusers/`, and
+/// MiniMax-H3's q4 text encoder, at the shipped catalog pins.
+fn seed_minimax_h3_image_q4_only_install(data_dir: &std::path::Path) -> std::path::PathBuf {
+    let touch = |path: std::path::PathBuf| {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("parent dir");
+        std::fs::write(path, b"{}").expect("write marker");
+    };
+    let root = seed_hf_snapshot(
+        data_dir,
+        "MiniMaxAI/MiniMax-H3-Image",
+        "492fd8c4eca666f1085f57e30738c1e0d86b3439",
+    );
+    for file in [
+        "vae_diffusers/config.json",
+        "tokenizer/tokenizer.json",
+        "processor/processor_config.json",
+    ] {
+        touch(root.join(file));
+    }
+    let rehost = seed_hf_snapshot(
+        data_dir,
+        "SceneWorks/minimax-h3-image-mlx",
+        "6f62669b919bccdbf51b08c696fbb84542000a87",
+    );
+    touch(rehost.join("q4/transformer_diffusers/config.json"));
+    // The q4 text encoder's rehost is platform-split (MLX-affine on macOS, the Candle-native GGML
+    // tier elsewhere), so take this OS's row from the shipped entry rather than naming one.
+    let os = std::env::consts::OS;
+    let entry = sceneworks_core::builtin_manifests::builtin_model_entry("minimax_h3_image")
+        .expect("minimax_h3_image is registered");
+    let row = entry["downloads"]
+        .as_array()
+        .and_then(|rows| {
+            rows.iter().find(|row| {
+                row["componentId"] == "text_encoder"
+                    && row["variant"] == "q4"
+                    && row["platforms"]
+                        .as_array()
+                        .is_none_or(|platforms| platforms.iter().any(|p| p == os))
+            })
+        })
+        .expect("a q4 text encoder row installs on this OS");
+    let text_encoder = seed_hf_snapshot(
+        data_dir,
+        row["repo"].as_str().expect("repo"),
+        row["revision"].as_str().expect("revision"),
+    );
+    touch(text_encoder.join("q4/text_encoder/config.json"));
+    rehost.join("q4")
+}
+
+/// SW-7103 review: a run over a packed tier freezes that tier into the plan — `advanced.baseTier`
+/// and its directory as `target.baseModelPath` — so portable admission binds and verifies the q4
+/// sources the trainer loads. With only q4 installed (no bf16 DiT), an `auto` run is admitted and
+/// trains q4; before the fix admission bound the bf16 snapshot and refused the run.
+#[tokio::test]
+async fn minimax_h3_image_training_freezes_the_installed_packed_tier_into_the_plan() {
+    let _env = isolate_hf_cache();
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let (app, state) = crate::create_app_with_state(settings.clone()).expect("app creates");
+    let (_, project) =
+        crate::tests::support::create_project_with_request(app.clone(), &"H3 q4", request).await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let assets = upload_distinct_assets(&app, &project_id, "Portrait", 1).await;
+    let (_, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "H3 set",
+            "items": [{ "assetId": assets[0], "caption": { "text": "h3style portrait" } }]
+        }),
+    )
+    .await;
+    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+    let target = minimax_h3_image_training_target("minimax_h3_image_lora");
+    let tier_dir = seed_minimax_h3_image_q4_only_install(&settings.data_dir);
+    // The trainer's directory is verified against the pinned publisher ledger of the q4 row, so
+    // that ledger names the seeded bytes; every other repository keeps the offline fixture ledger.
+    *state.test_hooks.pinned_metadata_override.lock() = Some(std::sync::Arc::new(
+        |repo: &str, revision: &str, selectors: &[String]| {
+            if repo == "SceneWorks/minimax-h3-image-mlx" {
+                return vec![
+                    sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile {
+                        relative_path: "q4/transformer_diffusers/config.json".into(),
+                        size_bytes: 2,
+                        sha256: format!("sha256:{}", sceneworks_core::hashing::sha256_bytes(b"{}")),
+                    },
+                ];
+            }
+            crate::portable_admission::test_network::offline_pinned_files(repo, revision, selectors)
+                .expect("offline ledger")
+        },
+    ));
+    let jobs_path = format!("/api/v1/projects/{project_id}/training/jobs");
+    for base_tier in [None, Some("q4")] {
+        let mut config = serde_json::to_value(&target.defaults).expect("defaults serialize");
+        if let Some(tier) = base_tier {
+            config["advanced"]["baseTier"] = json!(tier);
+        }
+        let (status, job) = request(
+            app.clone(),
+            "POST",
+            &jobs_path,
+            json!({
+                "targetId": target.id,
+                "datasetId": dataset_id,
+                "config": config,
+                "outputName": "H3 Style",
+                "dryRun": false,
+                "licenseAcknowledged": true
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{base_tier:?}: {job}");
+        // The public snapshot redacts host paths; read the stored plan.
+        let stored = state
+            .jobs_store
+            .get_job(job["id"].as_str().unwrap())
+            .expect("job reads");
+        let plan = &stored.payload["plan"];
+        assert_eq!(plan["config"]["advanced"]["baseTier"], "q4", "{plan}");
+        // The worker's portable guard accepts the admitted q4 base before the trainer runs.
+        let binding = state
+            .jobs_store
+            .portable_model_binding(&stored.id)
+            .expect("binding reads")
+            .expect("the run is bound");
+        assert_eq!(
+            crate::tests::minimax_h3_image_jobs::assert_worker_guard_accepts(
+                &stored.job_type,
+                &stored.payload,
+                &binding,
+                "minimax_h3_image"
+            ),
+            "q4"
+        );
+        assert_eq!(
+            std::fs::canonicalize(plan["target"]["baseModelPath"].as_str().unwrap()).unwrap(),
+            std::fs::canonicalize(&tier_dir).unwrap(),
+            "{plan}"
+        );
+    }
+}
+
+/// SW-7103: an H3-Image edit-pair dataset trains on the edit target with its ordered references
+/// (up to the model's 16), recorded as an edit adapter; a 17th reference is refused naming the cap,
+/// and the T2I target refuses an edit dataset.
+#[tokio::test]
+async fn minimax_h3_image_edit_dataset_trains_up_to_sixteen_ordered_references() {
+    let _env = isolate_hf_cache();
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let app = create_app(test_settings(&temp_dir)).expect("app creates");
+    let (_, project) = crate::tests::support::create_project_with_request(
+        app.clone(),
+        &"H3 Edit Training",
+        request,
+    )
+    .await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let targets = upload_distinct_assets(&app, &project_id, "Target", 1).await;
+    let refs = upload_distinct_assets(&app, &project_id, "Ref", 17).await;
+    let datasets_path = format!("/api/v1/projects/{project_id}/training/datasets");
+    let dataset_for = |name: &str, references: &[String]| {
+        json!({
+            "name": name,
+            "items": [{
+                "assetId": targets[0],
+                "caption": { "text": "Put the hat from <Picture 2> on the person in <Picture 1>" },
+                "references": references
+                    .iter()
+                    .map(|id| json!({ "assetId": id }))
+                    .collect::<Vec<_>>()
+            }]
+        })
+    };
+    let jobs_path = format!("/api/v1/projects/{project_id}/training/jobs");
+    let edit = minimax_h3_image_training_target("minimax_h3_image_edit_lora");
+    let t2i = minimax_h3_image_training_target("minimax_h3_image_lora");
+    let submit = |target: &sceneworks_core::training::TrainingTarget, dataset_id: &str| {
+        json!({
+            "targetId": target.id,
+            "datasetId": dataset_id,
+            "config": target.defaults,
+            "outputName": "H3 Edit",
+            "dryRun": true
+        })
+    };
+
+    let (status, dataset) = request(
+        app.clone(),
+        "POST",
+        &datasets_path,
+        dataset_for("Sixteen", &refs[..16]),
+    )
+    .await;
+    assert!(status.is_success(), "{dataset}");
+    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+    let (status, job) = request(app.clone(), "POST", &jobs_path, submit(&edit, &dataset_id)).await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let plan = &job["payload"]["plan"];
+    assert_eq!(plan["target"]["kernel"], "minimax_h3_image_edit_lora");
+    assert_eq!(
+        plan["dataset"]["items"][0]["referenceImagePaths"]
+            .as_array()
+            .map(Vec::len),
+        Some(16)
+    );
+    assert_eq!(job["payload"]["manifestEntry"]["trainingMode"], "edit");
+    assert_eq!(
+        job["payload"]["manifestEntry"]["family"],
+        "minimax-h3-image"
+    );
+    // The T2I target refuses an edit dataset.
+    let (status, refused) =
+        request(app.clone(), "POST", &jobs_path, submit(&t2i, &dataset_id)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+
+    // Seventeen references exceed the model's cap.
+    let (status, dataset) = request(
+        app.clone(),
+        "POST",
+        &datasets_path,
+        dataset_for("Seventeen", &refs),
+    )
+    .await;
+    if status.is_success() {
+        let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+        let (status, refused) =
+            request(app.clone(), "POST", &jobs_path, submit(&edit, &dataset_id)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert!(
+            refused["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("16"),
+            "{refused}"
+        );
+    } else {
+        // The dataset store's ceiling is the largest target cap (16), so it refuses first.
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{dataset}");
+        assert!(
+            dataset["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("16"),
+            "{dataset}"
+        );
+    }
+}
+
+/// SW-7421 (MMA-5, E4, D8): HTTP submit endpoints for `DatasetBatchDescribe` and `TrainingCaption`
+/// evaluate `evaluate_submit_memory_warning` before binding capture and persist `memoryWarning` on
+/// the created job when host capacity is below the cell's minimum (and omit it when capacity fits).
+#[tokio::test]
+async fn training_dataset_batch_describe_and_caption_submit_persist_memory_warning() {
+    use sceneworks_core::loop_utility::{CAPTIONER, MODEL_ID, MODEL_REPO};
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let hub_root = settings.data_dir.join("hf-cache").join("hub");
+    std::fs::create_dir_all(&hub_root).expect("hub dir creates");
+
+    let entry = Value::Object(
+        sceneworks_core::builtin_manifests::builtin_model_entry(MODEL_ID)
+            .expect("loop builtin entry")
+            .clone(),
+    );
+    let downloads = entry["downloads"].as_array().expect("loop downloads array");
+    let expected_loop_min_gib: u64 = if cfg!(target_os = "macos") { 20 } else { 10 };
+
+    // 1. Below-minimum capacity (4 GiB) -> both HTTP submit routes return 201 with submit warning.
+    {
+        let _env = sceneworks_core::test_env::EnvVars::set_os(&[
+            ("HF_HUB_CACHE", Some(hub_root.as_os_str())),
+            ("HUGGINGFACE_HUB_CACHE", None),
+            ("HF_HOME", None),
+            (
+                "SCENEWORKS_MLX_MEMORY_CAP_GB",
+                Some(std::ffi::OsStr::new("4")),
+            ),
+            (
+                "SCENEWORKS_CUDA_VRAM_CAP_GB",
+                Some(std::ffi::OsStr::new("4")),
+            ),
+        ]);
+        for row in downloads {
+            if row.get("variant").and_then(Value::as_str) != Some("q4") {
+                continue;
+            }
+            let repo = row
+                .get("repo")
+                .and_then(Value::as_str)
+                .unwrap_or(MODEL_REPO);
+            let Some(revision) = row.get("revision").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(files) = row.get("files").and_then(Value::as_array) else {
+                continue;
+            };
+            let repo_hub = crate::huggingface_repo_cache_path(&settings.data_dir, repo)
+                .expect("loop repo cache path");
+            let snapshot = repo_hub.join("snapshots").join(revision);
+            for file in files {
+                let path = snapshot.join(file.as_str().expect("file string"));
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).expect("parent creates");
+                }
+                std::fs::write(&path, "fixture").expect("fixture writes");
+            }
+        }
+
+        let app = create_app(settings.clone()).expect("app creates");
+        let (_, project) = crate::tests::support::create_project_with_request(
+            app.clone(),
+            &"Submit Warning Project",
+            request,
+        )
+        .await;
+        let project_id = project["id"].as_str().expect("project id").to_owned();
+        let (status, asset) = request_multipart_upload(
+            app.clone(),
+            &format!("/api/v1/projects/{project_id}/assets"),
+            "sample.png",
+            "image/png",
+            b"png-bytes",
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{asset}");
+        let asset_id = asset["id"].as_str().expect("asset id").to_owned();
+        let (status, dataset) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/projects/{project_id}/training/datasets"),
+            json!({
+                "name": "Warn Set",
+                "items": [{ "assetId": asset_id }]
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{dataset}");
+        let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+
+        let describe_route = format!(
+            "/api/v1/projects/{project_id}/training/datasets/{dataset_id}/batch-describe-jobs"
+        );
+        let caption_route =
+            format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}/caption-jobs");
+
+        let (status, describe_job) = request(
+            app.clone(),
+            "POST",
+            &describe_route,
+            json!({
+                "model": MODEL_REPO,
+                "variant": "q4"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{describe_job}");
+        assert_eq!(
+            describe_job["memoryWarning"]["phase"], "submit",
+            "{describe_job}"
+        );
+        assert_eq!(
+            describe_job["memoryWarning"]["minimumBytes"],
+            json!(expected_loop_min_gib * GIB),
+            "{describe_job}"
+        );
+        assert_eq!(
+            describe_job["memoryWarning"]["basis"], "floor",
+            "{describe_job}"
+        );
+
+        let (status, caption_job) = request(
+            app.clone(),
+            "POST",
+            &caption_route,
+            json!({
+                "captioner": CAPTIONER,
+                "modelNameOrPath": MODEL_REPO,
+                "variant": "q4"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{caption_job}");
+        assert_eq!(
+            caption_job["memoryWarning"]["phase"], "submit",
+            "{caption_job}"
+        );
+        assert_eq!(
+            caption_job["memoryWarning"]["minimumBytes"],
+            json!(expected_loop_min_gib * GIB),
+            "{caption_job}"
+        );
+        assert_eq!(
+            caption_job["memoryWarning"]["basis"], "floor",
+            "{caption_job}"
+        );
+
+        // 2. Above-minimum capacity (128 GiB) -> neither endpoint emits a warning.
+        drop(_env);
+        let _high_env = sceneworks_core::test_env::EnvVars::set_os(&[
+            ("HF_HUB_CACHE", Some(hub_root.as_os_str())),
+            ("HUGGINGFACE_HUB_CACHE", None),
+            ("HF_HOME", None),
+            (
+                "SCENEWORKS_MLX_MEMORY_CAP_GB",
+                Some(std::ffi::OsStr::new("128")),
+            ),
+            (
+                "SCENEWORKS_CUDA_VRAM_CAP_GB",
+                Some(std::ffi::OsStr::new("128")),
+            ),
+        ]);
+
+        let (status, describe_ok) = request(
+            app.clone(),
+            "POST",
+            &describe_route,
+            json!({
+                "model": MODEL_REPO,
+                "variant": "q4"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{describe_ok}");
+        assert!(
+            describe_ok.get("memoryWarning").is_none_or(Value::is_null),
+            "expected no memoryWarning at 128 GiB, got {describe_ok}"
+        );
+
+        let (status, caption_ok) = request(
+            app.clone(),
+            "POST",
+            &caption_route,
+            json!({
+                "captioner": CAPTIONER,
+                "modelNameOrPath": MODEL_REPO,
+                "variant": "q4"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{caption_ok}");
+        assert!(
+            caption_ok.get("memoryWarning").is_none_or(Value::is_null),
+            "expected no memoryWarning at 128 GiB, got {caption_ok}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn sw7423_dataset_subject_mask_and_upscale_http_submit_persist_memory_warning() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let hf_hub = temp_dir.path().join("hf-hub");
+    std::fs::create_dir_all(&hf_hub).expect("create isolated hf hub dir");
+
+    // Hold the shared env lock while pinning HF_HUB_CACHE to an isolated temp dir and pinning
+    // both MLX and CUDA capacity caps so this test is deterministic across macOS, Linux, Windows.
+    let _low_cap_env = sceneworks_core::test_env::EnvVars::set_os(&[
+        ("HF_HUB_CACHE", Some(hf_hub.as_os_str())),
+        ("HUGGINGFACE_HUB_CACHE", None),
+        ("HF_HOME", None),
+        ("SCENEWORKS_MLX_MEMORY_CAP_GB", Some("0.25".as_ref())),
+        ("SCENEWORKS_CUDA_VRAM_CAP_GB", Some("2.25".as_ref())),
+    ]);
+
+    let settings = test_settings(&temp_dir);
+    for (repo, rev, files) in [
+        (
+            "SceneWorks/sam3-mlx",
+            "3ed10b164a755c00b1a4d671dde95719c127e1a7",
+            &["model.safetensors", "tokenizer.json"][..],
+        ),
+        (
+            "SceneWorks/real-esrgan-onnx",
+            "09f741bac80a246b407da3ee902bf5f3291b602f",
+            &["real_esrgan_x2.onnx", "real_esrgan_x4.onnx"][..],
+        ),
+    ] {
+        let snapshot = huggingface_repo_cache_path(&settings.data_dir, repo)
+            .expect("hf repo cache path")
+            .join("snapshots")
+            .join(rev);
+        std::fs::create_dir_all(&snapshot).expect("create snapshot dir");
+        for file in files {
+            std::fs::write(snapshot.join(file), b"fixture").expect("write fixture file");
+        }
+    }
+
+    let app = create_app(settings).expect("app creates");
+    let (_, project) =
+        crate::tests::support::create_project(app.clone(), &"Dataset Warning Project").await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+
+    let (status, upload) = request_multipart_upload(
+        app.clone(),
+        &format!("/api/v1/projects/{project_id}/training/uploads"),
+        "sample.png",
+        "image/png",
+        PNG_32X32,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{upload}");
+    let staged_path = upload["file"]["path"]
+        .as_str()
+        .expect("staged path")
+        .to_owned();
+
+    let (status, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "Warning set",
+            "items": [{ "path": staged_path, "displayName": "sample.png" }]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{dataset}");
+    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+    let item_id = dataset["items"][0]["id"]
+        .as_str()
+        .expect("item id")
+        .to_owned();
+    let base = format!("/api/v1/projects/{project_id}/training/datasets/{dataset_id}");
+
+    // 1. DatasetSubjectMask below capacity -> accepted with persisted Submit memoryWarning.
+    let (status, mask_job) = request(
+        app.clone(),
+        "POST",
+        &format!("{base}/subject-mask-jobs"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{mask_job}");
+    assert_eq!(mask_job["type"], "dataset_subject_mask");
+    assert_eq!(
+        mask_job["memoryWarning"]["phase"], "submit",
+        "DatasetSubjectMask must emit a submit-phase memoryWarning below capacity: {mask_job}"
+    );
+    assert!(
+        mask_job["memoryWarning"]["minimumBytes"].as_u64().unwrap()
+            > mask_job["memoryWarning"]["budgetBytes"].as_u64().unwrap()
+    );
+    assert!(mask_job["payload"].get("memoryWarning").is_none());
+
+    // 2. DatasetUpscale below capacity -> accepted with persisted Submit memoryWarning.
+    let (status, upscale_job) = request(
+        app.clone(),
+        "POST",
+        &format!("{base}/upscale-jobs"),
+        json!({ "factor": 4, "itemIds": [item_id] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{upscale_job}");
+    assert_eq!(upscale_job["type"], "dataset_upscale");
+    assert_eq!(
+        upscale_job["memoryWarning"]["phase"], "submit",
+        "DatasetUpscale must emit a submit-phase memoryWarning below capacity: {upscale_job}"
+    );
+    assert!(
+        upscale_job["memoryWarning"]["minimumBytes"]
+            .as_u64()
+            .unwrap()
+            > upscale_job["memoryWarning"]["budgetBytes"]
+                .as_u64()
+                .unwrap()
+    );
+    assert!(upscale_job["payload"].get("memoryWarning").is_none());
+
+    drop(_low_cap_env);
+
+    // Negative control: ample capacity -> neither endpoint attaches a memoryWarning.
+    let _high_cap_env = sceneworks_core::test_env::EnvVars::set_os(&[
+        ("HF_HUB_CACHE", Some(hf_hub.as_os_str())),
+        ("HUGGINGFACE_HUB_CACHE", None),
+        ("HF_HOME", None),
+        ("SCENEWORKS_MLX_MEMORY_CAP_GB", Some("64".as_ref())),
+        ("SCENEWORKS_CUDA_VRAM_CAP_GB", Some("64".as_ref())),
+    ]);
+    let (status, mask_ok) = request(
+        app.clone(),
+        "POST",
+        &format!("{base}/subject-mask-jobs"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{mask_ok}");
+    assert!(
+        mask_ok["memoryWarning"].is_null(),
+        "ample capacity must not warn on DatasetSubjectMask: {mask_ok}"
+    );
+
+    let (status, upscale_ok) = request(
+        app.clone(),
+        "POST",
+        &format!("{base}/upscale-jobs"),
+        json!({ "factor": 4, "itemIds": [item_id] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{upscale_ok}");
+    assert!(
+        upscale_ok["memoryWarning"].is_null(),
+        "ample capacity must not warn on DatasetUpscale: {upscale_ok}"
+    );
+}
+
+/// SW-7436 (OPT-9 / B2): explicit QLoRA opt-in resolves installed packed Q8/Q4 tiers strictly
+/// through the OS-matched catalog repo (never crossing `-mlx` <-> `-candle`) and verifies full
+/// family tier completeness before admitting, while default (non-QLoRA) checks still require
+/// dense `bf16`.
+#[test]
+fn sw7436_resolve_qlora_packed_base_dir_selects_q8_or_q4_only_on_explicit_opt_in() {
+    let _env = isolate_hf_cache();
+    let temp = tempfile::tempdir().expect("tempdir");
+    let data_dir = temp.path();
+
+    let targets = sceneworks_core::training::builtin_training_targets().targets;
+    let find_target = |id: &str| {
+        targets
+            .iter()
+            .find(|t| t.id == id)
+            .unwrap_or_else(|| panic!("missing target {id}"))
+            .clone()
+    };
+    let seed_diffusers_tier = |dir: &std::path::Path| {
+        std::fs::create_dir_all(dir.join("transformer")).unwrap();
+        std::fs::create_dir_all(dir.join("text_encoder")).unwrap();
+        std::fs::create_dir_all(dir.join("vae")).unwrap();
+    };
+
+    // 1. Split-repo Qwen-Image-2.1: platform-strict lookup (no cross-backend fallback) + full
+    //    component completeness check (transformer + text_encoder + vae).
+    let qwen_target = find_target("qwen_image_2_1_lora");
+    let qwen_mlx_snap = seed_hf_snapshot(data_dir, "SceneWorks/qwen-image-2-1-mlx", "rev-mlx");
+    let qwen_mlx_q4 = qwen_mlx_snap.join("q4");
+    // Partial q4 (transformer only, missing text_encoder & vae) must be refused.
+    std::fs::create_dir_all(qwen_mlx_q4.join("transformer")).unwrap();
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            Some("q4"),
+            "macos"
+        ),
+        None,
+        "torn q4 tier missing text_encoder/vae must be refused"
+    );
+    // Complete MLX q4 resolves on macOS, NEVER on Windows/Linux (no cross-backend fallback).
+    seed_diffusers_tier(&qwen_mlx_q4);
+    assert_eq!(
+        training_base_model_status(data_dir, &qwen_target),
+        TrainingBaseStatus::TrainingTierMissing,
+        "default (non-QLoRA) Qwen-Image-2.1 check must still require dense bf16"
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            None,
+            "macos"
+        ),
+        Some(("q4", qwen_mlx_q4.clone()))
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            Some("q4"),
+            "macos"
+        ),
+        Some(("q4", qwen_mlx_q4))
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            Some("q8"),
+            "macos"
+        ),
+        None
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            Some("bf16"),
+            "macos"
+        ),
+        None
+    );
+    for off_mac in ["windows", "linux"] {
+        assert_eq!(
+            crate::training::resolve_qlora_packed_base_dir_for_os(
+                data_dir,
+                &qwen_target,
+                None,
+                off_mac
+            ),
+            None,
+            "{off_mac} must NEVER fall back to SceneWorks/qwen-image-2-1-mlx"
+        );
+    }
+    // Seed the Candle twin on disk: resolves on Windows/Linux and stays isolated from macOS.
+    let qwen_candle_snap =
+        seed_hf_snapshot(data_dir, "SceneWorks/qwen-image-2-1-candle", "rev-candle");
+    let qwen_candle_q8 = qwen_candle_snap.join("q8");
+    seed_diffusers_tier(&qwen_candle_q8);
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            Some("q8"),
+            "windows"
+        ),
+        Some(("q8", qwen_candle_q8.clone()))
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &qwen_target,
+            Some("q8"),
+            "macos"
+        ),
+        None,
+        "macos must NEVER fall back to SceneWorks/qwen-image-2-1-candle"
+    );
+
+    // 2. Candle GGML twin lookup off-Mac for tiered turnkeys (Krea, SD3.5, Wan2.2, LTX-2.3).
+    let krea_target = find_target("krea_2_raw_lora");
+    let krea_candle = seed_hf_snapshot(data_dir, "SceneWorks/krea-2-raw-candle", "rev-krea");
+    let krea_candle_q4 = krea_candle.join("q4");
+    std::fs::create_dir_all(krea_candle_q4.join("transformer")).unwrap();
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &krea_target,
+            Some("q4"),
+            "windows"
+        ),
+        None,
+        "krea q4 missing vae/text_encoder must be refused"
+    );
+    seed_diffusers_tier(&krea_candle_q4);
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &krea_target,
+            Some("q4"),
+            "windows"
+        ),
+        Some(("q4", krea_candle_q4))
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &krea_target,
+            Some("q4"),
+            "macos"
+        ),
+        None,
+        "macos krea must not read -candle twin"
+    );
+
+    let wan_target = find_target("wan_lora");
+    let wan_candle = seed_hf_snapshot(
+        data_dir,
+        "SceneWorks/wan2.2-ti2v-5b-candle-ggml",
+        "rev-wan-ggml",
+    );
+    let wan_candle_q4 = wan_candle.join("q4");
+    seed_diffusers_tier(&wan_candle_q4);
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &wan_target,
+            Some("q4"),
+            "linux"
+        ),
+        None,
+        "candle wan q4 missing tokenizer/ must be refused"
+    );
+    std::fs::create_dir_all(wan_candle_q4.join("tokenizer")).unwrap();
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &wan_target,
+            Some("q4"),
+            "linux"
+        ),
+        Some(("q4", wan_candle_q4))
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &wan_target,
+            Some("q4"),
+            "macos"
+        ),
+        None,
+        "macos wan must not read -candle-ggml twin"
+    );
+
+    // LTX-2.3 Q8 requires all 5 split-bundle files AND complete Gemma-3 co-requisite.
+    let ltx_target = find_target("ltx_video_lora");
+    let ltx_candle = seed_hf_snapshot(data_dir, "SceneWorks/ltx-2.3-candle", "rev-ltx-candle");
+    let ltx_q8 = ltx_candle.join("q8");
+    std::fs::create_dir_all(&ltx_q8).unwrap();
+    std::fs::write(ltx_q8.join("transformer.safetensors"), b"x").unwrap();
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &ltx_target,
+            Some("q8"),
+            "windows"
+        ),
+        None,
+        "ltx q8 with only transformer.safetensors must be refused"
+    );
+    for file in [
+        "quantize_config.json",
+        "connector.safetensors",
+        "vae_decoder.safetensors",
+        "vae_encoder.safetensors",
+    ] {
+        std::fs::write(ltx_q8.join(file), b"x").unwrap();
+    }
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &ltx_target,
+            Some("q8"),
+            "windows"
+        ),
+        None,
+        "ltx q8 without Gemma-3 co-requisite must be refused"
+    );
+    let gemma = ltx_candle.join("gemma");
+    std::fs::create_dir_all(&gemma).unwrap();
+    std::fs::write(gemma.join("config.json"), r#"{"model_type":"gemma3_text"}"#).unwrap();
+    std::fs::write(gemma.join("tokenizer.json"), r#"{"model":{"type":"BPE"}}"#).unwrap();
+    std::fs::write(
+        gemma.join("model.safetensors.index.json"),
+        r#"{"weight_map":{"model.embed_tokens.weight":"model-00001-of-00001.safetensors"}}"#,
+    )
+    .unwrap();
+    write_test_safetensors_with_keys(
+        &gemma.join("model-00001-of-00001.safetensors"),
+        &["model.embed_tokens.weight".to_owned()],
+    );
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir_for_os(
+            data_dir,
+            &ltx_target,
+            Some("q8"),
+            "windows"
+        ),
+        Some(("q8", ltx_q8))
+    );
+
+    // 3. Unsupported target (SDXL) never resolves a packed QLoRA base directory.
+    let sdxl_target = find_target("sdxl_lora");
+    assert_eq!(
+        crate::training::resolve_qlora_packed_base_dir(data_dir, &sdxl_target, None),
+        None
+    );
+}
+
+/// SW-7436 (OPT-9 / B1): an explicitly opted-in QLoRA submit freezes the resolved packed tier
+/// into `plan.config.advanced["baseTier"]` and binds that exact tier in
+/// `capture_portable_model_binding`, so the worker's portable source guard
+/// (`bound_runtime_variant_from_payload`) accepts the admitted packed tier without a `bf16`
+/// install on disk.
+#[tokio::test]
+async fn sw7436_qlora_submit_freezes_tier_into_portable_binding_and_worker_guard_accepts() {
+    let _env = isolate_hf_cache();
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let (app, state) = crate::create_app_with_state(settings.clone()).expect("app creates");
+    let (_, project) =
+        crate::tests::support::create_project_with_request(app.clone(), &"QLoRA B1", request).await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let assets = upload_distinct_assets(&app, &project_id, "Portrait", 1).await;
+    let (_, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "QLoRA set",
+            "items": [{ "assetId": assets[0], "caption": { "text": "portrait photo" } }]
+        }),
+    )
+    .await;
+    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+
+    let target = qwen_image_2_1_training_target();
+    let entry = sceneworks_core::builtin_manifests::builtin_model_entry("qwen_image_2_1")
+        .expect("qwen_image_2_1 builtin entry");
+    let os = std::env::consts::OS;
+    let q4_row = entry["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["variant"] == "q4"
+                && row["platforms"]
+                    .as_array()
+                    .is_some_and(|platforms| platforms.iter().any(|p| p == os))
+        })
+        .expect("OS-matched q4 row for qwen_image_2_1");
+    let q4_repo = q4_row["repo"].as_str().expect("q4 repo").to_owned();
+    let q4_rev = q4_row["revision"].as_str().expect("q4 revision").to_owned();
+
+    let rehost = seed_hf_snapshot(&settings.data_dir, &q4_repo, &q4_rev);
+    let q4_dir = rehost.join("q4");
+    for component in ["transformer", "text_encoder", "vae"] {
+        std::fs::create_dir_all(q4_dir.join(component)).unwrap();
+        std::fs::write(q4_dir.join(component).join("config.json"), b"{}").unwrap();
+    }
+
+    let expected_repo = q4_repo.clone();
+    *state.test_hooks.pinned_metadata_override.lock() = Some(std::sync::Arc::new(
+        move |repo: &str, revision: &str, selectors: &[String]| {
+            if repo == expected_repo {
+                let sha = format!("sha256:{}", sceneworks_core::hashing::sha256_bytes(b"{}"));
+                return ["text_encoder", "transformer", "vae"]
+                    .into_iter()
+                    .map(|component| {
+                        sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile {
+                            relative_path: format!("q4/{component}/config.json").into(),
+                            size_bytes: 2,
+                            sha256: sha.clone(),
+                        }
+                    })
+                    .collect();
+            }
+            crate::portable_admission::test_network::offline_pinned_files(repo, revision, selectors)
+                .expect("offline ledger")
+        },
+    ));
+
+    let jobs_path = format!("/api/v1/projects/{project_id}/training/jobs");
+    for requested_tier in [None, Some("q4")] {
+        let mut config = serde_json::to_value(&target.defaults).expect("defaults serialize");
+        config["advanced"]["qloraQuantizedBase"] = json!(true);
+        if let Some(tier) = requested_tier {
+            config["advanced"]["baseTier"] = json!(tier);
+        }
+        let (status, job) = request(
+            app.clone(),
+            "POST",
+            &jobs_path,
+            json!({
+                "targetId": target.id,
+                "datasetId": dataset_id,
+                "config": config,
+                "outputName": "QLoRA Qwen",
+                "dryRun": false,
+                "licenseAcknowledged": true
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{requested_tier:?}: {job}");
+        let stored = state
+            .jobs_store
+            .get_job(job["id"].as_str().unwrap())
+            .expect("job reads");
+        let plan = &stored.payload["plan"];
+        assert_eq!(
+            plan["config"]["advanced"]["baseTier"], "q4",
+            "resolved packed QLoRA tier must be frozen into plan.config.advanced.baseTier: {plan}"
+        );
+        assert_eq!(
+            std::fs::canonicalize(plan["target"]["baseModelPath"].as_str().unwrap()).unwrap(),
+            std::fs::canonicalize(&q4_dir).unwrap(),
+            "{plan}"
+        );
+        let binding = state
+            .jobs_store
+            .portable_model_binding(&stored.id)
+            .expect("binding reads")
+            .expect("QLoRA training job is bound");
+        assert_eq!(
+            crate::tests::minimax_h3_image_jobs::assert_worker_guard_accepts(
+                &stored.job_type,
+                &stored.payload,
+                &binding,
+                "qwen_image_2_1"
+            ),
+            "q4",
+            "worker source guard must accept the bound q4 tier for {requested_tier:?}"
+        );
+    }
+}
+
+/// Codex PR #3665 P1 finding (`#4891474646`): when QLoRA is enabled and a complete LTX-2.5 Q8
+/// bundle (`dev/q8/`) is installed, submission selects and freezes `baseTier = "q8"` into the
+/// portable binding (for both `auto` / omitted and explicit `q8`), and the worker source guard
+/// must honor `dev/q8` rather than requiring `q4` / `dev/q4`.
+#[tokio::test]
+async fn sw7436_ltx25_q8_qlora_submit_freezes_tier_into_portable_binding_and_worker_guard_accepts()
+{
+    let _env = isolate_hf_cache();
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let (app, state) = crate::create_app_with_state(settings.clone()).expect("app creates");
+    let (_, project) =
+        crate::tests::support::create_project_with_request(app.clone(), &"LTX25 Q8 QLoRA", request)
+            .await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let assets = upload_distinct_assets(&app, &project_id, "Scene", 1).await;
+    let (_, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "LTX-2.5 Q8 set",
+            "items": [{ "assetId": assets[0], "caption": { "text": "cinematic scene" } }]
+        }),
+    )
+    .await;
+    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+
+    let (_, registry) = request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
+    let target = registry["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|target| target["id"] == "ltx_2_5_video_lora")
+        .expect("ltx_2_5_video_lora target");
+    let entry = sceneworks_core::builtin_manifests::builtin_model_entry("ltx_2_5")
+        .expect("ltx_2_5 builtin entry");
+    let os = std::env::consts::OS;
+    let q8_row = entry["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["variant"] == "q8"
+                && row["platforms"]
+                    .as_array()
+                    .is_some_and(|platforms| platforms.iter().any(|p| p == os))
+        })
+        .expect("OS-matched q8 row for ltx_2_5");
+    let q8_repo = q8_row["repo"].as_str().expect("q8 repo").to_owned();
+    let q8_rev = q8_row["revision"].as_str().expect("q8 revision").to_owned();
+
+    let components = [
+        "audio_vae.safetensors",
+        "connector.safetensors",
+        "diffusion_vae_encoder.safetensors",
+        "duration_head.safetensors",
+        "spatial_upsampler.safetensors",
+        "split_model.json",
+        "temporal_upsampler.safetensors",
+        "text_encoder.safetensors",
+        "transformer.safetensors",
+        "vae_decoder.safetensors",
+        "vae_diffusion_decoder.safetensors",
+        "vae_encoder.safetensors",
+        "vocoder.safetensors",
+    ];
+    let rehost = seed_hf_snapshot(&settings.data_dir, &q8_repo, &q8_rev);
+    let dev_q8_dir = rehost.join(
+        sceneworks_core::training_paths::ltx25_training_tier_subdirectory_for("q8")
+            .expect("q8 subdir"),
+    );
+    std::fs::create_dir_all(&dev_q8_dir).unwrap();
+    for file in components {
+        std::fs::write(dev_q8_dir.join(file), b"{}").unwrap();
+    }
+
+    let expected_repo = q8_repo.clone();
+    *state.test_hooks.pinned_metadata_override.lock() = Some(std::sync::Arc::new(
+        move |repo: &str, revision: &str, selectors: &[String]| {
+            if repo == expected_repo {
+                let sha = format!("sha256:{}", sceneworks_core::hashing::sha256_bytes(b"{}"));
+                return components
+                    .into_iter()
+                    .map(|file| {
+                        sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile {
+                            relative_path: format!("dev/q8/{file}").into(),
+                            size_bytes: 2,
+                            sha256: sha.clone(),
+                        }
+                    })
+                    .collect();
+            }
+            crate::portable_admission::test_network::offline_pinned_files(repo, revision, selectors)
+                .expect("offline ledger")
+        },
+    ));
+
+    let jobs_path = format!("/api/v1/projects/{project_id}/training/jobs");
+    for requested_tier in [None, Some("q8")] {
+        let mut config = target["defaults"].clone();
+        config["advanced"]["qloraQuantizedBase"] = json!(true);
+        if let Some(tier) = requested_tier {
+            config["advanced"]["baseTier"] = json!(tier);
+        }
+        let (status, job) = request(
+            app.clone(),
+            "POST",
+            &jobs_path,
+            json!({
+                "targetId": "ltx_2_5_video_lora",
+                "datasetId": dataset_id,
+                "config": config,
+                "outputName": "QLoRA LTX-2.5 Q8",
+                "dryRun": false,
+                "licenseAcknowledged": true
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{requested_tier:?}: {job}");
+        let stored = state
+            .jobs_store
+            .get_job(job["id"].as_str().unwrap())
+            .expect("job reads");
+        let plan = &stored.payload["plan"];
+        assert_eq!(
+            plan["config"]["advanced"]["baseTier"], "q8",
+            "resolved LTX-2.5 Q8 QLoRA tier must be frozen into plan.config.advanced.baseTier: {plan}"
+        );
+        assert_eq!(
+            std::fs::canonicalize(plan["target"]["baseModelPath"].as_str().unwrap()).unwrap(),
+            std::fs::canonicalize(&dev_q8_dir).unwrap(),
+            "{plan}"
+        );
+        let binding = state
+            .jobs_store
+            .portable_model_binding(&stored.id)
+            .expect("binding reads")
+            .expect("LTX-2.5 Q8 QLoRA training job is bound");
+        assert_eq!(
+            crate::tests::minimax_h3_image_jobs::assert_worker_guard_accepts(
+                &stored.job_type,
+                &stored.payload,
+                &binding,
+                "ltx_2_5"
+            ),
+            "q8",
+            "worker source guard must accept the bound q8 tier for {requested_tier:?}"
+        );
+    }
+}
+
+/// SW-7436 (OPT-9 / B4): when `qloraQuantizedBase = true` and `baseTier` explicitly requests a
+/// packed tier (`"q4"` or `"q8"`) that is missing on disk, real-run submission must return
+/// `400 Bad Request` naming the missing packed tier even when dense `bf16` IS installed — never
+/// silently falling back to `bf16` or telling the user to install `bf16`.
+#[tokio::test]
+async fn sw7436_qlora_explicit_missing_packed_tier_refuses_without_bf16_fallback() {
+    let _env = isolate_hf_cache();
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let (app, _state) = crate::create_app_with_state(settings.clone()).expect("app creates");
+    let (_, project) =
+        crate::tests::support::create_project_with_request(app.clone(), &"QLoRA B4", request).await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let assets = upload_distinct_assets(&app, &project_id, "Portrait", 1).await;
+    let (_, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "QLoRA B4 set",
+            "items": [{ "assetId": assets[0], "caption": { "text": "portrait photo" } }]
+        }),
+    )
+    .await;
+    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+
+    // Seed dense bf16 (`Qwen/Qwen-Image-2.1`) so `training_base_model_status == Ready`, with NO q4.
+    let target = qwen_image_2_1_training_target();
+    let bf16_snap = seed_hf_snapshot(
+        &settings.data_dir,
+        target.base_model_repo.as_deref().unwrap(),
+        "rev-bf16",
+    );
+    std::fs::create_dir_all(bf16_snap.join("transformer")).unwrap();
+    std::fs::create_dir_all(bf16_snap.join("text_encoder")).unwrap();
+    std::fs::create_dir_all(bf16_snap.join("vae")).unwrap();
+    std::fs::write(bf16_snap.join("transformer/model.safetensors"), b"dense").unwrap();
+    assert_eq!(
+        training_base_model_status(&settings.data_dir, &target),
+        TrainingBaseStatus::Ready,
+        "precondition: dense bf16 base is installed and Ready"
+    );
+
+    // Pure message contract: explicit missing q4 refuses even on Ready, without asking for bf16.
+    let msg = crate::training::training_base_unavailable_message_with_qlora(
+        TrainingBaseStatus::Ready,
+        &target.base_model,
+        true,
+        Some("q4"),
+    )
+    .expect("missing explicit q4 must return refusal even when bf16 is Ready");
+    assert!(
+        msg.contains("q4") && msg.contains("qwen_image_2_1"),
+        "{msg}"
+    );
+    assert!(
+        !msg.contains("bf16"),
+        "must not mislead into installing bf16: {msg}"
+    );
+
+    // HTTP real-run submit with qloraQuantizedBase = true + baseTier = "q4" must return 400.
+    let mut config = serde_json::to_value(&target.defaults).expect("defaults serialize");
+    config["advanced"]["qloraQuantizedBase"] = json!(true);
+    config["advanced"]["baseTier"] = json!("q4");
+    let (status, body) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/jobs"),
+        json!({
+            "targetId": target.id,
+            "datasetId": dataset_id,
+            "config": config,
+            "outputName": "QLoRA Missing Q4",
+            "dryRun": false,
+            "licenseAcknowledged": true
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "missing explicit q4 tier with bf16 present must refuse with 400, not fall back: {body}"
+    );
+    let detail = body["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("q4") && detail.contains("qwen_image_2_1"),
+        "400 detail must name the missing requested tier: {detail}"
+    );
+    assert!(
+        !detail.contains("bf16"),
+        "400 detail must not mislead into installing bf16: {detail}"
+    );
+}
+
+#[tokio::test]
+async fn saved_ltx_clip_dry_run_freezes_catalog_inputs_without_an_encoder_install() {
+    use sceneworks_core::{
+        project_store::ProjectStore,
+        training_store::{
+            ExternalTrainingDatasetItemInput, TrainingDatasetCreateInput, TrainingDatasetItemInput,
+        },
+    };
+
+    let _env = isolate_hf_cache();
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let (app, state) = create_app_with_state(settings.clone()).unwrap();
+    let (_, project) = create_project_with_request(app.clone(), &"Catalog training", request).await;
+    let project_id = project["id"].as_str().unwrap();
+    let catalog = temporary.path().join("catalog");
+    std::fs::create_dir(&catalog).unwrap();
+    let clip = catalog.join("source.mp4");
+    // Materializer input for this metadata-only test; the dedicated native proof checks real MP4.
+    let bytes = b"\x00\x00\x00\x0cftypmp42";
+    std::fs::write(&clip, bytes).unwrap();
+    let profile =
+        json!({"target":"ltx25", "geometry":{"width":512,"height":512,"frames":9,"fps":24}});
+    let digest = sceneworks_core::hashing::sha256_bytes(bytes);
+    let item: TrainingDatasetItemInput = serde_json::from_value(json!({
+        "id":"clip", "caption":{"text":"a turning prism", "triggerWords":["prismtoken"]}
+    }))
+    .unwrap();
+    let create: TrainingDatasetCreateInput = serde_json::from_value(json!({
+        "name":"Verified clips", "modality":"video", "items":[{"id":"clip"}]
+    }))
+    .unwrap();
+    let store = ProjectStore::new(settings.data_dir.clone(), "test");
+    let (dataset, _) = store
+        .create_training_dataset_from_protected_source(
+            project_id,
+            create,
+            vec![ExternalTrainingDatasetItemInput {
+                item,
+                source_path: clip.clone(),
+                expected_content_hash: digest.clone(),
+                expected_width: 512,
+                expected_height: 512,
+                extra: serde_json::from_value(json!({"videoSource": {
+                    "catalogId":"catalog", "recordId":"clip", "profile": profile,
+                    "hasAudio":true, "selectedRange":{"frameCount":25}
+                }}))
+                .unwrap(),
+            }],
+            serde_json::from_value(json!({"catalogMaterialization": {
+                "contractVersion":1,"mode":"kept-local-videos","catalog":{"id":"catalog"},
+                "selectedRecordIds":["clip"],"videoProfile":profile
+            }}))
+            .unwrap(),
+            "ltx-dry-run",
+            &catalog,
+        )
+        .unwrap();
+    std::fs::remove_file(clip).unwrap();
+
+    let (_, registry) = request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
+    let target = registry["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|target| target["id"] == "ltx_2_5_video_lora")
+        .unwrap();
+    let (status, job) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/jobs"),
+        json!({"targetId":target["id"],"datasetId":dataset.id,"datasetVersion":dataset.version,
+            "config":target["defaults"],"outputName":"Dry run from saved clips","dryRun":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let job_id = job["id"].as_str().unwrap();
+    let payload = private_training_payload(&settings.data_dir, job_id);
+    let receipt = &payload["ltxClipPreparation"]["items"][0];
+    assert_eq!(receipt["mediaSha256"], digest);
+    assert_eq!(receipt["geometry"]["frames"], 9);
+    let item = &payload["plan"]["dataset"]["items"][0];
+    assert!(item["caption"].as_str().unwrap().contains("prismtoken"));
+    assert!(item["ltxPreparedBundlePath"].is_null());
+    assert!(
+        !sceneworks_core::training::ltx_clip::requests_audio_encoder(payload.as_object().unwrap())
+    );
+
+    let (_, root, _) = state
+        .project_store
+        .training_dataset_for_plan(project_id, &dataset.id)
+        .unwrap();
+    let media = root.join(&dataset.items[0].path);
+    let dataset_path = format!(
+        "/api/v1/projects/{project_id}/training/datasets/{}",
+        dataset.id
+    );
+    let (status, blocked) = request(app.clone(), "PATCH", &dataset_path, json!({"items":[]})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{blocked}");
+    assert!(media.is_file());
+
+    let cancel = |id: String| {
+        let app = app.clone();
+        async move { request(app, "POST", &format!("/api/v1/jobs/{id}/cancel"), json!({})).await }
+    };
+    let (status, canceled) = cancel(job_id.to_owned()).await;
+    assert_eq!(status, StatusCode::OK, "{canceled}");
+    for action in ["retry", "duplicate"] {
+        let body = if action == "retry" {
+            json!({"resume": false})
+        } else {
+            json!({"payloadChanges": {}})
+        };
+        let (status, replay) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{job_id}/{action}"),
+            body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{action}: {replay}");
+        let replay_id = replay["id"].as_str().unwrap();
+        if action == "retry" {
+            let retried = private_training_payload(&settings.data_dir, replay_id);
+            assert_eq!(retried["plan"]["config"]["advanced"]["resume"], false);
+            assert_eq!(retried["ltxClipPreparation"], payload["ltxClipPreparation"]);
+            assert_eq!(retried["plan"]["dataset"], payload["plan"]["dataset"]);
+        }
+        let (status, canceled) = cancel(replay_id.to_owned()).await;
+        assert_eq!(status, StatusCode::OK, "{canceled}");
+    }
+
+    let hook = std::sync::Arc::new(crate::test_hooks::BlockingIoTestHook::default());
+    *state
+        .test_hooks
+        .catalog_video_before_dataset_update_once
+        .lock() = Some(hook.clone());
+    let canceled_patch = tokio::spawn({
+        let app = app.clone();
+        let dataset_path = dataset_path.clone();
+        async move { request(app, "PATCH", &dataset_path, json!({"items":[]})).await }
+    });
+    tokio::time::timeout(Duration::from_secs(10), hook.wait_until_reached())
+        .await
+        .expect("PATCH reached its blocking dataset mutation");
+    canceled_patch.abort();
+    assert!(canceled_patch.await.unwrap_err().is_cancelled());
+    let workspace = std::path::PathBuf::from(project["path"].as_str().unwrap());
+    let lock =
+        crate::manifest::manifest_write_lock(&state, &workspace.join("training/.scope-transfer"));
+    let mutation_kept_lock = lock.try_lock().is_err();
+    hook.release();
+    tokio::time::timeout(Duration::from_secs(10), hook.wait_until_finished())
+        .await
+        .expect("detached PATCH finished its dataset mutation");
+    assert!(
+        mutation_kept_lock,
+        "the blocking mutation must still exclude new submissions"
+    );
+
+    let (status, removed) = request(app.clone(), "GET", &dataset_path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert!(removed["items"].as_array().unwrap().is_empty());
+    assert!(!media.exists());
+    for action in ["retry", "duplicate"] {
+        let (status, refused) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{job_id}/{action}"),
+            json!({"payloadChanges": {}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{action}: {refused}");
+        assert_eq!(refused["code"], "catalog_video_clip_unavailable");
+        assert_eq!(refused["context"]["datasetId"], dataset.id);
+        assert_eq!(refused["context"]["itemId"], "clip");
+    }
+    let (status, jobs) = request(app, "GET", "/api/v1/jobs", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{jobs}");
+    assert_eq!(jobs.as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn ideogram_46_raw_plans_refuse_extra_references_blank_instructions_and_wrong_base() {
+    use sceneworks_core::training::ideogram;
+
+    let payload = |kernel, base, caption, references| {
+        json!({"plan": {
+            "target": {"kernel": kernel, "baseModel": base},
+            "dataset": {"items": [{"imagePath": "images/target.png", "caption": caption,
+                                    "referenceImagePaths": references}]}
+        }})
+        .as_object()
+        .unwrap()
+        .clone()
+    };
+    let one = json!(["images/ref.png"]);
+    let two = json!(["images/ref.png", "images/extra.png"]);
+    for (caption, references, message) in [
+        ("change the color", two, "at most 1 reference"),
+        ("  ", one.clone(), "how to edit"),
+        ("change the color", json!([]), "no referenceImagePaths"),
+    ] {
+        let payload = payload(
+            ideogram::EDIT_KERNEL,
+            ideogram::BASE_ID,
+            caption,
+            references,
+        );
+        let error = crate::training::raw_training_payload_edit_shape_error(&payload).unwrap();
+        assert!(error.detail.contains(message), "{}", error.detail);
+    }
+    let valid = payload(
+        ideogram::EDIT_KERNEL,
+        ideogram::BASE_ID,
+        "change the color",
+        one.clone(),
+    );
+    assert!(crate::training::raw_training_payload_edit_shape_error(&valid).is_none());
+    let invalid = payload(
+        ideogram::EDIT_KERNEL,
+        "ideogram_4_turbo",
+        "change the color",
+        one,
+    );
+    assert!(crate::training::raw_training_payload_base_error(&invalid).is_some());
+}
+
+/// SW-7507 review: the Krea 2 ControlNet target now advertises only `adamw`, but a control job
+/// stored with an earlier choice (`adamw8bit` was the default) still retries and duplicates. The
+/// control trainer always ran AdamW, so the stored choice is upgraded rather than refused. A retry
+/// that newly requests a retired optimizer is still refused.
+#[tokio::test]
+async fn krea_control_job_stored_with_a_retired_optimizer_retries_and_duplicates_as_adamw() {
+    let _env = isolate_hf_cache();
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let app = create_app(settings.clone()).expect("app creates");
+    seed_pinned_training_base_fixture(&settings.data_dir, "krea_2_raw");
+    let (_, project) =
+        crate::tests::support::create_project_with_request(app.clone(), &"Control", request).await;
+    let project_id = project["id"].as_str().expect("project id").to_owned();
+    let (_, asset) = request_multipart_upload(
+        app.clone(),
+        &format!("/api/v1/projects/{project_id}/assets"),
+        "Pose.PNG",
+        "image/png",
+        b"png-bytes",
+    )
+    .await;
+    let asset_id = asset["id"].as_str().expect("asset id").to_owned();
+    let (_, dataset) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/datasets"),
+        json!({
+            "name": "Pose set",
+            "items": [{ "assetId": asset_id, "caption": { "text": "a dancer" } }]
+        }),
+    )
+    .await;
+    let dataset_id = dataset["id"].as_str().expect("dataset id").to_owned();
+    let (_, registry) = request(app.clone(), "GET", "/api/v1/training/targets", Value::Null).await;
+    let target = registry["targets"]
+        .as_array()
+        .expect("target list")
+        .iter()
+        .find(|target| target["id"] == "krea_2_control")
+        .expect("Krea 2 ControlNet target")
+        .clone();
+    let (status, submitted) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/projects/{project_id}/training/jobs"),
+        json!({
+            "targetId": "krea_2_control",
+            "datasetId": dataset_id,
+            "config": target["defaults"],
+            "outputName": "Pose Branch",
+            "dryRun": false
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{submitted}");
+    let submitted_id = submitted["id"].as_str().expect("job id").to_owned();
+    let (status, canceled) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{submitted_id}/cancel"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{canceled}");
+
+    // The job as stored before SW-7507: the same plan with the old default optimizer.
+    let jobs_store = sceneworks_core::jobs_store::JobsStore::new(settings.jobs_db_path.clone());
+    let submitted = jobs_store.get_job(&submitted_id).expect("stored job");
+    assert_eq!(submitted.job_type, crate::JobType::ControlTraining);
+    assert_eq!(
+        submitted.payload["plan"]["target"]["kernel"],
+        "krea_control"
+    );
+    let mut payload = submitted.payload.clone();
+    payload["plan"]["config"]["optimizer"] = json!("adamw8bit");
+    let old = jobs_store
+        .create_job(crate::CreateJob {
+            job_type: submitted.job_type.clone(),
+            project_id: submitted.project_id.clone(),
+            project_name: None,
+            payload,
+            requested_gpu: submitted.requested_gpu.clone(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+            memory_warning: None,
+        })
+        .expect("old job seeds");
+    let old_id = old.id.clone();
+
+    let (status, duplicate) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{old_id}/duplicate"),
+        json!({ "payloadChanges": {} }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{duplicate}");
+    let duplicate_id = duplicate["id"].as_str().expect("duplicate id").to_owned();
+    assert_eq!(
+        jobs_store.get_job(&duplicate_id).unwrap().payload["plan"]["config"]["optimizer"],
+        "adamw"
+    );
+    for id in [&duplicate_id, &old_id] {
+        let (status, canceled) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{id}/cancel"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{canceled}");
+    }
+
+    let mut requested_plan = old.payload["plan"].clone();
+    requested_plan["config"]["optimizer"] = json!("adam");
+    let (status, refused) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{old_id}/retry"),
+        json!({ "payloadChanges": { "plan": requested_plan } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused.to_string().contains("adam"), "{refused}");
+
+    let (status, retried) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{old_id}/retry"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{retried}");
+    let retried_id = retried["id"].as_str().expect("retried id");
+    assert_eq!(
+        jobs_store.get_job(retried_id).unwrap().payload["plan"]["config"]["optimizer"],
+        "adamw"
+    );
 }

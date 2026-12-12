@@ -165,12 +165,10 @@ fn quant_for_tier(tier: &str) -> Option<gen_core::Quant> {
 /// route registry. This deliberately parses the shipped manifest through the same typed helper as
 /// production; no Rust-source text or hand-maintained provider mirror participates.
 fn deferred_materialization_routes() -> std::collections::BTreeSet<String> {
-    let raw = include_str!("../../../config/manifests/builtin.models.jsonc");
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(raw))
-        .expect("builtin.models.jsonc parses");
-    crate::memory_route_registry::declared_mlx_deferred_routes(
-        manifest["models"].as_array().expect("models array"),
-    )
+    let models = sceneworks_core::registry::builtin_model_specs()
+        .map(|spec| spec.project(None))
+        .collect::<Vec<_>>();
+    crate::memory_route_registry::declared_mlx_deferred_routes(&models)
 }
 
 /// The resolved-artifact provenance for a subject, derived from the shipped binding that names its
@@ -232,15 +230,7 @@ fn production_spec(engine: &str, tier_dir: &std::path::Path, tier: &str) -> Load
     if let Some(quant) = quant {
         spec = spec.with_quant(quant);
     }
-    // `base.rs`'s `lens_native` arm additionally requires `lens` to be q4 and `lens_turbo` to be
-    // dense; its `qwen_native` arm accepts any tier. Neither arm fires unless the weights are a
-    // directory and the precision is bf16, which is true of every spec this harness builds.
-    let deferred = match engine {
-        "lens" => quant == Some(gen_core::Quant::Q4),
-        "lens_turbo" => quant.is_none(),
-        other => deferred_materialization_routes().contains(other),
-    };
-    if deferred {
+    if deferred_materialization_routes().contains(engine) {
         spec = spec.with_load_shape(gen_core::LoadShape::DeferredMaterialization);
     }
     spec
@@ -254,7 +244,6 @@ pub(crate) fn inputs(width: u32, height: u32) -> MlxRequestInputs {
         count: 1,
         mode: "text_to_image".to_owned(),
         overlay: None,
-        adapter_count: 0,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
@@ -263,6 +252,7 @@ pub(crate) fn inputs(width: u32, height: u32) -> MlxRequestInputs {
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes: 0,
     }
 }
 
@@ -404,8 +394,11 @@ fn c1_unmeasured_cell_engages_a_deep_rung_and_renders() {
                     Some(&entry),
                     shipped_provenance(engine, &tier, &revision),
                 );
-                let generator = crate::inference_runtime::load(engine, &spec)
-                    .map_err(|error| crate::WorkerError::InvalidPayload(error.to_string()))?;
+                let generator = crate::inference_runtime::load(engine, &spec).map_err(|error| {
+                    crate::provider_error(error, |error| {
+                        crate::WorkerError::InvalidPayload(error.to_string())
+                    })
+                })?;
                 let evaluation = crate::mlx_fit_gate::evaluate_request(
                     &*generator,
                     &plan,
@@ -532,9 +525,9 @@ fn c1_unmeasured_cell_engages_a_deep_rung_and_renders() {
 
     // Re-base the process-global high-water mark so the sampled peak is THIS render's, on top of
     // the already-resident weights, rather than the load's.
-    mlx_rs::memory::clear_cache();
-    mlx_rs::memory::reset_peak_memory();
-    let resident_before = mlx_rs::memory::get_active_memory() as u64;
+    crate::inference_runtime::mlx::clear_cache();
+    crate::inference_runtime::mlx::reset_peak_memory();
+    let resident_before = crate::inference_runtime::mlx::active_memory_bytes();
     let started = std::time::Instant::now();
     let image = match generator
         .generate(&request, &mut |_| {})
@@ -544,9 +537,9 @@ fn c1_unmeasured_cell_engages_a_deep_rung_and_renders() {
         other => panic!("expected images, got {other:?}"),
     };
     let elapsed = started.elapsed();
-    let observed_peak_bytes = mlx_rs::memory::get_peak_memory() as u64;
-    mlx_rs::memory::clear_cache();
-    let resident_after = mlx_rs::memory::get_active_memory() as u64;
+    let observed_peak_bytes = crate::inference_runtime::mlx::peak_memory_bytes();
+    crate::inference_runtime::mlx::clear_cache();
+    let resident_after = crate::inference_runtime::mlx::active_memory_bytes();
 
     let path = out_dir().join(format!(
         "c1-{engine}-{tier}-{width}x{height}-{}.png",
@@ -1147,8 +1140,12 @@ fn c5_fitted_curve_estimate_is_synthesized_and_admitted() {
                     Some(&entry),
                     shipped_provenance(MEASURED_ENGINE, MEASURED_TIER, &revision),
                 );
-                let generator = crate::inference_runtime::load(MEASURED_ENGINE, &spec)
-                    .map_err(|error| crate::WorkerError::InvalidPayload(error.to_string()))?;
+                let generator =
+                    crate::inference_runtime::load(MEASURED_ENGINE, &spec).map_err(|error| {
+                        crate::provider_error(error, |error| {
+                            crate::WorkerError::InvalidPayload(error.to_string())
+                        })
+                    })?;
                 crate::mlx_fit_gate::evaluate_request(
                     &*generator,
                     &plan,

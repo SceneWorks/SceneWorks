@@ -46,18 +46,18 @@ impl Ltx25TransformerVariant {
 pub(super) fn ltx25_transformer_variant(
     request: &VideoRequest,
 ) -> WorkerResult<Ltx25TransformerVariant> {
-    match request.advanced.get("transformerVariant") {
+    match request
+        .options()
+        .transformer_variant
+        .as_ref()
+        .map(|v| v.value.as_str())
+    {
         None => Ok(Ltx25TransformerVariant::Distilled),
-        Some(Value::String(value)) if value == "distilled" => {
-            Ok(Ltx25TransformerVariant::Distilled)
-        }
-        Some(Value::String(value)) if value == "dev" => Ok(Ltx25TransformerVariant::Dev),
-        Some(Value::String(value)) => Err(WorkerError::InvalidPayload(format!(
+        Some("distilled") => Ok(Ltx25TransformerVariant::Distilled),
+        Some("dev") => Ok(Ltx25TransformerVariant::Dev),
+        Some(value) => Err(WorkerError::InvalidPayload(format!(
             "unsupported LTX-2.5 transformerVariant {value:?}; choose \"distilled\" or \"dev\""
         ))),
-        Some(_) => Err(WorkerError::InvalidPayload(
-            "advanced.transformerVariant must be \"distilled\" or \"dev\" when present".to_owned(),
-        )),
     }
 }
 
@@ -130,16 +130,15 @@ pub(super) fn ltx25_generation_options(
     // its siblings: `ltx25_transformer_variant` is only ever consulted for `ltx_2_5`, so without
     // this entry a non-2.5 request carrying it selected nothing and was silently ignored while the
     // adjacent 2.5-only knobs failed closed.
-    const KEYS: [&str; 6] = [
-        "vaeDecoder",
-        "autoDuration",
-        "autoDurationMinSeconds",
-        "autoDurationMaxSeconds",
-        "temporalUpsampleRounds",
-        "transformerVariant",
-    ];
     if request.model != "ltx_2_5" {
-        if KEYS.iter().any(|key| request.advanced.contains_key(*key)) {
+        let options = request.options();
+        if options.vae_decoder.is_some()
+            || options.auto_duration.is_some()
+            || options.auto_duration_min_seconds.is_some()
+            || options.auto_duration_max_seconds.is_some()
+            || options.temporal_upsample_rounds.is_some()
+            || options.transformer_variant.is_some()
+        {
             return Err(WorkerError::InvalidPayload(format!(
                 "LTX-2.5 transformer-variant, decoder, auto-duration, and temporal-upsample \
                  controls are not supported by {}",
@@ -154,7 +153,7 @@ pub(super) fn ltx25_generation_options(
         });
     }
 
-    if request.advanced.contains_key("guidanceScale") {
+    if request.options().guidance_scale.is_some() {
         return Err(WorkerError::InvalidPayload(
             "LTX-2.5 does not accept advanced.guidanceScale; distilled guidance is baked in and \
              the dev checkpoint uses its fixed native video/audio guider parameters"
@@ -162,25 +161,23 @@ pub(super) fn ltx25_generation_options(
         ));
     }
 
-    let decoder = sceneworks_core::video_request::requested_ltx25_vae_decoder(&request.advanced)
+    let decoder = request
+        .options()
+        .ltx25_vae_decoder()
         .map_err(WorkerError::InvalidPayload)?;
-    let temporal_upsample_rounds =
-        sceneworks_core::video_request::requested_temporal_upsample_rounds(&request.advanced)
-            .map_err(WorkerError::InvalidPayload)?;
+    let temporal_upsample_rounds = request
+        .options()
+        .temporal_upsample_rounds()
+        .map_err(WorkerError::InvalidPayload)?;
 
     // The API removes these keys when an explicit duration is present. This duplicate precedence
     // is intentional: replayed jobs and any future non-HTTP producer must reach the same contract.
     let auto_range = if request.duration_was_explicit {
-        match request.advanced.get("autoDuration") {
-            Some(Value::Bool(_)) | None => None,
-            Some(_) => {
-                return Err(WorkerError::InvalidPayload(
-                    "advanced.autoDuration must be a boolean when present".to_owned(),
-                ))
-            }
-        }
+        None
     } else {
-        sceneworks_core::video_request::requested_auto_duration(&request.advanced)
+        request
+            .options()
+            .auto_duration_range()
             .map_err(WorkerError::InvalidPayload)?
     };
     if let Some(range) = auto_range {
@@ -211,7 +208,11 @@ pub(super) fn ltx25_generation_options(
             gen_core::duration_head::AutoDurationRange::new(range.min_seconds, range.max_seconds)
         })
         .transpose()
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+        .map_err(|error| {
+            crate::provider_error(error, |error| {
+                WorkerError::InvalidPayload(error.to_string())
+            })
+        })?;
     let planning_frames = auto_range.map_or_else(
         || ltx_frame_count(request.raw_frame_count()),
         |range| {
@@ -257,8 +258,14 @@ pub(super) fn ltx_available(request: &VideoRequest, settings: &Settings) -> bool
 /// `notapalindrome/ltx23-mlx-av-q4` + `mlx-community/gemma-3-12b-it-bf16` mirrors). One repo with
 /// the LTX `q4/` (default) + `q8/` (opt-in) checkpoint subdirs — each the full audio+I2V component
 /// set — plus the bundled `gemma/` text encoder the engine reads via `$LTX_GEMMA_DIR`.
+///
+/// Pinned revision for the fixed [`LTX_BUNDLE_REPO`] (sc-9879, F-077 follow-up; bumped in sc-13870
+/// and sc-18853 for dense `bf16/`). Re-exported from `sceneworks_core::text_encoder_selection` so
+/// API and worker share one owner.
 #[cfg(native_lane)]
-pub(super) const LTX_BUNDLE_REPO: &str = "SceneWorks/ltx-2.3-mlx";
+pub(super) use sceneworks_core::text_encoder_selection::{
+    bundled_ltx_gemma_dir, LTX_BUNDLE_REPO, LTX_BUNDLE_REVISION,
+};
 /// The LTX-2.5 rehost contains shared Gemma-4/enhancer components plus nested
 /// `distilled/{q4,q8,bf16}` and `dev/{q4,q8,bf16}` packed transformer roots.
 /// A publishing revision and measured byte receipts are deliberately owned by
@@ -270,18 +277,6 @@ pub(super) const LTX25_BUNDLE_REPO: &str = "SceneWorks/ltx-2.5-mlx";
 /// can never replace the published artifact at runtime.
 #[cfg(native_lane)]
 pub(super) const LTX25_BUNDLE_REVISION: &str = "081658ce6886cacba20817ce0359bbefef706ff2";
-/// Pinned revision for the fixed [`LTX_BUNDLE_REPO`] (sc-9879, F-077 follow-up). The bundle repo is a
-/// hard-coded const (no manifest/payload override reaches the on-demand `q8/*` + `bf16/*` fetches), so
-/// pulling the mutable `main` branch would let an upstream re-push silently swap a checkpoint we load.
-/// Pin the exact commit for defense-in-depth (mirrors the SeedVR2/Real-ESRGAN pins, sc-8879/sc-9682).
-/// The native downloader still verifies each file's own hash on download. Bumped in sc-13870 to the
-/// packed-q4 + Gemma revision validated by the candle training and inference round-trip.
-///
-/// Bumped again in sc-18853 to the direct-child revision that adds the dense `bf16/` tier. The old
-/// pin predates that directory, so its `bf16/*` fetch resolved no files. The newer revision changes
-/// no q4/q8/gemma paths and must stay aligned with every `ltx_2_3` manifest download row.
-#[cfg(native_lane)]
-pub(super) const LTX_BUNDLE_REVISION: &str = "01df27d308466533aa09d251e3aebdcc627d07eb";
 
 /// The only older LTX bundle snapshot whose contents are allowed to complement the current pin.
 /// [`LTX_BUNDLE_REVISION`] is a proven strict superset of this direct parent: its only additions are
@@ -351,7 +346,10 @@ pub(super) fn ltx_gemma_dir_is_complete(dir: &Path) -> bool {
 /// accepted as int or string). The default is Q4 (sc-5608).
 #[cfg(target_os = "macos")]
 pub(super) fn ltx_wants_q8(request: &VideoRequest) -> bool {
-    request.quant_bits().map(|bits| bits >= 8).unwrap_or(false)
+    request
+        .resolved_quant_bits()
+        .map(|bits| bits >= 8)
+        .unwrap_or(false)
 }
 
 /// Whether the request opts into the dense **bf16** LTX checkpoint (`advanced.mlxQuantize <= 0`,
@@ -359,7 +357,10 @@ pub(super) fn ltx_wants_q8(request: &VideoRequest) -> bool {
 /// so the big bf16 bundle is a deliberate opt-in (mirrors [`resolve_mlx_dense_quant`]'s `<= 0` rule).
 #[cfg(target_os = "macos")]
 pub(super) fn ltx_wants_bf16(request: &VideoRequest) -> bool {
-    request.quant_bits().map(|bits| bits <= 0).unwrap_or(false)
+    request
+        .resolved_quant_bits()
+        .map(|bits| bits <= 0)
+        .unwrap_or(false)
 }
 
 /// The SceneWorks LTX bundle tier search order for a request — preferred tier first, then the
@@ -425,7 +426,8 @@ pub(super) fn ltx_bundle_subdir_across_revisions(
     })
 }
 
-/// Resolve the converted LTX MLX snapshot dir. Env override (`SCENEWORKS_MLX_LTX_DIR` /
+/// Resolve the converted LTX MLX snapshot dir. A portable job uses the guard's verified private
+/// manifest locator and bound tier exclusively. Ordinary jobs retain env override (`SCENEWORKS_MLX_LTX_DIR` /
 /// `…_EROS_DIR`) → `<data>/models/mlx/<candidate>` → (base only) the turnkey SceneWorks bundle
 /// [`LTX_BUNDLE_REPO`], descending into its `q4/`/`q8/` subdir. Only a dir **complete for the
 /// current engine** ([`ltx_dir_is_complete`]) counts, so a stale local conversion is skipped. For
@@ -436,6 +438,44 @@ pub(super) fn resolve_ltx_model_dir(
     settings: &Settings,
     request: &VideoRequest,
 ) -> WorkerResult<PathBuf> {
+    if portable_ltx_sources_bound(request) {
+        let root = request
+            .model_manifest_entry
+            .get("paths")
+            .and_then(Value::as_object)
+            .and_then(|paths| paths.get("model"))
+            .and_then(Value::as_str)
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload("portable LTX primary has no verified path".to_owned())
+            })?;
+        let dir = if request.model == "ltx_2_5" {
+            let tier = request
+                .portable_aux
+                .bound_tier()
+                .filter(|tier| matches!(*tier, "q4" | "q8" | "bf16"))
+                .ok_or_else(|| {
+                    WorkerError::InvalidPayload(
+                        "portable LTX-2.5 primary has no verified tier".to_owned(),
+                    )
+                })?;
+            root.join(ltx25_transformer_variant(request)?.component_dir())
+                .join(tier)
+        } else {
+            root
+        };
+        let complete = if request.model == "ltx_2_5" {
+            ltx25_dir_is_complete(&dir)
+        } else {
+            ltx_dir_is_complete(&dir)
+        };
+        return complete.then_some(dir).ok_or_else(|| {
+            WorkerError::InvalidPayload(
+                "portable LTX primary is incomplete at its verified path".to_owned(),
+            )
+        });
+    }
     if request.model == "ltx_2_5" {
         let variant = ltx25_transformer_variant(request)?;
         let tier = ltx_bundle_tier_order(request)
@@ -516,39 +556,31 @@ pub(super) fn resolve_ltx_model_dir(
     )))
 }
 
-/// The complete Gemma-3 text encoder managed with a resolved LTX dir, if present (sc-5608).
-///
-/// Normally the SceneWorks bundle ships it beside the selected `q4/`/`q8/` checkpoint dir as
-/// `<snapshot>/gemma`. Hugging Face can retain different filtered downloads in different snapshot
-/// revisions, though: a tier may resolve from `snapshots/<tier-rev>/q8` while the co-requisite lives
-/// at `snapshots/<gemma-rev>/gemma`. After checking the selected snapshot, scan sibling revisions so
-/// that valid managed layout still resolves one `LoadSpec::text_encoder` (sc-14377). A local/legacy
-/// conversion is not under a `snapshots/` directory and therefore keeps the old sibling-only
-/// behavior.
-#[cfg(native_lane)]
-pub(super) fn bundled_ltx_gemma_dir(model_dir: &Path) -> Option<PathBuf> {
-    let selected_snapshot = model_dir.parent()?;
-    let gemma = selected_snapshot.join("gemma");
-    if ltx_gemma_dir_is_complete(&gemma) {
-        return Some(gemma);
-    }
+#[cfg(target_os = "macos")]
+fn portable_ltx_sources_bound(request: &VideoRequest) -> bool {
+    request.portable_aux.frozen_sources()
+}
 
-    let snapshots = selected_snapshot.parent()?;
-    if snapshots.file_name().and_then(|name| name.to_str()) != Some("snapshots") {
-        return None;
-    }
-
-    let mut revisions: Vec<PathBuf> = std::fs::read_dir(snapshots)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir() && path != selected_snapshot)
-        .collect();
-    revisions.sort();
-    revisions
-        .into_iter()
-        .map(|snapshot| snapshot.join("gemma"))
-        .find(|candidate| ltx_gemma_dir_is_complete(candidate))
+/// The required Gemma encoder must come from the verified portable publisher snapshot.
+/// Both base and Eros routes bind that co-requisite, including when their primary is converted.
+#[cfg(target_os = "macos")]
+pub(super) fn portable_ltx_gemma_dir() -> WorkerResult<PathBuf> {
+    let (_, snapshot) =
+        sceneworks_core::model_artifacts::local_preference::unique_portable_snapshot(
+            LTX_BUNDLE_REPO,
+        )
+        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload("portable LTX Gemma has no verified source".to_owned())
+        })?;
+    let gemma = snapshot.join("gemma");
+    ltx_gemma_dir_is_complete(&gemma)
+        .then_some(gemma)
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload(
+                "portable LTX Gemma is incomplete at its verified path".to_owned(),
+            )
+        })
 }
 
 /// The operator `$LTX_GEMMA_DIR` override as an existence-checked gemma snapshot path (pure over the
@@ -565,7 +597,7 @@ pub(super) fn ltx_gemma_override_path(raw: Option<std::ffi::OsString>) -> Option
 
 /// [`ltx_gemma_override_path`] applied to the live `$LTX_GEMMA_DIR`.
 #[cfg(native_lane)]
-fn ltx_gemma_env_override() -> Option<PathBuf> {
+pub(crate) fn ltx_gemma_env_override() -> Option<PathBuf> {
     ltx_gemma_override_path(std::env::var_os("LTX_GEMMA_DIR"))
 }
 
@@ -584,6 +616,18 @@ fn ltx_gemma_env_override() -> Option<PathBuf> {
 #[cfg(native_lane)]
 pub(crate) fn resolve_bundled_ltx_gemma_dir(model_dir: &Path) -> Option<PathBuf> {
     ltx_gemma_env_override().or_else(|| bundled_ltx_gemma_dir(model_dir))
+}
+
+pub use sceneworks_core::text_encoder_selection::ltx_catalog_gemma_dir;
+
+/// The local and portable training paths share the same encoder lookup. Existing plans can still
+/// use their original bundled sibling, while a Candle twin has its encoder in a separate repo.
+#[cfg(native_lane)]
+pub(crate) fn resolve_ltx_training_gemma_dir(
+    model_dir: &Path,
+    data_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    resolve_bundled_ltx_gemma_dir(model_dir).or_else(|| data_dir.and_then(ltx_catalog_gemma_dir))
 }
 
 /// Resolve the Gemma-3 text encoder for an **eros** generation. Unlike the base model — whose turnkey
@@ -620,91 +664,15 @@ pub(super) fn resolve_ltx_eros_gemma_dir(settings: &Settings, model_dir: &Path) 
     )
 }
 
-/// The amoral 4-bit Gemma prompt-enhancer snapshot the OPT-IN `useUncensoredEnhancer` path loads
-/// (sc-2845; the reference `--use-uncensored-enhancer`). A standalone mlx_lm checkpoint, distinct from
-/// the always-on Gemma TE. Not a first-class SceneWorks download (it is an uncataloged power-user
-/// opt-in — a manifest catalog entry with a pinned revision + license posture is a product decision,
-/// tracked separately); the worker resolves it only if the operator has staged it.
+#[cfg(all(test, target_os = "macos"))]
+pub use sceneworks_core::text_encoder_selection::ltx_text_encoder_options;
 #[cfg(target_os = "macos")]
-const LTX_UNCENSORED_GEMMA_REPO: &str = "TheCluster/amoral-gemma-3-12B-v2-mlx-4bit";
-
-/// Stable request selector for the shipped Gemma text-encoder backbone. The field is omitted by the
-/// web client for this default, so old jobs and recipes retain identical behavior.
-#[cfg(target_os = "macos")]
-pub const DEFAULT_TEXT_ENCODER_ID: &str = "default";
-/// Stable request selector for LTX's operator-staged, alternate prompt-enhancement Gemma.
-#[cfg(target_os = "macos")]
-pub const AMORAL_TEXT_ENCODER_ID: &str = "ltx_amoral_gemma_3_12b";
-
-/// A selectable prompt text encoder surfaced by the model catalog. This is capability metadata only:
-/// it contains no repo, revision, files, or download action, so operator-staged models remain outside
-/// SceneWorks' distribution catalog.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TextEncoderOption {
-    pub id: String,
-    pub label: String,
-    pub description: String,
-    pub is_default: bool,
-}
-
-#[cfg(target_os = "macos")]
-pub(super) fn ltx_text_encoder_options(alternate_staged: bool) -> Vec<TextEncoderOption> {
-    let mut options = vec![TextEncoderOption {
-        id: DEFAULT_TEXT_ENCODER_ID.to_owned(),
-        label: "Shipped Gemma 3 12B (default)".to_owned(),
-        description: "Uses the Gemma text encoder installed with LTX.".to_owned(),
-        is_default: true,
-    }];
-    if alternate_staged {
-        options.push(TextEncoderOption {
-            id: AMORAL_TEXT_ENCODER_ID.to_owned(),
-            label: "Amoral Gemma 3 12B (operator staged)".to_owned(),
-            description:
-                "Uses the complete alternate Gemma snapshot already staged by the operator."
-                    .to_owned(),
-            is_default: false,
-        });
-    }
-    options
-}
-
-/// Enumerate the complete text encoders this runtime can offer for a model adapter. The UI consumes
-/// this generic list instead of hard-coding LTX ids. LTX is currently the only provider with a
-/// swappable encoder, and that provider is MLX-only; future adapters can extend this registry without
-/// changing Video Studio.
-pub fn text_encoder_options_for_adapter(adapter: &str, data_dir: &Path) -> Vec<TextEncoderOption> {
-    #[cfg(target_os = "macos")]
-    {
-        if adapter == "ltx_video" {
-            return ltx_text_encoder_options(
-                resolve_ltx_uncensored_enhancer_dir(data_dir).is_some(),
-            );
-        }
-    }
-    let _ = (adapter, data_dir);
-    Vec::new()
-}
-
-/// Resolve the optional amoral 4-bit Gemma **enhancer** snapshot for a `useUncensoredEnhancer` LTX job
-/// (sc-2845), to be staged in `LoadSpec::components["uncensored_enhancer"]`. Mirrors the resolution the
-/// MLX LTX provider deleted at sc-13664 (moved into the worker): an operator `$LTX_UNCENSORED_GEMMA_DIR`
-/// override (existence-checked) wins, else the HF-cache snapshot for [`LTX_UNCENSORED_GEMMA_REPO`] if
-/// already on disk. `None` when neither resolves — the opt-in enhancer then surfaces the provider's
-/// actionable "provision the amoral snapshot" error rather than silently degrading. Reuses
-/// [`ltx_gemma_dir_is_complete`] (an mlx_lm gemma snapshot is `config.json` + shards, same shape as the
-/// TE), so a partial/half-downloaded dir never wins.
-#[cfg(target_os = "macos")]
-fn resolve_ltx_uncensored_enhancer_dir(data_dir: &Path) -> Option<PathBuf> {
-    if let Some(raw) = std::env::var_os("LTX_UNCENSORED_GEMMA_DIR") {
-        let dir = PathBuf::from(raw);
-        if ltx_gemma_dir_is_complete(&dir) {
-            return Some(dir);
-        }
-    }
-    let snapshot = huggingface_snapshot_dir(data_dir, LTX_UNCENSORED_GEMMA_REPO)?;
-    ltx_gemma_dir_is_complete(&snapshot).then_some(snapshot)
-}
+pub use sceneworks_core::text_encoder_selection::{
+    resolve_ltx_uncensored_enhancer_dir, AMORAL_TEXT_ENCODER_ID, DEFAULT_TEXT_ENCODER_ID,
+};
+pub use sceneworks_core::text_encoder_selection::{
+    text_encoder_options_for_adapter, TextEncoderOption,
+};
 
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -715,18 +683,23 @@ pub(super) enum LtxTextEncoderSelection {
 
 #[cfg(target_os = "macos")]
 pub(super) fn selected_ltx_text_encoder(
-    advanced: &JsonObject,
+    options: &sceneworks_core::video_request::VideoOptions,
 ) -> WorkerResult<LtxTextEncoderSelection> {
-    let legacy = match advanced.get("useUncensoredEnhancer") {
-        None => None,
-        Some(Value::Bool(value)) => Some(*value),
-        Some(_) => {
-            return Err(WorkerError::InvalidPayload(
-                "advanced.useUncensoredEnhancer must be a boolean when present".to_owned(),
-            ));
-        }
-    };
-    let selected = match advanced.get("textEncoderModel") {
+    let legacy = options
+        .use_uncensored_enhancer
+        .as_ref()
+        .filter(|value| {
+            matches!(
+                value.origin,
+                sceneworks_core::resolved_options::Origin::Authored { .. }
+            )
+        })
+        .map(|value| value.value);
+    let selected = match options
+        .text_encoder_model
+        .as_ref()
+        .map(|v| v.value.as_str())
+    {
         None => {
             return Ok(if legacy == Some(true) {
                 LtxTextEncoderSelection::Amoral
@@ -734,20 +707,12 @@ pub(super) fn selected_ltx_text_encoder(
                 LtxTextEncoderSelection::Default
             });
         }
-        Some(Value::String(id)) if id == DEFAULT_TEXT_ENCODER_ID => {
-            LtxTextEncoderSelection::Default
-        }
-        Some(Value::String(id)) if id == AMORAL_TEXT_ENCODER_ID => LtxTextEncoderSelection::Amoral,
-        Some(Value::String(id)) => Err(WorkerError::InvalidPayload(format!(
+        Some(id) if id == DEFAULT_TEXT_ENCODER_ID => LtxTextEncoderSelection::Default,
+        Some(id) if id == AMORAL_TEXT_ENCODER_ID => LtxTextEncoderSelection::Amoral,
+        Some(id) => Err(WorkerError::InvalidPayload(format!(
             "unsupported LTX text encoder {id:?}; choose {DEFAULT_TEXT_ENCODER_ID:?} or an \
              installed option returned by GET /api/v1/models"
         )))?,
-        Some(_) => {
-            return Err(WorkerError::InvalidPayload(
-                "advanced.textEncoderModel must be a string option id returned by GET /api/v1/models"
-                    .to_owned(),
-            ));
-        }
     };
     if legacy.is_some_and(|legacy| legacy != (selected == LtxTextEncoderSelection::Amoral)) {
         return Err(WorkerError::InvalidPayload(format!(
@@ -760,12 +725,12 @@ pub(super) fn selected_ltx_text_encoder(
 
 #[cfg(target_os = "macos")]
 pub(super) fn resolve_selected_ltx_text_encoder(
-    advanced: &JsonObject,
+    options: &sceneworks_core::video_request::VideoOptions,
     staged_alternate: Option<PathBuf>,
 ) -> WorkerResult<(bool, Option<PathBuf>)> {
-    let selection = selected_ltx_text_encoder(advanced)?;
+    let selection = selected_ltx_text_encoder(options)?;
     let use_alternate = selection == LtxTextEncoderSelection::Amoral;
-    if use_alternate && !advanced::bool(advanced, "enhancePrompt") {
+    if use_alternate && !options.enhance_prompt.as_ref().is_some_and(|v| v.value) {
         return Err(WorkerError::InvalidPayload(format!(
             "text encoder {AMORAL_TEXT_ENCODER_ID:?} is selected but prompt enhancement is off; \
              enable advanced.enhancePrompt or choose the default encoder"
@@ -791,11 +756,11 @@ pub(super) fn resolve_selected_ltx_text_encoder(
 #[cfg(target_os = "macos")]
 pub(super) fn resolve_ltx_text_encoder_for_model(
     model: &str,
-    advanced: &JsonObject,
+    options: &sceneworks_core::video_request::VideoOptions,
     staged_alternate: Option<PathBuf>,
 ) -> WorkerResult<(bool, Option<PathBuf>)> {
     if model == "ltx_2_5" {
-        if selected_ltx_text_encoder(advanced)? != LtxTextEncoderSelection::Default {
+        if selected_ltx_text_encoder(options)? != LtxTextEncoderSelection::Default {
             return Err(WorkerError::InvalidPayload(
                 "LTX-2.5 does not support alternate textEncoderModel or uncensored enhancer selections; use its tier-local Gemma-4 encoder and stock prompt enhancer"
                     .to_owned(),
@@ -803,7 +768,7 @@ pub(super) fn resolve_ltx_text_encoder_for_model(
         }
         return Ok((false, None));
     }
-    resolve_selected_ltx_text_encoder(advanced, staged_alternate)
+    resolve_selected_ltx_text_encoder(options, staged_alternate)
 }
 
 /// On-demand fetch of the bundle's `q8/` subdir (sc-5679). The macOS default download is lean
@@ -900,7 +865,7 @@ async fn ensure_ltx_gemma_present(
     if request.model != "ltx_2_3_eros" {
         return Ok(());
     }
-    ensure_ltx_bundle_gemma_present(api, settings, job).await
+    ensure_ltx_bundle_gemma_present(api, settings, job, &request.portable_aux).await
 }
 
 /// Ensure the eros Gemma-3 text encoder is on disk, fetching the bundle's `gemma/` on demand. The
@@ -918,7 +883,49 @@ pub(crate) async fn ensure_ltx_bundle_gemma_present(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<()> {
+    // A portable convert already admitted the exact pinned Gemma co-requisite
+    // and installed its verified mini-HF overlay. Do not let the legacy
+    // provisioning fallback fetch a different revision after that guard.
+    if portable_aux.has_paths() {
+        let source = huggingface_snapshot_dir(&settings.data_dir, LTX_BUNDLE_REPO)
+            .map(|root| root.join("gemma"))
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "portable LTX conversion lacks its verified pinned Gemma source".to_owned(),
+                )
+            })?;
+        let files: Vec<PortableGemmaFile> = portable_aux
+            .gemma_files()
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "portable LTX conversion lacks its frozen Gemma ledger".to_owned(),
+                )
+            })?
+            .iter()
+            .map(|file| PortableGemmaFile {
+                relative_path: file.relative_path.to_string_lossy().into_owned(),
+                size_bytes: file.size_bytes,
+                sha256: file.sha256.clone(),
+            })
+            .collect();
+        let data_dir = settings.data_dir.clone();
+        let task = crate::load_progress::spawn_blocking(move || {
+            install_portable_gemma(&source, &data_dir, &files)
+        });
+        return crate::run_blocking_with_heartbeat_keeping_ok(
+            api,
+            settings,
+            &job.id,
+            None,
+            "LTX Gemma installation canceled by user.",
+            "portable LTX Gemma installation",
+            None::<fn() -> std::future::Ready<WorkerResult<()>>>,
+            task,
+        )
+        .await;
+    }
     if std::env::var_os("LTX_GEMMA_DIR").is_some() {
         return Ok(());
     }
@@ -950,6 +957,360 @@ pub(crate) async fn ensure_ltx_bundle_gemma_present(
     )
     .await
     .map(|_| ())
+}
+
+#[cfg(target_os = "macos")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PortableGemmaFile {
+    relative_path: String,
+    size_bytes: u64,
+    sha256: String,
+}
+
+/// Publish a copy of the frozen Gemma closure outside the evictable portable attempt cache.
+#[cfg(target_os = "macos")]
+fn install_portable_gemma(
+    source: &Path,
+    data_dir: &Path,
+    files: &[PortableGemmaFile],
+) -> WorkerResult<()> {
+    /// With `store`, an unchanged file already verified on this host is not read again.
+    fn verify_file(
+        store: Option<&sceneworks_core::verified_source_cache::VerifiedSourceCache>,
+        path: &Path,
+        expected: &PortableGemmaFile,
+    ) -> WorkerResult<()> {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+        let metadata = std::fs::symlink_metadata(path).map_err(|error| {
+            WorkerError::Engine(format!(
+                "frozen Gemma file {} unavailable: {error}",
+                path.display()
+            ))
+        })?;
+        if !metadata.is_file() || metadata.len() != expected.size_bytes {
+            return Err(WorkerError::Engine(format!(
+                "frozen Gemma file {} has different bytes",
+                path.display()
+            )));
+        }
+        if let Some(store) = store {
+            let real = std::fs::canonicalize(path)
+                .map_err(|error| WorkerError::Engine(error.to_string()))?;
+            store
+                .verify(&real, &expected.sha256, &|| Ok(()))
+                .map_err(|error| {
+                    WorkerError::Engine(if error.kind() == std::io::ErrorKind::InvalidData {
+                        format!("frozen Gemma file {} has different bytes", path.display())
+                    } else {
+                        error.to_string()
+                    })
+                })?;
+            return Ok(());
+        }
+        let mut input =
+            std::fs::File::open(path).map_err(|error| WorkerError::Engine(error.to_string()))?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0u8; 1024 * 1024];
+        loop {
+            let count = input
+                .read(&mut buffer)
+                .map_err(|error| WorkerError::Engine(error.to_string()))?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buffer[..count]);
+        }
+        if format!("sha256:{:x}", hasher.finalize()) != expected.sha256 {
+            return Err(WorkerError::Engine(format!(
+                "frozen Gemma file {} has different bytes",
+                path.display()
+            )));
+        }
+        Ok(())
+    }
+
+    fn plain_member(root: &Path, relative: &Path) -> WorkerResult<PathBuf> {
+        let mut directory = root.to_path_buf();
+        let mut ancestors = vec![directory.clone()];
+        if let Some(parent) = relative.parent() {
+            for component in parent.components() {
+                directory.push(component.as_os_str());
+                ancestors.push(directory.clone());
+            }
+        }
+        for component in ancestors {
+            // The staged source and published sibling must not escape through directory links.
+            if std::fs::symlink_metadata(&component)
+                .is_ok_and(|metadata| metadata.file_type().is_symlink())
+            {
+                return Err(WorkerError::Engine(format!(
+                    "Gemma directory {} is a symlink",
+                    component.display()
+                )));
+            }
+        }
+        Ok(root.join(relative))
+    }
+
+    if files.is_empty() {
+        return Err(WorkerError::InvalidPayload(
+            "portable Gemma ledger is empty".to_owned(),
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut members = Vec::with_capacity(files.len());
+    for file in files {
+        let relative = file.relative_path.strip_prefix("gemma/").ok_or_else(|| {
+            WorkerError::InvalidPayload(
+                "portable Gemma ledger contains a non-Gemma file".to_owned(),
+            )
+        })?;
+        let path = Path::new(relative);
+        if relative.is_empty()
+            || !path
+                .components()
+                .all(|component| matches!(component, std::path::Component::Normal(_)))
+            || file.sha256.strip_prefix("sha256:").is_none_or(|digest| {
+                digest.len() != 64
+                    || !digest
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+            || !seen.insert(relative.to_owned())
+        {
+            return Err(WorkerError::InvalidPayload(
+                "portable Gemma ledger contains an unsafe member".to_owned(),
+            ));
+        }
+        members.push((path.to_path_buf(), file));
+    }
+    let store = sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(data_dir);
+    let parent = data_dir.join("models").join("mlx");
+    std::fs::create_dir_all(&parent).map_err(|error| WorkerError::Engine(error.to_string()))?;
+    let _lock =
+        sceneworks_core::file_lock::FileLock::open_exclusive(&parent.join(".gemma.portable.lock"))
+            .map_err(|error| {
+                WorkerError::Engine(format!("Gemma installation lock failed: {error}"))
+            })?;
+    let target = parent.join("gemma");
+    if target.exists() {
+        if !ltx_gemma_dir_is_complete(&target) {
+            return Err(WorkerError::Engine(
+                "existing Gemma installation is incomplete".to_owned(),
+            ));
+        }
+        let mut pending = vec![target.clone()];
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(&directory)
+                .map_err(|error| WorkerError::Engine(error.to_string()))?
+            {
+                let entry = entry.map_err(|error| WorkerError::Engine(error.to_string()))?;
+                let kind = entry
+                    .file_type()
+                    .map_err(|error| WorkerError::Engine(error.to_string()))?;
+                if kind.is_dir() {
+                    pending.push(entry.path());
+                } else if !kind.is_file()
+                    || !seen.contains(
+                        entry
+                            .path()
+                            .strip_prefix(&target)
+                            .map_err(|error| WorkerError::Engine(error.to_string()))?
+                            .to_str()
+                            .ok_or_else(|| {
+                                WorkerError::Engine("non-UTF-8 Gemma member".to_owned())
+                            })?,
+                    )
+                {
+                    return Err(WorkerError::Engine(
+                        "existing Gemma installation differs from the frozen closure".to_owned(),
+                    ));
+                }
+            }
+        }
+        for (relative, file) in &members {
+            verify_file(Some(&store), &plain_member(&target, relative)?, file)?;
+        }
+        return Ok(());
+    }
+    let staging = tempfile::Builder::new()
+        .prefix(".gemma-portable-")
+        .tempdir_in(&parent)
+        .map_err(|error| WorkerError::Engine(error.to_string()))?;
+    for (relative, file) in &members {
+        let input = plain_member(source, relative)?;
+        // A pinned Gemma member is served in place from the hub snapshot, whose files are links
+        // into the repository's `blobs/`: read the file the link names, then hold it to this
+        // ledger as before (`verify_file` refuses anything that is not a regular file).
+        let input = std::fs::canonicalize(&input).map_err(|error| {
+            WorkerError::Engine(format!(
+                "frozen Gemma file {} unavailable: {error}",
+                input.display()
+            ))
+        })?;
+        verify_file(Some(&store), &input, file)?;
+        let output = staging.path().join(relative);
+        if let Some(directory) = output.parent() {
+            std::fs::create_dir_all(directory)
+                .map_err(|error| WorkerError::Engine(error.to_string()))?;
+        }
+        std::fs::copy(&input, &output).map_err(|error| WorkerError::Engine(error.to_string()))?;
+        // A fresh copy: hashed in full; it moves into place afterwards, so it is not recorded.
+        verify_file(None, &output, file)?;
+    }
+    if !ltx_gemma_dir_is_complete(staging.path()) {
+        return Err(WorkerError::Engine(
+            "frozen Gemma ledger does not form a complete installation".to_owned(),
+        ));
+    }
+    std::fs::rename(staging.path(), &target).map_err(|error| {
+        WorkerError::Engine(format!("Gemma installation publish failed: {error}"))
+    })?;
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod portable_gemma_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    /// Codex review of PR #3379: a portable LTX conversion hands the Gemma installer the pinned
+    /// member in place, in the hub's own layout (snapshot links into `blobs/`); it installs
+    /// regular copies of the linked bytes, held to the frozen ledger.
+    #[cfg(unix)]
+    #[test]
+    fn frozen_gemma_installs_from_the_hub_snapshot_in_place() {
+        use sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile;
+
+        let temp = tempfile::tempdir().unwrap();
+        let repository = temp.path().join("hub/models--SceneWorks--ltx-2.3-mlx");
+        let source = repository.join("snapshots/0123456789abcdef0123456789abcdef01234567/gemma");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(repository.join("blobs")).unwrap();
+        let mut weights = Vec::new();
+        let header = br#"{"weight":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}"#;
+        weights.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        weights.extend_from_slice(header);
+        weights.push(7);
+        let sources = [
+            ("config.json", br#"{"model_type":"gemma3"}"#.to_vec()),
+            ("tokenizer.json", br#"{"model":{}}"#.to_vec()),
+            ("model.safetensors", weights),
+        ];
+        for (name, bytes) in &sources {
+            std::fs::write(repository.join("blobs").join(name), bytes).unwrap();
+            std::os::unix::fs::symlink(format!("../../../blobs/{name}"), source.join(name))
+                .unwrap();
+        }
+        let files: Vec<PortableGemmaFile> = serde_json::from_value(
+            serde_json::to_value(
+                sources
+                    .iter()
+                    .map(|(name, bytes)| PortableArtifactFile {
+                        relative_path: format!("gemma/{name}").into(),
+                        size_bytes: bytes.len() as u64,
+                        sha256: format!("sha256:{:x}", Sha256::digest(bytes)),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let data = temp.path().join("data");
+        install_portable_gemma(&source, &data, &files).unwrap();
+        let target = data.join("models/mlx/gemma");
+        for (name, bytes) in &sources {
+            let installed = target.join(name);
+            assert!(std::fs::symlink_metadata(&installed).unwrap().is_file());
+            assert_eq!(std::fs::read(installed).unwrap(), *bytes);
+        }
+        // A hub file that no longer matches its ledger is never installed.
+        std::fs::remove_dir_all(&target).unwrap();
+        std::fs::write(
+            repository.join("blobs/config.json"),
+            br#"{"model_type":"other"}"#,
+        )
+        .unwrap();
+        assert!(install_portable_gemma(&source, &data, &files).is_err());
+    }
+
+    #[test]
+    fn frozen_gemma_survives_source_removal_and_refuses_divergent_sibling() {
+        use sceneworks_core::model_artifacts::portable_binding::PortableArtifactFile;
+
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("attempt/gemma");
+        std::fs::create_dir_all(&source).unwrap();
+        let mut weights = Vec::new();
+        let header = br#"{"weight":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}"#;
+        weights.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        weights.extend_from_slice(header);
+        weights.push(7);
+        let sources = [
+            ("config.json", br#"{"model_type":"gemma3"}"#.to_vec()),
+            ("tokenizer.json", br#"{"model":{}}"#.to_vec()),
+            ("model.safetensors", weights),
+        ];
+        let frozen: Vec<_> = sources
+            .iter()
+            .map(|(name, bytes)| {
+                std::fs::write(source.join(name), bytes).unwrap();
+                PortableArtifactFile {
+                    relative_path: format!("gemma/{name}").into(),
+                    size_bytes: bytes.len() as u64,
+                    sha256: format!("sha256:{:x}", Sha256::digest(bytes)),
+                }
+            })
+            .collect();
+        let files: Vec<PortableGemmaFile> =
+            serde_json::from_value(serde_json::to_value(frozen).unwrap()).unwrap();
+        let data = temp.path().join("data");
+        install_portable_gemma(&source, &data, &files).unwrap();
+        std::fs::remove_dir_all(source.parent().unwrap()).unwrap();
+        let target = data.join("models/mlx/gemma");
+        assert!(ltx_gemma_dir_is_complete(&target));
+        let converted = data.join("models/mlx/ltx_2_3_eros");
+        std::fs::create_dir_all(&converted).unwrap();
+        assert_eq!(bundled_ltx_gemma_dir(&converted), Some(target.clone()));
+        for (name, bytes) in &sources {
+            assert_eq!(std::fs::read(target.join(name)).unwrap(), *bytes);
+        }
+        // Settled installed members are read once per host, then reused while unchanged.
+        for (name, _) in &sources {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(target.join(name))
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(10))
+                .unwrap();
+        }
+        let reads = || {
+            sources
+                .iter()
+                .map(|(name, _)| {
+                    sceneworks_core::verified_source_cache::read_counts::of(
+                        &std::fs::canonicalize(target.join(name)).unwrap(),
+                    )
+                })
+                .sum::<usize>()
+        };
+        let start = reads();
+        install_portable_gemma(&source, &data, &files).unwrap();
+        assert_eq!(reads(), start + sources.len());
+        install_portable_gemma(&source, &data, &files).unwrap();
+        assert_eq!(
+            reads(),
+            start + sources.len(),
+            "an unchanged install is not read again"
+        );
+        std::fs::write(target.join("unexpected.bin"), b"other").unwrap();
+        assert!(install_portable_gemma(&source, &data, &files).is_err());
+        std::fs::remove_file(target.join("unexpected.bin")).unwrap();
+        std::fs::write(target.join("config.json"), b"{} ").unwrap();
+        assert!(install_portable_gemma(&source, &data, &files).is_err());
+    }
 }
 
 /// LoRAs for an LTX generation: the manifest-declared auto distill LoRA (when present) followed by
@@ -1052,9 +1413,10 @@ pub(super) fn resolve_ltx_distill_adapter(
     };
     // Opt-out knob (default on): the distill LoRA is a required runtime component for these models.
     let enabled = request
-        .advanced
-        .get("useDistillLora")
-        .and_then(Value::as_bool)
+        .options()
+        .use_distill_lora
+        .as_ref()
+        .map(|v| v.value)
         .unwrap_or(true);
     let ltx25_dev = ltx25_variant == Some(Ltx25TransformerVariant::Dev);
     // The knob is only rejected where honoring it would contradict required behavior — on LTX-2.5
@@ -1083,9 +1445,19 @@ pub(super) fn resolve_ltx_distill_adapter(
         .and_then(Value::as_f64)
         .unwrap_or(0.4) as f32;
     let (stage1, stage2) = if ltx25_dev {
-        if request.advanced.contains_key("distillStage1Strength")
-            || request.advanced.contains_key("distillStage2Strength")
-        {
+        let authored_strength = [
+            request.options().distill_stage1_strength.as_ref(),
+            request.options().distill_stage2_strength.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|bound| {
+            matches!(
+                bound.origin,
+                sceneworks_core::resolved_options::Origin::Authored { .. }
+            )
+        });
+        if authored_strength {
             return Err(WorkerError::InvalidPayload(
                 "LTX-2.5 dev fixes the bundled refinement adapter to pass scales [0, 1]; \
                  distillStage1Strength and distillStage2Strength cannot be overridden."
@@ -1101,8 +1473,18 @@ pub(super) fn resolve_ltx_distill_adapter(
         (manifest_stage1, manifest_stage2)
     } else {
         (
-            advanced::f32(&request.advanced, "distillStage1Strength", manifest_stage1),
-            advanced::f32(&request.advanced, "distillStage2Strength", manifest_stage2),
+            request
+                .options()
+                .distill_stage1_strength
+                .as_ref()
+                .map(|v| v.value as f32)
+                .unwrap_or(manifest_stage1),
+            request
+                .options()
+                .distill_stage2_strength
+                .as_ref()
+                .map(|v| v.value as f32)
+                .unwrap_or(manifest_stage2),
         )
     };
     // The distill LoRA repo/file live in `resources.distilledLora` (the recommended cond_safe variant).
@@ -1224,7 +1606,12 @@ pub(super) fn resolve_ltx_conditioning(
 /// failing the job. The fallback is disclosed rather than silent.
 #[cfg(native_lane)]
 pub(super) fn ltx_i2v_conditioning_strength(request: &VideoRequest) -> WorkerResult<f32> {
-    let strength = advanced::f32(&request.advanced, "imageConditioningStrength", 1.0);
+    let strength = request
+        .options()
+        .image_conditioning_strength
+        .as_ref()
+        .map(|v| v.value as f32)
+        .unwrap_or(1.0);
     if strength.to_bits() != 1.0f32.to_bits() {
         tracing::info!(
             event = "video_memory_evidence_excluded",
@@ -1294,13 +1681,28 @@ pub(super) fn resolve_keyframe_conditioning(
     Ok(vec![
         Conditioning::Keyframe {
             image: first,
-            frame_idx: advanced::i32(&request.advanced, "imageFrameIndex", 0),
-            strength: advanced::f32(&request.advanced, "imageConditioningStrength", 1.0),
+            frame_idx: request
+                .options()
+                .image_frame_index
+                .as_ref()
+                .map(|v| v.value as i32)
+                .unwrap_or(0),
+            strength: request
+                .options()
+                .image_conditioning_strength
+                .as_ref()
+                .map(|v| v.value as f32)
+                .unwrap_or(1.0),
         },
         Conditioning::Keyframe {
             image: last,
             frame_idx: -1,
-            strength: advanced::f32(&request.advanced, "lastFrameConditioningStrength", 1.0),
+            strength: request
+                .options()
+                .last_frame_conditioning_strength
+                .as_ref()
+                .map(|v| v.value as f32)
+                .unwrap_or(1.0),
         },
     ])
 }
@@ -1342,7 +1744,12 @@ pub(super) fn build_video_clip_conditioning(
     let mut conditioning = vec![Conditioning::VideoClip {
         frames: left_frames,
         frame_idx: 0,
-        strength: advanced::f32(&request.advanced, "videoConditioningStrength", 1.0),
+        strength: request
+            .options()
+            .video_conditioning_strength
+            .as_ref()
+            .map(|v| v.value as f32)
+            .unwrap_or(1.0),
     }];
     if request.mode == "video_bridge" {
         let right = right_frames.ok_or_else(|| {
@@ -1354,11 +1761,12 @@ pub(super) fn build_video_clip_conditioning(
         conditioning.push(Conditioning::VideoClip {
             frames: right,
             frame_idx: -1,
-            strength: advanced::f32(
-                &request.advanced,
-                "bridgeRightVideoConditioningStrength",
-                1.0,
-            ),
+            strength: request
+                .options()
+                .bridge_right_video_conditioning_strength
+                .as_ref()
+                .map(|v| v.value as f32)
+                .unwrap_or(1.0),
         });
     }
     Ok(conditioning)
@@ -1734,7 +2142,12 @@ pub(super) async fn resolve_ltx_replace_conditioning(
     let references = resolve_character_reference_receipts(settings, request, project_path)?;
     let reference_count = references.len();
     let frame_total = frames.len();
-    let masking_strength = advanced::f32(&request.advanced, "maskingStrength", 1.0);
+    let masking_strength = request
+        .options()
+        .masking_strength
+        .as_ref()
+        .map(|v| v.value as f32)
+        .unwrap_or(1.0);
     let reference_images = references
         .iter()
         .map(|reference| reference.image.clone())
@@ -1793,21 +2206,37 @@ pub(super) async fn generate_ltx(
     // engine setup. A bad request must remain a cheap, actionable InvalidPayload.
     let (use_uncensored_enhancer, uncensored_enhancer_dir) = resolve_ltx_text_encoder_for_model(
         &request.model,
-        &request.advanced,
-        resolve_ltx_uncensored_enhancer_dir(&settings.data_dir),
+        request.options(),
+        if request.portable_aux.has_paths() {
+            request
+                .portable_aux
+                .path("ltx_amoral_gemma_3_12b")
+                .map(Path::to_path_buf)
+        } else {
+            resolve_ltx_uncensored_enhancer_dir(&settings.data_dir)
+        },
     )?;
-    let enhance_prompt = advanced::bool(&request.advanced, "enhancePrompt");
-    let video_mode = advanced::bool(&request.advanced, "noAudio").then(|| "no_audio".to_owned());
+    let enhance_prompt = request
+        .options()
+        .enhance_prompt
+        .as_ref()
+        .is_some_and(|v| v.value);
+    let video_mode = request
+        .options()
+        .no_audio
+        .as_ref()
+        .is_some_and(|v| v.value)
+        .then(|| "no_audio".to_owned());
     let enhance_max_tokens = request
-        .advanced
-        .get("enhanceMaxTokens")
-        .and_then(|v| v.as_u64())
-        .map(|v| v as u32);
+        .options()
+        .enhance_max_tokens
+        .as_ref()
+        .and_then(|v| u32::try_from(v.value).ok());
     let enhance_temperature = request
-        .advanced
-        .get("enhanceTemperature")
-        .and_then(|v| v.as_f64())
-        .map(|v| v as f32);
+        .options()
+        .enhance_temperature
+        .as_ref()
+        .map(|v| v.value as f32);
     let ltx25_options = ltx25_generation_options(request)?;
     // extend_clip / video_bridge build in-context VideoClip conditioning from decoded source
     // clips (async ffmpeg extraction); every other mode resolves keyframe/reference conditioning
@@ -1837,11 +2266,15 @@ pub(super) async fn generate_ltx(
     // The macOS default download is lean (q4 + gemma); a Q8 / bf16 job fetches the bundle's q8/ or
     // bf16/ on demand before resolving (sc-5679 / sc-8513). No-op unless that tier is requested and
     // its subdir is absent.
-    ensure_ltx_q8_present(api, settings, job, request).await?;
-    ensure_ltx_bf16_present(api, settings, job, request).await?;
+    if !portable_ltx_sources_bound(request) {
+        ensure_ltx_q8_present(api, settings, job, request).await?;
+        ensure_ltx_bf16_present(api, settings, job, request).await?;
+    }
     // The eros install ships no bundled TE, so provision the bundle's `gemma/` on demand (no-op for
     // the base model, which bundles gemma with its checkpoint). Self-heals installs that predate this.
-    ensure_ltx_gemma_present(api, settings, job, request).await?;
+    if !portable_ltx_sources_bound(request) {
+        ensure_ltx_gemma_present(api, settings, job, request).await?;
+    }
     let model_dir = resolve_ltx_model_dir(settings, request)?;
     // Thread the Gemma-3 text encoder onto the 2.3 LoadSpec (sc-8827, was `$LTX_GEMMA_DIR`).
     // LTX-2.5 deliberately leaves this slot empty: its self-contained Gemma-4 encoder is the
@@ -1849,6 +2282,8 @@ pub(super) async fn generate_ltx(
     // engine. The separate `enhancer/` directory is the stock prompt enhancer, not this slot.
     let text_encoder_dir = if request.model == "ltx_2_5" {
         None
+    } else if portable_ltx_sources_bound(request) {
+        Some(portable_ltx_gemma_dir()?)
     } else if request.model == "ltx_2_3_eros" {
         resolve_ltx_eros_gemma_dir(settings, &model_dir)
     } else {
@@ -1897,6 +2332,15 @@ pub(super) async fn generate_ltx(
         uncensored_enhancer_dir,
         ..VideoGenInput::default()
     };
-    let decoded = generate_video(api, settings, job, backend, &request.advanced, input).await?;
+    let decoded = generate_video(
+        api,
+        settings,
+        job,
+        backend,
+        request.options(),
+        &request.portable_aux,
+        input,
+    )
+    .await?;
     Ok((decoded, replacement_status))
 }

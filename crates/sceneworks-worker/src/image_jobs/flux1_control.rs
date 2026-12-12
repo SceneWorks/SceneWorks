@@ -2,7 +2,6 @@ use super::adapters::resolve_adapters;
 use super::artifact_resolution::model_repo;
 use super::artifact_resolution::resolve_weights_dir;
 use super::artifact_resolution::resolved_mlx_artifact_tier;
-use super::conditioning::parse_poses;
 use super::conditioning::pose_entries;
 use super::conditioning::resolve_control_identity_source;
 use super::conditioning::stage_likeness;
@@ -17,7 +16,7 @@ use super::routing::mlx_flux_strict_control_engine_id;
 use super::sampling::resolve_guidance;
 use super::sampling::resolve_steps;
 use super::stream::drive_gen_items_scored;
-use super::stream::start_cached_gen_stream_with_request_state;
+use super::stream::start_cached_gen_stream_with_request_state_using_prepared;
 use super::strict_control::build_control_conditioning;
 use super::strict_control::ensure_depth_estimator_dir;
 use super::strict_control::preprocess_control_entry;
@@ -31,28 +30,27 @@ use super::AdapterSpec;
 use super::CancelFlag;
 use super::Conditioning;
 use super::ControlKind;
+#[cfg(test)]
 use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
+use super::ImageOutputTarget;
 use super::ImagePlan;
 use super::ImageRequest;
 use super::LoadSpec;
 use super::Progress;
 use super::Quant;
 use super::WeightsSource;
-use crate::advanced;
 use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
-use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
+use gen_core::generator::ExecutionIdentity;
 // ---------------------------------------------------------------------------
 // FLUX.1-dev strict-control Fun-Controlnet-Union (macOS, sc-8244; engine E2 sc-8239):
 // the `flux1_dev_control` registry generator — the Shakker
@@ -90,9 +88,24 @@ const FLUX1_CONTROL_ADAPTER_LABEL: &str = "mlx_flux";
 /// entry is the structural hint carrier for every kind (pose renders a skeleton; canny/depth pair the
 /// pose with `advanced.controlMode` + an input image — the pose set still drives the per-image loop).
 pub(super) fn flux1_dev_control_available(request: &ImageRequest, settings: &Settings) -> bool {
+    flux1_dev_control_available_with_pose_count(request, settings, pose_entries(request).len())
+}
+
+pub(super) fn flux1_dev_control_available_resolved(
+    execution: &super::conditioning::ResolvedImageExecution,
+    settings: &Settings,
+) -> bool {
+    flux1_dev_control_available_with_pose_count(execution, settings, execution.pose_source_count())
+}
+
+fn flux1_dev_control_available_with_pose_count(
+    request: &ImageRequest,
+    settings: &Settings,
+    pose_count: usize,
+) -> bool {
     mlx_flux_strict_control_engine_id(&request.model) == Some(FLUX1_DEV_CONTROL_ENGINE_ID)
         && request.mode != "edit_image"
-        && !pose_entries(request).is_empty()
+        && pose_count > 0
         && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
 }
 
@@ -100,22 +113,15 @@ pub(super) fn flux1_dev_control_available(request: &ImageRequest, settings: &Set
 /// overrides, else the Shakker Union-Pro-2.0 default (parity with the FLUX.2 / Z-Image resolvers).
 /// The payload filename must be a plain component (sc-8821 / F-019).
 pub(super) fn flux1_control_repo_file(request: &ImageRequest) -> WorkerResult<(String, String)> {
-    let cw = request
-        .advanced
-        .get("controlWeights")
-        .and_then(Value::as_object);
-    let pick = |key: &str, default: &str| {
-        cw.and_then(|m| m.get(key))
-            .and_then(crate::payload::trimmed_value_str)
-            .unwrap_or(default)
-            .to_owned()
-    };
-    let repo = pick(
-        "repo",
-        strict_control_default_repo(FLUX1_DEV_CONTROL_ENGINE_ID),
-    );
+    let control = super::strict_control::resolved_control_weights(request);
+    let repo = control
+        .and_then(|fields| fields.repo.valid_trimmed())
+        .unwrap_or(strict_control_default_repo(FLUX1_DEV_CONTROL_ENGINE_ID))
+        .to_owned();
     let file = safe_weight_filename(
-        &pick("filename", FLUX1_CONTROL_FILE),
+        control
+            .and_then(|fields| fields.filename.valid_trimmed())
+            .unwrap_or(FLUX1_CONTROL_FILE),
         "advanced.controlWeights.filename",
     )?;
     trusted_control_weight_revision(request, FLUX1_DEV_CONTROL_ENGINE_ID, &repo, &file)?;
@@ -136,6 +142,17 @@ async fn ensure_flux1_control_weights(
     job: &JobSnapshot,
     request: &ImageRequest,
 ) -> WorkerResult<PathBuf> {
+    if request.portable_aux.has_paths() {
+        return request
+            .portable_aux
+            .path("strict_control")
+            .map(std::path::Path::to_path_buf)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "portable strict control source is not bound".to_owned(),
+                )
+            });
+    }
     let (repo, file) = flux1_control_repo_file(request)?;
     if let Ok(p) = std::env::var("SCENEWORKS_CONTROLNET_FLUX1") {
         let p = PathBuf::from(p);
@@ -176,17 +193,17 @@ async fn ensure_flux1_control_weights(
 /// Control lock strength for FLUX.1-dev: `advanced.controlScale` (default 0.7, clamp [0,2]). The Shakker
 /// Union-Pro-2.0 README recommends ~0.7 (the engine default too), so the worker default matches.
 fn flux1_control_scale(request: &ImageRequest) -> f32 {
-    advanced::f32_clamped(&request.advanced, "controlScale", 0.7, 0.0..=2.0)
+    super::sampling::resolved_f32_clamped(request, "controlScale", 0.7, 0.0..=2.0)
 }
 
-/// Generate one FLUX.1-dev strict-control image: the pre-built `conditioning` (the required `Control` /
-/// `Depth`, assembled by the shared [`build_control_conditioning`] driver) drives the Shakker
-/// Union-Pro-2.0 branch. dev is guidance-distilled (embedded scalar) — `guidance` rides the
+/// The FLUX.1-dev strict-control request for one pose: the pre-built `conditioning` (the required
+/// `Control` / `Depth`, assembled by the shared [`build_control_conditioning`] driver) drives the
+/// Shakker Union-Pro-2.0 branch. dev is guidance-distilled (embedded scalar) — `guidance` rides the
 /// transformer's guidance embedder (no true-CFG). FLUX.1 control has no img2img-init seam (unlike
-/// FLUX.2), so no identity `Reference` is appended.
+/// FLUX.2), so no identity `Reference` is appended. The pre-load planner and the render both build
+/// their request here, so a plan is compiled from the request it runs.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn flux1_control_generate_one(
-    generator: &dyn Generator,
+fn flux1_control_request(
     sampling: &GenerationRequest,
     prompt: &str,
     width: u32,
@@ -195,12 +212,11 @@ pub(super) fn flux1_control_generate_one(
     steps: u32,
     guidance: Option<f32>,
     conditioning: Vec<Conditioning>,
-    memory_evaluation: Option<&crate::mlx_fit_gate::MlxRequestEvaluation>,
+    memory: Option<gen_core::GenerationMemory>,
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
-    on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>)> {
-    let mut request = GenerationRequest {
+) -> GenerationRequest {
+    let mut req = GenerationRequest {
         prompt: prompt.to_owned(),
         width,
         height,
@@ -209,7 +225,7 @@ pub(super) fn flux1_control_generate_one(
         steps: Some(steps),
         guidance,
         conditioning,
-        memory: memory_evaluation.map(|evaluation| evaluation.memory),
+        memory,
         preview,
         cancel: cancel.clone(),
         sampler: sampling.sampler.clone(),
@@ -217,57 +233,32 @@ pub(super) fn flux1_control_generate_one(
         scheduler_shift: sampling.scheduler_shift,
         ..Default::default()
     };
-    let output = crate::memory_strategy::generate_with_scope(
-        generator,
-        &mut request,
-        memory_evaluation.map(|evaluation| &evaluation.context),
-        on_progress,
-    )
-    .map_err(|error| {
-        WorkerError::Engine(format!("FLUX.1-dev control generation failed: {error}"))
-    })?;
-    match output {
-        GenerationOutput::Images(mut images) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("FLUX.1-dev control generator produced no image".to_owned())
-            })?;
-            Ok((image.width, image.height, image.pixels))
-        }
-        _ => Err(WorkerError::Engine(
-            "FLUX.1-dev control generator returned non-image output".to_owned(),
-        )),
-    }
+    req.features.pag = sampling.features.pag.clone();
+    req
 }
 
-#[allow(clippy::too_many_arguments)]
-fn flux1_control_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    quant_bits: Option<i64>,
-    guidance: Option<f32>,
-    control_scale: f32,
-    pose_count: usize,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert(
-        "guidanceScale".to_owned(),
-        guidance.map(|value| json!(value)).unwrap_or(Value::Null),
-    );
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
-    raw.insert("controlScale".to_owned(), json!(control_scale));
-    raw.insert("poseCount".to_owned(), json!(pose_count));
-    raw.insert(
-        "controlEngine".to_owned(),
-        Value::String(FLUX1_DEV_CONTROL_ENGINE_ID.to_owned()),
-    );
-    raw
+/// Render one FLUX.1-dev strict-control image from the request [`flux1_control_request`] built and
+/// the render plan compiled for it before load (SW-6936), inside the admitted memory scope. Returns
+/// the image with the provider's execution identity for this same attempt.
+pub(super) fn flux1_control_generate_one(
+    generator: &dyn Generator,
+    mut request: GenerationRequest,
+    plan: &gen_core::RenderPlan,
+    memory_evaluation: Option<&crate::mlx_fit_gate::MlxRequestEvaluation>,
+    on_progress: &mut dyn FnMut(Progress),
+) -> WorkerResult<(
+    Image,
+    ExecutionIdentity,
+    Option<gen_core::PagExecutionReport>,
+)> {
+    super::render::generate_planned_single_image_with_pag(
+        generator,
+        &mut request,
+        plan,
+        memory_evaluation.map(|evaluation| &evaluation.context),
+        "FLUX.1-dev control",
+        on_progress,
+    )
 }
 
 /// Build the FLUX.1-dev control LoadSpec: the base dev snapshot + the Shakker Union-Pro-2.0 overlay
@@ -290,15 +281,77 @@ fn flux1_control_spec(
     spec
 }
 
+/// Real-weight test seam: the loaded control generator and the load spec its render plans bind to.
 #[cfg(all(target_os = "macos", test))]
 pub(super) fn flux1_control_load(
     weights_dir: PathBuf,
     control_weights: PathBuf,
     quant: Option<Quant>,
     adapters: Vec<AdapterSpec>,
-) -> WorkerResult<Box<dyn Generator>> {
+) -> WorkerResult<(Box<dyn Generator>, LoadSpec)> {
     let spec = flux1_control_spec(weights_dir, control_weights, quant, adapters);
-    load_control_engine(FLUX1_DEV_CONTROL_ENGINE_ID, &spec)
+    Ok((
+        load_control_engine(FLUX1_DEV_CONTROL_ENGINE_ID, &spec)?,
+        spec,
+    ))
+}
+
+/// Real-weight test seam: render one image through the worker's planned control path (compile the
+/// plan, then [`flux1_control_generate_one`]). An empty `conditioning` is the control-free baseline
+/// the matrix tests measure steering against; no worker route renders it, and the control
+/// provider has no plan for it, so it calls the generator directly.
+#[cfg(all(target_os = "macos", test))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn flux1_control_render_for_test(
+    generator: &dyn Generator,
+    spec: &LoadSpec,
+    prompt: &str,
+    width: u32,
+    height: u32,
+    seed: i64,
+    steps: u32,
+    guidance: Option<f32>,
+    conditioning: Vec<Conditioning>,
+) -> WorkerResult<(u32, u32, Vec<u8>)> {
+    let cancel = CancelFlag::new();
+    let baseline = conditioning.is_empty();
+    let request = flux1_control_request(
+        &GenerationRequest::default(),
+        prompt,
+        width,
+        height,
+        seed,
+        steps,
+        guidance,
+        conditioning,
+        None,
+        gen_core::PreviewSink::default(),
+        &cancel,
+    );
+    if baseline {
+        let output = generator
+            .generate(&request, &mut |_| {})
+            .map_err(|error| crate::generation_error("baseline render failed", error))?;
+        return match output {
+            GenerationOutput::Images(mut images) => {
+                let image = images
+                    .pop()
+                    .ok_or_else(|| WorkerError::Engine("baseline produced no image".into()))?;
+                Ok((image.width, image.height, image.pixels))
+            }
+            _ => Err(WorkerError::Engine(
+                "baseline returned non-image output".into(),
+            )),
+        };
+    }
+    let plan = super::render::compile_required_render_plan(
+        crate::inference_runtime::media(),
+        FLUX1_DEV_CONTROL_ENGINE_ID,
+        spec,
+        &request,
+    )?;
+    let (image, _, _) = flux1_control_generate_one(generator, request, &plan, None, &mut |_| {})?;
+    Ok((image.width, image.height, image.pixels))
 }
 
 /// Real FLUX.1-dev strict-control generation: one image per pose, each conditioned on the requested
@@ -312,11 +365,22 @@ pub(super) async fn generate_flux1_dev_control_stream(
     settings: &Settings,
     job: &JobSnapshot,
     plan: &ImagePlan,
-    project_path: &Path,
-    backend: &str,
+    execution: &super::conditioning::ResolvedImageExecution,
+    target: ImageOutputTarget<'_>,
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
+    let ImageOutputTarget {
+        project_path,
+        backend,
+    } = target;
     let request = &plan.request;
+    request
+        .reject_low_res_start("FLUX.1-dev strict-control")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_chained_denoise_passes("FLUX.1-dev strict-control")
+        .map_err(WorkerError::InvalidPayload)?;
+    let _ = super::sampling::resolve_bespoke_pag(request)?;
     let sampling = super::sampling::explicit_sampling_request(request);
 
     let weights_dir = resolve_weights_dir(request, settings)?
@@ -344,20 +408,21 @@ pub(super) async fn generate_flux1_dev_control_stream(
     // depth map (the passthrough short-circuits estimation). Shared across the set; fetched once on the
     // first depth job (sc-8242).
     let depth_weights_dir = if control_kind == ControlKind::Depth && user_control.is_none() {
-        Some(ensure_depth_estimator_dir(api, settings, job).await?)
+        Some(ensure_depth_estimator_dir(api, settings, job, &request.portable_aux).await?)
     } else {
         None
     };
-    let poses = parse_poses(request);
+    let poses = execution.poses().to_vec();
     let count = poses.len();
-    let raw_settings = flux1_control_raw_settings(
+    let raw_settings = super::tier_resolver::control_raw_settings(
         request,
         &repo,
         steps,
-        quant_bits,
-        guidance,
         control_scale,
         count,
+        super::tier_resolver::ControlBackend::Mlx(quant_bits),
+        guidance,
+        Some(FLUX1_DEV_CONTROL_ENGINE_ID),
     );
     // Strict control shares one seed across the set so noise-derived attributes (hair, wardrobe,
     // lighting) stay constant while only the control changes (FLUX.2 / Z-Image parity).
@@ -374,6 +439,7 @@ pub(super) async fn generate_flux1_dev_control_stream(
         api,
         settings,
         job,
+        &request.portable_aux,
         likeness_source.is_some(),
         "pose-set face-stack staging failed; likeness scores omitted",
     )
@@ -438,7 +504,6 @@ pub(super) async fn generate_flux1_dev_control_stream(
             &spec,
             Some("control".to_owned()),
         ),
-        adapter_count,
         has_reference: true,
         reference_count: 1,
         use_pid: false,
@@ -447,6 +512,14 @@ pub(super) async fn generate_flux1_dev_control_stream(
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes: crate::execution_planner::pag_workspace_bytes(
+            width,
+            height,
+            1,
+            steps,
+            model.descriptor.capabilities.pag.as_ref(),
+            sampling.features.pag.as_ref(),
+        ),
     };
     let (spec, memory_plan) = release_declared_sequential_for_request(
         FLUX1_DEV_CONTROL_ENGINE_ID,
@@ -470,27 +543,96 @@ pub(super) async fn generate_flux1_dev_control_stream(
         },
     )
     .await?;
-    let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
+    // Every pose's control map is preprocessed and its render plan compiled on the generator's own
+    // owner command before the cache loads any weights (SW-6936), so a request the provider refuses
+    // fails pre-load, and each pose renders from the plan compiled for its exact map.
+    let planning_spec = spec.clone();
+    let planning_sampling = sampling.clone();
+    let planning_prompt = prompt.clone();
+    let prepare_poses = move |planning_cancel: &CancelFlag| {
+        poses
+            .iter()
+            .map(|pose| {
+                let control = preprocess_control_entry(
+                    &control_kind,
+                    user_control.as_ref(),
+                    Some(pose),
+                    control_source.as_ref(),
+                    width,
+                    height,
+                    stickwidth,
+                    depth_weights_dir.as_deref(),
+                )?;
+                // FLUX.1 control has no img2img-init seam — no identity Reference (None).
+                let conditioning =
+                    build_control_conditioning(control, control_kind.clone(), control_scale, None);
+                // Preview never shapes the trajectory; the live sink is bound at generation time.
+                let candidate = flux1_control_request(
+                    &planning_sampling,
+                    &planning_prompt,
+                    width,
+                    height,
+                    seed,
+                    steps,
+                    guidance,
+                    conditioning.clone(),
+                    None,
+                    gen_core::PreviewSink::default(),
+                    planning_cancel,
+                );
+                let plan = super::render::compile_required_render_plan(
+                    crate::inference_runtime::media(),
+                    FLUX1_DEV_CONTROL_ENGINE_ID,
+                    &planning_spec,
+                    &candidate,
+                )?;
+                Ok((conditioning, plan))
+            })
+            .collect::<WorkerResult<Vec<_>>>()
+    };
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let tier_label = memory_plan.tier_label();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        tier_label,
+        width,
+        height,
+        1,
+        1,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
+    let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state_using_prepared(
         job.id.clone(),
         FLUX1_DEV_CONTROL_ENGINE_ID,
         adapter_count,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         "FLUX.1-dev control load failed".to_owned(),
+        prepare_poses,
+        crate::inference_runtime::load,
         move |generator,
               initial_cache_state,
               loaded_policy,
               warm_policy,
               external_committed_bytes,
+              _provider_resident_bytes,
+              planned_poses,
               tx,
               cancel| {
-            let user_control = user_control.as_ref();
-            let control_source = control_source.as_ref();
-            let depth_weights_dir = depth_weights_dir.as_deref();
             // Per-job identity-likeness scorer built ONCE; source embedded once, reused across every
             // pose (sc-4410). `None` ⇒ no identity reference / non-fatal construction failure.
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some((source, _))) => {
-                    crate::face_likeness::build_face_likeness_scorer(dir, source)
+                    crate::face_likeness::build_face_likeness_scorer(dir, source)?
                 }
                 _ => None,
             };
@@ -500,65 +642,92 @@ pub(super) async fn generate_flux1_dev_control_stream(
             // item. Hand the real proposal to the first evaluation and an inert one to the rest, so a
             // multi-image job settles exactly one decision and emits exactly one event.
             let mut warm_policy = crate::execution_planner::WarmPolicyOnce::new(warm_policy);
-            drive_gen_items_scored(tx, poses, move |_index, pose, preview, on_progress| {
-                let control = preprocess_control_entry(
-                    &control_kind,
-                    user_control,
-                    Some(&pose),
-                    control_source,
-                    width,
-                    height,
-                    stickwidth,
-                    depth_weights_dir,
-                )?;
-                // FLUX.1 control has no img2img-init seam — no identity Reference (None).
-                let conditioning =
-                    build_control_conditioning(control, control_kind.clone(), control_scale, None);
-                let memory_evaluation = crate::mlx_fit_gate::evaluate_request(
-                    generator,
-                    &memory_plan,
-                    &memory_inputs,
-                    cache_state,
-                    loaded_policy.offload_policy,
-                    warm_policy.take(),
-                    external_committed_bytes,
-                )?;
-                cache_state = gen_core::MemoryCacheState::Warm;
-                let _request_memory_limit = memory_evaluation
-                    .process_limit_bytes
-                    .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
-                let (out_w, out_h, pixels) = flux1_control_generate_one(
-                    generator,
-                    &sampling,
-                    &prompt,
-                    width,
-                    height,
-                    seed,
-                    steps,
-                    guidance,
-                    conditioning,
-                    Some(&memory_evaluation),
-                    preview,
-                    &cancel,
-                    on_progress,
-                )?;
-                // Score this finished pose against the cached source embedding (sc-4410). The strict-
-                // control lane produces the FINAL image directly (no face-restore pass), so this scores
-                // what the user sees. Clone paid ONLY when a scorer exists; a full-body / turned pose
-                // with no reliable frontal face → honest detected:false N/A.
-                let face_likeness = scorer.as_ref().and_then(|scorer| {
-                    crate::face_likeness::score_generated_image(
-                        Some(scorer),
-                        &Image {
-                            width: out_w,
-                            height: out_h,
-                            pixels: pixels.clone(),
-                        },
-                        likeness_source_ref.as_deref(),
-                    )
-                });
-                Ok(Some((seed, out_w, out_h, pixels, face_likeness)))
-            })
+            let report_tx = tx.clone();
+            drive_gen_items_scored(
+                tx,
+                planned_poses,
+                move |index, (conditioning, render_plan), preview, on_progress| {
+                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
+                        generator,
+                        &memory_plan,
+                        &memory_inputs,
+                        cache_state,
+                        loaded_policy.offload_policy,
+                        warm_policy.take(),
+                        external_committed_bytes,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )?;
+                    if let Some(warning) =
+                        crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                            &memory_evaluation,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
+                        )
+                    {
+                        crate::progress::spawn_report_memory_warning(
+                            &run_warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
+                    cache_state = gen_core::MemoryCacheState::Warm;
+                    let _request_memory_limit = memory_evaluation
+                        .process_limit_bytes
+                        .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
+                    let request = flux1_control_request(
+                        &sampling,
+                        &prompt,
+                        width,
+                        height,
+                        seed,
+                        steps,
+                        guidance,
+                        conditioning,
+                        Some(memory_evaluation.memory),
+                        preview,
+                        &cancel,
+                    );
+                    let (image, execution, pag) = flux1_control_generate_one(
+                        generator,
+                        request,
+                        &render_plan,
+                        Some(&memory_evaluation),
+                        on_progress,
+                    )?;
+                    if !super::render::send_execution_and_pag_report(
+                        &report_tx,
+                        index,
+                        execution,
+                        pag.as_ref(),
+                    )? {
+                        return Ok(None);
+                    }
+                    let (out_w, out_h, pixels) = (image.width, image.height, image.pixels);
+                    // Score this finished pose against the cached source embedding (sc-4410). The strict-
+                    // control lane produces the FINAL image directly (no face-restore pass), so this scores
+                    // what the user sees. Clone paid ONLY when a scorer exists; a full-body / turned pose
+                    // with no reliable frontal face → honest detected:false N/A.
+                    let face_likeness = scorer
+                        .as_ref()
+                        .map(|scorer| {
+                            crate::face_likeness::score_generated_image(
+                                Some(scorer),
+                                &Image {
+                                    width: out_w,
+                                    height: out_h,
+                                    pixels: pixels.clone(),
+                                },
+                                likeness_source_ref.as_deref(),
+                            )
+                        })
+                        .transpose()?
+                        .flatten();
+                    Ok(Some((seed, out_w, out_h, pixels, face_likeness)))
+                },
+            )
         },
     );
 

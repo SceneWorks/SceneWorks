@@ -2,6 +2,28 @@
 use super::support::*;
 
 #[test]
+fn recipe_presets_accept_ten_loras_and_reject_eleven() {
+    for count in [10, 11] {
+        let mut preset = json!({
+            "loras": (0..count)
+                .map(|index| json!({ "id": format!("style_{index}"), "weight": 1.0 }))
+                .collect::<Vec<_>>()
+        });
+        let result = crate::recipe_presets::normalize_recipe_preset_loras(
+            preset.as_object_mut().expect("preset object"),
+        );
+        if count == 10 {
+            result.expect("ten LoRAs are accepted");
+            assert_eq!(preset["loras"].as_array().unwrap().len(), 10);
+        } else {
+            let error = result.expect_err("eleven LoRAs exceed the cap");
+            assert_eq!(error.status, StatusCode::BAD_REQUEST);
+            assert_eq!(error.detail, "Recipe presets can include at most 10 LoRAs");
+        }
+    }
+}
+
+#[test]
 fn text_to_image_preset_defaults_exclude_retired_style_mode() {
     assert_eq!(
         crate::recipe_presets::default_recipe_preset_modes_for_workflow("text_to_image"),
@@ -498,21 +520,14 @@ async fn recipe_preset_crud_routes_persist_global_and_project_presets() {
             "name": "Too Many LoRAs",
             "model": "z_image_turbo",
             "workflow": "text_to_image",
-            "loras": [
-                { "id": "style_one" },
-                { "id": "style_two" },
-                { "id": "style_three" },
-                { "id": "style_four" },
-                { "id": "style_five" },
-                { "id": "style_six" }
-            ]
+            "loras": (0..11).map(|index| json!({ "id": format!("style_{index}") })).collect::<Vec<_>>()
         }),
     )
     .await;
     assert_eq!(bad_status, StatusCode::BAD_REQUEST);
     assert_eq!(
         bad_error["detail"],
-        "Recipe presets can include at most 5 LoRAs"
+        "Recipe presets can include at most 10 LoRAs"
     );
 
     let (bad_status, bad_error) = request(
@@ -839,6 +854,63 @@ async fn recipe_preset_accepts_full_studio_snapshot_and_rejects_bad_defaults() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // SW-6059: a RefMod composition preset round-trips the engine-valid settings and refuses the
+    // ones the render would refuse.
+    let composition = json!({
+        "retention": 0.4, "axes": [{ "id": "mood", "value": -0.5 }], "scrambleSeed": 3,
+        "stepCurve": { "direction": "concept_at_end", "shape": "ease", "value": 1 }
+    });
+    let selections = json!([{ "id": "refmod_a", "strength": 0.5,
+        "options": { "copies": 2, "axis": { "axis": "mood", "side": "a" } } }]);
+    let (status, created) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/recipe-presets",
+        json!({
+            "name": "RefMod Mix",
+            "model": "z_image_turbo",
+            "workflow": "text_to_image",
+            "defaults": { "refModIds": selections, "refModComposition": composition }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["defaults"]["refModComposition"], composition);
+    assert_eq!(created["defaults"]["refModIds"], selections);
+    for (defaults, needle) in [
+        (
+            json!({ "refModComposition": { "retention": 3 } }),
+            "retention",
+        ),
+        (
+            json!({ "refModComposition": { "strength": 1 } }),
+            "unknown field",
+        ),
+        (
+            json!({ "refModIds": [{ "id": "refmod_a", "options": { "copies": 2.5 } }] }),
+            "options",
+        ),
+        (
+            json!({ "refModIds": [{ "id": "refmod_a", "copies": 2 }] }),
+            "refModIds",
+        ),
+    ] {
+        let (status, error) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/recipe-presets",
+            json!({
+                "name": "Bad RefMods",
+                "model": "z_image_turbo",
+                "workflow": "text_to_image",
+                "defaults": defaults
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{needle}: {error}");
+        assert!(error.to_string().contains(needle), "{needle}: {error}");
+    }
 }
 
 #[tokio::test]
@@ -1551,5 +1623,60 @@ fn experimental_sampling_preset_defaults_validate_native_float_semantics() {
         json!({"schedulerShift":1e-100}),
     ] {
         assert!(validate_recipe_preset_defaults(Some(&value)).is_err());
+    }
+}
+
+/// A preset's `defaults.resolution` is judged by the size envelope its model generates at, so a
+/// MiniMax-H3-Image preset saves at every size the model renders (up to 6272), a size past that
+/// envelope is refused, and every model without a declared envelope keeps the 4096 ceiling.
+#[test]
+fn preset_resolution_follows_the_models_declared_size_envelope() {
+    use crate::recipe_presets::validate_recipe_preset_resolution;
+    let models = vec![
+        json!({ "id": "minimax_h3_image", "type": "image",
+                "limits": { "minDimension": 16, "maxDimension": 9408, "maxPixels": 25_165_824 } }),
+        json!({ "id": "plain_image", "type": "image" }),
+    ];
+    let preset = |model: Option<&str>, resolution: &str| {
+        let mut value = json!({ "defaults": { "resolution": resolution } });
+        if let Some(model) = model {
+            value["model"] = json!(model);
+        }
+        value
+    };
+    for resolution in [
+        "4736x3552",
+        "3552x4736",
+        "6272x2688",
+        "2048x2048",
+        "7648x3264",
+    ] {
+        assert!(
+            validate_recipe_preset_resolution(
+                &models,
+                &preset(Some("minimax_h3_image"), resolution)
+            )
+            .is_ok(),
+            "{resolution} is a declared MiniMax-H3-Image size"
+        );
+    }
+    let over =
+        validate_recipe_preset_resolution(&models, &preset(Some("minimax_h3_image"), "9440x2048"))
+            .expect_err("past the declared 9408 ceiling");
+    assert!(format!("{over:?}").contains("9408"), "{over:?}");
+    // Inside the edge but above the declared 24 MP area ceiling: the former ~36 MP presets.
+    for resolution in ["6144x6144", "9408x4032"] {
+        let over = validate_recipe_preset_resolution(
+            &models,
+            &preset(Some("minimax_h3_image"), resolution),
+        )
+        .expect_err("above the declared 24 MP ceiling");
+        assert!(format!("{over:?}").contains("24.00 MP"), "{over:?}");
+    }
+    // Every other model, and a model-less general preset, keeps the blanket 256..=4096 bound.
+    for model in [Some("plain_image"), None] {
+        assert!(validate_recipe_preset_resolution(&models, &preset(model, "4096x4096")).is_ok());
+        assert!(validate_recipe_preset_resolution(&models, &preset(model, "4736x3552")).is_err());
+        assert!(validate_recipe_preset_resolution(&models, &preset(model, "128x128")).is_err());
     }
 }

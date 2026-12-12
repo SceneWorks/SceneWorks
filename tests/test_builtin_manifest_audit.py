@@ -31,6 +31,7 @@ embedded manifest, in ``crates/sceneworks-worker/src/engines.rs`` (the tests
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 import re
@@ -43,6 +44,7 @@ import jsonschema
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = ROOT / "config" / "manifests" / "builtin.models.jsonc"
 SCHEMA_PATH = ROOT / "packages" / "schemas" / "model-manifest.schema.json"
+EVIDENCE_PATH = ROOT / "config" / "manifests" / "registry" / "evidence.json"
 ENGINE_TABLE_PATH = ROOT / "crates" / "sceneworks-worker" / "src" / "engines.rs"
 WORKER_SOURCE_PATH = ROOT / "crates" / "sceneworks-worker" / "src"
 CONTROL_WEIGHTS_PATH = ROOT / "crates" / "sceneworks-core" / "src" / "control_weights.rs"
@@ -175,7 +177,70 @@ def _cached_json(path: Path) -> dict:
 
 
 def _load_builtin_models_manifest() -> dict:
-    return copy.deepcopy(_cached_jsonc(MANIFEST_PATH))
+    # Legacy structural audits exercise the effective catalog shape. The authored v2 file
+    # keeps only product fields; the core catalog projects these measured rows at load time.
+    manifest = copy.deepcopy(_cached_jsonc(MANIFEST_PATH))
+    evidence = _cached_json(EVIDENCE_PATH)
+    for model in manifest["models"]:
+        row = evidence.get(model["id"], {})
+        model.update(copy.deepcopy(row.get("model", {})))
+        for backend in ("mlx", "candle"):
+            if backend in row:
+                model[backend].update(copy.deepcopy(row[backend]))
+        for measured in row.get("downloads", []):
+            keys = ("provider", "repo", "revision", "variant", "files")
+            matches = [
+                download for download in model.get("downloads", [])
+                if all(download.get(key) == measured.get(key) for key in keys)
+                and ("platforms" not in measured or download.get("platforms") == measured["platforms"])
+            ]
+            assert len(matches) == 1, f"{model['id']}: ambiguous measured download"
+            matches[0]["footprint"].update(copy.deepcopy(measured["footprint"]))
+    manifest["schemaVersion"] = 1
+    return manifest
+
+
+def test_builtin_catalog_excludes_retired_image_models():
+    retired_ids = {
+        "boogu_image",
+        "boogu_image_turbo",
+        "boogu_image_edit",
+        "lens",
+        "lens_turbo",
+        "mage_flow_base",
+        "mage_flow",
+        "mage_flow_turbo",
+        "mage_flow_edit_base",
+        "mage_flow_edit",
+        "mage_flow_edit_turbo",
+        "taef2",
+    }
+    model_ids = {model["id"] for model in _load_builtin_models_manifest()["models"]}
+    assert not (reintroduced := model_ids & retired_ids), sorted(reintroduced)
+    assert "krea_2_turbo" in model_ids
+
+
+def test_v2_product_manifest_keeps_memory_evidence_out_of_authored_rows() -> None:
+    product = _cached_jsonc(MANIFEST_PATH)
+    assert product["schemaVersion"] == 2
+    schema = _load_schema(SCHEMA_PATH)
+    assert not list(jsonschema.Draft202012Validator(schema).iter_errors(product))
+    projected = _load_builtin_models_manifest()["models"]
+    assert product["models"], "the v2 product manifest ships models"
+    assert len(product["models"]) == len(projected)
+    assert [model["id"] for model in product["models"]] == [model["id"] for model in projected]
+    measured = {"minMemoryGb", "minMemoryGbByTier", "memoryStrategyContract",
+                "memoryStrategyCapabilities", "memoryStrategyStructuralExemptions", "calibrations",
+                "vramGbByTier", "vramMeasuredPixels", "supportsSequentialOffload",
+                "sequentialPeakGb", "measured", "imageActivationGbPerMegapixel", "turboFit",
+                "control", "memoryDeclarationWithhold", "measuredSiblingActiveDiskFraction"}
+    for model in product["models"]:
+        assert "minMemoryGb" not in model
+        for backend in ("mlx", "candle"):
+            assert not (measured & model.get(backend, {}).keys()), model["id"]
+        for download in model.get("downloads", []):
+            assert not ({"residentMemoryBytes", "peakMemoryBytes", "measuredPixels"}
+                        & download.get("footprint", {}).keys()), model["id"]
 
 
 def _load_schema(path: Path) -> dict:
@@ -198,35 +263,67 @@ def test_ltx25_builtin_manifest_uses_published_tier_sizes_and_geometry():
     """sc-18781: one selected tier installs both published transformer identities."""
     manifest = _load_builtin_models_manifest()
     model = next(model for model in manifest["models"] if model["id"] == "ltx_2_5")
-    co_requisites = [row for row in model["downloads"] if row.get("coRequisite")]
-    tiers = {
-        row["variant"]: row
-        for row in model["downloads"]
-        if not row.get("coRequisite")
+    co_requisites = [row for row in model["downloads"] if row.get("coRequisite") is True]
+    audio_encoder = {
+        "provider": "huggingface",
+        "repo": "SceneWorks/ltx-2.5-mlx",
+        "revision": "081658ce6886cacba20817ce0359bbefef706ff2",
+        "componentId": "ltx25_clip_audio_encoder",
+        "variant": "q4",
+        "coRequisite": True,
+        "required": "soft",
+        "files": ["bundles/dev/int8-convrot/vae/ltx-2.5-audio-vae-bf16.safetensors"],
+        "expectedSha256": "c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5",
+        "expectedSizeBytes": 364_866_540,
+        "estimatedSizeBytes": 364_866_540,
+        "platforms": list(_OSES),
     }
+    assert [row for row in co_requisites if row.get("required") == "soft"] == [audio_encoder]
+    # Exact published-directory bytes per (repository, tier). SW-7285: off-Mac the packed q4/q8 come
+    # from the Candle-native GGML twin (its own published sizes); bf16 is the MLX re-host everywhere.
     expected_bytes = {
-        "q4": 82_001_054_462,
-        "q8": 83_672_150_720,
-        "bf16": 145_561_765_732,
+        ("SceneWorks/ltx-2.5-mlx", "q4"): 82_001_054_462,
+        ("SceneWorks/ltx-2.5-mlx", "q8"): 83_672_150_720,
+        ("SceneWorks/ltx-2.5-mlx", "bf16"): 145_561_765_732,
+        ("SceneWorks/ltx-2.5-candle", "q4"): 84_763_815_118,
+        ("SceneWorks/ltx-2.5-candle", "q8"): 83_671_205_120,
     }
-
-    assert set(tiers) == set(expected_bytes)
-    for tier, measured_bytes in expected_bytes.items():
-        row = tiers[tier]
-        assert row["files"] == [f"distilled/{tier}/*", f"dev/{tier}/*"]
-        # q8 is a first-class candle tier, so every tier row ships on every platform.
-        assert row["platforms"] == ["macos", "windows", "linux"]
-        assert row["estimatedSizeBytes"] == measured_bytes
-        assert row["footprint"]["diskSizeBytes"] == measured_bytes
-        assert row["footprint"]["residentMemoryBytes"] is None
-        assert row["footprint"]["peakMemoryBytes"] is None
+    for os_name in _OSES:
+        visible = _downloads_for_os(model, os_name)
+        assert [
+            row for row in visible if row.get("componentId") == audio_encoder["componentId"]
+        ] == [audio_encoder], os_name
+        primary_rows = [row for row in visible if row.get("coRequisite") is not True]
+        tiers = {row["variant"]: row for row in primary_rows}
+        assert len(primary_rows) == len(tiers) == 3, os_name
+        assert set(tiers) == {"q4", "q8", "bf16"}, os_name
+        mlx_repo = "SceneWorks/ltx-2.5-mlx"
+        expected_q4 = (
+            (mlx_repo, "081658ce6886cacba20817ce0359bbefef706ff2")
+            if os_name == "macos"
+            else ("SceneWorks/ltx-2.5-candle", "7ff1e7230bb555f37c55cd55a343e51289e3897e")
+        )
+        assert (tiers["q4"]["repo"], tiers["q4"]["revision"]) == expected_q4, os_name
+        for tier, row in tiers.items():
+            expected_repo = (
+                _packed_tier_repo_for_os(model, mlx_repo, os_name) if tier != "bf16" else mlx_repo
+            )
+            assert row["repo"] == expected_repo, (os_name, tier)
+            assert row["files"] == [f"distilled/{tier}/*", f"dev/{tier}/*"]
+            measured_bytes = expected_bytes[(row["repo"], tier)]
+            assert row["estimatedSizeBytes"] == measured_bytes
+            assert row["footprint"]["diskSizeBytes"] == measured_bytes
+            # Unmeasured: the MLX rows declare it as null evidence; the twin carries no evidence row.
+            assert row["footprint"].get("residentMemoryBytes") is None
+            assert row["footprint"].get("peakMemoryBytes") is None
 
     expected_co_requisites = {
         ("enhancer/*",): 23_951_748_129,
         ("distilled_lora/ltx-2.5-22b-distilled-lora-450-bf16.safetensors",): 8_899_889_568,
     }
-    assert len(co_requisites) == len(expected_co_requisites)
-    for row in co_requisites:
+    hard_co_requisites = [row for row in co_requisites if row.get("required") != "soft"]
+    assert len(hard_co_requisites) == len(expected_co_requisites)
+    for row in hard_co_requisites:
         expected_platforms = ["macos"] if row["files"] == ["enhancer/*"] else ["macos", "windows", "linux"]
         assert row["platforms"] == expected_platforms
         assert row["estimatedSizeBytes"] == expected_co_requisites[tuple(row["files"])]
@@ -286,135 +383,6 @@ def test_ltx25_builtin_manifest_declares_the_exact_backend_memory_ladders():
     assert "supportsSequentialOffload" not in model["candle"]
 
 
-COMPONENTS_REPO = "SceneWorks/Mage-Flow-Components-mlx"
-COMPONENTS_REVISION = "c936de2a107ee8d0869137e73943f6414f23adaa"
-# Measured on the uploaded artifacts (sc-14980). Per-tier DiT, and the shared per-tier components.
-DIT_BYTES = {"q4": 2326294167, "q8": 4374163324, "bf16": 8231571754}
-TE_BYTES = {"q4": 4331077508, "q8": 4731076490, "bf16": 8887219239}
-VAE_BYTES = 345053168
-TIERS = ("q4", "q8", "bf16")
-
-
-def _assert_mage_tier_layout(model, model_id, repo, revision):
-    """sc-14980/sc-14979: the shared per-tier shape every Mage row must have.
-
-    Supersedes the sc-14047/sc-14050 "complete flat snapshot" pin: the tiers are physically
-    distinct `<tier>/` artifacts now, and the text encoder + VAE are hosted once as per-tier
-    co-requisites rather than duplicated into all six variant mirrors.
-    """
-    downloads = model["downloads"]
-    tiers = [d for d in downloads if not d.get("coRequisite")]
-    co_reqs = [d for d in downloads if d.get("coRequisite")]
-
-    assert [d["variant"] for d in tiers] == list(TIERS), model_id
-    assert sum(d.get("default") is True for d in tiers) == 1, model_id
-    for entry in tiers:
-        tier = entry["variant"]
-        assert entry["repo"] == repo, model_id
-        assert entry["revision"] == revision, model_id
-        # Each tier fetches ONLY its own subtree — this is what makes a per-tier delete reclaim
-        # real bytes. A shared full-snapshot predicate here would silently restore 0-byte deletes.
-        assert entry["files"] == [f"{tier}/*"], (model_id, tier)
-        assert entry["estimatedSizeBytes"] == DIT_BYTES[tier], (model_id, tier)
-
-    # The shared components: one mirror, one pinned revision, addressed per tier via `subdir`.
-    assert len(co_reqs) == 6, model_id
-    for component, sizes in (("text_encoder", TE_BYTES), ("vae", None)):
-        for tier in TIERS:
-            row = next(
-                d
-                for d in co_reqs
-                if d["componentId"] == component and d["variant"] == tier
-            )
-            assert row["repo"] == COMPONENTS_REPO, (model_id, component, tier)
-            assert row["revision"] == COMPONENTS_REVISION, (model_id, component, tier)
-            assert row["subdir"] == f"{tier}/{component}", (model_id, component, tier)
-            assert row["files"] == [f"{tier}/{component}/*"], (model_id, component, tier)
-            expected = sizes[tier] if sizes else VAE_BYTES
-            assert row["estimatedSizeBytes"] == expected, (model_id, component, tier)
-
-    assert model["mlx"]["standardTierLayout"] is True, model_id
-    assert model["mlx"]["quantize"] == 4, model_id
-    assert model["paths"]["model"] == f"${{HF_CACHE}}/{repo}"
-
-
-def _assert_mage_candle_ladder(model: dict, model_id: str) -> None:
-    """sc-15813: every Candle Mage route declares the same truthful shared ladder contract.
-
-    sc-20246: `memoryStrategyContract` is now ENGINE-PROJECTED per variant
-    (scripts/generate-manifest-memory-declarations.mjs), so it is necessarily NOT shared — each
-    variant names its own provider and its own catalog modes. The shared-ladder pin below therefore
-    covers the hand-authored, measured keys, and the projected contract is asserted separately in
-    shape terms: it must be wholly engine-sourced and must never claim a rung this same block
-    declares structurally exempt.
-    """
-    contract = model["candle"].get("memoryStrategyContract")
-    assert contract is not None, model_id
-    exempt = set(model["candle"].get("memoryStrategyStructuralExemptions", {}))
-    for implementation in contract["implementations"]:
-        assert implementation["source"].startswith("config/engine-capabilities/"), model_id
-        assert implementation["rung"] not in exempt, (model_id, implementation["rung"])
-    assert contract["provider"] == model_id, model_id
-
-    assert {
-        key: value
-        for key, value in model["candle"].items()
-        if key != "memoryStrategyContract"
-    } == {
-        "minMemoryGb": 17,
-        "vramGbByTier": {"q4": 14.67, "q8": 16.95, "bf16": 20.41},
-        "vramMeasuredPixels": 1024 * 1024,
-        "measured": False,
-        "supportsSequentialOffload": True,
-        "memoryStrategyCapabilities": {
-            "bounded_attention": {
-                "parameters": {"attentionChunkSize": 67_108_864},
-                "overlays": ["none"],
-            },
-            "bounded_transformer_residency": {
-                "parameters": {
-                    "transformerWindowSize": 1,
-                    "transformerWindowComponent": "Dit",
-                },
-                "overlays": ["none"],
-            },
-        },
-        "memoryStrategyStructuralExemptions": {
-            "bounded_decode": {
-                "overlays": ["none", "lora"],
-                "evidence": [
-                    {
-                        "source": "inference:crates/media/candle-gen/candle-gen-mage/src/memory_strategy.rs",
-                        "reason": "The provider contract classifies bounded decode as StructurallyNotApplicable because independent tiles cannot preserve Mage CoD normalization.",
-                    },
-                    {
-                        "source": "inference:crates/media/candle-gen/candle-gen-mage/src/vae.rs",
-                        "reason": "Mage VAE group normalization reduces over height and width, so a tile observes different statistics from the full latent field.",
-                    },
-                ],
-            },
-        },
-    }, model_id
-
-
-def test_mage_flow_generation_family_is_pinned_and_complete():
-    """sc-14047 + sc-14980: the generation variants ship physical per-tier artifacts."""
-    models = {model["id"]: model for model in _load_builtin_models_manifest()["models"]}
-    expected = {
-        "mage_flow_base": ("SceneWorks/Mage-Flow-Base", "d642341926fcdb450c17c8fbda03759e8f731c9b", 30, 5),
-        "mage_flow": ("SceneWorks/Mage-Flow", "5f6455818d8ca80ce780e9c01b9e0de1d8c5f9db", 20, 5),
-        "mage_flow_turbo": ("SceneWorks/Mage-Flow-Turbo", "79016f10f96b441bebb6e6f461838adb8fb3ff5c", 4, 1),
-    }
-    for model_id, (repo, revision, steps, guidance) in expected.items():
-        model = models[model_id]
-        assert model["family"] == "mage-flow"
-        assert model["macOnly"] is False
-        _assert_mage_candle_ladder(model, model_id)
-        assert model["defaults"]["steps"] == steps
-        assert model["defaults"]["guidanceScale"] == guidance
-        _assert_mage_tier_layout(model, model_id, repo, revision)
-
-
 def test_minimax_h3_sibling_dit_partition_ships_wherever_its_tier_does():
     """sc-22738: `transformer_ref/` is part of the MINIMUM LOADABLE SET, not a Ref2VA extra.
 
@@ -432,13 +400,23 @@ def test_minimax_h3_sibling_dit_partition_ships_wherever_its_tier_does():
     dense leg loads from the ``MiniMaxAI/MiniMax-H3`` snapshot root instead.
     """
     models = {model["id"]: model for model in _load_builtin_models_manifest()["models"]}
-    rehost = "SceneWorks/minimax-h3-mlx"
-    for model_id, primary_partition, sibling_partition in [
-        ("minimax_h3", "transformer", "transformer_ref"),
-        ("minimax_h3_ref", "transformer_ref", "transformer"),
+    mlx_rehost = "SceneWorks/minimax-h3-mlx"
+    for (model_id, primary_partition, sibling_partition), os_name in [
+        (pair, os_name)
+        for pair in [
+            ("minimax_h3", "transformer", "transformer_ref"),
+            ("minimax_h3_ref", "transformer_ref", "transformer"),
+        ]
+        for os_name in _OSES
     ]:
-        rows = [d for d in models[model_id]["downloads"] if d["repo"] == rehost]
-        for tier in TIERS:
+        # Per OS, the tier rows of whichever re-host that OS installs packed tiers from (SW-7285:
+        # the Candle-native twin off-Mac), plus the MLX re-host for the dense bf16 partitions.
+        packed = _packed_tier_repo_for_os(models[model_id], mlx_rehost, os_name)
+        rows = [
+            d for d in _downloads_for_os(models[model_id], os_name)
+            if d["repo"] == (mlx_rehost if d.get("variant") == "bf16" else packed)
+        ]
+        for tier in ("q4", "q8", "bf16"):
             primary = [
                 d for d in rows
                 if d.get("variant") == tier
@@ -449,8 +427,12 @@ def test_minimax_h3_sibling_dit_partition_ships_wherever_its_tier_does():
                 if d.get("variant") == tier
                 and d.get("files") == [f"{tier}/{sibling_partition}/*"]
             ]
-            assert len(primary) == 1, (model_id, tier, primary_partition)
-            assert len(sibling) == 1, (model_id, tier, sibling_partition)
+            if not primary and not sibling:
+                # This OS installs the tier's DiT pair from elsewhere (the off-Mac base-entry
+                # bf16 is the upstream snapshot root).
+                continue
+            assert len(primary) == 1, (model_id, os_name, tier, primary_partition)
+            assert len(sibling) == 1, (model_id, os_name, tier, sibling_partition)
             assert sibling[0]["platforms"] == primary[0]["platforms"], (
                 f"{model_id}:{tier}: {sibling_partition} ships to "
                 f"{sibling[0]['platforms']} but {primary_partition} ships to "
@@ -459,27 +441,6 @@ def test_minimax_h3_sibling_dit_partition_ships_wherever_its_tier_does():
                 "platform's install unloadable"
             )
 
-
-def test_mage_flow_edit_family_is_pinned_complete_and_source_gated():
-    """sc-14050 + sc-14980: every edit variant ships physical per-tier artifacts."""
-    models = {model["id"]: model for model in _load_builtin_models_manifest()["models"]}
-    expected = {
-        "mage_flow_edit_base": ("SceneWorks/Mage-Flow-Edit-Base", "6c119cdac7ce7cf8c1ab4990d9c8ca18641f2c5d", 30, 5),
-        "mage_flow_edit": ("SceneWorks/Mage-Flow-Edit", "dbd4a9c07faca94491ad88ab21225d62e054d9cc", 30, 5),
-        "mage_flow_edit_turbo": ("SceneWorks/Mage-Flow-Edit-Turbo", "75c11a2957aca2c78272984375502105b2b235ab", 4, 1),
-    }
-    for model_id, (repo, revision, steps, guidance) in expected.items():
-        model = models[model_id]
-        assert model["family"] == "mage-flow"
-        assert model["adapter"] == "mlx_mage"
-        assert model["capabilities"] == ["edit_image"]
-        assert model["macOnly"] is False
-        _assert_mage_candle_ladder(model, model_id)
-        assert model["defaults"]["steps"] == steps
-        assert model["defaults"]["guidanceScale"] == guidance
-        assert model["ui"]["sourceWithMultiReference"] is True
-        assert model["ui"]["recommendedFor"] == ["edit_image"]
-        _assert_mage_tier_layout(model, model_id, repo, revision)
 
 
 def _model_table_default_repos() -> dict[str, str]:
@@ -803,18 +764,31 @@ def _assert_minimax_h3_candle_uses_exact_installed_roots(source: str) -> None:
         "MiniMax-H3 Candle must not accept a top-level manifest repo override; its q4/q8 and "
         "bf16/shared components come from two separately pinned installed snapshots"
     )
+    # Three exact authorities: the upstream snapshot (bf16 + shared floor), the Candle-native GGML
+    # rehost (q4/q8), and the MLX rehost (off-Mac only for the dense bf16 Ref2VA pair). The tier
+    # root picks between the two rehosts by whether a packed tier was requested. Compared with
+    # whitespace collapsed so the check does not depend on line endings or rustfmt wrapping.
+    flat = " ".join(production.split())
     for declaration, use in (
         (
             'const CANDLE_MINIMAX_H3_REPO: &str = "MiniMaxAI/MiniMax-H3";',
             "candle_minimax_h3_snapshot_dir(settings, CANDLE_MINIMAX_H3_REPO)?",
         ),
         (
-            'const CANDLE_MINIMAX_H3_TIER_REPO: &str = "SceneWorks/minimax-h3-mlx";',
-            "candle_minimax_h3_snapshot_dir(settings, CANDLE_MINIMAX_H3_TIER_REPO)",
+            'const CANDLE_MINIMAX_H3_TIER_REPO: &str = "SceneWorks/minimax-h3-candle";',
+            "let tier_repo = if quant.is_some() { CANDLE_MINIMAX_H3_TIER_REPO } else {",
+        ),
+        (
+            'const CANDLE_MINIMAX_H3_BF16_TIER_REPO: &str = "SceneWorks/minimax-h3-mlx";',
+            "} else { CANDLE_MINIMAX_H3_BF16_TIER_REPO };",
+        ),
+        (
+            "let tier_repo = if quant.is_some() {",
+            "candle_minimax_h3_snapshot_dir(settings, tier_repo)",
         ),
     ):
-        assert declaration in production, f"missing exact MiniMax-H3 repo authority: {declaration}"
-        assert use in production, f"MiniMax-H3 resolver no longer consumes {use}"
+        assert declaration in flat, f"missing exact MiniMax-H3 repo authority: {declaration}"
+        assert use in flat, f"MiniMax-H3 resolver no longer consumes {use}"
 
 
 def test_minimax_h3_candle_repo_audit_rejects_override_and_root_mutations():
@@ -830,10 +804,24 @@ def test_minimax_h3_candle_repo_audit_rejects_override_and_root_mutations():
             ),
         ),
         (
-            "tier rehost root",
+            "packed tier rehost root",
             source.replace(
-                'const CANDLE_MINIMAX_H3_TIER_REPO: &str = "SceneWorks/minimax-h3-mlx";',
+                'const CANDLE_MINIMAX_H3_TIER_REPO: &str = "SceneWorks/minimax-h3-candle";',
                 'const CANDLE_MINIMAX_H3_TIER_REPO: &str = "mutable/rehost";',
+            ),
+        ),
+        (
+            "bf16 tier rehost root",
+            source.replace(
+                'const CANDLE_MINIMAX_H3_BF16_TIER_REPO: &str = "SceneWorks/minimax-h3-mlx";',
+                'const CANDLE_MINIMAX_H3_BF16_TIER_REPO: &str = "mutable/rehost";',
+            ),
+        ),
+        (
+            "packed tier read from the MLX rehost",
+            source.replace(
+                "if quant.is_some() {",
+                "if quant.is_none() {",
             ),
         ),
         (
@@ -857,70 +845,46 @@ def test_manifest_model_path_is_only_an_optional_override():
     and continue to repo resolution (or decline an imported-only lane) when it
     is absent.
     """
+    # The typed accessors split request/manifest reads across lines. Scan the whole file:
+    # image_jobs.rs also has production functions after its first inline test module.
     expected_readers = {
-        # sc-16426: gallery attribution reads the imported checkpoint only after the worker has
-        # selected an imported Krea/SDXL route, and declines attribution when every path source is
-        # absent. It does not affect generation's normal repo resolution.
         "image_jobs.rs",
         "image_jobs/artifact_resolution.rs",
-        "image_jobs/flux2_control_candle.rs",
-        "image_jobs/kolors_control.rs",
-        "image_jobs/krea_control.rs",
-        "image_jobs/qwen_control.rs",
-        "image_jobs/zimage_control.rs",
         "image_jobs/flux1_control_candle.rs",
         "image_jobs/flux_ipadapter.rs",
-        "image_jobs/instantid.rs",
-        "image_jobs/kolors_ipadapter.rs",
+        "image_jobs/flux2_control_candle.rs",
+        "image_jobs/krea_control.rs",
         "image_jobs/krea_control_candle.rs",
         "image_jobs/krea_imported.rs",
-        # sc-15036: the fine-tuned Mage-Flow base lane. Audited — `modelPath` is an optional
-        # FIRST preference here, falling through to the catalog entry's `paths.model` (which is
-        # what registration actually stamps) and then declining the lane entirely with `Ok(None)`
-        # when neither is present, so a normal install never reaches it.
-        "image_jobs/mage_finetuned.rs",
-        "image_jobs/pulid.rs",
-        "image_jobs/pulid_candle.rs",
+        "image_jobs/qwen_control.rs",
         "image_jobs/qwen_edit_candle.rs",
         "image_jobs/sdxl_edit_candle.rs",
         "image_jobs/sdxl_imported.rs",
         "image_jobs/sdxl_ipadapter.rs",
+        "image_jobs/zimage_control.rs",
         "image_jobs/zimage_edit_candle.rs",
     }
     actual_readers: list[str] = []
     for path in WORKER_SOURCE_PATH.rglob("*.rs"):
-        source = _before_test_module(path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
         for match in re.finditer(
-            r'request\.model_manifest_entry\.get\("modelPath"\)',
+            r'request\s*\.\s*model_manifest_entry\s*\.\s*get\("modelPath"\)',
             source,
         ):
             relative_path = path.relative_to(WORKER_SOURCE_PATH).as_posix()
+            # This one assertion inspects the absence of a manifest override; it is not a reader.
+            if relative_path == "image_jobs/qwen_edit_candle.rs" and source[
+                match.end() :
+            ].startswith(".is_none()"):
+                continue
             actual_readers.append(relative_path)
-            prefix = source[max(0, match.start() - 500) : match.start()]
-            statement_start = source.rfind(
-                "let raw_path = request", max(0, match.start() - 500), match.start()
-            )
-            statement_end = source.find(";", match.end())
-            statement = (
-                source[statement_start : statement_end + 1]
-                if statement_start >= 0 and statement_end >= 0
-                else ""
-            )
-            compact_statement = re.sub(r"\s+", "", statement)
-            # sc-16426's attribution-only reader uses idiomatic `?`, which Clippy requires. Keep
-            # that exception exact: any new source, precedence change, panic/error conversion, or
-            # fallback change must fail this inventory audit and be reviewed explicitly.
-            question_mark_optional = relative_path == "image_jobs.rs" and compact_statement == (
-                'letraw_path=request.advanced.get("modelPath")'
-                '.or_else(||request.model_manifest_entry.get("modelPath"))'
-                '.or_else(||{request.model_manifest_entry.get("paths")'
-                '.and_then(|paths|paths.get("model"))})'
-                ".and_then(Value::as_str)?;"
-            )
+            prefix = re.sub(r"\s+", " ", source[max(0, match.start() - 280) : match.start()])
             assert (
-                "if let Some(path) = request" in prefix
-                or "let Some(raw_path) = request" in prefix
-                or question_mark_optional
+                ("if let Some(path) = request" in prefix
+                 or "let Some(raw_path) = request" in prefix
+                 or relative_path == "image_jobs.rs" and "let raw_path = request" in prefix)
+                and '.advanced_text("modelPath")' in prefix
+                and ".or_else(|| {" in prefix
             ), (
                 f"{relative_path}: modelPath is no longer read through an "
                 "optional branch"
@@ -948,6 +912,37 @@ def test_builtin_models_manifest_satisfies_authoring_schema():
         f"- {'.'.join(map(str, error.absolute_path)) or '<root>'}: {error.message}"
         for error in errors
     )
+
+
+
+def test_krea_evidence_provenance_preserves_shortcut_and_requires_codegraph_captures():
+    schema = _load_schema(SCHEMA_PATH)
+    validator = jsonschema.Draft202012Validator({
+        "$ref": "#/$defs/kreaTurboEvidenceRecord", "$defs": schema["$defs"],
+    })
+    model = next(m for m in _load_builtin_models_manifest()["models"] if m["id"] == "krea_2_turbo")
+    legacy = copy.deepcopy(model["candle"]["turboFit"]["evidenceRecords"][0])
+    legacy.pop("sourceCaptureIds", None)
+    legacy.update(sourceStory="sc-1", sourceActivity=1)
+    assert not list(validator.iter_errors(legacy))
+    current = copy.deepcopy(legacy)
+    current["sourceStory"] = "SW-7285"
+    current.pop("sourceActivity")
+    current["sourceCaptureIds"] = [f"imc-{number:020x}" for number in range(4)]
+    assert not list(validator.iter_errors(current))
+    missing_legacy_activity = copy.deepcopy(legacy)
+    missing_legacy_activity.pop("sourceActivity")
+    for invalid in [
+        missing_legacy_activity,
+        dict(legacy, sourceCaptureIds=current["sourceCaptureIds"]),
+        {key: value for key, value in current.items() if key != "sourceCaptureIds"},
+        dict(current, sourceActivity=123),
+        dict(current, sourceCaptureIds=current["sourceCaptureIds"][:3]),
+        dict(current, sourceCaptureIds=[current["sourceCaptureIds"][0]] * 4),
+        dict(current, sourceCaptureIds=["imc-invalid"] * 4),
+        dict(current, sourceStory="SW-0"),
+    ]:
+        assert list(validator.iter_errors(invalid)), "invalid or mixed provenance must be rejected"
 
 
 def test_starvector_terminal_candidate_schema_is_closed_and_mutation_resistant():
@@ -1051,16 +1046,8 @@ def test_only_overlay_bearing_rows_may_omit_their_calibration_identity():
     therefore admits an overlay-bearing measured row with no `fingerprint`, and that permission is
     wider than the truth.
 
-    STRUCTURAL HALF ONLY (sc-22738). This test used to pin the exact six-row set
-    `{sd3_5_*:candle[1|3]}`, which is a frozen-corpus gate: it reds on any new overlay-bearing row,
-    including a correct one, and it says nothing about WHY a row may omit its identity. The derived
-    rule — which model/crate pairs actually withhold, read from the engine source when
-    `INFERENCE_REPO` points at a checkout that carries it — already lives in
-    `scripts/manifest-memory-declarations.test.mjs`
-    ("no overlay-bearing manifest row promises an identity its candle engine withholds under
-    adapters"). What survives here is the SHAPE claim that file does not make: an omission implies
-    the row is overlay-bearing, over every measured contract row in the catalog.
-
+    STRUCTURAL HALF ONLY (sc-22738, SW-7070). This test checks the SHAPE claim over every measured
+    contract row in the catalog: an omission of `fingerprint` implies the row is overlay-bearing.
     The clean-base half is enforced structurally, and asserted below against the real schema.
     """
     omitted = [
@@ -1428,14 +1415,28 @@ def test_scail2_candle_admission_matches_the_validated_shared_package_evidence()
     )
     assert "64 GB for q4, 67 GB for q8, and 105 GB for bf16" in scail["ui"]["description"]
 
-    variants = {download["variant"]: download for download in scail["downloads"]}
-    assert set(variants) == {"q4", "q8", "bf16"}
-    for tier in ("q4", "q8"):
-        assert variants[tier]["files"] == [f"{tier}/*"]
-        assert variants[tier]["platforms"] == ["macos", "windows", "linux"]
-        assert variants[tier]["revision"] == "ce88cfdb1008f395e9c820e525e6db7b6695f7b3"
-    assert variants["bf16"]["platforms"] == ["macos", "windows", "linux"]
-    assert variants["q4"]["default"] is True
+    # Per OS (SW-7285): macOS installs the packed tiers from the MLX re-host, Windows/Linux from the
+    # Candle-native GGML twin built from that same MLX revision; bf16 is the MLX re-host everywhere.
+    twin_revision = {
+        "SceneWorks/scail2-mlx": "ce88cfdb1008f395e9c820e525e6db7b6695f7b3",
+        "SceneWorks/scail2-candle": "b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e",
+    }
+    for os_name in _OSES:
+        variants = {
+            download["variant"]: download for download in _downloads_for_os(scail, os_name)
+        }
+        assert set(variants) == {"q4", "q8", "bf16"}, os_name
+        packed = _packed_tier_repo_for_os(scail, "SceneWorks/scail2-mlx", os_name)
+        assert packed == (
+            "SceneWorks/scail2-mlx" if os_name == "macos" else "SceneWorks/scail2-candle"
+        )
+        for tier in ("q4", "q8"):
+            assert variants[tier]["files"] == [f"{tier}/*"]
+            assert variants[tier]["repo"] == packed, (os_name, tier)
+            assert variants[tier]["revision"] == twin_revision[packed], (os_name, tier)
+        assert variants["bf16"]["repo"] == "SceneWorks/scail2-mlx"
+        assert variants["bf16"]["platforms"] == ["macos", "windows", "linux"]
+        assert variants["q4"]["default"] is True
 
     raw = MANIFEST_PATH.read_text(encoding="utf-8")
     scail_section = raw.split('"id": "scail2_14b"', 1)[1].split(
@@ -2460,13 +2461,13 @@ def test_krea_2_turbo_candle_vram_tiers_match_measured_peaks():
         )
     } == {
         # sc-17097 re-measured every curve under gen_core::MEMORY_CALIBRATION_ABI 3 on the CUDA box;
-        # sc-21714 then re-certified the shipped q4/1024 binding at the current inference pin.
-        # The stamp is only allowed to move as the RESULT of that measurement, never on its own.
+        # SW-7285 measured the native q4/q8 artifacts at the recorded producer pin.
+        # The stamp follows those captures; historical bf16 records retain their own provenance.
         "calibrationAbi": 3,
         "loadShape": "deferred_materialization",
         "calibrationFingerprint": "krea-turbo-cuda-phase-curves-v1",
         "sceneWorksRevision": "sc-15449-contract-v1",
-        "inferenceRevision": "3775a5f80a07a38071c7859f6ac565bcab5d1c7b",
+        "inferenceRevision": "97bc1f3406f162b1ee13307d0e2c8358bf66bb86",
         "measured": True,
     }
     assert turbo_fit["strategyParameters"] == {
@@ -2498,6 +2499,7 @@ def test_krea_2_turbo_candle_vram_tiers_match_measured_peaks():
         "sc-15206",
         "sc-17097",
         "sc-21714",
+        "SW-7285",
     ]
     assert {
         (record["tier"], record["width"], record["height"])
@@ -2526,6 +2528,13 @@ def test_krea_2_turbo_candle_vram_tiers_match_measured_peaks():
             assert set(record["observedPhasesGb"]) == set(record["predictedPeaksGb"])
         assert len(record["sceneWorksCommit"]) == 40
         assert len(record["inferenceCommit"]) == 40
+        if record["tier"] in ("q4", "q8"):
+            assert record["sourceStory"] == "SW-7285"
+            assert "sourceActivity" not in record
+            assert len(record["sourceCaptureIds"]) == (4 if record["evidenceScope"] == "phase_fit_only" else 5)
+            assert record["sceneWorksCommit"] == "c680b58320dcf002af3afd7e158c43c6119f5e17"
+            assert record["inferenceCommit"] == "97bc1f3406f162b1ee13307d0e2c8358bf66bb86"
+    assert "fffb2961181c54e5ab3c06ba160c4487ca900f4c" in turbo_fit["verification"]["outputParity"]
     assert turbo_fit["maxMeasuredPixels"] == 1024 * 1024
     assert set(turbo_fit["phaseCurvesByTier"]) == {"q4", "q8", "bf16"}
     for tier in ("q4", "q8", "bf16"):
@@ -2693,14 +2702,14 @@ def _tiers_declaring_a_temporal_curve(turbo_fit: dict) -> set:
 def _evidence_records_missing_frames(turbo_fit: dict) -> list:
     """Evidence records that support a TEMPORAL curve without saying how many frames they measured.
 
-    This is the fabricated-rank hazard, named: ``generate-memory-matrix.mjs#measuredGeometryKey``
-    reads an absent ``frames`` as 1, which is correct for the image lane and a silent invention on
-    a tier whose curve has a temporal coefficient to determine.
+    This is the fabricated-rank hazard: treating an absent ``frames`` as 1 is correct for the
+    image lane and a silent invention on a tier whose curve has a temporal coefficient to
+    determine.
     """
     declaring = _tiers_declaring_a_temporal_curve(turbo_fit)
     return [
         f"{record['tier']} {record['width']}x{record['height']} "
-        f"({record['sourceStory']} activity {record['sourceActivity']})"
+        f"({record['sourceStory']})"
         for record in turbo_fit.get("evidenceRecords", [])
         if record["tier"] in declaring and "frames" not in record
     ]
@@ -2880,34 +2889,6 @@ def test_krea_turbo_fit_schema_rejects_stale_or_incomplete_contract_evidence():
         ),
     )
 
-
-def test_boogu_candle_vram_tiers_cover_and_pin_the_default_q8_tier():
-    """sc-13533: both Boogu entries must carry a MEASURED q8 row — the tier they default to.
-
-    `mlx.quantize: 8` makes the image-lane resolvers derive q8 for a no-pick request, and the shipped
-    `base/`/`turbo/` Q8 turnkey is the ONLY variant `downloads` pulls. The candle blocks originally
-    shipped only {q4, bf16} (sc-13108 measured only those two), so
-    `vram_gate::predicted_peak_gb(entry, "q8")` found no row and fell through to the flat `minMemoryGb`
-    floor, sizing the default tier ~2 GB UNDER its real peak and without the fit gate's 2 GB headroom —
-    the permissive direction. The q8 rows below are the direct CUDA measurements (RTX PRO 6000
-    Blackwell, exclusive GPU, 1024², seed 42, native path) that close it. Never regress them, and never
-    drop the q8 key. Pairs with the Rust coverage lint
-    `every_image_model_budgets_its_default_tier_against_a_measured_row`.
-    """
-    manifest = _load_builtin_models_manifest()
-    expected = {
-        "boogu_image": {"q4": 31.7, "q8": 42.0, "bf16": 54.4},
-        "boogu_image_turbo": {"q4": 31.6, "q8": 42.1, "bf16": 54.5},
-    }
-    for model_id, tiers in expected.items():
-        entry = next(model for model in manifest["models"] if model["id"] == model_id)
-        assert {
-            tier: entry["candle"]["vramGbByTier"][tier] for tier in ("q4", "q8", "bf16")
-        } == tiers, model_id
-        # The coarse `minMemoryGb` floor must not sit BELOW the DEFAULT (q8) tier's measured peak —
-        # that under-floor (turbo shipped 40 < 42.1) was the second face of this bug, exposed whenever
-        # `predicted_peak_gb` falls back to `minMemoryGb`.
-        assert entry["candle"]["minMemoryGb"] >= tiers["q8"], model_id
 
 
 def test_wan_2_2_candle_vram_tiers_match_measured_peaks():
@@ -3335,7 +3316,7 @@ def test_every_minimax_h3_lora_declares_its_partition_in_the_real_catalog():
     membership cannot express which of `minimax_h3` / `minimax_h3_ref` an adapter is
     distilled for; cross-selecting used to fold cleanly at the wrong quality.
 
-    The final inequality is the load-bearing half: a catalog that gave all four the
+    The final inequality is the load-bearing half: a catalog that gave every adapter the
     same `modelIds` would pass a presence check and enforce nothing."""
     manifest = _load_jsonc(LORA_MANIFEST_PATH)
     declared = {
@@ -3347,8 +3328,9 @@ def test_every_minimax_h3_lora_declares_its_partition_in_the_real_catalog():
     for lora_id, model_ids in declared.items():
         assert model_ids, f"{lora_id} declares no modelIds (sc-19563)"
     assert declared["minimax_h3_ref2v_turbo_4step"] == ["minimax_h3_ref"]
+    assert declared["minimax_h3_ref2v_turbo_8step_768p"] == ["minimax_h3_ref"]
     fl2v = [
-        ids for lora_id, ids in declared.items() if lora_id != "minimax_h3_ref2v_turbo_4step"
+        ids for lora_id, ids in declared.items() if not lora_id.startswith("minimax_h3_ref2v_")
     ]
     assert all(
         ids == ["minimax_h3"] for ids in fl2v
@@ -3494,6 +3476,505 @@ def test_styles_schema_requires_a_style_prompt():
     )
 
 
+# --- Prompt Builder catalog (builtin.prompt-builder.json) ------------------
+# SW-7472 (feature SW-F401, E21). The schema checks shape and step order; the web resolver
+# (apps/web/src/screens/promptBuilder/catalog.test.js) checks id uniqueness and that every
+# styles/appearance reference resolves.
+
+PROMPT_BUILDER_MANIFEST_PATH = ROOT / "config" / "manifests" / "builtin.prompt-builder.json"
+PROMPT_BUILDER_SCHEMA_PATH = ROOT / "packages" / "schemas" / "prompt-builder.schema.json"
+
+
+def _load_prompt_builder_manifest() -> dict:
+    return copy.deepcopy(_cached_json(PROMPT_BUILDER_MANIFEST_PATH))
+
+
+def test_builtin_prompt_builder_manifest_satisfies_its_schema():
+    errors = _schema_errors(_load_prompt_builder_manifest(), PROMPT_BUILDER_SCHEMA_PATH)
+    assert not errors, "builtin.prompt-builder.json violates prompt-builder.schema.json:\n" + _format_errors(errors)
+
+
+def test_prompt_builder_schema_rejects_an_unknown_option_key():
+    manifest = _load_prompt_builder_manifest()
+    manifest["steps"][0]["categories"][0]["options"][0]["phrse"] = "typo"
+    errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    assert any(
+        error.validator == "additionalProperties"
+        and list(error.absolute_path) == ["steps", 0, "categories", 0, "options", 0]
+        for error in errors
+    )
+
+
+def test_prompt_builder_schema_pins_the_six_step_order():
+    manifest = _load_prompt_builder_manifest()
+    steps = manifest["steps"]
+    steps[0], steps[1] = steps[1], steps[0]
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    manifest = _load_prompt_builder_manifest()
+    manifest["steps"].pop()
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+
+
+def test_prompt_builder_schema_rejects_a_category_with_both_options_and_a_reference():
+    manifest = _load_prompt_builder_manifest()
+    style_step = next(step for step in manifest["steps"] if step["id"] == "style")
+    style_step["categories"][0]["options"] = [
+        {"id": "copied-style", "title": "Copied", "phrase": "copied text", "tag": "copied"}
+    ]
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+
+
+def test_prompt_builder_schema_requires_option_phrase_and_tag():
+    manifest = _load_prompt_builder_manifest()
+    category = _prompt_builder_category(manifest, "environment-time")
+    del category["options"][0]["tag"]
+    errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    assert any(error.validator == "required" and "tag" in error.validator_value for error in errors)
+
+
+# SW-7475 (E7, E13): subject variants and exclusions.
+PROMPT_BUILDER_VARIANT_STEPS = {"subject", "pose", "clothing"}
+PROMPT_BUILDER_STYLES_PATH = ROOT / "apps" / "web" / "src" / "data" / "styles.json"
+PROMPT_BUILDER_APPEARANCE_PATH = ROOT / "config" / "manifests" / "builtin.appearance.json"
+
+
+def _prompt_builder_category(manifest: dict, category_id: str) -> dict:
+    return next(
+        category
+        for step in manifest["steps"]
+        for category in step["categories"]
+        if category["id"] == category_id
+    )
+
+
+def _prompt_builder_ids(manifest: dict) -> tuple[dict, set]:
+    """(option id -> category id, category ids) for the resolved catalog: authored options plus
+    every styles.json / builtin.appearance.json entry a category references by its existing id."""
+    styles = _cached_json(PROMPT_BUILDER_STYLES_PATH)
+    appearance = _cached_json(PROMPT_BUILDER_APPEARANCE_PATH)
+    option_category: dict = {}
+    category_ids: set = set()
+    for step in manifest["steps"]:
+        for category in step["categories"]:
+            category_ids.add(category["id"])
+            ref = category.get("ref")
+            if ref and ref["catalog"] == "styles":
+                group = next(group for group in styles["groups"] if group["id"] == ref["group"])
+                ids = [group["id"], *(style["id"] for style in group["styles"])]
+            elif ref and ref["catalog"] == "appearance":
+                ids = [entry["id"] for entry in appearance["entries"] if entry["axis"] == ref["axis"]]
+            else:
+                ids = [option["id"] for option in category["options"]]
+            for option_id in ids:
+                assert option_id not in option_category, f"option id {option_id} appears twice"
+                option_category[option_id] = category["id"]
+    return option_category, category_ids
+
+
+def test_prompt_builder_variant_categories_live_only_in_subject_pose_and_clothing():
+    manifest = _load_prompt_builder_manifest()
+    variant_steps = {
+        step["id"]
+        for step in manifest["steps"]
+        for category in step["categories"]
+        if category.get("subjectVariants")
+    }
+    assert variant_steps == PROMPT_BUILDER_VARIANT_STEPS
+    # SW-7482: every authored category of those steps depends on the variant, so each variant has
+    # its own wording and preview tile and none falls back to a shared one.
+    assert [
+        category["id"]
+        for step in manifest["steps"]
+        if step["id"] in PROMPT_BUILDER_VARIANT_STEPS
+        for category in step["categories"]
+        if "options" in category and not category.get("subjectVariants")
+    ] == []
+    # Some option exists in only some variants (for example facial hair).
+    assert any(
+        set(option["variants"]) != {"man", "woman", "person"}
+        for step in manifest["steps"]
+        for category in step["categories"]
+        if category.get("subjectVariants")
+        for option in category["options"]
+    )
+
+
+def test_prompt_builder_schema_rejects_a_variant_category_outside_subject_pose_and_clothing():
+    manifest = _load_prompt_builder_manifest()
+    environment = next(step for step in manifest["steps"] if step["id"] == "environment")
+    environment["categories"][0]["subjectVariants"] = True
+    environment["categories"][0]["options"] = [
+        {"id": "env-variant", "title": "Variant", "variants": {"man": {"phrase": "a place", "tag": "place"}}}
+    ]
+    errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    assert [(error.validator, list(error.absolute_path)) for error in errors] == [
+        ("not", ["steps", 4, "categories", 0])
+    ]
+
+
+def test_prompt_builder_schema_rejects_a_variant_free_category_in_subject_pose_or_clothing():
+    for category_id in ("subject-hair-colour", "pose-gaze", "clothing-jewelry"):
+        manifest = _load_prompt_builder_manifest()
+        category = _prompt_builder_category(manifest, category_id)
+        del category["subjectVariants"]
+        category["options"] = [{"id": "shared", "title": "Shared", "phrase": "a shared phrase", "tag": "shared"}]
+        errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+        assert any(
+            error.validator == "required" and "subjectVariants" in error.validator_value for error in errors
+        ), category_id
+
+
+def test_prompt_builder_schema_rejects_subject_variants_on_a_reference_category():
+    manifest = _load_prompt_builder_manifest()
+    style_step = next(step for step in manifest["steps"] if step["id"] == "style")
+    style_step["categories"][0]["subjectVariants"] = True
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+
+
+def test_prompt_builder_schema_checks_variant_option_shape():
+    # A variant form needs a phrase and tag.
+    manifest = _load_prompt_builder_manifest()
+    age = _prompt_builder_category(manifest, "subject-age")
+    del age["options"][0]["variants"]["woman"]["phrase"]
+    errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    assert any(error.validator == "required" and "phrase" in error.validator_value for error in errors)
+    # Only man, woman and person are variants, and an option must exist in at least one.
+    manifest = _load_prompt_builder_manifest()
+    _prompt_builder_category(manifest, "subject-age")["options"][0]["variants"]["child"] = {"phrase": "x", "tag": "x"}
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    manifest = _load_prompt_builder_manifest()
+    _prompt_builder_category(manifest, "subject-age")["options"][0]["variants"] = {}
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    # A plain option cannot sit in a variant category, nor a variant option in a plain one.
+    manifest = _load_prompt_builder_manifest()
+    _prompt_builder_category(manifest, "subject-age")["options"][0] = {
+        "id": "plain", "title": "Plain", "phrase": "plain", "tag": "plain"
+    }
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+    manifest = _load_prompt_builder_manifest()
+    _prompt_builder_category(manifest, "environment-time")["options"][0] = {
+        "id": "variant", "title": "Variant", "variants": {"man": {"phrase": "v", "tag": "v"}}
+    }
+    assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+
+
+def test_prompt_builder_exclusions_resolve_and_are_declared_once():
+    manifest = _load_prompt_builder_manifest()
+    option_category, category_ids = _prompt_builder_ids(manifest)
+    assert manifest["exclusions"], "the starter catalog exercises E13 with at least one exclusion"
+    seen = set()
+    for exclusion in manifest["exclusions"]:
+        if "options" in exclusion:
+            for option_id in exclusion["options"]:
+                assert option_id in option_category, f"exclusion names unknown option {option_id}"
+            key = ("options", *sorted(exclusion["options"]))
+        else:
+            assert exclusion["option"] in option_category, f"exclusion names unknown option {exclusion['option']}"
+            assert exclusion["category"] in category_ids, f"exclusion names unknown category {exclusion['category']}"
+            assert option_category[exclusion["option"]] != exclusion["category"], "an option cannot exclude its own category"
+            key = ("category", exclusion["option"], exclusion["category"])
+        assert key not in seen, f"exclusion {key} is declared twice; one declaration applies both ways"
+        seen.add(key)
+    kinds = {"options" if "options" in exclusion else "category" for exclusion in manifest["exclusions"]}
+    assert kinds == {"options", "category"}
+
+
+def test_prompt_builder_schema_rejects_a_malformed_exclusion():
+    for bad in (
+        {"options": ["subject-hair-shaved"]},
+        {"options": ["subject-hair-shaved", "subject-hair-shaved"]},
+        {"options": ["a", "b", "c"]},
+        {"option": "subject-hair-shaved"},
+        {"option": "subject-hair-shaved", "category": "subject-hair-colour", "options": ["a", "b"]},
+    ):
+        manifest = _load_prompt_builder_manifest()
+        manifest["exclusions"] = [bad]
+        assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH), bad
+
+
+# SW-7480 (E6, E7, E13, E21, E22): the full catalog. These assert shape and content rules, never
+# option counts.
+
+# The E6 category list, step by step: every one must exist and offer options.
+PROMPT_BUILDER_E6_CATEGORIES = {
+    "subject": [
+        "subject-age", "subject-build", "subject-skin", "subject-hair", "subject-facial-hair",
+        "subject-eyes", "subject-lips", "subject-ethnicity",
+    ],
+    "pose": ["pose-body", "pose-expression", "pose-orientation", "pose-gaze", "pose-hands", "pose-legs"],
+    "clothing": [
+        "clothing-outfit", "clothing-footwear", "clothing-headwear", "clothing-eyewear", "clothing-jewelry",
+        "clothing-bags", "clothing-gloves", "clothing-scarves", "clothing-belts", "clothing-watches",
+    ],
+    "environment": ["environment-setting", "environment-time", "environment-weather"],
+    "camera-light": [
+        "camera-shot-size", "camera-angle", "camera-body", "camera-film", "camera-look", "camera-lighting",
+    ],
+}
+PROMPT_BUILDER_VARIANTS = {"man", "woman", "person"}
+# E7's own example: facial hair is not offered for Woman. Every other variant category covers all three.
+PROMPT_BUILDER_PARTIAL_VARIANT_CATEGORIES = {"subject-facial-hair": {"man", "person"}}
+# The builder renders people, so the catalog is adults only and safe for work: no word that names or
+# implies a minor, and no nudity, lingerie or fetish wording, in any title, phrase, tag or negative.
+PROMPT_BUILDER_BANNED_WORDS = re.compile(
+    r"\b(child|children|childlike|kid|kids|teen|teens|teenage|teenager|preteen|minor|minors|underage|"
+    r"adolescent|juvenile|youngster|toddler|infant|baby|babies|boy|boys|girl|girls|schoolgirl|schoolboy|"
+    r"school uniform|loli|lolita|shota|nude|nudity|naked|topless|nsfw|lingerie|underwear|erotic|sexy|"
+    r"seductive|sensual|cleavage|fetish|bondage|see-through|bikini|thong)\b",
+    re.IGNORECASE,
+)
+# Everyday compounds that share a word with the list above but name no person: matched first and
+# removed, so "kid gloves" or "thong sandals" pass while "a kid" or "a thong" still fail.
+PROMPT_BUILDER_ALLOWED_COMPOUNDS = re.compile(
+    r"\b(kid gloves|kid leather|kidskin|baby blue|baby pink|baby's breath|baby grand|minor key|minor chord|"
+    r"minor scale|thong sandals?)\b",
+    re.IGNORECASE,
+)
+
+
+def _prompt_builder_breaks_content_rule(text: str) -> bool:
+    return bool(PROMPT_BUILDER_BANNED_WORDS.search(PROMPT_BUILDER_ALLOWED_COMPOUNDS.sub(" ", text)))
+
+
+def _prompt_builder_authored_texts(manifest: dict):
+    """(where, text) for every title, phrase, tag and negative the manifest authors."""
+    for step in manifest["steps"]:
+        for category in step["categories"]:
+            if "title" in category:
+                yield category["id"], category["title"]
+            for option in category.get("options", []):
+                yield option["id"], option["title"]
+                if "group" in option:
+                    yield f"{option['id']} group", option["group"]
+                forms = option["variants"].items() if "variants" in option else [("", option)]
+                for variant, form in forms:
+                    for key in ("phrase", "tag", "negative"):
+                        if key in form:
+                            yield f"{option['id']} {variant} {key}".replace("  ", " "), form[key]
+
+
+def test_prompt_builder_catalog_covers_every_e6_category():
+    manifest = _load_prompt_builder_manifest()
+    for step in manifest["steps"]:
+        category_ids = [category["id"] for category in step["categories"]]
+        for category_id in PROMPT_BUILDER_E6_CATEGORIES.get(step["id"], []):
+            assert category_id in category_ids, f"step {step['id']} lacks E6 category {category_id}"
+        for category in step["categories"]:
+            assert category.get("options") or category.get("ref"), f"category {category['id']} offers nothing"
+    # Style references every styles.json group by its existing id; Camera and light every appearance axis.
+    styles = _cached_json(PROMPT_BUILDER_STYLES_PATH)
+    style_step = next(step for step in manifest["steps"] if step["id"] == "style")
+    assert [category["ref"]["group"] for category in style_step["categories"]] == [group["id"] for group in styles["groups"]]
+    appearance = _cached_json(PROMPT_BUILDER_APPEARANCE_PATH)
+    camera_step = next(step for step in manifest["steps"] if step["id"] == "camera-light")
+    referenced_axes = {category["ref"]["axis"] for category in camera_step["categories"] if "ref" in category}
+    assert referenced_axes == {entry["axis"] for entry in appearance["entries"]}
+
+
+def test_prompt_builder_variant_categories_cover_man_woman_and_person():
+    manifest = _load_prompt_builder_manifest()
+    for step in manifest["steps"]:
+        for category in step["categories"]:
+            if not category.get("subjectVariants"):
+                continue
+            covered = set().union(*(option["variants"].keys() for option in category["options"]))
+            expected = PROMPT_BUILDER_PARTIAL_VARIANT_CATEGORIES.get(category["id"], PROMPT_BUILDER_VARIANTS)
+            assert covered == expected, f"{category['id']} covers {sorted(covered)}, expected {sorted(expected)}"
+    # Each variant step offers every variant something to pick.
+    for step in manifest["steps"]:
+        if step["id"] not in PROMPT_BUILDER_VARIANT_STEPS:
+            continue
+        for variant in PROMPT_BUILDER_VARIANTS:
+            assert any(
+                not category.get("subjectVariants")
+                or any(variant in option["variants"] for option in category["options"])
+                for category in step["categories"]
+            ), f"step {step['id']} offers nothing for {variant}"
+
+
+def test_prompt_builder_catalog_is_adults_only_and_safe_for_work():
+    manifest = _load_prompt_builder_manifest()
+    assert "adult" in manifest["description"], "the manifest description states the adults-only rule"
+    texts = list(_prompt_builder_authored_texts(manifest))
+    assert texts
+    offenders = [(where, text) for where, text in texts if _prompt_builder_breaks_content_rule(text)]
+    assert not offenders, f"catalog text breaks the adults-only, safe-for-work rule: {offenders}"
+    # The check is live: it catches minor and nudity terms...
+    for text in ("a teenage boy", "Nude", "a kid in kid gloves", "a baby", "a minor", "a thong"):
+        assert _prompt_builder_breaks_content_rule(text), text
+    # ...and passes compounds that name no person.
+    for text in (
+        "a young adult in a boyfriend cardigan", "a cowboy shot", "soft kid gloves", "a baby blue scarf",
+        "a sprig of baby's breath", "a song in a minor key", "leather thong sandals",
+    ):
+        assert not _prompt_builder_breaks_content_rule(text), text
+
+
+def test_prompt_builder_ages_are_adult_life_stages():
+    manifest = _load_prompt_builder_manifest()
+    age = _prompt_builder_category(manifest, "subject-age")
+    for option in age["options"]:
+        for variant, form in option["variants"].items():
+            # Life stages in words, not formulaic numeric ages such as "a 25-year-old".
+            assert not re.search(r"\d", form["phrase"]), f"{option['id']} {variant} states a numeric age"
+            # The phrase opens with its subject noun ("a man ...", "a woman ...", "a person ..."): the
+            # output step adds the variant noun itself only when no Age pick names the subject.
+            assert form["phrase"].startswith(f"a {variant} "), f"{option['id']} {variant} must open with 'a {variant} '"
+
+
+def test_prompt_builder_roll_max_is_only_on_multiple_select_categories():
+    manifest = _load_prompt_builder_manifest()
+    declared = [
+        category
+        for step in manifest["steps"]
+        for category in step["categories"]
+        if "rollMax" in category
+    ]
+    assert declared, "the catalog declares at least one Roulette maximum"
+    for category in declared:
+        assert category["selection"] == "multiple", f"{category['id']} sets rollMax on a single-select category"
+    # The schema rejects rollMax on a single-select category, below 1, or not an integer.
+    for value, selection in ((2, "single"), (0, "multiple"), (1.5, "multiple")):
+        manifest = _load_prompt_builder_manifest()
+        category = _prompt_builder_category(manifest, "clothing-jewelry")
+        category["selection"] = selection
+        category["rollMax"] = value
+        assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH), (value, selection)
+
+
+def test_prompt_builder_style_step_rolls_as_one_and_roll_as_is_an_enum():
+    manifest = _load_prompt_builder_manifest()
+    roll_as = {step["id"]: step.get("rollAs", "each") for step in manifest["steps"]}
+    # One style per roll: the eight style groups are alternatives, never stacked.
+    assert roll_as["style"] == "one"
+    assert set(roll_as.values()) <= {"each", "one"}
+    for value in ("each", "one"):
+        manifest = _load_prompt_builder_manifest()
+        manifest["steps"][4]["rollAs"] = value
+        assert not _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH), value
+    for value in ("two", "", 1, None):
+        manifest = _load_prompt_builder_manifest()
+        manifest["steps"][4]["rollAs"] = value
+        errors = _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH)
+        assert any(list(error.absolute_path) == ["steps", 4, "rollAs"] for error in errors), value
+
+
+def _prompt_builder_exclusion_keys(manifest: dict) -> set:
+    """Every declared exclusion as a frozenset of its two ids (option ids, or option id and category id)."""
+    return {
+        frozenset(exclusion["options"]) if "options" in exclusion else frozenset((exclusion["option"], exclusion["category"]))
+        for exclusion in manifest["exclusions"]
+    }
+
+
+PROMPT_BUILDER_OUTFIT_GROUPS = ["Casual", "Formal", "Traditional", "Uniform", "Partywear", "Sleepwear", "Swimwear"]
+
+
+def test_prompt_builder_outfits_and_settings_carry_display_groups():
+    manifest = _load_prompt_builder_manifest()
+    outfits = _prompt_builder_category(manifest, "clothing-outfit")["options"]
+    assert all(option.get("group") in PROMPT_BUILDER_OUTFIT_GROUPS for option in outfits)
+    # Every outfit type is offered, and each type's options sit together so its subheading shows once.
+    order = [option["group"] for option in outfits]
+    runs = [group for index, group in enumerate(order) if index == 0 or order[index - 1] != group]
+    assert runs == PROMPT_BUILDER_OUTFIT_GROUPS
+    settings = _prompt_builder_category(manifest, "environment-setting")["options"]
+    order = [option.get("group") for option in settings]
+    assert [group for index, group in enumerate(order) if index == 0 or order[index - 1] != group] == ["Indoor", "Outdoor"]
+    # The schema takes `group` on plain and variant options and rejects an empty one.
+    for category_id in ("environment-setting", "clothing-outfit"):
+        manifest = _load_prompt_builder_manifest()
+        _prompt_builder_category(manifest, category_id)["options"][0]["group"] = " "
+        assert _schema_errors(manifest, PROMPT_BUILDER_SCHEMA_PATH), category_id
+
+
+def test_prompt_builder_indoor_settings_exclude_weather():
+    manifest = _load_prompt_builder_manifest()
+    keys = _prompt_builder_exclusion_keys(manifest)
+    for option in _prompt_builder_category(manifest, "environment-setting")["options"]:
+        excluded = frozenset((option["id"], "environment-weather")) in keys
+        assert excluded == (option["group"] == "Indoor"), option["id"]
+
+
+# styles.json styles that draw childlike or toy-like figures: super-deformed or toy proportions,
+# children's-book and picture-book traditions, kids' cartoons, and franchises whose leads are children.
+# The one list of them; every one excludes every swimwear and sleepwear outfit.
+PROMPT_BUILDER_CHILDLIKE_STYLES = [
+    "chibi-anime", "sailor-moon-style",
+    "nickelodeon-animation-style", "adventure-time-style", "steven-universe-style",
+    "playful-hand-drawn-illustration", "beatrix-potter-style", "children-s-book-drawing",
+    "vintage-children-s-book-drawing", "gris-grimly-style", "crayola-colored-book-style",
+    "whimsical-illustration", "very-simplistic-doodle", "kay-nielsen-style", "stranger-things-inspired-art",
+    "funko-pop-style", "lego-minifigure", "minecraft-style", "pixar-animation", "zelda-wind-waker-style",
+]
+
+
+def test_prompt_builder_childlike_styles_exclude_swimwear_and_sleepwear():
+    manifest = _load_prompt_builder_manifest()
+    styles = _cached_json(PROMPT_BUILDER_STYLES_PATH)
+    style_ids = {style["id"] for group in styles["groups"] for style in group["styles"]}
+    assert set(PROMPT_BUILDER_CHILDLIKE_STYLES) <= style_ids, set(PROMPT_BUILDER_CHILDLIKE_STYLES) - style_ids
+    covered = [
+        option["id"]
+        for option in _prompt_builder_category(manifest, "clothing-outfit")["options"]
+        if option["group"] in ("Swimwear", "Sleepwear")
+    ]
+    assert covered
+    keys = _prompt_builder_exclusion_keys(manifest)
+    missing = [
+        (style_id, outfit_id)
+        for style_id in PROMPT_BUILDER_CHILDLIKE_STYLES
+        for outfit_id in covered
+        if frozenset((style_id, outfit_id)) not in keys
+    ]
+    assert not missing, f"childlike styles must exclude swimwear and sleepwear: {missing}"
+
+
+ARM_WORDS = re.compile(r"\b(arms?|hands?|elbows?|wrists?)\b", re.IGNORECASE)
+LEG_WORDS = re.compile(r"\b(legs?|knees?|feet|foot|stride|cross-legged|crouched|kneeling)\b", re.IGNORECASE)
+
+
+def test_prompt_builder_body_poses_that_set_arms_or_legs_exclude_hands_or_legs():
+    manifest = _load_prompt_builder_manifest()
+    keys = _prompt_builder_exclusion_keys(manifest)
+    for option in _prompt_builder_category(manifest, "pose-body")["options"]:
+        phrases = " ".join(form["phrase"] for form in option["variants"].values())
+        if ARM_WORDS.search(phrases):
+            assert frozenset((option["id"], "pose-hands")) in keys, f"{option['id']} sets the arms"
+        if LEG_WORDS.search(phrases):
+            assert frozenset((option["id"], "pose-legs")) in keys, f"{option['id']} sets the legs"
+
+
+def test_prompt_builder_camera_and_light_exclusions_are_narrow():
+    manifest = _load_prompt_builder_manifest()
+    keys = _prompt_builder_exclusion_keys(manifest)
+    # Monochrome media exclude colour-cast looks one by one, never the whole look axis.
+    for medium in ("film-kodak-tri-x-400", "camera-glass-plate"):
+        assert frozenset((medium, "camera-look")) not in keys
+        assert frozenset((medium, "look-teal-and-orange")) in keys
+        assert frozenset((medium, "look-sepia")) not in keys
+    # Lighting that fixes a time of day never excludes its own time.
+    times = [option["id"] for option in _prompt_builder_category(manifest, "environment-time")["options"]]
+    for key in keys:
+        lighting = next((item for item in key if item.startswith("lighting-")), None)
+        time = next((item for item in key if item in times), None)
+        if lighting and time:
+            assert time.removeprefix("environment-time-") not in lighting, (lighting, time)
+    assert frozenset(("lighting-golden-hour", "environment-time-midday")) in keys
+    assert frozenset(("lighting-golden-hour", "environment-time-golden-hour")) not in keys
+
+
+def test_prompt_builder_hijab_is_offered_for_woman_and_person_and_covers_the_hair():
+    manifest = _load_prompt_builder_manifest()
+    headwear = _prompt_builder_category(manifest, "clothing-headwear")
+    hijab = next(option for option in headwear["options"] if option["id"] == "clothing-headwear-hijab")
+    assert set(hijab["variants"]) == {"woman", "person"}
+    keys = _prompt_builder_exclusion_keys(manifest)
+    for covering in ("clothing-headwear-hijab", "clothing-headwear-turban"):
+        for category in ("subject-hair", "subject-hair-colour"):
+            assert frozenset((covering, category)) in keys, (covering, category)
+
+
 # --- Recipe-preset catalog (builtin.recipe-presets.jsonc) -------------------
 
 
@@ -3565,7 +4046,11 @@ IMAGE_MODELS_WITHOUT_EITHER_AXIS = frozenset(
     {
         "flux_schnell",
         "ideogram_4_turbo",
+        "ideogram_4_6_dev",
         "flux3_klein",  # flow map: no CFG at all (sc-26234)
+        # SW-7100: PDD-distilled six-step sampler; `gen_core::h3_image` refuses guidance != 1.0
+        # and any negative prompt.
+        "minimax_h3_image",
     }
 )
 
@@ -3594,14 +4079,9 @@ IMAGE_MODELS_WITHOUT_NEGATIVE_ONLY = frozenset(
 IMAGE_MODELS_WITH_EXPERIMENTAL_CFG = frozenset({
     "z_image_turbo",
     "z_image_edit",
-    "boogu_image_turbo",
     "krea_2_turbo",
     "sd3_5_large_turbo",
     "anima_turbo",
-    "mage_flow_turbo",
-    "mage_flow_edit_turbo",
-    "boogu_image",
-    "boogu_image_edit",
 })
 
 
@@ -3814,9 +4294,56 @@ def _license_acknowledgment_repo_index(models):
     for model in models:
         if model.get("requiresLicenseAcknowledgment") is not True:
             continue
-        for repo in _declared_download_repos(model):
+        # A row that declares its own `license` is a component under different terms (SW-7203), so
+        # the entry's acknowledgment does not govern its repo.
+        governed = {**model, "downloads": [d for d in model.get("downloads", []) if not str(d.get("license") or "").strip()]}
+        for repo in _declared_download_repos(governed):
             index.setdefault(repo, model["id"])
     return index
+
+
+# SW-7203: a download row that declares its own `license` on a `requiresLicenseAcknowledgment` entry is
+# EXEMPT from that entry's repo-keyed acknowledgment (the Apache-2.0 block drafts shipped with the gated
+# MiniMax prompt expander). `license` used to be display-only, so a new display-only license on a gated
+# row would otherwise silently drop that repo from the gate. Extend the allow-list only when the shipped
+# manifest needs another permissive SPDX id.
+PERMISSIVE_OWN_LICENSE_ALLOW_LIST = frozenset({"Apache-2.0", "MIT", "BSD-3-Clause"})
+
+
+def _own_license_exempt_rows_of_gated_entries():
+    """`(entry id, repo key, license)` for every download row carrying its own `license` on a gated entry."""
+    rows = []
+    for model_id, model in _license_acknowledgment_models().items():
+        for download in model.get("downloads", []):
+            license_id = str(download.get("license") or "").strip()
+            key = _huggingface_repo_key(download.get("repo"))
+            if license_id and key:
+                rows.append((model_id, key, license_id))
+    return rows
+
+
+def test_gated_entry_rows_with_their_own_license_are_permissive_and_not_shared_with_gated_rows():
+    models = _load_builtin_models_manifest()["models"]
+    # The repos the gate really covers: unlicensed download rows of every gated entry (what the Rust index
+    # reads) plus every conditional component, which keeps its own `license` and stays gated.
+    gated = set(_license_acknowledgment_repo_index(models))
+    for model in _license_acknowledgment_models().values():
+        for component in model.get("conditionalComponents", []):
+            key = _huggingface_repo_key(component.get("repo"))
+            if key:
+                gated.add(key)
+    exempt = _own_license_exempt_rows_of_gated_entries()
+    assert exempt, "no gated entry carries a row with its own license; the exemption (and this audit) is vacuous"
+    for model_id, repo, license_id in exempt:
+        assert license_id in PERMISSIVE_OWN_LICENSE_ALLOW_LIST, (
+            f"{model_id}: row {repo} declares license {license_id!r}, which exempts it from the entry's "
+            f"license acknowledgment but is not in {sorted(PERMISSIVE_OWN_LICENSE_ALLOW_LIST)}. A display-only "
+            "license on a gated row silently drops the repo from the gate."
+        )
+        assert repo not in gated, (
+            f"{model_id}: repo {repo} is exempted by its own license here but is also named by an un-licensed "
+            "row or conditional component of a gated entry, so the exemption would not hold consistently"
+        )
 
 
 def _license_acknowledgment_models():
@@ -3979,37 +4506,24 @@ def test_every_builtin_lora_naming_a_license_gated_repo_has_a_reachable_remedy()
     }, "the guard must catch a gated LoRA whose gating model cannot render the acceptance"
 
 
-def test_every_license_acknowledgment_entry_declares_the_credential_free_shape():
-    """The FAMILY-AGNOSTIC half of the acknowledgment contract, asserted over every flagged entry.
-
-    `requiresLicenseAcknowledgment` exists to express "the licence binds the user" WITHOUT
-    "a Hugging Face credential is needed" — the two used to be one flag. So an entry that raises
-    this gate must not also claim the credential shape: `gated` would make the Models screen render
-    "Add token in Settings" and "Request access on Hugging Face" for a credential and an access page
-    that need not exist, and `credentialHost` is the field that drives that UI.
-
-    It must also carry the copy the gate SHOWS. A gate whose card has no licence text is a checkbox
-    over nothing, and it is what the LoRA-side remedy resolves to as well
-    (`_lora_license_remedy_offenders`). What that text has to SAY is family-specific and is
-    asserted per family below; that it exists is not.
-    """
+def test_every_license_acknowledgment_entry_declares_license_and_credential_requirements():
+    """The Models screen reads license acknowledgment and publisher access independently."""
     for model_id, entry in _license_acknowledgment_models().items():
         assert entry["requiresLicenseAcknowledgment"] is True, model_id
-        assert entry.get("gated") is not True, f"{model_id}: the gated shape demands a credential"
-        assert "credentialHost" not in entry, model_id
+        if entry.get("gated") is True:
+            assert entry.get("credentialHost") == "huggingface.co", model_id
+        else:
+            assert "credentialHost" not in entry, model_id
         for field in ("licenseUrl", "licenseNotice"):
             value = entry.get(field)
             assert isinstance(value, str) and value.strip(), f"{model_id}: empty {field}"
 
 
 def test_minimax_h3_requires_license_acknowledgment_without_a_credential():
-    """MiniMax-H3's own licence URL. Scoped to the family (sc-17227 review MAJOR 3): asserted over
-    every flagged entry, this would fail the first non-MiniMax entry to raise the gate, for a reason
-    having nothing to do with it. The credential-free half of what this used to assert is now
-    `test_every_license_acknowledgment_entry_declares_the_credential_free_shape`.
-    """
+    """MiniMax-H3 has family-specific terms and its weights require no publisher credential."""
     for model_id, entry in _minimax_h3_license_models().items():
         assert entry["licenseUrl"] == "https://huggingface.co/MiniMaxAI/MiniMax-H3", model_id
+        assert entry.get("gated") is not True, model_id
 
 
 def test_minimax_h3_license_notice_names_the_restrictions_it_notifies_of():
@@ -4108,6 +4622,310 @@ def test_minimax_h3_declares_the_section_iv_2_ui_attribution():
         attribution = entry["ui"]["attribution"]
         assert "MiniMax H3" in attribution, model_id
         assert attribution == "Powered by MiniMax H3", model_id
+
+
+# ---------------------------------------------------------------------------------------------
+# SW-7100 — MiniMax-H3-Image (feature SW-F363).
+# ---------------------------------------------------------------------------------------------
+
+
+def _models_by_id() -> dict:
+    return {model["id"]: model for model in _load_builtin_models_manifest()["models"]}
+
+
+def _text_encoder_rows(entry: dict) -> list:
+    return [
+        download
+        for download in entry["downloads"]
+        if download.get("coRequisite") is True and download.get("componentId") == "text_encoder"
+    ]
+
+
+def test_minimax_h3_image_text_encoder_rows_are_minimax_h3s():
+    """E22: H3-Image reads H3's text encoder, so its text-encoder rows are H3's rows verbatim —
+    same repos, revisions, files (the macOS bf16 shard-13 omission included) and platforms. A
+    cache holding H3's tier therefore downloads no text-encoder byte for H3-Image.
+
+    Six rows: q4/q8 from the MLX rehost (macOS) and from the Candle-native GGML rehost
+    (Windows/Linux), plus the upstream bf16 encoder for each platform group."""
+    models = _models_by_id()
+    image_rows = _text_encoder_rows(models["minimax_h3_image"])
+    h3_rows = _text_encoder_rows(models["minimax_h3"])
+    assert len(image_rows) == 6
+    assert image_rows == h3_rows
+    shard_13 = "text_encoder/model-00013-of-00014.safetensors"
+    macos_bf16 = [
+        row for row in image_rows if row["variant"] == "bf16" and row["platforms"] == ["macos"]
+    ]
+    assert len(macos_bf16) == 1 and shard_13 not in macos_bf16[0]["files"]
+
+
+def test_minimax_h3_image_downloads_only_the_diffusers_components():
+    """E22: the tiers fetch `transformer_diffusers/` + the heads file; the root fetches
+    `vae_diffusers/`, `tokenizer/` and `processor/`. Never the native `transformer/` / `vae/` copies
+    or the H3-Image repository's own `text_encoder/`."""
+    entry = _models_by_id()["minimax_h3_image"]
+    assert entry["family"] == "minimax-h3-image"
+    image_repo_files = [
+        pattern
+        for download in entry["downloads"]
+        if download["repo"] in ("MiniMaxAI/MiniMax-H3-Image", "SceneWorks/minimax-h3-image-mlx")
+        for pattern in download["files"]
+    ]
+    for pattern in image_repo_files:
+        top = pattern.split("/")[1] if pattern.startswith(("q4/", "q8/")) else pattern.split("/")[0]
+        assert top in {
+            "transformer_diffusers",
+            "pdd_fused_heads.safetensors",
+            "vae_diffusers",
+            "tokenizer",
+            "processor",
+        }, pattern
+    primaries = {
+        download["variant"]: download
+        for download in entry["downloads"]
+        if download.get("coRequisite") is not True
+    }
+    assert sorted(primaries) == ["bf16", "q4", "q8"]
+    assert primaries["bf16"]["default"] is True
+    assert primaries["bf16"].get("pendingArtifact") is None
+    for tier in ("q8", "q4"):
+        assert primaries[tier].get("pendingArtifact") is None
+        assert primaries[tier]["revision"] == "6f62669b919bccdbf51b08c696fbb84542000a87"
+        # The output heads are inside the quantized shards; only bf16 fetches the heads file.
+        assert primaries[tier]["files"] == [f"{tier}/transformer_diffusers/*"]
+
+
+def test_minimax_h3_image_size_envelope_is_its_own():
+    """E25: the published 16 MP presets, a 24 MP area ceiling (maxPixels = 24 x 1024^2) inside a
+    9408 px edge, the 2048x2048 default, and fixed six steps."""
+    models = _models_by_id()
+    entry = models["minimax_h3_image"]
+    limits = entry["limits"]
+    assert limits["maxDimension"] == 9408
+    assert limits["maxPixels"] == 24 * 1024 * 1024
+    assert entry["defaults"]["resolution"] == "2048x2048"
+    for preset in (
+        "4096x4096",
+        "4736x3552",
+        "5024x3360",
+        "5472x3072",
+        "6272x2688",
+    ):
+        assert preset in limits["resolutions"], preset
+    # No preset above the area ceiling: the former ~36 MP rows are gone, and nothing larger.
+    for preset in limits["resolutions"]:
+        width, height = (int(side) for side in preset.split("x"))
+        assert width * height <= limits["maxPixels"], preset
+    for preset in ("6144x6144", "9408x4032", "8192x8192", "12544x5376"):
+        assert preset not in limits["resolutions"], preset
+    assert "requiresDimensionsMultipleOf" not in limits
+    assert limits["hardMinSteps"] == limits["hardMaxSteps"] == entry["defaults"]["steps"] == 6
+
+
+def test_extended_image_size_limits_are_model_specific():
+    models = _models_by_id()
+    dev = models["ideogram_4_6_dev"]["limits"]
+    assert dev["maxDimension"] == 8192
+    assert dev["maxPixels"] == 4096 * 4096
+    assert dev["requiresDimensionsMultipleOf"] == 16
+    above = [
+        model_id
+        for model_id, model in models.items()
+        if model.get("type") == "image"
+        and (model.get("limits") or {}).get("maxDimension", 0) > 4096
+    ]
+    assert set(above) == {"minimax_h3_image", "ideogram_4_6_dev"}
+
+
+def test_minimax_h3_image_license_notice_names_its_own_terms():
+    """E23 / S2: the H3-Image agreement's own terms — including §IV.1's 1 million USD / Hosted
+    Service trigger, which is NOT H3's 20 million — and none of the H3-only authorization copy."""
+    entry = _models_by_id()["minimax_h3_image"]
+    assert entry["requiresLicenseAcknowledgment"] is True
+    assert entry["licenseUrl"].startswith("https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/")
+    notice = entry["licenseNotice"]
+    assert "MiniMax-H3-Image Community License Agreement" in notice
+    assert "NON-TRANSFERABLE" in notice
+    for territory in (
+        "European Union",
+        "United Kingdom",
+        "Republic of Korea",
+        "United States of America",
+    ):
+        assert territory in notice, territory
+    assert "machine-generated" in notice
+    assert "1 million US dollars" in notice
+    assert "Hosted Service" in notice
+    assert "https://platform.minimax.io/license" in notice
+    assert "20 million" not in notice
+    assert "(5) NO IMPROVING OTHER AI MODELS (§V.3)" in notice
+    assert "authorizes SceneWorks" not in notice
+    assert entry["ui"]["attribution"] == "Powered by MiniMax-H3-Image"
+
+
+def test_minimax_h3_image_shipped_license_is_the_upstream_text():
+    """S3: the verbatim agreement and the §III.4 NOTICE ship under About → Licenses."""
+    folder = ROOT / "apps" / "desktop" / "licenses" / "minimax-h3-image"
+    license_text = (folder / "MiniMax-H3-Image-Community-License.txt").read_bytes()
+    assert (
+        hashlib.sha256(license_text).hexdigest()
+        == "edfab8ece9d0ccd39106c4fe44105ce599b27ca7dd22601b736a8e9219cb4d26"
+    )
+    notice = (folder / "NOTICE.txt").read_text(encoding="utf-8")
+    assert notice.startswith(
+        "MiniMax-H3-Image is licensed under the MiniMax-H3-Image Community License Agreement,"
+    )
+    for fragment in (
+        "Applicable Territory (Sections I and V.4)",
+        "Acceptable Use Policy (Section V.1 and Exhibit A)",
+        "Additional Commercial Terms (Section IV.1)",
+        "1 million US dollars",
+        "No improving other AI models (Section V.3)",
+    ):
+        assert fragment in notice, fragment
+
+
+# ---------------------------------------------------------------------------------------------
+# SW-7102 — MiniMax-H3-Image-PE, the prompt expander (feature SW-F363).
+# ---------------------------------------------------------------------------------------------
+
+_PE_REPO = "MiniMaxAI/MiniMax-H3-Image-PE"
+_PE_REVISION = "35603d4b63949afa12cb098227fffefedf081afa"
+_PE_PROMPT_FILES = [
+    "prompt/manifest.json",
+    "prompt/t2i/system_prompt.txt",
+    "prompt/t2i/task_prompt.txt",
+    "prompt/t2i/request_params.json",
+    "prompt/edit/task_prompt.txt",
+]
+
+
+def test_minimax_h3_image_pe_declares_its_tiers_and_the_upstream_prompt_files():
+    """E17: its own entry — the published NVFP4 tier (Blackwell CUDA, so Windows/Linux only), the
+    published bf16 conversion (one backend-neutral row), the published q8/q4 (an MLX row for macOS
+    and a Candle row for Windows/Linux each), and a `prompt` co-requisite that fetches the five
+    prompt files from the UPSTREAM snapshot for every tier."""
+    entry = _models_by_id()["minimax_h3_image_pe"]
+    assert entry["type"] == "utility"
+    assert entry["adapter"] == "prompt-refine"
+    assert entry["family"] == "minimax-h3-image-pe"
+    assert entry["autoDownload"] is False
+    primaries = {
+        download["variant"]: download
+        for download in entry["downloads"]
+        if download.get("coRequisite") is not True
+    }
+    assert sorted(primaries) == ["bf16", "nvfp4", "q4", "q8"]
+    nvfp4 = primaries["nvfp4"]
+    assert (nvfp4["repo"], nvfp4["revision"]) == (_PE_REPO, _PE_REVISION)
+    assert nvfp4["default"] is True and nvfp4.get("pendingArtifact") is None
+    assert nvfp4["platforms"] == ["windows", "linux"]
+    assert not any(pattern.startswith("prompt") for pattern in nvfp4["files"])
+    bf16 = primaries["bf16"]
+    assert bf16.get("pendingArtifact") is None
+    assert bf16["repo"] == "SceneWorks/minimax-h3-image-pe"
+    assert bf16["revision"] == "7c0e818cc31e72839227237cc8c1cf18c4de5dbb"
+    assert bf16["files"] == ["bf16/*"]
+    # Both backends load the one dense snapshot, so the row is not narrowed to a platform.
+    assert "platforms" not in bf16
+    for tier in ("q8", "q4"):
+        rows = [
+            download
+            for download in entry["downloads"]
+            if download.get("variant") == tier and download.get("coRequisite") is not True
+        ]
+        by_platforms = {tuple(row["platforms"]): row for row in rows}
+        assert len(rows) == len(by_platforms) == 2, tier
+        # SW-7202: the fully quantized tiers (`prepare_snapshot` q8-full / q4-full), each backend's
+        # folders at its own publication commit. The exact commits come from the qwen38-full-tiers.yml
+        # publication reports; this test asserts only a full commit SHA, and the single gate
+        # `test_no_placeholder_pins_in_the_shipped_manifest` refuses placeholder values.
+        for platforms, directory in (
+            (("macos",), f"{tier}-full"),
+            (("windows", "linux"), f"candle-{tier}-full"),
+        ):
+            row = by_platforms[platforms]
+            assert row.get("pendingArtifact") is None, (tier, platforms)
+            assert _FULL_SHA_RE.fullmatch(row["revision"]), (tier, platforms)
+            assert row["files"] == [f"{directory}/*"], (tier, platforms)
+    prompt_rows = [
+        download
+        for download in entry["downloads"]
+        if download.get("coRequisite") is True and download.get("componentId") == "prompt"
+    ]
+    assert len(prompt_rows) == 1
+    prompt_row = prompt_rows[0]
+    assert (prompt_row["repo"], prompt_row["revision"]) == (_PE_REPO, _PE_REVISION)
+    assert prompt_row["files"] == _PE_PROMPT_FILES
+    assert set(entry["candle"]["minMemoryGbByTier"]) == {"bf16", "q8", "q4", "nvfp4"}
+    assert set(entry["mlx"]["minMemoryGbByTier"]) == {"bf16", "q8", "q4"}
+    assert entry["candle"]["measured"] is False
+
+
+def test_minimax_h3_image_pe_license_notice_names_its_own_terms():
+    """E23 / S2: the expander is under the MiniMax-H3-Image agreement and its gate names the same
+    terms — §IV.1's 1 million USD / Hosted Service trigger, the territory, Exhibit A item 12, §IV.2
+    and §V.3 — and says the prompts are read, never copied."""
+    entry = _models_by_id()["minimax_h3_image_pe"]
+    assert entry["requiresLicenseAcknowledgment"] is True
+    assert entry["licenseUrl"].startswith("https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/")
+    notice = entry["licenseNotice"]
+    assert "MiniMax-H3-Image Community License Agreement" in notice
+    assert "NON-TRANSFERABLE" in notice
+    for territory in (
+        "European Union",
+        "United Kingdom",
+        "Republic of Korea",
+        "United States of America",
+    ):
+        assert territory in notice, territory
+    assert "machine-generated" in notice
+    assert "1 million US dollars" in notice
+    assert "Hosted Service" in notice
+    assert "https://platform.minimax.io/license" in notice
+    assert "20 million" not in notice
+    assert "(5) NO IMPROVING OTHER AI MODELS (§V.3)" in notice
+    assert "never copies them" in notice
+    assert entry["ui"]["attribution"] == "Powered by MiniMax-H3-Image"
+
+
+def test_minimax_h3_image_pe_has_its_own_license_entry_and_notice():
+    """S3: its own About → Licenses entry and §III.4 NOTICE, pointing at the verbatim agreement
+    shipped with MiniMax-H3-Image (the expander's repository has no LICENSE file of its own)."""
+    licenses = json.loads(
+        (ROOT / "apps" / "desktop" / "licenses" / "manifest.json").read_text(encoding="utf-8")
+    )
+    components = licenses["components"] if isinstance(licenses, dict) else licenses
+    entries = [component for component in components if component.get("id") == "minimax-h3-image-pe"]
+    assert len(entries) == 1
+    assert entries[0]["models"] == ["minimax_h3_image_pe"]
+    keys = [document["key"] for document in entries[0]["documents"]]
+    assert keys == ["minimax-h3-image-pe-notice", "minimax-h3-image-community-license"]
+    notice = (
+        ROOT / "apps" / "desktop" / "licenses" / "minimax-h3-image-pe" / "NOTICE.txt"
+    ).read_text(encoding="utf-8")
+    assert notice.startswith(
+        "MiniMax-H3-Image is licensed under the MiniMax-H3-Image Community License Agreement,"
+    )
+    assert "MiniMax-H3-Image-PE" in notice
+
+
+def test_minimax_h3_image_pe_prompt_text_is_not_in_the_repository():
+    """E16: no MiniMax prompt file is vendored anywhere in the repository, fixtures included —
+    nothing named like one of the expander's prompt files lives outside dependency trees."""
+    import os
+
+    names = {path.split("/")[-1] for path in _PE_PROMPT_FILES} - {"manifest.json"}
+    skip = {"node_modules", "target", ".git", "dist", ".venv"}
+    offenders = []
+    for directory, subdirectories, files in os.walk(ROOT):
+        subdirectories[:] = [name for name in subdirectories if name not in skip]
+        parts = Path(directory).parts
+        for name in files:
+            if name in names and "prompt" in parts:
+                offenders.append(str((Path(directory) / name).relative_to(ROOT)))
+    assert not offenders, offenders
 
 
 def test_schema_accepts_license_acknowledgment_without_gated():
@@ -4235,6 +5053,189 @@ def test_a_pending_artifact_is_never_the_default_download():
     )
 
 
+#: The host OSes a download row's `platforms` key names.
+_OSES = ("macos", "windows", "linux")
+
+
+def _downloads_for_os(model: dict, os_name: str) -> list[dict]:
+    """The rows the API installs on `os_name` (`retain_downloads_for_os`): unscoped rows apply
+    everywhere."""
+    return [
+        row
+        for row in model.get("downloads", [])
+        if row.get("platforms") is None or os_name in row["platforms"]
+    ]
+
+
+def _unnarrowed(model_id: str) -> dict:
+    """The shipped entry with every OS's rows, which a twin lookup needs to see the twin."""
+    return next(m for m in _load_builtin_models_manifest()["models"] if m["id"] == model_id)
+
+
+def _narrowed_for_os(model: dict, os_name: str) -> dict:
+    return {**model, "downloads": _downloads_for_os(model, os_name)}
+
+
+def _packed_tier_repo_for_os(model: dict, mlx_repo: str, os_name: str) -> str:
+    """Where a family's packed q4/q8 tier comes from on `os_name` (SW-7285): the MLX re-host on
+    macOS; off-Mac its `<stem>-candle` twin when the entry declares one (the platform-split shape the
+    Rust guard `every_candle_twin_family_platform_splits_its_packed_tiers` enforces), else the MLX
+    re-host. Lets a family-specific audit keep stating its re-host once while a twin is added purely
+    in the catalog."""
+    if os_name == "macos" or not mlx_repo.endswith("-mlx"):
+        return mlx_repo
+    stem = mlx_repo[: -len("-mlx")]
+    for suffix in _CANDLE_TWIN_SUFFIXES:
+        twin = stem + suffix
+        if any(
+            row.get("repo") == twin and row.get("variant") in ("q4", "q8")
+            for row in model.get("downloads", [])
+        ):
+            return twin
+    return mlx_repo
+
+
+#: `platform_tiers::CANDLE_TWIN_SUFFIXES`: a twin of `<stem>-mlx` is `<stem>-candle`, or the GGML
+#: successor `<stem>-candle-ggml` where an MLX-affine `<stem>-candle` already existed (Wan 2.2).
+_CANDLE_TWIN_SUFFIXES = ("-candle-ggml", "-candle")
+
+
+def _twin_stem(repo: object) -> str | None:
+    if not isinstance(repo, str):
+        return None
+    for suffix in _CANDLE_TWIN_SUFFIXES:
+        if repo.endswith(suffix):
+            return repo[: -len(suffix)]
+    return None
+
+
+def _candle_twin_violations(model: dict) -> list[str]:
+    """Python mirror of `platform_tiers::candle_twin_violations` (SW-7285): for every
+    `<stem>-mlx` / `<stem>-candle` packed-tier pair, macOS sees only MLX rows, Windows/Linux only
+    Candle rows, one row per tier/component pattern per OS, and every MLX row has a twin sharing
+    variant/subdir/componentId/coRequisite/default and its files (exactly, for a mirrored glob
+    tree; by tier directory for a re-sharded LLM file list). Optional co-requisites can use the
+    same pinned file on all platforms and are separate from the packs and their required components.
+    """
+    rows = [
+        row for row in model.get("downloads", [])
+        if row.get("variant") in ("q4", "q8")
+        and not (row.get("coRequisite") is True and row.get("required") == "soft")
+    ]
+    repos = {row.get("repo") for row in rows}
+    pairs = sorted(
+        (_twin_stem(repo) + "-mlx", repo)
+        for repo in repos
+        if _twin_stem(repo) is not None and _twin_stem(repo) + "-mlx" in repos
+    )
+
+    def pattern(row: dict) -> str:
+        files = row.get("files") or []
+        if len(files) == 1:
+            return files[0]
+        directories = [file.split("/")[:-1] for file in files]
+        common: list[str] = []
+        for parts in zip(*directories):
+            if len(set(parts)) != 1:
+                break
+            common.append(parts[0])
+        return "/".join(common)
+
+    def shape(row: dict) -> tuple:
+        files = row.get("files") or []
+        mirrored = bool(files) and all(file.endswith("/*") for file in files)
+        return (
+            row.get("variant"),
+            pattern(row),
+            row.get("subdir"),
+            row.get("componentId"),
+            row.get("coRequisite") is True,
+            row.get("default") is True,
+            tuple(files) if mirrored else None,
+        )
+
+    violations = []
+    for mlx, candle in pairs:
+        pair_rows = [row for row in rows if row.get("repo") in (mlx, candle)]
+        for os_name in _OSES:
+            expected = mlx if os_name == "macos" else candle
+            for tier in ("q4", "q8"):
+                visible = [
+                    row
+                    for row in pair_rows
+                    if row.get("variant") == tier
+                    and (row.get("platforms") is None or os_name in row["platforms"])
+                ]
+                violations += [
+                    f"{model['id']} {tier} on {os_name} must come from {expected}: {row}"
+                    for row in visible
+                    if row.get("repo") != expected
+                ]
+                keys = [pattern(row) for row in visible]
+                violations += [
+                    f"{model['id']} {tier} on {os_name}: more than one `{key}` row"
+                    for key in sorted(set(keys))
+                    if keys.count(key) > 1
+                ]
+        mlx_shapes = [shape(row) for row in pair_rows if row.get("repo") == mlx]
+        candle_shapes = [shape(row) for row in pair_rows if row.get("repo") == candle]
+        violations += [
+            f"{model['id']}: {mlx} row {item} has no {candle} twin" for item in mlx_shapes
+            if item not in candle_shapes
+        ]
+        violations += [
+            f"{model['id']}: {candle} row {item} has no {mlx} twin" for item in candle_shapes
+            if item not in mlx_shapes
+        ]
+    return violations
+
+
+def test_every_candle_twin_family_platform_splits_its_packed_tiers():
+    """SW-7285: the catalog-driven twin contract holds for every entry that declares one, and the
+    shipped twins (MiniMax-H3, Wan 2.2) are among those checked so the audit cannot pass vacuously."""
+    models = _load_builtin_models_manifest()["models"]
+    twinned = {model["id"] for model in models if _candle_twin_violations(model) == []
+               and any(_twin_stem(row.get("repo")) for row in model.get("downloads", []))}
+    for model_id in (
+        "minimax_h3", "minimax_h3_ref", "minimax_h3_image", "wan_2_2",
+        # SW-7285: the twelve Candle-native GGML image/video re-hosts.
+        "flux2_dev", "qwen_image", "qwen_image_edit_2511", "qwen_image_edit_2511_lightning",
+        "flux_dev", "pulid_flux_dev", "flux_schnell", "flux2_klein_9b_kv", "krea_2_turbo",
+        "krea_2_raw", "scail2_14b", "sd3_5_large", "sd3_5_large_turbo",
+        "sd3_5_medium",
+        # SW-7285 wave 2, including Wan 2.2's GGML successors of its MLX-affine `-candle` re-hosts.
+        "qwen_image_2_1", "qwen_image_2_1_turbo", "ltx_2_5", "ltx_2_3", "ideogram_4",
+        "ideogram_4_turbo", "wan_2_2_t2v_14b", "wan_2_2_i2v_14b",
+        # SW-7285 wave 3.
+        "flux2_klein_9b", "chroma1_hd", "chroma1_base", "chroma1_flash", "sensenova_u1_8b",
+        "sensenova_u1_8b_fast", "sensenova_u1_8b_infographic_v2",
+        "sensenova_u1_8b_infographic_v2_fast", "sensenova_u1_8b_infographic_v3",
+        "sensenova_u1_8b_infographic_v3_fast",
+    ):
+        assert model_id in twinned, model_id
+    violations = [violation for model in models for violation in _candle_twin_violations(model)]
+    assert violations == []
+
+
+def test_the_candle_twin_audit_catches_an_mlx_tier_left_visible_off_mac():
+    models = {model["id"]: model for model in _load_builtin_models_manifest()["models"]}
+    broken = copy.deepcopy(models["wan_2_2"])
+    mlx_q4 = next(
+        row for row in broken["downloads"]
+        if row.get("repo") == "SceneWorks/wan2.2-ti2v-5b-mlx" and row.get("variant") == "q4"
+    )
+    del mlx_q4["platforms"]
+    violations = _candle_twin_violations(broken)
+    assert any("q4 on windows must come from SceneWorks/wan2.2-ti2v-5b-candle-ggml" in v for v in violations)
+    assert any("more than one `q4/*` row" in v for v in violations)
+    drifted = copy.deepcopy(models["wan_2_2"])
+    next(
+        row for row in drifted["downloads"]
+        if row.get("repo") == "SceneWorks/wan2.2-ti2v-5b-candle-ggml" and row.get("variant") == "q8"
+    )["files"] = ["q8/transformer/*"]
+    assert _candle_twin_violations(drifted) != []
+
+
 def test_qwen_image_2_1_defaults_to_its_lightest_installable_tier():
     """`qwen_image_2_1` installs its LIGHTEST INSTALLABLE tier by default, so a first install is
     the smallest download that works.
@@ -4291,33 +5292,36 @@ def test_the_pending_pairing_guard_catches_each_half():
 def test_qwen_image_2_1_ships_three_tiers_on_both_backends_from_pinned_bundles():
     """sc-24112 — the tier surface, stated where a reviewer looks for it.
 
-    Three tiers, each from a reproducible bundle, none platform-scoped: the same three are
-    installable on macOS/MLX and on Windows/Linux/Candle, which is what "both backends" means for
-    a catalog whose `platforms` key would otherwise strip a row per host.
+    Three tiers, each from a reproducible bundle, installable on EVERY host: the same three are
+    offered on macOS/MLX and on Windows/Linux/Candle, which is what "both backends" means for a
+    catalog whose `platforms` key strips a row per host. Checked per OS on the rows the API keeps
+    there, so a Candle-native q8/q4 twin (SW-7285: MLX rows narrowed to macOS, `-candle` rows for
+    windows/linux) satisfies it without an edit here.
     """
     qwen = _qwen_image_2_1_entry()
-    downloads = qwen["downloads"]
-    assert [d.get("variant") for d in downloads] == ["bf16", "q8", "q4"], (
-        "three tiers, densest first"
-    )
-    assert all(d.get("platforms") is None for d in downloads), (
-        "a platform-scoped tier would leave a picker entry a host cannot obtain"
-    )
-    assert all(d.get("provider") == "huggingface" for d in downloads)
-
-    # bf16 is the released upstream snapshot; the packed pair is the SceneWorks re-host, one
-    # complete standalone snapshot per subdir. The converter refuses to emit a bf16 tier, which is
-    # why the dense tier alone stays upstream.
-    by_variant = {d["variant"]: d for d in downloads}
-    assert by_variant["bf16"]["repo"] == "Qwen/Qwen-Image-2.1"
-    assert by_variant["bf16"]["revision"] == "790c92633540aa0cb11d9abf19eb46d861714758"
-    assert by_variant["bf16"]["files"] == [], "the whole-repo snapshot convention"
-    for tier in ("q8", "q4"):
-        assert by_variant[tier]["repo"] == "SceneWorks/qwen-image-2-1-mlx"
-        assert by_variant[tier]["files"] == [f"{tier}/*"], (
-            "the per-tier file scope is what makes the per-tier DELETE able to reclaim this tier "
-            "on its own"
+    for os_name in _OSES:
+        downloads = _qwen_image_2_1_entry(os_name)["downloads"]
+        assert [d.get("variant") for d in downloads] == ["bf16", "q8", "q4"], (
+            f"{os_name}: three tiers, densest first — a tier missing on a host would leave a "
+            "picker entry it cannot obtain"
         )
+        assert all(d.get("provider") == "huggingface" for d in downloads)
+
+        # bf16 is the released upstream snapshot; the packed pair is the SceneWorks re-host (its
+        # Candle twin off-Mac, once declared), one complete standalone snapshot per subdir. The
+        # converter refuses to emit a bf16 tier, which is why the dense tier alone stays upstream.
+        by_variant = {d["variant"]: d for d in downloads}
+        assert by_variant["bf16"]["repo"] == "Qwen/Qwen-Image-2.1"
+        assert by_variant["bf16"]["revision"] == "790c92633540aa0cb11d9abf19eb46d861714758"
+        assert by_variant["bf16"]["files"] == [], "the whole-repo snapshot convention"
+        for tier in ("q8", "q4"):
+            assert by_variant[tier]["repo"] == _packed_tier_repo_for_os(
+                _unnarrowed("qwen_image_2_1"), "SceneWorks/qwen-image-2-1-mlx", os_name
+            ), (os_name, tier)
+            assert by_variant[tier]["files"] == [f"{tier}/*"], (
+                "the per-tier file scope is what makes the per-tier DELETE able to reclaim this "
+                "tier on its own"
+            )
 
     # The licence travels with EVERY tier: one model-level acknowledgment gate, one notice, one
     # URL, and the non-commercial flag that keeps the packaging guard fatal.
@@ -4633,11 +5637,17 @@ def test_qwen_image_2_1_declares_the_admission_geometry_its_gate_consumes():
     ]
 
 
-def _qwen_image_2_1_entry() -> dict:
-    return next(
-        model
-        for model in _load_builtin_models_manifest()["models"]
-        if model["id"] == "qwen_image_2_1"
+def _qwen_image_2_1_entry(os_name: str = "macos") -> dict:
+    """The entry as the API installs it on `os_name`. The default (macOS) is the MLX re-host view,
+    which is what the published-blob facts below describe; a Candle twin added for Windows/Linux
+    (SW-7285) therefore needs no edit to them."""
+    return _narrowed_for_os(
+        next(
+            model
+            for model in _load_builtin_models_manifest()["models"]
+            if model["id"] == "qwen_image_2_1"
+        ),
+        os_name,
     )
 
 
@@ -4664,11 +5674,15 @@ def test_flux3_prompt_upsampler_is_a_pinned_optional_whole_repository_component(
 # ── Qwen-Image 2.1 Turbo (sc-25907, epic 25899) ────────────────────────────────────────────────
 
 
-def _qwen_image_2_1_turbo_entry() -> dict:
-    return next(
-        model
-        for model in _load_builtin_models_manifest()["models"]
-        if model["id"] == "qwen_image_2_1_turbo"
+def _qwen_image_2_1_turbo_entry(os_name: str = "macos") -> dict:
+    """See [`_qwen_image_2_1_entry`]: narrowed to `os_name`, the MLX re-host view by default."""
+    return _narrowed_for_os(
+        next(
+            model
+            for model in _load_builtin_models_manifest()["models"]
+            if model["id"] == "qwen_image_2_1_turbo"
+        ),
+        os_name,
     )
 
 
@@ -4750,9 +5764,17 @@ def test_qwen_image_2_1_turbo_ships_three_tiers_bf16_upstream_and_the_published_
     *Mutation that reds this:* pointing bf16 at base's repo/revision, rounding its size, restoring
     the 40-zero placeholder or the flag, or leaving the default on bf16.
     """
-    downloads = _qwen_image_2_1_turbo_entry()["downloads"]
-    assert [d.get("variant") for d in downloads] == ["bf16", "q8", "q4"]
-    assert all(d.get("platforms") is None for d in downloads)
+    turbo = _qwen_image_2_1_turbo_entry()
+    for os_name in _OSES:
+        rows = _qwen_image_2_1_turbo_entry(os_name)["downloads"]
+        assert [d.get("variant") for d in rows] == ["bf16", "q8", "q4"], os_name
+        for row in rows:
+            if row["variant"] in ("q8", "q4"):
+                assert row["repo"] == _packed_tier_repo_for_os(
+                    _unnarrowed("qwen_image_2_1_turbo"), "SceneWorks/qwen-image-2-1-turbo-mlx", os_name
+                ), (os_name, row["variant"])
+    # The published re-host facts below are the MLX re-host's (the macOS view).
+    downloads = turbo["downloads"]
     by_variant = {d["variant"]: d for d in downloads}
     bf16 = by_variant["bf16"]
     assert bf16["repo"] == "Qwen/Qwen-Image-2.1-Turbo"
@@ -5075,3 +6097,62 @@ def test_flux3_both_checkpoints_declare_the_owned_reference_editing_surface():
         assert model["limits"]["requiresDimensionsMultipleOf"] == 16
         assert model["ui"]["hideReferenceStrength"] is True
         assert model["ui"]["promptEnhance"] is True
+
+
+# ---------------------------------------------------------------------------------------------
+# SW-7202 — NO PLACEHOLDER PINS gate. While the fully quantized tiers await publication, the
+# manifest carries placeholder revisions (`7202` + zeros + a digit) and `PENDING-SW-7202` markers.
+# Both are valid-looking to every other check, so this test fails until each one is replaced by the
+# real publication commit: nothing merges to main with a placeholder pin.
+# ---------------------------------------------------------------------------------------------
+
+_PLACEHOLDER_REVISION_RE = re.compile(r"^72020+[0-9a-f]?$")
+_PENDING_MARKER = "PENDING-SW-7202"
+_PENDING_MARKER_SCAN_PATHS = (
+    ROOT / "config" / "manifests",
+    ROOT / "scripts" / "ci" / "qwen38_describer_provision.py",
+)
+
+
+def _placeholder_revisions(node, path="$"):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            child = f"{path}.{key}"
+            if key == "revision" and isinstance(value, str) and _PLACEHOLDER_REVISION_RE.fullmatch(value):
+                yield child, value
+            yield from _placeholder_revisions(value, child)
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            yield from _placeholder_revisions(value, f"{path}[{index}]")
+
+
+def _pending_marker_hits():
+    files = []
+    for root in _PENDING_MARKER_SCAN_PATHS:
+        files.extend(sorted(p for p in root.rglob("*") if p.is_file()) if root.is_dir() else [root])
+    for file in files:
+        for line_number, line in enumerate(file.read_text(errors="ignore").splitlines(), 1):
+            if _PENDING_MARKER in line:
+                yield f"{file.relative_to(ROOT)}:{line_number}"
+
+
+def test_placeholder_revision_pattern_matches_only_placeholders():
+    assert _PLACEHOLDER_REVISION_RE.fullmatch("7202000000000000000000000000000000000003")
+    assert not _PLACEHOLDER_REVISION_RE.fullmatch(_PE_REVISION)
+    assert not _PLACEHOLDER_REVISION_RE.fullmatch("7202abc000000000000000000000000000000003")
+
+
+def test_no_placeholder_pins_in_the_shipped_manifest():
+    """NO PLACEHOLDER PINS gate (SW-7202): fails while any manifest revision is a `7202000…000N`
+    placeholder or any `PENDING-SW-7202` marker remains in config/manifests or the describer
+    provisioning script. Replace them with the publication commits; never relax this test."""
+    revisions = [
+        f"{model['id']}{path}={value}"
+        for model in _load_builtin_models_manifest()["models"]
+        for path, value in _placeholder_revisions(model)
+    ]
+    markers = list(_pending_marker_hits())
+    assert not revisions and not markers, (
+        "placeholder pins must be replaced by real publication commits before merging to main:\n"
+        + "\n".join(["placeholder revisions:", *revisions, f"{_PENDING_MARKER} markers:", *markers])
+    )

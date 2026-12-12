@@ -157,6 +157,25 @@ impl Fingerprint {
     }
 }
 
+/// Observer attached to a [`CacheThread`] to mirror exact current resident bytes into an
+/// admission budget owner (`SW-7060` / `LANE-3`).
+///
+/// Every entry install or in-place reconfiguration reports `measure(&model)`; every eviction,
+/// discard, poison, or cache teardown reports `0`.
+pub(crate) struct ResidencyObserver<M> {
+    measure: fn(&M) -> u64,
+    report: Box<dyn Fn(u64) + Send>,
+}
+
+impl<M> ResidencyObserver<M> {
+    pub(crate) fn new(measure: fn(&M) -> u64, report: impl Fn(u64) + Send + 'static) -> Self {
+        Self {
+            measure,
+            report: Box::new(report),
+        }
+    }
+}
+
 /// A single-resident model cache. Holds at most one loaded model (`M`) keyed by `K`; a lookup for a
 /// different key is a miss that drops the resident model and loads the new one.
 pub(crate) struct CacheThread<K, M> {
@@ -165,11 +184,55 @@ pub(crate) struct CacheThread<K, M> {
     /// `false` does not (generator cache). Kept as a per-cache parameter to preserve each lane's
     /// current memory behavior exactly.
     evict_before_load: bool,
+    /// Generator execution panics can leave Metal state unusable. Other cache lanes retain their
+    /// historical per-request panic containment until they explicitly opt into process retirement.
+    fatal_panics: bool,
+    poisoned: bool,
+    residency_observer: Option<ResidencyObserver<M>>,
+    key_observer: Option<KeyObserver<K>>,
 }
 
 struct Entry<K, M> {
     key: K,
     model: M,
+}
+
+type KeyObserver<K> = Box<dyn Fn(Option<&K>) + Send>;
+
+impl<K, M> CacheThread<K, M> {
+    fn clear_residency(&self) {
+        if let Some(observer) = &self.key_observer {
+            observer(None);
+        }
+        if let Some(observer) = self.residency_observer.as_ref() {
+            (observer.report)(0);
+        }
+    }
+
+    fn sync_residency(&self) {
+        self.sync_key();
+        if let Some(observer) = self.residency_observer.as_ref() {
+            let bytes = self
+                .entry
+                .as_ref()
+                .map_or(0, |entry| (observer.measure)(&entry.model));
+            (observer.report)(bytes);
+        }
+    }
+
+    fn sync_key(&self) {
+        if let Some(observer) = &self.key_observer {
+            observer(self.entry.as_ref().map(|entry| &entry.key));
+        }
+    }
+}
+
+impl<K, M> Drop for CacheThread<K, M> {
+    fn drop(&mut self) {
+        if self.entry.is_some() {
+            self.clear_residency();
+        }
+    }
 }
 
 /// Whether the current cache run loaded a new entry or reused the resident one.
@@ -191,19 +254,86 @@ where
         Self {
             entry: None,
             evict_before_load,
+            fatal_panics: false,
+            poisoned: false,
+            residency_observer: None,
+            key_observer: None,
+        }
+    }
+
+    /// Publish metadata from the cache owner at the same boundaries as physical residency.
+    /// Readers never have to queue behind a running model or retain the model itself.
+    pub(crate) fn with_key_observer(
+        mut self,
+        observer: impl Fn(Option<&K>) + Send + 'static,
+    ) -> Self {
+        self.key_observer = Some(Box::new(observer));
+        self
+    }
+
+    pub(crate) fn with_residency_observer(
+        evict_before_load: bool,
+        residency_observer: Option<ResidencyObserver<M>>,
+    ) -> Self {
+        let mut cache = Self::new(evict_before_load);
+        cache.residency_observer = residency_observer;
+        cache
+    }
+
+    fn mark_poisoned(&mut self) {
+        self.poisoned = true;
+        self.clear_residency();
+    }
+
+    fn mark_poisoned_with_error(&mut self, _error: &WorkerError) {
+        self.mark_poisoned();
+        #[cfg(not(test))]
+        if let WorkerError::ProcessPoisoned(detail) = _error {
+            crate::mlx_worker_recovery::global().observe_process_fault(detail);
         }
     }
 
     /// Drop the resident model so the next job reloads from scratch. Returns the evicted key (for the
     /// idle-eviction log), or `None` when nothing was resident.
     pub(crate) fn evict(&mut self) -> Option<K> {
-        self.entry.take().map(|entry| entry.key)
+        let evicted = self.entry.take().map(|Entry { key, model }| {
+            crate::release_or_forget(model);
+            key
+        });
+        self.clear_residency();
+        evicted
+    }
+
+    /// Drop the resident entry (if any) under the device-cleanup gate: once a typed fault was
+    /// classified on this thread or the process is quarantined, a model destructor may submit to a
+    /// poisoned device, so the entry is forgotten instead.
+    fn discard_entry(&mut self) {
+        if let Some(entry) = self.entry.take() {
+            crate::release_or_forget(entry);
+        }
+        self.clear_residency();
     }
 
     /// The resident model, if any (read-only; the YuE2 admission reads what it would free).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn resident_model(&self) -> Option<&M> {
         self.entry.as_ref().map(|entry| &entry.model)
+    }
+
+    /// What a load of `key` would find, without evicting anything: [`CacheAccess::Warm`] when `key`
+    /// is resident (the load reuses it), else [`CacheAccess::Cold`] with the different resident
+    /// entry's key, which the load's own miss drops before allocating. A memory check decides on
+    /// that first, so a load it refuses leaves the resident model in place.
+    #[cfg_attr(
+        not(all(not(target_os = "macos"), feature = "backend-candle")),
+        allow(dead_code)
+    )]
+    pub(crate) fn access_for(&self, key: &K) -> (CacheAccess, Option<&K>) {
+        match &self.entry {
+            Some(entry) if entry.key == *key => (CacheAccess::Warm, None),
+            Some(entry) => (CacheAccess::Cold, Some(&entry.key)),
+            None => (CacheAccess::Cold, None),
+        }
     }
 
     /// Load (on a miss) or reuse (on a hit) the model for `key`, then run `run` against it.
@@ -234,7 +364,14 @@ where
         run: impl FnOnce(&M, CacheAccess) -> WorkerResult<R>,
         entry_missing_msg: &str,
     ) -> WorkerResult<R> {
-        self.with_model_access_after_cold_admission(key, |_| Ok(()), load, run, entry_missing_msg)
+        self.with_model_access_after_cold_admission(
+            key,
+            |_, _| Ok(false),
+            |_| Ok(()),
+            load,
+            run,
+            entry_missing_msg,
+        )
     }
 
     /// [`Self::with_model_access`] with a hook that runs only for a genuine miss, while the previous
@@ -243,20 +380,40 @@ where
     /// warm hit. The hook receives the different resident key and model (or `None` on an empty cold
     /// start), so callers can credit only metadata bound to that exact entry rather than a stale
     /// process-global high-water, and can report why the key missed. The entry is cleared only after
-    /// admission succeeds.
+    /// admission succeeds. Before cold admission, `try_reuse` may atomically reconfigure the
+    /// resident model for the incoming key. Success rekeys it as warm; false or an error must
+    /// leave the old model intact. Exact-key hits skip both callbacks.
     pub(crate) fn with_model_access_after_cold_admission<R>(
         &mut self,
         key: K,
+        try_reuse: impl FnOnce(&K, &mut M) -> WorkerResult<bool>,
         cold_admission: impl FnOnce(Option<(&K, &M)>) -> WorkerResult<()>,
         load: impl FnOnce() -> WorkerResult<M>,
         run: impl FnOnce(&M, CacheAccess) -> WorkerResult<R>,
         entry_missing_msg: &str,
     ) -> WorkerResult<R> {
-        let access = if self.entry.as_ref().is_some_and(|entry| entry.key == key) {
+        let (reused, reconfigured) = if let Some(entry) = self.entry.as_mut() {
+            if entry.key == key {
+                (true, false)
+            } else if try_reuse(&entry.key, &mut entry.model)? {
+                entry.key = key.clone();
+                (true, true)
+            } else {
+                (false, false)
+            }
+        } else {
+            (false, false)
+        };
+        if reconfigured {
+            self.sync_residency();
+        } else if reused {
+            self.sync_key();
+        }
+        let access = if reused {
             CacheAccess::Warm
         } else {
             cold_admission(self.entry.as_ref().map(|entry| (&entry.key, &entry.model)))?;
-            self.entry = None;
+            self.discard_entry();
             if self.evict_before_load {
                 release_backend_cache_after_evict();
             }
@@ -265,6 +422,7 @@ where
                 key: key.clone(),
                 model,
             });
+            self.sync_residency();
             CacheAccess::Cold
         };
 
@@ -300,7 +458,7 @@ where
             // driver. Admission therefore samples the real post-evict budget, without guessing at
             // reclaimable bytes. A rejection deliberately leaves the single slot cold.
             cancel_check()?;
-            self.entry = None;
+            self.discard_entry();
             if self.evict_before_load {
                 release_backend_cache_after_evict();
             }
@@ -313,7 +471,7 @@ where
             // that orphaned result into a warm resident: drop it locally, release any backend
             // cache made reclaimable by the drop, and leave the single slot cold.
             if let Err(error) = cancel_check() {
-                drop(model);
+                crate::release_or_forget(model);
                 release_backend_cache_after_evict();
                 return Err(error);
             }
@@ -321,6 +479,7 @@ where
                 key: key.clone(),
                 model,
             });
+            self.sync_residency();
             CacheAccess::Cold
         };
 
@@ -328,11 +487,9 @@ where
         // with a cold model's installation, remove that newly loaded resident; a canceled warm
         // request must not evict the useful model it found.
         if let Err(error) = cancel_check() {
-            if access == CacheAccess::Cold {
-                if let Some(entry) = self.entry.take() {
-                    drop(entry);
-                    release_backend_cache_after_evict();
-                }
+            if access == CacheAccess::Cold && self.entry.is_some() {
+                self.discard_entry();
+                release_backend_cache_after_evict();
             }
             return Err(error);
         }
@@ -358,6 +515,7 @@ where
     #[cfg(test)]
     pub(crate) fn install(&mut self, key: K, model: M) {
         self.entry = Some(Entry { key, model });
+        self.sync_residency();
     }
 }
 
@@ -388,9 +546,8 @@ fn recv_job<J>(rx: &mpsc::Receiver<J>, idle_timeout: Option<Duration>) -> Worker
 /// `rx`, and evict the resident model after `idle_timeout` of inactivity. `log_idle_evict(key,
 /// idle_seconds)` emits the lane-specific idle-eviction telemetry.
 ///
-/// A panic escaping a job is contained (`catch_unwind`) so this one shared thread can never die and
-/// poison every later request (sc-6067); on a contained panic the cache is reset because post-abort
-/// backend state is suspect.
+/// A panic escaping a job is contained (`catch_unwind`). Ordinary cache lanes evict and keep
+/// serving (sc-6067); a generator owner with fatal-panics policy retires without GPU cleanup.
 pub(crate) fn run_cache_worker<K, M>(
     rx: mpsc::Receiver<CacheJob<K, M>>,
     idle_timeout: Option<Duration>,
@@ -399,7 +556,67 @@ pub(crate) fn run_cache_worker<K, M>(
 ) where
     K: Clone + PartialEq,
 {
-    let mut cache = CacheThread::<K, M>::new(evict_before_load);
+    run_cache_worker_with_panic_policy(rx, idle_timeout, evict_before_load, false, log_idle_evict)
+}
+
+/// The generator owner uses this policy because a panic after a backend submission cannot prove
+/// that dropping the model or clearing the backend cache is safe. The process supervisor replaces
+/// this owner after the active job's original failure has been persisted.
+#[cfg(test)]
+pub(crate) fn run_cache_worker_with_fatal_panics<K, M>(
+    rx: mpsc::Receiver<CacheJob<K, M>>,
+    idle_timeout: Option<Duration>,
+    evict_before_load: bool,
+    log_idle_evict: impl Fn(&K, u64),
+) where
+    K: Clone + PartialEq,
+{
+    run_cache_worker_with_panic_policy(rx, idle_timeout, evict_before_load, true, log_idle_evict)
+}
+
+pub(crate) fn run_cache_worker_with_panic_policy<K, M>(
+    rx: mpsc::Receiver<CacheJob<K, M>>,
+    idle_timeout: Option<Duration>,
+    evict_before_load: bool,
+    fatal_panics: bool,
+    log_idle_evict: impl Fn(&K, u64),
+) where
+    K: Clone + PartialEq,
+{
+    run_cache_worker_with_panic_policy_and_residency(
+        rx,
+        idle_timeout,
+        evict_before_load,
+        fatal_panics,
+        None,
+        log_idle_evict,
+    )
+}
+
+pub(crate) fn run_cache_worker_with_panic_policy_and_residency<K, M>(
+    rx: mpsc::Receiver<CacheJob<K, M>>,
+    idle_timeout: Option<Duration>,
+    evict_before_load: bool,
+    fatal_panics: bool,
+    residency_observer: Option<ResidencyObserver<M>>,
+    log_idle_evict: impl Fn(&K, u64),
+) where
+    K: Clone + PartialEq,
+{
+    let mut cache =
+        CacheThread::<K, M>::with_residency_observer(evict_before_load, residency_observer);
+    cache.fatal_panics = fatal_panics;
+    run_cache_worker_with_cache(rx, idle_timeout, cache, log_idle_evict);
+}
+
+pub(crate) fn run_cache_worker_with_cache<K, M>(
+    rx: mpsc::Receiver<CacheJob<K, M>>,
+    idle_timeout: Option<Duration>,
+    mut cache: CacheThread<K, M>,
+    log_idle_evict: impl Fn(&K, u64),
+) where
+    K: Clone + PartialEq,
+{
     loop {
         let job = match recv_job(&rx, idle_timeout) {
             WorkerEvent::Job(job) => job,
@@ -412,14 +629,29 @@ pub(crate) fn run_cache_worker<K, M>(
             }
             WorkerEvent::Disconnected => break,
         };
-        // Backstop: contain any panic that escapes a job's own guard so this single shared cache
-        // thread can never die and poison every later request (sc-6067). A job normally catches its
-        // own panic, replies with a clean error, and evicts; this catches anything it misses. On a
-        // contained panic the cache is reset because post-abort backend state is suspect.
-        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut cache))).is_err()
-            && cache.evict().is_some()
+        // Backstop for a panic that escaped the job's own reply guard. Ordinary cache lanes evict;
+        // the MLX generator owner retires because its backend state may be poisoned.
+        if let Err(_panic) =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut cache)))
         {
-            release_backend_cache_after_evict();
+            if cache.fatal_panics {
+                cache.mark_poisoned();
+                #[cfg(not(test))]
+                crate::mlx_worker_recovery::global().observe_process_fault(&format!(
+                    "Generator owner queue panicked: {}",
+                    panic_message(_panic.as_ref())
+                ));
+            } else if cache.evict().is_some() {
+                release_backend_cache_after_evict();
+            }
+        }
+        if cache.poisoned || !crate::owner_device_cleanup_allowed() {
+            cache.clear_residency();
+            // A backend destructor may itself submit to the poisoned device — this owner's, or one
+            // another thread already quarantined the process for. Abandon this process's resident
+            // object; OS process retirement releases it without another GPU operation.
+            std::mem::forget(cache);
+            break;
         }
     }
 }
@@ -441,9 +673,11 @@ pub(crate) struct SeamMessages {
 /// thread, and await the result. The model lives on the worker thread — `load` builds it there and
 /// `run` executes there (so it may hold a `!Send` reference) — and only the `R` result crosses back.
 ///
-/// A panic from inside the load/run (e.g. an mlx-rs `.unwrap()` on a Metal OOM) is contained: it
-/// fails THIS request with a clean [`WorkerError::Engine`] built from `msgs.panic_reset`, evicts the
-/// resident model (post-abort backend state is suspect), and leaves the shared thread serving.
+/// A panic from inside load/run fails this request with the original diagnostic. Ordinary caches
+/// evict and continue; the MLX generator owner returns [`WorkerError::ProcessPoisoned`] and retires
+/// without backend cleanup.
+/// [`run_cached`] plus the true cold/warm access state for request-scoped policy evaluation.
+#[cfg(test)]
 pub(crate) async fn run_cached<K, M, R>(
     worker: &mpsc::Sender<CacheJob<K, M>>,
     key: K,
@@ -460,6 +694,7 @@ where
 }
 
 /// [`run_cached`] plus the true cold/warm access state for request-scoped policy evaluation.
+#[cfg(test)]
 pub(crate) async fn run_cached_with_access<K, M, R>(
     worker: &mpsc::Sender<CacheJob<K, M>>,
     key: K,
@@ -490,43 +725,81 @@ where
     M: 'static,
     R: Send + 'static,
 {
+    run_cached_with_access_after_cold_admission_prepared(
+        worker,
+        key,
+        || Ok(()),
+        |_, _| Ok(false),
+        cold_admission,
+        load,
+        move |model, access, ()| run(model, access),
+        msgs,
+    )
+    .await
+}
+
+/// Compile request state on the cache owner immediately before its load/run transaction. This
+/// keeps global-seed preparation, materialization, cancellation and teardown in one queue entry.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_cached_with_access_after_cold_admission_prepared<K, M, P, R>(
+    worker: &mpsc::Sender<CacheJob<K, M>>,
+    key: K,
+    prepare: impl FnOnce() -> WorkerResult<P> + Send + 'static,
+    try_reuse: impl FnOnce(&K, &mut M) -> WorkerResult<bool> + Send + 'static,
+    cold_admission: impl FnOnce(Option<(&K, &M)>) -> WorkerResult<()> + Send + 'static,
+    load: impl FnOnce() -> WorkerResult<M> + Send + 'static,
+    run: impl FnOnce(&M, CacheAccess, P) -> WorkerResult<R> + Send + 'static,
+    msgs: SeamMessages,
+) -> WorkerResult<R>
+where
+    K: Clone + PartialEq + Send + 'static,
+    M: 'static,
+    P: 'static,
+    R: Send + 'static,
+{
     let (reply_tx, reply_rx) = oneshot::channel::<WorkerResult<R>>();
     let progress_context = crate::load_progress::Context::capture();
     let job: CacheJob<K, M> = Box::new(move |cache: &mut CacheThread<K, M>| {
         let _progress = progress_context.install();
-        // Contain a panic from inside the load/run so it fails THIS job with a clean error instead of
-        // unwinding out of the shared cache thread and stopping every subsequent request (sc-6067).
-        // The cached model is evicted on panic — post-abort backend state is suspect, so the next
-        // job reloads fresh.
+        // Contain a panic at this job's reply seam. Ordinary caches evict and continue; a fatal
+        // owner returns a typed process fault and retires without touching backend state.
         let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let prepared = prepare()?;
             cache.with_model_access_after_cold_admission(
                 key,
+                try_reuse,
                 cold_admission,
                 load,
-                run,
+                move |model, access| run(model, access, prepared),
                 msgs.entry_missing,
             )
         })) {
             Ok(result) => result,
             Err(panic) => {
-                if cache.evict().is_some() {
+                if cache.fatal_panics {
+                    cache.mark_poisoned();
+                } else if cache.evict().is_some() {
                     release_backend_cache_after_evict();
                 }
-                Err(WorkerError::Engine(format!(
-                    "{}: {}",
-                    msgs.panic_reset,
-                    panic_message(panic.as_ref())
-                )))
+                let detail = format!("{}: {}", msgs.panic_reset, panic_message(panic.as_ref()));
+                if cache.fatal_panics {
+                    Err(WorkerError::ProcessPoisoned(detail))
+                } else {
+                    Err(WorkerError::Engine(detail))
+                }
             }
         };
+        if let Err(error @ WorkerError::ProcessPoisoned(_)) = &result {
+            cache.mark_poisoned_with_error(error);
+        }
         let _ = reply_tx.send(result);
     });
     worker
         .send(job)
-        .map_err(|_| WorkerError::Engine(msgs.worker_stopped.to_owned()))?;
+        .map_err(|_| owner_stopped_error(msgs.worker_stopped))?;
     reply_rx
         .await
-        .map_err(|_| WorkerError::Engine(msgs.worker_dropped.to_owned()))?
+        .map_err(|_| owner_stopped_error(msgs.worker_dropped))?
 }
 
 /// SCAIL-only sibling of [`run_cached_with_access`]. The admission closure runs on the dedicated
@@ -576,24 +849,38 @@ where
         })) {
             Ok(result) => result,
             Err(panic) => {
-                if cache.evict().is_some() {
+                if cache.fatal_panics {
+                    cache.mark_poisoned();
+                } else if cache.evict().is_some() {
                     release_backend_cache_after_evict();
                 }
-                Err(WorkerError::Engine(format!(
-                    "{}: {}",
-                    msgs.panic_reset,
-                    panic_message(panic.as_ref())
-                )))
+                let detail = format!("{}: {}", msgs.panic_reset, panic_message(panic.as_ref()));
+                if cache.fatal_panics {
+                    Err(WorkerError::ProcessPoisoned(detail))
+                } else {
+                    Err(WorkerError::Engine(detail))
+                }
             }
         };
+        if let Err(error @ WorkerError::ProcessPoisoned(_)) = &result {
+            cache.mark_poisoned_with_error(error);
+        }
         let _ = reply_tx.send(result);
     });
     worker
         .send(job)
-        .map_err(|_| WorkerError::Engine(msgs.worker_stopped.to_owned()))?;
+        .map_err(|_| owner_stopped_error(msgs.worker_stopped))?;
     reply_rx
         .await
-        .map_err(|_| WorkerError::Engine(msgs.worker_dropped.to_owned()))?
+        .map_err(|_| owner_stopped_error(msgs.worker_dropped))?
+}
+
+fn owner_stopped_error(fallback: &str) -> WorkerError {
+    #[cfg(not(test))]
+    if let Some(detail) = crate::mlx_worker_recovery::global().process_fault_detail() {
+        return WorkerError::ProcessPoisoned(detail);
+    }
+    WorkerError::Engine(fallback.to_owned())
 }
 
 /// Parse a cache idle-eviction window (seconds) from an env value, falling back to `default_secs`
@@ -621,23 +908,134 @@ pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
 pub(crate) fn release_backend_cache_after_evict() {
-    mlx_rs::memory::clear_cache();
+    crate::inference_runtime::clear_backend_cache_for_production();
 }
 
-/// Off-Mac (candle/CUDA) this is intentionally a no-op (epic 10765, sc-10766). candle's CUDA backend
-/// uses cudarc, which exposes no `empty_cache`/trim to call here — but none is needed: dropping the
-/// evicted model is what frees its VRAM. GPU-measured (sc-13960, RTX PRO 6000): a full generator drop
-/// returns most of that VRAM to the DRIVER — `nvidia-smi` free RISES (a resident ~45.7 GB QwenEdit's
-/// drop gave ~45 GB back) — so the incoming load has room without any separate driver-level trim. (The
-/// stronger "cudarc keeps the freed pages pooled in-process so `nvidia-smi` free stays flat" framing
-/// holds at most for a WITHIN-DEVICE component free under sequential residency, where the device stays
-/// alive; it does NOT hold for a full evict, which drops the device.) The VRAM fit-gate therefore
-/// budgets on predicted peak, not resident deltas — and predicts the post-evict `free` via
-/// `reclaimable_pool_gb` rather than trying to read it (the gate runs before the evict).
-#[cfg(any(not(target_os = "macos"), test))]
-pub(crate) fn release_backend_cache_after_evict() {}
+/// Explicit ownership record for every resident model/session cache in `sceneworks-worker`
+/// (`SW-7063` / `LANE-3`), aligned 1-to-1 with [`sceneworks_core::job_classification::CacheOwner`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Inspected by SW-7063 ownership/hygiene tests across all build targets.
+pub(crate) struct WorkerCacheDescriptor {
+    pub(crate) id: &'static str,
+    pub(crate) owner: sceneworks_core::job_classification::CacheOwner,
+    pub(crate) symbol_path: &'static str,
+    pub(crate) evict_hook: &'static str,
+    pub(crate) policy: &'static str,
+}
+
+/// Complete inventory of resident model/session caches in `sceneworks-worker` (`SW-7063` / `LANE-3`).
+/// Every static `OnceLock` cache that holds loaded model weights or ONNX/MLX/Candle inference
+/// sessions MUST be registered here with an explicit [`CacheOwner`] and eviction hook.
+#[allow(dead_code)] // Inspected by SW-7063 ownership/hygiene tests across all build targets.
+pub(crate) const WORKER_RESIDENT_CACHES: &[WorkerCacheDescriptor] = &[
+    WorkerCacheDescriptor {
+        id: "generator_cache",
+        owner: sceneworks_core::job_classification::CacheOwner::SharedGeneratorCache,
+        symbol_path: "generator_cache::GENERATOR_WORKER",
+        evict_hook: "generator_cache::evict_cached_generator",
+        policy: "single-resident dedicated cache thread; idle-evicted; exact residency reported to admission",
+    },
+    WorkerCacheDescriptor {
+        id: "transform_cache",
+        owner: sceneworks_core::job_classification::CacheOwner::SharedTransformCache,
+        symbol_path: "transform_cache::TRANSFORM_WORKER",
+        evict_hook: "transform_cache::evict_resident_transform",
+        policy: "single-resident dedicated cache thread for image-to-image restoration transforms; idle-evicted",
+    },
+    WorkerCacheDescriptor {
+        id: "refine_model_cache",
+        owner: sceneworks_core::job_classification::CacheOwner::SharedRefineModelCache,
+        symbol_path: "refine_model_cache::REFINE_WORKER",
+        evict_hook: "refine_model_cache::evict_resident_refiner",
+        policy: "single-resident dedicated cache thread with evict-before-load for text/vision LLMs; idle-evicted",
+    },
+    WorkerCacheDescriptor {
+        id: "real_esrgan_upscalers",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "upscale_jobs::UPSCALERS",
+        evict_hook: "upscale_jobs::evict_cached_upscalers",
+        policy: "lane-managed Real-ESRGAN ONNX session cache keyed by (factor, path); reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "person_yolo_detector",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "person_jobs::DETECTOR",
+        evict_hook: "person_jobs::evict_cached_detector",
+        policy: "lane-managed YOLO11 detector session cache; reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "pose_dwpose_detector",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "pose_jobs::DETECTOR",
+        evict_hook: "pose_jobs::evict_cached_detector",
+        policy: "lane-managed DWPose ONNX detector session cache; reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "kps_scrfd_weights",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "kps_jobs::WEIGHTS",
+        evict_hook: "kps_jobs::evict_cached_weights",
+        policy: "lane-managed parsed SCRFD checkpoint cache (macOS MLX); reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "person_segment_sam2",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "person_segment::PREDICTOR",
+        evict_hook: "person_segment::evict_cached_predictor",
+        policy: "lane-managed SAM2 video predictor cache (macOS MLX); reset on poison",
+    },
+    WorkerCacheDescriptor {
+        id: "person_segment_sam3",
+        owner: sceneworks_core::job_classification::CacheOwner::LaneManaged,
+        symbol_path: "person_segment_sam3::WEIGHTS|person_segment_sam3_candle::WEIGHTS",
+        evict_hook: "person_segment_sam3::evict_cached_weights|person_segment_sam3_candle::evict_cached_weights",
+        policy: "lane-managed parsed SAM3 checkpoint cache (MLX on macOS, Candle off-Mac); reset on poison",
+    },
+];
+
+/// Evict all initialized `CacheOwner::LaneManaged` static caches linked into this build and
+/// release backend cache pages if any resident entry was dropped (`SW-7063` / `LANE-3`).
+/// Returns the number of caches that actually held and released resident entries.
+#[allow(dead_code)] // Shared eviction hook invoked by lifecycle cleanup and tests.
+pub(crate) fn evict_lane_managed_caches() -> usize {
+    #[allow(unused_mut)]
+    let mut evicted = 0usize;
+    #[cfg(native_lane)]
+    {
+        if crate::upscale_jobs::evict_cached_upscalers() {
+            evicted += 1;
+        }
+        if crate::person_jobs::evict_cached_detector() {
+            evicted += 1;
+        }
+        if crate::pose_jobs::evict_cached_detector() {
+            evicted += 1;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if crate::kps_jobs::evict_cached_weights() {
+            evicted += 1;
+        }
+        if crate::person_segment::evict_cached_predictor() {
+            evicted += 1;
+        }
+        if crate::person_segment_sam3::evict_cached_weights() {
+            evicted += 1;
+        }
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    {
+        if crate::person_segment_sam3_candle::evict_cached_weights() {
+            evicted += 1;
+        }
+    }
+    if evicted > 0 {
+        release_backend_cache_after_evict();
+    }
+    evicted
+}
 
 #[cfg(test)]
 mod tests {
@@ -647,12 +1045,123 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
+    #[test]
+    fn key_observer_tracks_load_warm_reuse_failed_replacement_and_drop() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let observed = seen.clone();
+        let mut cache = CacheThread::<u32, ()>::new(true).with_key_observer(move |key| {
+            observed.lock().unwrap().push(key.copied());
+        });
+        cache
+            .with_model(1, || Ok(()), |_| Ok(()), "missing")
+            .unwrap();
+        assert_eq!(seen.lock().unwrap().last(), Some(&Some(1)));
+        cache
+            .with_model(1, || panic!("warm hit must reuse"), |_| Ok(()), "missing")
+            .unwrap();
+        assert_eq!(seen.lock().unwrap().last(), Some(&Some(1)));
+        assert!(cache
+            .with_model(
+                2,
+                || Err(WorkerError::Engine("failed load".into())),
+                |_| Ok(()),
+                "missing"
+            )
+            .is_err());
+        assert_eq!(seen.lock().unwrap().last(), Some(&None));
+        cache
+            .with_model(3, || Ok(()), |_| Ok(()), "missing")
+            .unwrap();
+        drop(cache);
+        assert_eq!(seen.lock().unwrap().last(), Some(&None));
+    }
+
+    #[test]
+    fn key_observer_clears_on_idle_eviction_without_reader_polling() {
+        let (observed_tx, observed_rx) = mpsc::channel();
+        let cache = CacheThread::<u32, ()>::new(true).with_key_observer(move |key| {
+            observed_tx.send(key.copied()).unwrap();
+        });
+        let (tx, rx) = mpsc::channel::<CacheJob<u32, ()>>();
+        let worker = thread::spawn(move || {
+            run_cache_worker_with_cache(rx, Some(Duration::from_millis(20)), cache, |_, _| {});
+        });
+        tx.send(Box::new(|cache| cache.install(1, ()))).unwrap();
+        assert_eq!(
+            observed_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Some(1)
+        );
+        assert_eq!(
+            observed_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            None
+        );
+        drop(tx);
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn poisoned_owner_stops_advertising_its_resident_key() {
+        let seen = Arc::new(Mutex::new(None));
+        let observed = seen.clone();
+        let mut cache = CacheThread::<u32, ()>::new(true).with_key_observer(move |key| {
+            *observed.lock().unwrap() = key.copied();
+        });
+        cache.install(1, ());
+        assert_eq!(*seen.lock().unwrap(), Some(1));
+        cache.mark_poisoned();
+        assert_eq!(*seen.lock().unwrap(), None);
+    }
+
+    /// A live context (as retained by graph parameter caches) must not pin a dropped model's
+    /// freed pool pages. Keep a second allocation live to prove cleanup releases only free pages.
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    #[test]
+    #[ignore = "requires an isolated CUDA device"]
+    fn cuda_eviction_returns_freed_pages_with_a_retained_context() {
+        crate::inference_runtime::cuda::verify_cuda_eviction_returns_freed_pages_with_a_retained_context();
+    }
     struct DropProbe(Arc<AtomicUsize>);
 
     impl Drop for DropProbe {
         fn drop(&mut self) {
             self.0.fetch_add(1, Ordering::SeqCst);
         }
+    }
+
+    /// Eviction is device work: once a typed fault was classified on the owner thread, the evicted
+    /// model and any cold-miss replacement are forgotten instead of dropped.
+    #[test]
+    fn eviction_after_a_classified_fault_forgets_the_resident_model() {
+        thread::spawn(|| {
+            let drops = Arc::new(AtomicUsize::new(0));
+            let mut cache = CacheThread::<u32, DropProbe>::new(false);
+            let loaded = Arc::clone(&drops);
+            cache
+                .with_model(1, move || Ok(DropProbe(loaded)), |_| Ok(()), "missing")
+                .unwrap();
+            let loaded = Arc::clone(&drops);
+            cache
+                .with_model(2, move || Ok(DropProbe(loaded)), |_| Ok(()), "missing")
+                .unwrap();
+            assert_eq!(
+                drops.load(Ordering::SeqCst),
+                1,
+                "a healthy cold miss drops the old model"
+            );
+
+            let _ = crate::classify_engine_error(
+                "generation failed",
+                gen_core::Error::ProcessPoisoned("owner device lost".into()),
+            );
+            assert_eq!(cache.evict(), Some(2));
+            assert_eq!(
+                drops.load(Ordering::SeqCst),
+                1,
+                "a poisoned owner forgets on evict"
+            );
+        })
+        .join()
+        .expect("owner thread");
     }
 
     const TEST_SEAM_MESSAGES: SeamMessages = SeamMessages {
@@ -669,6 +1178,226 @@ mod tests {
         let (tx, rx) = mpsc::channel::<CacheJob<u32, DropProbe>>();
         let worker = thread::spawn(move || run_cache_worker(rx, None, false, |_key, _seconds| {}));
         (tx, worker)
+    }
+
+    #[tokio::test]
+    async fn fatal_owner_panic_preserves_original_failure_without_gpu_cleanup_or_reuse() {
+        let (worker, rx) = mpsc::channel::<CacheJob<u32, DropProbe>>();
+        let owner = thread::spawn(move || {
+            run_cache_worker_with_fatal_panics(rx, None, false, |_key, _seconds| {})
+        });
+        let drops = Arc::new(AtomicUsize::new(0));
+        let loaded_drops = Arc::clone(&drops);
+        run_cached(
+            &worker,
+            7,
+            move || Ok(DropProbe(loaded_drops)),
+            |_model| Ok(()),
+            TEST_SEAM_MESSAGES,
+        )
+        .await
+        .expect("initial owner access");
+
+        let failure = run_cached(
+            &worker,
+            7,
+            || panic!("warm load must not execute"),
+            |_model| -> WorkerResult<()> { panic!("first Metal owner fault") },
+            TEST_SEAM_MESSAGES,
+        )
+        .await
+        .expect_err("panic must poison the owner");
+        assert!(matches!(failure, WorkerError::ProcessPoisoned(_)));
+        assert!(failure.to_string().contains("first Metal owner fault"));
+        owner.join().expect("poisoned owner retires");
+        assert_eq!(drops.load(Ordering::SeqCst), 0, "no backend destructor ran");
+        assert!(worker
+            .send(Box::new(|_| panic!("retired owner ran again")))
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn typed_candle_process_fault_retires_owner_but_ordinary_error_does_not() {
+        let (worker, rx) = mpsc::channel::<CacheJob<u32, DropProbe>>();
+        let owner = thread::spawn(move || run_cache_worker(rx, None, false, |_key, _seconds| {}));
+        let drops = Arc::new(AtomicUsize::new(0));
+        let loaded_drops = Arc::clone(&drops);
+        let fatal = run_cached(
+            &worker,
+            1,
+            move || Ok(DropProbe(loaded_drops)),
+            |_model| Err::<(), _>(WorkerError::ProcessPoisoned("Candle device lost".into())),
+            TEST_SEAM_MESSAGES,
+        )
+        .await
+        .expect_err("typed device fault");
+        assert!(
+            matches!(fatal, WorkerError::ProcessPoisoned(ref detail) if detail == "Candle device lost")
+        );
+        owner.join().expect("typed fatal retires owner");
+        assert_eq!(
+            drops.load(Ordering::SeqCst),
+            0,
+            "no device destructor after fatal"
+        );
+        assert!(worker
+            .send(Box::new(|_| panic!("retired Candle owner ran")))
+            .is_err());
+
+        let (worker, rx) = mpsc::channel::<CacheJob<u32, DropProbe>>();
+        let owner = thread::spawn(move || run_cache_worker(rx, None, false, |_key, _seconds| {}));
+        let ordinary_drops = Arc::new(AtomicUsize::new(0));
+        let loaded_drops = Arc::clone(&ordinary_drops);
+        let ordinary = run_cached(
+            &worker,
+            1,
+            move || Ok(DropProbe(loaded_drops)),
+            |_model| Err::<(), _>(WorkerError::Engine("ordinary request failure".into())),
+            TEST_SEAM_MESSAGES,
+        )
+        .await
+        .expect_err("ordinary error");
+        assert!(matches!(ordinary, WorkerError::Engine(_)));
+        run_cached(
+            &worker,
+            1,
+            || panic!("ordinary failure must keep warm model"),
+            |_model| Ok(()),
+            TEST_SEAM_MESSAGES,
+        )
+        .await
+        .expect("ordinary error leaves owner reusable");
+        drop(worker);
+        owner.join().expect("ordinary owner exits normally");
+        assert_eq!(ordinary_drops.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn two_prepared_jobs_serialize_materialization_and_destruction_on_owner() {
+        use std::sync::Mutex;
+
+        type OwnerTrace = Arc<Mutex<Vec<(u32, &'static str, thread::ThreadId)>>>;
+        struct OwnerDrop {
+            id: u32,
+            trace: OwnerTrace,
+        }
+        impl Drop for OwnerDrop {
+            fn drop(&mut self) {
+                self.trace
+                    .lock()
+                    .unwrap()
+                    .push((self.id, "drop", thread::current().id()));
+            }
+        }
+
+        let (worker, rx) = mpsc::channel::<CacheJob<u32, OwnerDrop>>();
+        let owner = thread::spawn(move || run_cache_worker(rx, None, false, |_key, _seconds| {}));
+        let trace = Arc::new(Mutex::new(Vec::new()));
+        let (ready_tx, ready_rx) = oneshot::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let first_worker = worker.clone();
+        let first_trace = Arc::clone(&trace);
+        let first = tokio::spawn(async move {
+            let prepared_trace = Arc::clone(&first_trace);
+            let loaded_trace = Arc::clone(&first_trace);
+            run_cached_with_access_after_cold_admission_prepared(
+                &first_worker,
+                104729,
+                move || {
+                    let id = thread::current().id();
+                    prepared_trace.lock().unwrap().push((104729, "prepare", id));
+                    ready_tx.send(id).expect("owner entered first prepare");
+                    release_rx.recv().expect("release first prepare");
+                    Ok(104729_u32)
+                },
+                |_, _| Ok(false),
+                |_| Ok(()),
+                move || {
+                    loaded_trace
+                        .lock()
+                        .unwrap()
+                        .push((104729, "load", thread::current().id()));
+                    Ok(OwnerDrop {
+                        id: 104729,
+                        trace: loaded_trace,
+                    })
+                },
+                move |_, _, seed| {
+                    assert_eq!(seed, 104729);
+                    first_trace
+                        .lock()
+                        .unwrap()
+                        .push((104729, "run", thread::current().id()));
+                    Ok(())
+                },
+                TEST_SEAM_MESSAGES,
+            )
+            .await
+        });
+        let owner_id = ready_rx.await.expect("first prepare starts");
+        let second_worker = worker.clone();
+        let second_trace = Arc::clone(&trace);
+        let second = tokio::spawn(async move {
+            let prepared_trace = Arc::clone(&second_trace);
+            let loaded_trace = Arc::clone(&second_trace);
+            run_cached_with_access_after_cold_admission_prepared(
+                &second_worker,
+                104730,
+                move || {
+                    prepared_trace.lock().unwrap().push((
+                        104730,
+                        "prepare",
+                        thread::current().id(),
+                    ));
+                    Ok(104730_u32)
+                },
+                |_, _| Ok(false),
+                |_| Ok(()),
+                move || {
+                    loaded_trace
+                        .lock()
+                        .unwrap()
+                        .push((104730, "load", thread::current().id()));
+                    Ok(OwnerDrop {
+                        id: 104730,
+                        trace: loaded_trace,
+                    })
+                },
+                move |_, _, seed| {
+                    assert_eq!(seed, 104730);
+                    second_trace
+                        .lock()
+                        .unwrap()
+                        .push((104730, "run", thread::current().id()));
+                    Ok(())
+                },
+                TEST_SEAM_MESSAGES,
+            )
+            .await
+        });
+        release_tx.send(()).expect("resume first request");
+        first.await.expect("first task").expect("first request");
+        second.await.expect("second task").expect("second request");
+        drop(worker);
+        owner.join().expect("owner exits and drops second model");
+        let observed = trace.lock().unwrap();
+        assert_eq!(
+            observed
+                .iter()
+                .map(|(id, phase, _)| (*id, *phase))
+                .collect::<Vec<_>>(),
+            [
+                (104729, "prepare"),
+                (104729, "load"),
+                (104729, "run"),
+                (104730, "prepare"),
+                (104729, "drop"),
+                (104730, "load"),
+                (104730, "run"),
+                (104730, "drop"),
+            ]
+        );
+        assert!(observed.iter().all(|(_, _, id)| *id == owner_id));
     }
 
     fn cache_state(worker: &mpsc::Sender<CacheJob<u32, DropProbe>>) -> (bool, Option<u32>) {
@@ -1188,5 +1917,101 @@ mod shared_idle_configuration_tests {
             });
         }
         assert_eq!(DEFAULT_CACHE_IDLE_SECONDS, 300);
+    }
+}
+
+#[cfg(test)]
+mod adapter_reuse_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn adapter_changes_reuse_the_base_and_exact_hits_skip_reconfiguration() {
+        let mut cache = CacheThread::new(false);
+        let loads = Cell::new(0);
+        cache
+            .with_model_access_after_cold_admission(
+                ("base", "a"),
+                |_, _| Ok(false),
+                |_| Ok(()),
+                || {
+                    loads.set(loads.get() + 1);
+                    Ok((42, "a"))
+                },
+                |_, access| {
+                    assert_eq!(access, CacheAccess::Cold);
+                    Ok(())
+                },
+                "missing",
+            )
+            .unwrap();
+        cache
+            .with_model_access_after_cold_admission(
+                ("base", "b"),
+                |key, model| {
+                    assert_eq!(key, &("base", "a"));
+                    assert_eq!(model.0, 42);
+                    model.1 = "b";
+                    Ok(true)
+                },
+                |_| panic!("reuse called cold admission"),
+                || panic!("reuse loaded a new base"),
+                |model, access| {
+                    assert_eq!(model, &(42, "b"));
+                    assert_eq!(access, CacheAccess::Warm);
+                    Ok(())
+                },
+                "missing",
+            )
+            .unwrap();
+        cache
+            .with_model_access_after_cold_admission(
+                ("base", "b"),
+                |_, _| panic!("exact hit reconfigured adapters"),
+                |_| panic!("exact hit admitted cold"),
+                || panic!("exact hit loaded"),
+                |_, access| {
+                    assert_eq!(access, CacheAccess::Warm);
+                    Ok(())
+                },
+                "missing",
+            )
+            .unwrap();
+        assert_eq!(loads.get(), 1);
+        assert_eq!(cache.resident_key(), Some(&("base", "b")));
+    }
+
+    #[test]
+    fn failed_reconfiguration_retains_the_previous_entry_and_unsupported_updates_load_normally() {
+        let mut cache = CacheThread::new(false);
+        cache
+            .with_model(("base", "a"), || Ok(42), |_| Ok(()), "missing")
+            .unwrap();
+        assert!(cache
+            .with_model_access_after_cold_admission(
+                ("base", "bad"),
+                |_, _| Err(WorkerError::InvalidPayload("bad adapter".into())),
+                |_| panic!("failure admitted cold"),
+                || panic!("failure loaded"),
+                |_, _| Ok(()),
+                "missing"
+            )
+            .is_err());
+        assert_eq!(cache.resident_key(), Some(&("base", "a")));
+        assert_eq!(cache.resident_model(), Some(&42));
+        cache
+            .with_model_access_after_cold_admission(
+                ("other base", "b"),
+                |_, _| Ok(false),
+                |_| Ok(()),
+                || Ok(73),
+                |model, access| {
+                    assert_eq!(*model, 73);
+                    assert_eq!(access, CacheAccess::Cold);
+                    Ok(())
+                },
+                "missing",
+            )
+            .unwrap();
     }
 }

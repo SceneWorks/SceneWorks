@@ -1,6 +1,9 @@
 import React from "react";
+import { trackedLazy } from "./LazyScreen.jsx";
 import { Icon } from "./Icons.jsx";
-import { PromptGuideModal } from "./PromptGuideModal.jsx";
+
+// Modal-only (with Markdown parser); keep out of Image/Video Studio initial route chunks.
+const PromptGuideModal = trackedLazy(() => import("./PromptGuideModal.jsx"), "PromptGuideModal");
 
 export function CharacterLookFields({ characters, characterId, lookId, onCharacterChange, onLookChange,
   characterPlaceholder = "No character", lookPlaceholder = "Default look" }) {
@@ -23,10 +26,10 @@ export function CharacterLookFields({ characters, characterId, lookId, onCharact
   </>;
 }
 
-export function GpuSelect({ options, value, onChange }) {
+export function GpuSelect({ options, value, onChange, disabled = false }) {
   return <label>
     GPU
-    <select onChange={(event) => onChange(event.target.value)} value={value}>
+    <select disabled={disabled} onChange={(event) => onChange(event.target.value)} value={value}>
       {options.map((gpu) => <option key={gpu} value={gpu}>{gpu === "auto" ? "Auto" : gpu}</option>)}
     </select>
   </label>;
@@ -39,5 +42,9 @@ export function StudioGuideButton({ onOpen, hint = false }) {
 }
 
 export function StudioPromptGuide({ open, guide, modelName, onClose }) {
-  return open ? <PromptGuideModal guide={guide} modelName={modelName} onClose={onClose} /> : null;
+  return open ? (
+    <React.Suspense fallback={null}>
+      <PromptGuideModal guide={guide} modelName={modelName} onClose={onClose} />
+    </React.Suspense>
+  ) : null;
 }

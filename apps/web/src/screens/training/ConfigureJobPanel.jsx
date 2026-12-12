@@ -1,15 +1,18 @@
+import { portableFeedbackBlocks, portableFeedbackStatus } from "../../portableFeedbackState.js";
 import React from "react";
 
 import { AdvancedSection } from "../../components/AdvancedSection.jsx";
 import { Icon } from "../../components/Icons.jsx";
 import { RequiredModelsNotice } from "../../components/RequiredModelsNotice.jsx";
 import { WorkPanel } from "../../components/WorkPanel.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 import { safeExternalUrl } from "../../urls.js";
 import { DatasetDoctorReadout } from "./DatasetDoctor.jsx";
 import { IrisTaskOptions } from "./IrisTaskOptions.jsx";
 import { IrisTrainingOptions } from "./IrisTrainingOptions.jsx";
 import { IrisCurriculaOptions } from "./IrisCurriculaOptions.jsx";
 import { invalidProps, ReadyPill, ValidationSummary } from "../../validation/Validation.jsx";
+import { issue } from "../../validation/issues.js";
 import { numberFromDraft } from "../../training/drafts.js";
 import {
   choiceOptionsForTarget,
@@ -18,6 +21,8 @@ import {
   lossTypeOptions,
   ltx25WorkflowPlan,
   networkTypeLabel,
+  baseTierLabel,
+  isProdigyOptimizer,
   optimizerLabel,
   optionLabel,
   qualityPresetLabel,
@@ -34,7 +39,6 @@ import {
   timestepBiasOptions,
   timestepTypeOptionsForTarget,
   targetSupportsWeightNoise,
-  trainingAdapterVersionLabels,
   gradientNoiseEtaMax,
   gradientNoiseEtaSuggested,
   gradientNoiseGammaDefault,
@@ -76,31 +80,74 @@ import {
 } from "../../training/trainingConfig.js";
 import { irisFloorSummary, irisMemoryFloors, irisObjective, irisUpstreamPromptsOn } from "../../training/irisOptions.js";
 import { irisFloorSize } from "../../training/irisTaskOptions.js";
+import { GeneratedOptionControl, GeneratedOptionDisclosure } from "../../optionPanels/GeneratedOptionControl.jsx";
+import { GeneratedOptionPanel } from "../../optionPanels/GeneratedOptionPanel.jsx";
+import { TRAINING_OPTION_REGISTRY } from "../../optionPanels/trainingSchema.js";
+import { buildOptionContext } from "../../optionPanels/predicates.js";
+
+const TRAINING_FIELD_SPEC_OVERRIDES = {
+  precision: "training.advanced.mixedPrecision",
+  captionDropoutRate: "training.advanced.modelOptions",
+};
+
+function trainingSpec(field) {
+  const override = TRAINING_FIELD_SPEC_OVERRIDES[field];
+  if (override) return TRAINING_OPTION_REGISTRY.require(override);
+  return (
+    TRAINING_OPTION_REGISTRY.byId(`training.advanced.${field}`) ??
+    TRAINING_OPTION_REGISTRY.byId(`training.config.${field}`) ??
+    TRAINING_OPTION_REGISTRY.require(`training.${field}`)
+  );
+}
 
 // A number input bound to the config-draft key `field` (`draft` = { configDraft, configValidity,
 // updateConfigDraft }), outlined when a validation chip names it. `input` overrides min/type and adds
 // max/step/placeholder.
-function DraftNumber({ draft, field, label, title, ...input }) {
+function DraftNumber({ draft, field, label, title, min = "0", max, step, placeholder, ...input }) {
   return (
-    <label title={title}>
-      {label}
-      <input
-        min="0"
-        type="number"
-        {...input}
-        onChange={(event) => draft.updateConfigDraft(field, event.target.value)}
-        value={draft.configDraft[field] ?? ""}
-        {...invalidProps(draft.configValidity, field)}
-      />
-    </label>
+    <GeneratedOptionControl
+      binding={{
+        inputProps: input,
+        label,
+        max,
+        min,
+        onChange: (value) => draft.updateConfigDraft(field, value),
+        placeholder,
+        renderer: "number",
+        step,
+        tooltip: title,
+        validationField: field,
+        value: draft.configDraft[field] ?? "",
+      }}
+      spec={trainingSpec(field)}
+      validationSummary={draft.configValidity}
+    />
   );
 }
 
 // One training-technique checkbox (epic 2123); `invalid` is the invalidProps of the key it sets.
-function TechniqueToggle({ label, title, invalid, ...input }) {
+function TechniqueToggle({ field, label, title, invalid, checked, onChange, ...input }) {
+  const spec = field ? trainingSpec(field) : null;
+  if (spec) {
+    return (
+      <GeneratedOptionControl
+        binding={{
+          className: "training-checkbox-field",
+          inputProps: input,
+          invalid,
+          label,
+          onChange: (next) => onChange?.({ target: { checked: next } }),
+          renderer: "checkbox",
+          tooltip: title,
+          value: Boolean(checked),
+        }}
+        spec={spec}
+      />
+    );
+  }
   return (
     <label className="training-checkbox-field" title={title}>
-      <input type="checkbox" {...input} {...invalid} />
+      <input checked={checked} onChange={onChange} type="checkbox" {...input} {...invalid} />
       {label}
     </label>
   );
@@ -207,15 +254,20 @@ export function ConfigureJobPanel({
   setShowAdvancedConfig,
   showNetworkType,
   networkTypeOptions,
+  baseTierOptions = [],
   macLokrOnWanBlocked,
   isLokrNetwork,
   isFullFinetune,
   visibleOptimizerOptions,
   visibleLrSchedulerOptions,
   showTrainingAdapter,
+  // The draft's de-distill adapter (`trainingConfig.trainingAdapters` entry), or null.
+  trainingAdapter = null,
   visibleTrainingAdapterVersions,
   visibleResolutionOptions,
   submittingJob,
+  trainingRefusal,
+  trainingFeedback,
   resetConfigDefaults,
   submitTrainingJob,
   configSnapshot,
@@ -257,6 +309,13 @@ export function ConfigureJobPanel({
   subjectMaskReport = null,
   onGenerateSubjectMasks,
 }) {
+  const portableField = trainingRefusal?.field?.replace(/^config\.(advanced\.)?/, "").replace(/^advanced\./, "");
+  const displayValidity = trainingRefusal ? {
+    ...configValidity,
+    ready: false,
+    surfaced: [...configValidity.surfaced, issue.error(portableField, trainingRefusal.detail)],
+    invalidFields: new Set([...configValidity.invalidFields, portableField].filter(Boolean)),
+  } : configValidity;
   // ControlNet training (epic 10159) reuses this panel: a `control_branch` target renders the
   // per-image control condition from the selected dataset (the data source) and trains a control
   // branch instead of a LoRA. Surface that so the run reads as ControlNet, not a mislabeled LoRA.
@@ -377,7 +436,7 @@ export function ConfigureJobPanel({
   // Every decoded-x0 / latent auxiliary loss the target supports, in display order: its toggle
   // (label, help text, suggested weight) and the knobs shown while it is on (label stem, help-text
   // noun, bounds, default window and period, loss-specific extras).
-  const draft = { configDraft, configValidity, updateConfigDraft };
+  const draft = { configDraft, configValidity: displayValidity, updateConfigDraft };
   const auxLosses = [
     {
       prefix: "depthAnchoring",
@@ -402,7 +461,7 @@ export function ConfigureJobPanel({
           <select
             onChange={(event) => updateConfigDraft("depthAnchoringModel", event.target.value)}
             value={configDraft.depthAnchoringModel ?? ""}
-            {...invalidProps(configValidity, "depthAnchoringModel")}
+            {...invalidProps(displayValidity, "depthAnchoringModel")}
           >
             {depthAnchoringModelOptions.map((option) => (
               <option key={option} value={option}>
@@ -453,7 +512,7 @@ export function ConfigureJobPanel({
             {selectedTarget?.ui?.subjectRestrictedNormalLoss !== false ? (
               <TechniqueToggle
                 checked={Boolean(configDraft.normalRestrictToSubject)}
-                invalid={invalidProps(configValidity, "normalRestrictToSubject")}
+                invalid={invalidProps(displayValidity, "normalRestrictToSubject")}
                 label="Normals on the subject only"
                 onChange={(event) => updateConfigDraft("normalRestrictToSubject", event.target.checked)}
                 title="Average the normal loss over each image's subject mask only (needs a subject mask on every image; missing ones are generated with SAM3 when training starts)."
@@ -499,7 +558,7 @@ export function ConfigureJobPanel({
             <select
               onChange={(event) => updateConfigDraft("identityLossReference", event.target.value)}
               value={configDraft.identityLossReference ?? ""}
-              {...invalidProps(configValidity, "identityLossReference")}
+              {...invalidProps(displayValidity, "identityLossReference")}
             >
               {identityLossReferenceOptions.map((option) => (
                 <option key={option} value={option}>
@@ -595,25 +654,33 @@ export function ConfigureJobPanel({
     updateConfigDraft("ltxVideo", plan.video);
     updateConfigDraft("ltxAudio", plan.audio);
   };
-  const updateLtxCondition = (field, index, key, value) => {
-    const modality = configDraft[field];
+  // The plan the run submits (the snapshot builds the same one): every condition value but the
+  // tensor key is the workflow's own, which both LTX-2.5 trainers require, so it renders read-only.
+  const ltxPlanView = ltxWorkflows.length
+    ? ltx25WorkflowPlan(selectedTarget, configDraft.ltxWorkflow, configDraft.ltxVideo, configDraft.ltxAudio)
+    : null;
+  const ltxModalityView = (field) => ltxPlanView?.[field === "ltxVideo" ? "video" : "audio"] ?? null;
+  const updateLtxTensorKey = (field, type, value) => {
+    const modality = ltxModalityView(field);
     updateConfigDraft(field, {
       ...modality,
-      conditions: (modality?.conditions ?? []).map((entry, entryIndex) =>
-        entryIndex === index ? { ...entry, [key]: value } : entry,
+      conditions: (modality?.conditions ?? []).map((entry) =>
+        entry.type === type ? { ...entry, tensorKey: value } : entry,
       ),
     });
   };
+  const fixedByWorkflow = "Fixed by the workflow: both LTX-2.5 trainers refuse any other value.";
   const updateLtxValidation = (key, value) => {
     updateConfigDraft("ltxValidation", { ...(configDraft.ltxValidation ?? {}), [key]: value });
   };
+  const optionContext = buildOptionContext({ target: selectedTarget ?? {} });
   const numericInput = (field, props = {}, validated = false) => (
     <input
       onChange={(event) => updateConfigDraft(field, event.target.value)}
       type="number"
       value={configDraft[field] ?? ""}
       {...props}
-      {...(validated ? invalidProps(configValidity, field) : {})}
+      {...(validated ? invalidProps(displayValidity, field) : {})}
     />
   );
   return (
@@ -627,7 +694,7 @@ export function ConfigureJobPanel({
             <Icon.Library size={14} />
             Data Sets
           </button>
-          <ReadyPill ready={configValidity.ready} />
+          <ReadyPill ready={displayValidity.ready} />
         </>
       }
     >
@@ -636,132 +703,241 @@ export function ConfigureJobPanel({
       {configError ? <p className="inline-warning">{configError}</p> : null}
       {configMessage ? <p className="inline-success">{configMessage}</p> : null}
       {!selectedTarget ? (
-        <div className="empty-panel compact-panel">Training target registry unavailable</div>
+        <div className="empty-panel compact-panel">Training target registry unavailable <HelpLink topic="training-studio" anchor="configure-the-run" /></div>
       ) : (
         <div className="training-config-form" aria-label="Training job configuration">
-          <div className="training-config-grid">
-            <label>
-              Dataset
-              <select onChange={(event) => openDataset(event.target.value)} value={activeDataset?.id ?? ""}>
-                <option value="">Select a saved dataset</option>
-                {datasets.map((dataset) => (
-                  <option key={dataset.id} value={dataset.id}>
-                    {dataset.name ?? dataset.id}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Target
-              <select onChange={(event) => setSelectedTargetId(event.target.value)} value={selectedTarget.id}>
-                {trainingTargets.map((target) => {
-                  const blocked = macTargetBlocked(target);
-                  return (
-                    <option key={target.id} value={target.id} disabled={blocked}>
-                      {target.ui?.label ?? target.name}
-                      {blocked ? targetBlockedLabel(target) : ""}
+          <GeneratedOptionPanel
+            className="training-config-grid"
+            context={optionContext}
+            items={[
+              {
+                id: "training.datasetId",
+                skipPredicate: true,
+                binding: {
+                  label: "Dataset",
+                  leadingOptions: <option value="">Select a saved dataset</option>,
+                  onChange: openDataset,
+                  options: datasets.map((dataset) => ({
+                    value: dataset.id,
+                    label: dataset.name ?? dataset.id,
+                  })),
+                  renderer: "select",
+                  validationField: "datasetId",
+                  value: activeDataset?.id ?? "",
+                },
+              },
+              {
+                id: "training.targetId",
+                skipPredicate: true,
+                binding: {
+                  label: "Target",
+                  onChange: setSelectedTargetId,
+                  options: trainingTargets.map((target) => {
+                    const blocked = macTargetBlocked(target);
+                    return {
+                      disabled: blocked,
+                      label: `${target.ui?.label ?? target.name}${blocked ? targetBlockedLabel(target) : ""}`,
+                      value: target.id,
+                    };
+                  }),
+                  renderer: "select",
+                  validationField: "targetId",
+                  value: selectedTarget.id,
+                },
+              },
+              {
+                id: "training.presetId",
+                skipPredicate: true,
+                binding: {
+                  label: "Preset",
+                  leadingOptions: targetPresets.length ? null : <option value="">Target defaults</option>,
+                  onChange: updateSelectedPreset,
+                  options: targetPresets.map((preset) => ({
+                    value: preset.id,
+                    label: preset.name,
+                  })),
+                  renderer: "select",
+                  validationField: "presetId",
+                  value: selectedPreset?.id ?? "",
+                },
+              },
+              /* Quality is a tier OF the preset (preset ids are
+                 <target>.<recipe>.<optimizer>.<quality>), so it sits beside Preset and
+                 picking a tier swaps in the sibling preset. Groups that ship a single
+                 tier have nothing to choose, so the picker shows it read-only. */
+              {
+                id: "training.qualityPreset",
+                skipPredicate: true,
+                binding: {
+                  disabled: qualityTiers.length < 2,
+                  label: "Quality",
+                  leadingOptions: qualityTiers.length ? null : (
+                    <option value={configDraft.qualityPreset ?? ""}>
+                      {qualityPresetLabel(configDraft.qualityPreset) || "Default"}
                     </option>
-                  );
-                })}
-              </select>
-            </label>
-            <label>
-              Preset
-              <select onChange={(event) => updateSelectedPreset(event.target.value)} value={selectedPreset?.id ?? ""}>
-                {targetPresets.length ? null : <option value="">Target defaults</option>}
-                {targetPresets.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {/* Quality is a tier OF the preset (preset ids are
-                <target>.<recipe>.<optimizer>.<quality>), so it sits beside Preset and
-                picking a tier swaps in the sibling preset. Groups that ship a single
-                tier have nothing to choose, so the picker shows it read-only. */}
-            <label>
-              Quality
-              <select
-                disabled={qualityTiers.length < 2}
-                onChange={(event) => updateQualityTier(event.target.value)}
-                value={selectedPreset?.qualityPreset ?? configDraft.qualityPreset ?? ""}
-              >
-                {qualityTiers.length ? null : (
-                  <option value={configDraft.qualityPreset ?? ""}>
-                    {qualityPresetLabel(configDraft.qualityPreset) || "Default"}
-                  </option>
-                )}
-                {qualityTiers.map((preset) => (
-                  <option key={preset.id} value={preset.qualityPreset}>
-                    {qualityPresetLabel(preset.qualityPreset)}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label>
-              {/* sc-15036: the same target produces an adapter or a base checkpoint depending on
-                  `networkType`, so the RUN decides this label, not the target alone. Kept as an
-                  explicit three-way branch (rather than `outputKindLabel`) so a target that
-                  declares no `outputKind` still reads "LoRA name" exactly as before. */}
-              {producesModel ? "Base checkpoint name" : isControlTarget ? "Control branch name" : "LoRA name"}
-              <input onChange={(event) => updateConfigDraft("outputName", event.target.value)} value={configDraft.outputName ?? ""} />
-            </label>
-            {irisTask ? null : (
-              <label>
-                Trigger phrase
-                <input onChange={(event) => updateConfigDraft("triggerWord", event.target.value)} value={configDraft.triggerWord ?? ""} />
-              </label>
-            )}
-            {[["steps", "Steps"], ["saveEvery", "Checkpoint cadence"]].map(([field, label]) => (
-              <label key={field}>
-                {label}
-                {numericInput(field, {}, true)}
-              </label>
-            ))}
-
-            {/* sc-15036: a full base fine-tune produces a MODEL, and the model catalog has one
-                global user manifest — there is no project-scoped model store to honour a "project"
-                scope with. Replace the picker with the explanation rather than leaving a control
-                that silently does nothing (the sc-14056 gradient-checkpointing precedent below). */}
-            {producesModel ? (
-              <label>
-                Output scope
-                <p className="training-field-hint">
-                  Full base fine-tunes enter the global model library, available in every project. Only adapters support project scope.
-                </p>
-              </label>
-            ) : (
-              <label>
-                Output scope
-                <select onChange={(event) => updateConfigDraft("outputScope", event.target.value)} value={configDraft.outputScope ?? ""}>
-                  {outputScopes.length ? null : <option value={configDraft.outputScope ?? ""}>{configDraft.outputScope || "Default"}</option>}
-                  {outputScopes.map((scope) => (
-                    <option key={scope} value={scope}>
-                      {scope}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {irisTask ? null : (
-              <>
-                <label>
-                  Sample count
-                  {numericInput("sampleCount", { max: sampleCountRange?.[1], min: "0" }, true)}
-                </label>
-                <label>
-                  Sample steps
-                  {numericInput("sampleSteps")}
-                </label>
-              </>
-            )}
-            <label>
-              Sample cadence
-              {numericInput("sampleEvery", {}, true)}
-            </label>
-          </div>
+                  ),
+                  onChange: updateQualityTier,
+                  options: qualityTiers.map((preset) => ({
+                    value: preset.qualityPreset,
+                    label: qualityPresetLabel(preset.qualityPreset),
+                  })),
+                  renderer: "select",
+                  validationField: "qualityPreset",
+                  value: selectedPreset?.qualityPreset ?? configDraft.qualityPreset ?? "",
+                },
+              },
+              {
+                id: "training.outputName",
+                skipPredicate: true,
+                binding: {
+                  /* sc-15036: the same target produces an adapter or a base checkpoint depending on
+                     `networkType`, so the RUN decides this label, not the target alone. Kept as an
+                     explicit three-way branch (rather than `outputKindLabel`) so a target that
+                     declares no `outputKind` still reads "LoRA name" exactly as before. */
+                  label: producesModel ? "Base checkpoint name" : isControlTarget ? "Control branch name" : "LoRA name",
+                  onChange: (value) => updateConfigDraft("outputName", value),
+                  renderer: "text",
+                  validationField: "outputName",
+                  value: configDraft.outputName ?? "",
+                },
+              },
+              {
+                id: "training.config.triggerWord",
+                visible: !irisTask,
+                skipPredicate: true,
+                binding: {
+                  label: "Trigger phrase",
+                  onChange: (value) => updateConfigDraft("triggerWord", value),
+                  renderer: "text",
+                  validationField: "triggerWord",
+                  value: configDraft.triggerWord ?? "",
+                },
+              },
+              {
+                id: "training.config.steps",
+                skipPredicate: true,
+                binding: {
+                  label: "Steps",
+                  onChange: (value) => updateConfigDraft("steps", value),
+                  renderer: "number",
+                  validationField: "steps",
+                  value: configDraft.steps ?? "",
+                },
+              },
+              {
+                id: "training.config.saveEvery",
+                skipPredicate: true,
+                binding: {
+                  label: "Checkpoint cadence",
+                  onChange: (value) => updateConfigDraft("saveEvery", value),
+                  renderer: "number",
+                  validationField: "saveEvery",
+                  value: configDraft.saveEvery ?? "",
+                },
+              },
+              /* sc-15036: a full base fine-tune produces a MODEL, and the model catalog has one
+                 global user manifest — there is no project-scoped model store to honour a "project"
+                 scope with. Replace the picker with the explanation rather than leaving a control
+                 that silently does nothing (the sc-14056 gradient-checkpointing precedent below). */
+              producesModel
+                ? {
+                    key: "output-scope-global",
+                    render: () => (
+                      <label>
+                        Output scope
+                        <p className="training-field-hint">
+                          Full base fine-tunes enter the global model library, available in every project. Only adapters support project scope.
+                        </p>
+                      </label>
+                    ),
+                  }
+                : {
+                    id: "training.outputScope",
+                    skipPredicate: true,
+                    binding: {
+                      label: "Output scope",
+                      leadingOptions: outputScopes.length ? null : (
+                        <option value={configDraft.outputScope ?? ""}>{configDraft.outputScope || "Default"}</option>
+                      ),
+                      onChange: (value) => updateConfigDraft("outputScope", value),
+                      options: outputScopes,
+                      renderer: "select",
+                      validationField: "outputScope",
+                      value: configDraft.outputScope ?? "",
+                    },
+                  },
+              {
+                id: "training.advanced.sampleCount",
+                visible: !irisTask,
+                skipPredicate: true,
+                binding: {
+                  label: "Sample count",
+                  max: sampleCountRange?.[1],
+                  min: "0",
+                  onChange: (value) => updateConfigDraft("sampleCount", value),
+                  renderer: "number",
+                  validationField: "sampleCount",
+                  value: configDraft.sampleCount ?? "",
+                },
+              },
+              {
+                id: "training.advanced.sampleSteps",
+                visible: !irisTask,
+                skipPredicate: true,
+                binding: {
+                  hint:
+                    isMossTrainingTarget && selectedTarget?.baseModel === "moss_image_sft" ? (
+                      <span className="training-field-hint">
+                        8 uses the DMD acceleration LoRA with guidance 1 and bf16 training. Use 30 or 50 with guidance 3 for ordinary checkpoint evaluation.
+                      </span>
+                    ) : null,
+                  label: "Sample steps",
+                  onChange: (value) => updateConfigDraft("sampleSteps", value),
+                  renderer: "number",
+                  validationField: "sampleSteps",
+                  value: configDraft.sampleSteps ?? "",
+                },
+              },
+              {
+                id: "training.advanced.sampleEvery",
+                skipPredicate: true,
+                binding: {
+                  hint: (
+                    <span className="training-field-hint">
+                      Every N training steps. 0 disables samples, even with sample prompts configured.
+                    </span>
+                  ),
+                  label: "Sample cadence",
+                  onChange: (value) => updateConfigDraft("sampleEvery", value),
+                  renderer: "number",
+                  validationField: "sampleEvery",
+                  value: configDraft.sampleEvery ?? "",
+                },
+              },
+              {
+                id: "training.advanced.modelOptions",
+                visible: Boolean(isMossTrainingTarget),
+                skipPredicate: true,
+                binding: {
+                  hint: (
+                    <span className="training-field-hint">
+                      Fraction of training examples with the caption omitted. 0.05 means 5%.
+                    </span>
+                  ),
+                  label: "Caption dropout",
+                  max: "1",
+                  min: "0",
+                  onChange: (value) => updateConfigDraft("captionDropoutRate", value),
+                  renderer: "number",
+                  step: "0.01",
+                  validationField: "captionDropoutRate",
+                  value: configDraft.captionDropoutRate ?? "",
+                },
+              },
+            ]}
+            registry={TRAINING_OPTION_REGISTRY}
+            validationSummary={displayValidity}
+          />
 
           {memoryFloors.length ? (
             <p className="training-field-hint" aria-label="Memory floor">
@@ -785,7 +961,7 @@ export function ConfigureJobPanel({
             <>
               <IrisTaskOptions
                 configDraft={configDraft}
-                configValidity={configValidity}
+                configValidity={displayValidity}
                 objective={objective}
                 onCheckDataset={activeDataset?.id ? irisContext.checkDataset : undefined}
                 previousRuns={irisContext.previousRuns}
@@ -812,7 +988,7 @@ export function ConfigureJobPanel({
                 <select
                   onChange={(event) => updateLtxWorkflow(event.target.value)}
                   value={configDraft.ltxWorkflow ?? ""}
-                  {...invalidProps(configValidity, "ltxWorkflow")}
+                  {...invalidProps(displayValidity, "ltxWorkflow")}
                 >
                   {ltxWorkflows.map((workflow) => (
                     <option key={workflow} value={workflow}>{optionLabel(workflow)}</option>
@@ -820,45 +996,35 @@ export function ConfigureJobPanel({
                 </select>
               </label>
               {["ltxVideo", "ltxAudio"].map((field) => {
-                const modality = configDraft[field];
+                const modality = ltxModalityView(field);
                 if (!modality) return null;
+                const fixed = (label, value) => (
+                  <label title={fixedByWorkflow}>
+                    {label}
+                    <input readOnly value={value ?? ""} />
+                  </label>
+                );
                 return (
                   <div key={field} className="training-advanced-grid">
                     <p><strong>{field === "ltxVideo" ? "Video" : "Audio"}</strong> · {modality.isGenerated ? "generated" : "conditioning only"}</p>
                     {(modality.conditions ?? []).map((entry, index) => (
                       <React.Fragment key={`${entry.type}-${index}`}>
-                        <label>
-                          {optionLabel(entry.type)} probability
-                          <input min="0" max="1" step="0.05" type="number" value={entry.probability ?? ""}
-                            onChange={(event) => updateLtxCondition(field, index, "probability", event.target.value)} />
-                        </label>
+                        {fixed(`${optionLabel(entry.type)} probability`, entry.probability)}
                         {["mask", "reference"].includes(entry.type) ? (
                           <label>
                             Tensor key
                             <input value={entry.tensorKey ?? ""}
-                              onChange={(event) => updateLtxCondition(field, index, "tensorKey", event.target.value)} />
+                              onChange={(event) => updateLtxTensorKey(field, entry.type, event.target.value)} />
                           </label>
                         ) : null}
-                        {["prefix", "suffix"].includes(entry.type) ? (
-                          <label>
-                            Temporal boundary
-                            <input min="1" step="1" type="number" value={entry.temporalBoundary ?? ""}
-                              onChange={(event) => updateLtxCondition(field, index, "temporalBoundary", event.target.value)} />
-                          </label>
-                        ) : null}
-                        {entry.type === "spatialCrop" ? (
-                          <label>
-                            Spatial region (y1,x1,y2,x2)
-                            <input value={Array.isArray(entry.spatialRegion) ? entry.spatialRegion.join(",") : entry.spatialRegion ?? ""}
-                              onChange={(event) => updateLtxCondition(field, index, "spatialRegion", event.target.value)} />
-                          </label>
-                        ) : null}
+                        {["prefix", "suffix"].includes(entry.type) ? fixed("Temporal boundary", entry.temporalBoundary) : null}
+                        {entry.type === "spatialCrop"
+                          ? fixed("Spatial region (y1,x1,y2,x2)", entry.spatialRegion?.join(","))
+                          : null}
                         {entry.type === "reference" ? (
                           <>
-                            <label>Spatial scale factor<input min="1" step="1" type="number" value={entry.spatialScaleFactor ?? ""}
-                              onChange={(event) => updateLtxCondition(field, index, "spatialScaleFactor", event.target.value)} /></label>
-                            <label>Temporal scale factor<input min="1" step="1" type="number" value={entry.temporalScaleFactor ?? ""}
-                              onChange={(event) => updateLtxCondition(field, index, "temporalScaleFactor", event.target.value)} /></label>
+                            {fixed("Spatial scale factor", entry.spatialScaleFactor)}
+                            {fixed("Temporal scale factor", entry.temporalScaleFactor)}
                           </>
                         ) : null}
                       </React.Fragment>
@@ -866,8 +1032,7 @@ export function ConfigureJobPanel({
                   </div>
                 );
               })}
-              <details>
-                <summary>Validation recipe</summary>
+              <GeneratedOptionDisclosure summary="Validation recipe">
                 <div className="training-advanced-grid">
                   {[
                     ["width", "Width", 32, 4096, 32], ["height", "Height", 32, 4096, 32],
@@ -889,7 +1054,7 @@ export function ConfigureJobPanel({
                     checked={Boolean(configDraft.ltxValidation?.generateAudio)}
                     onChange={(event) => updateLtxValidation("generateAudio", event.target.checked)} />Generate validation audio</label>
                 </div>
-              </details>
+              </GeneratedOptionDisclosure>
             </section>
           ) : null}
 
@@ -940,7 +1105,7 @@ export function ConfigureJobPanel({
           <RequiredModelsNotice
             detail="It is applied to the base only while training, so your LoRA learns the subject instead of fighting the distillation; the run would fail without it."
             downloadJobs={controlModelDownloadJobs}
-            feature="Z-Image-Turbo LoRA training"
+            feature={trainingAdapter?.feature ?? "LoRA training"}
             models={missingTrainingAdapterModels}
             onCancelJob={onCancelJob}
             onDownload={onDownloadModel}
@@ -964,301 +1129,474 @@ export function ConfigureJobPanel({
             onToggle={() => setShowAdvancedConfig(!showAdvancedConfig)}
             open={showAdvancedConfig}
           >
-            <div className="training-advanced-grid">
-              <label>
-                Requested GPU
-                <select onChange={(event) => updateConfigDraft("requestedGpu", event.target.value)} value={configDraft.requestedGpu ?? ""}>
-                  {gpuOptions.map((gpu) => (
-                    <option key={gpu} value={gpu}>
-                      {gpu === "auto" ? "Auto" : `GPU ${gpu}`}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {(irisTask && isFullFinetune ? [] : [["rank", "Rank"], ["alpha", "Alpha"]]).map(([field, label]) => (
-                <label key={field}>
-                  {label}
-                  {numericInput(field, field === "alpha" && isMossTrainingTarget ? { min: "0", step: "any" } : {}, true)}
-                </label>
-              ))}
-              {isMossTrainingTarget ? (
-                <div className="form-row training-seed-control">
-                  <label title="A literal nonnegative whole seed, including zero. Randomize chooses and saves a concrete value before submission.">
-                    Seed
-                    {numericInput("seed", { min: "0", step: "1", "aria-label": "MOSS training seed" }, true)}
-                  </label>
-                  <button
-                    aria-label="Randomize seed"
-                    className="secondary-action"
-                    onClick={() => updateConfigDraft("seed", randomTrainingSeed())}
-                    title="Randomize seed"
-                    type="button"
-                  >
-                    <Icon.Refresh size={14} />
-                  </button>
-                </div>
-              ) : null}
-              {/* Real hyperparameters the config validates (sc-10689). They live here
-                  beside the other numeric knobs so every `> 0` error the rule set can
-                  raise names an input the user can reach. The draft always seeds a
-                  working value (configDraftFromTarget), so these are never empty. */}
-              <label title="Images per optimizer step. Higher batches smooth gradients but cost more VRAM.">
-                Batch size
-                {numericInput("batchSize", { min: "1" }, true)}
-              </label>
-              <label title="Optimizer steps accumulated before an update — multiplies the effective batch size without extra VRAM.">
-                Gradient accumulation
-                {numericInput("gradientAccumulation", { min: "1" }, true)}
-              </label>
-              {showNetworkType ? (
-                <label title="What the run trains. LoRA is the standard low-rank adapter; LoKr (LyCORIS Kronecker) trains a much smaller, often more expressive adapter on targets that advertise it; Full base fine-tune updates every base weight and writes a fine-tuned checkpoint instead of an adapter — far more memory, offered only where the engine supports it.">
-                  Network type
-                  <select
-                    onChange={(event) => updateConfigDraft("networkType", event.target.value)}
-                    value={configDraft.networkType ?? "lora"}
-                  >
-                    {networkTypeOptions.map((option) => {
+            <GeneratedOptionPanel
+              className="training-advanced-grid"
+              context={optionContext}
+              items={[
+                {
+                  id: "training.requestedGpu",
+                  skipPredicate: true,
+                  binding: {
+                    label: "Requested GPU",
+                    onChange: (value) => updateConfigDraft("requestedGpu", value),
+                    options: gpuOptions.map((gpu) => ({
+                      value: gpu,
+                      label: gpu === "auto" ? "Auto" : `GPU ${gpu}`,
+                    })),
+                    renderer: "select",
+                    validationField: "requestedGpu",
+                    value: configDraft.requestedGpu ?? "",
+                  },
+                },
+                {
+                  id: "training.config.rank",
+                  visible: !(irisTask && isFullFinetune),
+                  skipPredicate: true,
+                  binding: {
+                    label: "Rank",
+                    onChange: (value) => updateConfigDraft("rank", value),
+                    renderer: "number",
+                    validationField: "rank",
+                    value: configDraft.rank ?? "",
+                  },
+                },
+                {
+                  id: "training.config.alpha",
+                  visible: !(irisTask && isFullFinetune),
+                  skipPredicate: true,
+                  binding: {
+                    label: "Alpha",
+                    min: isMossTrainingTarget ? "0" : undefined,
+                    onChange: (value) => updateConfigDraft("alpha", value),
+                    renderer: "number",
+                    step: isMossTrainingTarget ? "any" : undefined,
+                    validationField: "alpha",
+                    value: configDraft.alpha ?? "",
+                  },
+                },
+                {
+                  key: "moss-seed",
+                  visible: Boolean(isMossTrainingTarget),
+                  render: () => (
+                    <div className="form-row training-seed-control">
+                      <label title="A literal nonnegative whole seed, including zero. Randomize chooses and saves a concrete value before submission.">
+                        Seed
+                        {numericInput("seed", { min: "0", step: "1", "aria-label": "MOSS training seed" }, true)}
+                      </label>
+                      <button
+                        aria-label="Randomize seed"
+                        className="secondary-action"
+                        onClick={() => updateConfigDraft("seed", randomTrainingSeed())}
+                        title="Randomize seed"
+                        type="button"
+                      >
+                        <Icon.Refresh size={14} />
+                      </button>
+                    </div>
+                  ),
+                },
+                /* Real hyperparameters the config validates (sc-10689). They live here
+                   beside the other numeric knobs so every `> 0` error the rule set can
+                   raise names an input the user can reach. The draft always seeds a
+                   working value (configDraftFromTarget), so these are never empty. */
+                {
+                  id: "training.config.batchSize",
+                  skipPredicate: true,
+                  binding: {
+                    label: "Batch size",
+                    min: "1",
+                    onChange: (value) => updateConfigDraft("batchSize", value),
+                    renderer: "number",
+                    tooltip: "Images per optimizer step. Higher batches smooth gradients but cost more VRAM.",
+                    validationField: "batchSize",
+                    value: configDraft.batchSize ?? "",
+                  },
+                },
+                {
+                  id: "training.config.gradientAccumulation",
+                  skipPredicate: true,
+                  binding: {
+                    label: "Gradient accumulation",
+                    min: "1",
+                    onChange: (value) => updateConfigDraft("gradientAccumulation", value),
+                    renderer: "number",
+                    tooltip: "Micro-batches whose gradients are averaged into one optimizer update. Trains as if the batch were batch size × this value, without that batch's memory.",
+                    validationField: "gradientAccumulation",
+                    value: configDraft.gradientAccumulation ?? "",
+                  },
+                },
+                {
+                  id: "training.advanced.networkType",
+                  visible: Boolean(showNetworkType),
+                  skipPredicate: true,
+                  binding: {
+                    label: "Network type",
+                    onChange: (value) => updateConfigDraft("networkType", value),
+                    options: (networkTypeOptions ?? []).map((option) => {
                       const blocked = option === "lokr" && macLokrOnWanBlocked;
-                      return (
-                        <option key={option} value={option} disabled={blocked}>
-                          {networkTypeLabel(option)}
-                          {blocked ? " — not on Mac for Wan targets" : ""}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </label>
-              ) : null}
-              {showNetworkType && isLokrNetwork ? (
-                <label title="LoKr block-decomposition factor. -1 lets LyCORIS pick the largest factor automatically; larger values trade adapter size for capacity.">
-                  LoKr factor
-                  {numericInput("decomposeFactor", { min: "-1", step: "1" })}
-                </label>
-              ) : null}
-              {isMossTrainingTarget ? (
-                <label className="training-sample-prompts" title="One native target path per line. Paths are case-sensitive and sent exactly as written; leave blank to train all supported MOSS projections.">
-                  MOSS target modules
-                  <textarea
-                    aria-label="MOSS target modules"
-                    onChange={(event) => updateConfigDraft("loraTargetModules", event.target.value)}
-                    placeholder="q\nproj.q\nlayers.0.proj.q"
-                    rows={4}
-                    value={configDraft.loraTargetModules ?? ""}
-                  />
-                  <span className="training-field-hint">
-                    Exact case-sensitive native paths only (for example q, k, v, o, ffn_up_gate, ffn_down, or an exact dot path). Leave blank for all supported projections.
-                  </span>
-                </label>
-              ) : null}
-              <label>
-                Optimizer
-                <select onChange={(event) => updateConfigDraft("optimizer", event.target.value)} value={configDraft.optimizer ?? ""}>
-                  {visibleOptimizerOptions.map((optimizer) => (
-                    <option key={optimizer} value={optimizer}>
-                      {optimizerLabel(optimizer)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Learning rate
-                {numericInput("learningRate", { step: "0.00001" }, true)}
-              </label>
-              <label>
-                Weight decay
-                {numericInput("weightDecay", { step: "0.00001" })}
-              </label>
-              <label title="Learning-rate scheduler (not the timestep/noise scheduler). Constant holds the LR fixed for the whole run; linear and cosine decay it toward zero over the run.">
-                LR scheduler
-                <select onChange={(event) => updateConfigDraft("lrScheduler", event.target.value)} value={configDraft.lrScheduler ?? ""}>
-                  {visibleLrSchedulerOptions.map((option) => (
-                    <option key={option} value={option}>
-                      {optionLabel(option)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label title="Optional linear warmup: number of steps to ramp the LR up from zero before the scheduler body runs. 0 disables warmup.">
-                LR warmup steps
-                {numericInput("lrWarmupSteps", { min: "0" }, true)}
-              </label>
-              {weightNoiseInputVisible ? (
-                <DraftNumber
-                  draft={draft}
-                  field="weightNoiseSigma"
-                  label="Weight noise sigma"
-                  max={weightNoiseSigmaMax}
-                  step="0.0025"
-                  title="Weight noise strength (sigma): after every optimizer step each adapter weight gets Gaussian noise scaled by sigma times that tensor's RMS. 0.0125 is the suggested strength."
-                />
-              ) : null}
-              {gradientNoiseInputVisible ? (
-                <>
-                  <DraftNumber
-                    draft={draft}
-                    field="gradientNoiseEta"
-                    label="Gradient noise eta"
-                    max={gradientNoiseEtaMax}
-                    step="0.001"
-                    title="Gradient noise initial scale (eta): every optimizer step adds Gaussian noise of standard deviation eta / (1 + step)^gamma to each adapter gradient, after clipping. 0.01 is the suggested scale."
-                  />
-                  <DraftNumber
-                    draft={draft}
-                    field="gradientNoiseGamma"
-                    label="Gradient noise gamma"
-                    max={gradientNoiseGammaMax}
-                    step="0.05"
-                    title="Gradient noise annealing exponent (gamma): larger values fade the noise out faster over the run. 0.55 is the default."
-                  />
-                </>
-              ) : null}
-              {auxLosses
-                .filter((loss) => loss.on)
-                .map((loss) => (
-                  <AuxLossKnobs draft={draft} key={loss.prefix} loss={loss} />
-                ))}
-              {irisTask ? null : (
-                <>
-              <label>
-                Timestep type
-                <select onChange={(event) => updateConfigDraft("timestepType", event.target.value)} value={configDraft.timestepType ?? ""}>
-                  {visibleTimestepTypeOptions.map((option) => (
-                    <option key={option} value={option}>
-                      {optionLabel(option)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Timestep bias
-                <select
-                  disabled={visibleTimestepBiasOptions.length < 2}
-                  onChange={(event) => updateConfigDraft("timestepBias", event.target.value)}
-                  value={configDraft.timestepBias ?? ""}
-                >
-                  {visibleTimestepBiasOptions.map((option) => (
-                    <option key={option} value={option}>
-                      {optionLabel(option)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-                </>
-              )}
-              <label>
-                Loss type
-                <select
-                  disabled={visibleLossTypeOptions.length < 2}
-                  onChange={(event) => updateConfigDraft("lossType", event.target.value)}
-                  value={configDraft.lossType ?? ""}
-                >
-                  {visibleLossTypeOptions.map((option) => (
-                    <option key={option} value={option}>
-                      {option === "mse" ? "Mean Squared Error" : optionLabel(option)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {showTrainingAdapter ? (
-                <label title="ostris de-distill adapter for the step-distilled Z-Image-Turbo base. Fused in for training, removed at inference. v1 is stable; v2 is a heavier, experimental de-distill.">
-                  De-distill adapter
-                  <select
-                    onChange={(event) => updateConfigDraft("trainingAdapterVersion", event.target.value)}
-                    value={configDraft.trainingAdapterVersion ?? ""}
-                  >
-                    {visibleTrainingAdapterVersions.map((version) => (
-                      <option key={version} value={version}>
-                        {trainingAdapterVersionLabels[version] ?? version}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
-              {depthTask ? null : (
-              <label>
-                Resolution
-                <select
-                  onChange={(event) => updateConfigDraft("resolution", event.target.value)}
-                  value={configDraft.resolution ?? ""}
-                  {...invalidProps(configValidity, "resolution")}
-                >
-                  {visibleResolutionOptions.length ? null : <option value={configDraft.resolution ?? ""}>{configDraft.resolution ?? ""}</option>}
-                  {visibleResolutionOptions.map((resolution) => (
-                    <option key={resolution} value={resolution}>
-                      {resolution}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              )}
-              <label>
-                Precision
-                {advertisedPrecisions && !requiredFullPrecision ? (
-                  <select onChange={(event) => updateConfigDraft("precision", event.target.value)} value={configDraft.precision ?? ""}>
-                    {advertisedPrecisions.map((option) => (
-                      <option key={option} value={option}>
-                        {option.toUpperCase()}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    disabled={Boolean(requiredFullPrecision)}
-                    onChange={(event) => updateConfigDraft("precision", event.target.value)}
-                    value={requiredFullPrecision ?? configDraft.precision ?? ""}
-                  />
-                )}
-                {requiredFullPrecision ? (
-                  <span className="training-field-hint">
-                    This backend requires {requiredFullPrecision.toUpperCase()} for full base fine-tuning.
-                  </span>
-                ) : null}
-              </label>
-              {irisTask ? null : (
-                <label>
-                  Guidance scale
-                  {numericInput("sampleGuidanceScale", { step: "0.1" })}
-                </label>
-              )}
-            </div>
+                      return {
+                        disabled: blocked,
+                        label: `${networkTypeLabel(option)}${blocked ? " — not on Mac for Wan targets" : ""}`,
+                        value: option,
+                      };
+                    }),
+                    renderer: "select",
+                    tooltip: "What the run trains. LoRA is the standard low-rank adapter; LoKr (LyCORIS Kronecker) trains a much smaller, often more expressive adapter on targets that advertise it; Full base fine-tune updates every base weight and writes a fine-tuned checkpoint instead of an adapter — far more memory, offered only where the engine supports it.",
+                    validationField: "networkType",
+                    value: configDraft.networkType ?? "lora",
+                  },
+                },
+                {
+                  id: "training.advanced.baseTier",
+                  visible: baseTierOptions.length > 0,
+                  skipPredicate: true,
+                  binding: {
+                    label: "Base tier",
+                    onChange: (value) => updateConfigDraft("baseTier", value),
+                    options: baseTierOptions.map((option) => ({
+                      value: option,
+                      label: baseTierLabel(option),
+                    })),
+                    renderer: "select",
+                    tooltip: "The base-model tier this run trains over, frozen. Auto picks the densest installed tier; a packed Q8/Q4 tier fits in less memory. An explicit tier must be installed — it is never swapped for another.",
+                    validationField: "baseTier",
+                    value: configDraft.baseTier || "auto",
+                  },
+                },
+                {
+                  id: "training.advanced.decomposeFactor",
+                  visible: Boolean(showNetworkType && isLokrNetwork),
+                  skipPredicate: true,
+                  binding: {
+                    label: "LoKr factor",
+                    min: "-1",
+                    onChange: (value) => updateConfigDraft("decomposeFactor", value),
+                    renderer: "number",
+                    step: "1",
+                    tooltip: "How LoKr splits each layer size into two Kronecker factors. -1 picks the most balanced divisor pair (320 → 16 × 20); a positive value that divides the size uses blocks of that size, and otherwise caps the balanced split at that value.",
+                    validationField: "decomposeFactor",
+                    value: configDraft.decomposeFactor ?? "",
+                  },
+                },
+                {
+                  id: "training.advanced.loraTargetModules",
+                  visible: Boolean(isMossTrainingTarget),
+                  skipPredicate: true,
+                  binding: {
+                    ariaLabel: "MOSS target modules",
+                    className: "training-sample-prompts",
+                    hint: (
+                      <span className="training-field-hint">
+                        Exact case-sensitive native paths only (for example q, k, v, o, ffn_up_gate, ffn_down, or an exact dot path). Leave blank for all supported projections.
+                      </span>
+                    ),
+                    inputProps: { rows: 4 },
+                    label: "MOSS target modules",
+                    onChange: (value) => updateConfigDraft("loraTargetModules", value),
+                    placeholder: "q\nproj.q\nlayers.0.proj.q",
+                    renderer: "textarea",
+                    tooltip: "One native target path per line. Paths are case-sensitive and sent exactly as written; leave blank to train all supported MOSS projections.",
+                    validationField: "loraTargetModules",
+                    value: configDraft.loraTargetModules ?? "",
+                  },
+                },
+                {
+                  id: "training.config.optimizer",
+                  skipPredicate: true,
+                  binding: {
+                    label: "Optimizer",
+                    onChange: (value) => updateConfigDraft("optimizer", value),
+                    options: visibleOptimizerOptions.map((optimizer) => ({
+                      value: optimizer,
+                      label: optimizerLabel(optimizer),
+                    })),
+                    renderer: "select",
+                    validationField: "optimizer",
+                    value: configDraft.optimizer ?? "",
+                  },
+                },
+                {
+                  id: "training.advanced.optimizerDCoef",
+                  visible: isProdigyOptimizer(configDraft.optimizer),
+                  skipPredicate: true,
+                  binding: {
+                    label: "Prodigy d_coef",
+                    min: "0",
+                    onChange: (value) => updateConfigDraft("optimizerDCoef", value),
+                    placeholder: "1 (trainer default)",
+                    renderer: "number",
+                    step: "0.1",
+                    tooltip: "Scales the step size Prodigy estimates from the run: below 1 trains more cautiously, above 1 more aggressively. Empty uses 1.",
+                    validationField: "optimizerDCoef",
+                    value: configDraft.optimizerDCoef ?? "",
+                  },
+                },
+                {
+                  id: "training.config.learningRate",
+                  skipPredicate: true,
+                  binding: {
+                    label: "Learning rate",
+                    onChange: (value) => updateConfigDraft("learningRate", value),
+                    renderer: "number",
+                    step: "0.00001",
+                    validationField: "learningRate",
+                    value: configDraft.learningRate ?? "",
+                  },
+                },
+                {
+                  id: "training.advanced.weightDecay",
+                  skipPredicate: true,
+                  binding: {
+                    label: "Weight decay",
+                    onChange: (value) => updateConfigDraft("weightDecay", value),
+                    renderer: "number",
+                    step: "0.00001",
+                    validationField: "weightDecay",
+                    value: configDraft.weightDecay ?? "",
+                  },
+                },
+                {
+                  id: "training.advanced.lrScheduler",
+                  skipPredicate: true,
+                  binding: {
+                    label: "LR scheduler",
+                    onChange: (value) => updateConfigDraft("lrScheduler", value),
+                    options: visibleLrSchedulerOptions.map((option) => ({
+                      value: option,
+                      label: optionLabel(option),
+                    })),
+                    renderer: "select",
+                    tooltip: "Learning-rate scheduler (not the timestep/noise scheduler). Constant holds the LR fixed for the whole run; linear and cosine decay it toward zero over the run.",
+                    validationField: "lrScheduler",
+                    value: configDraft.lrScheduler ?? "",
+                  },
+                },
+                {
+                  id: "training.advanced.lrWarmupSteps",
+                  skipPredicate: true,
+                  binding: {
+                    label: "LR warmup steps",
+                    min: "0",
+                    onChange: (value) => updateConfigDraft("lrWarmupSteps", value),
+                    renderer: "number",
+                    tooltip: "Optional linear warmup: number of steps to ramp the LR up from zero before the scheduler body runs. 0 disables warmup.",
+                    validationField: "lrWarmupSteps",
+                    value: configDraft.lrWarmupSteps ?? "",
+                  },
+                },
+                {
+                  key: "weight-noise",
+                  visible: Boolean(weightNoiseInputVisible),
+                  render: () => (
+                    <DraftNumber
+                      draft={draft}
+                      field="weightNoiseSigma"
+                      label="Weight noise sigma"
+                      max={weightNoiseSigmaMax}
+                      step="0.0025"
+                      title="Weight noise strength (sigma): after every optimizer step each adapter weight gets Gaussian noise scaled by sigma times that tensor's RMS. 0.0125 is the suggested strength."
+                    />
+                  ),
+                },
+                {
+                  key: "gradient-noise",
+                  visible: Boolean(gradientNoiseInputVisible),
+                  render: () => (
+                    <>
+                      <DraftNumber
+                        draft={draft}
+                        field="gradientNoiseEta"
+                        label="Gradient noise eta"
+                        max={gradientNoiseEtaMax}
+                        step="0.001"
+                        title="Gradient noise initial scale (eta): every optimizer step adds Gaussian noise of standard deviation eta / (1 + step)^gamma to each adapter gradient, after clipping. 0.01 is the suggested scale."
+                      />
+                      <DraftNumber
+                        draft={draft}
+                        field="gradientNoiseGamma"
+                        label="Gradient noise gamma"
+                        max={gradientNoiseGammaMax}
+                        step="0.05"
+                        title="Gradient noise annealing exponent (gamma): larger values fade the noise out faster over the run. 0.55 is the default."
+                      />
+                    </>
+                  ),
+                },
+                {
+                  key: "aux-losses",
+                  render: () =>
+                    auxLosses
+                      .filter((loss) => loss.on)
+                      .map((loss) => <AuxLossKnobs draft={draft} key={loss.prefix} loss={loss} />),
+                },
+                {
+                  id: "training.advanced.timestepType",
+                  visible: !irisTask,
+                  skipPredicate: true,
+                  binding: {
+                    label: "Timestep type",
+                    onChange: (value) => updateConfigDraft("timestepType", value),
+                    options: visibleTimestepTypeOptions.map((option) => ({
+                      value: option,
+                      label: optionLabel(option),
+                    })),
+                    renderer: "select",
+                    validationField: "timestepType",
+                    value: configDraft.timestepType ?? "",
+                  },
+                },
+                {
+                  id: "training.advanced.timestepBias",
+                  visible: !irisTask,
+                  skipPredicate: true,
+                  binding: {
+                    disabled: visibleTimestepBiasOptions.length < 2,
+                    label: "Timestep bias",
+                    onChange: (value) => updateConfigDraft("timestepBias", value),
+                    options: visibleTimestepBiasOptions.map((option) => ({
+                      value: option,
+                      label: optionLabel(option),
+                    })),
+                    renderer: "select",
+                    validationField: "timestepBias",
+                    value: configDraft.timestepBias ?? "",
+                  },
+                },
+                {
+                  id: "training.advanced.lossType",
+                  skipPredicate: true,
+                  binding: {
+                    disabled: visibleLossTypeOptions.length < 2,
+                    label: "Loss type",
+                    onChange: (value) => updateConfigDraft("lossType", value),
+                    options: visibleLossTypeOptions.map((option) => ({
+                      value: option,
+                      label: option === "mse" ? "Mean Squared Error" : optionLabel(option),
+                    })),
+                    renderer: "select",
+                    validationField: "lossType",
+                    value: configDraft.lossType ?? "",
+                  },
+                },
+                {
+                  id: "training.advanced.trainingAdapterVersion",
+                  visible: Boolean(showTrainingAdapter),
+                  skipPredicate: true,
+                  binding: {
+                    disabled: visibleTrainingAdapterVersions.length < 2,
+                    label: "De-distill adapter",
+                    onChange: (value) => updateConfigDraft("trainingAdapterVersion", value),
+                    options: visibleTrainingAdapterVersions.map((version) => ({
+                      value: version,
+                      label: trainingAdapter?.versions?.[version]?.label ?? version,
+                    })),
+                    renderer: "select",
+                    tooltip: trainingAdapter?.title,
+                    validationField: "trainingAdapterVersion",
+                    value: configDraft.trainingAdapterVersion ?? "",
+                  },
+                },
+                {
+                  id: "training.config.resolution",
+                  visible: !depthTask,
+                  skipPredicate: true,
+                  binding: {
+                    label: "Resolution",
+                    leadingOptions: visibleResolutionOptions.length ? null : (
+                      <option value={configDraft.resolution ?? ""}>{configDraft.resolution ?? ""}</option>
+                    ),
+                    onChange: (value) => updateConfigDraft("resolution", value),
+                    options: visibleResolutionOptions,
+                    renderer: "select",
+                    validationField: "resolution",
+                    value: configDraft.resolution ?? "",
+                  },
+                },
+                {
+                  id: "training.advanced.mixedPrecision",
+                  skipPredicate: true,
+                  binding: {
+                    disabled: Boolean(requiredFullPrecision),
+                    hint: requiredFullPrecision ? (
+                      <span className="training-field-hint">
+                        This backend requires {requiredFullPrecision.toUpperCase()} for full base fine-tuning.
+                      </span>
+                    ) : null,
+                    label: "Precision",
+                    onChange: (value) => updateConfigDraft("precision", value),
+                    options:
+                      advertisedPrecisions && !requiredFullPrecision
+                        ? advertisedPrecisions.map((option) => ({
+                            value: option,
+                            label: option.toUpperCase(),
+                          }))
+                        : undefined,
+                    renderer: advertisedPrecisions && !requiredFullPrecision ? "select" : "text",
+                    validationField: "precision",
+                    value: requiredFullPrecision ?? configDraft.precision ?? "",
+                  },
+                },
+                {
+                  id: "training.advanced.sampleGuidanceScale",
+                  visible: !irisTask,
+                  skipPredicate: true,
+                  binding: {
+                    label: "Guidance scale",
+                    onChange: (value) => updateConfigDraft("sampleGuidanceScale", value),
+                    renderer: "number",
+                    step: "0.1",
+                    validationField: "sampleGuidanceScale",
+                    value: configDraft.sampleGuidanceScale ?? "",
+                  },
+                },
+              ]}
+              registry={TRAINING_OPTION_REGISTRY}
+              validationSummary={displayValidity}
+            />
 
             {irisTask ? null : (
-            <label className="training-sample-prompts">
-              Sample prompts
-              <textarea
-                disabled={upstreamPrompts}
-                onChange={(event) => updateConfigDraft("samplePrompts", event.target.value)}
-                placeholder="Blank uses trigger-phrase defaults."
-                rows={4}
-                value={configDraft.samplePrompts ?? ""}
+              <GeneratedOptionControl
+                binding={{
+                  className: "training-sample-prompts",
+                  disabled: upstreamPrompts,
+                  hint: (
+                    <span className="training-field-hint">
+                      {upstreamPrompts
+                        ? "Iris' seven built-in validation prompts replace these."
+                        : "One per line; previews capped by Sample count."}
+                    </span>
+                  ),
+                  inputProps: { rows: 4 },
+                  label: "Sample prompts",
+                  onChange: (value) => updateConfigDraft("samplePrompts", value),
+                  placeholder: "Blank uses trigger-phrase defaults.",
+                  renderer: "textarea",
+                  validationField: "samplePrompts",
+                  value: configDraft.samplePrompts ?? "",
+                }}
+                ctx={optionContext}
+                spec={TRAINING_OPTION_REGISTRY.require("training.advanced.samplePrompts")}
+                validationSummary={displayValidity}
               />
-              <span className="training-field-hint">
-                {upstreamPrompts
-                  ? "Iris' seven built-in validation prompts replace these."
-                  : "One per line; previews capped by Sample count."}
-              </span>
-            </label>
             )}
 
             <div className="training-advanced-toggles">
               {isMossTrainingTarget ? (
                 <>
-                  <label className="training-checkbox-field" title="Reuse frozen VAE latents, or turn off to encode each training image again every epoch. Caching keeps the encoded latents resident for the run (more memory); recomputing trades that residency for encode time.">
-                    <input
-                      checked={configDraft.cacheLatents !== false}
-                      onChange={(event) => updateConfigDraft("cacheLatents", event.target.checked)}
-                      type="checkbox"
-                    />
-                    Cache VAE latents
-                  </label>
-                  <label className="training-checkbox-field" title="Reuse frozen text embeddings, or turn off to encode each caption again every epoch. Caching keeps the frozen text encoder's embeddings resident (more memory); recomputing trades that residency for encode time.">
-                    <input
-                      checked={configDraft.cacheTextEmbeddings !== false}
-                      onChange={(event) => updateConfigDraft("cacheTextEmbeddings", event.target.checked)}
-                      type="checkbox"
-                    />
-                    Cache text embeddings
-                  </label>
+                  <TechniqueToggle
+                    checked={configDraft.cacheLatents !== false}
+                    field="cacheLatents"
+                    label="Cache VAE latents"
+                    onChange={(event) => updateConfigDraft("cacheLatents", event.target.checked)}
+                    title="Reuse frozen VAE latents, or turn off to encode each training image again every epoch. Caching keeps the encoded latents resident for the run (more memory); recomputing trades that residency for encode time."
+                  />
+                  <TechniqueToggle
+                    checked={configDraft.cacheTextEmbeddings !== false}
+                    field="cacheTextEmbeddings"
+                    label="Cache text embeddings"
+                    onChange={(event) => updateConfigDraft("cacheTextEmbeddings", event.target.checked)}
+                    title="Reuse frozen text embeddings, or turn off to encode each caption again every epoch. Caching keeps the frozen text encoder's embeddings resident (more memory); recomputing trades that residency for encode time."
+                  />
                 </>
               ) : null}
               {checkpointingUnsupported && checkpointingLanes ? (
@@ -1269,7 +1607,7 @@ export function ConfigureJobPanel({
                 </p>
               ) : checkpointingUnsupported ? (
                 <p className="training-field-hint">
-                  This target's trainer does not implement gradient checkpointing, so it is not applied. Lower the
+                  This target&apos;s trainer does not implement gradient checkpointing, so it is not applied. Lower the
                   training resolution if the run does not fit.
                 </p>
               ) : fullCheckpointingUnsupported ? (
@@ -1278,18 +1616,17 @@ export function ConfigureJobPanel({
                   run. Lower the training resolution if the run does not fit.
                 </p>
               ) : (
-                <label className="training-checkbox-field">
-                  <input
-                    checked={Boolean(configDraft.gradientCheckpointing)}
-                    onChange={(event) => updateConfigDraft("gradientCheckpointing", event.target.checked)}
-                    type="checkbox"
-                  />
-                  Gradient checkpointing
-                </label>
+                <TechniqueToggle
+                  checked={Boolean(configDraft.gradientCheckpointing)}
+                  field="gradientCheckpointing"
+                  label="Gradient checkpointing"
+                  onChange={(event) => updateConfigDraft("gradientCheckpointing", event.target.checked)}
+                />
               )}
               {weightNoiseSupported ? (
                 <TechniqueToggle
                   checked={weightNoiseEnabled}
+                  field="weightNoiseSigma"
                   label="Weight noise"
                   onChange={(event) =>
                     updateConfigDraft("weightNoiseSigma", event.target.checked ? String(weightNoiseSigmaSuggested) : "")
@@ -1300,6 +1637,7 @@ export function ConfigureJobPanel({
               {gradientNoiseSupported ? (
                 <TechniqueToggle
                   checked={gradientNoiseEnabled}
+                  field="gradientNoiseEta"
                   label="Gradient noise"
                   onChange={(event) => {
                     updateConfigDraft("gradientNoiseEta", event.target.checked ? String(gradientNoiseEtaSuggested) : "");
@@ -1311,6 +1649,7 @@ export function ConfigureJobPanel({
               {resolutionBucketsSupported || resolutionBuckets ? (
                 <TechniqueToggle
                   checked={Boolean(resolutionBuckets)}
+                  field="resolutionBuckets"
                   label="Multi-resolution buckets"
                   onChange={(event) =>
                     updateConfigDraft(
@@ -1324,7 +1663,8 @@ export function ConfigureJobPanel({
               {auxLosses.map((loss) => (
                 <TechniqueToggle
                   checked={loss.on}
-                  invalid={invalidProps(configValidity, `${loss.prefix}Weight`)}
+                  field={`${loss.prefix}Weight`}
+                  invalid={invalidProps(displayValidity, `${loss.prefix}Weight`)}
                   key={loss.prefix}
                   label={loss.toggleLabel}
                   onChange={(event) =>
@@ -1336,7 +1676,8 @@ export function ConfigureJobPanel({
               {subjectMaskLossSupported ? (
                 <TechniqueToggle
                   checked={subjectMaskLossEnabled}
-                  invalid={invalidProps(configValidity, "subjectMaskLoss")}
+                  field="subjectMaskLoss"
+                  invalid={invalidProps(displayValidity, "subjectMaskLoss")}
                   label="Subject-masked loss"
                   onChange={(event) => updateConfigDraft("subjectMaskLoss", event.target.checked)}
                   title="Subject-focused loss uses a mask on every image; missing masks are generated with SAM3 at training start. On in Z-Image character presets, otherwise off."
@@ -1345,22 +1686,25 @@ export function ConfigureJobPanel({
             </div>
 
             {selectedTarget?.family === "flux3" ? (
-              <label>
-                Source options (JSON)
-                <textarea
-                  title={selectedTarget.ui.description}
-                  value={configDraft.flux3 ?? "{}"}
-                  onChange={(event) => updateConfigDraft("flux3", event.target.value)}
-                  rows={6}
-                  {...invalidProps(configValidity, "flux3")}
-                />
-              </label>
+              <GeneratedOptionControl
+                binding={{
+                  inputProps: { rows: 6, title: selectedTarget.ui.description },
+                  label: "Source options (JSON)",
+                  onChange: (value) => updateConfigDraft("flux3", value),
+                  renderer: "textarea",
+                  validationField: "flux3",
+                  value: configDraft.flux3 ?? "{}",
+                }}
+                ctx={optionContext}
+                spec={TRAINING_OPTION_REGISTRY.require("training.advanced.flux3")}
+                validationSummary={displayValidity}
+              />
             ) : null}
             {iris ? (
               <IrisTrainingOptions
                 captionFieldOptions={irisContext.captionFieldOptions}
                 configDraft={configDraft}
-                configValidity={configValidity}
+                configValidity={displayValidity}
                 fullRuns={irisContext.fullRuns}
                 previousRuns={irisContext.previousRuns}
                 updateConfigDraft={updateConfigDraft}
@@ -1369,7 +1713,7 @@ export function ConfigureJobPanel({
             {iris ? (
               <IrisCurriculaOptions
                 configDraft={configDraft}
-                configValidity={configValidity}
+                configValidity={displayValidity}
                 onApplyPreset={irisContext.applyPreset}
                 planCheck={irisContext.planCheck}
                 presets={irisContext.presets}
@@ -1378,7 +1722,7 @@ export function ConfigureJobPanel({
               />
             ) : null}
             {resolutionBuckets ? (
-              <fieldset className="training-resolution-buckets" {...invalidProps(configValidity, "resolutionBuckets")}>
+              <fieldset className="training-resolution-buckets" {...invalidProps(displayValidity, "resolutionBuckets")}>
                 <legend>Resolution buckets</legend>
                 <span className="training-field-hint">
                   Square rows train every image at each listed resolution. Width × height rows assign each image only to its closest-aspect bucket; equal-aspect ties use the first row, not every resolution. Repeats apply within the assigned bucket.
@@ -1530,7 +1874,8 @@ export function ConfigureJobPanel({
           {/* Only broken values, never the "you haven't picked a dataset yet" hints —
               those are obvious from the form. Sits against the actions row so it reads
               as the reason Start training is dead (sc-10501). */}
-          <ValidationSummary issues={configValidity.surfaced} label="Configuration errors" />
+          {portableFeedbackStatus(trainingFeedback) ? <p role="status">{portableFeedbackStatus(trainingFeedback)}</p> : null}
+          <ValidationSummary issues={displayValidity.surfaced} label="Configuration errors" />
 
           <div className="training-config-actions">
             <button className="secondary-action" onClick={resetConfigDefaults} type="button">
@@ -1538,8 +1883,8 @@ export function ConfigureJobPanel({
             </button>
             <button
               className="primary-action"
-              disabled={!configValidity.ready || submittingJob}
-              onClick={submitTrainingJob}
+              disabled={!displayValidity.ready || submittingJob || portableFeedbackBlocks(trainingFeedback)}
+              onClick={() => { if (!portableFeedbackBlocks(trainingFeedback)) submitTrainingJob(); }}
               type="button"
             >
               {submittingJob ? "Queuing" : "Start training"}

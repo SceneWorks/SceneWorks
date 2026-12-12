@@ -87,7 +87,8 @@ pub(crate) async fn training_data_walk(
     if query.batch_size == 0 {
         return Err(ApiError::bad_request("batchSize must be at least 1."));
     }
-    let Some(report) = sceneworks_worker::iris_data_walk_report(query.items, query.batch_size)
+    let Some(report) =
+        sceneworks_core::iris_training::iris_data_walk_report(query.items, query.batch_size)
     else {
         return Ok(Json(json!({
             "applies": true,
@@ -106,19 +107,11 @@ pub(crate) async fn training_data_walk(
     Ok(Json(value))
 }
 
-fn plan_network_type(plan: &TrainingPlan) -> String {
-    let default = match plan_objective(plan) {
-        Some(IrisObjective::Depth | IrisObjective::Restoration) => "full",
-        _ => "lora",
-    };
-    plan.config
-        .advanced
-        .get("networkType")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(default)
-        .to_ascii_lowercase()
+fn plan_network_type(plan: &TrainingPlan) -> Result<String, ApiError> {
+    crate::training::resolved_training_options_for_plan(plan)?
+        .network_type
+        .map(|value| value.value)
+        .ok_or_else(|| ApiError::internal("Resolved Iris training network type is missing"))
 }
 
 pub(crate) fn file_stem(file_name: &str) -> Option<String> {
@@ -167,6 +160,30 @@ pub(crate) async fn trusted_previous_output_dir(
             .await?
             .0,
     )
+}
+
+/// Whether a canceled or interrupted Iris run left a complete checkpoint (`None` for any other
+/// job). The disk is the authority — an interrupted run reports none — and it decides the run's
+/// only working recovery: with a checkpoint it resumes from the Training Studio
+/// (`resumeFromJobId`, which [`guard_iris_training_rerun`] demands); without one it can only be
+/// retried from step 0 (which `resolve_iris_run_sources` demands).
+pub(crate) async fn stopped_iris_run_resumable(
+    state: &AppState,
+    job: &JobSnapshot,
+) -> Option<bool> {
+    if !matches!(job.status, JobStatus::Canceled | JobStatus::Interrupted) {
+        return None;
+    }
+    let plan = iris_training_plan(job)?;
+    let Ok(output_dir) = trusted_previous_output_dir(state, job).await else {
+        return Some(false);
+    };
+    let root =
+        sceneworks_core::iris_training::iris_checkpoint_root(&output_dir, &plan.output.file_name);
+    Some(matches!(
+        newest_complete_checkpoint(&root).await,
+        Ok(Some(_))
+    ))
 }
 
 /// The Iris training plan of a `LoraTrain` job (`None` for every other job).
@@ -310,7 +327,7 @@ pub(crate) async fn guard_iris_training_rerun(
     let Some(stem) = file_stem(&plan.output.file_name) else {
         return Ok(None);
     };
-    if newest_complete_checkpoint(&sceneworks_worker::iris_checkpoint_root(
+    if newest_complete_checkpoint(&sceneworks_core::iris_training::iris_checkpoint_root(
         &output_dir,
         &plan.output.file_name,
     ))
@@ -370,7 +387,7 @@ fn newest_complete_checkpoint_on_disk(root: &FsPath) -> Option<PathBuf> {
 /// full / depth / restoration export) was registered from, under its run directory `run_dir`: the
 /// checkpoint root and the single `.prior` sibling the trainers retire foreign or abandoned
 /// checkpoints into (sc-25690), named by the engine contract
-/// ([`sceneworks_worker::iris_run_checkpoint_dirs`]). Deleting the trained model or adapter deletes
+/// ([`sceneworks_core::iris_training::iris_run_checkpoint_dirs`]). Deleting the trained model or adapter deletes
 /// them by name. Empty for every entry that is not an Iris training output.
 pub(crate) fn iris_run_checkpoint_paths(entry: &Value, run_dir: &FsPath) -> Vec<PathBuf> {
     let Some(object) = entry.as_object() else {
@@ -402,7 +419,9 @@ pub(crate) fn iris_run_checkpoint_paths(entry: &Value, run_dir: &FsPath) -> Vec<
                 .map(str::to_owned)
         });
     match file_name.filter(|name| is_plain_relative_file(name)) {
-        Some(file_name) => sceneworks_worker::iris_run_checkpoint_dirs(run_dir, &file_name).into(),
+        Some(file_name) => {
+            sceneworks_core::iris_training::iris_run_checkpoint_dirs(run_dir, &file_name).into()
+        }
         None => Vec::new(),
     }
 }
@@ -477,22 +496,13 @@ pub(crate) async fn resolve_iris_run_sources(
     };
     let options_key = objective.options_key();
     let base_model = plan.target.base_model.clone();
-    let resume_job = plan
-        .config
-        .advanced
-        .get(RESUME_FROM_JOB_KEY)
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let load_job = plan
-        .config
-        .advanced
-        .get(LOAD_FROM_JOB_KEY)
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let controls = crate::training::resolved_training_options_for_plan(plan)?;
+    let resume_job = controls.resume_from_job_id.map(|value| value.value);
+    let load_job = controls.load_from_job_id.map(|value| value.value);
     if resume_job.is_none() && load_job.is_none() {
         return Ok(());
     }
-    let network_type = plan_network_type(plan);
+    let network_type = plan_network_type(plan)?;
     let mut options = match plan.config.advanced.remove(options_key) {
         Some(Value::Object(map)) => map,
         _ => JsonObject::new(),
@@ -501,11 +511,12 @@ pub(crate) async fn resolve_iris_run_sources(
     if let Some(job_id) = resume_job {
         let (_, previous, output_dir) =
             previous_iris_run(state, project_id, &job_id, RESUME_FROM_JOB_KEY, &base_model).await?;
-        if plan_network_type(&previous) != network_type {
+        let previous_network_type = plan_network_type(&previous)?;
+        if previous_network_type != network_type {
             return Err(ApiError::bad_request(format!(
                 "advanced.{RESUME_FROM_JOB_KEY}: {job_id} trained a {} run; a resume continues the \
                  same kind of run ({} requested).",
-                plan_network_type(&previous),
+                previous_network_type,
                 network_type
             )));
         }
@@ -514,7 +525,10 @@ pub(crate) async fn resolve_iris_run_sources(
                 "advanced.{RESUME_FROM_JOB_KEY}: {job_id} has no valid output name."
             ))
         })?;
-        let root = sceneworks_worker::iris_checkpoint_root(&output_dir, &previous.output.file_name);
+        let root = sceneworks_core::iris_training::iris_checkpoint_root(
+            &output_dir,
+            &previous.output.file_name,
+        );
         if newest_complete_checkpoint(&root).await?.is_none() {
             return Err(ApiError::bad_request(format!(
                 "advanced.{RESUME_FROM_JOB_KEY}: {job_id} saved no complete checkpoint to resume \
@@ -533,7 +547,7 @@ pub(crate) async fn resolve_iris_run_sources(
     if let Some(job_id) = load_job {
         let (_, previous, output_dir) =
             previous_iris_run(state, project_id, &job_id, LOAD_FROM_JOB_KEY, &base_model).await?;
-        if plan_network_type(&previous) != "full" {
+        if plan_network_type(&previous)? != "full" {
             return Err(ApiError::bad_request(format!(
                 "advanced.{LOAD_FROM_JOB_KEY}: {job_id} trained an adapter; a full run starts \
                  only from a previous full run's weights."
@@ -551,7 +565,7 @@ pub(crate) async fn resolve_iris_run_sources(
         {
             export
         } else {
-            newest_complete_checkpoint(&sceneworks_worker::iris_checkpoint_root(
+            newest_complete_checkpoint(&sceneworks_core::iris_training::iris_checkpoint_root(
                 &output_dir,
                 &previous.output.file_name,
             ))
@@ -578,18 +592,16 @@ pub(crate) async fn resolve_iris_run_sources(
 /// own parser against the run's crop — refused at submit, not after the weights load. Aligned-pair
 /// datasets carry only `use_hflip` (the core dataset contract refuses the rest).
 pub(crate) fn check_restore_degradation_overrides(plan: &TrainingPlan) -> Result<(), ApiError> {
-    let Some(degradation) = plan
-        .config
-        .advanced
-        .get(sceneworks_core::training::iris::restore::RESTORE_OPTIONS_KEY)
-        .and_then(|options| options.get("degradation"))
-        .filter(|value| !value.is_null())
+    let Some(degradation) =
+        crate::training::resolved_training_options_for_plan(plan)?.restore_degradation_wire
     else {
         return Ok(());
     };
-    sceneworks_worker::check_restore_degradation(degradation, plan.config.resolution).map_err(
-        |error| ApiError::bad_request(format!("advanced.iris_restore.degradation: {error}")),
+    sceneworks_core::iris_task_training::check_restore_degradation(
+        &Value::Object(degradation.value),
+        plan.config.resolution,
     )
+    .map_err(|error| ApiError::bad_request(format!("advanced.iris_restore.degradation: {error}")))
 }
 
 /// The exported full model's directory inside a full run's output dir (`<output_dir>/<stem>`).
@@ -846,6 +858,7 @@ pub(crate) fn iris_full_checkpoint_entry(
     entry.remove("downloads");
     entry.remove("triggerWords");
     entry.insert("scope".to_owned(), Value::String("global".to_owned()));
+    entry.insert("provenance".to_owned(), json!({ "trainingJobId": job.id }));
     entry.insert("updatedAt".to_owned(), Value::String(now_rfc3339()));
     Ok(entry)
 }
@@ -945,6 +958,9 @@ pub(crate) async fn alias_trained_checkpoint(
         block.insert("modelId".to_owned(), Value::String(requested.to_owned()));
     }
     engine_object.insert(TRAINED_CHECKPOINT_KEY.to_owned(), block);
+    if let Some(provenance) = object.get("provenance") {
+        engine_object.insert("provenance".to_owned(), provenance.clone());
+    }
     payload.insert("model".to_owned(), Value::String(engine_model.to_owned()));
     payload.insert(
         CHECKPOINT_MODEL_ID_KEY.to_owned(),

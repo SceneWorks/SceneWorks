@@ -56,6 +56,11 @@ export const LTX25_DECODERS = ["conv", "diffvae"];
 // The focused selector test binds these literals back to config/download-pattern-evidence.json.
 export const LTX25_CAPTURE_REPOSITORY = "SceneWorks/ltx-2.5-mlx";
 export const LTX25_CAPTURE_REVISION = "081658ce6886cacba20817ce0359bbefef706ff2";
+// SW-7285: off-Mac the packed q4/q8 LTX-2.5 tiers install from the Candle-native GGML twin. A Candle
+// q4/q8 capture binds its tier root there (`--ltx25-tier-snapshot-root`) while the enhancer and the
+// official refinement LoRA stay in the MLX bundle above.
+export const LTX25_CANDLE_TWIN_REPOSITORY = "SceneWorks/ltx-2.5-candle";
+export const LTX25_CANDLE_TWIN_REVISION = "7ff1e7230bb555f37c55cd55a343e51289e3897e";
 const PHYSICAL_MLX_SESSION_OUTPUT_ROLES = Object.freeze([
   "request", "selected_rgb", "reference_rgb",
 ]);
@@ -1087,7 +1092,7 @@ export function validateBundle(bundle) {
     const isAuthoritativeQwenMlx = record.backend === "mlx"
       && record.target.modelId === "qwen_image"
       && record.evidenceScope === "authoritative"
-      && record.status === "complete";
+      && ["complete", "runtime_complete"].includes(record.status);
     if (record.sourceProvenance !== undefined
         && (record.sourceProvenance !== "physical_mlx_v1" || !isAuthoritativeQwenMlx)) {
       fail(`${record.id}: sourceProvenance is valid only for complete authoritative Qwen MLX evidence`);
@@ -1578,52 +1583,223 @@ function loadAnchorStrategy() {
 
 export const ANCHOR_STRATEGY = loadAnchorStrategy();
 
-/** `<modelId>:<tier>:<backend>` — the anchor plan's key, and the cell identity itself. */
-const ANCHOR_KEY = /^([a-z][a-z0-9_]*):(q4|q8|bf16|fp8r|nvfp4):(mlx|candle)$/;
+/**
+ * SW-F363: `<lane> -> Set<provider>` of engines that stage EVERY request whatever rung is selected
+ * (`enginesThatAlwaysStage` in the same file). Their least-optimized achievable anchor is the
+ * staged composition: `validatePlan` makes their rows engage `staged_residency` and refuses a
+ * `:resident` regime row for them, which would claim a render the engine cannot produce.
+ */
+function loadEnginesThatAlwaysStage() {
+  const declared = JSON.parse(
+    readFileSync(path.join(ROOT, ANCHOR_LANE_DEFAULT_STRATEGY_PATH), "utf8"),
+  ).enginesThatAlwaysStage ?? {};
+  return Object.freeze(Object.fromEntries(
+    ["mlx", "candle"].map((backend) => [backend, new Set(declared[backend] ?? [])]),
+  ));
+}
+
+export const ENGINES_THAT_ALWAYS_STAGE = loadEnginesThatAlwaysStage();
+
+/**
+ * `<modelId>:<tier>:<backend>[:<regime>]` — the anchor plan's key. The first three segments are the
+ * cell identity itself; the optional fourth names one of the cell's regime anchors (SW-F363):
+ *
+ * - `resident`  — no memory optimization engaged. Only where the base row does not ALREADY plan
+ *   the resident composition (the candle lane default is `staged_residency`); on MLX the base row
+ *   is the resident anchor and a `:resident` row would measure it twice.
+ * - `optimized` — every optimization the provider contract implements, engaged at once, with the
+ *   one exact parameter tuple each bounded rung executes at.
+ * - `lora`      — the base row's composition with one LoRA installed through `LoadSpec::adapters`.
+ * - `resident_large` — the resident composition again, at a STRICTLY LARGER geometry than the base
+ *   row's. The one regime whose request differs from its cell's: with the `resident` (or resident
+ *   base) anchor it gives the image law a second measured size, so resident activation growth is
+ *   measured rather than extrapolated from one point.
+ *
+ * Together with the base row that is the AGENTS.md two-anchor rule (the lowest- and highest-memory
+ * fits are measured, everything between is derived) plus one overlay witness. The enum is closed,
+ * so a regime grid is as unwritable as a rung grid.
+ */
+export const ANCHOR_REGIMES = Object.freeze(["resident", "optimized", "lora", "resident_large"]);
+const ANCHOR_KEY = /^([a-z][a-z0-9_]*):(q4|q8|bf16|fp8r|nvfp4|fp8|nf4|int8-convrot):(mlx|candle)(?::(resident|optimized|lora|resident_large))?$/;
 
 export function parseAnchorKey(key) {
   const match = ANCHOR_KEY.exec(typeof key === "string" ? key : "");
-  if (!match) fail(`anchor key ${JSON.stringify(key)} must be <modelId>:<tier>:<backend>`);
-  return { modelId: match[1], tier: match[2], backend: match[3] };
+  if (!match || (["fp8", "nf4", "int8-convrot"].includes(match[2])
+      && (match[1] !== "ideogram_4_6_dev" || match[3] !== "candle"))) {
+    fail(`anchor key ${JSON.stringify(key)} must be <modelId>:<tier>:<backend>[:<regime>]`);
+  }
+  return { modelId: match[1], tier: match[2], backend: match[3], regime: match[4] ?? null };
+}
+
+/** The base (cell) key a regime key belongs to; a base key is its own. */
+export function baseAnchorKey(key) {
+  const { modelId, tier, backend } = parseAnchorKey(key);
+  return `${modelId}:${tier}:${backend}`;
 }
 
 /**
- * Model ids the anchor plan may name, read from the two checked-in artifacts that between them
- * enumerate every model SceneWorks knows about:
- *
- * - `models[].id` in `docs/generated/memory-matrix.json` — the routed catalog, and
- * - `summary.outOfMatrixEntries[].id` — the models deliberately absent from that catalog (today
- *   exactly the MiniMax-H3 pair, which has no familyGroup arm and no video-route resolver row), and
- * - `summary.taskRouteEntries[].id` — catalog entries outside the matrix MODALITIES that carry a
- *   memory anchor anyway (sc-25690: the Iris-3B depth and restoration task routes).
+ * The parameter(s) each bounded rung executes at — gen-core's `validate_selected_parameters`
+ * requires exactly these for an engaged rung (`transformerWindowComponent` has a DiT default, so it
+ * is optional) and refuses them for a rung the selection does not engage.
+ */
+const RUNG_PARAMETERS = Object.freeze({
+  // gen-core's cost order never engages staging under a deeper rung (`MemoryStrategy::engages`):
+  // only selecting it, or `stageResidency: true` beside a deeper rung, does. So the flag is
+  // required exactly when a deeper rung engages it — see `validateStrategyParameters`.
+  staged_residency: Object.freeze({ required: [], optional: ["stageResidency"] }),
+  bounded_decode: Object.freeze({ required: ["decodeTileEdge", "decodeOverlap"], optional: [] }),
+  bounded_attention: Object.freeze({ required: ["attentionChunkSize"], optional: [] }),
+  bounded_transformer_residency: Object.freeze({
+    required: ["transformerWindowSize"],
+    optional: ["transformerWindowComponent"],
+  }),
+});
+
+/** The composition `planAnchor` sends for a row: its own `strategy`, else the lane default. */
+export function plannedAnchorStrategy(anchor, backend) {
+  const strategy = anchor.strategy ?? ANCHOR_STRATEGY[backend];
+  return {
+    rung: strategy.rung,
+    engagedRungs: [...strategy.engagedRungs],
+    parameters: { ...(strategy.parameters ?? {}) },
+  };
+}
+
+function validateStrategyParameters(key, strategy) {
+  const engaged = new Set(strategy.engagedRungs);
+  const allowed = new Set();
+  for (const [rung, { required, optional }] of Object.entries(RUNG_PARAMETERS)) {
+    if (!engaged.has(rung)) continue;
+    for (const name of required) {
+      if (!Object.hasOwn(strategy.parameters, name)) {
+        fail(`anchor plan is invalid: ${key}: strategy engages ${rung} but names no parameters.${name}`);
+      }
+      allowed.add(name);
+    }
+    for (const name of optional) allowed.add(name);
+  }
+  const explicitStaging = engaged.has("staged_residency") && strategy.rung !== "staged_residency";
+  if (explicitStaging !== (strategy.parameters.stageResidency === true)) {
+    fail(
+      `anchor plan is invalid: ${key}: parameters.stageResidency is true exactly when a rung deeper ` +
+        "than staged_residency engages it (gen-core engages staging under a deeper rung only on that flag)",
+    );
+  }
+  for (const name of Object.keys(strategy.parameters)) {
+    if (!allowed.has(name)) {
+      fail(`anchor plan is invalid: ${key}: strategy.parameters.${name} belongs to no rung the strategy engages`);
+    }
+  }
+}
+
+/** The fields a regime row shares with its base row: the cell's request, not its composition. */
+const REGIME_SHARED_FIELDS = Object.freeze([
+  "provider", "mode", "referenceCount", "transformerVariant", "decoder", "geometry", "evidenceScope",
+]);
+
+/** Hold one regime row to its base row and to its regime (SW-F363). */
+function validateRegimeRow(plan, key, regime, backend) {
+  const anchor = plan.anchors[key];
+  const baseKey = baseAnchorKey(key);
+  const base = plan.anchors[baseKey];
+  if (!base) fail(`anchor plan is invalid: ${key}: a regime row needs its base row ${baseKey}`);
+  for (const field of REGIME_SHARED_FIELDS) {
+    if (regime === "resident_large" && field === "geometry") continue;
+    if (!equal(anchor[field], base[field])) {
+      fail(`anchor plan is invalid: ${key}: ${field} must equal the base row ${baseKey}'s — a regime changes the composition, never the request`);
+    }
+  }
+  const strategy = plannedAnchorStrategy(anchor, backend);
+  const baseStrategy = plannedAnchorStrategy(base, backend);
+  if (regime === "lora") {
+    if (anchor.overlay !== "lora" || base.overlay !== "none") {
+      fail(`anchor plan is invalid: ${key}: a lora regime row plans overlay "lora" over an overlay-free base row`);
+    }
+    if (!equal(strategy, baseStrategy)) {
+      fail(`anchor plan is invalid: ${key}: a lora regime row renders the base row ${baseKey}'s composition`);
+    }
+    return;
+  }
+  if (anchor.overlay !== base.overlay) {
+    fail(`anchor plan is invalid: ${key}: overlay must equal the base row ${baseKey}'s`);
+  }
+  if (!anchor.strategy) fail(`anchor plan is invalid: ${key}: a ${regime} regime row states its strategy`);
+  if (regime === "resident_large") {
+    const g = anchor.geometry ?? {};
+    const b = base.geometry ?? {};
+    if (g.batch !== b.batch || g.frames !== b.frames || g.frames !== 1) {
+      fail(`anchor plan is invalid: ${key}: a resident_large row is a still image at the base row ${baseKey}'s batch`);
+    }
+    if (!(g.width * g.height > b.width * b.height)) {
+      fail(`anchor plan is invalid: ${key}: a resident_large row renders strictly more pixels than the base row ${baseKey}`);
+    }
+    if (ENGINES_THAT_ALWAYS_STAGE[backend].has(anchor.provider)) {
+      fail(`anchor plan is invalid: ${key}: ${anchor.provider} stages every request on ${backend}, so a resident render cannot be captured`);
+    }
+    if (!equal(strategy, { rung: "resident", engagedRungs: ["resident"], parameters: {} })) {
+      fail(`anchor plan is invalid: ${key}: the resident_large regime engages the resident rung alone`);
+    }
+    return;
+  }
+  if (regime === "resident") {
+    if (ENGINES_THAT_ALWAYS_STAGE[backend].has(anchor.provider)) {
+      fail(
+        `anchor plan is invalid: ${key}: ${anchor.provider} stages every request on ${backend}, so its ` +
+          "least-optimized anchor is the staged base row and a resident render cannot be captured",
+      );
+    }
+    if (!equal(strategy, { rung: "resident", engagedRungs: ["resident"], parameters: {} })) {
+      fail(`anchor plan is invalid: ${key}: the resident regime engages the resident rung alone`);
+    }
+    if (baseStrategy.rung === "resident") {
+      fail(`anchor plan is invalid: ${key}: the base row ${baseKey} already plans the resident composition`);
+    }
+    return;
+  }
+  // optimized: the deepest engaged rung is the selected one, and it engages strictly more than the
+  // base row does. That every rung the CONTRACT implements is engaged is the contract's question,
+  // answered weights-free by crates/sceneworks-worker/src/inference_runtime.rs.
+  const order = [...RUNG_SET];
+  const deepest = [...strategy.engagedRungs].sort((left, right) => order.indexOf(left) - order.indexOf(right)).at(-1);
+  if (strategy.rung !== deepest) {
+    fail(`anchor plan is invalid: ${key}: the optimized regime selects its deepest engaged rung ${deepest}, not ${strategy.rung}`);
+  }
+  if (
+    !baseStrategy.engagedRungs.every((rung) => strategy.engagedRungs.includes(rung))
+    || strategy.engagedRungs.length <= baseStrategy.engagedRungs.length
+  ) {
+    fail(`anchor plan is invalid: ${key}: the optimized regime engages strictly more than the base row ${baseKey}`);
+  }
+}
+
+/**
+ * Model ids the anchor plan may name, derived from the typed catalog registry
+ * (`config/manifests/registry/specs.json` and `config/manifests/registry/evidence.json`).
  *
  * The schema's key pattern only constrains the SHAPE of a model id, so without this a plan could
  * name an INVENTED model — `krea_2_turbo_b:q4:mlx`, a byte-for-byte copy of `krea_2_turbo:q4:mlx` —
- * and buy itself a schema-valid second measurement of one physical cell, which is precisely the
- * thing the object-keyed plan exists to make inexpressible.
- *
- * This is a COHERENCE check between two artifacts that are both present in the tree; it never asks
- * whether a cell has been measured, so it cannot red on a missing measurement.
+ * and buy itself a schema-valid second measurement of one physical cell.
  */
-let matrixModelIdsCache;
-function matrixModelIds() {
-  if (matrixModelIdsCache) return matrixModelIdsCache;
-  let matrix;
-  try {
-    matrix = JSON.parse(readFileSync(path.join(ROOT, "docs/generated/memory-matrix.json"), "utf8"));
-  } catch {
-    // The matrix is the OTHER half of the coherence check. If it is not readable there is no
-    // second artifact to be coherent with, so the check abstains rather than inventing a verdict.
-    return (matrixModelIdsCache = null);
+let catalogModelIdsCache;
+function catalogModelIds() {
+  if (catalogModelIdsCache !== undefined) return catalogModelIdsCache;
+  const ids = new Set();
+  for (const relative of [
+    "config/manifests/registry/specs.json",
+    "config/manifests/registry/evidence.json",
+  ]) {
+    try {
+      const parsed = JSON.parse(readFileSync(path.join(ROOT, relative), "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const id of Object.keys(parsed)) {
+          if (typeof id === "string" && id) ids.add(id);
+        }
+      }
+    } catch {
+      // Fall through to check the other source.
+    }
   }
-  const ids = new Set([
-    ...(matrix.models ?? []).map((model) => model.id),
-    ...(matrix.summary?.outOfMatrixEntries ?? []).map((entry) => entry.id),
-    // sc-25690: catalog entries outside the matrix modalities that carry a memory anchor (the
-    // Iris-3B depth and restoration task routes) — real entries, enumerated by the matrix by name.
-    ...(matrix.summary?.taskRouteEntries ?? []).map((entry) => entry.id),
-  ].filter((id) => typeof id === "string" && id));
-  return (matrixModelIdsCache = ids.size ? ids : null);
+  return (catalogModelIdsCache = ids.size ? ids : null);
 }
 
 /**
@@ -1633,23 +1809,23 @@ function matrixModelIds() {
  * schema is the enforcement, and this is the seam that runs it.
  *
  * The one thing the schema CANNOT see is whether a well-shaped model id names a real model, so
- * that is checked here against `matrixModelIds()`.
+ * that is checked here against `catalogModelIds()`.
  */
 export function validatePlan(plan) {
   object(plan, "anchor plan");
   const errors = schemaErrors(plan, ANCHOR_PLAN_SCHEMA);
   if (errors.length) fail(`anchor plan is invalid: ${errors.slice(0, 8).join("; ")}`);
-  const knownModelIds = matrixModelIds();
+  const knownModelIds = catalogModelIds();
   for (const [key, anchor] of Object.entries(plan.anchors)) {
-    const { modelId } = parseAnchorKey(key);
+    const { modelId, tier, backend, regime } = parseAnchorKey(key);
     // Synthetic plans used by the test suites are exempt, and can only be exempt while they are
     // BOTH named `fixture_*` and scoped `fixture` — a scope that derives no closure digest and can
     // never become current evidence. An `authoritative` or `candidate` anchor has no such door.
     const syntheticFixture = modelId.startsWith("fixture_") && anchor.evidenceScope === "fixture";
     if (knownModelIds && !syntheticFixture && !knownModelIds.has(modelId)) {
       fail(
-        `${key}: model id ${JSON.stringify(modelId)} is not a docs/generated/memory-matrix.json ` +
-          "model and is not one of its summary.outOfMatrixEntries or summary.taskRouteEntries; an invented model id is a " +
+        `${key}: model id ${JSON.stringify(modelId)} is not a typed catalog model in ` +
+          "config/manifests/registry/{specs,evidence}.json; an invented model id is a " +
           "second measurement of an existing cell wearing a new name",
       );
     }
@@ -1659,6 +1835,32 @@ export function validatePlan(plan) {
     if (modelId !== "ltx_2_5" && (anchor.transformerVariant || anchor.decoder)) {
       fail(`${key}: transformerVariant/decoder are LTX-2.5 axes only`);
     }
+    if (modelId === "ideogram_4_6_dev") {
+      const base = baseAnchorKey(key);
+      if (!["bf16", "q4", "q8", "fp8", "nf4", "int8-convrot"].includes(tier)
+        || anchor.provider !== modelId || anchor.overlay !== "none"
+        || ![null, "optimized"].includes(regime) || !plan.anchors[`${base}:optimized`]
+        || (regime === null && !equal(plannedAnchorStrategy(anchor, backend),
+          { rung: "resident", engagedRungs: ["resident"], parameters: {} }))
+        || (regime === "optimized" && !["resident", "staged_residency", "bounded_decode",
+          "bounded_attention", "bounded_transformer_residency"].every(
+          rung => anchor.strategy?.engagedRungs?.includes(rung)))
+        || (regime === "optimized" && anchor.fixture !== plan.anchors[base]?.fixture)) {
+        fail(`${key}: Ideogram 4.6 Dev requires a resident base and one fully optimized anchor for the same installed tier`);
+      }
+    }
+    validateStrategyParameters(key, plannedAnchorStrategy(anchor, backend));
+    // SW-F363: a row of an always-staging engine records the staging it renders under.
+    if (
+      ENGINES_THAT_ALWAYS_STAGE[backend].has(anchor.provider)
+      && !plannedAnchorStrategy(anchor, backend).engagedRungs.includes("staged_residency")
+    ) {
+      fail(
+        `anchor plan is invalid: ${key}: ${anchor.provider} stages every request on ${backend}, so the ` +
+          "row's composition must engage staged_residency to record what the engine renders",
+      );
+    }
+    if (regime) validateRegimeRow(plan, key, regime, backend);
   }
   return plan;
 }
@@ -1679,7 +1881,7 @@ export function planAnchors(plan) {
  */
 export function planAnchor(plan, key) {
   validatePlan(plan);
-  const { modelId, tier, backend } = parseAnchorKey(key);
+  const { modelId, tier, backend, regime } = parseAnchorKey(key);
   const anchor = plan.anchors[key];
   if (!anchor) {
     fail(`unknown anchor ${JSON.stringify(key)}; the plan declares: ${Object.keys(plan.anchors).sort().join(", ")}`);
@@ -1697,13 +1899,13 @@ export function planAnchor(plan, key) {
       overlay: anchor.overlay,
       ...(anchor.transformerVariant ? { transformerVariant: anchor.transformerVariant } : {}),
       ...(anchor.decoder ? { decoder: anchor.decoder } : {}),
+      // SW-F363: present on a regime row only, so a base row's case and record ids are unchanged.
+      ...(regime ? { anchorRegime: regime } : {}),
       geometry: anchor.geometry,
     },
-    strategy: {
-      rung: (anchor.strategy ?? ANCHOR_STRATEGY[backend]).rung,
-      engagedRungs: [...(anchor.strategy ?? ANCHOR_STRATEGY[backend]).engagedRungs],
-      parameters: {},
-    },
+    // The row's one exact parameter tuple travels with its rung (SW-F363); a row without a bounded
+    // rung sends `{}`, exactly as before.
+    strategy: plannedAnchorStrategy(anchor, backend),
     ...(anchor.sourceProvenance ? { sourceProvenance: anchor.sourceProvenance } : {}),
     calibrationFingerprint: anchor.calibrationFingerprint,
     fixture: anchor.fixture,
@@ -1773,6 +1975,7 @@ export async function prepareLtx25CaptureArtifacts(
   snapshotRoot,
   plannedCases,
   inventoryFor = hashArtifactInventory,
+  tierSnapshotRoot = null,
 ) {
   if (typeof snapshotRoot !== "string" || !snapshotRoot || !path.isAbsolute(snapshotRoot)) {
     fail("--ltx25-snapshot-root must be one absolute path");
@@ -1815,30 +2018,36 @@ export async function prepareLtx25CaptureArtifacts(
   }
 
   const enhancer = path.join(resolved, "enhancer");
-  let enhancerEntries;
+  const enhancerRequired = plannedCases.some((planned) => planned.backend !== "candle");
+  let enhancerArtifact = null;
+  let enhancerEntries = null;
   try {
     enhancerEntries = await readdir(enhancer);
   } catch (error) {
-    fail(`LTX-2.5 enhancer directory is missing at ${enhancer}: ${error.message}`);
+    if (enhancerRequired || error?.code !== "ENOENT") {
+      fail(`LTX-2.5 enhancer directory is missing at ${enhancer}: ${error.message}`);
+    }
   }
-  if (enhancerEntries.length === 0) fail(`LTX-2.5 enhancer directory is empty at ${enhancer}`);
-  const canonicalEnhancer = await realpath(enhancer);
-  if (canonicalEnhancer !== enhancer) fail(`LTX-2.5 enhancer root must be canonical: ${enhancer}`);
-  let enhancerInventory;
-  try {
-    enhancerInventory = await inventoryFor(enhancer, { trustedRoot: repositoryDirectory });
-  } catch (error) {
-    fail(`hash LTX-2.5 enhancer artifact inventory: ${error.message}`);
+  if (enhancerEntries !== null) {
+    if (enhancerEntries.length === 0) fail(`LTX-2.5 enhancer directory is empty at ${enhancer}`);
+    const canonicalEnhancer = await realpath(enhancer);
+    if (canonicalEnhancer !== enhancer) fail(`LTX-2.5 enhancer root must be canonical: ${enhancer}`);
+    let enhancerInventory;
+    try {
+      enhancerInventory = await inventoryFor(enhancer, { trustedRoot: repositoryDirectory });
+    } catch (error) {
+      fail(`hash LTX-2.5 enhancer artifact inventory: ${error.message}`);
+    }
+    if (!Number.isSafeInteger(enhancerInventory.bytes) || enhancerInventory.bytes <= 0 ||
+        !/^[0-9a-f]{64}$/.test(enhancerInventory.sha256)) {
+      fail("LTX-2.5 enhancer artifact inventory is malformed");
+    }
+    enhancerArtifact = {
+      root: enhancer,
+      bytes: enhancerInventory.bytes,
+      sha256: enhancerInventory.sha256,
+    };
   }
-  if (!Number.isSafeInteger(enhancerInventory.bytes) || enhancerInventory.bytes <= 0 ||
-      !/^[0-9a-f]{64}$/.test(enhancerInventory.sha256)) {
-    fail("LTX-2.5 enhancer artifact inventory is malformed");
-  }
-  const enhancerArtifact = {
-    root: enhancer,
-    bytes: enhancerInventory.bytes,
-    sha256: enhancerInventory.sha256,
-  };
   const needsDevAdapter = plannedCases.some(
     (planned) => planned.target.transformerVariant === "dev",
   );
@@ -1850,10 +2059,43 @@ export async function prepareLtx25CaptureArtifacts(
       )
     : null;
 
+  // The tier roots' own snapshot: the MLX bundle, or (SW-7285) the Candle twin for a Candle q4/q8
+  // capture, validated as exactly the twin's pinned snapshot.
+  let tierResolved = resolved;
+  let tierRepositoryDirectory = repositoryDirectory;
+  let tierIdentity = { repository: LTX25_CAPTURE_REPOSITORY, revision: LTX25_CAPTURE_REVISION };
+  if (tierSnapshotRoot !== null) {
+    if (typeof tierSnapshotRoot !== "string" || !path.isAbsolute(tierSnapshotRoot)) {
+      fail("--ltx25-tier-snapshot-root must be one absolute path");
+    }
+    if (plannedCases.some((planned) => planned.backend !== "candle" || !["q4", "q8"].includes(planned.target.tier))) {
+      fail("--ltx25-tier-snapshot-root binds only a Candle q4/q8 LTX-2.5 capture");
+    }
+    const requestedTier = path.resolve(tierSnapshotRoot);
+    try {
+      tierResolved = await realpath(requestedTier);
+    } catch (error) {
+      fail(`cannot canonicalize --ltx25-tier-snapshot-root ${requestedTier}: ${error.message}`);
+    }
+    if (tierResolved !== requestedTier) {
+      fail(`--ltx25-tier-snapshot-root must be the canonical snapshot path, got ${requestedTier} -> ${tierResolved}`);
+    }
+    tierRepositoryDirectory = path.dirname(path.dirname(tierResolved));
+    const expectedTwin = `models--${LTX25_CANDLE_TWIN_REPOSITORY.replaceAll("/", "--")}`;
+    if (
+      path.basename(tierResolved) !== LTX25_CANDLE_TWIN_REVISION ||
+      path.basename(path.dirname(tierResolved)) !== "snapshots" ||
+      path.basename(tierRepositoryDirectory) !== expectedTwin
+    ) {
+      fail(`--ltx25-tier-snapshot-root must be ${expectedTwin}/snapshots/${LTX25_CANDLE_TWIN_REVISION}`);
+    }
+    tierIdentity = { repository: LTX25_CANDLE_TWIN_REPOSITORY, revision: LTX25_CANDLE_TWIN_REVISION };
+  }
+
   const artifacts = new Map();
   const keys = [...new Set(plannedCases.map(ltx25ArtifactKey))].sort();
   for (const key of keys) {
-    const root = path.join(resolved, ...key.split("/"));
+    const root = path.join(tierResolved, ...key.split("/"));
     let canonicalRoot;
     try {
       canonicalRoot = await realpath(root);
@@ -1874,7 +2116,7 @@ export async function prepareLtx25CaptureArtifacts(
     }
     let inventory;
     try {
-      inventory = await inventoryFor(root, { trustedRoot: repositoryDirectory });
+      inventory = await inventoryFor(root, { trustedRoot: tierRepositoryDirectory });
     } catch (error) {
       fail(`hash LTX-2.5 ${key} artifact inventory: ${error.message}`);
     }
@@ -1886,8 +2128,9 @@ export async function prepareLtx25CaptureArtifacts(
   }
   return {
     snapshotRoot: resolved,
-    repository: LTX25_CAPTURE_REPOSITORY,
-    revision: LTX25_CAPTURE_REVISION,
+    tierSnapshotRoot: tierSnapshotRoot === null ? null : tierResolved,
+    repository: tierIdentity.repository,
+    revision: tierIdentity.revision,
     enhancer: enhancerArtifact,
     devAdapter,
     artifacts,
@@ -1899,8 +2142,9 @@ async function assertLtx25ArtifactsStable(sealed, plannedCases, inventoryFor = h
     sealed.snapshotRoot,
     plannedCases,
     inventoryFor,
+    sealed.tierSnapshotRoot ?? null,
   );
-  for (const field of ["snapshotRoot", "repository", "revision", "enhancer"]) {
+  for (const field of ["snapshotRoot", "tierSnapshotRoot", "repository", "revision", "enhancer"]) {
     if (!equal(observed[field], sealed[field])) {
       fail(`LTX-2.5 ${field} changed after campaign preparation`);
     }
@@ -1926,6 +2170,12 @@ export function ltx25ProviderEnvironment(prepared, planned, baseEnvironment = pr
   const environment = { ...baseEnvironment };
   for (const name of [
     "SCENEWORKS_LTX25_ROOT",
+    "SCENEWORKS_ADAPTER_WEIGHTS_ROOT",
+    "SCENEWORKS_ADAPTER_REPOSITORY",
+    "SCENEWORKS_ADAPTER_REVISION",
+    "SCENEWORKS_ADAPTER_COMPONENT_ENHANCER",
+    "SCENEWORKS_ADAPTER_ADAPTERS_JSON",
+    "SCENEWORKS_ADAPTER_SOURCE_INPUTS_JSON",
     "SCENEWORKS_MEMORY_MODEL_BYTES",
     "SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256",
     "SCENEWORKS_LTX25_ENHANCER_BYTES",
@@ -1936,15 +2186,27 @@ export function ltx25ProviderEnvironment(prepared, planned, baseEnvironment = pr
   ]) delete environment[name];
   environment.SCENEWORKS_LTX25_REPOSITORY = prepared.repository;
   environment.SCENEWORKS_LTX25_REVISION = prepared.revision;
+  environment.SCENEWORKS_ADAPTER_REPOSITORY = prepared.repository;
+  environment.SCENEWORKS_ADAPTER_REVISION = prepared.revision;
   if (planned) {
     const key = ltx25ArtifactKey(planned);
     const artifact = prepared.artifacts.get(key);
     if (!artifact) fail(`LTX-2.5 prepared snapshot has no inventory for ${key}`);
     environment.SCENEWORKS_LTX25_ROOT = artifact.root;
+    environment.SCENEWORKS_ADAPTER_WEIGHTS_ROOT = artifact.root;
     environment.SCENEWORKS_MEMORY_MODEL_BYTES = String(artifact.bytes);
     environment.SCENEWORKS_MEMORY_MODEL_INVENTORY_SHA256 = artifact.sha256;
-    environment.SCENEWORKS_LTX25_ENHANCER_BYTES = String(prepared.enhancer.bytes);
-    environment.SCENEWORKS_LTX25_ENHANCER_INVENTORY_SHA256 = prepared.enhancer.sha256;
+    if (prepared.enhancer) {
+      environment.SCENEWORKS_LTX25_ENHANCER_BYTES = String(prepared.enhancer.bytes);
+      environment.SCENEWORKS_LTX25_ENHANCER_INVENTORY_SHA256 = prepared.enhancer.sha256;
+      if (prepared.enhancer.root) {
+        environment.SCENEWORKS_ADAPTER_COMPONENT_ENHANCER = prepared.enhancer.root;
+      }
+    }
+    const extraSourceInputs = ltx25ExpectedSourceInputs(prepared, planned).filter((input) => input.role !== "base");
+    if (extraSourceInputs.length > 0) {
+      environment.SCENEWORKS_ADAPTER_SOURCE_INPUTS_JSON = JSON.stringify(extraSourceInputs);
+    }
     if (planned.target.transformerVariant === "dev") {
       if (!prepared.devAdapter) fail("LTX-2.5 prepared snapshot has no dev adapter inventory");
       environment.SCENEWORKS_LTX25_DEV_ADAPTER_BYTES = String(prepared.devAdapter.bytes);
@@ -1959,6 +2221,19 @@ export function ltx25ProviderEnvironment(prepared, planned, baseEnvironment = pr
       // in place so that a future candle `dev` anchor is served by the same prepared, re-hashed
       // snapshot as the mlx one; adding that plan row is what would first exercise it.
       environment.SCENEWORKS_LTX25_DISTILL_LORA_ROOT = prepared.snapshotRoot;
+      if (prepared.devAdapter.path) {
+        environment.SCENEWORKS_ADAPTER_ADAPTERS_JSON = JSON.stringify([
+          {
+            path: prepared.devAdapter.path,
+            scale: 1.0,
+            kind: "lora",
+            role: "adapter",
+            name: "dev_refinement_lora",
+            repository: prepared.repository,
+            revision: prepared.revision,
+          },
+        ]);
+      }
     }
   }
   return environment;
@@ -1976,15 +2251,18 @@ function ltx25ExpectedSourceInputs(prepared, planned) {
     repository: prepared.repository,
     resolvedRevision: prepared.revision,
     variant: planned.target.tier,
-  }, {
-    role: "enhancer",
-    path: prepared.enhancer.root,
-    bytes: prepared.enhancer.bytes,
-    sha256: prepared.enhancer.sha256,
-    repository: prepared.repository,
-    resolvedRevision: prepared.revision,
-    variant: "enhancer",
   }];
+  if (prepared.enhancer) {
+    inputs.push({
+      role: "enhancer",
+      path: prepared.enhancer.root,
+      bytes: prepared.enhancer.bytes,
+      sha256: prepared.enhancer.sha256,
+      repository: prepared.repository,
+      resolvedRevision: prepared.revision,
+      variant: "enhancer",
+    });
+  }
   if (planned.target.transformerVariant === "dev") {
     if (!prepared.devAdapter) fail("LTX-2.5 prepared snapshot has no dev adapter inventory");
     inputs.push({
@@ -2075,9 +2353,9 @@ async function probeRepositoryState({ sceneWorksRepo, inferenceRepo }) {
     dirty: Boolean((await execute("git", ["-C", repo, "status", "--porcelain"])).trim()),
     ...(sceneWorks
       ? {
-          matrixSourceRevision: JSON.parse(
-            await readFile(path.join(repo, "docs/generated/memory-matrix.json"), "utf8"),
-          ).generatedFrom.sceneWorksRevision,
+          matrixSourceRevision: `source-tree:${(
+            await execute("git", ["-C", repo, "rev-parse", "HEAD^{tree}"])
+          ).trim()}`,
         }
       : {}),
   });
@@ -2393,6 +2671,7 @@ export async function recordExceededBound({
 export async function capturePlannedCase({
   planned, providerCommand, sceneWorksRepo, inferenceRepo,
   onProviderInvocation, rawLogDir = null, sourcePathPrefix = null, ltx25SnapshotRoot = null,
+  ltx25TierSnapshotRoot = null,
   // sc-17774: injectable so this runner's own tests can drive synthetic repositories, which have no
   // inference crate layout to derive a real closure from. Production always uses the default.
   closureDigestFor = null,
@@ -2446,8 +2725,11 @@ export async function capturePlannedCase({
   if (planned.target.modelId === "ltx_2_5" && !ltx25SnapshotRoot) {
     fail("an ltx_2_5 anchor requires --ltx25-snapshot-root for artifact binding");
   }
+  if (ltx25TierSnapshotRoot && !ltx25SnapshotRoot) {
+    fail("--ltx25-tier-snapshot-root requires --ltx25-snapshot-root for the enhancer and refinement LoRA");
+  }
   const ltx25Artifacts = ltx25SnapshotRoot
-    ? await prepareLtx25CaptureArtifacts(ltx25SnapshotRoot, [planned])
+    ? await prepareLtx25CaptureArtifacts(ltx25SnapshotRoot, [planned], undefined, ltx25TierSnapshotRoot)
     : null;
   let probeOutput;
   try {
@@ -2779,6 +3061,7 @@ async function main() {
           rawLogDir: value("--raw-log-dir") ? path.resolve(value("--raw-log-dir")) : null,
           sourcePathPrefix: value("--source-path-prefix"),
           ltx25SnapshotRoot: value("--ltx25-snapshot-root") ?? null,
+          ltx25TierSnapshotRoot: value("--ltx25-tier-snapshot-root") ?? null,
         }));
       } catch (error) {
         failure = error;

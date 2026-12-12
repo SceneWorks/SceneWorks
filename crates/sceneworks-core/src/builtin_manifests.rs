@@ -46,6 +46,13 @@ pub const BUILTIN_MANIFESTS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Measured registry facts are shipped alongside the product manifests. Keep
+/// their source file separate so a manifest cannot silently become the evidence
+/// store again when the memory-key consumers migrate.
+pub const BUILTIN_REGISTRY_EVIDENCE: &str =
+    include_str!("../../../config/manifests/registry/evidence.json");
+pub const BUILTIN_REGISTRY_EVIDENCE_PATH: &str = "registry/evidence.json";
+
 /// Return one immutable shipped catalog, parsed once. Files in `config_dir` and user manifests
 /// are deliberately excluded: edits to those remain observable by the normal filesystem loaders.
 /// Missing, malformed or structurally invalid embedded catalogs are errors, never empty policy.
@@ -62,7 +69,7 @@ pub fn builtin_manifest(name: &str) -> Result<&'static serde_json::Value, &'stat
         .map_err(String::as_str)
 }
 
-fn parse_builtin_manifest(name: &str, contents: &str) -> Result<serde_json::Value, String> {
+fn parse_raw_builtin_manifest(name: &str, contents: &str) -> Result<serde_json::Value, String> {
     use serde_json::Value;
     let field = match name {
         "builtin.models.jsonc" => "models",
@@ -119,6 +126,25 @@ fn parse_builtin_manifest(name: &str, contents: &str) -> Result<serde_json::Valu
     Ok(value)
 }
 
+fn parse_builtin_manifest(name: &str, contents: &str) -> Result<serde_json::Value, String> {
+    let mut value = parse_raw_builtin_manifest(name, contents)?;
+    if name == "builtin.models.jsonc" {
+        for model in value["models"]
+            .as_array_mut()
+            .expect("validated model array")
+        {
+            if let Some(spec) = model["id"]
+                .as_str()
+                .and_then(crate::registry::builtin_model_spec)
+            {
+                *model = spec.project(None);
+            }
+            crate::registry::project_builtin_memory_evidence(model)?;
+        }
+    }
+    Ok(value)
+}
+
 /// Trusted shipped model rows share the validated immutable parser; this is not an imported registry.
 pub fn builtin_model_entries() -> &'static [serde_json::Value] {
     builtin_manifest("builtin.models.jsonc")
@@ -167,7 +193,10 @@ pub fn chatterbox_ve_pin() -> Result<&'static ChatterboxVePin, &'static str> {
 
 #[cfg(test)]
 fn parse_chatterbox_ve_pin(contents: &str) -> Result<ChatterboxVePin, String> {
-    chatterbox_ve_pin_from_manifest(&parse_builtin_manifest("builtin.models.jsonc", contents)?)
+    chatterbox_ve_pin_from_manifest(&parse_raw_builtin_manifest(
+        "builtin.models.jsonc",
+        contents,
+    )?)
 }
 
 fn chatterbox_ve_pin_from_manifest(
@@ -371,6 +400,33 @@ pub fn seed_builtin_manifests(config_dir: &Path, mode: SeedMode) -> std::io::Res
         crate::store_util::atomic_write(&target, contents.as_bytes())
             .map_err(|error| std::io::Error::other(format!("install {name}: {error}")))?;
     }
+    crate::jsonc::reject_duplicate_keys(BUILTIN_REGISTRY_EVIDENCE).map_err(|error| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{BUILTIN_REGISTRY_EVIDENCE_PATH}: {error}"),
+        )
+    })?;
+    let evidence: serde_json::Value = serde_json::from_str(BUILTIN_REGISTRY_EVIDENCE)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    if !evidence.is_object() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "registry evidence must be a JSON object",
+        ));
+    }
+    let target = dir.join(BUILTIN_REGISTRY_EVIDENCE_PATH);
+    if manifest_needs_write(
+        std::fs::read(&target).ok().as_deref(),
+        BUILTIN_REGISTRY_EVIDENCE.as_bytes(),
+        mode,
+    ) {
+        std::fs::create_dir_all(target.parent().expect("evidence has a parent"))?;
+        crate::store_util::atomic_write(&target, BUILTIN_REGISTRY_EVIDENCE.as_bytes()).map_err(
+            |error| {
+                std::io::Error::other(format!("install {BUILTIN_REGISTRY_EVIDENCE_PATH}: {error}"))
+            },
+        )?;
+    }
     Ok(())
 }
 
@@ -469,6 +525,9 @@ mod tests {
     #[test]
     fn shipped_chatterbox_downloads_share_one_manifest_authoritative_pin() {
         let pin = chatterbox_ve_pin().expect("shipped Chatterbox pin is valid");
+        let raw_pin = parse_chatterbox_ve_pin(embedded("builtin.models.jsonc"))
+            .expect("raw shipped Chatterbox pin is valid");
+        assert_eq!(pin, &raw_pin);
         assert_eq!(pin.repo, "ResembleAI/chatterbox");
         assert_eq!(pin.revision.len(), 40);
         assert!(pin.revision.bytes().all(|byte| byte.is_ascii_hexdigit()));
@@ -631,10 +690,15 @@ mod tests {
             .iter()
             .find(|model| model["id"].as_str() == Some("ltx_2_5"))
             .expect("ltx_2_5 is present");
+        // Exact published-directory bytes per (repository, tier). SW-7285: off-Mac the packed q4/q8
+        // tiers come from the Candle-native GGML twin (its own published sizes); bf16 stays the MLX
+        // bundle on every platform.
         let expected = [
-            ("q4", 82_001_054_462_u64),
-            ("q8", 83_672_150_720_u64),
-            ("bf16", 145_561_765_732_u64),
+            ("SceneWorks/ltx-2.5-mlx", "q4", 82_001_054_462_u64),
+            ("SceneWorks/ltx-2.5-mlx", "q8", 83_672_150_720_u64),
+            ("SceneWorks/ltx-2.5-mlx", "bf16", 145_561_765_732_u64),
+            ("SceneWorks/ltx-2.5-candle", "q4", 84_763_815_118_u64),
+            ("SceneWorks/ltx-2.5-candle", "q8", 83_671_205_120_u64),
         ];
 
         let downloads = model["downloads"]
@@ -645,11 +709,13 @@ mod tests {
             .filter(|row| row["coRequisite"].as_bool() != Some(true))
             .collect();
         assert_eq!(tiers.len(), expected.len());
-        for (tier, measured_bytes) in expected {
+        for (repo, tier, measured_bytes) in expected {
             let row = tiers
                 .iter()
-                .find(|row| row["variant"].as_str() == Some(tier))
-                .unwrap_or_else(|| panic!("ltx_2_5 has a {tier} download"));
+                .find(|row| {
+                    row["variant"].as_str() == Some(tier) && row["repo"].as_str() == Some(repo)
+                })
+                .unwrap_or_else(|| panic!("ltx_2_5 has a {repo} {tier} download"));
             let expected_files = [format!("distilled/{tier}/*"), format!("dev/{tier}/*")];
             assert_eq!(
                 row["files"]
@@ -663,9 +729,13 @@ mod tests {
                     .map(String::as_str)
                     .collect::<Vec<_>>()
             );
-            // Every tier — q4, q8, bf16 — ships on every platform: the candle lane consumes the
-            // same split bundle as MLX, so q8 carries no macOS-only exclusion.
-            let expected_platforms = serde_json::json!(["macos", "windows", "linux"]);
+            // bf16 ships on every platform from the MLX bundle; the packed tiers are split per OS:
+            // MLX on macOS, the Candle twin on Windows/Linux, so each host installs one row per tier.
+            let expected_platforms = match (repo, tier) {
+                (_, "bf16") => serde_json::json!(["macos", "windows", "linux"]),
+                ("SceneWorks/ltx-2.5-mlx", _) => serde_json::json!(["macos"]),
+                _ => serde_json::json!(["windows", "linux"]),
+            };
             assert_eq!(
                 row["platforms"].as_array().expect("tier has platforms"),
                 expected_platforms.as_array().expect("expected platforms")
@@ -690,7 +760,16 @@ mod tests {
             .iter()
             .filter(|row| row["coRequisite"].as_bool() == Some(true))
             .collect();
-        assert_eq!(co_requisites.len(), expected_co_requisites.len());
+        assert_eq!(co_requisites.len(), expected_co_requisites.len() + 1);
+        let soft_co_requisites = co_requisites
+            .iter()
+            .copied()
+            .filter(|row| row["required"] == "soft")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            soft_co_requisites,
+            [&crate::model_artifacts::platform_tiers::ltx25_q4_clip_audio_download()]
+        );
         for (expected_files, measured_bytes) in expected_co_requisites {
             let row = co_requisites
                 .iter()
@@ -726,8 +805,25 @@ mod tests {
     #[test]
     fn ltx25_builtin_manifest_declares_the_exact_backend_memory_ladders() {
         let stripped = crate::jsonc::strip_jsonc_comments(embedded("builtin.models.jsonc"));
-        let manifest: serde_json::Value =
+        let raw_manifest: serde_json::Value =
             serde_json::from_str(&stripped).expect("builtin.models.jsonc parses as JSON");
+        let raw_model = raw_manifest["models"]
+            .as_array()
+            .expect("builtin.models.jsonc has a models array")
+            .iter()
+            .find(|model| model["id"].as_str() == Some("ltx_2_5"))
+            .expect("ltx_2_5 is present in raw builtin.models.jsonc");
+        for backend in ["mlx", "candle"] {
+            assert!(
+                raw_model[backend]
+                    .get("memoryStrategyCapabilities")
+                    .is_none(),
+                "raw product manifest must not duplicate {backend} memoryStrategyCapabilities"
+            );
+        }
+
+        let manifest =
+            builtin_manifest("builtin.models.jsonc").expect("builtin.models.jsonc parses");
         let model = manifest["models"]
             .as_array()
             .expect("builtin.models.jsonc has a models array")
@@ -1265,6 +1361,11 @@ mod tests {
             let written = std::fs::read_to_string(dir.join(name)).expect("manifest written");
             assert_eq!(&written, contents, "{name} matches the embedded copy");
         }
+        assert_eq!(
+            std::fs::read_to_string(dir.join(BUILTIN_REGISTRY_EVIDENCE_PATH)).unwrap(),
+            BUILTIN_REGISTRY_EVIDENCE,
+            "registry evidence matches the embedded copy"
+        );
         // No temp files left behind by the atomic write.
         let leftovers: Vec<_> = std::fs::read_dir(&dir)
             .expect("read manifests dir")
@@ -1340,6 +1441,31 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(dir.join("builtin.styles.jsonc")).expect("styles written"),
             embedded("builtin.styles.jsonc")
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join(BUILTIN_REGISTRY_EVIDENCE_PATH)).unwrap(),
+            BUILTIN_REGISTRY_EVIDENCE
+        );
+    }
+
+    #[test]
+    fn registry_evidence_obeys_the_same_seed_modes() {
+        let temp = tempfile::tempdir().unwrap();
+        let evidence = temp.path().join("manifests/registry/evidence.json");
+        std::fs::create_dir_all(evidence.parent().unwrap()).unwrap();
+        std::fs::write(&evidence, b"operator-evidence").unwrap();
+        seed_builtin_manifests(temp.path(), SeedMode::IfMissing).unwrap();
+        assert_eq!(std::fs::read(&evidence).unwrap(), b"operator-evidence");
+        seed_builtin_manifests(temp.path(), SeedMode::SyncFromEmbedded).unwrap();
+        assert_eq!(
+            std::fs::read(&evidence).unwrap(),
+            BUILTIN_REGISTRY_EVIDENCE.as_bytes()
+        );
+        std::fs::write(&evidence, b"stale-evidence").unwrap();
+        seed_builtin_manifests(temp.path(), SeedMode::Overwrite).unwrap();
+        assert_eq!(
+            std::fs::read(&evidence).unwrap(),
+            BUILTIN_REGISTRY_EVIDENCE.as_bytes()
         );
     }
 
@@ -1477,10 +1603,9 @@ mod tests {
         assert_eq!(revision, "952f49d49653cb42e7d6cf7cbfad74738073ec7d");
     }
 
-    /// The four DIFFUSERS turbo files published by `lightx2v/Minimax-h3-Turbo`, paired with the
-    /// catalog id that must carry each. Transcribed from the real published headers at revision
-    /// `5d1d4829fe614c1b93fcfd9cc7718e9ba71f73e1` (sc-18724 verified all four).
-    const MINIMAX_H3_TURBO_FILES: [(&str, &str); 4] = [
+    /// Native Diffusers turbo files, paired with their catalog ids. The original four retain the
+    /// sc-18724 revision; the 768p reference 8-step adapter is pinned to its later upstream release.
+    const MINIMAX_H3_TURBO_FILES: [(&str, &str); 5] = [
         (
             "minimax_h3_turbo_4step_768p",
             "minimax_h3_fl2v_turbo_4step_v1.0_768p_bf16.safetensors",
@@ -1496,6 +1621,10 @@ mod tests {
         (
             "minimax_h3_ref2v_turbo_4step",
             "minimax_h3_ref2v_turbo_4step_v0.1_bf16.safetensors",
+        ),
+        (
+            "minimax_h3_ref2v_turbo_8step_768p",
+            "minimax_h3_ref2v_turbo_8step_v1.0_768p_bf16.safetensors",
         ),
     ];
 
@@ -1532,11 +1661,8 @@ mod tests {
 
     #[test]
     fn minimax_h3_turbo_loras_are_registered_and_sha_pinned() {
-        // sc-18725 (epic 17137). All FOUR published diffusers checkpoints register as weight-load-only
-        // accelerators. Pin every non-default field so this discriminates a real registration from an
-        // empty or renamed one, and assert the COUNT so a fifth entry (or a dropped fourth — the
-        // story's own table listed only three until sc-18724 found the ref2v file) has to be
-        // deliberate.
+        // Pin every adapter's registration, source file and revision. Extending the supported
+        // catalog must preserve the original adapters' download identities.
         let loras = builtin_loras();
         let registered: Vec<&serde_json::Value> = loras
             .iter()
@@ -1588,7 +1714,12 @@ mod tests {
                 "{id} must pin a full 40-hex commit SHA (a floating `main` would drift the \
                  accelerator weights under a pinned DiT); got {revision:?}"
             );
-            assert_eq!(revision, "5d1d4829fe614c1b93fcfd9cc7718e9ba71f73e1", "{id}");
+            let expected_revision = if id == "minimax_h3_ref2v_turbo_8step_768p" {
+                "ff0edf44b7a96e1b1b4a0c84287dfe9f6a7d133e"
+            } else {
+                "5d1d4829fe614c1b93fcfd9cc7718e9ba71f73e1"
+            };
+            assert_eq!(revision, expected_revision, "{id}");
         }
     }
 
@@ -1621,7 +1752,7 @@ mod tests {
     }
 
     /// sc-19563 — **every MiniMax-H3 turbo entry declares the ONE partition it is distilled for**,
-    /// and the ref2v one is the odd one out.
+    /// including both reference-conditioned step counts.
     ///
     /// This reads the embedded manifest, so it is the guard on the declaration itself; the gate that
     /// reads it lives in `apps/rust-api/src/loras.rs::validate_lora_specs_for_model` and is proved
@@ -1630,17 +1761,18 @@ mod tests {
     ///
     /// The `assert_ne!` at the end is the half that matters. Family membership cannot express this
     /// pairing — both partitions are one architecture and both declare `family: minimax-h3` — so a
-    /// table that gave all four the same `modelIds` would be exactly as wrong as declaring none, and
+    /// table that gave every adapter the same `modelIds` would be as wrong as declaring none, and
     /// would sail past a test that only checked the key was present.
     #[test]
     fn every_minimax_h3_turbo_lora_declares_its_partition() {
         // The expected pairing, spelled out rather than derived from the filename, so a manifest
         // edit that pointed the ref2v adapter at the fl2v partition reds here.
-        const EXPECTED: [(&str, &str); 4] = [
+        const EXPECTED: [(&str, &str); 5] = [
             ("minimax_h3_turbo_4step_768p", "minimax_h3"),
             ("minimax_h3_turbo_8step", "minimax_h3"),
             ("minimax_h3_turbo_4step_v01", "minimax_h3"),
             ("minimax_h3_ref2v_turbo_4step", "minimax_h3_ref"),
+            ("minimax_h3_ref2v_turbo_8step_768p", "minimax_h3_ref"),
         ];
         let mut seen = 0;
         for lora in builtin_loras() {
@@ -2052,314 +2184,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn mage_flow_family_ships_six_variants_as_prequantized_per_tier_artifacts() {
-        // sc-14980 / sc-14979 (epic 14034), superseding the sc-14059 load-time-quant invariant.
-        //
-        // Mage's q4/q8/bf16 are no longer on-the-fly quantization over ONE dense snapshot; they are
-        // physically distinct `<tier>/` artifacts on our mirrors, with the text encoder and VAE —
-        // bit-identical across all six variants — hosted once as per-tier co-requisites. The old
-        // test pinned the exact opposite (identical repo+revision+files across tiers, and
-        // `standardTierLayout` absent), so it is REPLACED rather than relaxed. What it protected is
-        // preserved and inverted here, plus the two new invariants the split layout depends on:
-        //
-        //   1. Per-tier delete honesty (closes sc-14046's delegated acceptance). Each tier now
-        //      declares its OWN `<tier>/*` predicate, so the overlap-safe delete in apps/rust-api
-        //      reclaims that tier's real bytes while the other tiers' predicates keep theirs. The
-        //      DISTINCT-predicate invariant is now the load-bearing one; identical predicates would
-        //      silently return per-tier delete to reclaiming zero bytes.
-        //   2. Shared components are never stranded. text_encoder/vae are `coRequisite` rows, which
-        //      per-variant and per-tier delete skip structurally, so deleting one variant or tier
-        //      can never remove weights another installed variant still needs.
-        //   3. `mlx.standardTierLayout` MUST be set — it is what routes the worker into
-        //      `standard_tier_subdir` so a tier request loads `<tier>/` instead of the snapshot root.
-        //   4. Every co-requisite carries `componentId` + `subdir` + `variant`: the id matches the
-        //      `mlx_mage` descriptor's `required_components`, the subdir addresses the component dir
-        //      inside the shared mirror, and the variant scopes the fetch to one tier.
-        //
-        // It also proves the P6 model guide (apps/web/public/prompt-guides/mage-flow.md) is wired to
-        // every variant.
-        let stripped = crate::jsonc::strip_jsonc_comments(embedded("builtin.models.jsonc"));
-        let manifest: serde_json::Value =
-            serde_json::from_str(&stripped).expect("builtin.models.jsonc parses as JSON");
-        let models = manifest["models"]
-            .as_array()
-            .expect("builtin.models.jsonc has a models array");
-        let find = |id: &str| {
-            models
-                .iter()
-                .find(|model| model["id"].as_str() == Some(id))
-                .unwrap_or_else(|| panic!("{id} present in the builtin models catalog"))
-        };
-
-        // Every Mage-Flow row in the catalog, by family — so a dropped or extra variant fails here.
-        let mage_ids: Vec<&str> = models
-            .iter()
-            .filter(|model| model["family"].as_str() == Some("mage-flow"))
-            .map(|model| model["id"].as_str().unwrap_or_default())
-            .collect();
-        let mut sorted_ids = mage_ids.clone();
-        sorted_ids.sort_unstable();
-        assert_eq!(
-            sorted_ids,
-            vec![
-                "mage_flow",
-                "mage_flow_base",
-                "mage_flow_edit",
-                "mage_flow_edit_base",
-                "mage_flow_edit_turbo",
-                "mage_flow_turbo",
-            ],
-            "the six Mage-Flow gen+edit variants ship in the catalog"
-        );
-
-        // (id, capability, steps, guidance) — the per-variant defaults from the epic Ground-Truth
-        // Reference (Base 30/5, RL 20/5, Turbo 4/1(off), Edit-Base 30/5, Edit 30/5, Edit-Turbo 4/1).
-        // These are manifest DATA (not code defaults), so pinning them discriminates a manifest edit.
-        let expected: &[(&str, &str, u64, f64)] = &[
-            ("mage_flow_base", "text_to_image", 30, 5.0),
-            ("mage_flow", "text_to_image", 20, 5.0),
-            ("mage_flow_turbo", "text_to_image", 4, 1.0),
-            ("mage_flow_edit_base", "edit_image", 30, 5.0),
-            ("mage_flow_edit", "edit_image", 30, 5.0),
-            ("mage_flow_edit_turbo", "edit_image", 4, 1.0),
-        ];
-
-        // The one shared components mirror, pinned. Every variant must agree on it — a second
-        // components repo would silently double the shared-weight cost the split layout exists to
-        // avoid.
-        const COMPONENTS_REPO: &str = "SceneWorks/Mage-Flow-Components-mlx";
-        const TIERS: [&str; 3] = ["q4", "q8", "bf16"];
-
-        for (id, capability, steps, guidance) in expected {
-            let model = find(id);
-            assert_eq!(
-                model["type"].as_str(),
-                Some("image"),
-                "{id} is an image model"
-            );
-            assert_eq!(
-                model["adapter"].as_str(),
-                Some("mlx_mage"),
-                "{id} routes to the mlx_mage adapter"
-            );
-            assert!(
-                model["capabilities"]
-                    .as_array()
-                    .is_some_and(|caps| caps.iter().any(|c| c.as_str() == Some(capability))),
-                "{id} advertises the {capability} capability"
-            );
-            assert_eq!(
-                model["defaults"]["steps"].as_u64(),
-                Some(*steps),
-                "{id} default steps"
-            );
-            assert_eq!(
-                model["defaults"]["guidanceScale"].as_f64(),
-                Some(*guidance),
-                "{id} default guidance (Turbo/Edit-Turbo are CFG-off at 1.0)"
-            );
-            assert_eq!(
-                model["ui"]["promptGuide"]["path"].as_str(),
-                Some("/prompt-guides/mage-flow.md"),
-                "{id} points at the P6 Mage-Flow model guide"
-            );
-
-            // The physical-tier markers. `quantize` still names the default tier, but it now selects
-            // WHICH subdir is loaded, and `standardTierLayout` is what makes the worker descend.
-            assert_eq!(
-                model["mlx"]["quantize"].as_u64(),
-                Some(4),
-                "{id} declares q4 as the default tier"
-            );
-            assert_eq!(
-                model["mlx"]["standardTierLayout"].as_bool(),
-                Some(true),
-                "{id} MUST declare standardTierLayout — without it the worker loads the snapshot \
-                 ROOT instead of the requested `<tier>/` subdir, silently serving the dense flat \
-                 weights for every tier and making per-tier delete meaningless again"
-            );
-
-            let downloads = model["downloads"]
-                .as_array()
-                .unwrap_or_else(|| panic!("{id} has a downloads array"));
-            let tier_rows: Vec<&serde_json::Value> = downloads
-                .iter()
-                .filter(|d| d.get("coRequisite").and_then(serde_json::Value::as_bool) != Some(true))
-                .collect();
-            let co_reqs: Vec<&serde_json::Value> = downloads
-                .iter()
-                .filter(|d| d.get("coRequisite").and_then(serde_json::Value::as_bool) == Some(true))
-                .collect();
-            assert_eq!(
-                tier_rows.len(),
-                3,
-                "{id} declares exactly the q4/q8/bf16 tiers"
-            );
-            assert_eq!(
-                co_reqs.len(),
-                6,
-                "{id} declares the shared text_encoder + vae at each of the three tiers"
-            );
-
-            let tier_of = |variant: &str| {
-                *tier_rows
-                    .iter()
-                    .find(|d| {
-                        d["variant"]
-                            .as_str()
-                            .is_some_and(|v| v.eq_ignore_ascii_case(variant))
-                    })
-                    .unwrap_or_else(|| panic!("{id} declares a {variant} tier"))
-            };
-            let (q4, q8, bf16) = (tier_of("q4"), tier_of("q8"), tier_of("bf16"));
-            assert_eq!(
-                q4["default"].as_bool(),
-                Some(true),
-                "{id} q4 is the default install tier"
-            );
-            assert!(
-                q8["default"].as_bool() != Some(true) && bf16["default"].as_bool() != Some(true),
-                "{id} marks only one default tier"
-            );
-
-            // THE inverted invariant. Under load-time quant the three tiers had to share one file
-            // predicate so a per-tier delete could not corrupt the shared snapshot. Now they must
-            // NOT: each tier owns a disjoint `<tier>/*` subtree, which is exactly what lets a tier
-            // delete reclaim real bytes while the siblings survive. Identical predicates here would
-            // mean the re-host silently regressed to zero-byte tier deletes.
-            for (name, tier) in [("q4", q4), ("q8", q8), ("bf16", bf16)] {
-                let files: Vec<&str> = tier["files"]
-                    .as_array()
-                    .unwrap_or_else(|| panic!("{id} {name} declares a files predicate"))
-                    .iter()
-                    .filter_map(serde_json::Value::as_str)
-                    .collect();
-                assert_eq!(
-                    files,
-                    vec![format!("{name}/*")],
-                    "{id} {name} must fetch ONLY its own tier subtree"
-                );
-                // Fetching the flat dense tree would defeat the whole re-host: the tier download
-                // would pull all 17.5 GB again. The dense root stays HOSTED for existing installs,
-                // but no tier may reference it.
-                for legacy in [
-                    "transformer/*",
-                    "text_encoder/*",
-                    "vae/*",
-                    "model_index.json",
-                ] {
-                    assert!(
-                        !files.contains(&legacy),
-                        "{id} {name} must not fetch the flat dense {legacy}"
-                    );
-                }
-            }
-            assert_ne!(
-                q4["files"], q8["files"],
-                "{id} q4 and q8 must own DISJOINT file predicates (physical per-tier reclaim)"
-            );
-            assert_ne!(
-                q4["files"], bf16["files"],
-                "{id} q4 and bf16 must own DISJOINT file predicates (physical per-tier reclaim)"
-            );
-
-            // The mirror lives under our own HF org (never microsoft/*), pinned to an immutable SHA,
-            // and all three tiers come from the SAME variant repo (only the subdir differs).
-            let repo = q4["repo"].as_str().unwrap_or_default();
-            assert!(
-                repo.starts_with("SceneWorks/Mage-Flow"),
-                "{id} pulls from the SceneWorks org mirror, not upstream; got {repo:?}"
-            );
-            for (name, tier) in [("q8", q8), ("bf16", bf16)] {
-                assert_eq!(
-                    tier["repo"].as_str(),
-                    Some(repo),
-                    "{id} {name} ships in the same variant mirror as q4"
-                );
-            }
-            for (name, tier) in [("q4", q4), ("q8", q8), ("bf16", bf16)] {
-                assert!(
-                    tier["revision"].as_str().is_some_and(is_full_sha_revision),
-                    "{id} {name} pins a full 40-hex mirror revision"
-                );
-                // A tier that reported the dense snapshot's size would mis-quote the download by ~3x
-                // and defeat the point of the split, so require a plausible per-tier size.
-                let bytes = tier["estimatedSizeBytes"].as_u64().unwrap_or_default();
-                assert!(
-                    (1..12_000_000_000).contains(&bytes),
-                    "{id} {name} must declare its OWN tier size, not the 17.5 GB dense snapshot; \
-                     got {bytes}"
-                );
-            }
-            // Physically distinct means physically SMALLER as the tier drops.
-            let size = |tier: &serde_json::Value| tier["estimatedSizeBytes"].as_u64().unwrap_or(0);
-            assert!(
-                size(q4) < size(q8) && size(q8) < size(bf16),
-                "{id} tier sizes must be strictly ordered q4 < q8 < bf16 — equal sizes would mean \
-                 the tiers are not physically distinct artifacts"
-            );
-
-            // ---- shared components (sc-14979) --------------------------------------------------
-            for component in ["text_encoder", "vae"] {
-                for tier in TIERS {
-                    let row = co_reqs
-                        .iter()
-                        .find(|d| {
-                            d["componentId"].as_str() == Some(component)
-                                && d["variant"]
-                                    .as_str()
-                                    .is_some_and(|v| v.eq_ignore_ascii_case(tier))
-                        })
-                        .unwrap_or_else(|| {
-                            panic!("{id} declares the shared {component} co-requisite for {tier}")
-                        });
-                    assert_eq!(
-                        row["repo"].as_str(),
-                        Some(COMPONENTS_REPO),
-                        "{id} {component}/{tier} resolves from the ONE shared components mirror — a \
-                         per-variant copy would restore the 105 GB six-variant install"
-                    );
-                    assert!(
-                        row["revision"].as_str().is_some_and(is_full_sha_revision),
-                        "{id} {component}/{tier} pins a full 40-hex revision"
-                    );
-                    assert_eq!(
-                        row["subdir"].as_str(),
-                        Some(format!("{tier}/{component}").as_str()),
-                        "{id} {component}/{tier} must address its exact component dir — without \
-                         `subdir` the whole components snapshot is staged and the engine is handed \
-                         the wrong directory"
-                    );
-                    let files: Vec<&str> = row["files"]
-                        .as_array()
-                        .unwrap_or_else(|| panic!("{id} {component}/{tier} declares files"))
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .collect();
-                    assert_eq!(
-                        files,
-                        vec![format!("{tier}/{component}/*")],
-                        "{id} {component}/{tier} fetches only its own tier's component subtree"
-                    );
-                }
-            }
-            // The component ids must be exactly what the mlx_mage descriptor advertises as
-            // `required_components`; a typo resolves to no row and fails the job at load.
-            let mut ids: Vec<&str> = co_reqs
-                .iter()
-                .filter_map(|d| d["componentId"].as_str())
-                .collect();
-            ids.sort_unstable();
-            ids.dedup();
-            assert_eq!(
-                ids,
-                vec!["text_encoder", "vae"],
-                "{id} co-requisites provision exactly the two components mlx_mage requires"
-            );
-        }
-    }
-
     /// sc-8444 (epic 8431) — Krea Realtime 14B's three download tiers must describe the REAL
     /// `SceneWorks/krea-realtime-14b-mlx` layout, file for file and byte for byte.
     ///
@@ -2449,8 +2273,23 @@ mod tests {
         ];
 
         let stripped = crate::jsonc::strip_jsonc_comments(embedded("builtin.models.jsonc"));
-        let manifest: serde_json::Value =
+        let raw_manifest: serde_json::Value =
             serde_json::from_str(&stripped).expect("builtin.models.jsonc parses as JSON");
+        let raw_downloads = raw_manifest["models"]
+            .as_array()
+            .expect("models array")
+            .iter()
+            .find(|model| model["id"].as_str() == Some("krea_realtime_14b"))
+            .expect("krea_realtime_14b present in raw builtin.models.jsonc")["downloads"]
+            .as_array()
+            .expect("raw downloads array");
+        for entry in raw_downloads {
+            assert!(entry["footprint"].get("residentMemoryBytes").is_none());
+            assert!(entry["footprint"].get("peakMemoryBytes").is_none());
+        }
+
+        let manifest =
+            builtin_manifest("builtin.models.jsonc").expect("builtin.models.jsonc parses");
         let model = manifest["models"]
             .as_array()
             .expect("models array")

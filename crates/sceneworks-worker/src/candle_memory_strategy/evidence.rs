@@ -47,6 +47,11 @@ pub(super) fn numeric_tier(engine_id: &str, tier: &str) -> Option<MemoryNumericT
         // by identity. Other families keep NVFP4 off the shared selector.
         "fp8r" if is_flux3(engine_id) => Some(Quant::Fp8Rowwise),
         "nvfp4" if is_flux3(engine_id) => Some(Quant::Nvfp4),
+        "fp8" | "nf4" | "int8-convrot"
+            if engine_id == sceneworks_core::image_request::ideogram46::ID =>
+        {
+            None
+        }
         _ => return None,
     };
     Some(MemoryNumericTier {

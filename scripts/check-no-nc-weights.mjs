@@ -634,6 +634,7 @@ async function inspectTauriConfigs(ncTokens) {
     "apps/desktop/tauri.conf.json",
     "apps/desktop/tauri.linux.conf.json",
     "apps/desktop/tauri.macos.conf.json",
+    "apps/desktop/tauri.windows.conf.json",
     "apps/desktop/updater.release.conf.json",
   ];
   const specs = [];

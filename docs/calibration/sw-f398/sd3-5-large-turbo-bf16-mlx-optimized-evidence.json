@@ -1,0 +1,243 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/sd3.5-large-turbo-mlx",
+        "resolvedRevision": "e9166f4632ec64f74d560be3ac778d346f89a364",
+        "variant": "bf16"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sd3-5-large-turbo-bf16-mlx-shared-ladder-v1",
+      "capturedAt": "2026-12-10T07:50:55Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:sd3-5-large-turbo-shared-ladder",
+        "blockers": [
+          "sc-22730 anchor capture measures exact per-phase memory, strategy identity and admission for the SD3.5 base routes; the formal warm/cancel/error lifecycle scenarios remain not_run because this run does not repeat the full promotion-quality and lifecycle certification suite"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 29259838406
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 29260169982
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 31035215622
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 35117275126
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 39012584234
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 195
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 66
+          },
+          {
+            "name": "negativeMutationRootMeanSquareErrorPer255",
+            "unit": "count",
+            "value": 69
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "sd3-5-large-turbo-mlx-bf16-1024-seed22730-step2-optimized",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-2ace943115feabc7cc1a",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/sd3.5-large-turbo-mlx@e9166f4632ec64f74d560be3ac778d346f89a364:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-449a836b2f9bfff37b04",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 29260169982,
+          "allocatorBytes": 29260171006,
+          "reclaimableBytes": 1024
+        },
+        "decode": {
+          "activeBytes": 35117275126,
+          "allocatorBytes": 35117275126,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 31035215622,
+          "allocatorBytes": 34930524730,
+          "reclaimableBytes": 3895309108
+        },
+        "overall": {
+          "activeBytes": 35117275126,
+          "allocatorBytes": 39012584234,
+          "reclaimableBytes": 3895309108
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 30735859712,
+        "decode": 36909875200,
+        "denoise": 36708548608,
+        "overall": 41003515904
+      },
+      "quality": {
+        "contract": "identical artifact, prompt, negative prompt, guidance, seed, geometry, steps and tier; selected SD3.5 rung versus unselected request",
+        "identicalInputs": true,
+        "maximumError": 0.023529411764705882,
+        "maximumErrorThreshold": 0.18823529411764706,
+        "meanError": 0.0007004806418817946,
+        "meanErrorThreshold": 0.01568627450980392,
+        "result": "passed",
+        "rootMeanSquareError": 0.001699289135853479,
+        "rootMeanSquareErrorThreshold": 0.03
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "a8c742a9c10009aa32c5d592899e4aad8c67df9a51f7ebcde1ab4b18e17065bc",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:60508b6f0fa9539705187fbfe9b69cfb1bbc5f0134789bcb051fb0a282c0240d",
+          "revision": "e7aa37ccb158da512412858025b387d5b2032f3e"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 41003515904,
+          "name": "exact_fit",
+          "predictedBytes": 41003515904,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-22730 anchor capture measures exact per-phase memory, strategy identity and admission for the SD3.5 base routes; the formal warm/cancel/error lifecycle scenarios remain not_run because this run does not repeat the full promotion-quality and lifecycle certification suite",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "sc-22730 anchor capture measures exact per-phase memory, strategy identity and admission for the SD3.5 base routes; the formal warm/cancel/error lifecycle scenarios remain not_run because this run does not repeat the full promotion-quality and lifecycle certification suite",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "sc-22730 anchor capture measures exact per-phase memory, strategy identity and admission for the SD3.5 base routes; the formal warm/cancel/error lifecycle scenarios remain not_run because this run does not repeat the full promotion-quality and lifecycle certification suite",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the MLX SD3.5 Large Turbo base-only text-to-image path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident",
+          "bounded_decode",
+          "bounded_attention"
+        ],
+        "parameters": {
+          "attentionChunkSize": 67108864,
+          "decodeOverlap": 128,
+          "decodeTileEdge": 512
+        },
+        "rung": "bounded_attention"
+      },
+      "sweep": {
+        "axes": [
+          {
+            "parameter": "attentionChunkSize",
+            "testedValues": [
+              67108864
+            ]
+          },
+          {
+            "parameter": "decodeOverlap",
+            "testedValues": [
+              128
+            ]
+          },
+          {
+            "parameter": "decodeTileEdge",
+            "testedValues": [
+              512
+            ]
+          }
+        ],
+        "cases": [
+          {
+            "parameters": {
+              "attentionChunkSize": 67108864,
+              "decodeOverlap": 128,
+              "decodeTileEdge": 512
+            },
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "anchorRegime": "optimized",
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "sd3_5_large_turbo",
+        "overlay": "none",
+        "provider": "sd3_5_large_turbo",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

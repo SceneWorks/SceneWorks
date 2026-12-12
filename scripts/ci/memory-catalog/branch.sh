@@ -64,6 +64,20 @@ REF_SHA="$(git rev-parse HEAD)"
 WORK_DIR="$(work_dir_unix)"
 WORK_DIR_NATIVE="$(native_path "$WORK_DIR")"
 
+if [[ "${ARTIFACT_ONLY:-false}" == true ]]; then
+  mkdir -p "$WORK_DIR"
+  {
+    echo "WORK_DIR=$WORK_DIR"
+    echo "WORK_DIR_NATIVE=$WORK_DIR_NATIVE"
+  } >> "$GITHUB_ENV"
+  {
+    echo "### ${CAMPAIGN} ${BACKEND} catalog evidence"
+    echo
+    printf 'Artifact-only capture from `%s` on `%s`.\n' "$REF_SHA" "$RUNNER_NAME"
+  } >> "$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
+
 # The identity every per-anchor commit is authored under. Local to this checkout.
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

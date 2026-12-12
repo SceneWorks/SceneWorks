@@ -23,33 +23,32 @@
 use super::*;
 use sceneworks_core::contracts::ExtraFields;
 use sceneworks_core::file_lock::FileLock;
-use sceneworks_core::training::body_losses::{
-    body_loss_combination_refusal, body_loss_settings, BodyLoss,
-};
+use sceneworks_core::training::body_losses::{body_loss_combination_refusal_resolved, BodyLoss};
 use sceneworks_core::training::depth_anchoring::{
-    depth_anchoring_combination_refusal, depth_anchoring_settings, x0_decoder_for_trainer,
+    depth_anchoring_combination_refusal_resolved, x0_decoder_for_trainer,
     DEPTH_ANCHORING_WEIGHT_KEY,
 };
 use sceneworks_core::training::face_losses::{
-    face_landmark_loss_settings, face_loss_combination_refusal, identity_loss_settings,
-    FACE_LANDMARK_LOSS_WEIGHT_KEY, IDENTITY_LOSS_WEIGHT_KEY,
+    face_loss_combination_refusal_resolved, FACE_LANDMARK_LOSS_WEIGHT_KEY, IDENTITY_LOSS_WEIGHT_KEY,
 };
 use sceneworks_core::training::latent_perceptual::{
-    latent_loss_combination_refusal, latent_loss_settings, latent_lpips_model_for_trainer,
-    LATENT_LPIPS, VAE_ANCHOR,
+    latent_loss_combination_refusal_resolved, latent_lpips_model_for_trainer, LATENT_LPIPS,
+    VAE_ANCHOR,
 };
 use sceneworks_core::training::{
-    parse_resolution_bucket_config, subject_mask_loss_weights, technique_value,
-    ResolutionBucketConfig, TrainingPlan, GRADIENT_NOISE_ETA_KEY, GRADIENT_NOISE_ETA_MAX,
-    GRADIENT_NOISE_GAMMA_DEFAULT, GRADIENT_NOISE_GAMMA_KEY, GRADIENT_NOISE_GAMMA_MAX,
-    RESOLUTION_BUCKETS_KEY, SUBJECT_MASK_LOSS_KEY, TRAINING_PLAN_VERSION, WEIGHT_NOISE_SIGMA_KEY,
-    WEIGHT_NOISE_SIGMA_MAX,
+    ResolutionBucketConfig, TrainingPlan, GRADIENT_NOISE_ETA_KEY, RESOLUTION_BUCKETS_KEY,
+    SUBJECT_MASK_LOSS_KEY, TRAINING_PLAN_VERSION, WEIGHT_NOISE_SIGMA_KEY,
+};
+#[cfg(all(test, native_lane))]
+use sceneworks_core::training::{
+    GRADIENT_NOISE_ETA_MAX, GRADIENT_NOISE_GAMMA_KEY, GRADIENT_NOISE_GAMMA_MAX,
 };
 use sceneworks_core::training_subject_masks::{
     lookup_subject_mask_for_image, read_subject_mask_index_at, subject_mask_relative_path,
     SubjectMaskLookup,
 };
 #[cfg(any(native_lane, test))]
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -60,9 +59,11 @@ use std::io::Write;
 // non-training default build doesn't carry an unused-import warning.
 #[cfg(native_lane)]
 use gen_core::{
-    CancelFlag, LoadSpec, LrSchedule, NetworkType, Precision, TrainingConfig, TrainingItem,
-    TrainingOutput, TrainingProgress, TrainingRequest, WeightsSource,
+    CancelFlag, LoadSpec, Precision, TrainingConfig, TrainingItem, TrainingOutput,
+    TrainingProgress, TrainingRequest, WeightsSource,
 };
+#[cfg(all(test, native_lane))]
+use gen_core::{LrSchedule, NetworkType};
 
 /// Model-less terminal witness. Uses the exact production config mapper and pure contracts;
 /// reads ONLY the frozen config JSON, never weights, tensors, registries or devices.
@@ -74,136 +75,10 @@ pub fn flux3_training_config_witness(plan: &TrainingPlan) -> Result<Value, Strin
     }
     #[cfg(native_lane)]
     {
-        use sceneworks_core::training::flux3::{BASE_ID, BASE_REPO, BASE_REVISION, KERNELS};
-        if plan.schema_version != 1
-            || plan.plan_version != TRAINING_PLAN_VERSION
-            || plan.target.family != "flux3"
-            || !KERNELS.contains(&plan.target.kernel.as_str())
-            || plan.target.base_model != BASE_ID
-            || plan.target.base_model_repo.as_deref() != Some(BASE_REPO)
-        {
-            return Err("witness requires the frozen dense base target".to_owned());
-        }
-        let base = Path::new(&plan.target.base_model_path);
-        if base.file_name().and_then(|v| v.to_str()) != Some(BASE_REVISION) {
-            return Err("witness requires the exact pinned base snapshot".to_owned());
-        }
-        let target =
-            sceneworks_core::training::flux3::target(plan.target.kernel == "flux3_klein_edit_lora");
-        sceneworks_core::training::flux3::validate(&target, &plan.config)
-            .map_err(|_| "witness config refused".to_owned())?;
-        crate::flux3_snapshot_member(base, &base.join("config.json"), false)?;
-        if std::fs::metadata(base.join("config.json"))
-            .map_err(|_| "witness config is unavailable".to_owned())?
-            .len()
-            > 1024 * 1024
-        {
-            return Err("witness config exceeds bound".to_owned());
-        }
-        // Pre-download PLANNING witness: config-only metadata (no header/tensor reads), bound to
-        // the catalog base model. Checkpoint identity is the post-download header resolution.
-        let cfg = gen_core_flux3::Flux3MetadataConfig::from_dir(base)
-            .and_then(|metadata| metadata.for_model(BASE_ID))
-            .map_err(|_| "witness config JSON refused".to_owned())?;
-        cfg.validate_supported()
-            .map_err(|_| "witness release format refused".to_owned())?;
-        gen_core_flux3::training::identity::validate_release_config(&cfg)
-            .map_err(|_| "witness requires canonical undistilled graph".to_owned())?;
-        let mut normalized = engine_training_config(plan).map_err(|error| error.to_string())?;
-        normalized.resume = false;
-        // Byte-identical to gen_core_flux3::training::identity::build; not a JS approximation.
-        let config_sha256 = format!(
-            "{:x}",
-            Sha256::digest(
-                format!(
-                    "{normalized:?}|trigger_words={:?}",
-                    plan.output.trigger_words
-                )
-                .as_bytes()
-            )
-        );
-        let targets =
-            gen_core_flux3::training::lora_targets(&cfg.dit, &normalized.lora_target_modules)
-                .map_err(|_| "witness factor selection refused".to_owned())?;
-        let mut factors = BTreeMap::new();
-        for target in targets {
-            factors.insert(
-                format!("{}.lora_A.weight", target.native),
-                vec![normalized.rank as usize, target.input],
-            );
-            factors.insert(
-                format!("{}.lora_B.weight", target.native),
-                vec![target.output, normalized.rank as usize],
-            );
-        }
-        let request = TrainingRequest {
-            items: plan
-                .dataset
-                .items
-                .iter()
-                .map(|item| TrainingItem {
-                    image_path: PathBuf::from(&item.image_path),
-                    caption: item.caption.clone(),
-                    control_image_path: item.control_image_path.as_ref().map(PathBuf::from),
-                    reference_image_paths: item
-                        .reference_image_paths
-                        .iter()
-                        .map(PathBuf::from)
-                        .collect(),
-                    subject_mask_path: None,
-                    model_options: Default::default(),
-                })
-                .collect(),
-            config: normalized.clone(),
-            output_dir: PathBuf::from(&plan.output.output_dir),
-            file_name: plan.output.file_name.clone(),
-            trigger_words: plan.output.trigger_words.clone(),
-            cancel: CancelFlag::new(),
-        };
-        let options = gen_core_flux3::training::options::TrainingOptions::parse(&request)
-            .map_err(|_| "witness source options refused".to_owned())?;
-        let backend = if cfg!(target_os = "macos") {
-            "mlx"
-        } else {
-            "candle-cuda"
-        };
-        let active_factor_keys: Vec<_> = factors
-            .keys()
-            .filter(|name| options.workflow.trains(name.as_str()))
-            .cloned()
-            .collect();
-        let configuration = json!({
-            "optimizer": "adamw",
-            "learning_rate": format!("{:?}", normalized.learning_rate),
-            "rank": normalized.rank.to_string(),
-            "alpha": format!("{:?}", normalized.alpha as f64),
-            "scaling": "alpha/rank",
-            "precision": options.precision.name(),
-            "backend": format!("{backend};os={};arch={}", std::env::consts::OS, std::env::consts::ARCH),
-            "scheduler": format!("{:?};warmup={};cycles={};power={}", options.scheduler, normalized.lr_warmup_steps, options.cycles, options.power),
-            "accumulation": normalized.gradient_accumulation.to_string(),
-            "accumulation_scaling": "loss/configured_N_before_backward; epoch-tail flush",
-            "rng": gen_core_flux3::training::rng::RNG_ALGORITHM,
-            "config_sha256": config_sha256
-        });
-        Ok(json!({
-            "formatVersion": 1,
-            "configSha256": config_sha256,
-            "configuration": configuration,
-            "factors": factors,
-            "activeFactorKeys": active_factor_keys,
-            "trainingReference": gen_core_flux3::training::TRAINING_REFERENCE_REVISION,
-            "rngAlgorithm": gen_core_flux3::training::rng::RNG_ALGORITHM,
-            "baseRepository": BASE_REPO,
-            "baseRevision": BASE_REVISION,
-            "rank": normalized.rank,
-            "alpha": normalized.alpha,
-            "learningRate": normalized.learning_rate,
-            "seed": normalized.seed,
-            "accumulation": normalized.gradient_accumulation,
-            "resolution": normalized.resolution,
-            "steps": normalized.steps
-        }))
+        sceneworks_core::training_engine::flux3_training_config_witness(
+            plan,
+            cfg!(all(not(target_os = "macos"), feature = "backend-candle")),
+        )
     }
 }
 
@@ -214,6 +89,7 @@ pub(crate) async fn run_lora_train_job(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    admission: crate::admission::training::TrainingExecutionAdmission,
 ) -> WorkerResult<()> {
     let plan = parse_plan(&job.payload)?;
     let dry_run = job
@@ -224,19 +100,79 @@ pub(crate) async fn run_lora_train_job(
     if dry_run {
         run_training_dry_run(api, settings, job, &plan).await
     } else {
-        run_training_execution(api, settings, job, &plan).await
+        run_training_execution_with_admission(api, settings, job, &plan, admission).await
     }
+}
+
+fn ltx_clip_preparation_for_job(
+    job: &JobSnapshot,
+) -> WorkerResult<Option<sceneworks_core::training::ltx_clip::ClipPreparation>> {
+    job.payload
+        .get(sceneworks_core::training::ltx_clip::PREPARATION_KEY)
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| {
+            WorkerError::InvalidPayload(format!("Invalid LTX-2.5 clip preparation plan: {error}"))
+        })
 }
 
 /// Deserialize the Rust-resolved plan stamped into the job payload at submit time
 /// (apps/rust-api training.rs). The plan round-trips through `TrainingPlan`, so a
 /// payload missing/garbling it is a hard error (never a silent no-op).
 pub(crate) fn parse_plan(payload: &JsonObject) -> WorkerResult<TrainingPlan> {
+    let facts = serde_json::to_value(
+        sceneworks_core::training::effective_training_targets_for_candle(!cfg!(
+            target_os = "macos"
+        )),
+    )
+    .expect("training catalog serializes");
+    let validation_view =
+        sceneworks_core::request_validation::trusted_training_plan_validation_view(payload);
+    sceneworks_core::training::validate(
+        "lora_train",
+        &validation_view,
+        facts.as_object().expect("catalog object"),
+    )
+    .map_err(WorkerError::Validation)?;
+
     let plan = payload.get("plan").ok_or_else(|| {
         WorkerError::InvalidPayload("Training job payload is missing a resolved plan.".to_owned())
     })?;
     serde_json::from_value(plan.clone())
         .map_err(|error| WorkerError::InvalidPayload(format!("Invalid training plan: {error}")))
+}
+
+/// Bind archived plans through the same catalog-backed portable policy as a submitted job.
+/// Callers with only a `TrainingPlan` (rank processes and pre-launch checks) reconstruct its
+/// envelope here, so native execution receives owner-resolved option facts once per preflight.
+fn resolved_plan_options(
+    plan: &TrainingPlan,
+) -> WorkerResult<sceneworks_core::resolved_options::TrainingExecutionOptions> {
+    let envelope = serde_json::json!({ "plan": plan });
+    let authored = envelope
+        .as_object()
+        .expect("training envelope is an object");
+    let control = plan.target.kernel == "krea_control";
+    let job_type = if control {
+        JobType::ControlTraining
+    } else {
+        JobType::LoraTrain
+    };
+    let facts = sceneworks_core::request_validation::facts_for_job(&job_type, authored);
+    let kind = if control {
+        "control_training"
+    } else {
+        "lora_train"
+    };
+    let validation_view =
+        sceneworks_core::request_validation::trusted_training_plan_validation_view(authored);
+    let resolved =
+        sceneworks_core::request_validation::resolve_request(kind, &validation_view, &facts)
+            .map_err(WorkerError::Validation)?;
+    // Bind from the original plan so the engine still receives the API-derived checkpoint path.
+    sceneworks_core::resolved_options::TrainingExecutionOptions::bind(authored, &resolved)
+        .map_err(WorkerError::InvalidPayload)
 }
 
 /// Validate a resolved plan the way the Python `validate_training_plan` does:
@@ -281,7 +217,16 @@ pub(crate) fn validate_training_plan(settings: &Settings, plan: &TrainingPlan) -
         return Err(WorkerError::InvalidPayload(message));
     }
     let mut missing = Vec::new();
-    for item in &plan.dataset.items {
+    for (index, item) in plan.dataset.items.iter().enumerate() {
+        if let Some(reason) = sceneworks_core::training::ideogram::item_caption_or_control_error(
+            &plan.target.kernel,
+            &item.caption,
+            item.control_image_path.is_some(),
+        ) {
+            return Err(WorkerError::InvalidPayload(format!(
+                "Training plan item {index}: {reason}"
+            )));
+        }
         let image_path = resolve_dataset_item_path(
             settings,
             &plan.dataset.root_path,
@@ -307,7 +252,11 @@ pub(crate) fn validate_training_plan(settings: &Settings, plan: &TrainingPlan) -
         // Resolve and validate the prepared-bundle contract here, but do not hash the source.
         // `preflight_training_run` materializes each distinct bundle exactly once into a private
         // verified snapshot and both dry-run validation and real training consume that snapshot.
-        resolve_prepared_bundle_contract(settings, &plan.dataset.root_path, &item.extra)?;
+        resolve_prepared_bundle_contract(
+            settings,
+            &plan.dataset.root_path,
+            &trainer_item_extra(plan, &item.extra),
+        )?;
     }
     if !missing.is_empty() {
         let preview = missing
@@ -329,6 +278,22 @@ struct PreparedBundleKey {
     source_path: PathBuf,
     expected_size: u64,
     expected_sha256: String,
+}
+
+/// SW-7508: the plan item's extras its trainer reads, by the list the plan builder applies
+/// ([`sceneworks_core::training::trainer_item_extra_keys_for`]). A retried or duplicated job copies
+/// its payload verbatim, so a plan built before the builder filtered still carries every extra, and
+/// FLUX.3 Klein refuses any per-item option.
+fn trainer_item_extra(plan: &TrainingPlan, extra: &ExtraFields) -> ExtraFields {
+    let keys = sceneworks_core::training::trainer_item_extra_keys_for(
+        &plan.target.kernel,
+        &plan.target.base_model,
+    );
+    extra
+        .iter()
+        .filter(|(key, _)| keys.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
 }
 
 #[derive(Clone, Debug)]
@@ -899,6 +864,10 @@ fn training_error_with_prepared_cleanup(error: WorkerError, cleanup: WorkerError
             code,
         },
         WorkerError::InvalidPayload(detail) => WorkerError::InvalidPayload(suffix(detail)),
+        WorkerError::AdmissionRefused(mut refusal) => {
+            refusal.message = suffix(refusal.message);
+            WorkerError::AdmissionRefused(refusal)
+        }
         WorkerError::ExternalLibraryUnavailable(detail) => {
             WorkerError::ExternalLibraryUnavailable(suffix(detail))
         }
@@ -914,12 +883,11 @@ pub(crate) fn finish_prepared_input_operation<T>(
     operation: WorkerResult<T>,
     prepared_inputs: PreparedTrainingInputs,
 ) -> WorkerResult<T> {
-    match (operation, prepared_inputs.close()) {
-        (Ok(value), Ok(())) => Ok(value),
-        (Ok(_), Err(cleanup)) => Err(cleanup),
-        (Err(error), Ok(())) => Err(error),
-        (Err(error), Err(cleanup)) => Err(training_error_with_prepared_cleanup(error, cleanup)),
-    }
+    crate::combine_outcomes(
+        operation,
+        prepared_inputs.close(),
+        training_error_with_prepared_cleanup,
+    )
 }
 
 /// A fully mapped, weights-free training request. Both dry-run and real execution obtain this from
@@ -983,12 +951,18 @@ fn preflight_training_run_with_inputs(
     #[cfg(native_lane)]
     {
         validate_training_plan(settings, plan)?;
-        let engine_id = validate_training_target_config(plan)?;
-        let request =
-            match training_request_from_plan(settings, plan, &mut prepared_inputs, masks_pending) {
-                Ok(request) => request,
-                Err(error) => return finish_prepared_input_operation(Err(error), prepared_inputs),
-            };
+        let options = resolved_plan_options(plan)?;
+        let engine_id = validate_training_target_config_resolved(plan, &options)?;
+        let request = match training_request_from_plan_resolved(
+            settings,
+            plan,
+            &mut prepared_inputs,
+            masks_pending,
+            &options,
+        ) {
+            Ok(request) => request,
+            Err(error) => return finish_prepared_input_operation(Err(error), prepared_inputs),
+        };
         if let Err(error) = validate_weights_free_training_request(plan, engine_id, &request) {
             drop(request);
             return finish_prepared_input_operation(Err(error), prepared_inputs);
@@ -1002,8 +976,9 @@ fn preflight_training_run_with_inputs(
     #[cfg(not(native_lane))]
     {
         validate_training_plan(settings, plan)?;
-        validate_training_target_config(plan)?;
-        preflight_subject_mask_paths(settings, plan, masks_pending)?;
+        let options = resolved_plan_options(plan)?;
+        validate_training_target_config_resolved(plan, &options)?;
+        preflight_subject_mask_paths_resolved(settings, plan, masks_pending, &options)?;
         // This build cannot construct a typed engine request, but it still verifies each stored
         // prepared-bundle receipt exactly once before accepting a dry-run plan.
         let operation = (|| {
@@ -1011,7 +986,7 @@ fn preflight_training_run_with_inputs(
                 prepared_inputs.resolve_model_options(
                     settings,
                     &plan.dataset.root_path,
-                    &item.extra,
+                    &trainer_item_extra(plan, &item.extra),
                 )?;
             }
             Ok(())
@@ -1140,33 +1115,27 @@ async fn preflight_training_run_async_using(
     }
 }
 
+#[cfg(test)]
 fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static str> {
-    let advanced = &plan.config.advanced;
-    for key in [
-        "networkType",
-        "lrScheduler",
-        "timestepType",
-        "timestepBias",
-        "lossType",
-        "mixedPrecision",
-    ] {
-        preflight_string(advanced, key, "")?;
+    let options = test_plan_options(plan)?;
+    validate_training_target_config_resolved(plan, &options)
+}
+
+fn validate_training_target_config_resolved(
+    plan: &TrainingPlan,
+    options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
+) -> WorkerResult<&'static str> {
+    let common = &options.common;
+    if plan.target.base_model == "ltx_2_5" && common.gradient_checkpointing {
+        return Err(WorkerError::InvalidPayload(
+            "LTX-2.5 audio/video training does not implement whole-block gradient checkpointing."
+                .to_owned(),
+        ));
     }
-    for key in [
-        "gradientCheckpointing",
-        "resume",
-        "cacheLatents",
-        "cacheTextEmbeddings",
-    ] {
-        preflight_bool(advanced, key, false)?;
-    }
-    for key in ["lrWarmupSteps", "sampleEvery", "sampleSteps", "sampleCount"] {
-        preflight_u32(advanced, key, 0)?;
-    }
-    for key in ["weightDecay", "sampleGuidanceScale"] {
-        preflight_f32(advanced, key, 0.0)?;
-    }
-    preflight_i32(advanced, "decomposeFactor", -1)?;
+    let ltx_workflow = options
+        .ltx_workflow
+        .as_ref()
+        .map(|field| field.value.as_str());
     // Keep the f64 JSON contract and native f32 execution boundary explicit: values
     // that would overflow or underflow during conversion refuse before a request is built.
     sceneworks_core::training::training_alpha_f32(&plan.config.alpha)
@@ -1184,6 +1153,42 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
         sceneworks_core::training::validate_training_config_for_target(&target, &plan.config)
             .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
     }
+    use sceneworks_core::training::ideogram;
+    let is_ideogram_training = ideogram::KERNELS.contains(&plan.target.kernel.as_str());
+    if is_ideogram_training != (plan.target.base_model == ideogram::BASE_ID) {
+        return Err(WorkerError::InvalidPayload(
+            "Ideogram 4.6 LoRA training requires the Ideogram 4.6 Dev base and target.".to_owned(),
+        ));
+    }
+    if is_ideogram_training {
+        let target = ideogram::target(plan.target.kernel == ideogram::EDIT_KERNEL);
+        if plan.target.base_model_repo != target.base_model_repo
+            || plan.target.target_id != target.id
+            || plan.target.family != target.family
+            || plan.target.modality != target.modality
+            || plan.target.output_kind != target.output_kind
+        {
+            return Err(WorkerError::InvalidPayload(
+                "Ideogram 4.6 training requires its matching LoRA target and publisher base."
+                    .to_owned(),
+            ));
+        }
+        sceneworks_core::training::validate_training_config_for_target(&target, &plan.config)
+            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    }
+    if plan.target.kernel == "moss_image_lora" {
+        let target = sceneworks_core::training::builtin_training_targets()
+            .targets
+            .into_iter()
+            .find(|target| {
+                target.kernel == plan.target.kernel && target.base_model == plan.target.base_model
+            })
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload("MOSS training target is not registered.".to_owned())
+            })?;
+        sceneworks_core::training::validate_training_config_for_target(&target, &plan.config)
+            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    }
     let engine_id = engine_trainer_id_for(&plan.target.kernel, &plan.target.base_model)
         .ok_or_else(|| {
             WorkerError::InvalidPayload(format!(
@@ -1196,15 +1201,12 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
             "Native trainer '{engine_id}' is not registered in this worker runtime."
         ))
     })?;
-    let advanced = &plan.config.advanced;
     if plan.target.kernel == "moss_image_lora" {
         sceneworks_core::training::moss_training_seed(plan.config.seed)
             .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
-        sceneworks_core::training::validate_moss_training_field_shapes(advanced)
-            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
     }
     let base_model = plan.target.base_model.as_str();
-    let network_type = preflight_string(advanced, "networkType", "lora")?.to_ascii_lowercase();
+    let network_type = common.network_type.to_ascii_lowercase();
     let supported = match network_type.as_str() {
         "lora" => descriptor.supports_lora,
         "lokr" => descriptor.supports_lokr,
@@ -1221,7 +1223,7 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
     // Epic 2123 weight noising (sc-24826): perturbs adapter factors only, so it is refused for a
     // full base fine-tune (E5), and refused for any trainer whose descriptor does not declare it
     // (E3) — before any load, on both the dry and the real path.
-    let weight_noise_sigma = preflight_weight_noise_sigma(advanced)?;
+    let weight_noise_sigma = common.weight_noise_sigma;
     if weight_noise_sigma > 0.0 {
         if network_type == "full" {
             return Err(WorkerError::InvalidPayload(format!(
@@ -1240,18 +1242,7 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
     // Epic 2123 gradient noise (sc-24827): same contract — adapter gradients only (refused for a
     // full base fine-tune, E5) and only on a trainer that declares it (E3). Gamma is read strictly
     // even while eta is off, so a malformed value never silently maps to the default.
-    let gradient_noise_eta = preflight_bounded_f64(
-        advanced,
-        GRADIENT_NOISE_ETA_KEY,
-        GRADIENT_NOISE_ETA_MAX,
-        0.0,
-    )?;
-    preflight_bounded_f64(
-        advanced,
-        GRADIENT_NOISE_GAMMA_KEY,
-        GRADIENT_NOISE_GAMMA_MAX,
-        GRADIENT_NOISE_GAMMA_DEFAULT,
-    )?;
+    let gradient_noise_eta = common.gradient_noise_eta;
     if gradient_noise_eta > 0.0 {
         if network_type == "full" {
             return Err(WorkerError::InvalidPayload(format!(
@@ -1272,9 +1263,7 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
     // family has no cataloged tiny x0 decoder — before any load, on both the dry and the real path.
     // Whether the auxiliary weights are installed is checked where the request is built
     // (`apply_depth_anchoring`), which has the data dir.
-    let depth = depth_anchoring_settings(advanced)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
-    if depth.is_some() {
+    if options.depth_anchoring.is_some() {
         if !descriptor.techniques.depth_anchoring {
             return Err(WorkerError::InvalidPayload(format!(
                 "Native trainer '{engine_id}' does not support depth anchoring \
@@ -1287,7 +1276,11 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
                  ({DEPTH_ANCHORING_WEIGHT_KEY})."
             )));
         }
-        if let Some(reason) = depth_anchoring_combination_refusal(base_model, &plan.config) {
+        if let Some(reason) = depth_anchoring_combination_refusal_resolved(
+            base_model,
+            common.full_finetune,
+            ltx_workflow,
+        ) {
             return Err(combination_refused(DEPTH_ANCHORING_WEIGHT_KEY, reason));
         }
     }
@@ -1297,8 +1290,7 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
     // cataloged tiny x0 decoder, or whose frozen model is not cataloged — before any load, on both
     // the dry and the real path. Installation is checked where the request is built
     // (`apply_body_losses`).
-    let body = body_loss_settings(advanced)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    let body = &options.body_losses;
     for loss in BodyLoss::ALL {
         if body.schedule(loss).is_none() {
             continue;
@@ -1327,7 +1319,9 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
                 loss.label()
             )));
         }
-        if let Some(reason) = body_loss_combination_refusal(base_model, &plan.config) {
+        if let Some(reason) =
+            body_loss_combination_refusal_resolved(base_model, common.full_finetune, ltx_workflow)
+        {
             return Err(combination_refused(&key, reason));
         }
     }
@@ -1335,10 +1329,8 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
     // same decoded-x0 path as depth anchoring, so they are refused the same way — strictly parsed
     // (the API's parser), refused for a trainer that does not declare them (E3) or whose latent
     // family has no cataloged tiny x0 decoder. Installation is checked by `apply_face_losses`.
-    let identity = identity_loss_settings(advanced)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
-    let landmark = face_landmark_loss_settings(advanced)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    let identity = &options.identity_loss;
+    let landmark = &options.face_landmark_loss;
     for (enabled, declared, name, label, key) in [
         (
             identity.is_some(),
@@ -1368,7 +1360,12 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
                 "Native trainer '{engine_id}' has no x0 decoder for {name} ({key})."
             )));
         }
-        if let Some(reason) = face_loss_combination_refusal(base_model, &plan.config, label) {
+        if let Some(reason) = face_loss_combination_refusal_resolved(
+            base_model,
+            common.full_finetune,
+            ltx_workflow,
+            label,
+        ) {
             return Err(combination_refused(key, reason));
         }
     }
@@ -1376,15 +1373,13 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
     // refused for a trainer whose descriptor does not declare the technique (E3), and — VAE anchor
     // — for a family with no cataloged tiny x0 decoder / — E-LatentLPIPS — for a family with no
     // published weights. Installed weights are checked in `apply_latent_perceptual`.
-    preflight_latent_perceptual(plan, engine_id, &descriptor.techniques)?;
+    preflight_latent_perceptual(plan, engine_id, &descriptor.techniques, options)?;
 
     // Epic 2123 multi-resolution buckets (sc-2127): a malformed list is a typed payload error (never
     // a silent single-resolution run), and a trainer whose descriptor does not declare bucket support
     // refuses it (E3) — before any load, on both the dry and the real path.
-    let buckets = parse_resolution_bucket_config(advanced).map_err(|message| {
-        WorkerError::InvalidPayload(format!("Training config field {message}"))
-    })?;
-    if matches!(&buckets, Some(ResolutionBucketConfig::AspectRatio(_)))
+    let buckets = &options.buckets;
+    if matches!(buckets, Some(ResolutionBucketConfig::AspectRatio(_)))
         && plan.target.kernel != "moss_image_lora"
     {
         return Err(WorkerError::InvalidPayload(
@@ -1403,11 +1398,7 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
     // submit time (one shared reader), and a trainer whose descriptor does not declare the
     // technique is refused before any load (E3). Per-image mask coverage is checked by
     // `preflight_subject_mask_paths`, which needs the dataset on disk.
-    if subject_mask_loss_weights(advanced)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?
-        .is_some()
-        && !descriptor.techniques.subject_mask_loss
-    {
+    if options.subject_mask_loss_weights.is_some() && !descriptor.techniques.subject_mask_loss {
         return Err(WorkerError::InvalidPayload(format!(
             "Native trainer '{engine_id}' does not support subject-masked loss \
              ({SUBJECT_MASK_LOSS_KEY})."
@@ -1420,29 +1411,25 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
     let kernel = plan.target.kernel.as_str();
     if !matches!(
         kernel,
-        "anima_lora" | "kolors_lora" | "sd3_lora" | "mage_flow_lora" | "wan_lora" | "wan_moe_lora"
+        "anima_lora" | "kolors_lora" | "sd3_lora" | "wan_lora" | "wan_moe_lora"
     ) {
         return Ok(engine_id);
     }
-    let dtype = preflight_string(advanced, "mixedPrecision", "bf16")?.to_ascii_lowercase();
+    let dtype = common.train_dtype.to_ascii_lowercase();
     if !matches!(dtype.as_str(), "bf16" | "f32") {
         return Err(WorkerError::InvalidPayload(format!(
             "Candle trainer '{engine_id}' supports mixedPrecision bf16 or f32, not '{dtype}'."
         )));
     }
-    let checkpointing = preflight_bool(advanced, "gradientCheckpointing", false)?;
-    let resume = preflight_bool(advanced, "resume", false)?;
-    let sample_every = preflight_u32(advanced, "sampleEvery", 0)?;
+    let checkpointing = common.gradient_checkpointing;
+    let resume = common.resume;
+    let sample_every = common.sample_every;
     if resume {
         return Err(WorkerError::InvalidPayload(format!(
             "Candle trainer '{engine_id}' does not support resume."
         )));
     }
-    if matches!(
-        kernel,
-        "anima_lora" | "kolors_lora" | "sd3_lora" | "mage_flow_lora"
-    ) && checkpointing
-    {
+    if matches!(kernel, "anima_lora" | "kolors_lora" | "sd3_lora") && checkpointing {
         return Err(WorkerError::InvalidPayload(format!(
             "Candle trainer '{engine_id}' does not support gradient checkpointing."
         )));
@@ -1458,20 +1445,27 @@ fn validate_training_target_config(plan: &TrainingPlan) -> WorkerResult<&'static
             "Candle Anima training requires mixedPrecision=bf16.".to_owned(),
         ));
     }
-    if kernel == "mage_flow_lora" && network_type == "full" && dtype != "f32" {
-        return Err(WorkerError::InvalidPayload(
-            "Candle Mage full base fine-tuning requires mixedPrecision=f32.".to_owned(),
-        ));
-    }
     Ok(engine_id)
 }
 
-#[cfg(native_lane)]
+#[cfg(all(native_lane, test))]
 fn training_request_from_plan(
     settings: &Settings,
     plan: &TrainingPlan,
     prepared_inputs: &mut PreparedTrainingInputs,
     masks_pending: bool,
+) -> WorkerResult<TrainingRequest> {
+    let options = test_plan_options(plan)?;
+    training_request_from_plan_resolved(settings, plan, prepared_inputs, masks_pending, &options)
+}
+
+#[cfg(native_lane)]
+fn training_request_from_plan_resolved(
+    settings: &Settings,
+    plan: &TrainingPlan,
+    prepared_inputs: &mut PreparedTrainingInputs,
+    masks_pending: bool,
+    options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
 ) -> WorkerResult<TrainingRequest> {
     let moss_seed = if plan.target.kernel == "moss_image_lora" {
         Some(
@@ -1504,9 +1498,13 @@ fn training_request_from_plan(
             .collect::<WorkerResult<Vec<_>>>()?;
         return Ok(TrainingRequest {
             items,
-            config: crate::iris_task_training::shape_task_config(
-                finalize_training_config(map_training_config(&plan.config)?, plan),
+            config: crate::iris_task_training::shape_task_config_resolved(
+                finalize_training_config(
+                    map_training_config_resolved(&plan.config, options)?,
+                    plan,
+                ),
                 objective,
+                &options.model_options_wire,
             ),
             output_dir: resolve_training_output_dir(
                 settings,
@@ -1520,7 +1518,7 @@ fn training_request_from_plan(
     }
     // Subject-masked loss (sc-24828): one mask path per item when on (refused here, naming the
     // images, when any lacks a non-empty mask); `None` keeps every item mask-free.
-    let mask_paths = preflight_subject_mask_paths(settings, plan, masks_pending)?;
+    let mask_paths = preflight_subject_mask_paths_resolved(settings, plan, masks_pending, options)?;
     let items = plan
         .dataset
         .items
@@ -1551,7 +1549,7 @@ fn training_request_from_plan(
                 model_options: prepared_inputs.resolve_model_options(
                     settings,
                     &plan.dataset.root_path,
-                    &item.extra,
+                    &trainer_item_extra(plan, &item.extra),
                 )?,
                 // Instruction-edit pairs (sc-24161): the ORDERED references resolve under the
                 // dataset root exactly like the target image, in plan order — the engine numbers
@@ -1571,7 +1569,7 @@ fn training_request_from_plan(
             })
         })
         .collect::<WorkerResult<Vec<_>>>()?;
-    let mut config = engine_training_config(plan)?;
+    let mut config = engine_training_config_resolved(plan, options)?;
     if let Some(seed) = moss_seed {
         config.seed = seed;
         match settings.requested_gpu_memory_limit()? {
@@ -1585,27 +1583,32 @@ fn training_request_from_plan(
             }
         }
     }
-    apply_depth_anchoring(settings, plan, &mut config)?;
-    apply_body_losses(settings, plan, &mut config)?;
-    apply_face_losses(settings, plan, &mut config)?;
-    apply_latent_perceptual(settings, plan, &mut config)?;
-    apply_training_adapter(settings, plan, &mut config)?;
+    apply_depth_anchoring_resolved(settings, plan, &mut config, options)?;
+    apply_body_losses_resolved(settings, plan, &mut config, options)?;
+    apply_face_losses_resolved(settings, plan, &mut config, options)?;
+    apply_latent_perceptual_resolved(settings, plan, &mut config, options)?;
+    apply_training_adapter_resolved(settings, &mut config, options)?;
     // The weights were validated by `validate_training_target_config` (same reader), so a
     // malformed value is already refused; this propagates rather than defaulting regardless.
-    config.subject_mask_loss = subject_mask_loss_weights(&plan.config.advanced)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?
+    config.subject_mask_loss = options
+        .subject_mask_loss_weights
         .map(|(background, subject)| gen_core::SubjectMaskLoss {
             background_weight: background as f32,
             subject_weight: subject as f32,
         });
+    let output_dir =
+        resolve_training_output_dir(settings, &plan.output.output_dir, "Training outputDir")?;
+    // A resume keeps the optimizer-state precision its saved state was written with (SW-7507).
+    sceneworks_core::training_engine::keep_saved_optimizer_precision(
+        &mut config,
+        &output_dir,
+        &plan.output.file_name,
+    )
+    .map_err(WorkerError::InvalidPayload)?;
     Ok(TrainingRequest {
         items,
         config,
-        output_dir: resolve_training_output_dir(
-            settings,
-            &plan.output.output_dir,
-            "Training outputDir",
-        )?,
+        output_dir,
         file_name: plan.output.file_name.clone(),
         trigger_words: plan.output.trigger_words.clone(),
         cancel: CancelFlag::new(),
@@ -1624,15 +1627,18 @@ fn trainer_validate_error(engine_id: &str, error: gen_core::Error) -> WorkerErro
     match error {
         gen_core::Error::Unsupported(_)
         | gen_core::Error::GeometryRefused { .. }
-        | gen_core::Error::Msg(_) => {
+        | gen_core::Error::WholeJobWorkRefused(_)
+        | gen_core::Error::Msg(_) => crate::provider_error(error, |error| {
             WorkerError::InvalidPayload(format!("{engine_id} trainer rejected the plan: {error}"))
-        }
+        }),
         gen_core::Error::Backend(_)
         | gen_core::Error::MissingTensor(_)
-        | gen_core::Error::Io(_) => {
-            WorkerError::Engine(format!("{engine_id} trainer load failed: {error}"))
+        | gen_core::Error::Io(_)
+        | gen_core::Error::ProviderPoisoned(_) => {
+            crate::generation_error(&format!("{engine_id} trainer load failed"), error)
         }
-        gen_core::Error::Canceled => WorkerError::Engine(format!("training failed: {error}")),
+        gen_core::Error::ProcessPoisoned(detail) => WorkerError::ProcessPoisoned(detail),
+        gen_core::Error::Canceled => crate::generation_error("training failed", error),
     }
 }
 
@@ -1648,51 +1654,58 @@ fn validate_weights_free_training_request(
         ))
     })?;
     if engine_id == "flux3_klein_base" {
-        gen_core_flux3::training::options::TrainingOptions::parse(request)
-            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+        gen_core_flux3::training::options::TrainingOptions::parse(request).map_err(|error| {
+            crate::provider_error(error, |error| {
+                WorkerError::InvalidPayload(error.to_string())
+            })
+        })?;
     }
     gen_core_train::validate_control_request(&descriptor, request).map_err(|error| {
-        WorkerError::InvalidPayload(format!("{engine_id} trainer rejected the plan: {error}"))
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!("{engine_id} trainer rejected the plan: {error}"))
+        })
     })?;
     gen_core_train::validate_full_finetune_request(&descriptor, request).map_err(|error| {
-        WorkerError::InvalidPayload(format!("{engine_id} trainer rejected the plan: {error}"))
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!("{engine_id} trainer rejected the plan: {error}"))
+        })
     })?;
     // Epic 2123: the engine's own technique floor over the fully mapped request (weight / gradient
     // noise, schedule shape, declared support, aux model directories present), so the worker
     // refuses exactly what the trainer would — before any model load.
     gen_core_train::validate_training_techniques(&descriptor, request).map_err(|error| {
-        WorkerError::InvalidPayload(format!("{engine_id} trainer rejected the plan: {error}"))
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!("{engine_id} trainer rejected the plan: {error}"))
+        })
     })?;
     // Instruction-edit pairs (sc-24161): a trainer that cannot take references refuses an edit
     // dataset typed, and an edit trainer refuses mixed/over-cap/control+edit items — before load.
     gen_core_train::validate_edit_request(&descriptor, request).map_err(|error| {
-        WorkerError::InvalidPayload(format!("{engine_id} trainer rejected the plan: {error}"))
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!("{engine_id} trainer rejected the plan: {error}"))
+        })
     })?;
 
     if plan.target.base_model == "ltx_2_5" {
-        #[cfg(target_os = "macos")]
-        mlx_gen_ltx::training::validate_ltx25_training_request(request).map_err(|error| {
-            WorkerError::InvalidPayload(format!(
-                "{engine_id} trainer rejected the LTX-2.5 plan before model load: {error}"
-            ))
-        })?;
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-        candle_gen_ltx::training::validate_ltx25_training_request(request).map_err(|error| {
-            WorkerError::InvalidPayload(format!(
-                "{engine_id} trainer rejected the LTX-2.5 plan before model load: {error}"
-            ))
-        })?;
+        crate::inference_runtime::validate_ltx25_training_request(engine_id, request)?;
     }
 
     validate_new_family_request(plan, engine_id, request)?;
     Ok(())
 }
 
-/// Validate the exact weights-free contract shared by the new native families. The common flow
-/// parser comes directly from the pinned `candle-gen` crate, including optimizer aliases and
-/// normalized timestep-bias/loss aliases. SD3 deliberately extends only the timestep-type set with
-/// `default`/`logit_normal`; all other flow families use the shared four-value set. This runs for
-/// both MLX and Candle before their backend-specific load path.
+/// Normalize a free-form training config string through the linked runtime bundle's shared
+/// training vocabulary helper (macOS MLX or Candle CUDA).
+#[cfg(native_lane)]
+fn normalize_training_cfg(value: &str) -> String {
+    crate::inference_runtime::normalize_training_cfg(value)
+}
+
+/// Validate the exact weights-free contract shared by the new native families through the linked
+/// runtime bundle's shared training validator (`runtime_macos::media::train::vocab` on macOS,
+/// `runtime_cuda::media::train::flow_match` on CUDA). SD3 deliberately extends only the
+/// timestep-type set with `default`/`logit_normal`; all other flow families use the shared
+/// four-value set.
 #[cfg(native_lane)]
 fn validate_new_family_request(
     plan: &TrainingPlan,
@@ -1701,19 +1714,12 @@ fn validate_new_family_request(
 ) -> WorkerResult<()> {
     if !matches!(
         plan.target.kernel.as_str(),
-        "anima_lora" | "kolors_lora" | "sd3_lora" | "mage_flow_lora" | "wan_lora" | "wan_moe_lora"
+        "anima_lora" | "kolors_lora" | "sd3_lora" | "wan_lora" | "wan_moe_lora"
     ) {
         return Ok(());
     }
-    for (key, default) in [
-        ("timestepType", "sigmoid"),
-        ("timestepBias", "balanced"),
-        ("lossType", "mse"),
-    ] {
-        // `map_training_config` intentionally defaults absent/blank legacy values. A present value
-        // of the wrong JSON type is not legacy absence and must not be silently collapsed.
-        preflight_string(&plan.config.advanced, key, default)?;
-    }
+    // The owner-resolved training options were bound before this engine request was built.
+    // Present wrong-type values are refused at that boundary, including legacy plans.
     if request
         .items
         .iter()
@@ -1725,9 +1731,9 @@ fn validate_new_family_request(
     }
 
     if plan.target.kernel == "kolors_lora" {
-        let timestep = candle_gen::train::flow_match::normalize_cfg(&request.config.timestep_type);
-        let bias = candle_gen::train::flow_match::normalize_cfg(&request.config.timestep_bias);
-        let loss = candle_gen::train::flow_match::normalize_cfg(&request.config.loss_type);
+        let timestep = normalize_training_cfg(&request.config.timestep_type);
+        let bias = normalize_training_cfg(&request.config.timestep_bias);
+        let loss = normalize_training_cfg(&request.config.loss_type);
         if timestep != "sigmoid" || bias != "high_noise" || !matches!(loss.as_str(), "mse" | "l2") {
             return Err(WorkerError::InvalidPayload(format!(
                 "Native trainer '{engine_id}' uses its fixed sigmoid/high_noise DDPM schedule and \
@@ -1746,8 +1752,7 @@ fn validate_new_family_request(
         normalized.config.rank = 1;
     }
     if plan.target.kernel == "sd3_lora" {
-        let timestep =
-            candle_gen::train::flow_match::normalize_cfg(&normalized.config.timestep_type);
+        let timestep = normalize_training_cfg(&normalized.config.timestep_type);
         if !matches!(
             timestep.as_str(),
             "default" | "logit_normal" | "sigmoid" | "linear" | "uniform" | "weighted"
@@ -1761,89 +1766,38 @@ fn validate_new_family_request(
         // SD3's two intentional extensions onto a common value only after validating the original.
         normalized.config.timestep_type = "sigmoid".to_owned();
     }
-    candle_gen::train::flow_match::validate_flow_match_request(
-        &normalized,
-        &format!("{engine_id} trainer"),
-    )
-    .map_err(|error| WorkerError::InvalidPayload(error.to_string()))
+    let label = format!("{engine_id} trainer");
+    crate::inference_runtime::validate_new_family_training_request(&label, &normalized)
 }
 
+#[cfg(all(test, native_lane))]
 fn preflight_string(advanced: &JsonObject, key: &str, default: &str) -> WorkerResult<String> {
-    match advanced.get(key) {
-        None => Ok(default.to_owned()),
-        Some(Value::String(value)) if !value.trim().is_empty() => Ok(value.trim().to_owned()),
-        Some(Value::String(_)) => Ok(default.to_owned()),
-        Some(_) => Err(WorkerError::InvalidPayload(format!(
-            "Training config field '{key}' must be a string."
-        ))),
-    }
+    sceneworks_core::training::preflight_string(advanced, key, default)
+        .map_err(|error| WorkerError::InvalidPayload(error.detail))
 }
 
+#[cfg(all(test, native_lane))]
 fn preflight_bool(advanced: &JsonObject, key: &str, default: bool) -> WorkerResult<bool> {
-    match advanced.get(key) {
-        None => Ok(default),
-        Some(Value::Bool(value)) => Ok(*value),
-        Some(Value::String(value)) if value.trim().eq_ignore_ascii_case("true") => Ok(true),
-        Some(Value::String(value)) if value.trim().eq_ignore_ascii_case("false") => Ok(false),
-        Some(_) => Err(WorkerError::InvalidPayload(format!(
-            "Training config field '{key}' must be a boolean."
-        ))),
-    }
+    sceneworks_core::training::preflight_bool(advanced, key, default)
+        .map_err(|error| WorkerError::InvalidPayload(error.detail))
 }
 
+#[cfg(all(test, native_lane))]
 fn preflight_u32(advanced: &JsonObject, key: &str, default: u32) -> WorkerResult<u32> {
-    match advanced.get(key) {
-        None => Ok(default),
-        Some(Value::Number(value)) => value
-            .as_u64()
-            .and_then(|value| u32::try_from(value).ok())
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(format!(
-                    "Training config field '{key}' must be a non-negative integer."
-                ))
-            }),
-        Some(Value::String(value)) => value.trim().parse::<u32>().map_err(|_| {
-            WorkerError::InvalidPayload(format!(
-                "Training config field '{key}' must be a non-negative integer."
-            ))
-        }),
-        Some(_) => Err(WorkerError::InvalidPayload(format!(
-            "Training config field '{key}' must be a non-negative integer."
-        ))),
-    }
+    sceneworks_core::training::preflight_u32(advanced, key, default)
+        .map_err(|error| WorkerError::InvalidPayload(error.detail))
 }
 
+#[cfg(all(test, native_lane))]
 fn preflight_f32(advanced: &JsonObject, key: &str, default: f32) -> WorkerResult<f32> {
-    let Some(value) = advanced.get(key) else {
-        return Ok(default);
-    };
-    let value = value
-        .as_f64()
-        .or_else(|| value.as_str()?.trim().parse::<f64>().ok());
-    value
-        .filter(|value| value.is_finite())
-        .and_then(|value| {
-            let converted = value as f32;
-            (converted.is_finite() && (value == 0.0 || converted != 0.0)).then_some(converted)
-        })
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(format!(
-                "Training config field '{key}' must be a finite f32 number."
-            ))
-        })
+    sceneworks_core::training::preflight_f32(advanced, key, default)
+        .map_err(|error| WorkerError::InvalidPayload(error.detail))
 }
 
+#[cfg(all(test, native_lane))]
 fn preflight_i32(advanced: &JsonObject, key: &str, default: i32) -> WorkerResult<i32> {
-    let Some(value) = advanced.get(key) else {
-        return Ok(default);
-    };
-    sceneworks_core::payload_util::json_integer(value)
-        .and_then(|value| i32::try_from(value).ok())
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(format!(
-                "Training config field '{key}' must be a signed 32-bit integer."
-            ))
-        })
+    sceneworks_core::training::preflight_i32(advanced, key, default)
+        .map_err(|error| WorkerError::InvalidPayload(error.detail))
 }
 
 /// Epic 2123 depth anchoring (sc-2125): map the strictly parsed `advanced.depthAnchoring*` keys onto
@@ -1855,16 +1809,15 @@ fn preflight_i32(advanced: &JsonObject, key: &str, default: i32) -> WorkerResult
 /// install; nothing is downloaded mid-job. Off (the default) leaves the config untouched, so a
 /// legacy plan maps exactly as before.
 #[cfg(native_lane)]
-fn apply_depth_anchoring(
+fn apply_depth_anchoring_resolved(
     settings: &Settings,
     plan: &TrainingPlan,
     config: &mut TrainingConfig,
+    options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
 ) -> WorkerResult<()> {
     use sceneworks_core::training::depth_anchoring::depth_anything_v2_model;
 
-    let Some(depth) = depth_anchoring_settings(&plan.config.advanced)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?
-    else {
+    let Some(depth) = &options.depth_anchoring else {
         return Ok(());
     };
     let engine_id = engine_trainer_id_for(&plan.target.kernel, &plan.target.base_model)
@@ -1903,15 +1856,15 @@ fn apply_depth_anchoring(
 /// library. A missing or uncataloged checkpoint is refused naming the model; nothing is downloaded
 /// mid-job. All off (the default) leaves the config untouched.
 #[cfg(native_lane)]
-fn apply_body_losses(
+fn apply_body_losses_resolved(
     settings: &Settings,
     plan: &TrainingPlan,
     config: &mut TrainingConfig,
+    options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
 ) -> WorkerResult<()> {
     use sceneworks_core::training::body_losses::VITPOSE_PLUS_BASE_MODEL;
 
-    let body = body_loss_settings(&plan.config.advanced)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    let body = &options.body_losses;
     if !body.any_enabled() {
         return Ok(());
     }
@@ -1968,7 +1921,7 @@ fn apply_body_losses(
 /// face-landmark losses, the body losses) hands the trainer as `perceptual_decoder_dir` — ONE resolution for all of
 /// them, so a family's decoder is wired once (sc-24830's [`X0DecoderSource`] mapping). `None` for
 /// a trainer that decodes through its own base-model VAE ([`X0DecoderSource::BaseModelVae`],
-/// Mage-Flow): its descriptor declares `techniques.builtin_x0_decoder`, so the engine floor does not
+/// which declares `techniques.builtin_x0_decoder`): the engine floor does not
 /// ask for a directory and the trainer never reads one. `technique` labels the refusal.
 #[cfg(native_lane)]
 fn perceptual_decoder_dir(
@@ -2001,18 +1954,23 @@ fn preflight_latent_perceptual(
     plan: &TrainingPlan,
     engine_id: &str,
     techniques: &gen_core::TrainingTechniques,
+    options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
 ) -> WorkerResult<()> {
-    let parse = |spec| {
-        latent_loss_settings(spec, &plan.config.advanced)
-            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))
-    };
     let refused = |spec| {
-        latent_loss_combination_refusal(spec, &plan.target.base_model, &plan.config)
-            .map_or(Ok(()), |reason| {
-                Err(combination_refused(spec.weight_key, reason))
-            })
+        latent_loss_combination_refusal_resolved(
+            spec,
+            &plan.target.base_model,
+            options.common.full_finetune,
+            options
+                .ltx_workflow
+                .as_ref()
+                .map(|field| field.value.as_str()),
+        )
+        .map_or(Ok(()), |reason| {
+            Err(combination_refused(spec.weight_key, reason))
+        })
     };
-    if parse(&VAE_ANCHOR)?.is_some() {
+    if options.vae_anchor.is_some() {
         if !techniques.vae_anchor_loss {
             return Err(WorkerError::InvalidPayload(format!(
                 "Native trainer '{engine_id}' does not support the VAE anchor loss ({}).",
@@ -2027,7 +1985,7 @@ fn preflight_latent_perceptual(
         }
         refused(&VAE_ANCHOR)?;
     }
-    if parse(&LATENT_LPIPS)?.is_some() {
+    if options.latent_lpips.is_some() {
         if !techniques.latent_lpips_loss {
             return Err(WorkerError::InvalidPayload(format!(
                 "Native trainer '{engine_id}' does not support the E-LatentLPIPS loss ({}).",
@@ -2053,21 +2011,54 @@ fn preflight_latent_perceptual(
 /// same pinned revision), E-LatentLPIPS's family weights. A missing checkpoint is refused naming
 /// the catalog model to install; nothing is downloaded mid-job. Off (the default) leaves the
 /// config untouched.
+/// The installed FLUX.2 VAE the VAE anchor loads: the `flux2_vae` component or any FLUX.2 [dev]
+/// tier's `vae/`, which is the same float VAE in every tier. The MLX re-host's tiers are probed at
+/// its pinned revision (the component install, and any MLX tier already on disk); SW-7285 adds the
+/// packed q8/q4 tiers this OS installs from the Candle-native GGML twin — byte-identical `vae/` at
+/// the twin row's own pin — so a twin-only FLUX.2 [dev] install off-Mac satisfies the anchor
+/// instead of failing closed on the MLX re-host it never downloaded.
 #[cfg(native_lane)]
-fn apply_latent_perceptual(
+fn installed_flux2_vae_dir(data_dir: &std::path::Path, os: &str) -> Option<PathBuf> {
+    use sceneworks_core::training::latent_perceptual::{FLUX2_VAE_MODEL, FLUX2_VAE_TIER_DIRS};
+    const WEIGHTS: &str = "diffusion_pytorch_model.safetensors";
+    let mlx = crate::model_jobs::huggingface_pinned_snapshot_dir(
+        data_dir,
+        FLUX2_VAE_MODEL.repo,
+        FLUX2_VAE_MODEL.revision,
+    );
+    let roots = crate::platform_tier_roots::TierRoots::for_builtin(
+        data_dir,
+        "flux2_dev",
+        os,
+        FLUX2_VAE_MODEL.repo,
+        mlx.clone(),
+    );
+    let mlx_dirs = mlx
+        .iter()
+        .flat_map(|snapshot| {
+            FLUX2_VAE_TIER_DIRS
+                .iter()
+                .map(move |dir| snapshot.join(dir))
+        })
+        .collect::<Vec<_>>();
+    let twin_dirs = sceneworks_core::model_artifacts::platform_tiers::PLATFORM_SPLIT_TIERS
+        .iter()
+        .filter_map(|tier| roots.dir(tier, tier).map(|dir| dir.join("vae")));
+    mlx_dirs
+        .into_iter()
+        .chain(twin_dirs)
+        .find(|dir| dir.join(WEIGHTS).is_file())
+}
+
+#[cfg(native_lane)]
+fn apply_latent_perceptual_resolved(
     settings: &Settings,
     plan: &TrainingPlan,
     config: &mut TrainingConfig,
+    options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
 ) -> WorkerResult<()> {
-    use sceneworks_core::training::latent_perceptual::{
-        LatentLossSettings, FLUX2_VAE_MODEL, FLUX2_VAE_TIER_DIRS,
-    };
-    let advanced = &plan.config.advanced;
-    let parse = |spec| {
-        latent_loss_settings(spec, advanced)
-            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))
-    };
-    let (vae_anchor, latent_lpips) = (parse(&VAE_ANCHOR)?, parse(&LATENT_LPIPS)?);
+    use sceneworks_core::training::latent_perceptual::{LatentLossSettings, FLUX2_VAE_MODEL};
+    let (vae_anchor, latent_lpips) = (&options.vae_anchor, &options.latent_lpips);
     if vae_anchor.is_none() && latent_lpips.is_none() {
         return Ok(());
     }
@@ -2089,18 +2080,26 @@ fn apply_latent_perceptual(
         // decoder, or none for a trainer that decodes through its own VAE.
         config.perceptual_decoder_dir =
             perceptual_decoder_dir(settings, engine_id, "The VAE anchor loss")?;
-        let vae_dir = crate::model_jobs::huggingface_pinned_snapshot_dir(
-            &settings.data_dir,
-            FLUX2_VAE_MODEL.repo,
-            FLUX2_VAE_MODEL.revision,
-        )
-        .and_then(|snapshot| {
-            FLUX2_VAE_TIER_DIRS
-                .iter()
-                .map(|tier| snapshot.join(tier))
-                .find(|dir| dir.join("diffusion_pytorch_model.safetensors").is_file())
-        })
-        .ok_or_else(|| not_installed(&FLUX2_VAE_MODEL, "The VAE anchor loss"))?;
+        let vae_dir = if let Some(paths) = plan.extra.get("__portableAuxPaths") {
+            let path = paths
+                .get(FLUX2_VAE_MODEL.id)
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .ok_or_else(|| {
+                    WorkerError::InvalidPayload(
+                        "portable FLUX.2 VAE anchor is not bound".to_owned(),
+                    )
+                })?;
+            if !path.join("diffusion_pytorch_model.safetensors").is_file() {
+                return Err(WorkerError::InvalidPayload(
+                    "portable FLUX.2 VAE anchor has no weight file".to_owned(),
+                ));
+            }
+            path
+        } else {
+            installed_flux2_vae_dir(&settings.data_dir, crate::platform_tier_roots::worker_os())
+                .ok_or_else(|| not_installed(&FLUX2_VAE_MODEL, "The VAE anchor loss"))?
+        };
         config.vae_anchor = gen_core::VaeAnchorConfig {
             schedule: schedule(va),
             model_dir: Some(vae_dir),
@@ -2138,17 +2137,7 @@ fn installed_aux_model_dir(
         .ok_or_else(|| not_installed(model, technique))
 }
 
-/// The installed snapshot directory of an auxiliary training model — the pinned `repo@revision`
-/// snapshot that actually holds `model.file` — or `None`. The ONE install check the worker's
-/// resolution ([`installed_aux_model_dir`]) and the API's submit-time refusal (sc-25213) share, so
-/// the two cannot disagree about what "installed" means.
-pub fn installed_aux_training_model_dir(
-    data_dir: &Path,
-    model: &sceneworks_core::training::depth_anchoring::AuxTrainingModel,
-) -> Option<PathBuf> {
-    crate::model_jobs::huggingface_pinned_snapshot_dir(data_dir, model.repo, model.revision)
-        .filter(|dir| dir.join(model.file).is_file())
-}
+pub use sceneworks_core::training_engine::installed_aux_training_model_dir;
 
 /// The typed refusal for an auxiliary training model that is not installed, naming the catalog
 /// entry to install and the `technique` that needs it.
@@ -2164,21 +2153,19 @@ fn not_installed(
     ))
 }
 
-/// The de-distill training adapter (sc-25213): resolve the plan's `trainingAdapterRepo` /
-/// `trainingAdapterVersion` (`v1`, `v2`, or the presets' `v2-default`) to the installed adapter
-/// `.safetensors` and hand the trainer its path (`TrainingConfig::training_adapter`). A missing file
+/// The de-distill training adapter (sc-25213, SW-F369): resolve the plan's `trainingAdapterRepo` /
+/// `trainingAdapterVersion` (Z-Image-Turbo: `v1`, `v2`, or the presets' `v2-default`;
+/// MiniMax-H3-Image: `v1`) to the installed adapter `.safetensors` and hand the trainer its path
+/// (`TrainingConfig::training_adapter`). A missing file
 /// is refused naming the catalog model to install — never a silent bare-base run; nothing is
 /// downloaded mid-job. No adapter keys (the default) leaves the config untouched.
 #[cfg(native_lane)]
-fn apply_training_adapter(
+fn apply_training_adapter_resolved(
     settings: &Settings,
-    plan: &TrainingPlan,
     config: &mut TrainingConfig,
+    options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
 ) -> WorkerResult<()> {
-    use sceneworks_core::training::training_adapter::training_adapter_model;
-    let Some(model) = training_adapter_model(&plan.config.advanced)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?
-    else {
+    let Some(model) = options.training_adapter else {
         return Ok(());
     };
     let dir = installed_aux_model_dir(settings, model, "The de-distill training adapter")?;
@@ -2195,20 +2182,18 @@ fn apply_training_adapter(
 /// `sceneworks_core::training::face_losses`) and, for the landmark loss, the rehosted FaceMesh-v2.
 /// A missing checkpoint is refused naming the catalog model; off leaves the config untouched.
 #[cfg(native_lane)]
-fn apply_face_losses(
+fn apply_face_losses_resolved(
     settings: &Settings,
     plan: &TrainingPlan,
     config: &mut TrainingConfig,
+    options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
 ) -> WorkerResult<()> {
     use sceneworks_core::training::face_losses::{
         FaceLossSchedule, FACEMESH_V2_MODEL, FACE_STACK_ARCFACE, FACE_STACK_SCRFD,
     };
 
-    let advanced = &plan.config.advanced;
-    let identity = identity_loss_settings(advanced)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
-    let landmark = face_landmark_loss_settings(advanced)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    let identity = &options.identity_loss;
+    let landmark = &options.face_landmark_loss;
     if identity.is_none() && landmark.is_none() {
         return Ok(());
     }
@@ -2254,7 +2239,7 @@ fn apply_face_losses(
     }
     if let Some(lm) = landmark {
         config.face_landmark_loss = gen_core::FaceLandmarkLossConfig {
-            schedule: schedule(&lm),
+            schedule: schedule(lm),
             model_dir: Some(installed_aux_model_dir(
                 settings,
                 &FACEMESH_V2_MODEL,
@@ -2275,17 +2260,25 @@ const MISSING_SUBJECT_MASK_NAME_CAP: usize = 10;
 /// silently drop the image from the loss — else the job is refused with a payload error naming the
 /// images (the first [`MISSING_SUBJECT_MASK_NAME_CAP`], then "and N more"). Masks are matched by
 /// the SHA-256 of each image's current bytes (the key the mask job stored them under).
+#[cfg(test)]
 fn preflight_subject_mask_paths(
     settings: &Settings,
     plan: &TrainingPlan,
     masks_pending: bool,
 ) -> WorkerResult<Option<Vec<PathBuf>>> {
-    let masked_loss = subject_mask_loss_weights(&plan.config.advanced)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?
-        .is_some();
+    let options = test_plan_options(plan)?;
+    preflight_subject_mask_paths_resolved(settings, plan, masks_pending, &options)
+}
+
+fn preflight_subject_mask_paths_resolved(
+    settings: &Settings,
+    plan: &TrainingPlan,
+    masks_pending: bool,
+    options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
+) -> WorkerResult<Option<Vec<PathBuf>>> {
+    let masked_loss = options.subject_mask_loss_weights.is_some();
     // sc-24832: the normal loss restricted to the subject reads the same per-image masks.
-    let body = body_loss_settings(&plan.config.advanced)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    let body = &options.body_losses;
     let restricted_normals = body.normal.is_some() && body.normal_restrict_to_subject;
     if !masked_loss && !restricted_normals {
         return Ok(None);
@@ -2355,49 +2348,12 @@ fn preflight_subject_mask_paths(
     )))
 }
 
-/// Strictly read `advanced.weightNoiseSigma` (absent ⇒ 0 = off): a finite number within the
-/// submit-time bound `0..=WEIGHT_NOISE_SIGMA_MAX`, else a typed payload error — never a silent 0.
-fn preflight_weight_noise_sigma(advanced: &JsonObject) -> WorkerResult<f64> {
-    preflight_bounded_f64(
-        advanced,
-        WEIGHT_NOISE_SIGMA_KEY,
-        WEIGHT_NOISE_SIGMA_MAX,
-        0.0,
-    )
-}
-
 /// The payload error for a decoded-x0 / latent aux loss whose target + config combination the
 /// engine refuses (a full base fine-tune, a no-video LTX-2.5 workflow) — the reason comes from the
 /// same core `*_combination_refusal` helper submit-time validation uses, so a plan that bypassed
 /// the API is refused here before any load with the identical reason.
 fn combination_refused(key: &str, reason: String) -> WorkerError {
     WorkerError::InvalidPayload(format!("{reason} ({key})"))
-}
-
-/// Strictly read an optional `advanced[key]` (absent or JSON null ⇒ `default`, the epic 2123 null
-/// policy): a finite number within the submit-time bound `0..=max`, else a typed payload error —
-/// never a silent default.
-fn preflight_bounded_f64(
-    advanced: &JsonObject,
-    key: &str,
-    max: f64,
-    default: f64,
-) -> WorkerResult<f64> {
-    let Some(value) = technique_value(advanced, key) else {
-        return Ok(default);
-    };
-    value
-        .as_f64()
-        .filter(|number| {
-            number.is_finite()
-                && (0.0..=max).contains(number)
-                && (*number == 0.0 || (*number as f32).is_finite() && *number as f32 != 0.0)
-        })
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(format!(
-                "Training config field '{key}' must be a number between 0 and {max}."
-            ))
-        })
 }
 
 /// Dry-run: validate the plan and active trainer descriptor, then report what a real run would
@@ -2427,13 +2383,47 @@ async fn run_training_dry_run(
         ),
     )
     .await?;
-    #[cfg(native_lane)]
-    preflight_training_run_async(api, settings, &job.id, plan, masks_pending)
-        .await?
-        .close()?;
-    #[cfg(not(native_lane))]
-    preflight_training_run_async(api, settings, &job.id, plan, masks_pending).await?;
+    let preparation = ltx_clip_preparation_for_job(job)?;
+    let mut manual_plan = None;
+    if let Some(preparation) = &preparation {
+        preparation
+            .validate_for_plan(plan)
+            .map_err(WorkerError::InvalidPayload)?;
+        validate_training_plan(settings, plan)?;
+        let options = resolved_plan_options(plan)?;
+        validate_training_target_config_resolved(plan, &options)?;
+        let mut checked = plan.clone();
+        let auto_indices: std::collections::HashSet<_> = preparation
+            .items
+            .iter()
+            .map(|item| item.item_index)
+            .collect();
+        checked.dataset.items = checked
+            .dataset
+            .items
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, item)| (!auto_indices.contains(&index)).then_some(item))
+            .collect();
+        manual_plan = Some(checked);
+    }
+    let checked = manual_plan.as_ref().unwrap_or(plan);
+    if preparation.is_none() || !checked.dataset.items.is_empty() {
+        #[cfg(native_lane)]
+        preflight_training_run_async(api, settings, &job.id, checked, masks_pending)
+            .await?
+            .close()?;
+        #[cfg(not(native_lane))]
+        preflight_training_run_async(api, settings, &job.id, checked, masks_pending).await?;
+    }
     let item_count = plan.dataset.items.len();
+    let mut summary = dry_run_summary(settings, plan);
+    if let Some(preparation) = preparation {
+        summary.insert(
+            "ltxClipsToPrepare".to_owned(),
+            json!(preparation.items.len()),
+        );
+    }
     update_job(
         api,
         &job.id,
@@ -2455,7 +2445,7 @@ async fn run_training_dry_run(
             ProgressStage::Completed,
             1.0,
             &format!("Dry run validated {item_count} dataset item(s); training plan is ready."),
-            Some(dry_run_summary(settings, plan)),
+            Some(summary),
             backend,
         ),
     )
@@ -2466,12 +2456,20 @@ async fn run_training_dry_run(
 /// The dry-run completion summary (keys mirror the Python `dry_run_training_summary`
 /// so the Training Studio reads an identical shape regardless of which worker runs it).
 fn dry_run_summary(settings: &Settings, plan: &TrainingPlan) -> JsonObject {
-    let base_model_installed = normalize_app_managed_model_path(
-        settings,
-        &plan.target.base_model_path,
-        "Training baseModelPath",
-    )
-    .is_ok_and(|path| path.exists());
+    // MiniMax-H3-Image (SW-7103) trains over the installed tier the catalog rows resolve, not the
+    // bf16 snapshot `baseModelPath` names, so its readiness is the trainer's own resolution.
+    let base_model_installed =
+        if sceneworks_core::training::is_minimax_h3_image_training_kernel(&plan.target.kernel) {
+            crate::minimax_h3_image_training_install_refusal(&settings.data_dir, &plan.config)
+                .is_none()
+        } else {
+            normalize_app_managed_model_path(
+                settings,
+                &plan.target.base_model_path,
+                "Training baseModelPath",
+            )
+            .is_ok_and(|path| path.exists())
+        };
     let mut summary = JsonObject::new();
     summary.insert("mode".to_owned(), json!("dry_run"));
     summary.insert("validated".to_owned(), json!(true));
@@ -2541,120 +2539,7 @@ fn engine_trainer_id(plan: &TrainingPlan) -> Option<&'static str> {
     engine_trainer_id_for(&plan.target.kernel, &plan.target.base_model)
 }
 
-/// Pure production mapping used by both dispatch and matching-platform capability facts.
-pub(crate) fn engine_trainer_id_for(kernel: &str, base_model: &str) -> Option<&'static str> {
-    match kernel {
-        "moss_image_lora" => match base_model {
-            "moss_image_base" => Some("moss_image_base"),
-            "moss_image_sft" => Some("moss_image_sft"),
-            _ => None,
-        },
-        "z_image_lora" => Some("z_image_turbo"),
-        "sdxl_lora" => Some("sdxl"),
-        // Kolors is an SDXL U-Net under a ChatGLM3-6B encoder; the engine registers its
-        // LoRA/LoKr trainer under the same id as its generator (`"kolors"`), sc-4568.
-        "kolors_lora" => (base_model == "kolors").then_some("kolors"),
-        // Lens trains the base (non-distilled) Lens DiT — the `SceneWorks/Lens` diffusers rehost
-        // since sc-8797 (microsoft/Lens is dead); the engine registers its LoRA/LoKr trainer
-        // under the base generator id `"lens"` (arch-identical to lens_turbo), sc-5148.
-        "lens_lora" => Some("lens"),
-        // Krea trains the undistilled `krea/Krea-2-Raw` DiT; the engine registers its LoRA/LoKr
-        // trainer under the base id `"krea_2_raw"` (arch-identical to krea_2_turbo), sc-7577/7578.
-        "krea_lora" => Some("krea_2_raw"),
-        // Krea pose-ControlNet: trains a control branch on the frozen Krea base; the engine registers
-        // its control trainer under `"krea_2_control"` (candle-gen-krea, sc-10163 / epic 10159 B2).
-        "krea_control" => Some("krea_2_control"),
-        // SD3.5 (epic 7841, T3 sc-7884): the engine registers its LoRA/LoKr trainer under the same
-        // id as the inference generator of the training base — `sd3_5_large` (T2 sc-7883) and the
-        // MMDiT-X `sd3_5_medium` (T4 sc-7885). The trained adapter records `family: sd3` and applies
-        // back at that base (Large also covers the family-arch-identical `sd3_5_large_turbo`) via the
-        // `apply_sd3_adapters` seam — no base-model gating (family-match, like Krea Raw→Turbo).
-        "sd3_lora" => match base_model {
-            "sd3_5_large" => Some("sd3_5_large"),
-            "sd3_5_medium" => Some("sd3_5_medium"),
-            _ => None,
-        },
-        // LTX-2.3 and 2.5 share the routed kernel but not a trainer identity. The 2.5 engine path
-        // has a stricter adapter contract and a Gemma-4/self-contained base layout.
-        "ltx_mlx_lora" => match base_model {
-            "ltx_2_3" | "ltx_2_3_eros" => Some("ltx_2_3"),
-            "ltx_2_5" => Some(ltx_2_5_trainer_id()),
-            _ => None,
-        },
-        // Dense Wan2.2-TI2V-5B.
-        "wan_lora" => (base_model == "wan_2_2").then_some("wan2_2_ti2v_5b"),
-        // A14B dual-expert MoE; the T2V/I2V base model picks the trainer.
-        "wan_moe_lora" => match base_model {
-            "wan_2_2_t2v_14b" => Some("wan2_2_t2v_14b"),
-            "wan_2_2_i2v_14b" => Some("wan2_2_i2v_14b"),
-            _ => None,
-        },
-        // Anima adapters train on the undistilled Base checkpoint and apply across the family. The
-        // product target does not advertise Aesthetic/Turbo as training bases, and Candle registers
-        // only the Base trainer, so reject sibling and unknown identities here as a second gate.
-        "anima_lora" => match base_model {
-            "anima_base" => Some("anima_base"),
-            _ => None,
-        },
-        // Mage-Flow (epic 14034, sc-14055 LoRA/LoKr + sc-14056 full base fine-tune, mapped here in
-        // sc-15277): `mlx-gen-mage` registers ONE trainer, under the inference-generator id of the
-        // training base — `MODEL_ID = "mage_flow_base"` — serving `lora`, `lokr` AND the
-        // `networkType: "full"` base fine-tune off the same id (the network type travels in
-        // `TrainingConfig`, not in the trainer id).
-        //
-        // The base-model split is load-bearing rather than decorative. Mage registers SIX
-        // *generators* (Base/Turbo/RL and the three Edit variants) but only that one *trainer*, and
-        // `load_trainer` does no variant identity check — it loads whatever diffusers snapshot the
-        // plan's `baseModelPath` points at. So an unconditional `Some("mage_flow_base")` would take
-        // an Edit checkpoint and train it through the generation-only conditioning path, with no
-        // reference-image tokens: the Edit variants require Reference/MultiReference conditioning at
-        // inference, so the adapter would be fitted on a distribution the model never sees and would
-        // train silently WRONG rather than fail. Anything that is not the Base checkpoint therefore
-        // resolves to `None` and fails loudly. See `mage_flow_edit_base` in sc-15320.
-        "mage_flow_lora" => match base_model {
-            "mage_flow_base" => Some("mage_flow_base"),
-            _ => None,
-        },
-        // Iris-3B generation (sc-25685 MLX / sc-25686 Candle): both backends register ONE trainer
-        // under the generation install's id (`gen_core_iris::train::TRAINER_ID`), serving LoRA, LoKr
-        // and the full (weights- or random-init) run; the network type travels in the config. The
-        // depth/restoration exports are different task installs and are never a training base here.
-        // The depth (S9 sc-25687) and restoration (S10 sc-25688) task trainers ride the same kernel,
-        // keyed on the task install they fine-tune.
-        "iris_train" => match base_model {
-            "iris_3b" => Some(gen_core_iris::train::TRAINER_ID),
-            "iris_3b_depth" => Some(gen_core_iris::train::depth::DEPTH_TRAINER_ID),
-            "iris_3b_restore" => Some(gen_core_iris::restoration_train::TRAINER_ID),
-            _ => None,
-        },
-        // Both FLUX.3 workflows share the native trainer, but never the distilled generation base.
-        "flux3_klein_lora" | "flux3_klein_edit_lora" => {
-            (base_model == "flux3_klein_base").then_some("flux3_klein_base")
-        }
-        // Qwen Image 2.1 T2I LoRA/LoKr (epic 24107 S11, sc-24159): the engine registers its trainer
-        // under the inference-generator id of the training base, `qwen_image_2_1`. Base-gated so a
-        // forged plan naming the distinct 2512 `qwen_image` (or the 2512 Edit model) can never load
-        // the 2.1 trainer over a different architecture.
-        "qwen_image_2_1_lora" => (base_model == "qwen_image_2_1").then_some("qwen_image_2_1"),
-        // Qwen Image 2.1 instruction-edit LoRA/LoKr (epic 24107 S13, sc-24161): the SAME engine
-        // trainer — it trains edit mode when the items carry ordered references. Base-gated like
-        // the T2I kernel so no other base can load the 2.1 trainer.
-        "qwen_image_2_1_edit_lora" => (base_model == "qwen_image_2_1").then_some("qwen_image_2_1"),
-        _ => None,
-    }
-}
-
-/// The registered backend-local identity for LTX-2.5 training.
-fn ltx_2_5_trainer_id() -> &'static str {
-    #[cfg(target_os = "macos")]
-    {
-        "ltx_2_5"
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        "ltx_2_5_distilled"
-    }
-}
+pub use sceneworks_core::training_engine::engine_trainer_id_for;
 
 /// Source-load precision, separate from the requested training compute dtype. Qwen Image 2.1
 /// and MOSS Base/SFT authenticate their official BF16 source and use `TrainingConfig.train_dtype`
@@ -2664,7 +2549,7 @@ fn ltx_2_5_trainer_id() -> &'static str {
 fn training_load_precision(engine_id: &str, train_dtype: &str) -> Precision {
     if !matches!(
         engine_id,
-        "qwen_image_2_1" | "moss_image_base" | "moss_image_sft"
+        "qwen_image_2_1" | "moss_image_base" | "moss_image_sft" | "minimax_h3_image"
     ) && train_dtype.trim().eq_ignore_ascii_case("f32")
     {
         Precision::Fp32
@@ -2679,405 +2564,61 @@ fn training_load_precision(engine_id: &str, train_dtype: &str) -> Precision {
 /// anything unrecognized — falls back to full-precision `"f32"`, matching the
 /// engine's own "unrecognized ⇒ f32" rule. The *absent*-key default is applied by
 /// the caller (`"bf16"`), so a plan that omits the key keeps the OOM fix on.
-#[cfg(native_lane)]
+#[cfg(all(native_lane, test))]
 fn normalize_train_dtype(value: &str) -> String {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "bf16" => "bf16".to_owned(),
-        _ => "f32".to_owned(),
-    }
+    sceneworks_core::training::normalize_train_dtype(value)
 }
 
 /// Map the SceneWorks `TrainingConfig` (plan `config` + its free-form `advanced`
 /// bag) onto the engine's typed [`gen_core::TrainingConfig`]. The optimizer string is
 /// passed verbatim — the engine normalizes aliases (`adamw8bit`→`adamw`,
-/// `prodigyopt`→`prodigy`). An empty `loraTargetModules` lets the family trainer use
-/// its default target set.
-#[cfg(native_lane)]
+/// `prodigyopt`→`prodigy`) — and `adamw8bit` also sets `optimizer_precision` to 8-bit
+/// moments (SW-7507). An empty `loraTargetModules` lets the family trainer use its
+/// default target set.
+#[cfg(all(test, native_lane))]
 fn map_training_config(
     config: &sceneworks_core::training::TrainingConfig,
 ) -> WorkerResult<TrainingConfig> {
-    let advanced = &config.advanced;
-    // sc-14056 — the FULL base fine-tune selector. `networkType` carries three values on the product
-    // surface (`lora` / `lokr` / `full`), but the engine models the third one as a separate boolean
-    // rather than a `NetworkType` variant (gen-core deliberately kept the enum closed). So `full` maps
-    // to `full_finetune: true` here, and `NetworkType::parse` — which maps every unknown string,
-    // including "full", to `Lora` — is left to describe the *adapter* parameterization it always did.
-    // Without this the flag never reaches the engine and a user asking for a full tune silently gets a
-    // LoRA (the F-055 class; gen-core's `validate_full_finetune_request` floor is the engine-side twin
-    // of this mapping).
-    let full_finetune =
-        preflight_string(advanced, "networkType", "lora")?.eq_ignore_ascii_case("full");
-    let lora_target_modules = advanced
-        .get("loraTargetModules")
-        .and_then(Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(|value| value.as_str().map(str::to_owned))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    Ok(TrainingConfig {
-        rank: config.rank,
-        alpha: sceneworks_core::training::training_alpha_f32(&config.alpha)
-            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?,
-        learning_rate: config.learning_rate.as_f64().unwrap_or(1e-4) as f32,
-        steps: config.steps,
-        batch_size: config.batch_size,
-        gradient_accumulation: config.gradient_accumulation,
-        resolution: config.resolution,
-        save_every: config.save_every,
-        seed: config.seed.max(0) as u64,
-        optimizer: config.optimizer.clone(),
-        weight_decay: preflight_f32(advanced, "weightDecay", 0.0)?,
-        lr_scheduler: LrSchedule::parse(&preflight_string(advanced, "lrScheduler", "constant")?),
-        lr_warmup_steps: preflight_u32(advanced, "lrWarmupSteps", 0)?,
-        network_type: NetworkType::parse(&preflight_string(advanced, "networkType", "lora")?),
-        decompose_factor: preflight_i32(advanced, "decomposeFactor", -1)?,
-        lora_target_modules,
-        timestep_type: preflight_string(advanced, "timestepType", "sigmoid")?,
-        timestep_bias: preflight_string(advanced, "timestepBias", "balanced")?,
-        loss_type: preflight_string(advanced, "lossType", "mse")?,
-        // Training compute dtype — the primary OOM fix (sc-4887). bf16 halves the
-        // activation working set and drops the 1024² z-image first-step peak 135 → ~44 GB,
-        // so the run survives. This mapping builds the engine config field-by-field (no
-        // `..Default::default()`), so the engine's "bf16" default never reaches here — it
-        // MUST be set explicitly. Sourced from the advanced `mixedPrecision` key (presets
-        // already carry "bf16"); the engine only supports bf16/f32, so anything else
-        // (incl. "fp16", "no", empty) normalizes to "f32". Absent → "bf16" (keep the fix on).
-        train_dtype: normalize_train_dtype(&preflight_string(advanced, "mixedPrecision", "bf16")?),
-        // Honor the "Gradient Checkpointing" UI checkbox on the Rust path (sc-4881) — an
-        // extra lever for smaller machines / higher resolution on top of the bf16 fix.
-        // Previously dropped here, so the engine always ran at its `false` default. Absent
-        // (legacy payloads) preserves that default.
-        //
-        // Full fine-tunes do not silently clear this value. Platform-effective metadata seeds
-        // `false`, and the shared dry/real preflight rejects a forged `true` plan before load.
-        gradient_checkpointing: preflight_bool(advanced, "gradientCheckpointing", false)?,
-        full_finetune,
-        trigger_word: config.trigger_word.clone(),
-        // sc-5637 — preview-sample cadence. The SceneWorks config + UI always supply these (presets
-        // set `sampleEvery`/`sampleSteps`/`sampleGuidanceScale`; the submit derives `samplePrompts`
-        // from the trigger word), but the engine config is built field-by-field (no `..Default`), so
-        // they must be mapped explicitly or the family trainer never samples. Absent `sampleEvery`
-        // (legacy payloads) → 0 → sampling stays off, exactly as before this fix.
-        sample_every: preflight_u32(advanced, "sampleEvery", 0)?,
-        sample_steps: preflight_u32(advanced, "sampleSteps", 20)?,
-        sample_guidance_scale: preflight_f32(advanced, "sampleGuidanceScale", 1.0)?,
-        // Preserve family-specific options instead of collapsing them into the common scalar
-        // fields above. Native trainers parse only the keys they own and reject unsupported modes.
-        model_options: advanced.clone(),
-        // Preserve submitted resume intent. Each backend either implements it or the shared
-        // dry/real preflight rejects it before any model load.
-        resume: preflight_bool(advanced, "resume", false)?,
-        // Epic 2123 weight noising (sc-24826). Absent ⇒ 0 ⇒ off, so legacy plans train exactly as
-        // before. A malformed / out-of-range value never reaches here: the shared dry/real
-        // preflight (`preflight_weight_noise_sigma`) refuses it first.
-        weight_noise_sigma: preflight_bounded_f64(
-            advanced,
-            WEIGHT_NOISE_SIGMA_KEY,
-            WEIGHT_NOISE_SIGMA_MAX,
-            0.0,
-        )? as f32,
-        // Epic 2123 gradient noise (sc-24827). Absent eta ⇒ 0 ⇒ off; absent gamma ⇒ the upstream
-        // 0.55. Malformed / out-of-range values are refused by the shared preflight first.
-        gradient_noise_eta: preflight_bounded_f64(
-            advanced,
-            GRADIENT_NOISE_ETA_KEY,
-            GRADIENT_NOISE_ETA_MAX,
-            0.0,
-        )? as f32,
-        gradient_noise_gamma: preflight_bounded_f64(
-            advanced,
-            GRADIENT_NOISE_GAMMA_KEY,
-            GRADIENT_NOISE_GAMMA_MAX,
-            GRADIENT_NOISE_GAMMA_DEFAULT,
-        )? as f32,
-        // Epic 2123 multi-resolution buckets (sc-2127). Absent ⇒ empty ⇒ off (one bucket at
-        // `resolution`, exactly as before).
-        resolution_buckets: map_resolution_buckets(advanced),
-        aspect_ratio_buckets: map_aspect_ratio_buckets(advanced),
-        cache_latents: preflight_bool(advanced, "cacheLatents", true)?,
-        cache_text_embeddings: preflight_bool(advanced, "cacheTextEmbeddings", true)?,
-        // Preserve explicit caps, including invalid present values for the engine's validation:
-        // zero bytes and a non-finite fraction refuse rather than silently disabling a caller cap.
-        memory_limit_bytes: technique_value(advanced, "memoryLimitBytes").map(|value| {
-            value
-                .as_u64()
-                .or_else(|| value.as_str()?.trim().parse().ok())
-                .unwrap_or(0)
-        }),
-        memory_limit_fraction: technique_value(advanced, "memoryLimitFraction").map(|value| {
-            // Check the source value before f32 conversion: a fraction just above 1 can round
-            // down to 1.0f32 and otherwise bypass the engine's range validation.
-            value
-                .as_f64()
-                .or_else(|| value.as_str()?.trim().parse::<f64>().ok())
-                .filter(|fraction| fraction.is_finite() && *fraction > 0.0 && *fraction <= 1.0)
-                .map(|fraction| fraction as f32)
-                .filter(|fraction| *fraction > 0.0)
-                .unwrap_or(f32::NAN)
-        }),
-        // Epic 2123 depth anchoring (sc-2125) starts off here; `apply_depth_anchoring` (which owns
-        // the strict parse and the auxiliary-model resolution, and so can fail) fills it in when
-        // the plan enables it.
-        depth_anchoring: Default::default(),
-        perceptual_decoder_dir: None,
-        // Epic 2123 body losses (sc-24832) start off here; `apply_body_losses` fills them in.
-        body_losses: Default::default(),
-        // Epic 2123 face losses (sc-24831) likewise start off; `apply_face_losses` fills them in.
-        identity_loss: Default::default(),
-        face_landmark_loss: Default::default(),
-        face_analysis_dir: None,
-        // Epic 2123 subject-masked loss (sc-24828) is resolved by `training_request_from_plan`,
-        // whose fallible reader refuses malformed weights instead of defaulting them to off.
-        subject_mask_loss: None,
-        // Epic 2123 latent-space perceptual losses (sc-24833) start off here;
-        // `apply_latent_perceptual` fills them in when the plan enables them.
-        vae_anchor: Default::default(),
-        latent_lpips: Default::default(),
-        // The de-distill training adapter (sc-25213) starts off here; `apply_training_adapter`
-        // (which owns the strict parse and the installed-file resolution, and so can fail) fills
-        // it in when the plan names one.
-        training_adapter: None,
-        // ControlNet control type (sc-10163) — set by a control-branch target's `advanced.controlType`
-        // (e.g. "pose"); absent for LoRA/LoKr targets ⇒ None. Drives the control trainer's overlay
-        // `kind` metadata and is required by its validate; ignored by LoRA trainers.
-        control_type: advanced
-            .get("controlType")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        // sc-8671 — the engine renders one preview per prompt, capped at `sampleCount` (default 4 =
-        // the historical fixed `[:4]` cap). The UI always supplies `samplePrompts` (prefilled from the
-        // trigger phrase); an absent/empty pool ⇒ no previews, exactly as before (sampling is gated by
-        // `sampleEvery` anyway). The pool is truncated, never padded — to get more previews, add prompts.
-        sample_prompts: {
-            let pool = advanced
-                .get("samplePrompts")
-                .and_then(Value::as_array)
-                .map(|values| {
-                    values
-                        .iter()
-                        .filter_map(|value| value.as_str())
-                        .map(str::trim)
-                        .filter(|value| !value.is_empty())
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            resolve_sample_prompts(
-                pool,
-                preflight_u32(advanced, "sampleCount", DEFAULT_SAMPLE_COUNT)?,
-            )
-        },
-    })
+    sceneworks_core::training_engine::map_training_config(config)
+        .map_err(WorkerError::InvalidPayload)
 }
 
-/// Map `advanced.resolutionBuckets` onto the engine's typed list (absent ⇒ empty ⇒ off). The shared
-/// dry/real preflight refuses a malformed list before this runs; should one ever reach here anyway
-/// it maps **fail-closed** to a zero bucket, which the engine's technique floor refuses
-/// (`resolution_buckets[0] needs a resolution and a repeat count >= 1`) instead of silently
-/// training at one resolution.
 #[cfg(native_lane)]
-fn map_resolution_buckets(advanced: &JsonObject) -> Vec<gen_core::ResolutionBucket> {
-    match parse_resolution_bucket_config(advanced) {
-        Ok(None | Some(ResolutionBucketConfig::AspectRatio(_))) => Vec::new(),
-        Ok(Some(ResolutionBucketConfig::Legacy(buckets))) => buckets
-            .into_iter()
-            .map(|bucket| gen_core::ResolutionBucket {
-                resolution: bucket.resolution,
-                repeats: bucket.repeats,
-            })
-            .collect(),
-        Err(_) => vec![gen_core::ResolutionBucket {
-            resolution: 0,
-            repeats: 0,
-        }],
-    }
-}
-
-/// Keep the additive rectangular list separate from the legacy square list. Invalid
-/// data fails closed even if a caller bypasses the shared plan preflight.
-#[cfg(native_lane)]
-fn map_aspect_ratio_buckets(advanced: &JsonObject) -> Vec<gen_core::AspectRatioBucket> {
-    // Preserve main's explicit rectangular key alongside the canonical product key. Two present
-    // forms are ambiguous, so refuse rather than silently discarding either caller's geometry.
-    if let Some(value) = technique_value(advanced, "aspectRatioBuckets") {
-        if technique_value(advanced, "resolutionBuckets").is_some() {
-            return vec![gen_core::AspectRatioBucket {
-                width: 0,
-                height: 0,
-                repeats: 0,
-            }];
-        }
-        return serde_json::from_value(value.clone()).unwrap_or_else(|_| {
-            vec![gen_core::AspectRatioBucket {
-                width: 0,
-                height: 0,
-                repeats: 0,
-            }]
-        });
-    }
-    match parse_resolution_bucket_config(advanced) {
-        Ok(None | Some(ResolutionBucketConfig::Legacy(_))) => Vec::new(),
-        Ok(Some(ResolutionBucketConfig::AspectRatio(buckets))) => buckets
-            .into_iter()
-            .map(|bucket| gen_core::AspectRatioBucket {
-                width: bucket.width,
-                height: bucket.height,
-                repeats: bucket.repeats,
-            })
-            .collect(),
-        Err(_) => vec![gen_core::AspectRatioBucket {
-            width: 0,
-            height: 0,
-            repeats: 0,
-        }],
-    }
-}
-
-/// Default number of preview images rendered per sample step when the plan doesn't set
-/// `advanced.sampleCount`. Matches the four default prompts the UI prefills, so legacy payloads
-/// preview exactly as before this knob existed (sc-8671).
-#[cfg(native_lane)]
-const DEFAULT_SAMPLE_COUNT: u32 = 4;
-
-/// Cap a prompt pool at `count` (one preview per prompt, truncated — never padded). An empty pool or
-/// `count == 0` yields no samples (sampling stays off). The UI owns the default prompts (sc-8671).
-#[cfg(native_lane)]
-fn resolve_sample_prompts(pool: Vec<String>, count: u32) -> Vec<String> {
-    pool.into_iter().take(count as usize).collect()
-}
-
-/// Whether the candle (Windows/CUDA + Linux/NVIDIA) backend MUST run this family with gradient
-/// checkpointing, because a dense backward over its base DiT OOMs. UNLIKE MLX/torch, candle's matmul
-/// backward materializes a gradient for the FROZEN base weight too, so a dense backward over a
-/// multi-billion-parameter DiT OOMs even alone on a 96 GB card (epic 5164: the candle Z-Image trainer
-/// got checkpointing in sc-5246, and the Wan A14B trainer needs it too). Scoped to exactly the
-/// candle-trainable big-DiT families: Z-Image, LTX-2.3, both Wan A14B MoE variants, and Qwen Image
-/// 2.1 (sc-24160). The dense
-/// Wan TI2V-5B trainer can honor the submitted value and is not forced. Krea 2 Raw is a 12B DiT
-/// (epic 7565 P4, sc-8614) —
-/// the same dense-backward OOM class, so it is forced too (the sc-7900 big-DiT backstop). SDXL's
-/// smaller U-Net fits a dense backward (the `candle_sdxl_real_weights` smoke trains it with
-/// checkpointing off) and Lens is small, so neither is forced — both honor the plan's value.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-fn candle_requires_gradient_checkpointing(plan: &TrainingPlan) -> bool {
-    match plan.target.kernel.as_str() {
-        "z_image_lora" => true,
-        // Krea 2 Raw is a 12B DiT — a dense backward materializes ~another model of frozen-weight
-        // grads on candle and OOMs, so force checkpointing on (sc-8614 / sc-7900 backstop).
-        "krea_lora" => true,
-        // Krea pose-ControlNet trains a control branch on the same frozen 12B DiT — same OOM risk,
-        // so force checkpointing on (sc-10163).
-        "krea_control" => true,
-        // LTX-2.3 is a 22B DiT. Its candle trainer supports packed-q4 bases, but a dense backward
-        // still materializes frozen-weight gradients unless checkpointing is forced.
-        "ltx_mlx_lora" => true,
-        "wan_moe_lora" => matches!(
-            plan.target.base_model.as_str(),
-            "wan_2_2_t2v_14b" | "wan_2_2_i2v_14b"
-        ),
-        // Qwen Image 2.1 (sc-24160) trains LoRA/LoKr over its dense bf16 multi-billion-parameter
-        // MMDiT — the same frozen-weight-gradient OOM class, so force checkpointing on.
-        // sc-24162: the instruction-edit kernel trains the same MMDiT (plus reference tokens).
-        "qwen_image_2_1_lora" | "qwen_image_2_1_edit_lora" => true,
-        _ => false,
-    }
+fn map_training_config_resolved(
+    config: &sceneworks_core::training::TrainingConfig,
+    options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
+) -> WorkerResult<TrainingConfig> {
+    sceneworks_core::training_engine::map_training_config_resolved(config, options)
+        .map_err(WorkerError::InvalidPayload)
 }
 
 /// Apply backend-specific safety overrides to the mapped engine [`TrainingConfig`] before it reaches
-/// the trainer. On candle, force gradient checkpointing on for the big-DiT families that can't do a
-/// dense backward (see [`candle_requires_gradient_checkpointing`]): every preset already defaults the
-/// cross-platform "Gradient Checkpointing" UI box ON, but the user can turn it OFF — harmless on the
-/// macOS MLX path (bf16 alone fits) yet a guaranteed OOM on candle for these families — and a thin /
-/// legacy submit that omits the key leaves the worker's `map_training_config` default (`false`) in
-/// force. Forcing it here makes a real off-Mac Z-Image / Krea Raw / Wan A14B run impossible to configure
-/// into a dense-backward OOM. Those safety overrides are Candle-only. Both backends receive the
-/// same strict MOSS options bag and adapter-training sampler default.
+/// the trainer (delegated to `sceneworks_core::training_engine::finalize_training_config_for_backend`).
 #[cfg(native_lane)]
-fn finalize_training_config(mut config: TrainingConfig, plan: &TrainingPlan) -> TrainingConfig {
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        if candle_requires_gradient_checkpointing(plan) && !config.gradient_checkpointing {
-            tracing::info!(
-                event = "candle_training_force_gradient_checkpointing",
-                kernel = %plan.target.kernel,
-                base_model = %plan.target.base_model,
-                "candle big-DiT training family requires gradient checkpointing; overriding the plan's \
-                 gradientCheckpointing=false to avoid a dense-backward CUDA OOM"
-            );
-            config.gradient_checkpointing = true;
-        }
-        // The Candle LTX trainer intentionally uses f32; the shared MLX default stays bf16.
-        if plan.target.kernel == "ltx_mlx_lora" {
-            config.train_dtype = "f32".to_owned();
-        }
-    }
-    if plan.target.kernel == "moss_image_lora" {
-        if plan
-            .config
-            .advanced
-            .get("timestepType")
-            .and_then(Value::as_str)
-            .is_none_or(|value| value.trim().is_empty())
-        {
-            config.timestep_type = "moss_stage3_v1".to_owned();
-        }
-        config.model_options = plan
-            .config
-            .advanced
-            .get("modelOptions")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        config
-            .model_options
-            .entry("vae_posterior".to_owned())
-            .or_insert_with(|| json!("posterior_mean_v1"));
-    }
-    config
-}
-
-/// The shared plan-to-engine config mapping of a bare SceneWorks config (no backend finalization):
-/// the Iris pre-launch plan check (sc-25689) resolves exactly what [`map_training_config`] sends.
-#[cfg(native_lane)]
-pub(crate) fn map_engine_config(
-    config: &sceneworks_core::training::TrainingConfig,
-) -> WorkerResult<TrainingConfig> {
-    map_training_config(config)
+fn finalize_training_config(config: TrainingConfig, plan: &TrainingPlan) -> TrainingConfig {
+    sceneworks_core::training_engine::finalize_training_config_for_backend(
+        config,
+        plan,
+        cfg!(all(not(target_os = "macos"), feature = "backend-candle")),
+    )
 }
 
 /// The engine [`TrainingConfig`] a plan trains with: the shared mapping, the backend finalization
 /// and the Iris dtype passthrough. The one source for the real request, the Iris plan resolution and
 /// every rank process (sc-25689).
-#[cfg(native_lane)]
+#[cfg(all(test, native_lane))]
 pub(crate) fn engine_training_config(plan: &TrainingPlan) -> WorkerResult<TrainingConfig> {
-    let flux3 = sceneworks_core::training::flux3::KERNELS.contains(&plan.target.kernel.as_str());
-    let mapped = if flux3 {
-        // Legacy clients may omit advanced fields. Seed this family's actual source profile,
-        // rather than inheriting the generic mapper's sigmoid/zero-decay defaults.
-        let mut source = plan.config.clone();
-        let mut defaults =
-            sceneworks_core::training::flux3::target(plan.target.kernel == "flux3_klein_edit_lora")
-                .defaults
-                .advanced;
-        defaults.extend(source.advanced);
-        source.advanced = defaults;
-        map_training_config(&source)?
-    } else {
-        map_training_config(&plan.config)?
-    };
-    let mut config =
-        crate::iris_curricula::apply_iris_train_dtype(finalize_training_config(mapped, plan), plan);
-    if flux3 {
-        // Common host fields have already been mapped to typed fields. In particular, copying
-        // advanced.resume into the opaque bag changes the native configuration hash on retry even
-        // though native identity deliberately normalizes the typed resume flag. Only source-owned
-        // intent belongs in this namespace; product/provenance keys must not strand checkpoints.
-        config.model_options.retain(|key, _| key == "flux3");
-    }
-    Ok(config)
+    let options = resolved_plan_options(plan)?;
+    engine_training_config_resolved(plan, &options)
+}
+
+#[cfg(native_lane)]
+fn engine_training_config_resolved(
+    plan: &TrainingPlan,
+    options: &sceneworks_core::resolved_options::TrainingExecutionOptions,
+) -> WorkerResult<TrainingConfig> {
+    let mapped = map_training_config_resolved(&plan.config, options)?;
+    Ok(finalize_training_config(mapped, plan))
 }
 
 /// One progress event streamed from the blocking training thread to the async side.
@@ -3087,55 +2628,39 @@ pub(crate) enum TrainEvent {
     Done(TrainingOutput),
 }
 
-/// The trainer's `LoadSpec::text_encoder` override for `engine_id`, or `None` to keep the engine's
-/// own resolution. Only LTX-2.3 needs one: its Gemma-3 TE lives OUTSIDE the weights dir (the turnkey
-/// bundle ships it as a sibling `gemma/`, sc-5608), so — mirroring the inference path (sc-8827) —
-/// resolve the bundled sibling and thread it on, letting a self-contained install train without a
-/// separate `mlx-community/gemma-3-12b-it-bf16` download (sc-9989). `None` for every other family (TE
-/// lives inside the weights dir) and for a legacy LTX conversion with no sibling or an operator
-/// `$LTX_GEMMA_DIR`. LTX-2.5 self-contains Gemma-4 in the selected tier, so it deliberately keeps
-/// the engine's own resolution. The same resolver is used by MLX and candle.
+/// LTX-2.3 uses a separate Gemma-3 text encoder. Resolve the operator override or bundled
+/// sibling first, then use the pinned catalog co-requisite for the split Candle install.
+/// LTX-2.5 keeps its self-contained Gemma-4 encoder in the selected Dev tier.
 #[cfg(native_lane)]
-fn training_text_encoder(engine_id: &str, weights_dir: &std::path::Path) -> Option<WeightsSource> {
+fn training_text_encoder(
+    engine_id: &str,
+    weights_dir: &std::path::Path,
+    data_dir: Option<&std::path::Path>,
+) -> Option<WeightsSource> {
     if engine_id == "ltx_2_3" {
-        return crate::video_jobs::ltx::resolve_bundled_ltx_gemma_dir(weights_dir)
+        return crate::video_jobs::ltx::resolve_ltx_training_gemma_dir(weights_dir, data_dir)
             .map(WeightsSource::Dir);
     }
     None
 }
 
-/// The shipped `builtin.models.jsonc` entry for `model_id`, parsed from the embedded manifest — the
+/// The shipped builtin entry for `model_id`, as the shared embedded catalog projects it — the
 /// source of truth for a base model's pinned `coRequisite` downloads (the app seeds its live catalog
-/// from these bytes). The training plan carries the base model id, not its manifest entry, so the trainer
-/// resolves components off this. `None` when the id is not a builtin model.
+/// from the same projection). The training plan carries the base model id, not its manifest entry,
+/// so the trainer resolves components off this. `None` when the id is not a builtin model.
 ///
 /// Compiled on every build (not just the macOS/candle trainer lanes): the pre-loader model-source
 /// guard resolves a plan-backed imported checkpoint's resident base model off this too
-/// (sc-22329), and the guard runs everywhere.
-///
-/// The parse is memoized because that guard call is on the PER-JOB path — including for imported
-/// jobs whose row is discarded moments later for missing receipts — where it would otherwise
-/// comment-strip and parse the whole embedded catalog every time. The bytes are a compile-time
-/// constant, so one parse can serve the process.
+/// (sc-22329), and the guard runs everywhere. The core accessor memoizes its parse, so this per-job
+/// call does not re-parse the catalog.
 pub(crate) fn builtin_model_manifest_entry(model_id: &str) -> Option<serde_json::Value> {
-    static MODELS: std::sync::OnceLock<Option<serde_json::Value>> = std::sync::OnceLock::new();
-    MODELS
-        .get_or_init(|| {
-            let raw = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
-                .iter()
-                .find(|(name, _)| *name == "builtin.models.jsonc")
-                .map(|(_, contents)| *contents)?;
-            serde_json::from_str::<serde_json::Value>(
-                &sceneworks_core::jsonc::strip_jsonc_comments(raw),
-            )
-            .ok()
-        })
-        .as_ref()?
-        .get("models")?
-        .as_array()?
-        .iter()
-        .find(|entry| entry.get("id").and_then(serde_json::Value::as_str) == Some(model_id))
+    // The shared, memoized production projection: product row plus its typed memory and download
+    // evidence (`config/manifests/registry/evidence.json`). The raw jsonc bytes no longer carry
+    // measured memory facts or download footprints (SW-7031), so reading them here would hand a
+    // consumer an entry with those facts silently missing.
+    sceneworks_core::builtin_manifests::builtin_model_entry(model_id)
         .cloned()
+        .map(serde_json::Value::Object)
 }
 
 /// Resolve a trainer's caller-staged components (epic 13657, sc-13682) from the base model's pinned
@@ -3171,12 +2696,51 @@ fn resolve_trainer_components(
     engine_id: &str,
     base_model_id: &str,
     settings: &Settings,
+    bound_aux_paths: Option<&Value>,
 ) -> WorkerResult<std::collections::BTreeMap<String, WeightsSource>> {
+    // Seed any component the portable guard already verified and staged into
+    // `__portableAuxPaths` BEFORE consulting the HF cache (SW-7030, reviews
+    // 4533688101 & 4533885136): Iris rank processes construct fresh settings
+    // and do not inherit the coordinator's process-global overlay, so
+    // disconnecting or mutating the original HF library after staging must
+    // neither fail rank startup nor substitute unverified bytes.
+    let mut prebound = std::collections::BTreeMap::new();
+    if let Some(paths) = bound_aux_paths.and_then(Value::as_object) {
+        if let Some(descriptor) = crate::inference_runtime::media_descriptor(engine_id) {
+            for &component_id in descriptor.required_components {
+                if let Some(source) = paths
+                    .get(component_id)
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from)
+                    .map(bound_component_weights_source)
+                {
+                    prebound.insert(component_id.to_owned(), source);
+                }
+            }
+        }
+        if !prebound.contains_key("text_encoder") {
+            if let Some(source) = paths
+                .get("text_encoder")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .map(bound_component_weights_source)
+            {
+                prebound.insert("text_encoder".to_owned(), source);
+            }
+        }
+    }
     let Some(descriptor) = crate::inference_runtime::media_descriptor(engine_id) else {
-        return Ok(std::collections::BTreeMap::new());
+        return Ok(prebound);
     };
     if descriptor.required_components.is_empty() {
-        return Ok(std::collections::BTreeMap::new());
+        return Ok(prebound);
+    }
+    if descriptor
+        .required_components
+        .iter()
+        .all(|component_id| prebound.contains_key(*component_id))
+    {
+        return Ok(prebound);
     }
     let manifest_entry = builtin_model_manifest_entry(base_model_id).ok_or_else(|| {
         WorkerError::InvalidPayload(format!(
@@ -3184,12 +2748,22 @@ fn resolve_trainer_components(
              '{engine_id}' components from"
         ))
     })?;
-    crate::model_jobs::resolve_co_requisites_for_tier(
+    crate::model_jobs::resolve_co_requisites_for_tier_with_prebound(
         &descriptor,
         &manifest_entry,
         settings,
         Some(TRAINING_COMPONENT_TIER),
+        &prebound,
     )
+}
+
+#[cfg(native_lane)]
+fn bound_component_weights_source(path: PathBuf) -> WeightsSource {
+    if path.is_file() {
+        WeightsSource::File(path)
+    } else {
+        WeightsSource::Dir(path)
+    }
 }
 
 /// Everything a trainer's [`LoadSpec`] is built from, resolved from the plan before any weights
@@ -3197,11 +2771,127 @@ fn resolve_trainer_components(
 /// components (the base model's pinned `coRequisite`s and, for an Iris REPA run, the integrity-checked
 /// DINOv2 teacher TRAINING resource). Shared by the in-process trainer and every Iris rank process
 /// (sc-25689), so they can never load different inputs.
+/// Resolved FLUX.3 training base: either the dense pinned publisher snapshot, or — ONLY when
+/// `allow_quantized_base = true` (`SW-7436` / `OPT-9`) — a catalog-pinned locally-derived `q4`/`q8`
+/// package paired with the `text_encoder` and `autoencoder` staged from the verified publisher
+/// snapshot.
+#[cfg(native_lane)]
+#[derive(Debug, PartialEq, Eq)]
+enum Flux3TrustedTrainingBase {
+    PublisherDense(PathBuf),
+    DerivedPacked {
+        publisher_root: PathBuf,
+        quantize: gen_core::Quant,
+        package_dir: PathBuf,
+        text_encoder_dir: PathBuf,
+        autoencoder_file: PathBuf,
+    },
+}
+
+#[cfg(native_lane)]
+fn flux3_trusted_training_base(
+    settings: &Settings,
+    weights_dir: &Path,
+    allow_quantized_base: bool,
+    requested_tier: Option<&str>,
+    manifest_override: Option<&JsonObject>,
+    platform: &str,
+) -> WorkerResult<Flux3TrustedTrainingBase> {
+    use sceneworks_core::image_request::Flux3Tier;
+    use sceneworks_core::training::flux3::{BASE_ID, BASE_REPO, BASE_REVISION};
+    let trusted = settings
+        .verified_revision_source(BASE_ID, BASE_REPO, BASE_REVISION)
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            crate::flux3_receipted_snapshot(&settings.data_dir, BASE_REPO, BASE_REVISION, BASE_ID)
+        })
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload(
+                "FLUX.3 training requires the installed receipt-backed publisher base or a verified portable source at its pinned revision.".to_owned(),
+            )
+        })?;
+    let actual = std::fs::canonicalize(weights_dir)
+        .map_err(|error| WorkerError::InvalidPayload(format!("FLUX.3 baseModelPath: {error}")))?;
+    let expected = std::fs::canonicalize(&trusted)
+        .map_err(|error| WorkerError::InvalidPayload(format!("FLUX.3 publisher base: {error}")))?;
+    if actual == expected {
+        return Ok(Flux3TrustedTrainingBase::PublisherDense(trusted));
+    }
+    if !allow_quantized_base {
+        return Err(WorkerError::InvalidPayload(
+            "FLUX.3 baseModelPath does not name the pinned publisher training base.".to_owned(),
+        ));
+    }
+    // Explicit user opt-in QLoRA (`allow_quantized_base = true`): allow a verified catalog-pinned
+    // locally-derived q4/q8 package while still requiring the verified publisher snapshot for its
+    // external text encoder and autoencoder.
+    let builtin_entry;
+    let manifest_entry = match manifest_override {
+        Some(entry) => entry,
+        None => {
+            builtin_entry = builtin_model_manifest_entry(BASE_ID).ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "FLUX.3 base model is missing from the builtin catalog.".to_owned(),
+                )
+            })?;
+            builtin_entry.as_object().ok_or_else(|| {
+                WorkerError::InvalidPayload("FLUX.3 builtin catalog entry is malformed.".to_owned())
+            })?
+        }
+    };
+    let candidates: &[Flux3Tier] = match requested_tier {
+        Some(tier) if tier.eq_ignore_ascii_case("q8") => &[Flux3Tier::Q8],
+        Some(tier) if tier.eq_ignore_ascii_case("q4") => &[Flux3Tier::Q4],
+        None => &[Flux3Tier::Q8, Flux3Tier::Q4],
+        Some(_) => &[],
+    };
+    for &tier in candidates {
+        let Ok(derived_dir) = crate::image_jobs::flux3_precision::flux3_derived_tier_dir(
+            &settings.data_dir,
+            manifest_entry,
+            tier,
+            platform,
+        ) else {
+            continue;
+        };
+        if std::fs::canonicalize(&derived_dir).ok() != Some(actual.clone()) {
+            continue;
+        }
+        let (package_dir, text_encoder_dir, autoencoder_file) =
+            crate::image_jobs::flux3_precision::resolve_flux3_package(
+                tier,
+                &trusted,
+                &derived_dir,
+            )?;
+        let quantize = match tier {
+            Flux3Tier::Q4 => gen_core::Quant::Q4,
+            Flux3Tier::Q8 => gen_core::Quant::Q8,
+            _ => unreachable!("FLUX.3 QLoRA derived candidates are q4/q8 only"),
+        };
+        return Ok(Flux3TrustedTrainingBase::DerivedPacked {
+            publisher_root: trusted,
+            quantize,
+            package_dir,
+            text_encoder_dir,
+            autoencoder_file,
+        });
+    }
+    Err(WorkerError::InvalidPayload(
+        "FLUX.3 QLoRA baseModelPath does not name the pinned publisher base or a verified derived q4/q8 package.".to_owned(),
+    ))
+}
+
 #[cfg(native_lane)]
 pub(crate) struct TrainerLoadInputs {
     weights_dir: PathBuf,
     text_encoder: Option<WeightsSource>,
     components: std::collections::BTreeMap<String, WeightsSource>,
+    /// The staged tier's load quant (MiniMax-H3-Image's packed q8/q4 DiT, SW-7103, or FLUX.3
+    /// QLoRA's derived q8/q4 package, SW-7436); `None` for every dense base.
+    quantize: Option<gen_core::Quant>,
+    /// Explicit user opt-in QLoRA flag (`SW-7436` / `OPT-9`): allows loading a packed Q4/Q8 frozen
+    /// base on supported large DiT trainers. Always `false` by default and never auto-enabled.
+    allow_quantized_base: bool,
 }
 
 #[cfg(native_lane)]
@@ -3211,43 +2901,232 @@ impl TrainerLoadInputs {
         plan: &TrainingPlan,
         engine_id: &str,
     ) -> WorkerResult<Self> {
-        let weights_dir = resolve_app_managed_model_dir(
+        Self::resolve_inner(settings, plan, engine_id, None, std::env::consts::OS)
+    }
+
+    fn resolve_inner(
+        settings: &Settings,
+        plan: &TrainingPlan,
+        engine_id: &str,
+        flux3_manifest_override: Option<&JsonObject>,
+        platform: &str,
+    ) -> WorkerResult<Self> {
+        // Defense-in-depth gate (SW-7436 / OPT-9): require BOTH explicit user opt-in AND a
+        // target in the supported large-DiT QLoRA allowlist so raw/persisted plans for unsupported
+        // targets can never leak `allow_quantized_base = true`.
+        let allow_quantized_base =
+            sceneworks_core::resolved_options::TrainingExecutionOptions::for_config(
+                &plan.config,
+                &plan.target.kernel,
+                &plan.target.base_model,
+            )
+            .map_err(WorkerError::InvalidPayload)?
+            .common
+            .qlora_quantized_base
+                && sceneworks_core::training::supports_qlora_quantized_base(
+                    &plan.target.kernel,
+                    &plan.target.base_model,
+                );
+        // MiniMax-H3-Image (SW-7103): the base is a tier the catalog rows resolve — the upstream
+        // snapshot root for bf16, the re-host's `{tier}/` for q8/q4 — plus MiniMax-H3's text encoder
+        // at that tier, staged exactly as a render of the same tier stages them. The plan's
+        // `baseModelPath` only names the bf16 snapshot, so the trainer resolves from the catalog.
+        if engine_id == gen_core_train::h3_image::TRAINER_ID {
+            let tier = sceneworks_core::training::minimax_h3_image_base_tier(&plan.config.advanced)
+                .map_err(WorkerError::InvalidPayload)?;
+            let spec =
+                crate::image_jobs::minimax_h3_image::training_load_spec(&settings.data_dir, tier)?;
+            let WeightsSource::Dir(weights_dir) = spec.weights else {
+                return Err(WorkerError::InvalidPayload(format!(
+                    "{engine_id} training resolved a single-file base; expected its snapshot root"
+                )));
+            };
+            return Ok(Self {
+                weights_dir,
+                text_encoder: None,
+                components: spec.components,
+                quantize: spec.quantize,
+                allow_quantized_base: false,
+            });
+        }
+        let mut weights_dir = resolve_app_managed_model_dir(
             settings,
             &plan.target.base_model_path,
             "Training baseModelPath",
         )?;
-        if engine_id == "flux3_klein_base" {
-            use sceneworks_core::training::flux3::{BASE_ID, BASE_REPO, BASE_REVISION};
-            let trusted = crate::flux3_receipted_snapshot(&settings.data_dir, BASE_REPO, BASE_REVISION, BASE_ID)
-                .ok_or_else(|| WorkerError::InvalidPayload("FLUX.3 training requires the installed receipt-backed publisher base at its pinned revision.".to_owned()))?;
-            let actual = std::fs::canonicalize(&weights_dir).map_err(|error| {
-                WorkerError::InvalidPayload(format!("FLUX.3 baseModelPath: {error}"))
-            })?;
-            let expected = std::fs::canonicalize(&trusted).map_err(|error| {
-                WorkerError::InvalidPayload(format!("FLUX.3 publisher base: {error}"))
-            })?;
-            if actual != expected {
+        if engine_id == sceneworks_core::training::ideogram::BASE_ID {
+            use sceneworks_core::training::ideogram;
+            let trusted = ideogram::base_snapshot(&settings.data_dir)
+                .filter(|path| ideogram::snapshot_has_training_files(path))
+                .and_then(|path| path.canonicalize().ok());
+            // The source lease can return a lexical redirect after confinement. On Windows
+            // its drive path and the canonical verbatim path name the same directory.
+            let actual = weights_dir.canonicalize()?;
+            if trusted.as_deref() != Some(actual.as_path()) {
                 return Err(WorkerError::InvalidPayload(
-                    "FLUX.3 baseModelPath does not name the pinned publisher training base."
+                    "Install the publisher's Ideogram 4.6 Dev BF16 snapshot from Models before training."
                         .to_owned(),
                 ));
             }
-            crate::flux3_runtime_bundle_check(&trusted, BASE_ID)
-                .map_err(WorkerError::InvalidPayload)?;
+        }
+        let mut quantize = None;
+        let mut flux3_staged_components: Option<(PathBuf, PathBuf)> = None;
+        if engine_id == "flux3_klein_base" {
+            let requested_tier = if allow_quantized_base {
+                sceneworks_core::training::qlora_base_tier(&plan.config.advanced)
+                    .map_err(WorkerError::InvalidPayload)?
+            } else {
+                None
+            };
+            match flux3_trusted_training_base(
+                settings,
+                &weights_dir,
+                allow_quantized_base,
+                requested_tier,
+                flux3_manifest_override,
+                platform,
+            )? {
+                Flux3TrustedTrainingBase::PublisherDense(trusted) => {
+                    crate::flux3_runtime_bundle_check(
+                        &trusted,
+                        sceneworks_core::training::flux3::BASE_ID,
+                    )
+                    .map_err(WorkerError::InvalidPayload)?;
+                }
+                Flux3TrustedTrainingBase::DerivedPacked {
+                    publisher_root,
+                    quantize: derived_quant,
+                    package_dir,
+                    text_encoder_dir,
+                    autoencoder_file,
+                } => {
+                    crate::flux3_runtime_bundle_check(
+                        &publisher_root,
+                        sceneworks_core::training::flux3::BASE_ID,
+                    )
+                    .map_err(WorkerError::InvalidPayload)?;
+                    weights_dir = package_dir;
+                    quantize = Some(derived_quant);
+                    flux3_staged_components = Some((text_encoder_dir, autoencoder_file));
+                }
+            }
         }
         // LTX-2.3's Gemma-3 text encoder lives OUTSIDE `weights_dir` — thread the bundled sibling onto
         // the trainer `LoadSpec` so a self-contained install trains without a separate gemma download
         // (sc-9989).
-        let text_encoder = training_text_encoder(engine_id, &weights_dir);
+        let text_encoder =
+            if engine_id == "ltx_2_3" && plan.extra.contains_key("__portableAuxPaths") {
+                let path = plan
+                    .extra
+                    .get("__portableAuxPaths")
+                    .and_then(|paths| paths.get("ltx_training_text_encoder"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        WorkerError::InvalidPayload(
+                            "portable LTX training text encoder is not bound".to_owned(),
+                        )
+                    })?;
+                Some(WeightsSource::Dir(PathBuf::from(path)))
+            } else {
+                training_text_encoder(engine_id, &weights_dir, Some(&settings.data_dir))
+            };
         // Caller-staged model components (epic 13657, sc-13682): the base model's pinned
         // `coRequisite` downloads the trainer's engine consumes — SDXL's CLIP-L/bigG tokenizers +
         // fp16-fix VAE on candle, Iris' Qwen3-VL text encoder. A missing one fails the job with an
         // actionable error naming the component id + repo.
-        let mut components =
-            resolve_trainer_components(engine_id, &plan.target.base_model, settings)?;
+        let mut components = resolve_trainer_components(
+            engine_id,
+            &plan.target.base_model,
+            settings,
+            plan.extra.get("__portableAuxPaths"),
+        )?;
+        if sceneworks_core::training::moss_training_preview_dmd(
+            &plan.config,
+            &plan.target.base_model,
+        )
+        .map_err(WorkerError::InvalidPayload)?
+        {
+            let entry = builtin_model_manifest_entry(&plan.target.base_model).ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "MOSS training model is missing from the catalog".into(),
+                )
+            })?;
+            let entry = Value::Object(
+                sceneworks_core::moss_image::selected_components_for_purpose(
+                    entry.as_object().expect("builtin model object"),
+                    Some("moss_dmd_unmerged_bf16"),
+                )
+                .map_err(WorkerError::InvalidPayload)?,
+            );
+            for id in ["moss-dmd-lora", "moss-dmd-time", "moss-dmd-dataspace"] {
+                let source = if let Some(paths) = plan.extra.get("__portableAuxPaths") {
+                    let path = paths.get(id).and_then(Value::as_str).ok_or_else(|| {
+                        WorkerError::InvalidPayload(format!(
+                            "portable MOSS preview component {id} is not bound"
+                        ))
+                    })?;
+                    bound_component_weights_source(PathBuf::from(path))
+                } else {
+                    crate::model_jobs::resolve_optional_component(&entry, id, settings)
+                        .ok_or_else(|| WorkerError::InvalidPayload(format!("MOSS preview component {id} missing; install the 8-step DMD package in Models")))?
+                };
+                components.insert(id.into(), source);
+            }
+        }
         // Iris REPA (sc-25689): the frozen teacher is a separately installed TRAINING resource,
         // re-verified (size + sha256) before every run and never downloaded here.
-        if let Some(teacher) = crate::iris_curricula::repa_teacher_component(settings, plan)? {
+        let bound_teacher = plan
+            .extra
+            .get("__portableAuxPaths")
+            .and_then(|paths| paths.get("repa_teacher"))
+            .and_then(Value::as_str)
+            .map(PathBuf::from);
+        if plan.extra.contains_key("__portableAuxPaths")
+            && sceneworks_core::training::iris::is_iris_training_kernel(&plan.target.kernel)
+            && sceneworks_core::training::iris::curricula::iris_repa_enabled(
+                &sceneworks_core::training::iris::iris_options(&plan.config)
+                    .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?,
+            )
+            && bound_teacher.is_none()
+        {
+            return Err(WorkerError::InvalidPayload(
+                "portable Iris REPA teacher is not bound".to_owned(),
+            ));
+        }
+        let teacher = if let Some(path) = bound_teacher {
+            let dir = if path.is_file() {
+                path.parent()
+                    .ok_or_else(|| {
+                        WorkerError::InvalidPayload(
+                            "portable REPA teacher path has no parent".to_owned(),
+                        )
+                    })?
+                    .to_path_buf()
+            } else {
+                path
+            };
+            crate::iris_curricula::verify_repa_teacher_file(
+                &sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(
+                    &settings.data_dir,
+                ),
+                &dir.join(sceneworks_core::training::iris::curricula::IRIS_REPA_TEACHER_FILE),
+            )
+            .map_err(WorkerError::InvalidPayload)?;
+            Some(WeightsSource::Dir(dir))
+        } else {
+            crate::iris_curricula::repa_teacher_component(settings, plan)?
+        };
+        if let Some((text_encoder_dir, autoencoder_file)) = flux3_staged_components {
+            components.insert(
+                gen_core_flux3::TEXT_ENCODER_COMPONENT.to_owned(),
+                WeightsSource::Dir(text_encoder_dir),
+            );
+            components.insert(
+                gen_core_flux3::AUTOENCODER_COMPONENT.to_owned(),
+                WeightsSource::File(autoencoder_file),
+            );
+        }
+        if let Some(teacher) = teacher {
             components.insert(
                 gen_core_iris::train::repa::TEACHER_COMPONENT.to_owned(),
                 teacher,
@@ -3257,6 +3136,8 @@ impl TrainerLoadInputs {
             weights_dir,
             text_encoder,
             components,
+            quantize,
+            allow_quantized_base,
         })
     }
 
@@ -3268,9 +3149,11 @@ impl TrainerLoadInputs {
         components: std::collections::BTreeMap<String, WeightsSource>,
     ) -> Self {
         Self {
-            text_encoder: training_text_encoder(engine_id, &weights_dir),
+            text_encoder: training_text_encoder(engine_id, &weights_dir, None),
             weights_dir,
             components,
+            quantize: None,
+            allow_quantized_base: false,
         }
     }
 
@@ -3284,8 +3167,13 @@ impl TrainerLoadInputs {
     /// harmless.
     pub(crate) fn load_spec(self, engine_id: &str, train_dtype: &str) -> LoadSpec {
         let load_precision = training_load_precision(engine_id, train_dtype);
-        let mut spec = LoadSpec::new(WeightsSource::Dir(self.weights_dir));
+        let mut spec = LoadSpec::new(WeightsSource::Dir(self.weights_dir))
+            .with_allow_quantized_base(self.allow_quantized_base);
+        if engine_id == sceneworks_core::training::ideogram::BASE_ID {
+            spec = spec.with_resolved_route(engine_id);
+        }
         spec.precision = load_precision;
+        spec.quantize = self.quantize;
         // LTX-2.3's bundled Gemma-3 TE (sc-9989); `None` for every other family.
         spec.text_encoder = self.text_encoder;
         self.components
@@ -3347,19 +3235,40 @@ where
     preflight_training_run_async(api, settings, &job.id, plan, false).await
 }
 
-#[cfg(native_lane)]
+#[cfg(all(test, native_lane))]
 pub(crate) async fn run_training_execution(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     plan: &TrainingPlan,
 ) -> WorkerResult<()> {
-    run_training_execution_using(
+    run_training_execution_with_admission(
         api,
         settings,
         job,
         plan,
+        crate::admission::training::TrainingExecutionAdmission::default(),
+    )
+    .await
+}
+
+#[cfg(native_lane)]
+pub(crate) async fn run_training_execution_with_admission(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    plan: &TrainingPlan,
+    admission: crate::admission::training::TrainingExecutionAdmission,
+) -> WorkerResult<()> {
+    run_training_execution_drive_observing_cancel(
+        api,
+        settings,
+        job,
+        plan,
+        admission,
         crate::inference_runtime::load_trainer,
+        std::sync::Arc::new(crate::iris_dist::CurrentExeLauncher),
+        |_| {},
     )
     .await
 }
@@ -3369,7 +3278,7 @@ pub(crate) async fn run_training_execution(
 /// memory floor + data walk, base/component resolution), the blocking drive, the progress/cancel
 /// consumer and the completion result are the production code; only the engine is injectable, so a
 /// test pins exactly what reaches `Trainer::train` and what the job API sees, without weights.
-#[cfg(native_lane)]
+#[cfg(all(native_lane, any(test, feature = "test-support")))]
 pub(crate) async fn run_training_execution_using(
     api: &ApiClient,
     settings: &Settings,
@@ -3394,7 +3303,7 @@ pub(crate) async fn run_training_execution_using(
 /// run that asks for more than one rank never loads a trainer in this process — the worker becomes
 /// the coordinator of `world_size` rank processes ([`crate::iris_dist::drive_rank_fleet`]) whose
 /// rank-0 events feed the very same consumer below. Tests inject fake rank processes here.
-#[cfg(native_lane)]
+#[cfg(all(native_lane, any(test, feature = "test-support")))]
 pub(crate) async fn run_training_execution_drive(
     api: &ApiClient,
     settings: &Settings,
@@ -3410,6 +3319,7 @@ pub(crate) async fn run_training_execution_drive(
         settings,
         job,
         plan,
+        crate::admission::training::TrainingExecutionAdmission::default(),
         load_trainer,
         launcher,
         |_| {},
@@ -3418,11 +3328,13 @@ pub(crate) async fn run_training_execution_drive(
 }
 
 #[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_training_execution_drive_observing_cancel(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     plan: &TrainingPlan,
+    admission: crate::admission::training::TrainingExecutionAdmission,
     load_trainer: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn gen_core::Trainer>>
         + Send
         + 'static,
@@ -3431,7 +3343,30 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
 ) -> WorkerResult<()> {
     let backend = backend_label(&settings.gpu_id);
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
-    let prepared_run = prepare_training_run(
+    let ltx_prepared = if let Some(preparation) = ltx_clip_preparation_for_job(job)? {
+        preparation
+            .validate_for_plan(plan)
+            .map_err(WorkerError::InvalidPayload)?;
+        validate_training_plan(settings, plan)?;
+        let options = resolved_plan_options(plan)?;
+        let engine_id = validate_training_target_config_resolved(plan, &options)?;
+        evict_training_resident_engines(&job.id).await?;
+        Some(
+            Box::pin(crate::ltx_clip_preparation::prepare(
+                api,
+                settings,
+                job,
+                plan.clone(),
+                preparation,
+                engine_id,
+            ))
+            .await?,
+        )
+    } else {
+        None
+    };
+    let plan = ltx_prepared.as_ref().map(|(plan, _)| plan).unwrap_or(plan);
+    let mut prepared_run = prepare_training_run(
         api,
         settings,
         job,
@@ -3443,17 +3378,60 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
     // Iris-3B (sc-25685/sc-25686): the declared memory floor refuses an undersized host BEFORE the
     // model loads, and the trainer's unused-tail condition (it prints it on stderr only) is put in
     // the job — progress message, structured log event and the result.
-    let run_notes = if sceneworks_core::training::iris::is_iris_training_kernel(&plan.target.kernel)
-    {
-        match iris_training_preflight(api, settings, job, plan, &prepared_run.request, backend)
+    // Under SW-7422 (D4/E5): when pre-guard already admitted the job at or above its measured
+    // minimum (`admission.admitted_at_minimum`), `iris_training_preflight` honors D4 and never
+    // refuses on the legacy floor table; instead it engages the optimized composition.
+    let (mut run_notes, d4_overrode_legacy_floor) =
+        if sceneworks_core::training::iris::is_iris_training_kernel(&plan.target.kernel) {
+            match iris_training_preflight(
+                api,
+                settings,
+                job,
+                plan,
+                &prepared_run.request,
+                backend,
+                admission,
+            )
             .await
-        {
-            Ok(notes) => notes,
-            Err(error) => return prepared_run.finish(Err(error)),
-        }
+            {
+                Ok(preflight) => preflight,
+                Err(error) => return prepared_run.finish(Err(error)),
+            }
+        } else {
+            (JsonObject::new(), false)
+        };
+    if let Some((_, receipts)) = &ltx_prepared {
+        run_notes.insert("ltxPreparedClips".to_owned(), json!(receipts));
+    }
+
+    // SW-7422 (MMA-6 / D4, E5, E6): engage the optimized composition whenever the claiming
+    // worker's pre-guard selection chose `Optimized` (including jobs admitted at/above minimum
+    // below resident peak with no warning, and D4 overrides) — never keyed on `job.memory_warning`
+    // (which would miss Fits-below-resident runs and misfire on stale submit warnings).
+    let effective_composition = if d4_overrode_legacy_floor {
+        crate::admission::training::TrainingCompositionSelection::Optimized
     } else {
-        JsonObject::new()
+        admission.composition
     };
+    let engage_optimized = effective_composition
+        == crate::admission::training::TrainingCompositionSelection::Optimized;
+    if engage_optimized
+        && crate::admission::training::apply_optimized_training_composition(
+            &mut prepared_run.request.config,
+            plan,
+            crate::iris_training::training_lane(),
+        )
+    {
+        tracing::info!(
+            event = "training_selected_optimized_composition",
+            job_id = %job.id,
+            kernel = %plan.target.kernel,
+            base_model = %plan.target.base_model,
+            admitted_at_minimum = admission.admitted_at_minimum,
+            d4_overrode_legacy_floor,
+            "training job selected optimized memory composition"
+        );
+    }
 
     let engine_id = prepared_run.engine_id;
     // The trainer's load inputs (the base weights, LTX-2.3's bundled TE, the caller-staged
@@ -3470,8 +3448,14 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
         Some(objective) => {
             let task_settings = settings.clone();
             let config = plan.config.clone();
+            let bound_aux_paths = plan.extra.get("__portableAuxPaths").cloned();
             let resolved = crate::load_progress::spawn_blocking(move || {
-                crate::iris_task_training::task_load_inputs(&task_settings, objective, &config)
+                crate::iris_task_training::task_load_inputs_bound(
+                    &task_settings,
+                    objective,
+                    &config,
+                    bound_aux_paths.as_ref(),
+                )
             })
             .await
             .map_err(|error| task_join_error("Iris training resource check", error))
@@ -3518,7 +3502,7 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
     //
     // Apply backend-specific safety overrides before the config reaches the engine: candle can't run
     // a dense backward over the big-DiT families without a CUDA OOM, so `finalize_training_config`
-    // forces gradient checkpointing on for them (see `candle_requires_gradient_checkpointing`)
+    // forces gradient checkpointing on for them (see `training_engine::finalize_training_config_for_backend`)
     // regardless of the plan value.
     // On macOS this is the identity. See its doc comment for the why.
     let sample_config = prepared_run.request.config.clone();
@@ -3528,6 +3512,15 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
         check_cancel(api, &job.id, "LoRA training canceled before it started.").await
     {
         return prepared_run.finish(Err(error));
+    }
+
+    // Trainers own a separate model, including when the generation cache holds the same family.
+    // Release this worker's idle engines before the trainer measures its live memory budget.
+    // Iris already does this in its earlier, model-specific preflight.
+    if !sceneworks_core::training::iris::is_iris_training_kernel(&plan.target.kernel) {
+        if let Err(error) = evict_training_resident_engines(&job.id).await {
+            return prepared_run.finish(Err(error));
+        }
     }
 
     let PreparedTrainingRun {
@@ -3559,6 +3552,7 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
                 &fleet_settings,
                 &fleet_job_id,
                 &fleet_plan,
+                engage_optimized,
                 launcher.as_ref(),
                 &tx,
                 &fleet_cancel,
@@ -3594,9 +3588,12 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
             observe_request(&request);
             let spec = load_inputs.load_spec(engine_id, &request.config.train_dtype);
             let operation = (|| {
-                let mut trainer = load_trainer(engine_id, &spec).map_err(|error| {
-                    WorkerError::Engine(format!("{engine_id} trainer load failed: {error}"))
-                })?;
+                // A typed fault classified mid-run must not let the trainer's destructor touch the
+                // poisoned device when this closure drops it.
+                let mut trainer =
+                    crate::DeviceOwned::new(load_trainer(engine_id, &spec).map_err(|error| {
+                        crate::generation_error(&format!("{engine_id} trainer load failed"), error)
+                    })?);
                 trainer
                     .validate(&request)
                     .map_err(|error| trainer_validate_error(engine_id, error))?;
@@ -3614,7 +3611,7 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
                 };
                 trainer
                     .train(&request, &mut on_progress)
-                    .map_err(|error| WorkerError::Engine(format!("training failed: {error}")))
+                    .map_err(|error| crate::generation_error("training failed", error))
             })();
             // The operation closure owns and drops the trainer on success, validation failure,
             // load failure, training failure, or cancellation. Drop the request next, then release
@@ -3643,9 +3640,83 @@ pub(crate) async fn run_training_execution_drive_observing_cancel(
     .await
 }
 
+/// Release only this worker's resident inference engines. A trainer measures its budget after
+/// this boundary and owns its own weights; generation residency cannot be reused or credited.
+#[cfg(native_lane)]
+async fn evict_training_resident_engines(job_id: &str) -> WorkerResult<()> {
+    let generator = crate::generator_cache::evict_cached_generator().await?;
+    let transform = crate::transform_cache::evict_resident_transform().await?;
+    if generator || transform {
+        tracing::info!(
+            event = "training_evicted_resident_engines",
+            job_id,
+            generator,
+            transform
+        );
+    }
+    Ok(())
+}
+
+/// Pure pre-load gate shared by [`iris_training_preflight`] and unit tests: validates device
+/// topology and backend-specific optimizer-offload compatibility before evaluating the legacy
+/// memory floor, and ensures `InvalidPlan` refusals (`invalid_pricing_plan`) are never swallowed
+/// by the D4 `admitted_at_minimum` memory-floor override.
+#[cfg(any(test, native_lane))]
+fn evaluate_iris_preflight_gate(
+    lane: &'static str,
+    base_model: &str,
+    config: &sceneworks_core::training::TrainingConfig,
+    devices: u64,
+    capacity: Option<f64>,
+    admitted_at_minimum: bool,
+    job_id: &str,
+) -> WorkerResult<bool> {
+    if let Some(refusal) = sceneworks_core::training::iris::curricula::iris_topology_refusal(
+        config,
+        devices,
+        crate::iris_training::device_noun(lane),
+    ) {
+        return Err(WorkerError::InvalidPayload(refusal));
+    }
+    if let Some(objective) =
+        sceneworks_core::training::iris::IrisObjective::from_base_model(base_model)
+    {
+        if let Some(refusal) =
+            sceneworks_core::training::iris::iris_optimizer_offload_refusal(objective, lane, config)
+        {
+            return Err(WorkerError::InvalidPayload(refusal));
+        }
+    }
+    let mut d4_overrode_legacy_floor = false;
+    if let crate::admission::AdmissionDecision::Refuse(refusal) =
+        crate::admission::training::admit_iris_training_worker(
+            lane, base_model, config, devices, capacity,
+        )
+    {
+        if admitted_at_minimum && refusal.reason_code != "invalid_pricing_plan" {
+            // D4 / E5: live budget already covered the measured/derived minimum before the source
+            // guard, so no memory refusal happens at any phase; engage the optimized composition.
+            d4_overrode_legacy_floor = true;
+            tracing::info!(
+                event = "iris_training_preflight_d4_admitted_at_minimum",
+                job_id = %job_id,
+                base_model = %base_model,
+                lane,
+                legacy_refusal = %refusal.message,
+                "Iris training admitted at/above minimum (D4); skipping legacy floor refusal and engaging optimized composition"
+            );
+        } else {
+            return Err(crate::admission::refusal_to_worker_error(refusal));
+        }
+    }
+    Ok(d4_overrode_legacy_floor)
+}
+
 /// The Iris-only pre-load gate of [`run_training_execution_using`]: refuse a host under the
-/// declared memory floor (never admitted unbounded), and report the trainer's unused-tail condition.
-/// Returns the notes folded into the completion result (`dataWalk`, `warnings`).
+/// declared memory floor (never admitted unbounded unless pre-guard already admitted at/above a
+/// measured minimum per `D4`), and report the trainer's unused-tail condition. Returns `(notes,
+/// d4_overrode_legacy_floor)` folded into the completion result (`dataWalk`, `warnings`) and
+/// composition selection.
 #[cfg(native_lane)]
 async fn iris_training_preflight(
     api: &ApiClient,
@@ -3654,7 +3725,8 @@ async fn iris_training_preflight(
     plan: &TrainingPlan,
     request: &TrainingRequest,
     backend: &str,
-) -> WorkerResult<JsonObject> {
+    admission: crate::admission::training::TrainingExecutionAdmission,
+) -> WorkerResult<(JsonObject, bool)> {
     let lane = crate::iris_training::training_lane();
     #[cfg(target_os = "macos")]
     let capacity = {
@@ -3671,22 +3743,15 @@ async fn iris_training_preflight(
     // the explicit `share_device` opt-in), then the declared floor of the busiest device — one
     // rank's floor (+ the REPA teacher) times the ranks sharing it.
     let devices = crate::iris_dist::visible_training_devices(settings);
-    if let Some(refusal) = sceneworks_core::training::iris::curricula::iris_topology_refusal(
-        &plan.config,
-        devices,
-        crate::iris_training::device_noun(lane),
-    ) {
-        return Err(WorkerError::InvalidPayload(refusal));
-    }
-    if let Some(refusal) = crate::iris_training::iris_plan_memory_refusal(
+    let d4_overrode_legacy_floor = evaluate_iris_preflight_gate(
         lane,
         &plan.target.base_model,
         &plan.config,
         devices,
         capacity,
-    ) {
-        return Err(WorkerError::InvalidPayload(refusal));
-    }
+        admission.admitted_at_minimum,
+        &job.id,
+    )?;
     // S7: a generation run needs the pinned root backbone AND the Qwen3-VL text encoder — repeated
     // here (cache-only, nothing downloads) so a job enqueued before an uninstall is refused with
     // the same words before anything loads. (Depth / restoration repeat theirs in
@@ -3706,16 +3771,7 @@ async fn iris_training_preflight(
     // warm generator (an `iris_3b` render keeps 15–22 GB resident for the idle window) or a resident
     // restoration transform leaves first — the declared floor above is judged against the whole
     // capacity and does not see them. Depth jobs do the same before their estimator loads.
-    let generator = crate::generator_cache::evict_cached_generator().await?;
-    let transform = crate::transform_cache::evict_resident_transform().await?;
-    if generator || transform {
-        tracing::info!(
-            event = "iris_training_evicted_resident_engines",
-            job_id = %job.id,
-            generator,
-            transform
-        );
-    }
+    evict_training_resident_engines(&job.id).await?;
     // The engine's own request resolution (stage lineage aside, which needs the checkpoint): every
     // typed refusal — an invalid mesh, a global-batch mismatch, a REPA layer outside the trunk, a
     // shape policy the backbone's patch cannot tile — before anything loads.
@@ -3737,7 +3793,7 @@ async fn iris_training_preflight(
         request.items.len(),
         request.config.batch_size.max(1) as usize,
     ) else {
-        return Ok(notes);
+        return Ok((notes, d4_overrode_legacy_floor));
     };
     notes.insert(
         "dataWalk".to_owned(),
@@ -3767,7 +3823,7 @@ async fn iris_training_preflight(
         )
         .await?;
     }
-    Ok(notes)
+    Ok((notes, d4_overrode_legacy_floor))
 }
 
 /// First-detection handling for the in-loop training cancel poller (sc-5516): trip the engine
@@ -4200,7 +4256,7 @@ pub(crate) async fn consume_training_events(
                         samples.cfg.sample_steps,
                         samples.cfg.sample_guidance_scale,
                         backend,
-                    );
+                    )?;
                     result.extend(run_notes.clone());
                     if plan.target.kernel == "moss_image_lora" {
                         result.insert(
@@ -4238,6 +4294,12 @@ pub(crate) async fn consume_training_events(
     .await;
     let (_, task_result) = supervisor.finish_stream(handling, &mut rx).await?;
     let task_result = task_result.map_err(|error| task_join_error("training task join", error))?;
+    // A poisoned process outranks the user's cancel: a cancel-shaped terminal would skip the
+    // quarantine, terminal persistence and recycle `handle_job_failure` gives `ProcessPoisoned`,
+    // leaving the worker free to claim another GPU job on poisoned state.
+    if matches!(task_result, Err(WorkerError::ProcessPoisoned(_))) {
+        return task_result;
+    }
     if canceled {
         // Training has actually stopped now, so post the TERMINAL Canceled here (not at the
         // earlier cancel poll, which only tripped the flag + showed "Cancelling…"). This terminal
@@ -4259,7 +4321,7 @@ pub(crate) async fn consume_training_events(
                     samples.cfg.sample_steps,
                     samples.cfg.sample_guidance_scale,
                     backend,
-                );
+                )?;
                 result.extend(run_notes);
                 result.insert("trainedArtifactExported".to_owned(), Value::Bool(true));
                 (
@@ -4335,7 +4397,7 @@ pub(crate) fn map_training_progress(
                 JobStatus::Running,
                 ProgressStage::CachingLatents,
                 0.18 + span,
-                format!("Caching dataset latents ({current}/{total})."),
+                format!("Caching training data ({current}/{total})."),
             )
         }
         TrainingProgress::Training { step, total, loss } => (
@@ -4476,15 +4538,18 @@ fn training_result(
     sample_steps: u32,
     sample_guidance_scale: f32,
     backend: &str,
-) -> JsonObject {
+) -> WorkerResult<JsonObject> {
+    let options = sceneworks_core::resolved_options::TrainingExecutionOptions::for_config(
+        &plan.config,
+        &plan.target.kernel,
+        &plan.target.base_model,
+    )
+    .map_err(WorkerError::InvalidPayload)?;
     let mut result = JsonObject::new();
     result.insert("mode".to_owned(), json!("train"));
     result.insert("kernel".to_owned(), json!(plan.target.kernel));
     result.insert("outputKind".to_owned(), json!(plan.target.output_kind));
-    result.insert(
-        "networkType".to_owned(),
-        json!(optional_payload_string(&plan.config.advanced, "networkType").unwrap_or("lora")),
-    );
+    result.insert("networkType".to_owned(), json!(options.common.network_type));
     result.insert("loraId".to_owned(), json!(plan.output.lora_id));
     result.insert("outputId".to_owned(), json!(plan.output.lora_id));
     result.insert("outputDir".to_owned(), json!(plan.output.output_dir));
@@ -4514,7 +4579,7 @@ fn training_result(
     result.insert("resolution".to_owned(), json!(plan.config.resolution));
     // Keep the validated wire form and row order in provenance: legacy squares train every
     // item at every row, whereas MOSS rectangles assign each item to one geometry.
-    if let Ok(Some(buckets)) = parse_resolution_bucket_config(&plan.config.advanced) {
+    if let Some(buckets) = &options.buckets {
         let rows = match buckets {
             ResolutionBucketConfig::Legacy(buckets) => buckets
                 .iter()
@@ -4545,7 +4610,7 @@ fn training_result(
     ) {
         result.insert(key, value);
     }
-    result
+    Ok(result)
 }
 
 /// With no native trainer backend linked (not macOS/mlx-gen, and `backend-candle` off) the
@@ -4553,17 +4618,77 @@ fn training_result(
 /// Fail loudly if one is. Off-Mac with `backend-candle` the real `run_training_execution` above is
 /// compiled instead (sc-7817).
 #[cfg(not(native_lane))]
-async fn run_training_execution(
+async fn run_training_execution_with_admission(
     _api: &ApiClient,
     _settings: &Settings,
     _job: &JobSnapshot,
     _plan: &TrainingPlan,
+    _admission: crate::admission::training::TrainingExecutionAdmission,
 ) -> WorkerResult<()> {
     Err(WorkerError::InvalidPayload(
         "Native LoRA training requires the macOS MLX engine or a `backend-candle` build; this \
          worker has neither linked and cannot execute it."
             .to_owned(),
     ))
+}
+
+// Direct unit fixtures still exercise the plan-shaped entrypoints. Production binds the
+// owner-issued options once in preflight and calls the resolved variants above.
+#[cfg(test)]
+fn test_plan_options(
+    plan: &TrainingPlan,
+) -> WorkerResult<sceneworks_core::resolved_options::TrainingExecutionOptions> {
+    sceneworks_core::resolved_options::TrainingExecutionOptions::for_config(
+        &plan.config,
+        &plan.target.kernel,
+        &plan.target.base_model,
+    )
+    .map_err(WorkerError::InvalidPayload)
+}
+
+#[cfg(all(test, native_lane))]
+fn apply_depth_anchoring(
+    settings: &Settings,
+    plan: &TrainingPlan,
+    config: &mut TrainingConfig,
+) -> WorkerResult<()> {
+    apply_depth_anchoring_resolved(settings, plan, config, &test_plan_options(plan)?)
+}
+
+#[cfg(all(test, native_lane))]
+fn apply_body_losses(
+    settings: &Settings,
+    plan: &TrainingPlan,
+    config: &mut TrainingConfig,
+) -> WorkerResult<()> {
+    apply_body_losses_resolved(settings, plan, config, &test_plan_options(plan)?)
+}
+
+#[cfg(all(test, native_lane))]
+fn apply_training_adapter(
+    settings: &Settings,
+    plan: &TrainingPlan,
+    config: &mut TrainingConfig,
+) -> WorkerResult<()> {
+    apply_training_adapter_resolved(settings, config, &test_plan_options(plan)?)
+}
+
+#[cfg(all(test, native_lane))]
+fn apply_face_losses(
+    settings: &Settings,
+    plan: &TrainingPlan,
+    config: &mut TrainingConfig,
+) -> WorkerResult<()> {
+    apply_face_losses_resolved(settings, plan, config, &test_plan_options(plan)?)
+}
+
+#[cfg(all(test, native_lane))]
+fn apply_latent_perceptual(
+    settings: &Settings,
+    plan: &TrainingPlan,
+    config: &mut TrainingConfig,
+) -> WorkerResult<()> {
+    apply_latent_perceptual_resolved(settings, plan, config, &test_plan_options(plan)?)
 }
 
 #[cfg(test)]
@@ -4744,18 +4869,13 @@ mod tests {
                     .unwrap_err();
                     assert_eq!(shape.to_string(), submission.to_string(), "{field}");
                     let worker = validate_training_target_config(&plan).unwrap_err();
-                    // Generic type refusals precede registration; MOSS-specific checks follow it.
-                    // Neither-backend builds still exercise every pure field-shape assertion.
-                    let expected = early_worker_refusal.map(str::to_owned).unwrap_or_else(|| {
-                        if native_runtime {
-                            submission.to_string()
-                        } else {
-                            unavailable.clone()
-                        }
-                    });
+                    // Generic type and MOSS field-shape refusals both precede registration.
+                    // Neither-backend builds must preserve the same field refusal.
+                    let expected = early_worker_refusal.unwrap_or(field);
                     assert!(
-                        matches!(worker, WorkerError::InvalidPayload(message) if message == expected),
-                        "{field}"
+                        matches!(&worker, WorkerError::InvalidPayload(message) if
+                            message.contains(expected)),
+                        "{field}: worker={worker:?}, expected={expected}"
                     );
                 }
                 // Omission and empty/native-valid bags retain the same defaults, with no IO/load.
@@ -4803,6 +4923,45 @@ mod tests {
     // per-MODULE lock is distinct from `video_jobs`' and `image_jobs`' in exactly the same way, and
     // those modules write `HF_HUB_CACHE` too (sc-12380).
     use crate::test_env::EnvVars;
+
+    #[cfg(native_lane)]
+    #[test]
+    fn training_releases_resident_inference_engines_before_measuring_its_budget() {
+        let _env = EnvVars::set(&[]);
+        let weights = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for generator in [true, false] {
+                if generator {
+                    crate::generator_cache::load_stub_into_global_cache(weights.path())
+                        .await
+                        .unwrap();
+                    assert!(crate::generator_cache::global_generator_resident()
+                        .await
+                        .is_some());
+                } else {
+                    crate::transform_cache::load_stub_into_global_cache(weights.path())
+                        .await
+                        .unwrap();
+                    assert!(crate::transform_cache::global_transform_resident().await);
+                }
+                evict_training_resident_engines("moss-training-budget")
+                    .await
+                    .unwrap();
+                assert!(crate::generator_cache::global_generator_resident()
+                    .await
+                    .is_none());
+                assert!(!crate::transform_cache::global_transform_resident().await);
+            }
+            evict_training_resident_engines("empty-training-cache")
+                .await
+                .unwrap();
+        });
+    }
 
     /// A lazily loaded base can fail from `validate`: those load-class errors are `Engine`, while
     /// the plan-refusal variants stay `InvalidPayload`. Mutation: map `Backend | MissingTensor |
@@ -4854,6 +5013,12 @@ mod tests {
             .tempdir()
             .expect("temp dir");
         let root = root_guard.path();
+        let hub = root.join("hub");
+        let unset_override = root.join("no-operator-override");
+        let _env = crate::test_env::EnvVars::set(&[
+            ("HF_HUB_CACHE", hub.to_str().unwrap()),
+            ("LTX_GEMMA_DIR", unset_override.to_str().unwrap()),
+        ]);
         let (tier, gemma) = (root.join("q4"), root.join("gemma"));
         std::fs::create_dir_all(&tier).unwrap();
         std::fs::create_dir_all(&gemma).unwrap();
@@ -4870,24 +5035,34 @@ mod tests {
         std::fs::write(gemma.join("model.safetensors"), weights).unwrap();
 
         // Non-LTX engines never resolve an external TE (theirs lives inside the weights dir).
-        assert!(training_text_encoder("kolors", &tier).is_none());
-        assert!(training_text_encoder("sdxl", &tier).is_none());
+        assert!(training_text_encoder("kolors", &tier, None).is_none());
+        assert!(training_text_encoder("sdxl", &tier, None).is_none());
 
-        // LTX with a complete bundled `gemma/` sibling → threads it unless a complete operator
-        // `$LTX_GEMMA_DIR` override wins.
-        let te = training_text_encoder("ltx_2_3", &tier);
-        if std::env::var_os("LTX_GEMMA_DIR").is_none() {
-            assert!(
-                matches!(&te, Some(WeightsSource::Dir(p)) if *p == gemma),
-                "expected the bundled gemma sibling to be threaded onto the trainer LoadSpec"
-            );
-        }
+        // An incomplete operator override still lets the complete bundled sibling win.
+        let te = training_text_encoder("ltx_2_3", &tier, None);
+        assert!(
+            matches!(&te, Some(WeightsSource::Dir(path)) if *path == gemma),
+            "expected the bundled gemma sibling to be threaded onto the trainer LoadSpec"
+        );
 
         // LTX with no `gemma/` sibling → `None` (the required-slot error remains actionable).
         let bare = root.join("no_sibling").join("q4");
         std::fs::create_dir_all(&bare).unwrap();
-        assert!(training_text_encoder("ltx_2_3", &bare).is_none());
-        assert!(training_text_encoder("ltx_2_5", &tier).is_none());
+        assert!(training_text_encoder("ltx_2_3", &bare, None).is_none());
+        assert!(training_text_encoder("ltx_2_5", &tier, None).is_none());
+
+        // An installed Candle tier has no sibling encoder. Resolve it from the older Gemma-only
+        // catalog snapshot through the same training LoadSpec input used by real jobs.
+        let older = hub
+            .join("models--SceneWorks--ltx-2.3-mlx")
+            .join("snapshots")
+            .join("254989c3ca7ee691187647f350b112c0c448789d");
+        std::fs::create_dir_all(&older).unwrap();
+        let encoder = older.join("gemma");
+        std::fs::rename(&gemma, &encoder).unwrap();
+        assert!(
+            matches!(training_text_encoder("ltx_2_3", &bare, Some(root)), Some(WeightsSource::Dir(path)) if path == encoder),
+        );
     }
 
     /// sc-22738: a released snapshot ownership lock must be free IMMEDIATELY, even while a
@@ -5175,8 +5350,8 @@ mod tests {
         std::fs::write(&second_image, b"png-2").expect("write second image");
         let mut value = plan_json(
             &data_dir,
-            "z_image_lora",
-            "z_image_turbo",
+            "ltx_mlx_lora",
+            "ltx_2_5",
             "lora",
             &[
                 &first_image.display().to_string(),
@@ -5396,6 +5571,147 @@ mod tests {
         assert!(error.contains("missing"), "{error}");
     }
 
+    /// SW-7508: every item extra kind a data set can carry — the Iris holdout split and named
+    /// captions, Iris depth and restoration sidecars, an LTX-2.5 prepared bundle, a Catalog video
+    /// source and an unknown key.
+    #[cfg(native_lane)]
+    fn every_item_extra(index: usize) -> ExtraFields {
+        serde_json::from_value(json!({
+            "split": if index == 0 { "holdout" } else { "train" },
+            "captions": {"short": "cat"},
+            "irisDepth": {"path": format!("sidecars/{index}.depth.npy")},
+            "irisDegradedImage": format!("sidecars/{index}.degraded.png"),
+            "ltxPreparedBundlePath": format!("prepared/{index}.safetensors"),
+            "ltxPreparedBundleSize": 123,
+            "ltxPreparedBundleSha256": "a".repeat(64),
+            "videoSource": {"catalogId": "cat", "recordId": format!("item_{index}")},
+            "sourceUrl": "https://example.invalid/cat.png",
+        }))
+        .expect("extras")
+    }
+
+    /// A two-image plan for `target` through the real plan builder, from a data set whose items
+    /// carry [`every_item_extra`].
+    #[cfg(native_lane)]
+    fn every_extra_plan(
+        data_dir: &Path,
+        target: &sceneworks_core::training::TrainingTarget,
+    ) -> TrainingPlan {
+        use sceneworks_core::training::{build_training_plan, BuildTrainingPlan, TrainingDataset};
+        let root = data_dir.join("datasets").join("ds-1");
+        std::fs::create_dir_all(root.join("images")).expect("images dir");
+        let items: Vec<Value> = (0..2)
+            .map(|index| {
+                std::fs::write(root.join(format!("images/{index}.png")), b"png").expect("image");
+                let mut item = json!({
+                    "id": format!("item_{index}"), "path": format!("images/{index}.png"),
+                    "displayName": format!("{index}.png"), "addedAt": "2026-12-10T00:00:00Z",
+                    "caption": {"text": "a cat", "source": "manual", "triggerWords": []},
+                });
+                for (key, value) in every_item_extra(index) {
+                    item[key] = value;
+                }
+                item
+            })
+            .collect();
+        let dataset: TrainingDataset = serde_json::from_value(json!({
+            "schemaVersion": 1, "id": "ds-1", "version": 1, "projectId": "p1", "name": "every extra",
+            "modality": "image", "status": "ready", "createdAt": "2026-12-10T00:00:00Z",
+            "updatedAt": "2026-12-10T00:00:00Z", "items": items,
+        }))
+        .expect("dataset");
+        build_training_plan(BuildTrainingPlan {
+            job_id: "job-extras",
+            target,
+            dataset: &dataset,
+            config: target.defaults.clone(),
+            preset: None,
+            lora_id: "lora_extras",
+            base_model_path: data_dir.join("models/base").display().to_string(),
+            dataset_root: &root,
+            output_dir: &data_dir.join("loras/lora_extras"),
+            file_name: "extras.safetensors".to_owned(),
+            created_at: "2026-12-10T00:00:00Z".to_owned(),
+        })
+        .expect("the plan builds")
+    }
+
+    /// The two-item request the worker builds from `plan`.
+    #[cfg(native_lane)]
+    fn worker_request(data_dir: &Path, plan: &TrainingPlan) -> TrainingRequest {
+        let settings = test_settings(data_dir);
+        let mut prepared_inputs = PreparedTrainingInputs::default();
+        let request = training_request_from_plan(&settings, plan, &mut prepared_inputs, false)
+            .expect("the plan maps to a request");
+        prepared_inputs.close().expect("close prepared inputs");
+        assert_eq!(request.items.len(), 2);
+        request
+    }
+
+    /// SW-7508: a data set carrying every item extra kind, planned for FLUX.3 Klein through the
+    /// real plan builder, maps to a request the FLUX.3 engine's own options check accepts (it
+    /// refuses any per-item option).
+    #[cfg(native_lane)]
+    #[test]
+    fn a_flux3_run_accepts_a_data_set_carrying_every_item_extra_kind() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let data_dir = dir.path().canonicalize().expect("canonical data root");
+        let plan = every_extra_plan(&data_dir, &sceneworks_core::training::flux3::target(false));
+        let request = worker_request(&data_dir, &plan);
+        assert!(request
+            .items
+            .iter()
+            .all(|item| item.model_options.is_empty()));
+        gen_core_flux3::training::options::TrainingOptions::parse(&request)
+            .expect("the FLUX.3 engine accepts the request");
+    }
+
+    /// SW-7508: a retried or duplicated job copies its stored payload verbatim, so a plan built
+    /// before the plan builder filtered item extras still carries every one. The worker filters
+    /// again: the FLUX.3 request has no per-item option and passes the engine's options check, and
+    /// an Iris generation request still gets exactly its holdout split and named captions.
+    #[cfg(native_lane)]
+    #[test]
+    fn a_stored_plan_carrying_every_item_extra_reaches_each_trainer_filtered() {
+        let stored = |mut plan: TrainingPlan| {
+            for (index, item) in plan.dataset.items.iter_mut().enumerate() {
+                item.extra = every_item_extra(index);
+            }
+            plan
+        };
+        let dir = tempfile::tempdir().expect("tempdir");
+        let data_dir = dir.path().canonicalize().expect("canonical data root");
+
+        let flux3 = stored(every_extra_plan(
+            &data_dir,
+            &sceneworks_core::training::flux3::target(false),
+        ));
+        let request = worker_request(&data_dir, &flux3);
+        assert!(request
+            .items
+            .iter()
+            .all(|item| item.model_options.is_empty()));
+        gen_core_flux3::training::options::TrainingOptions::parse(&request)
+            .expect("the FLUX.3 engine accepts the request");
+
+        let iris_target = sceneworks_core::training::builtin_training_targets()
+            .targets
+            .into_iter()
+            .find(|target| target.id == "iris_3b_generation")
+            .expect("the Iris generation target is registered");
+        let iris = stored(every_extra_plan(&data_dir, &iris_target));
+        let request = worker_request(&data_dir, &iris);
+        for (index, item) in request.items.iter().enumerate() {
+            let keys: Vec<&str> = item.model_options.keys().map(String::as_str).collect();
+            assert_eq!(keys, ["captions", "split"], "item {index}");
+            assert_eq!(
+                item.model_options["split"],
+                every_item_extra(index)["split"]
+            );
+            assert_eq!(item.model_options["captions"], json!({"short": "cat"}));
+        }
+    }
+
     /// A complete resolved plan as the API serializes it, parameterized by the
     /// fields the worker glue reads. `baseModelPath` is a path that does not exist,
     /// so `baseModelInstalled` is false unless a test overrides it.
@@ -5406,6 +5722,25 @@ mod tests {
         network_type: &str,
         image_paths: &[&str],
     ) -> Value {
+        let target = sceneworks_core::training::builtin_training_targets()
+            .targets
+            .into_iter()
+            .find(|target| target.kernel == kernel && target.base_model == base_model);
+        let target_id = target
+            .as_ref()
+            .map(|target| target.id.clone())
+            .unwrap_or_else(|| format!("{kernel}_target"));
+        let family = target
+            .as_ref()
+            .map_or("test", |target| target.family.as_str());
+        let modality = target
+            .as_ref()
+            .map(|target| json!(target.modality))
+            .unwrap_or_else(|| json!("image"));
+        let output_kind = target
+            .as_ref()
+            .map(|target| json!(target.output_kind))
+            .unwrap_or_else(|| json!("lora"));
         let dataset_root = data_dir.join("datasets").join("ds-1");
         let items: Vec<Value> = image_paths
             .iter()
@@ -5416,11 +5751,11 @@ mod tests {
             "planVersion": 1,
             "jobId": "job-1",
             "target": {
-                "targetId": format!("{kernel}_target"),
+                "targetId": target_id,
                 "kernel": kernel,
-                "family": "test",
-                "modality": "image",
-                "outputKind": "lora",
+                "family": family,
+                "modality": modality,
+                "outputKind": output_kind,
                 "baseModel": base_model,
                 "baseModelPath": data_dir.join("models").join("base-missing").display().to_string()
             },
@@ -5475,6 +5810,28 @@ mod tests {
 
     fn parse(value: Value) -> TrainingPlan {
         serde_json::from_value(value).expect("plan deserializes")
+    }
+
+    #[test]
+    fn api_derived_iris_checkpoint_paths_survive_worker_validation_and_parse() {
+        let target = sceneworks_core::training::iris::iris_generation_target();
+        let dir = tempfile::tempdir().unwrap();
+        let mut plan = plan_json(dir.path(), &target.kernel, &target.base_model, "lora", &[]);
+        plan["config"] = serde_json::to_value(&target.defaults).unwrap();
+        for (key, path) in [
+            ("resume_from", "/managed/jobs/previous/checkpoint"),
+            ("load_from", "/managed/jobs/base/checkpoint"),
+        ] {
+            plan["config"]["advanced"]["iris"][key] = json!(path);
+        }
+        let payload = json!({ "plan": plan });
+        let payload = payload.as_object().unwrap();
+        crate::utility_dispatch::validate_static_job_options(&JobType::LoraTrain, payload)
+            .expect("trusted plan passes worker admission");
+        let parsed = super::parse_plan(payload).expect("trusted plan parses");
+        let iris = &parsed.config.advanced["iris"];
+        assert_eq!(iris["resume_from"], "/managed/jobs/previous/checkpoint");
+        assert_eq!(iris["load_from"], "/managed/jobs/base/checkpoint");
     }
 
     #[cfg(native_lane)]
@@ -5917,6 +6274,10 @@ mod tests {
         };
         let dir = tempfile::tempdir().expect("tempdir");
         let data_dir = dir.path().canonicalize().expect("canonical data root");
+        let _cache = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+            data_dir.clone(),
+            data_dir.join("cache/source-library"),
+        );
         let images = subject_mask_dataset(&data_dir, 3, &[0], &[]);
         let root = data_dir.join("datasets").join("ds-1");
         // Image 0's mask is a user upload made after submit.
@@ -6128,8 +6489,7 @@ mod tests {
                 ),
                 other => panic!("{key} {case}: expected a refusal, got {other:?}"),
             };
-        // E-LatentLPIPS is absent: no trainer that offers a full fine-tune (Mage) or an LTX-2.5
-        // workflow has E-LatentLPIPS weights, so it is refused earlier as unsupported there.
+        // LTX-2.5 does not advertise E-LatentLPIPS, so its support check refuses that loss first.
         for key in [
             "depthAnchoringWeight",
             "bodyProportionWeight",
@@ -6141,23 +6501,12 @@ mod tests {
         ] {
             let on = (key, json!(0.05));
             validate_training_target_config(&plan(
-                "mage_flow_lora",
-                "mage_flow_base",
+                "z_image_lora",
+                "z_image_turbo",
                 "lora",
                 std::slice::from_ref(&on),
             ))
-            .unwrap_or_else(|error| panic!("{key}: Mage LoRA admits it, got {error:?}"));
-            refused(
-                validate_training_target_config(&plan(
-                    "mage_flow_lora",
-                    "mage_flow_base",
-                    "full",
-                    std::slice::from_ref(&on),
-                )),
-                key,
-                "not a full fine-tune",
-                "mage full",
-            );
+            .unwrap_or_else(|error| panic!("{key}: Z-Image LoRA admits it, got {error:?}"));
             refused(
                 validate_training_target_config(&plan(
                     "ltx_mlx_lora",
@@ -6367,11 +6716,16 @@ mod tests {
             "only {checked} builtin targets resolved to a linked trainer"
         );
         // LTX-2.5 refuses on both backends; the Krea ControlNet trainer exists only on Candle; the
-        // Iris-3B trainers declare no epic 2123 technique on either backend.
+        // Iris-3B trainers declare no epic 2123 technique on either backend; the MiniMax-H3-Image
+        // trainer (SW-7103) declares adapter noise and resolution buckets only.
         let expected: &[&str] = if cfg!(target_os = "macos") {
             &[
+                "minimax_h3_image_lora",
+                "minimax_h3_image_edit_lora",
                 "flux3_klein_lora",
                 "flux3_klein_edit_lora",
+                "ideogram_4_6_dev_lora",
+                "ideogram_4_6_dev_edit_lora",
                 "ltx_2_5_video_lora",
                 "iris_3b_generation",
                 "iris_3b_depth",
@@ -6380,8 +6734,12 @@ mod tests {
         } else {
             &[
                 "krea_2_control",
+                "minimax_h3_image_lora",
+                "minimax_h3_image_edit_lora",
                 "flux3_klein_lora",
                 "flux3_klein_edit_lora",
+                "ideogram_4_6_dev_lora",
+                "ideogram_4_6_dev_edit_lora",
                 "ltx_2_5_video_lora",
                 "iris_3b_generation",
                 "iris_3b_depth",
@@ -6422,16 +6780,31 @@ mod tests {
                  descriptor",
                 target.id
             );
-            // sc-25213: the de-distill training adapter flag.
-            assert_eq!(
+            // sc-25213: the de-distill training adapter flag. MiniMax-H3-Image already honors
+            // `TrainingConfig::training_adapter` in inference ahead of its product-catalog adapter row,
+            // while no target may claim `supportsTrainingAdapter` without engine support.
+            let catalog_supports_training_adapter =
                 sceneworks_core::training::training_adapter::target_supports_training_adapter(
-                    &target
-                ),
-                descriptor.techniques.training_adapter,
-                "{} ({engine_id}): catalog supportsTrainingAdapter disagrees with the trainer \
-                 descriptor",
-                target.id
-            );
+                    &target,
+                );
+            if matches!(
+                target.id.as_str(),
+                "minimax_h3_image_lora" | "minimax_h3_image_edit_lora"
+            ) {
+                assert!(
+                    descriptor.techniques.training_adapter || !catalog_supports_training_adapter,
+                    "{} ({engine_id}): catalog supportsTrainingAdapter disagrees with the trainer \
+                     descriptor",
+                    target.id
+                );
+            } else {
+                assert_eq!(
+                    catalog_supports_training_adapter, descriptor.techniques.training_adapter,
+                    "{} ({engine_id}): catalog supportsTrainingAdapter disagrees with the trainer \
+                     descriptor",
+                    target.id
+                );
+            }
             checked += 1;
         }
         assert!(
@@ -6563,6 +6936,8 @@ mod tests {
             [
                 "flux3_klein_lora",
                 "flux3_klein_edit_lora",
+                "ideogram_4_6_dev_lora",
+                "ideogram_4_6_dev_edit_lora",
                 "ltx_2_5_video_lora",
                 "iris_3b_generation",
                 "iris_3b_depth",
@@ -6604,31 +6979,21 @@ mod tests {
         assert_eq!(mapped.gradient_noise_gamma, 0.75);
     }
 
-    /// Every SceneWorks training kernel the worker can route, with a base model it accepts.
-    #[cfg(native_lane)]
-    const ROUTED_TRAINING_TARGETS: &[(&str, &str)] = &[
-        ("z_image_lora", "z_image_turbo"),
-        ("sdxl_lora", "sdxl"),
-        ("kolors_lora", "kolors"),
-        ("lens_lora", "lens"),
-        ("krea_lora", "krea_2_raw"),
-        ("krea_control", "krea_2_raw"),
-        ("sd3_lora", "sd3_5_large"),
-        ("sd3_lora", "sd3_5_medium"),
-        ("ltx_mlx_lora", "ltx_2_3"),
-        ("ltx_mlx_lora", "ltx_2_5"),
-        ("wan_lora", "wan_2_2"),
-        ("wan_moe_lora", "wan_2_2_t2v_14b"),
-        ("wan_moe_lora", "wan_2_2_i2v_14b"),
-        ("anima_lora", "anima_base"),
-        ("mage_flow_lora", "mage_flow_base"),
-    ];
+    #[test]
+    fn iris_generation_training_routes_by_kernel() {
+        let iris = sceneworks_core::training::iris::iris_generation_target();
+        assert_eq!(iris.kernel, "iris_train");
+        assert_eq!(
+            engine_trainer_id_for(&iris.kernel, &iris.base_model),
+            Some("iris_3b")
+        );
+        assert_eq!(engine_trainer_id_for(&iris.id, &iris.base_model), None);
+    }
 
     /// sc-24826/sc-24827 (epic 2123 E3/E5): the shared dry/real preflight admits weight noise and
-    /// gradient noise on every LoRA/LoKr trainer the active runtime registers (S2 put both on every
-    /// trainer, both backends), refuses them on a trainer that does not declare them (the Krea
-    /// control-branch trainer), refuses them with a full base fine-tune, and refuses out-of-range /
-    /// malformed values.
+    /// gradient noise on every target that advertises them and whose trainer is registered on this
+    /// backend, refuses them on the Krea control-branch trainer, refuses them with a full base
+    /// fine-tune, and refuses out-of-range / malformed values.
     #[cfg(native_lane)]
     #[test]
     fn preflight_gates_adapter_noise_on_the_trainer_descriptor() {
@@ -6651,10 +7016,36 @@ mod tests {
 
         let mut admitted = 0;
         let mut refused = 0;
-        for &(kernel, base) in ROUTED_TRAINING_TARGETS {
+        for target in sceneworks_core::training::builtin_training_targets()
+            .targets
+            .into_iter()
+            .filter(|target| {
+                sceneworks_core::training::target_supports_weight_noise(target)
+                    || sceneworks_core::training::target_supports_gradient_noise(target)
+                    || target.output_kind
+                        == sceneworks_core::training::TrainingOutputKind::ControlBranch
+            })
+        {
+            let kernel = target.kernel.as_str();
+            let base = target.base_model.as_str();
             let engine_id = engine_trainer_id_for(kernel, base).expect("routed kernel");
             let Some(descriptor) = crate::inference_runtime::trainer_descriptor(engine_id) else {
                 continue; // not registered on this backend (e.g. the candle-only Krea control trainer)
+            };
+            // The target defaults as this backend's API serves them: a Candle host projects them
+            // onto what its trainer executes (no checkpointing or previews for the dense trainers).
+            let mut defaults = target.defaults.clone();
+            if descriptor.backend == "candle" {
+                sceneworks_core::training::apply_candle_training_defaults(kernel, &mut defaults);
+            }
+            let target_plan = |network: &str, key: &str, technique_value: Value| {
+                let mut value = plan_json(dir.path(), kernel, base, network, &[&image]);
+                value["target"]["targetId"] = json!(target.id);
+                value["target"]["baseModelRepo"] = json!(target.base_model_repo);
+                value["config"] = serde_json::to_value(&defaults).expect("target defaults");
+                value["config"]["advanced"]["networkType"] = json!(network);
+                value["config"]["advanced"][key] = technique_value;
+                parse(value)
             };
             let network = if descriptor.supports_lora {
                 "lora"
@@ -6663,18 +7054,21 @@ mod tests {
             };
             // Off is always admitted — the gate must not refuse a plan that does not ask for it.
             for (key, _, _) in techniques.clone() {
-                validate_training_target_config(&plan(kernel, base, network, key, json!(0)))
+                validate_training_target_config(&target_plan(network, key, json!(0)))
                     .unwrap_or_else(|e| panic!("{kernel}/{base}: {key}=0 refused: {e}"));
             }
-            let adapter_trainer = descriptor.supports_lora || descriptor.supports_lokr;
+            let adapter_trainer = sceneworks_core::training::target_supports_weight_noise(&target)
+                && sceneworks_core::training::target_supports_gradient_noise(&target);
             assert_eq!(
-                descriptor.techniques.weight_noise && descriptor.techniques.gradient_noise,
-                adapter_trainer,
-                "{engine_id}: every LoRA/LoKr trainer declares both adapter-noise techniques; a \
-                 non-adapter trainer declares neither"
+                descriptor.techniques.weight_noise, adapter_trainer,
+                "{engine_id}: trainer weight-noise capability disagrees with the target"
+            );
+            assert_eq!(
+                descriptor.techniques.gradient_noise, adapter_trainer,
+                "{engine_id}: trainer gradient-noise capability disagrees with the target"
             );
             for (key, on, name) in techniques.clone() {
-                let request = plan(kernel, base, network, key, on);
+                let request = target_plan(network, key, on);
                 if adapter_trainer {
                     validate_training_target_config(&request)
                         .unwrap_or_else(|e| panic!("{kernel}/{base}: {name} refused: {e}"));
@@ -6696,12 +7090,28 @@ mod tests {
             );
         }
 
-        // Full base fine-tune + either noise is refused (Mage is the full-tune-capable trainer).
+        let iris = sceneworks_core::training::iris::iris_generation_target();
+        let mut full = plan_json(
+            dir.path(),
+            &iris.kernel,
+            &iris.base_model,
+            "full",
+            &[&image],
+        );
+        full["target"]["outputKind"] = json!("base_checkpoint");
+        full["target"]["baseModelRepo"] = json!(iris.base_model_repo);
+        full["config"] = serde_json::to_value(&iris.defaults).expect("Iris target defaults");
+        full["config"]["advanced"]["networkType"] = json!("full");
+        validate_training_target_config(&parse(full.clone()))
+            .expect("the registered Iris trainer admits a full plan without adapter noise");
         for (key, on, _) in techniques.clone() {
+            let mut noisy = full.clone();
+            noisy["config"]["advanced"][key] = on;
+            let message = err(parse(noisy));
             assert!(
-                err(plan("mage_flow_lora", "mage_flow_base", "full", key, on))
-                    .contains("networkType 'full'"),
-                "{key}"
+                message.contains(key)
+                    && message.contains("cannot be combined with networkType 'full'"),
+                "{message}"
             );
         }
 
@@ -6778,12 +7188,7 @@ mod tests {
         let mut malformed = bucketed;
         malformed["config"]["advanced"]["resolutionBuckets"] =
             json!([{ "resolution": 512, "repeats": 0 }]);
-        assert_eq!(
-            map_training_config(&parse(malformed).config)
-                .expect("valid mapped training config")
-                .resolution_buckets,
-            vec![rb(0, 0)]
-        );
+        assert!(map_training_config(&parse(malformed).config).is_err());
         // The worker cap is the engine cap.
         assert_eq!(
             sceneworks_core::training::RESOLUTION_BUCKETS_MAX,
@@ -6853,13 +7258,7 @@ mod tests {
             "resolutionBuckets".into(),
             json!([{ "width": 512, "height": 768, "repeats": 1 }]),
         );
-        assert_eq!(
-            map_training_config(&config)
-                .expect("valid mapped training config")
-                .aspect_ratio_buckets[0]
-                .width,
-            0
-        );
+        assert!(map_training_config(&config).is_err());
         config.advanced.remove("resolutionBuckets");
 
         config
@@ -6874,12 +7273,14 @@ mod tests {
         for value in [json!(1.00000001), json!("1.00000001")] {
             config.advanced.insert("memoryLimitFraction".into(), value);
             assert!(map_training_config(&config)
-                .expect("valid mapped training config")
-                .memory_limit_fraction
-                .unwrap()
-                .is_nan());
+                .unwrap_err()
+                .to_string()
+                .contains("memoryLimitFraction"));
         }
 
+        config
+            .advanced
+            .insert("memoryLimitFraction".into(), json!(0.75));
         config
             .advanced
             .insert("memoryLimitBytes".into(), json!("9876543210"));
@@ -6896,10 +7297,10 @@ mod tests {
         config
             .advanced
             .insert("memoryLimitFraction".into(), json!("invalid"));
-        let invalid = map_training_config(&config).expect("valid mapped training config");
-        assert_eq!(invalid.aspect_ratio_buckets[0].width, 0);
-        assert_eq!(invalid.memory_limit_bytes, Some(0));
-        assert!(invalid.memory_limit_fraction.unwrap().is_nan());
+        assert!(map_training_config(&config)
+            .unwrap_err()
+            .to_string()
+            .contains("memoryLimitBytes"));
     }
 
     /// sc-2127 (epic 2123 E3): the shared dry/real preflight refuses a malformed bucket list, and
@@ -7022,12 +7423,8 @@ mod tests {
         }
 
         // Every LoRA trainer declares it on both backends (sc-24830): SDXL (TAESDXL), Z-Image
-        // (TAEF1) and Mage (its own VAE) are admitted on the active runtime.
-        for (kernel, base) in [
-            ("sdxl_lora", "sdxl"),
-            ("z_image_lora", "z_image_turbo"),
-            ("mage_flow_lora", "mage_flow_base"),
-        ] {
+        // (TAEF1) are admitted on the active runtime.
+        for (kernel, base) in [("sdxl_lora", "sdxl"), ("z_image_lora", "z_image_turbo")] {
             validate_training_target_config(&plan(kernel, base, &on))
                 .unwrap_or_else(|e| panic!("{kernel}: {e:?}"));
         }
@@ -7111,11 +7508,6 @@ mod tests {
                 "{kernel}"
             );
         }
-        // Mage-Flow decodes through its own VAE (`builtin_x0_decoder`): no decoder directory.
-        let mage = plan("mage_flow_lora", "mage_flow_base");
-        let mut config = map_training_config(&mage.config).expect("valid mapped training config");
-        apply_depth_anchoring(&settings, &mage, &mut config).unwrap();
-        assert_eq!(config.perceptual_decoder_dir, None);
     }
 
     /// sc-25213 (d): the plan's `trainingAdapterVersion` maps to the right installed adapter file —
@@ -7152,8 +7544,7 @@ mod tests {
             parse(value)
         };
         let resolve = |plan: &TrainingPlan| {
-            let mut config =
-                map_training_config(&plan.config).expect("valid mapped training config");
+            let mut config = map_training_config(&plan.config)?;
             apply_training_adapter(&settings, plan, &mut config).map(|()| config.training_adapter)
         };
 
@@ -7208,36 +7599,77 @@ mod tests {
         assert_eq!(resolve(&off).unwrap(), None);
     }
 
-    /// The worker's x0-decoder table and the engine descriptors agree on which trainers decode
-    /// through their own VAE: `x0_decoder_for_trainer(id) == BaseModelVae` exactly when the
-    /// active platform's descriptor declares `techniques.builtin_x0_decoder`. Mutation: map
-    /// `mage_flow_base` to a cataloged decoder (or drop `BaseModelVae`) ⇒ red.
+    /// SW-F369: a MiniMax-H3-Image plan's adapter — ostris' (the presets' default) or Fizgig's —
+    /// (`v1`, or blank: each repo's only version) maps to its installed `.safetensors` and is
+    /// handed to the trainer as `training_adapter`; missing, it is refused naming the catalog model
+    /// to install; `v2` (a Z-Image version) is refused naming the field. Mutation: drop either H3
+    /// family from `TRAINING_ADAPTER_FAMILIES` ⇒ its resolves are field errors ⇒ red.
     #[cfg(native_lane)]
     #[test]
-    fn base_model_vae_decoder_matches_builtin_x0_decoder_descriptors() {
-        use sceneworks_core::training::depth_anchoring::X0DecoderSource;
-        let descriptors: Vec<_> = crate::inference_runtime::media()
-            .trainers()
-            .map(|registration| (registration.descriptor)())
-            .collect();
-        assert!(
-            !descriptors.is_empty(),
-            "no trainers registered on this platform"
-        );
-        let mut builtin = 0;
-        for descriptor in descriptors {
-            let id = descriptor.id;
-            let base_vae = x0_decoder_for_trainer(id) == Some(X0DecoderSource::BaseModelVae);
-            assert_eq!(
-                base_vae, descriptor.techniques.builtin_x0_decoder,
-                "{id}: x0_decoder_for_trainer BaseModelVae vs descriptor builtin_x0_decoder"
-            );
-            builtin += usize::from(base_vae);
+    fn minimax_h3_image_training_adapter_maps_to_the_installed_file() {
+        use sceneworks_core::training::training_adapter::{
+            MINIMAX_H3_IMAGE_OSTRIS_TRAINING_ADAPTER_V1, MINIMAX_H3_IMAGE_TRAINING_ADAPTER_V1,
+        };
+        for h3 in [
+            MINIMAX_H3_IMAGE_OSTRIS_TRAINING_ADAPTER_V1,
+            MINIMAX_H3_IMAGE_TRAINING_ADAPTER_V1,
+        ] {
+            minimax_h3_image_training_adapter_maps(h3);
         }
-        assert!(
-            builtin > 0,
-            "no trainer declares builtin_x0_decoder on this platform"
-        );
+    }
+
+    #[cfg(native_lane)]
+    fn minimax_h3_image_training_adapter_maps(
+        h3: sceneworks_core::training::depth_anchoring::AuxTrainingModel,
+    ) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let hub = dir.path().join("cache").join("huggingface").join("hub");
+        let _env = crate::test_env::EnvVars::set(&[("HF_HUB_CACHE", hub.to_str().unwrap())]);
+        let settings = test_settings(dir.path());
+        let image = dir.path().join("datasets").join("ds-1").join("x.png");
+        let image = image.display().to_string();
+        let plan = |version: Option<&str>| {
+            let mut value = plan_json(
+                dir.path(),
+                "minimax_h3_image_lora",
+                "minimax_h3_image",
+                "lora",
+                &[&image],
+            );
+            let advanced = &mut value["config"]["advanced"];
+            advanced["trainingAdapterRepo"] = json!(h3.repo);
+            if let Some(version) = version {
+                advanced["trainingAdapterVersion"] = json!(version);
+            }
+            parse(value)
+        };
+        let resolve = |plan: &TrainingPlan| {
+            let mut config = map_training_config(&plan.config)?;
+            apply_training_adapter(&settings, plan, &mut config).map(|()| config.training_adapter)
+        };
+        match resolve(&plan(Some("v1"))) {
+            Err(WorkerError::InvalidPayload(message)) => {
+                assert!(
+                    message.contains(h3.id) && message.contains("not installed"),
+                    "{message}"
+                )
+            }
+            other => panic!("expected a not-installed refusal, got {other:?}"),
+        }
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap();
+        let want = fake_snapshot(&hub, h3.repo, h3.revision, h3.file).join(h3.file);
+        for version in [Some("v1"), Some(""), None] {
+            let got = resolve(&plan(version))
+                .unwrap()
+                .expect("an adapter plan sets the path");
+            assert_eq!(canon(&got), canon(&want), "{version:?}");
+        }
+        match resolve(&plan(Some("v2"))) {
+            Err(WorkerError::InvalidPayload(message)) => {
+                assert!(message.contains("trainingAdapterVersion"), "{message}")
+            }
+            other => panic!("expected an unknown-version refusal, got {other:?}"),
+        }
     }
 
     /// sc-2125: an enabled depth-anchoring plan maps onto the engine's typed config — schedule,
@@ -7564,11 +7996,7 @@ mod tests {
                 assert!(control.contains("not registered"), "{control}");
             }
         }
-        for (kernel, base) in [
-            ("sdxl_lora", "sdxl"),
-            ("z_image_lora", "z_image_turbo"),
-            ("mage_flow_lora", "mage_flow_base"),
-        ] {
+        for (kernel, base) in [("sdxl_lora", "sdxl"), ("z_image_lora", "z_image_turbo")] {
             for on in [&identity, &landmark] {
                 validate_training_target_config(&plan(kernel, base, on))
                     .unwrap_or_else(|e| panic!("{kernel}: {e:?}"));
@@ -7938,6 +8366,65 @@ mod tests {
     /// checkpoints are refused naming the model; off leaves the config untouched. Mutations: resolve
     /// the VAE with the unpinned revision ⇒ the wrong-revision case resolves ⇒ red; map Z-Image to
     /// the SDXL weights ⇒ the resolution names the wrong model ⇒ red.
+    /// SW-7285: off-Mac a FLUX.2 [dev] install may hold only the Candle-native GGML twin's packed
+    /// tier; its byte-identical `vae/` serves the VAE anchor at the twin row's pin. macOS never reads
+    /// the twin, and the MLX re-host (component or tier) is still preferred where it is installed.
+    #[cfg(all(native_lane, not(target_os = "macos")))]
+    #[test]
+    fn flux2_vae_anchor_reads_the_candle_twin_tier_off_mac() {
+        use sceneworks_core::training::latent_perceptual::FLUX2_VAE_MODEL;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let hub = dir.path().join("cache").join("huggingface").join("hub");
+        let _env = crate::test_env::EnvVars::set(&[
+            ("HF_HUB_CACHE", hub.to_str().unwrap()),
+            ("HUGGINGFACE_HUB_CACHE", ""),
+            ("HF_HOME", ""),
+        ]);
+        let settings = test_settings(dir.path());
+        let os = crate::platform_tier_roots::worker_os();
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap();
+        let twin = sceneworks_core::model_artifacts::platform_tiers::builtin_platform_tier_source(
+            "flux2_dev",
+            "q4",
+            os,
+            FLUX2_VAE_MODEL.repo,
+        )
+        .expect("flux2_dev q4 is twinned off-Mac");
+        assert_eq!(twin.repo, "SceneWorks/flux2-dev-candle");
+        assert_eq!(installed_flux2_vae_dir(&settings.data_dir, os), None);
+        // A twin snapshot at any other revision is not the installed row.
+        fake_snapshot(
+            &hub,
+            &twin.repo,
+            "0123456789abcdef0123456789abcdef01234567",
+            "q4/vae/diffusion_pytorch_model.safetensors",
+        );
+        assert_eq!(installed_flux2_vae_dir(&settings.data_dir, os), None);
+
+        let twin_snapshot = fake_snapshot(
+            &hub,
+            &twin.repo,
+            &twin.revision,
+            "q4/vae/diffusion_pytorch_model.safetensors",
+        );
+        assert_eq!(
+            installed_flux2_vae_dir(&settings.data_dir, os).map(|dir| canon(&dir)),
+            Some(canon(&twin_snapshot.join("q4").join("vae")))
+        );
+        assert_eq!(installed_flux2_vae_dir(&settings.data_dir, "macos"), None);
+
+        let mlx = fake_snapshot(
+            &hub,
+            FLUX2_VAE_MODEL.repo,
+            FLUX2_VAE_MODEL.revision,
+            "bf16/vae/diffusion_pytorch_model.safetensors",
+        );
+        assert_eq!(
+            installed_flux2_vae_dir(&settings.data_dir, os).map(|dir| canon(&dir)),
+            Some(canon(&mlx.join("bf16").join("vae")))
+        );
+    }
+
     #[cfg(native_lane)]
     #[test]
     fn latent_perceptual_losses_map_schedules_and_resolve_installed_aux_models() {
@@ -8112,9 +8599,30 @@ mod tests {
             "LTX-2.3 22B forces gradient checkpointing on candle"
         );
         assert!(
-            finalized_checkpointing("ltx_mlx_lora", "ltx_2_5"),
-            "LTX-2.5 22B forces gradient checkpointing on candle"
+            !finalized_checkpointing("ltx_mlx_lora", "ltx_2_5"),
+            "LTX-2.5 audio/video QLoRA must keep whole-block checkpointing off"
         );
+        let mut ltx25_plan = parse(plan_json(
+            dir.path(),
+            "ltx_mlx_lora",
+            "ltx_2_5",
+            "lora",
+            &[&image],
+        ));
+        ltx25_plan.config = sceneworks_core::training::builtin_training_targets()
+            .targets
+            .into_iter()
+            .find(|target| target.id == "ltx_2_5_video_lora")
+            .unwrap()
+            .defaults;
+        validate_training_target_config(&ltx25_plan).expect("LTX-2.5 defaults admit on Candle");
+        ltx25_plan
+            .config
+            .advanced
+            .insert("gradientCheckpointing".to_owned(), json!(true));
+        assert!(matches!(validate_training_target_config(&ltx25_plan),
+            Err(WorkerError::InvalidPayload(message)) if message.contains("gradient checkpointing")
+        ));
         let ltx_plan = parse(plan_json(
             dir.path(),
             "ltx_mlx_lora",
@@ -8365,6 +8873,68 @@ mod tests {
         );
     }
 
+    #[cfg(native_lane)]
+    #[test]
+    fn ideogram_training_accepts_the_leased_publisher_snapshot() {
+        use sceneworks_core::hf_home::test_support::CacheRootGuard;
+        use sceneworks_core::model_artifacts::local_preference::{
+            hub_cache_member_destination, prefer_portable_snapshots, LocalArtifactOverlayEntry,
+        };
+        use sceneworks_core::training::ideogram;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("hub");
+        let _cache_root = CacheRootGuard::new(dir.path().to_path_buf(), cache.clone());
+        let settings = test_settings(dir.path());
+        let snapshot = cache.join(
+            hub_cache_member_destination(
+                ideogram::BASE_REPO,
+                ideogram::BASE_REVISION,
+                Path::new(""),
+            )
+            .unwrap(),
+        );
+        let mut files = [
+            "tokenizer/tokenizer.json",
+            "text_encoder/config.json",
+            "text_encoder/model.safetensors",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors",
+        ]
+        .map(PathBuf::from);
+        files.sort_unstable();
+        for file in &files {
+            let file = snapshot.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"fixture").unwrap();
+        }
+        let _lease = prefer_portable_snapshots(vec![LocalArtifactOverlayEntry {
+            repository: ideogram::BASE_REPO.to_owned(),
+            revision: ideogram::BASE_REVISION.to_owned(),
+            snapshot_root: snapshot.clone(),
+            files: files.into(),
+        }])
+        .unwrap();
+        let mut value = plan_json(
+            dir.path(),
+            ideogram::CAPTIONED_KERNEL,
+            ideogram::BASE_ID,
+            "lora",
+            &[],
+        );
+        value["target"]["baseModelPath"] = json!(snapshot);
+        let inputs = TrainerLoadInputs::resolve(&settings, &parse(value), ideogram::BASE_ID)
+            .expect("the confined lease redirect names the pinned publisher snapshot");
+        assert_eq!(
+            inputs.weights_dir.canonicalize().unwrap(),
+            snapshot.canonicalize().unwrap()
+        );
+    }
+
     /// sc-8878 (F-076): a forged `output.file_name` carrying a path separator / `..` / an absolute
     /// path must be rejected before the engine joins it under the confined output dir — otherwise the
     /// adapter write escapes the app-managed output root. The plan is otherwise valid (present dataset
@@ -8518,7 +9088,10 @@ mod tests {
                 json!(config.model_options),
                 json!({"vae_posterior":"posterior_mean_v1"})
             );
-            assert!(config.lora_target_modules.is_empty());
+            assert_eq!(
+                json!(config.lora_target_modules),
+                target.defaults.advanced["loraTargetModules"]
+            );
             assert_eq!(config.decompose_factor, -1);
             for blank in ["", "   "] {
                 let mut unspecified = value.clone();
@@ -8740,7 +9313,7 @@ mod tests {
                     // Generic signed-i32 parsing precedes MOSS field-domain validation.
                     // Overflow refuses there; zero and numeric strings reach MOSS-specific checks.
                     for (field, invalid, expected) in [
-                        ("loraTargetModules", json!("q"), "must be an array"),
+                        ("loraTargetModules", json!("q"), "only strings"),
                         ("loraTargetModules", json!(["q", 7]), "only strings"),
                         (
                             "decomposeFactor",
@@ -8756,7 +9329,7 @@ mod tests {
                             .expect_err("invalid MOSS mapping input must fail before loading");
                         assert!(
                             matches!(&error, WorkerError::InvalidPayload(message) if message.contains(field) && message.contains(expected)),
-                            "{base}/{network}/{dtype}/{field}: {error:?}"
+                            "{base}/{network}/{dtype}/{field}: {error:?}, expected={expected}"
                         );
                     }
                     let plan = parse(value);
@@ -8774,7 +9347,10 @@ mod tests {
                         request.config.train_dtype, dtype,
                         "compute choice was demoted"
                     );
-                    assert_eq!(request.config.timestep_type, "moss_stage3_v1");
+                    assert_eq!(
+                        json!(request.config.timestep_type),
+                        target.defaults.advanced["timestepType"]
+                    );
                     assert_eq!(request.config.trigger_word.as_deref(), Some("sksmoss"));
                     assert_eq!(
                         request.config.network_type,
@@ -8792,8 +9368,8 @@ mod tests {
                         Some(&json!("posterior_mean_v1"))
                     );
                     assert_eq!(
-                        request.config.model_options.len(),
-                        1,
+                        json!(request.config.model_options),
+                        target.defaults.advanced["modelOptions"],
                         "common controls leaked into strict MOSS options"
                     );
                     assert_eq!(
@@ -8814,6 +9390,8 @@ mod tests {
                             "moss-shared-snapshot".into(),
                             WeightsSource::Dir(shared.clone()),
                         )]),
+                        quantize: None,
+                        allow_quantized_base: false,
                     };
                     let spec = inputs.load_spec(engine, &request.config.train_dtype);
                     assert!(
@@ -8835,7 +9413,8 @@ mod tests {
                     let backend = crate::inference_runtime::trainer_descriptor(engine)
                         .expect("actual selected native trainer")
                         .backend;
-                    let result = training_result(&plan, &output, &[], &[], &[], 0, 0., backend);
+                    let result =
+                        training_result(&plan, &output, &[], &[], &[], 0, 0., backend).unwrap();
                     assert_eq!(result["backend"], json!(backend));
                     assert_eq!(result["baseModel"], json!(base));
                     assert_eq!(result["networkType"], json!(network));
@@ -8848,25 +9427,40 @@ mod tests {
 
     #[cfg(native_lane)]
     #[test]
+    fn ideogram_training_load_spec_names_the_registered_dev_route() {
+        let model = sceneworks_core::training::ideogram::BASE_ID;
+        let spec = TrainerLoadInputs {
+            weights_dir: PathBuf::from("ideogram-dev-snapshot"),
+            text_encoder: None,
+            components: Default::default(),
+            quantize: None,
+            allow_quantized_base: false,
+        }
+        .load_spec(model, "bf16");
+        assert_eq!(spec.resolved_route.as_deref(), Some(model));
+    }
+
+    #[cfg(native_lane)]
+    #[test]
     fn training_load_precision_keeps_qwen_image_2_1_at_bf16() {
         // sc-24159: the 2.1 trainer refuses any LoadSpec precision but Bf16; f32 compute rides on
-        // train_dtype alone, so even an f32 (or free-text → f32) run loads at Bf16.
-        for dtype in ["f32", "F32", "bf16"] {
-            assert!(
-                matches!(
-                    training_load_precision("qwen_image_2_1", dtype),
-                    Precision::Bf16
-                ),
-                "{dtype}"
-            );
+        // train_dtype alone, so even an f32 (or free-text → f32) run loads at Bf16. SW-7103: the
+        // MiniMax-H3-Image trainer has the same contract on both backends.
+        for engine in ["qwen_image_2_1", "minimax_h3_image"] {
+            for dtype in ["f32", "F32", "bf16"] {
+                assert!(
+                    matches!(training_load_precision(engine, dtype), Precision::Bf16),
+                    "{engine}/{dtype}"
+                );
+            }
         }
         // Trainers without a fixed BF16 source contract keep tracking train_dtype.
         assert!(matches!(
-            training_load_precision("lens", "f32"),
+            training_load_precision("z_image_turbo", "f32"),
             Precision::Fp32
         ));
         assert!(matches!(
-            training_load_precision("lens", "bf16"),
+            training_load_precision("z_image_turbo", "bf16"),
             Precision::Bf16
         ));
     }
@@ -8897,9 +9491,6 @@ mod tests {
             // the trainer registers under the generator id `"kolors"`.
             ("kolors_lora", "kolors", Some("kolors")),
             ("kolors_lora", "not_kolors", None),
-            // Lens gained a native mlx-gen trainer (sc-5148) and now routes here (sc-5180); the
-            // trainer registers under the base generator id `"lens"`.
-            ("lens_lora", "lens", Some("lens")),
             // Krea trains the undistilled Raw DiT; the engine trainer registers under the base id
             // `"krea_2_raw"` (sc-7577/7578).
             ("krea_lora", "krea_2_raw", Some("krea_2_raw")),
@@ -8913,13 +9504,6 @@ mod tests {
             ("anima_lora", "anima_aesthetic", None),
             ("anima_lora", "anima_turbo", None),
             ("anima_lora", "anima_unknown", None),
-            // Mage-Flow (sc-15277): the single `mlx-gen-mage` trainer registers under the
-            // inference-generator id of the training base. The same id serves lora/lokr/full.
-            ("mage_flow_lora", "mage_flow_base", Some("mage_flow_base")),
-            // …and every non-Base Mage checkpoint is refused rather than silently trained through
-            // the generation-only conditioning path (the Edit variants need reference tokens).
-            ("mage_flow_lora", "mage_flow_edit_base", None),
-            ("mage_flow_lora", "mage_flow_turbo", None),
             // Qwen Image 2.1 (sc-24159): the trainer registers under the base generator id.
             // The distinct 2512 `qwen_image` / Edit models never resolve to it.
             (
@@ -8938,6 +9522,20 @@ mod tests {
             ),
             ("qwen_image_2_1_edit_lora", "qwen_image", None),
             ("qwen_image_2_1_edit_lora", "qwen_image_edit", None),
+            // MiniMax-H3-Image (SW-7103): both kernels reach the one `minimax_h3_image` trainer,
+            // base-gated so the MiniMax-H3 video base (or any other) never loads it.
+            (
+                "minimax_h3_image_lora",
+                "minimax_h3_image",
+                Some("minimax_h3_image"),
+            ),
+            (
+                "minimax_h3_image_edit_lora",
+                "minimax_h3_image",
+                Some("minimax_h3_image"),
+            ),
+            ("minimax_h3_image_lora", "minimax_h3", None),
+            ("minimax_h3_image_edit_lora", "qwen_image_2_1", None),
             // Unknown SD3.5 base model variant (e.g. Turbo is NOT a training base).
             ("sd3_lora", "sd3_5_large_turbo", None),
             // Unknown A14B base model variant.
@@ -8972,9 +9570,6 @@ mod tests {
             ("anima_base_lora", "lokr", "anima_base"),
             ("kolors_lora", "lora", "kolors"),
             ("kolors_lora", "lokr", "kolors"),
-            ("mage_flow_base_lora", "lora", "mage_flow_base"),
-            ("mage_flow_base_lora", "lokr", "mage_flow_base"),
-            ("mage_flow_base_lora", "full", "mage_flow_base"),
             ("sd3_5_large_lora", "lora", "sd3_5_large"),
             ("sd3_5_large_lora", "lokr", "sd3_5_large"),
             ("sd3_5_medium_lora", "lora", "sd3_5_medium"),
@@ -8982,7 +9577,7 @@ mod tests {
             ("wan_lora", "lora", "wan2_2_ti2v_5b"),
             ("wan_i2v_14b_lora", "lora", "wan2_2_i2v_14b"),
         ];
-        assert_eq!(cells.len(), 13, "the reconciled matrix has exactly 13 gaps");
+        assert_eq!(cells.len(), 10, "ten reconciled retained route cells");
 
         let targets = builtin_training_targets();
         let registry = crate::inference_runtime::media();
@@ -9316,13 +9911,6 @@ mod tests {
                 json!(true),
             ),
             ("sd3_lora", "sd3_5_large", "lora", "sampleEvery", json!(1)),
-            (
-                "mage_flow_lora",
-                "mage_flow_base",
-                "lora",
-                "resume",
-                json!(true),
-            ),
             ("wan_lora", "wan_2_2", "lora", "sampleEvery", json!(1)),
             (
                 "wan_moe_lora",
@@ -9334,6 +9922,9 @@ mod tests {
         ];
         for (kernel, base, network, field, value) in cases {
             let mut serialized = plan_json(dir.path(), kernel, base, network, &[&image]);
+            if kernel.starts_with("wan_") {
+                serialized["config"]["resolution"] = json!(512);
+            }
             serialized["config"]["advanced"][field] = value;
             let error = preflight_training_run(&settings, &parse(serialized), false)
                 .expect_err("dry and real execution share this rejection before load");
@@ -9343,25 +9934,28 @@ mod tests {
             );
         }
 
-        let forged = parse(plan_json(
-            dir.path(),
-            "kolors_lora",
-            "anima_base",
-            "lora",
-            &[&image],
-        ));
-        assert!(preflight_training_run(&settings, &forged, false)
-            .expect_err("a forged kernel/base pairing must fail")
-            .to_string()
-            .contains("No native trainer"));
+        let mut forged = plan_json(dir.path(), "kolors_lora", "kolors", "lora", &[&image]);
+        let kolors = sceneworks_core::training::builtin_training_targets()
+            .targets
+            .into_iter()
+            .find(|target| target.kernel == "kolors_lora" && target.base_model == "kolors")
+            .expect("Kolors training target ships");
+        forged["config"] = serde_json::to_value(&kolors.defaults).unwrap();
+        forged["target"]["baseModel"] = json!("anima_base");
+        let error = preflight_training_run(&settings, &parse(forged), false)
+            .expect_err("a forged kernel/base pairing must fail");
+        match error {
+            WorkerError::Validation(refusal) => {
+                assert_eq!(refusal.field, "target.baseModel");
+                assert!(refusal.detail.contains("authoritative target"), "{refusal}");
+            }
+            other => panic!("expected authoritative target refusal: {other}"),
+        }
 
-        let unsupported_network = parse(plan_json(
-            dir.path(),
-            "wan_lora",
-            "wan_2_2",
-            "lokr",
-            &[&image],
-        ));
+        let mut unsupported_network =
+            plan_json(dir.path(), "wan_lora", "wan_2_2", "lokr", &[&image]);
+        unsupported_network["config"]["resolution"] = json!(512);
+        let unsupported_network = parse(unsupported_network);
         assert!(
             preflight_training_run(&settings, &unsupported_network, false)
                 .expect_err("Wan TI2V-5B does not advertise LoKr")
@@ -9390,12 +9984,6 @@ mod tests {
                 "timestepType",
                 json!("logit_normal"),
             ),
-            (
-                "mage_flow_lora",
-                "mage_flow_base",
-                "timestepType",
-                json!("logit_normal"),
-            ),
             ("kolors_lora", "kolors", "timestepType", json!("linear")),
             ("wan_lora", "wan_2_2", "optimizer", json!("lion")),
             ("sd3_lora", "sd3_5_large", "timestepBias", json!("middle")),
@@ -9407,6 +9995,9 @@ mod tests {
             ),
         ] {
             let mut serialized = plan_json(dir.path(), kernel, base, "lora", &[&image]);
+            if kernel.starts_with("wan") {
+                serialized["config"]["resolution"] = json!(768);
+            }
             if field == "optimizer" {
                 serialized["config"][field] = value;
             } else {
@@ -9415,7 +10006,10 @@ mod tests {
             let error = preflight_training_run(&settings, &parse(serialized), false)
                 .expect_err("the shared dry/real recipe preflight must reject before load");
             assert!(
-                matches!(error, WorkerError::InvalidPayload(_)),
+                matches!(
+                    error,
+                    WorkerError::InvalidPayload(_) | WorkerError::Validation(_)
+                ),
                 "{kernel}/{field}: {error:?}"
             );
         }
@@ -9429,11 +10023,13 @@ mod tests {
             ("anima_lora", "anima_base"),
             ("kolors_lora", "kolors"),
             ("sd3_lora", "sd3_5_medium"),
-            ("mage_flow_lora", "mage_flow_base"),
             ("wan_lora", "wan_2_2"),
             ("wan_moe_lora", "wan_2_2_i2v_14b"),
         ] {
             let mut serialized = plan_json(dir.path(), kernel, base, "lora", &[&image]);
+            if kernel.starts_with("wan") {
+                serialized["config"]["resolution"] = json!(768);
+            }
             serialized["dataset"]["items"][0]["controlImagePath"] = json!("control.png");
             let error = preflight_training_run(&settings, &parse(serialized), false)
                 .expect_err("adapter item source/control images must fail before load");
@@ -9442,22 +10038,6 @@ mod tests {
                 "{kernel}: {error}"
             );
         }
-
-        // Mage full legitimately carries rank=0. Its provider normalizes only for flow validation;
-        // the prepared request must preserve the complete-base optimizer surface unchanged.
-        let mut mage_full = plan_json(
-            dir.path(),
-            "mage_flow_lora",
-            "mage_flow_base",
-            "full",
-            &[&image],
-        );
-        mage_full["target"]["outputKind"] = json!("base_checkpoint");
-        mage_full["config"]["rank"] = json!(0);
-        mage_full["config"]["advanced"]["mixedPrecision"] = json!("f32");
-        let prepared = preflight_training_run(&settings, &parse(mage_full), false)
-            .expect("rank-zero Mage full request validates");
-        assert_eq!(prepared.request.config.rank, 0);
     }
 
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -9524,7 +10104,7 @@ mod tests {
         let mut covered: BTreeSet<&str> = BTreeSet::new();
         for target in &registry.targets {
             let kernel = target.kernel.as_str();
-            if !MLX_ROUTED_TRAINING_KERNELS.contains(&kernel) {
+            if !MLX_ROUTED_TRAINING_KERNELS.contains(kernel) {
                 continue;
             }
             covered.insert(kernel);
@@ -9567,7 +10147,10 @@ mod tests {
             }
         }
 
-        let routed: BTreeSet<&str> = MLX_ROUTED_TRAINING_KERNELS.iter().copied().collect();
+        let routed: BTreeSet<&str> = MLX_ROUTED_TRAINING_KERNELS
+            .iter()
+            .map(String::as_str)
+            .collect();
         assert_eq!(
             covered, routed,
             "every MLX-routed training kernel must be reachable from at least one built-in \
@@ -9625,6 +10208,296 @@ mod tests {
                 .get("ltxValidation")
                 .and_then(|value| value.get("frames")),
             Some(&json!(89))
+        );
+    }
+
+    #[cfg(native_lane)]
+    #[test]
+    fn flux3_training_accepts_only_exact_guard_verified_publisher_path() {
+        use sceneworks_core::training::flux3::{BASE_ID, BASE_REPO, BASE_REVISION};
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("models/portable-attempts/base");
+        let other = temp.path().join("models/portable-attempts/other");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let mut settings = test_settings(temp.path());
+        assert!(flux3_trusted_training_base(&settings, &path, false, None, None, "macos").is_err());
+        settings.verified_revision_sources.push(
+            crate::external_library_runtime::VerifiedRevisionSource {
+                model_id: BASE_ID.to_owned(),
+                repository: BASE_REPO.to_owned(),
+                revision: BASE_REVISION.to_owned(),
+                path: path.clone(),
+            },
+        );
+        assert_eq!(
+            flux3_trusted_training_base(&settings, &path, false, None, None, "macos").unwrap(),
+            Flux3TrustedTrainingBase::PublisherDense(path.clone())
+        );
+        assert!(
+            flux3_trusted_training_base(&settings, &other, false, None, None, "macos").is_err()
+        );
+        settings.verified_revision_sources[0].revision = "wrong-revision".to_owned();
+        assert!(flux3_trusted_training_base(&settings, &path, false, None, None, "macos").is_err());
+    }
+
+    /// SW-7436 (OPT-9 / B3): FLUX.3 QLoRA accepts a catalog-pinned locally-derived `q4`/`q8`
+    /// package ONLY when `allow_quantized_base = true`, staging `text_encoder` and `autoencoder`
+    /// from the verified publisher snapshot onto `LoadSpec`. When `allow_quantized_base = false`
+    /// (the default), the exact same verified derived package is refused cleanly.
+    #[cfg(native_lane)]
+    #[test]
+    fn sw7436_flux3_qlora_accepts_verified_derived_tier_only_when_allow_quantized_base_is_true() {
+        use sceneworks_core::training::flux3::{BASE_ID, BASE_REPO, BASE_REVISION};
+        use sha2::{Digest, Sha256};
+
+        let temp = tempfile::tempdir().unwrap();
+        let publisher = temp.path().join("models/portable-attempts/flux3-publisher");
+        let te = publisher.join(gen_core_flux3::TEXT_ENCODER_COMPONENT);
+        std::fs::create_dir_all(&te).unwrap();
+        std::fs::write(publisher.join("config.json"), b"{}").unwrap();
+        std::fs::write(publisher.join("model.safetensors"), b"dense").unwrap();
+        std::fs::write(publisher.join("ae.safetensors"), b"ae").unwrap();
+        for name in gen_core_flux3::TEXT_ENCODER_REQUIRED_FILES {
+            std::fs::write(te.join(name), b"{}").unwrap();
+        }
+        std::fs::write(te.join("model.safetensors"), b"te").unwrap();
+
+        let weights_bytes = b"packed-q4-fixture";
+        let weights_sha = format!("{:x}", Sha256::digest(weights_bytes));
+        let conversion = if cfg!(target_os = "macos") {
+            "flux3-mlx-affine-q4-g64-v1"
+        } else {
+            "flux3-candle-ggml-q4_1-v1"
+        };
+        let platform = std::env::consts::OS;
+        let derived = temp
+            .path()
+            .join("models/derived")
+            .join(BASE_ID)
+            .join("q4")
+            .join(conversion);
+        std::fs::create_dir_all(&derived).unwrap();
+        std::fs::write(
+            derived.join("config.json"),
+            serde_json::to_vec(&json!({
+                "quantization": { "format": conversion },
+                "text_encoder": { "path": gen_core_flux3::TEXT_ENCODER_COMPONENT },
+                "vae": { "path": "ae.safetensors" }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(derived.join("model.safetensors"), weights_bytes).unwrap();
+
+        let manifest: JsonObject = json!({
+            "id": BASE_ID,
+            "downloads": [
+                { "variant": "bf16" },
+                {
+                    "variant": "q4",
+                    "platforms": [platform],
+                    "localDerivation": {
+                        "fromVariant": "bf16",
+                        "conversion": conversion,
+                        "weightsFile": "model.safetensors",
+                        "weightsBytes": weights_bytes.len() as u64,
+                        "weightsSha256": weights_sha,
+                        "reason": "synthetic unit test pin"
+                    }
+                }
+            ]
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+
+        let mut settings = test_settings(temp.path());
+        settings.verified_revision_sources.push(
+            crate::external_library_runtime::VerifiedRevisionSource {
+                model_id: BASE_ID.to_owned(),
+                repository: BASE_REPO.to_owned(),
+                revision: BASE_REVISION.to_owned(),
+                path: publisher.clone(),
+            },
+        );
+        let image = temp.path().join("datasets/ds-1/x.png");
+
+        // 1. Default (`qloraQuantizedBase = false`): verified derived q4 package is REFUSED.
+        let mut default_val = plan_json(
+            temp.path(),
+            "flux3_klein_lora",
+            BASE_ID,
+            "lora",
+            &[&image.display().to_string()],
+        );
+        default_val["target"]["baseModelPath"] = json!(derived.display().to_string());
+        let default_plan = parse(default_val.clone());
+        let err = TrainerLoadInputs::resolve_inner(
+            &settings,
+            &default_plan,
+            BASE_ID,
+            Some(&manifest),
+            platform,
+        )
+        .err()
+        .expect("default FLUX.3 training must refuse derived q4 package");
+        assert!(
+            matches!(err, WorkerError::InvalidPayload(ref message) if message.contains("pinned publisher training base")),
+            "unexpected error: {err:?}"
+        );
+
+        // 2. Explicit opt-in (`qloraQuantizedBase = true`, `baseTier = "q4"`): ACCEPTED,
+        //    staging text_encoder and autoencoder from the verified publisher snapshot.
+        let mut opt_in_val = default_val;
+        opt_in_val["config"]["advanced"]["qloraQuantizedBase"] = json!(true);
+        opt_in_val["config"]["advanced"]["baseTier"] = json!("q4");
+        let opt_in_plan = parse(opt_in_val);
+        let inputs = TrainerLoadInputs::resolve_inner(
+            &settings,
+            &opt_in_plan,
+            BASE_ID,
+            Some(&manifest),
+            platform,
+        )
+        .expect("explicit QLoRA opt-in accepts verified derived FLUX.3 q4 package");
+        let spec = inputs.load_spec(BASE_ID, "bf16");
+        assert!(spec.allow_quantized_base);
+        assert_eq!(spec.quantize, Some(gen_core::Quant::Q4));
+        assert_eq!(
+            spec.weights,
+            WeightsSource::Dir(std::fs::canonicalize(&derived).unwrap())
+        );
+        assert_eq!(
+            spec.components.get(gen_core_flux3::TEXT_ENCODER_COMPONENT),
+            Some(&WeightsSource::Dir(std::fs::canonicalize(&te).unwrap()))
+        );
+        assert_eq!(
+            spec.components.get(gen_core_flux3::AUTOENCODER_COMPONENT),
+            Some(&WeightsSource::File(
+                std::fs::canonicalize(publisher.join("ae.safetensors")).unwrap()
+            ))
+        );
+
+        // 3. Tampered derived weights fail verification even with allow_quantized_base = true.
+        std::fs::write(derived.join("model.safetensors"), b"tampered").unwrap();
+        assert!(
+            TrainerLoadInputs::resolve_inner(
+                &settings,
+                &opt_in_plan,
+                BASE_ID,
+                Some(&manifest),
+                platform,
+            )
+            .is_err(),
+            "tampered derived FLUX.3 package must be refused even under QLoRA opt-in"
+        );
+    }
+
+    /// SW-7435 (NB1): MLX `optimizer_offload = "cpu"` is always refused by the Iris pre-load gate
+    /// even when `admitted_at_minimum == true` (D4 only overrides legacy memory-floor refusals,
+    /// never invalid-plan / unsupported-backend-option refusals).
+    #[test]
+    fn sw7435_iris_preflight_gate_refuses_mlx_optimizer_offload_even_under_d4_override() {
+        let targets = sceneworks_core::training::builtin_training_targets().targets;
+        let iris = targets
+            .iter()
+            .find(|t| t.id == "iris_3b_generation")
+            .expect("iris_3b_generation target");
+
+        let mut offload_cfg = iris.defaults.clone();
+        offload_cfg
+            .advanced
+            .insert("networkType".into(), json!("full"));
+        offload_cfg.advanced["iris"]["optimizer_offload"] = json!("cpu");
+
+        // MLX + optimizer_offload = "cpu" must refuse even with admitted_at_minimum = true and huge capacity.
+        let err = evaluate_iris_preflight_gate(
+            "mlx",
+            "iris_3b",
+            &offload_cfg,
+            1,
+            Some(256.0),
+            true,
+            "job_nb1_mlx",
+        )
+        .expect_err("MLX optimizer_offload=cpu must never be bypassed by D4");
+        assert!(
+            matches!(err, WorkerError::InvalidPayload(ref msg) if msg.contains("optimizer_offload")),
+            "unexpected error: {err:?}"
+        );
+
+        // Positive control: a genuine memory-floor shortfall on MLX (without optimizer_offload=cpu)
+        // still honors the D4 override when admitted_at_minimum = true, and refuses when false.
+        let mut valid_cfg = iris.defaults.clone();
+        valid_cfg
+            .advanced
+            .insert("networkType".into(), json!("full"));
+        assert!(
+            evaluate_iris_preflight_gate(
+                "mlx",
+                "iris_3b",
+                &valid_cfg,
+                1,
+                Some(8.0),
+                false,
+                "job_nb1_refuse"
+            )
+            .is_err(),
+            "undersized MLX run without D4 must refuse"
+        );
+        assert!(evaluate_iris_preflight_gate(
+            "mlx",
+            "iris_3b",
+            &valid_cfg,
+            1,
+            Some(8.0),
+            true,
+            "job_nb1_d4"
+        )
+        .expect("D4 admitted_at_minimum overrides genuine memory-floor refusal"));
+    }
+
+    #[cfg(native_lane)]
+    #[test]
+    fn trainer_load_inputs_prefer_the_bound_portable_text_encoder() {
+        // SW-7030 (review 4533688101): a caller-staged text encoder in the
+        // serialized portable aux paths wins over reopening the HF library, so
+        // Iris rank processes (which re-resolve with fresh settings) load the
+        // exact verified bytes the coordinator staged.
+        let dir = tempfile::tempdir().unwrap();
+        let settings = test_settings(dir.path());
+        let base = dir.path().join("models/base-installed");
+        std::fs::create_dir_all(&base).unwrap();
+        let staged = dir
+            .path()
+            .join("models/portable-attempts/route/text_encoder");
+        std::fs::create_dir_all(&staged).unwrap();
+        // Real descriptor with `required_components: ["text_encoder"]` (`iris_3b`),
+        // empty HF cache: without pre-seeding, `resolve_co_requisites_for_tier`
+        // fails before the bound path is ever consulted (review 4533885136).
+        let _env = crate::test_env::EnvVars::set(&[
+            ("HF_HOME", ""),
+            ("HF_HUB_CACHE", ""),
+            ("HUGGINGFACE_HUB_CACHE", ""),
+        ]);
+        let mut value = plan_json(dir.path(), "iris_train", "iris_3b", "lora", &[]);
+        value["__portableAuxPaths"] = json!({"text_encoder": staged.display().to_string()});
+        let mut plan = parse(value);
+        plan.target.base_model_path = base.display().to_string();
+
+        let inputs = TrainerLoadInputs::resolve(&settings, &plan, "iris_3b").unwrap();
+        assert_eq!(
+            inputs.components.get("text_encoder"),
+            Some(&WeightsSource::Dir(staged)),
+            "the bound staged encoder satisfies iris_3b's required_components without the HF cache"
+        );
+
+        let mut unbound = plan.clone();
+        unbound.extra.remove("__portableAuxPaths");
+        assert!(
+            TrainerLoadInputs::resolve(&settings, &unbound, "iris_3b").is_err(),
+            "without a bound path an uninstalled required component still fails"
         );
     }
 
@@ -9983,103 +10856,6 @@ mod tests {
         }
     }
 
-    /// sc-14056 / sc-14980 — the TRAINING seam must ask for the DENSE tier, by name.
-    ///
-    /// `model_jobs` has its own coverage that `resolve_co_requisites_for_tier` honours `variant` and
-    /// `subdir`. What is untested there — and what broke when sc-14980 landed under this story — is
-    /// which tier *training* asks for. Three ways to get it wrong, all silent or misleading:
-    /// passing `None` (the resolver refuses with "refusing to guess"), passing whichever tier is
-    /// installed (a q4 tier would hand the gradient path PACKED weights, which `quantize` no-ops —
-    /// it trains WRONG and reports success), or keeping the old tier-agnostic call (which cannot
-    /// pick at all).
-    ///
-    /// So: stage ONLY q4 and require that training still fails, naming `bf16`. A resolver asking for
-    /// `None` produces the "refusing to guess" text instead; one asking for q4 would SUCCEED here,
-    /// which is the dangerous outcome this asserts against.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn training_components_demand_the_dense_tier_even_when_a_packed_tier_is_installed() {
-        // Pin the HF cache to the temp data dir so the staged components are the only ones visible.
-        let _env = crate::test_env::EnvVars::set(&[
-            ("HF_HOME", ""),
-            ("HF_HUB_CACHE", ""),
-            ("HUGGINGFACE_HUB_CACHE", ""),
-        ]);
-        let manifest = builtin_model_manifest_entry("mage_flow_base")
-            .expect("mage_flow_base has a builtin catalog entry");
-        // Stage exactly one tier's shared components into a data dir.
-        let stage = |settings: &Settings, tier: &str| {
-            for download in manifest
-                .get("downloads")
-                .and_then(Value::as_array)
-                .expect("downloads")
-            {
-                if download.get("coRequisite").and_then(Value::as_bool) != Some(true)
-                    || download.get("variant").and_then(Value::as_str) != Some(tier)
-                {
-                    continue;
-                }
-                let repo = download["repo"].as_str().expect("repo");
-                let revision = download["revision"].as_str().expect("revision");
-                let subdir = download["subdir"].as_str().expect("subdir");
-                let dir =
-                    sceneworks_core::hf_home::huggingface_repo_cache_path(&settings.data_dir, repo)
-                        .expect("repo cache path")
-                        .join("snapshots")
-                        .join(revision)
-                        .join(subdir);
-                std::fs::create_dir_all(&dir).expect("stage component dir");
-                std::fs::write(dir.join("model.safetensors"), b"stub")
-                    .expect("stage component file");
-            }
-        };
-
-        // POSITIVE: with the dense tier staged, training resolves each component to THAT tier's own
-        // component DIR, not the snapshot root. `subdir` is what makes this pass — a resolver
-        // ignoring it hands the engine a repo root holding q4/ q8/ bf16/ side by side.
-        let dense = tempfile::tempdir().expect("tempdir");
-        let dense_settings = test_settings(dense.path());
-        stage(&dense_settings, "bf16");
-        let components =
-            resolve_trainer_components("mage_flow_base", "mage_flow_base", &dense_settings)
-                .expect("the bf16 shared components are staged");
-        let keys: Vec<&str> = components.keys().map(String::as_str).collect();
-        assert_eq!(keys, vec!["text_encoder", "vae"]);
-        for component in ["text_encoder", "vae"] {
-            let WeightsSource::Dir(dir) = &components[component] else {
-                panic!("{component} must stage as a directory");
-            };
-            assert!(
-                dir.ends_with(format!("bf16/{component}")),
-                "{component} must resolve to the DENSE tier's component dir, got {}",
-                dir.display()
-            );
-            assert!(dir.is_dir(), "{component} dir must exist");
-        }
-
-        // NEGATIVE: with only a PACKED tier installed, training refuses rather than falling back.
-        let temp = tempfile::tempdir().expect("tempdir");
-        let settings = test_settings(temp.path());
-        stage(&settings, "q4");
-
-        let error = resolve_trainer_components("mage_flow_base", "mage_flow_base", &settings)
-            .expect_err(
-                "only the q4 shared components are installed, so a training run — which needs the \
-                 DENSE base — must be refused",
-            );
-        let message = error.to_string();
-        assert!(
-            message.contains("bf16"),
-            "training must ask for the bf16 tier BY NAME; asking for `None` yields the \
-             refusing-to-guess error instead. got: {message}"
-        );
-        assert!(
-            !message.contains("refusing to guess"),
-            "training resolves a concrete tier, so it must never hit the ambiguous-candidate \
-             branch: {message}"
-        );
-    }
-
     /// sc-14056 — the full-base-fine-tune signal and submitted checkpointing intent must both reach
     /// the engine config unchanged. Unsupported combinations are rejected by the shared preflight.
     ///
@@ -10098,8 +10874,8 @@ mod tests {
         let mapped = |network_type: &str| {
             let mut value = plan_json(
                 dir.path(),
-                "mage_flow_lora",
-                "mage_flow_base",
+                "iris_train",
+                "iris_3b",
                 network_type,
                 &[&image.display().to_string()],
             );
@@ -10166,24 +10942,24 @@ mod tests {
         let image = dir.path().join("datasets").join("ds-1").join("x.png");
         let mut value = plan_json(
             dir.path(),
-            "mage_flow_lora",
-            "mage_flow_base",
+            "iris_train",
+            "iris_3b",
             "full",
             &[&image.display().to_string()],
         );
         value["target"]["outputKind"] = json!("base_checkpoint");
-        value["output"]["loraId"] = json!("finetune_mage");
+        value["output"]["loraId"] = json!("finetune_iris");
         let plan = parse(value);
         let output = TrainingOutput {
-            adapter_path: dir.path().join("models/finetunes/finetune_mage"),
+            adapter_path: dir.path().join("models/finetunes/finetune_iris"),
             steps: 1,
             final_loss: 0.25,
         };
-        let result = training_result(&plan, &output, &[], &[], &[], 0, 0.0, "candle");
+        let result = training_result(&plan, &output, &[], &[], &[], 0, 0.0, "candle").unwrap();
 
         assert_eq!(result["outputKind"], json!("base_checkpoint"));
         assert_eq!(result["networkType"], json!("full"));
-        assert_eq!(result["outputId"], json!("finetune_mage"));
+        assert_eq!(result["outputId"], json!("finetune_iris"));
         assert_eq!(result["backend"], json!("candle"));
         // sc-2127: a single-resolution run records no bucket rows...
         assert!(!result.contains_key("resolutionBuckets"));
@@ -10194,7 +10970,7 @@ mod tests {
             "resolutionBuckets".to_owned(),
             json!([{ "resolution": 512, "repeats": 16 }, { "resolution": 1024, "repeats": 1 }]),
         );
-        let result = training_result(&bucketed, &output, &[], &[], &[], 0, 0.0, "candle");
+        let result = training_result(&bucketed, &output, &[], &[], &[], 0, 0.0, "candle").unwrap();
         assert_eq!(
             result["resolutionBuckets"],
             json!([{ "resolution": 512, "repeats": 16 }, { "resolution": 1024, "repeats": 1 }])
@@ -10228,6 +11004,234 @@ mod tests {
         // them trains exactly as before (no previews) rather than erroring.
         assert_eq!(cfg.sample_every, 0);
         assert!(cfg.sample_prompts.is_empty());
+        // SW-7436 (OPT-9 / E11) + SW-7507: QLoRA is OFF by default; `adamw8bit` selects 8-bit
+        // optimizer states while `adamw` defaults to FP32 when `advanced` is empty.
+        assert!(!cfg.qlora_quantized_base);
+        assert_eq!(cfg.optimizer_precision, gen_core::OptimizerPrecision::Int8);
+        let mut fp32_value = plan_json(
+            dir.path(),
+            "sdxl_lora",
+            "sdxl",
+            "lora",
+            &[&image.display().to_string()],
+        );
+        fp32_value["config"]["optimizer"] = json!("adamw");
+        fp32_value["config"]["advanced"] = json!({});
+        let fp32_plan = parse(fp32_value);
+        let fp32_cfg = map_training_config(&fp32_plan.config).expect("valid adamw training config");
+        assert!(!fp32_cfg.qlora_quantized_base);
+        assert_eq!(
+            fp32_cfg.optimizer_precision,
+            gen_core::OptimizerPrecision::Fp32
+        );
+    }
+
+    #[cfg(native_lane)]
+    #[test]
+    fn sw7436_opt9_qlora_and_optimizer_precision_require_explicit_opt_in_and_thread_to_engine() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let models_dir = dir.path().join("models").join("qwen_image_2_1");
+        std::fs::create_dir_all(&models_dir).unwrap();
+        let settings = test_settings(dir.path());
+        let image = dir.path().join("datasets").join("ds-1").join("x.png");
+
+        // 1. Default (no opt-in on `adamw`): qlora_quantized_base = false,
+        //    allow_quantized_base = false, optimizer_precision = Fp32.
+        let mut default_val = plan_json(
+            dir.path(),
+            "qwen_image_2_1_lora",
+            "qwen_image_2_1",
+            "lora",
+            &[&image.display().to_string()],
+        );
+        default_val["config"]["optimizer"] = json!("adamw");
+        default_val["target"]["baseModelPath"] = json!(models_dir.display().to_string());
+        let default_plan = parse(default_val.clone());
+        let default_cfg = engine_training_config(&default_plan).unwrap();
+        assert!(!default_cfg.qlora_quantized_base);
+        assert_eq!(
+            default_cfg.optimizer_precision,
+            gen_core::OptimizerPrecision::Fp32
+        );
+        let default_spec = TrainerLoadInputs::resolve(&settings, &default_plan, "qwen_image_2_1")
+            .unwrap()
+            .load_spec("qwen_image_2_1", &default_cfg.train_dtype);
+        assert!(!default_spec.allow_quantized_base);
+
+        // 2. Explicit user opt-in: qloraQuantizedBase = true + optimizerPrecision = "int8" ->
+        //    sets TrainingConfig::qlora_quantized_base = true, LoadSpec::allow_quantized_base = true,
+        //    and TrainingConfig::optimizer_precision = OptimizerPrecision::Int8.
+        let mut opt_in_val = default_val.clone();
+        opt_in_val["config"]["advanced"]["qloraQuantizedBase"] = json!(true);
+        opt_in_val["config"]["advanced"]["optimizerPrecision"] = json!("int8");
+        let opt_in_plan = parse(opt_in_val);
+        let opt_in_cfg = engine_training_config(&opt_in_plan).unwrap();
+        assert!(opt_in_cfg.qlora_quantized_base);
+        assert_eq!(
+            opt_in_cfg.optimizer_precision,
+            gen_core::OptimizerPrecision::Int8
+        );
+        let opt_in_spec = TrainerLoadInputs::resolve(&settings, &opt_in_plan, "qwen_image_2_1")
+            .unwrap()
+            .load_spec("qwen_image_2_1", &opt_in_cfg.train_dtype);
+        assert!(opt_in_spec.allow_quantized_base);
+
+        // 3. Snake-case wire aliases also map identically.
+        let mut snake_val = default_val.clone();
+        snake_val["config"]["advanced"]["qlora_quantized_base"] = json!(true);
+        snake_val["config"]["advanced"]["optimizer_precision"] = json!("int8");
+        let snake_plan = parse(snake_val);
+        let snake_cfg = engine_training_config(&snake_plan).unwrap();
+        assert!(snake_cfg.qlora_quantized_base);
+        assert_eq!(
+            snake_cfg.optimizer_precision,
+            gen_core::OptimizerPrecision::Int8
+        );
+
+        // 4. Iris-3B nested `iris.optimizer_precision = "int8"` resolves onto
+        //    `TrainingConfig::optimizer_precision = Int8` AND stays consistent with
+        //    `gen_core_iris::train::resolve_optimizer_precision`.
+        let targets = sceneworks_core::training::builtin_training_targets().targets;
+        let find_target = |id: &str| {
+            targets
+                .iter()
+                .find(|t| t.id == id)
+                .unwrap_or_else(|| panic!("missing builtin target {id}"))
+        };
+        let mut iris_val = plan_json(
+            dir.path(),
+            "iris_train",
+            "iris_3b",
+            "full",
+            &[&image.display().to_string()],
+        );
+        iris_val["target"]["targetId"] = json!("iris_3b_generation");
+        let mut iris_defaults = find_target("iris_3b_generation").defaults.clone();
+        iris_defaults
+            .advanced
+            .insert("networkType".into(), json!("full"));
+        iris_defaults.advanced["iris"]["optimizer_precision"] = json!("int8");
+        iris_val["config"] = serde_json::to_value(iris_defaults).unwrap();
+        let iris_plan = parse(iris_val);
+        let iris_cfg = engine_training_config(&iris_plan).unwrap();
+        assert_eq!(
+            iris_cfg.optimizer_precision,
+            gen_core::OptimizerPrecision::Int8
+        );
+        assert_eq!(
+            gen_core_iris::train::resolve_optimizer_precision(
+                "iris training",
+                iris_cfg.optimizer_precision,
+                iris_cfg.model_options["iris"]["optimizer_precision"].as_str(),
+            )
+            .unwrap(),
+            gen_core::OptimizerPrecision::Int8
+        );
+
+        // 5. CRITICAL E11 INVARIANT: optimized composition NEVER auto-enables
+        //    `qlora_quantized_base` or `optimizer_precision = Int8` for ANY target or lane.
+        for lane in ["candle", "mlx"] {
+            for target_id in [
+                "qwen_image_2_1_lora",
+                "wan_t2v_14b_lora",
+                "sd3_5_large_lora",
+                "krea_2_raw_lora",
+                "z_image_turbo_lora",
+                "flux3_klein_lora",
+                "iris_3b_generation",
+                "iris_3b_depth",
+                "iris_3b_restore",
+            ] {
+                let target = find_target(target_id);
+                let mut val = plan_json(
+                    dir.path(),
+                    &target.kernel,
+                    &target.base_model,
+                    "lora",
+                    &[&image.display().to_string()],
+                );
+                val["target"]["targetId"] = json!(target.id);
+                let mut defaults = target.defaults.clone();
+                if target.id == "iris_3b_generation" {
+                    defaults
+                        .advanced
+                        .insert("networkType".into(), json!("full"));
+                    defaults.advanced["iris"]["repa"] = json!({ "weight": 0.5 });
+                }
+                val["config"] = serde_json::to_value(defaults).unwrap();
+                let plan = parse(val);
+                let mut cfg = engine_training_config(&plan).unwrap();
+                let before_precision = cfg.optimizer_precision;
+                let _ = crate::admission::training::apply_optimized_training_composition(
+                    &mut cfg, &plan, lane,
+                );
+                assert!(
+                    !cfg.qlora_quantized_base,
+                    "E11 violation: {target_id} on {lane} auto-enabled qlora_quantized_base"
+                );
+                assert_eq!(
+                    cfg.optimizer_precision, before_precision,
+                    "E11 violation: {target_id} on {lane} mutated optimizer_precision"
+                );
+
+                // Also verify with explicit FP32 optimizer (`adamw`) that optimized composition
+                // never upgrades it to Int8.
+                let mut fp32_val = plan_json(
+                    dir.path(),
+                    &target.kernel,
+                    &target.base_model,
+                    "lora",
+                    &[&image.display().to_string()],
+                );
+                fp32_val["target"]["targetId"] = json!(target.id);
+                let mut fp32_defaults = target.defaults.clone();
+                fp32_defaults.optimizer = "adamw".to_owned();
+                if target.id == "iris_3b_generation" {
+                    fp32_defaults
+                        .advanced
+                        .insert("networkType".into(), json!("full"));
+                    fp32_defaults.advanced["iris"]["repa"] = json!({ "weight": 0.5 });
+                }
+                fp32_val["config"] = serde_json::to_value(fp32_defaults).unwrap();
+                let fp32_plan = parse(fp32_val);
+                let mut fp32_cfg = engine_training_config(&fp32_plan).unwrap();
+                assert_eq!(
+                    fp32_cfg.optimizer_precision,
+                    gen_core::OptimizerPrecision::Fp32
+                );
+                let _ = crate::admission::training::apply_optimized_training_composition(
+                    &mut fp32_cfg,
+                    &fp32_plan,
+                    lane,
+                );
+                assert_eq!(
+                    fp32_cfg.optimizer_precision,
+                    gen_core::OptimizerPrecision::Fp32,
+                    "E11 violation: {target_id} on {lane} auto-enabled int8 optimizer on adamw"
+                );
+            }
+        }
+
+        // 6. NB2 defense-in-depth: raw/persisted plans for unsupported targets (e.g. SDXL) can
+        //    never leak `allow_quantized_base = true` onto `LoadSpec`.
+        let sdxl_dir = dir.path().join("models").join("sdxl");
+        std::fs::create_dir_all(&sdxl_dir).unwrap();
+        let mut sdxl_val = plan_json(
+            dir.path(),
+            "sdxl_lora",
+            "sdxl",
+            "lora",
+            &[&image.display().to_string()],
+        );
+        sdxl_val["target"]["baseModelPath"] = json!(sdxl_dir.display().to_string());
+        sdxl_val["config"]["advanced"]["qloraQuantizedBase"] = json!(true);
+        let sdxl_plan = parse(sdxl_val);
+        if let Ok(inputs) = TrainerLoadInputs::resolve(&settings, &sdxl_plan, "sdxl") {
+            assert!(
+                !inputs.load_spec("sdxl", "bf16").allow_quantized_base,
+                "unsupported target must never resolve allow_quantized_base = true"
+            );
+        }
     }
 
     #[cfg(native_lane)]
@@ -10785,123 +11789,6 @@ mod tests {
         );
     }
 
-    /// sc-5180 — the Lens training cutover's worker smoke: load the Lens trainer from the installed
-    /// `SceneWorks/Lens` snapshot (the training-base diffusers rehost; the original `microsoft/Lens`
-    /// is dead, sc-8797) and run two LoRA micro-steps on a one-image dataset. Proves the
-    /// worker LINKS `mlx-gen-lens` (the `load_trainer("lens", …)` trainer registration survives
-    /// linker GC — the dead-strip gotcha that bit Kolors) and a real step runs (finite loss) + writes
-    /// an adapter through the full worker path. The trainer loads the gpt-oss encoder Q8 (~12 GB) +
-    /// the DiT bf16 (res 64 keeps the per-step graph tiny — the encoder load is the heavy part).
-    /// Run on demand:
-    /// `cargo test -p sceneworks-worker --lib -- --ignored lens_real_weights_trains --nocapture`.
-    #[cfg(target_os = "macos")]
-    #[test]
-    #[ignore = "needs real SceneWorks/Lens weights + Metal device; loads the 20B gpt-oss encoder (Q8)"]
-    fn lens_real_weights_trains_a_lora_step() {
-        let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("HOME set"));
-        let snapshot = std::fs::read_dir(
-            home.join(".cache/huggingface/hub/models--SceneWorks--Lens/snapshots"),
-        )
-        .expect("lens snapshots dir")
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| path.is_dir() && path.join("transformer").is_dir())
-        .expect("a SceneWorks/Lens snapshot dir");
-
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let image_path = tmp.path().join("swatch.png");
-        image::RgbImage::from_fn(256, 256, |x, y| {
-            image::Rgb([(x % 256) as u8, (y % 256) as u8, 128])
-        })
-        .save(&image_path)
-        .expect("write test image");
-        let output_dir = tmp.path().join("out");
-        std::fs::create_dir_all(&output_dir).unwrap();
-
-        let config = TrainingConfig {
-            rank: 4,
-            alpha: 4.0,
-            learning_rate: 1e-4,
-            steps: 2,
-            batch_size: 1,
-            gradient_accumulation: 1,
-            gradient_checkpointing: false,
-            // sc-14056: LoRA-path harness; the full base fine-tune is opt-in.
-            full_finetune: false,
-            train_dtype: "bf16".to_owned(),
-            resolution: 64,
-            save_every: 0,
-            seed: 42,
-            optimizer: "adamw".to_owned(),
-            weight_decay: 0.0,
-            lr_scheduler: LrSchedule::parse("constant"),
-            lr_warmup_steps: 0,
-            network_type: NetworkType::parse("lora"),
-            decompose_factor: -1,
-            lora_target_modules: Vec::new(),
-            timestep_type: "sigmoid".to_owned(),
-            timestep_bias: "balanced".to_owned(),
-            loss_type: "mse".to_owned(),
-            trigger_word: None,
-            sample_every: 0,
-            sample_prompts: Vec::new(),
-            sample_steps: 20,
-            sample_guidance_scale: 1.0,
-            resume: false,
-            control_type: None,
-            model_options: Default::default(),
-            // epic 2123 technique knobs (inference pin advance) stay at their off defaults.
-            ..Default::default()
-        };
-        let request = TrainingRequest {
-            items: vec![TrainingItem {
-                reference_image_paths: Vec::new(),
-                image_path,
-                caption: "a colorful test swatch".to_owned(),
-                control_image_path: None,
-                subject_mask_path: None,
-                model_options: Default::default(),
-            }],
-            config,
-            output_dir: output_dir.clone(),
-            file_name: "lens_smoke.safetensors".to_owned(),
-            trigger_words: Vec::new(),
-            cancel: CancelFlag::new(),
-        };
-
-        let mut trainer = crate::inference_runtime::load_trainer(
-            "lens",
-            &LoadSpec::new(WeightsSource::Dir(snapshot)),
-        )
-        .expect("lens trainer loads from the explicit runtime catalog");
-        trainer
-            .validate(&request)
-            .expect("trainer accepts the plan");
-        let mut last_loss = f32::NAN;
-        let output = trainer
-            .train(&request, &mut |progress| {
-                if let TrainingProgress::Training { loss, .. } = progress {
-                    last_loss = loss;
-                }
-            })
-            .expect("training runs a step");
-
-        eprintln!(
-            "[lens-train-smoke] steps={} final_loss={} last_step_loss={} adapter={}",
-            output.steps,
-            output.final_loss,
-            last_loss,
-            output.adapter_path.display()
-        );
-        assert!(output.steps >= 1, "expected at least one micro-step");
-        assert!(output.final_loss.is_finite(), "final loss must be finite");
-        assert!(last_loss.is_finite(), "a training-step loss was observed");
-        assert!(
-            output_dir.join("lens_smoke.safetensors").exists(),
-            "trained adapter was written"
-        );
-    }
-
     /// Real-weights production-scale smoke (sc-4881 / sc-4874+4886+4887, Part A4): load the
     /// z-image trainer from the installed `Tongyi-MAI/Z-Image-Turbo` snapshot and run two LoRA
     /// micro-steps **at resolution 1024 with `train_dtype="bf16"`** — the exact configuration
@@ -11435,20 +12322,6 @@ mod tests {
         );
     }
 
-    /// sc-7817 — the candle Lens training smoke. Loads `load_trainer("lens", …)` from the installed
-    /// `SceneWorks/Lens` snapshot (`tokenizer/ text_encoder/ transformer/ vae/` — the training-base
-    /// diffusers rehost; the original `microsoft/Lens` is dead, sc-8797) and trains two LoRA
-    /// micro-steps at resolution 64 (the gpt-oss-20b encoder load dominates; the per-step DiT graph
-    /// stays tiny). Checkpointing on for the large 48-layer MMDiT. Run on demand (one smoke per GPU):
-    /// `cargo test -p sceneworks-worker --lib --features backend-candle -- --ignored candle_lens_real_weights --nocapture`.
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    #[test]
-    #[ignore = "needs real SceneWorks/Lens weights + a CUDA device; loads the gpt-oss-20b encoder"]
-    fn candle_lens_real_weights_trains_a_lora_step() {
-        let snapshot = candle_hf_snapshot("models--SceneWorks--Lens", "transformer");
-        candle_real_weights_smoke("lens", &snapshot, 64, true, "candle_lens_smoke.safetensors");
-    }
-
     /// sc-8614 — the candle Krea 2 training smoke. Loads `load_trainer("krea_2_raw", …)` from the
     /// installed `krea/Krea-2-Raw` diffusers snapshot (`transformer/ text_encoder/ vae/`) and trains
     /// two LoRA micro-steps at 256² with **gradient checkpointing ON** — REQUIRED on candle: the Raw
@@ -11553,8 +12426,8 @@ mod tests {
             "candle LTX's validated train dtype"
         );
 
-        let text_encoder =
-            training_text_encoder(engine_id, &q4).expect("worker resolves bundled sibling Gemma");
+        let text_encoder = training_text_encoder(engine_id, &q4, None)
+            .expect("worker resolves bundled sibling Gemma");
         let gemma = match &text_encoder {
             WeightsSource::Dir(path) => path,
             WeightsSource::File(_) => panic!("Gemma must resolve as a directory"),
@@ -11603,9 +12476,9 @@ mod tests {
             .len();
         assert!(bytes > 8, "adapter is non-empty: {bytes} bytes");
 
-        let tensors = runtime_cuda::media::candle_core::safetensors::load(
+        let tensors = crate::inference_runtime::cuda::media::candle_core::safetensors::load(
             &output.adapter_path,
-            &runtime_cuda::media::candle_core::Device::Cpu,
+            &crate::inference_runtime::cuda::media::candle_core::Device::Cpu,
         )
         .expect("saved adapter is valid safetensors");
         let a_count = tensors
@@ -11625,7 +12498,7 @@ mod tests {
         assert!(
             b_factors.iter().any(|(_, tensor)| {
                 tensor
-                    .to_dtype(runtime_cuda::media::candle_core::DType::F32)
+                    .to_dtype(crate::inference_runtime::cuda::media::candle_core::DType::F32)
                     .and_then(|tensor| tensor.abs())
                     .and_then(|tensor| tensor.max_all())
                     .and_then(|tensor| tensor.to_scalar::<f32>())

@@ -1,28 +1,24 @@
 use super::adapters::resolve_adapters;
+use super::artifact_resolution::standard_tier_dir_for_repo;
+use super::candle_strict_control::{
+    start_cached_strict_control_stream, CachedCandleStrictControl, StrictControlStreamContext,
+};
 use super::conditioning::pose_entries;
 use super::load_spec::attach_manifest_text_encoder;
-#[cfg(target_os = "macos")]
-use super::qwen::qwen_control_raw_settings;
-#[cfg(target_os = "macos")]
-use super::qwen::QWEN_CONTROL_ENGINE_ID;
-#[cfg(target_os = "macos")]
-use super::qwen::QWEN_CONTROL_FILE;
 use super::run_candle_strict_control;
-use super::sampling::resolve_advanced_or_manifest_f32;
-use super::sampling::resolve_advanced_or_manifest_u32;
-use super::standard_tier_subdir;
+use super::sampling::resolved_option_or_manifest_f32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::strict_control::trusted_control_weight_revision;
 use super::tier_resolver::qwen_control_tier_subdir;
 use super::CancelFlag;
 use super::CandleStrictControl;
+use super::Conditioning;
+use super::ControlKind;
+use super::GenerationRequest;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
-use super::Progress;
-use super::QwenFunControl;
-use super::QwenFunControlPaths;
-use super::QwenFunControlRequest;
-use crate::advanced;
+use super::LoadSpec;
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
@@ -30,7 +26,6 @@ use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -115,10 +110,15 @@ fn resolve_qwen_control_base(
     settings: &Settings,
 ) -> WorkerResult<Option<PathBuf>> {
     if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
+        .advanced_text("modelPath")
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .or_else(|| {
+            request
+                .model_manifest_entry
+                .get("modelPath")
+                .and_then(crate::payload::trimmed_value_str)
+        })
         .map(str::to_owned)
     {
         return resolve_app_managed_model_dir(settings, &path, "Qwen control modelPath").map(Some);
@@ -127,28 +127,47 @@ fn resolve_qwen_control_base(
         .unwrap_or_else(|| {
             crate::engines::default_repo_for(&request.model).unwrap_or(QWEN_CONTROL_DEFAULT_REPO)
         });
-    Ok(huggingface_snapshot_dir(&settings.data_dir, repo)
-        .map(|root| standard_tier_subdir(&root, request)))
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
+        repo,
+        huggingface_snapshot_dir(&settings.data_dir, repo),
+    ))
 }
 
 /// True when this is a candle-eligible Qwen strict-pose job: `qwen_image` with a non-empty
 /// `advanced.poses`, not edit mode, whose base resolves locally. Mirrors
 /// `jobs_store::qwen_control_candle_eligible` so the worker and router agree.
 pub(super) fn qwen_control_available(request: &ImageRequest, settings: &Settings) -> bool {
+    qwen_control_available_with_pose_count(request, settings, pose_entries(request).len())
+}
+
+pub(super) fn qwen_control_available_resolved(
+    execution: &super::conditioning::ResolvedImageExecution,
+    settings: &Settings,
+) -> bool {
+    qwen_control_available_with_pose_count(execution, settings, execution.pose_source_count())
+}
+
+fn qwen_control_available_with_pose_count(
+    request: &ImageRequest,
+    settings: &Settings,
+    pose_count: usize,
+) -> bool {
     is_qwen_control_model(&request.model)
         && request.mode != "edit_image"
-        && !pose_entries(request).is_empty()
+        && pose_count > 0
         && matches!(resolve_qwen_control_base(request, settings), Ok(Some(_)))
 }
 
 /// Resolve denoise steps: `advanced.steps` (clamped 1..=100) → manifest `steps` → default (30).
 fn qwen_control_steps(request: &ImageRequest) -> u32 {
-    resolve_advanced_or_manifest_u32(request, "steps", QWEN_CONTROL_DEFAULT_STEPS, 1..=100)
+    resolved_option_or_manifest_u32(request, "steps", QWEN_CONTROL_DEFAULT_STEPS, 1..=100)
 }
 
 /// Resolve guidance: `advanced.guidanceScale` → manifest `guidanceScale` → default (4.0), clamped.
 fn qwen_control_guidance(request: &ImageRequest) -> f32 {
-    resolve_advanced_or_manifest_f32(
+    resolved_option_or_manifest_f32(
         request,
         "guidanceScale",
         QWEN_CONTROL_DEFAULT_GUIDANCE,
@@ -168,14 +187,14 @@ pub(super) fn qwen_control_repo_file(
     request: &ImageRequest,
     settings: &Settings,
 ) -> WorkerResult<(String, String)> {
-    let cw = request
-        .advanced
-        .get("controlWeights")
-        .and_then(Value::as_object);
+    let cw = super::strict_control::resolved_control_weights(request);
     let pick = |key: &str| {
-        cw.and_then(|m| m.get(key))
-            .and_then(crate::payload::trimmed_value_str)
-            .map(str::to_owned)
+        cw.and_then(|fields| match key {
+            "repo" => fields.repo.valid_trimmed(),
+            "filename" => fields.filename.valid_trimmed(),
+            _ => None,
+        })
+        .map(str::to_owned)
     };
     let repo = pick("repo").unwrap_or_else(|| QWEN_CONTROL_REPO.to_owned());
     let file = match pick("filename") {
@@ -228,6 +247,17 @@ async fn ensure_qwen_control_weights(
     job: &JobSnapshot,
     request: &ImageRequest,
 ) -> WorkerResult<PathBuf> {
+    if request.portable_aux.has_paths() {
+        return request
+            .portable_aux
+            .path("strict_control")
+            .map(std::path::Path::to_path_buf)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "portable strict control source is not bound".to_owned(),
+                )
+            });
+    }
     let (repo, file) = qwen_control_repo_file(request, settings)?;
     if let Ok(p) = std::env::var("SCENEWORKS_CONTROLNET_QWEN") {
         let p = PathBuf::from(p);
@@ -267,27 +297,6 @@ async fn ensure_qwen_control_weights(
     Ok(dst)
 }
 
-/// Flat telemetry recorded on candle Qwen control assets.
-pub(super) fn qwen_control_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    guidance: f32,
-    control_scale: f32,
-    pose_count: usize,
-) -> JsonObject {
-    super::tier_resolver::control_raw_settings(
-        request,
-        repo,
-        steps,
-        control_scale,
-        pose_count,
-        super::tier_resolver::ControlBackend::Candle,
-        Some(guidance),
-        Some(QWEN_CONTROL_ENGINE),
-    )
-}
-
 /// The per-lane half of the candle Qwen 2512-Fun strict-control [`CandleStrictControl`] driver (sc-8304 /
 /// sc-8350): the resolved base + 2512-Fun-Union control weight paths + the request numerics. Qwen runs
 /// true CFG, so it carries a negative prompt + guidance. Moved onto the blocking thread, loaded once,
@@ -302,6 +311,7 @@ pub(super) struct QwenStrictControl {
     height: u32,
     steps: u32,
     sampling: gen_core::GenerationRequest,
+    pag_workspace_bytes: Option<u64>,
     guidance: f32,
     control_scale: f32,
     adapters: Vec<gen_core::AdapterSpec>,
@@ -320,6 +330,7 @@ pub(super) fn qwen_strict_control_test_fixture(path: PathBuf) -> QwenStrictContr
         height: 512,
         steps: 30,
         sampling: gen_core::GenerationRequest::default(),
+        pag_workspace_bytes: None,
         guidance: 4.0,
         control_scale: 1.0,
         adapters: Vec::new(),
@@ -327,43 +338,38 @@ pub(super) fn qwen_strict_control_test_fixture(path: PathBuf) -> QwenStrictContr
 }
 
 impl QwenStrictControl {
-    /// Build this lane's bespoke request. Split out of [`CandleStrictControl::generate_one`] so the
-    /// preview wiring is reachable without a loaded provider — see
-    /// `candle_strict_control_requests_carry_the_live_preview_sink` in `image_jobs::tests`, which
-    /// calls this and asserts an emitted frame reaches the sink the driver supplied.
-    ///
-    /// `preview` is the job's live sink and is **cloned onto the request**, never defaulted (epic 16948,
-    /// sc-16962). At inference `5b6d6aa`, Qwen-Image emits per-step latent previews from t2i, edit
-    /// and `control_fun` (introduced by sc-16952). Frames are of the developing target only — the
-    /// control hint's
-    /// VACE latents never reach the sampler's running latent.
+    /// Build this lane's `GenerationRequest` (minus control conditioning). Kept split out so
+    /// `candle_strict_control_requests_carry_the_live_preview_sink` can assert live preview
+    /// wiring without loading weights.
     pub(super) fn control_request(
         &self,
         seed: u64,
         cancel: &CancelFlag,
         preview: &gen_core::PreviewSink,
-    ) -> QwenFunControlRequest {
-        QwenFunControlRequest {
+    ) -> GenerationRequest {
+        let mut req = GenerationRequest {
             prompt: self.prompt.clone(),
-            negative: self.negative.clone(),
+            negative_prompt: (!self.negative.is_empty()).then(|| self.negative.clone()),
             width: self.width,
             height: self.height,
-            steps: self.steps as usize,
+            count: 1,
+            seed: Some(seed),
+            steps: Some(self.steps),
+            guidance: Some(self.guidance),
+            true_cfg: Some(self.guidance),
             sampler: self.sampling.sampler.clone(),
             scheduler: self.sampling.scheduler.clone(),
             scheduler_shift: self.sampling.scheduler_shift,
-            guidance: self.guidance,
-            control_scale: self.control_scale,
-            seed,
             cancel: cancel.clone(),
             preview: preview.clone(),
-        }
+            ..Default::default()
+        };
+        req.features.pag = self.sampling.features.pag.clone();
+        req
     }
 }
 
 impl CandleStrictControl for QwenStrictControl {
-    type Model = QwenFunControl;
-
     fn engine_id(&self) -> &'static str {
         QWEN_CONTROL_ENGINE_ID
     }
@@ -384,14 +390,22 @@ impl CandleStrictControl for QwenStrictControl {
         self.height
     }
 
-    /// The Qwen-Image-2512 base tier dir + the packed 2512-Fun-Controlnet-Union overlay file, exactly
-    /// the two paths [`Self::load`] hands `QwenFunControlPaths` (sc-16069).
+    /// The Qwen-Image-2512 base tier dir + the packed 2512-Fun-Controlnet-Union overlay file
+    /// (sc-16069), plus any active PAG working-buffer workspace bytes (SW-7180).
     fn conditioning_admission(&self) -> ConditioningAdmission {
-        // The control overlay plus the user LoRA stack — both are co-resident with whichever base
-        // shape is picked below, so they are priced into either floor.
         let mut overlays = vec![self.controlnet.as_path()];
         overlays.extend(self.adapters.iter().map(|adapter| adapter.path.as_path()));
-        if let Some(text_encoder) = self.load_spec.text_encoder.as_ref() {
+        let pag_workspace_bytes = self.pag_workspace_bytes.unwrap_or_else(|| {
+            crate::execution_planner::pag_workspace_bytes(
+                self.width,
+                self.height,
+                1,
+                self.steps,
+                None,
+                self.sampling.features.pag.as_ref(),
+            )
+        });
+        let footprint = if let Some(text_encoder) = self.load_spec.text_encoder.as_ref() {
             let transformer = self.qwen_base.join("transformer");
             let vae = self.qwen_base.join("vae");
             if transformer.is_dir() && vae.is_dir() {
@@ -400,49 +414,67 @@ impl CandleStrictControl for QwenStrictControl {
                     vae.as_path(),
                 ];
                 staged.extend(overlays.iter().copied());
-                return ConditioningAdmission::Floor(ConditioningFootprint::from_paths(
+                ConditioningFootprint::from_paths(
                     "Qwen-Image",
                     "strict-pose ControlNet branch",
                     &transformer,
                     &staged,
-                ));
+                )
+            } else {
+                ConditioningFootprint::from_paths(
+                    "Qwen-Image",
+                    "strict-pose ControlNet branch",
+                    &self.qwen_base,
+                    &overlays,
+                )
             }
-        }
-        ConditioningAdmission::Floor(ConditioningFootprint::from_paths(
-            "Qwen-Image",
-            "strict-pose ControlNet branch",
-            &self.qwen_base,
-            &overlays,
-        ))
-    }
-
-    fn load(&self) -> WorkerResult<Self::Model> {
-        let paths = QwenFunControlPaths {
-            qwen_base: self.qwen_base.clone(),
-            text_encoder: None,
-            controlnet: self.controlnet.clone(),
-            adapters: self.adapters.clone(),
+        } else {
+            ConditioningFootprint::from_paths(
+                "Qwen-Image",
+                "strict-pose ControlNet branch",
+                &self.qwen_base,
+                &overlays,
+            )
         };
-        QwenFunControl::load_with_spec(&paths, &self.load_spec).map_err(|error| {
-            WorkerError::Engine(format!("Qwen 2512-Fun strict-control load failed: {error}"))
-        })
+        ConditioningAdmission::Floor(footprint.with_workspace_bytes(pag_workspace_bytes))
     }
 
-    fn generate_one(
+    fn start_stream(
+        self,
+        ctx: StrictControlStreamContext,
+    ) -> (
+        CancelFlag,
+        tokio::sync::mpsc::Receiver<super::stream::GenEvent>,
+        tokio::task::JoinHandle<WorkerResult<()>>,
+    ) {
+        start_cached_strict_control_stream(self, ctx)
+    }
+}
+
+impl CachedCandleStrictControl for QwenStrictControl {
+    fn load_error_context(&self) -> &'static str {
+        "Qwen 2512-Fun strict-control load failed"
+    }
+
+    fn load_spec(&self) -> LoadSpec {
+        self.load_spec.clone()
+    }
+
+    fn build_request(
         &self,
-        model: &Self::Model,
         control: &Image,
+        control_kind: &ControlKind,
         seed: u64,
         cancel: &CancelFlag,
         preview: &gen_core::PreviewSink,
-        on_progress: &mut dyn FnMut(Progress),
-    ) -> WorkerResult<Image> {
-        let req = self.control_request(seed, cancel, preview);
-        model.generate(&req, control, on_progress).map_err(|error| {
-            WorkerError::Engine(format!(
-                "Qwen 2512-Fun strict-control generation failed: {error}"
-            ))
-        })
+    ) -> GenerationRequest {
+        let mut req = self.control_request(seed, cancel, preview);
+        req.conditioning = vec![Conditioning::Control {
+            image: control.clone(),
+            kind: control_kind.clone(),
+            scale: Some(self.control_scale),
+        }];
+        req
     }
 }
 
@@ -452,16 +484,19 @@ impl CandleStrictControl for QwenStrictControl {
 /// `qwen_image_control`'s `supported_kinds`, per-pose preprocessing, scoring). `generate` takes the
 /// per-job `CancelFlag` + a `Progress` callback (per-step streaming + mid-denoise cancel). The pose path
 /// is byte-preserved.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn generate_candle_qwen_control_stream(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     plan: &ImagePlan,
+    execution: &super::conditioning::ResolvedImageExecution,
     project_path: &Path,
     backend: &str,
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
+    let _ = super::sampling::resolve_bespoke_pag(request)?;
     let qwen_base = resolve_qwen_control_base(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("Qwen-Image base weights not found".to_owned())
     })?;
@@ -469,8 +504,8 @@ pub(super) async fn generate_candle_qwen_control_stream(
 
     let steps = qwen_control_steps(request);
     let guidance = qwen_control_guidance(request);
-    let control_scale = advanced::f32_clamped(
-        &request.advanced,
+    let control_scale = super::sampling::resolved_f32_clamped(
+        request,
         "controlScale",
         QWEN_CONTROL_DEFAULT_SCALE,
         0.0..=2.0,
@@ -481,9 +516,17 @@ pub(super) async fn generate_candle_qwen_control_stream(
         })
         .to_owned();
 
-    let pose_count = pose_entries(request).len();
-    let raw_settings =
-        qwen_control_raw_settings(request, &repo, steps, guidance, control_scale, pose_count);
+    let pose_count = execution.pose_source_count();
+    let raw_settings = super::tier_resolver::control_raw_settings(
+        request,
+        &repo,
+        steps,
+        control_scale,
+        pose_count,
+        super::tier_resolver::ControlBackend::Candle,
+        Some(guidance),
+        Some(QWEN_CONTROL_ENGINE),
+    );
     // The adapter stack rides the LoadSpec, not `QwenFunControlPaths`: `load_with_spec` rebuilds the
     // paths from the admitted spec, so a stack left only on the paths struct is silently dropped.
     let adapters = resolve_adapters(request, settings)?;
@@ -496,6 +539,14 @@ pub(super) async fn generate_candle_qwen_control_stream(
         attach_manifest_text_encoder(base_spec, QWEN_CONTROL_ENGINE_ID, request, settings)?;
     let selected_spec = attached_selected_spec.into_load_spec();
 
+    let pag_workspace_bytes = crate::execution_planner::request_pag_workspace_bytes(
+        request,
+        request.width,
+        request.height,
+        1,
+        steps,
+        None,
+    );
     let provider = QwenStrictControl {
         qwen_base,
         load_spec: selected_spec,
@@ -506,6 +557,7 @@ pub(super) async fn generate_candle_qwen_control_stream(
         height: request.height,
         steps,
         sampling: super::sampling::explicit_sampling_request(request),
+        pag_workspace_bytes: Some(pag_workspace_bytes),
         guidance,
         control_scale,
         adapters,
@@ -520,6 +572,7 @@ pub(super) async fn generate_candle_qwen_control_stream(
         backend,
         provider,
         raw_settings,
+        execution,
         asset_writes,
     )
     .await
@@ -531,11 +584,22 @@ mod qwen_control_tier_tests {
     use serde_json::json;
 
     fn request(advanced: serde_json::Value) -> ImageRequest {
-        ImageRequest::from_payload(
-            json!({ "model": "qwen_image", "advanced": advanced })
-                .as_object()
-                .unwrap(),
-        )
+        let value = json!({ "model": "qwen_image", "advanced": advanced });
+        let authored = value.as_object().unwrap();
+        let mut effective = authored.clone();
+        if let Some("0") = effective
+            .get("advanced")
+            .and_then(|value| value.get("mlxQuantize"))
+            .and_then(serde_json::Value::as_str)
+        {
+            effective
+                .get_mut("advanced")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("mlxQuantize".to_owned(), json!(0));
+        }
+        ImageRequest::from_resolved(authored, &effective).unwrap()
     }
 
     /// Write a present `<tier>/model.safetensors` overlay so [`qwen_control_tier_subdir`]'s clamp sees
@@ -613,5 +677,87 @@ mod qwen_control_tier_tests {
             qwen_control_tier_subdir(&request(json!({})), Some(empty.path())),
             "q8"
         );
+    }
+
+    #[test]
+    fn conditioning_admission_charges_active_pag_workspace_bytes_and_zero_when_inactive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("base");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("model.safetensors"), vec![0u8; 4096]).unwrap();
+        let control = tmp.path().join("control.safetensors");
+        std::fs::write(&control, vec![0u8; 2048]).unwrap();
+
+        let inactive_req = ImageRequest::from_resolved(
+            json!({ "model": "qwen_image", "width": 1024, "height": 1024, "advanced": { "steps": 30 } })
+                .as_object()
+                .unwrap(),
+            json!({ "model": "qwen_image", "width": 1024, "height": 1024, "advanced": { "steps": 30 } })
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+        let inactive_pag_bytes = crate::execution_planner::request_pag_workspace_bytes(
+            &inactive_req,
+            1024,
+            1024,
+            1,
+            30,
+            None,
+        );
+        assert_eq!(inactive_pag_bytes, 0);
+
+        let mut provider = qwen_strict_control_test_fixture(base.clone());
+        provider.controlnet = control.clone();
+        provider.width = 1024;
+        provider.height = 1024;
+        provider.steps = 30;
+        provider.pag_workspace_bytes = Some(inactive_pag_bytes);
+        let ConditioningAdmission::Floor(inactive_footprint) = provider.conditioning_admission()
+        else {
+            panic!("qwen control must emit a floor footprint");
+        };
+        assert_eq!(inactive_footprint.base_bytes, 4096);
+        assert_eq!(inactive_footprint.overlay_bytes, 2048);
+        assert_eq!(inactive_footprint.workspace_bytes, 0);
+
+        let active_value = json!({
+            "model": "qwen_image",
+            "width": 1024,
+            "height": 1024,
+            "advanced": {
+                "steps": 30,
+                "pag": { "scale": 1.5, "layers": [2], "start": 0.1, "stop": 0.9 }
+            }
+        });
+        let active_req = ImageRequest::from_resolved(
+            active_value.as_object().unwrap(),
+            active_value.as_object().unwrap(),
+        )
+        .unwrap();
+        let active_pag_bytes = crate::execution_planner::request_pag_workspace_bytes(
+            &active_req,
+            1024,
+            1024,
+            1,
+            30,
+            None,
+        );
+        assert!(active_pag_bytes > 0);
+
+        provider.sampling = super::super::sampling::explicit_sampling_request(&active_req);
+        provider.pag_workspace_bytes = Some(active_pag_bytes);
+        let ConditioningAdmission::Floor(active_footprint) = provider.conditioning_admission()
+        else {
+            panic!("qwen control must emit a floor footprint");
+        };
+        assert_eq!(active_footprint.base_bytes, 4096);
+        assert_eq!(active_footprint.overlay_bytes, 2048);
+        assert_eq!(active_footprint.workspace_bytes, active_pag_bytes);
+        let inactive_floor =
+            crate::conditioning_fit::conditioning_floor_gb(&inactive_footprint).unwrap();
+        let active_floor =
+            crate::conditioning_fit::conditioning_floor_gb(&active_footprint).unwrap();
+        assert!(active_floor > inactive_floor);
     }
 }

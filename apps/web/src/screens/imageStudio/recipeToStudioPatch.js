@@ -1,18 +1,23 @@
+import { isIdeogram46, ideogram46FromRecipe } from "../../ideogram46.js";
 import { emptyAppearance, normalizeAppearance } from "../../data/appearanceCatalog.js";
 import { mossAdvancedDefaults } from "../../mossImageAdvanced.js";
-import { isMossEdit, mossEditDefaults, mossDefaults } from "../../mossImage.js";
+import { isMossEdit, mossAccelerated, mossEditDefaults, mossDefaults } from "../../mossImage.js";
 import { deserializePhases } from "../../imageMultiPhase.js";
-import { isFlux3LayoutModel, reconcileLayoutReferences, recordedLayoutReferences } from "../../flux3Layout.js";
+import { reconcileLayoutReferences, recordedLayoutReferences } from "../../flux3Layout.js";
+import { isFlux3ImageModel } from "../../modelEligibility.js";
 import { orderCaption, validateCaption } from "../../ideogramCaption.js";
 import { workflowPoseRecords } from "../../poseLibrary.js";
 import { noPresetId } from "../../presetUtils.js";
-import { quantizeTier } from "../../quantTier.js";
+import { quantizeTier, sourcePrecisionLabel } from "../../quantTier.js";
+import { lossyAttentionFromRecipe } from "../../lossyAttention.js";
+import { stepCacheFromRecipe } from "../../stepCache.js";
 import { finiteRecipeNumber, recipeImageDimensionIntent, recipeLoraSelection, recipeResolution } from "../../recipeFields.js";
 import { irisControlsFromRecord } from "../../irisRestore.js";
+import { chainedDenoisePassesFromRecipe, h3ImageSamplerFromRecipe, lowResStartFromRecipe, nagFromRecipe, pagFromRecipe } from "./samplingControls.js";
 
 // Pure launch normalization: absence stays absent; repeated writes resolve in their
 // original order (ordinary MOSS settings intentionally override generic knobs).
-export function recipeToStudioPatch(launchRequest, { model, recipeMode, mossEditActive, advancedDefaultsModel, ipAdapterScale, controlnetScale, trueCfgScale, img2imgStrength, textStyleGain, controlScale }) {
+export function recipeToStudioPatch(launchRequest, { model, models = [], recipeMode, mossEditActive, advancedDefaultsModel, ipAdapterScale, controlnetScale, trueCfgScale, img2imgStrength, textStyleGain, controlScale }) {
   const values = {};
   const flags = {};
 
@@ -20,32 +25,41 @@ export function recipeToStudioPatch(launchRequest, { model, recipeMode, mossEdit
     return null;
   }
   const recipe = launchRequest.recipe;
+  const recipeModel = models.find((entry) => entry.id === recipe.model);
+  const flux3Recipe = isFlux3ImageModel(recipeModel);
+  // The recipe names a model this catalog has not delivered yet: the FLUX.3-only restore stays
+  // pending (flags.flux3Pending) and useImageRecipeReplay re-derives it when the model resolves.
+  const flux3Pending = Boolean(recipe.model) && !recipeModel;
   if (recipe.uiPreserveComposedPrompt === true) flags.clearGeneralStack = true;
   const settings = recipe.normalizedSettings ?? {};
   const rawSettings = recipe.rawAdapterSettings ?? {};
   const replayPromptBatch = typeof rawSettings.appearancePrompt === "string" && Array.isArray(rawSettings.appearancePromptBatch) ? rawSettings.appearancePromptBatch : rawSettings.promptBatch;
-  const restoredTier = rawSettings.quantTier ??
-    (rawSettings.convRot === true ? "int8-convrot" : quantizeTier(rawSettings.mlxQuantize));
+  if (isIdeogram46(recipe.model)) values.ideogram46 = ideogram46FromRecipe(recipe);
+  const restoredTier = sourcePrecisionLabel(recipeModel) ? null : (rawSettings.quantTier ??
+    (rawSettings.convRot === true ? "int8-convrot" : quantizeTier(rawSettings.mlxQuantize)));
   values.recipeTierRequest = restoredTier ? { model: recipe.model, tier: restoredTier } : null;
   // Restore the authoring document, never the worker's rounded/locked caption table.
   values.flux3Layout = rawSettings.flux3_layout ?? rawSettings.flux3Layout?.authoring ?? { version: 1, boxes: [] };
-  const recordedReferences = isFlux3LayoutModel(recipe.model) ? recordedLayoutReferences(rawSettings) : null;
-  const orderedReferences = rawSettings.referenceAssetIds ?? recordedReferences?.assetIds;
+  const recordedReferences = flux3Recipe ? recordedLayoutReferences(rawSettings) : null;
+  const devRecipe = isIdeogram46(recipe.model);
+  const orderedReferences = rawSettings.referenceAssetIds ?? (devRecipe ? settings.referenceAssetIds : undefined) ?? recordedReferences?.assetIds;
   // Reference-conditioned text uses the existing edit UI. Character jobs retain their actual
   // identity/mode while the existing plural reference carrier preserves every attachment.
-  const nextMode = isFlux3LayoutModel(recipe.model) && orderedReferences?.length && recipeMode(recipe) === "text_to_image"
+  const nextMode = (flux3Recipe || devRecipe) && orderedReferences?.length && recipeMode(recipe) === "text_to_image"
     ? "edit_image" : recipeMode(recipe);
   const restoredReferenceAssets = orderedReferences ?? (nextMode === "edit_image"
     ? [rawSettings.referenceAssetId ?? launchRequest.sourceAssetId ?? launchRequest.assetId ?? settings.sourceAssetId].filter(Boolean)
     : [rawSettings.referenceAssetId ?? launchRequest.referenceAssetId].filter(Boolean));
-  values.orderedCharacterReferences = isFlux3LayoutModel(recipe.model) && nextMode === "character_image" && Array.isArray(orderedReferences);
+  values.orderedCharacterReferences = flux3Recipe && nextMode === "character_image" && Array.isArray(orderedReferences);
   values.flux3ReferenceSlots = reconcileLayoutReferences([], restoredReferenceAssets,
     rawSettings.flux3_reference_ids ?? recordedReferences?.referenceIds);
-  const dimensionIntent = recipeImageDimensionIntent(recipe);
-  const replayMossEdit = isMossEdit(recipe.model ?? model, nextMode);
+  const dimensionIntent = recipeImageDimensionIntent(recipe, recipeModel);
+  const replayMossEdit = isMossEdit(recipeModel ?? recipe.model ?? model, nextMode);
   flags.mossEditReplay = replayMossEdit !== mossEditActive;
   const resolutionFromRecipe = recipeResolution(recipe);
-  values.referenceDimensionIntent = dimensionIntent
+  // While the model is unresolved the intent stays out of Studio state: ImageStudio clears an
+  // intent whose model/mode does not match, so the deferred replay stores it with the final mode.
+  values.referenceDimensionIntent = dimensionIntent && !flux3Pending
     ? { ...dimensionIntent, model: recipe.model, mode: nextMode } : null;
   // A launch replaces stale custom sides, including when either requested axis was omitted.
   values.widthOverride = dimensionIntent?.width ?? "";
@@ -62,7 +76,7 @@ export function recipeToStudioPatch(launchRequest, { model, recipeMode, mossEdit
   flags.referenceTuningDeclaredArmed = false;
   values.selectedPresetId = noPresetId;
   // Native batch rows already contain the effective preset/style text captured by the worker.
-  if (replayMossEdit && rawSettings.mossImageAdvanced && replayPromptBatch?.length) {
+  if (replayMossEdit && replayPromptBatch?.length) {
     flags.clearGeneralStack = true;
   }
   values.mode = nextMode;
@@ -99,7 +113,7 @@ export function recipeToStudioPatch(launchRequest, { model, recipeMode, mossEdit
     // whatever general presets happen to be active in the destination Studio a second time.
     flags.clearGeneralStack = true;
   }
-  if (replayMossEdit && rawSettings.mossImageAdvanced && Array.isArray(replayPromptBatch) && replayPromptBatch.length) {
+  if (replayMossEdit && Array.isArray(replayPromptBatch) && replayPromptBatch.length) {
     values.prompt = replayPromptBatch[0];
   } else if (restoredCaption && validateCaption(restoredCaption).ok) {
     values.caption = orderCaption(restoredCaption);
@@ -136,25 +150,46 @@ export function recipeToStudioPatch(launchRequest, { model, recipeMode, mossEdit
   } else if (replayMossEdit) {
     values.resolution = "512x512";
   }
+  if (devRecipe && !values.ideogram46.matchFirst) {
+    const requested = rawSettings.ideogram46RequestedSize;
+    values.widthOverride = requested?.[0] ?? recipe.uiDimensionIntent?.width ?? settings.width ?? "";
+    values.heightOverride = requested?.[1] ?? recipe.uiDimensionIntent?.height ?? settings.height ?? "";
+  }
   if (replayMossEdit) { values.widthOverride = settings.width ?? ""; values.heightOverride = settings.height ?? ""; }
   values.selectedLoraIds = loraIds;
   values.loraWeights = loraWeightMap;
-  values.mossImage = rawSettings.mossImage ?? mossDefaults();
+  const { pag: nestedMossPag, ...restMossImage } = rawSettings.mossImage ?? mossDefaults();
+  values.mossImage = restMossImage;
   values.mossImageEdit = rawSettings.mossImageEdit ?? mossEditDefaults();
   values.mossImageAdvanced = rawSettings.mossImageAdvanced ?? mossAdvancedDefaults();
-  values.mossPromptBatch = replayMossEdit && rawSettings.mossImageAdvanced ? replayPromptBatch ?? [] : [];
+  values.mossPromptBatch = replayMossEdit ? replayPromptBatch ?? [] : [];
   values.mossDmdSteps = rawSettings.mossImage?.acceleration && rawSettings.mossImage.acceleration !== "off" ? rawSettings.steps ?? 8 : 8;
   values.stepsOverride = replayMossEdit ? rawSettings.steps ?? 30 : rawSettings.mossImage?.acceleration && rawSettings.mossImage.acceleration !== "off" ? "" : rawSettings.steps ?? rawSettings.numInferenceSteps ?? "";
-  values.guidanceOverride = rawSettings.guidanceScale ?? (replayMossEdit ? 4 : "");
+  // The worker records the guidance an accelerated MOSS render resolved to (0 for 8-step DMD, 1 for
+  // the turbo flows). That is not an ordinary CFG choice: carried into the ordinary control, turning
+  // acceleration off samples the unconditional branch alone and ignores the prompt.
+  values.guidanceOverride = mossAccelerated(rawSettings.mossImage) ? "" : rawSettings.guidanceScale ?? (replayMossEdit ? 4 : "");
   values.sampler = rawSettings.sampler ?? "default";
   values.scheduler = rawSettings.scheduler ?? "default";
+  values.mossOrdinarySampling = rawSettings.mossOrdinarySettings?.sampling ?? null;
   values.schedulerShift = rawSettings.schedulerShift ?? rawSettings.timestepShift ?? (replayMossEdit ? 5 : null);
   // sc-25681: the recorded CFG interval / caption-overflow policy (absent = the model's own).
   values.cfgInterval = rawSettings.cfgInterval?.join?.(", ") ?? "";
   values.captionOverflow = rawSettings.captionOverflow ?? "default";
-  // sc-25681: an image of a native prompt batch reopens the whole batch.
+  // SW-7106: the recorded MiniMax-H3-Image sampler (absent = Euler, the default).
+  values.h3ImageSampler = h3ImageSamplerFromRecipe(rawSettings.h3ImageSampler);
+  // SW-7181: Perturbed-Attention Guidance (PAG) controls; ignores read-only pagExecutionReport
+  // and normalizes API-authored nested `mossImage.pag` into the shared Studio controls.
+  const nestedOrdinaryPag = rawSettings.mossOrdinarySettings?.options?.pag;
+  values.pag = pagFromRecipe(rawSettings.pag ?? nestedMossPag ?? nestedOrdinaryPag);
+  values.nag = nagFromRecipe(rawSettings.nag);
+  values.lowResStart = lowResStartFromRecipe(rawSettings.lowResStart);
+  values.chainedDenoisePasses = chainedDenoisePassesFromRecipe(rawSettings.chainedDenoisePasses);
+  values.stepCache = stepCacheFromRecipe(rawSettings.stepCache ?? rawSettings.step_cache);
+  // Native edit prompt batches replay through the model's own controls. The Edit Batch toggle
+  // now selects a dataset, so a recorded prompt batch must never arm it without a dataset.
   const batch = replayPromptBatch;
-  const replayBatch = !(replayMossEdit && rawSettings.mossImageAdvanced) && Array.isArray(batch) && batch.length > 1;
+  const replayBatch = nextMode !== "edit_image" && Array.isArray(batch) && batch.length > 1;
   values.batchMode = replayBatch;
   if (replayBatch) {
     values.batchPromptsText = batch.join(batch.some((p) => p.includes("\n")) ? "\n---\n" : "\n");
@@ -162,7 +197,8 @@ export function recipeToStudioPatch(launchRequest, { model, recipeMode, mossEdit
   values.guidanceMethod = rawSettings.guidanceMethod ?? "cfg";
   if (rawSettings.mossOrdinarySettings) {
     const ordinary = rawSettings.mossOrdinarySettings;
-    values.mossImage = { ...ordinary.options, acceleration: rawSettings.mossImage?.acceleration ?? "off" };
+    const { pag: _ignoredOrdinaryPag, ...ordinaryOptions } = ordinary.options ?? {};
+    values.mossImage = { ...ordinaryOptions, acceleration: rawSettings.mossImage?.acceleration ?? "off" };
     values.stepsOverride = ordinary.steps ?? ""; values.guidanceOverride = ordinary.guidanceScale ?? ""; values.negativePrompt = ordinary.negativePrompt ?? ""; values.schedulerShift = ordinary.schedulerShift ?? null;
   }
   values.characterId = settings.characterId ?? "";
@@ -184,9 +220,11 @@ export function recipeToStudioPatch(launchRequest, { model, recipeMode, mossEdit
         ? rawSettings.referenceAssetIds
         : null;
   // FLUX.3 layout recipes restore their recorded layout references (main, sc-26233).
-  if (isFlux3LayoutModel(recipe.model)) {
+  if (flux3Recipe) {
     values.referenceAssetIds = restoredReferenceAssets.filter(Boolean);
-  } else if (isMossEdit(recipe.model ?? model, nextMode)) {
+  } else if (devRecipe) {
+    values.referenceAssetIds = restoredReferenceAssets;
+  } else if (replayMossEdit) {
     // Missing identities stay visible and block submission; never drop a slot or use the output.
     values.referenceAssetIds = recordedReferenceIds ?? [];
   } else if (recordedReferenceIds) {
@@ -223,6 +261,10 @@ export function recipeToStudioPatch(launchRequest, { model, recipeMode, mossEdit
     value === null || value === undefined || value === ""
       ? fallback
       : (finiteRecipeNumber(value) ?? fallback);
+  // SW-7276: only an explicit opt-out is recorded; absent means the default, on.
+  values.flashAttn = rawSettings.flashAttn !== false;
+  // SW-6132: the lossy attention opt-in is recorded as requested; absent means off.
+  values.lossyAttention = lossyAttentionFromRecipe(rawSettings.lossyAttention);
   values.enhancePrompt = rawSettings.enhancePrompt === true;
   values.textEncoderModel = { value: rawSettings.textEncoderModel ?? null, modelId: recipe.model ?? model };
   values.usePid = rawSettings.usePid === true;
@@ -230,6 +272,11 @@ export function recipeToStudioPatch(launchRequest, { model, recipeMode, mossEdit
   values.decoder = typeof rawSettings.decoder === "string" ? rawSettings.decoder : "native";
   values.faceRestore = rawSettings.faceRestore === true;
   values.img2imgStrength = replayNumber(rawSettings.strength, img2imgStrength);
+  // A text-mode reference is the img2img starting image. Clear a stale picker on text-only
+  // replay, and keep a portable workflow's replacement reference on the same sampling route.
+  if (nextMode === "text_to_image") {
+    values.img2imgReferenceAssetId = rawSettings.referenceAssetId ?? settings.referenceAssetId ?? launchRequest.referenceAssetId ?? "";
+  }
   values.textStyleGain = replayNumber(rawSettings.textStyleGain, textStyleGain);
   const replayPoses = workflowPoseRecords(rawSettings.poses, launchRequest.id);
   values.workflowPoses = replayPoses;
@@ -250,9 +297,9 @@ export function recipeToStudioPatch(launchRequest, { model, recipeMode, mossEdit
   const restoredPhases = deserializePhases(rawSettings.phases ?? [], loraIds);
   values.multiPhasePhases = restoredPhases;
   values.multiPhaseEnabled = restoredPhases.length > 0;
+  values.fitMode = rawSettings.fitMode ?? settings.fitMode ?? "crop";
   if (nextMode === "edit_image") {
     values.sourceAssetId = restoredReferenceAssets[0] ?? launchRequest.sourceAssetId ?? launchRequest.assetId ?? settings.sourceAssetId ?? "";
-    values.fitMode = rawSettings.fitMode ?? settings.fitMode ?? "crop";
   }
   const upscale = rawSettings.upscale ?? settings.upscale;
   values.upscaleEnabled = Boolean(upscale?.enabled);
@@ -277,5 +324,6 @@ export function recipeToStudioPatch(launchRequest, { model, recipeMode, mossEdit
   values.hiresFixUpscaleBy = hiresFix?.upscaleBy ?? 2;
   values.hiresFixCfgScale = hiresFix?.cfgScale ?? "";
 
+  flags.flux3Pending = flux3Pending;
   return { values, flags };
 }

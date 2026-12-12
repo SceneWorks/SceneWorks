@@ -15,6 +15,7 @@ export const GPU_REQUIRED_JOB_TYPES = new Set([
   "image_detail",
   "image_segment",
   "image_depth",
+  "image_dlss5",
   "video_generate",
   "video_extend",
   "video_bridge",
@@ -29,16 +30,20 @@ export const GPU_REQUIRED_JOB_TYPES = new Set([
   "dataset_face_analysis",
   "dataset_subject_mask",
   "face_likeness_compare",
+  "ref_mod_create",
+  "ref_mod_batch_create",
 ]);
 
 // Utility job types that run on any worker (no GPU required).
 export const NON_GPU_JOB_TYPES = new Set([
   "dataset_parquet_import",
+  "image_ai_analysis",
   "model_download",
   "model_import",
   "model_convert",
   "lora_import",
   "lora_download",
+  "ref_mod_import",
 ]);
 
 // Job types the Video Editor itself queues (timeline export + frame extraction).

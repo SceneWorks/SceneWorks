@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, link } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { disposableTargets, mossOwner, retiredOwners, sweepMoss, runAttempt } from '../.github/actions/cleanup-runner-storage/index.mjs';
+import { disposableTargets, mossOwner, retiredOwners, sweepMoss, runAttempt, prepareDevHost, devHostFolder, main } from '../.github/actions/cleanup-runner-storage/index.mjs';
 
 const execute = promisify(execFile);
 const here = resolve(dirname(fileURLToPath(import.meta.url)), '../.github/actions/cleanup-runner-storage');
@@ -40,12 +40,31 @@ test('Windows workflows register post cleanup before cache uploads are registere
   }
 });
 
-async function fixture(t) {
-  const path = await mkdtemp(join(tmpdir(), 'runner-storage-test-'));
+test('managed workflows register owned storage and confirm publication before post cleanup', async () => {
+  const repo = resolve(here, '../../..');
+  const names = existsSync(join(repo, '.github/workflows/h3-finetune-terminal.yml')) ? ['h3-finetune-terminal.yml', 'memory-catalog-campaign.yml'] : ['model-inference-proofs.yml'];
+  for (const name of names) {
+    const workflow = await readFile(join(repo, '.github/workflows', name), 'utf8');
+    assert.match(workflow, /dev-host: 'true'/);
+    assert.match(workflow, /DEV_HOST_WORK_UPLOADS_COMPLETE=true/);
+    assert.match(workflow, /steps\.\w+_artifact\.outcome == 'success'/);
+    assert.ok(workflow.indexOf('dev-host:') < workflow.lastIndexOf('uses: actions/upload-artifact@'));
+  }
+  if (names.includes('memory-catalog-campaign.yml')) {
+    const memory = await readFile(join(repo, '.github/workflows/memory-catalog-campaign.yml'), 'utf8');
+    assert.doesNotMatch(memory, /INFERENCE_CLONE_DIR: 'D:\\memory-catalog-inference'/);
+    assert.match(memory, /INFERENCE_CLONE_DIR=\$env:DEV_HOST_ROOT\\cache\\memory-catalog-inference/);
+    assert.match(memory, /ADAPTER=%CARGO_TARGET_DIR%\\release\\memory-candle-adapter\.exe/);
+    assert.ok(memory.indexOf('Keep workflow tooling outside product source checks') < memory.indexOf('Check out workflow-owned storage tooling'));
+  }
+});
+
+async function fixture(t, base = tmpdir()) {
+  const path = await mkdtemp(join(base, 'runner-storage-test-'));
   t.after(async () => {
     const full = resolve(path);
-    assert.equal(dirname(full), resolve(tmpdir()));
-    assert.ok(full.startsWith(join(resolve(tmpdir()), 'runner-storage-test-')));
+    assert.equal(dirname(full), resolve(base));
+    assert.ok(full.startsWith(join(resolve(base), 'runner-storage-test-')));
     await rm(full, { recursive: true, force: true });
   });
   return path;
@@ -201,4 +220,122 @@ test('Windows guards reject escaped paths, links, recent model writes and other 
   const blockers = JSON.parse(await powershell(`@((Get-StorageBlocker $fixture.target moss @([pscustomobject]@{ProcessId=2;Name='Runner.Worker.exe';CommandLine='worker';ExecutablePath='C:\\runner\\Runner.Worker.exe'}) 1),(Get-StorageBlocker $fixture.target cargo @([pscustomobject]@{ProcessId=3;Name='test.exe';CommandLine='';ExecutablePath=($fixture.target+'\\debug\\test.exe')}) 1))|ConvertTo-Json -Compress`, data));
   assert.match(blockers[0], /Another Actions/);
   assert.match(blockers[1], /references/);
+});
+
+test('dev-host job folders are accepted in the root and per-host layouts only', () => {
+  const root = resolve(tmpdir(), 'dev-host-root');
+  assert.equal(devHostFolder(root, join(root, 't', '1234abcd')), root);
+  assert.equal(devHostFolder(root, join(root, 'hosts', 'MICHAEL-TRX50', 't', '1234abcd')), join(root, 'hosts', 'MICHAEL-TRX50'));
+  for (const work of [join(root, 'hosts', 't', '1234abcd'), join(root, 'other', 'host', 't', '1234abcd'), join(root, 'hosts', 'h', 'x', '1234abcd'),
+    join(root, 'hosts', 'h', 't', 'not-hex'), join(dirname(root), 't', '1234abcd'), join(root, 'hosts', 'h', 'sub', 't', '1234abcd')]) {
+    assert.equal(devHostFolder(root, work), null, work);
+  }
+});
+
+test('job-work cleanup accepts both dev-host layouts and refuses other parents', { skip: process.platform !== 'win32' }, async () => {
+  const data = { root: 'D:\\dev-host' };
+  const check = parent => powershell(`if (Test-DevHostJobParent '${parent}' $fixture.root) { 'yes' } else { 'no' }`, data);
+  assert.equal(await check('D:\\dev-host\\t'), 'yes');
+  assert.equal(await check('D:\\dev-host\\hosts\\MICHAEL-TRX50\\t'), 'yes');
+  assert.equal(await check('D:\\dev-host\\hosts\\t'), 'no');
+  assert.equal(await check('D:\\dev-host\\other\\h\\t'), 'no');
+  assert.equal(await check('D:\\dev-host\\hosts\\h\\x'), 'no');
+  assert.equal(await check('D:\\dev-host\\hosts\\h\\sub\\t'), 'no');
+  assert.equal(await check('D:\\elsewhere\\t'), 'no');
+});
+
+test('dev-host setup binds a fresh invocation, preserves Cargo consumers and keeps downloads on E', { skip: process.platform !== 'win32' }, async t => {
+  // dev-host before 0.2.0 keeps job folders in <root>\\t; 0.2.0 and later in <root>\\hosts\\<host>\\t.
+  const managed = process.env.DEV_HOST_ROOT && [join(process.env.DEV_HOST_ROOT, 't'), join(process.env.DEV_HOST_ROOT, 'hosts', process.env.COMPUTERNAME ?? '', 't')].find(dir => existsSync(dir));
+  const base = managed || process.env.RUNNER_TEMP || tmpdir();
+  if (!/^D:[\\/]/i.test(base)) { t.skip('A D: fixture directory is required for the Windows host storage policy'); return; }
+  const root = await fixture(t, base), work = join(root, 't/1234abcd'), binary = join(root, 'dev-host.exe');
+  await mkdir(work, { recursive: true }); await writeFile(binary, 'fixture');
+  const env = { ...process.env, DEV_HOST_ROOT: root, DEV_HOST_BIN: binary, GITHUB_REPOSITORY: 'SceneWorks/test', GITHUB_WORKSPACE: root, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', GITHUB_JOB: 'proof', RUNNER_NAME: 'runner', GITHUB_ENV: join(root, 'env'), GITHUB_STATE: join(root, 'state'), CARGO_TARGET_DIR: 'existing-target' };
+  const calls = [];
+  const run = async (_binary, args) => { calls.push(args); return { stdout: args[0] === '--version' ? 'dev-host 0.1.1' : args[0] === 'check' ? 'ok' : `CARGO_TARGET_DIR=ignored\nTMPDIR=${work}\nTEMP=${work}\nTMP=${work}\n` }; };
+  const exports = await prepareDevHost(env, { run, nonce: 'owned-invocation' });
+  assert.equal(exports.DEV_HOST_JOB_ROOT, work);
+  assert.equal(exports.HF_HOME, 'E:\\huggingface');
+  assert.equal(exports.HF_HUB_CACHE, 'E:\\huggingface\\hub');
+  assert.doesNotMatch(await readFile(env.GITHUB_ENV, 'utf8'), /CARGO_TARGET_DIR/);
+  assert.equal(JSON.parse(await readFile(join(work, '.actions-owner.json'), 'utf8')).nonce, 'owned-invocation');
+  assert.ok(calls.some(args => args.includes('actions-123-2-owned-invocation')));
+  await assert.rejects(prepareDevHost(env, { run, nonce: 'other-invocation' }), /already contains work/);
+  const slotWork = join(root, 't/2345abcd'), target = join(root, 'build/managed-slot');
+  await mkdir(slotWork, { recursive: true }); await mkdir(target, { recursive: true });
+  const slotRun = async (_binary, args) => ({ stdout: args[0] === '--version' ? 'dev-host 0.1.1' : args[0] === 'check' ? 'ok' : `CARGO_TARGET_DIR=${target}\nTMPDIR=${slotWork}\n` }); // dev-host: allow-path metadata-only allocator fixture inside the test's managed root
+  const slotExports = await prepareDevHost({ ...env, 'INPUT_CARGO-SLOT': 'true' }, { run: slotRun, nonce: 'managed-slot' });
+  assert.equal(slotExports.CARGO_TARGET_DIR, target);
+  assert.match(await readFile(env.GITHUB_ENV, 'utf8'), /CARGO_TARGET_DIR=/); // dev-host: allow-path asserts an environment export, not a filesystem path
+  // dev-host 0.2.0 and later keep job folders and build slots in hosts/<host>/.
+  // A rejected call has already claimed its job folder, so each call gets a fresh one.
+  const own = join(root, 'hosts/HOST'), hostedWork = join(own, 't/3456abcd'), rejectedWork = join(own, 't/6789abcd'), hostedTarget = join(own, 'build/managed-slot');
+  for (const dir of [hostedWork, rejectedWork, hostedTarget]) await mkdir(dir, { recursive: true });
+  const hostedRun = (cargo, tmp = hostedWork) => async (_binary, args) => ({ stdout: args[0] === '--version' ? 'dev-host 0.3.1' : args[0] === 'check' ? 'ok' : `CARGO_TARGET_DIR=${cargo}\nTMPDIR=${tmp}\n` });
+  await assert.rejects(prepareDevHost({ ...env, 'INPUT_CARGO-SLOT': 'true' }, { run: hostedRun(target, rejectedWork), nonce: 'root-slot' }), /outside its managed build slots/);
+  const rootRun = async (_binary, args) => ({ stdout: args[0] === '--version' ? 'dev-host 0.1.1' : args[0] === 'check' ? 'ok' : `CARGO_TARGET_DIR=${hostedTarget}\nTMPDIR=${join(root, 't/5678abcd')}\n` });
+  await mkdir(join(root, 't/5678abcd'), { recursive: true });
+  await assert.rejects(prepareDevHost({ ...env, 'INPUT_CARGO-SLOT': 'true' }, { run: rootRun, nonce: 'hosted-slot-for-root-work' }), /outside its managed build slots/);
+  const hostedExports = await prepareDevHost({ ...env, 'INPUT_CARGO-SLOT': 'true' }, { run: hostedRun(hostedTarget), nonce: 'hosted-slot' });
+  assert.equal(hostedExports.DEV_HOST_JOB_ROOT, hostedWork);
+  assert.equal(hostedExports.CARGO_TARGET_DIR, hostedTarget);
+  const strayWork = join(root, 'other/HOST/t/4567abcd'); await mkdir(strayWork, { recursive: true });
+  await assert.rejects(prepareDevHost(env, { run: async (_b, args) => ({ stdout: args[0] === '--version' ? 'dev-host 0.3.1' : args[0] === 'check' ? 'ok' : `TMPDIR=${strayWork}\n` }), nonce: 'stray' }), /unexpected job temp directory/);
+});
+
+test('post-job cleanup checks each job folder against its own t/ parent in both layouts', { skip: process.platform !== 'win32' }, async t => {
+  const root = await fixture(t);
+  for (const work of [join(root, 't', '1234abcd'), join(root, 'hosts', 'HOST', 't', '2345abcd')]) {
+    await mkdir(work, { recursive: true });
+    const calls = [];
+    await main({ RUNNER_ENVIRONMENT: 'self-hosted', GITHUB_WORKSPACE: root, STATE_registered: 'true', STATE_dev_host_root: work, DEV_HOST_ROOT: root, DEV_HOST_WORK_UPLOADS_COMPLETE: 'true' },
+      { storage: async (...args) => { calls.push(args); return { status: 'skipped' }; } });
+    assert.deepEqual(calls.filter(call => call[0] === 'job-work'), [['job-work', work, dirname(work)]]);
+  }
+});
+
+test('failed or unconfirmed publication preserves owned job work', { skip: process.platform !== 'win32' }, async t => {
+  const root = await fixture(t), work = join(root, 't/1234abcd'); await mkdir(work, {recursive:true});
+  await writeFile(join(work,'recovery'), 'keep');
+  await main({RUNNER_ENVIRONMENT:'self-hosted', GITHUB_WORKSPACE:root, STATE_registered:'true', STATE_dev_host_root:work, DEV_HOST_ROOT:root});
+  assert.equal(await readFile(join(work,'recovery'),'utf8'), 'keep');
+});
+
+test('Actions dev-host input reaches setup and post state, and failed barriers never start work', { skip: process.platform !== 'win32' }, async t => {
+  const root=await fixture(t), state=join(root,'state'), prepared=[];
+  const env={RUNNER_ENVIRONMENT:'self-hosted',GITHUB_WORKSPACE:root,GITHUB_STATE:state,'INPUT_DEV-HOST':'true'};
+  await main(env,{storage:async mode=>{assert.equal(mode,'barrier');return {status:'registered'};},prepare:async received=>prepared.push(received)});
+  assert.deepEqual(prepared,[env]); assert.equal(await readFile(state,'utf8'),'registered=true\n');
+  await assert.rejects(main(env,{storage:async()=>({status:'skipped'}),prepare:async()=>assert.fail('barrier bypassed')}),/safety barrier/);
+});
+
+test('job cleanup retains mismatched owners and live files without deleting siblings', { skip: process.platform !== 'win32' }, async t => {
+  const root = await fixture(t), work = join(root, '1234abcd'); await mkdir(work);
+  const owner = { repository: 'SceneWorks/test', run: '123', attempt: '2', job: 'proof', runner: 'runner', nonce: 'owned' };
+  await writeFile(join(work, '.actions-owner.json'), JSON.stringify(owner));
+  await writeFile(join(work, 'a-evidence'), 'keep'); await writeFile(join(work, 'z-live'), 'keep');
+  const setup = `$env:GITHUB_REPOSITORY='SceneWorks/test';$env:GITHUB_RUN_ID='123';$env:GITHUB_RUN_ATTEMPT='2';$env:GITHUB_JOB='proof';$env:RUNNER_NAME='runner';$env:STATE_dev_host_nonce='owned';`;
+  const data = { root, work };
+  assert.equal(await powershell(`${setup}$env:GITHUB_RUN_ATTEMPT='3';try{Remove-StorageLeaf $fixture.work $fixture.root job-work $false @() 1|Out-Null;throw 'allowed'}catch{if($_.Exception.Message -eq 'allowed'){throw};'blocked'}`, data), 'blocked');
+  assert.equal(await powershell(`${setup}$h=[IO.File]::Open(($fixture.work+'\\z-live'),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::ReadWrite);try{try{Remove-StorageLeaf $fixture.work $fixture.root job-work $false @() 1|Out-Null;throw 'allowed'}catch{if($_.Exception.Message -eq 'allowed'){throw};'blocked'}}finally{$h.Dispose()}`, data), 'blocked');
+  assert.equal(await readFile(join(work, 'a-evidence'), 'utf8'), 'keep');
+  assert.equal(await powershell(`${setup}$child=Start-Process powershell.exe -ArgumentList @('-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 30') -WorkingDirectory $fixture.work -WindowStyle Hidden -PassThru;try{try{Remove-StorageLeaf $fixture.work $fixture.root job-work $false @() 1|Out-Null;throw 'allowed'}catch{if($_.Exception.Message -eq 'allowed'){throw};'blocked'}}finally{Stop-Process -Id $child.Id -Force}`, data), 'blocked');
+  assert.equal(await readFile(join(work, 'a-evidence'), 'utf8'), 'keep');
+  const result = JSON.parse(await powershell(`${setup}Remove-StorageLeaf $fixture.work $fixture.root job-work $false @() 1|ConvertTo-Json -Compress`, data));
+  assert.equal(result.status, 'removed');
+});
+
+test('job cleanup deduplicates hard links while preserving readers through any alias', { skip: process.platform !== 'win32' }, async t => {
+  const root=await fixture(t), work=join(root,'1234abcd'); await mkdir(work);
+  const owner={repository:'SceneWorks/test',run:'123',attempt:'2',job:'proof',runner:'runner',nonce:'owned'};
+  await writeFile(join(work,'.actions-owner.json'),JSON.stringify(owner));
+  const source=join(root,'shared-model'); await writeFile(source,'model fixture');
+  await link(source,join(work,'model-first')); await link(source,join(work,'model-second'));
+  const setup=`$env:GITHUB_REPOSITORY='SceneWorks/test';$env:GITHUB_RUN_ID='123';$env:GITHUB_RUN_ATTEMPT='2';$env:GITHUB_JOB='proof';$env:RUNNER_NAME='runner';$env:STATE_dev_host_nonce='owned';`;
+  const data={root,work,source};
+  assert.equal(await powershell(`${setup}$h=[IO.File]::Open($fixture.source,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite);try{try{Remove-StorageLeaf $fixture.work $fixture.root job-work $false @() 1|Out-Null;throw 'allowed'}catch{if($_.Exception.Message -eq 'allowed'){throw};'blocked'}}finally{$h.Dispose()}`,data),'blocked');
+  assert.equal(await readFile(join(work,'model-second'),'utf8'),'model fixture');
+  const result=JSON.parse(await powershell(`${setup}Remove-StorageLeaf $fixture.work $fixture.root job-work $false @() 1|ConvertTo-Json -Compress`,data));
+  assert.equal(result.status,'removed'); assert.equal(await readFile(source,'utf8'),'model fixture');
 });

@@ -16,6 +16,17 @@ use crate::{WorkerError, WorkerResult};
 pub(crate) const FACT_KEY: &str = "flux3ReferenceEditing";
 
 /// The native lanes share this ingress: reserved provenance is never caller-authored.
+pub(crate) fn resolved_output_settings(
+    request: &ImageRequest,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut wire = request.effective_advanced_wire();
+    wire.remove(FACT_KEY);
+    wire.remove("flux3Layout");
+    wire
+}
+
+/// Legacy authored settings are used only by persistence regression tests.
+#[cfg(test)]
 pub(crate) fn caller_raw_settings(
     advanced: &serde_json::Map<String, serde_json::Value>,
 ) -> serde_json::Map<String, serde_json::Value> {
@@ -27,15 +38,12 @@ pub(crate) fn caller_raw_settings(
 
 /// The shared image-event persistence seam independently scrubs legacy/replayed settings, then
 /// admits only the current render's worker-authored facts. No-reference renders leave no record.
+#[cfg(test)]
 pub(crate) fn merge_image_facts(
     raw: &mut serde_json::Map<String, serde_json::Value>,
     trusted_facts: Option<serde_json::Map<String, serde_json::Value>>,
 ) {
-    raw.remove(FACT_KEY);
-    raw.remove("flux3Layout");
-    if let Some(facts) = trusted_facts {
-        raw.extend(facts);
-    }
+    crate::generation_lane::scrub_and_merge_item_raw_settings(raw, trusted_facts, None);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -50,10 +58,12 @@ pub(crate) struct OwnedReferenceBinding {
     pub(crate) content_sha256: String,
 }
 
+#[derive(Clone)]
 pub(crate) struct ResolvedReferences {
     pub(crate) conditioning: Vec<Conditioning>,
     pub(crate) bindings: Vec<OwnedReferenceBinding>,
     pub(crate) output_size: ReferenceOutputSize,
+    pub(crate) reference_fit: Option<gen_core::imageops::fit::FitMode>,
     pub(crate) plan: ReferencePlan,
     pub(crate) resources: MemoryReferenceResourceFacts,
 }
@@ -66,7 +76,7 @@ pub(crate) fn render_reference_request(
     references: &ResolvedReferences,
     context: Option<&gen_core::MemoryRunContext>,
     on_progress: &mut dyn FnMut(gen_core::Progress),
-) -> gen_core::Result<gen_core::GenerationReport> {
+) -> gen_core::Result<gen_core::generator::CompletedGeneration> {
     let context = context
         .filter(|context| {
             context.reference_resources.as_ref() == Some(&references.resources)
@@ -83,8 +93,9 @@ pub(crate) fn render_reference_request(
             )
         })?;
     request.conditioning = references.conditioning.clone();
-    request.flux3_reference_output = Some(references.output_size);
-    crate::memory_strategy::generate_with_scope_report(
+    request.extensions.flux3_mut().reference_output = Some(references.output_size);
+    request.extensions.flux3_mut().reference_fit = references.reference_fit;
+    crate::memory_strategy::generate_with_scope_execution_report(
         generator,
         request,
         Some(context),
@@ -108,6 +119,10 @@ impl ResolvedReferences {
             "rectangleConvention": "xyxy_exclusive",
             "references": self.bindings,
             "geometry": self.plan.geometry.iter().map(|geometry| serde_json::json!({
+                "inputFit": geometry.input_fit.map(|fit| serde_json::json!({
+                    "canvas": fit.canvas, "resized": fit.resized,
+                    "sourceRegion": fit.source_region, "canvasRegion": fit.canvas_region,
+                })),
                 "sourceSize": geometry.source_size,
                 "fittedSize": geometry.fitted_size,
                 "sourceRegion": geometry.source_region,
@@ -154,11 +169,15 @@ pub(crate) fn validated_request(
         "maskAssetId": request.mask_asset_id,
         "width": authored.width,
         "height": authored.height,
-        "advanced": request.advanced,
     });
-    let live =
-        sceneworks_core::image_request::flux3::parse(live.as_object().expect("object literal"))
-            .map_err(WorkerError::InvalidPayload)?;
+    let live = sceneworks_core::image_request::flux3::parse_resolved(
+        live.as_object().expect("object literal"),
+        request
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved"),
+    )
+    .map_err(WorkerError::InvalidPayload)?;
     if live.asset_ids != authored.asset_ids
         || live.layout != authored.layout
         || live.reference_ids != authored.reference_ids
@@ -169,6 +188,7 @@ pub(crate) fn validated_request(
 }
 
 /// Lossless authored layout and the exact locked rows resolved before either native lane loads.
+#[derive(Clone)]
 pub(crate) struct ResolvedLayout {
     layout: gen_core_flux3::layouts::Layout,
     bindings: Vec<gen_core_flux3::layouts::ReferenceBinding>,
@@ -177,8 +197,9 @@ pub(crate) struct ResolvedLayout {
 
 impl ResolvedLayout {
     pub(crate) fn apply(&self, request: &mut gen_core::GenerationRequest) {
-        request.flux3_layout = Some(self.layout.clone());
-        request.flux3_layout_bindings = self.bindings.clone();
+        let flux3 = request.extensions.flux3_mut();
+        flux3.layout = Some(self.layout.clone());
+        flux3.layout_bindings = self.bindings.clone();
     }
     pub(crate) fn image_fact(&self) -> serde_json::Value {
         self.fact.clone()
@@ -195,7 +216,11 @@ pub(crate) fn resolve_owned_layout(
     let Some(document) = &authored.layout else {
         return Ok(None);
     };
-    let invalid = |error: gen_core::Error| WorkerError::InvalidPayload(error.to_string());
+    let invalid = |error: gen_core::Error| {
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(error.to_string())
+        })
+    };
     let layout = gen_core_flux3::layouts::Layout::from_json(document.clone()).map_err(invalid)?;
     let bindings = references
         .map(|refs| {
@@ -329,15 +354,23 @@ pub(crate) fn resolve_owned_references(
         width: authored.width,
         height: authored.height,
     };
-    let plan = gen_core_flux3::references::plan(&dimensions, output_size)
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
-    let resources = plan
-        .memory_resources()
-        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    let reference_fit = super::geometry::fit_mode(&request.fit_mode);
+    let plan = gen_core_flux3::references::plan_with_fit(&dimensions, output_size, reference_fit)
+        .map_err(|error| {
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(error.to_string())
+        })
+    })?;
+    let resources = plan.memory_resources().map_err(|error| {
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(error.to_string())
+        })
+    })?;
     Ok(Some(ResolvedReferences {
         conditioning,
         bindings,
         output_size,
+        reference_fit,
         plan,
         resources,
     }))
@@ -386,15 +419,77 @@ mod tests {
         }
 
         fn request(&self, extra: serde_json::Value) -> ImageRequest {
-            let mut payload = json!({"projectId":self.project_id,"model":"flux3_klein","mode":"edit_image","referenceAssetId":self.id}).as_object().unwrap().clone();
+            let mut payload = json!({"projectId":self.project_id,"model":"flux3_klein","mode":"edit_image","fitMode":"stretch","referenceAssetId":self.id}).as_object().unwrap().clone();
             payload.extend(extra.as_object().unwrap().clone());
-            ImageRequest::from_payload(&payload)
+            ImageRequest::from_resolved(&payload, &payload).expect("resolved reference request")
         }
 
         fn resolve(&self, request: &ImageRequest) -> ResolvedReferences {
             resolve_owned_references(request, self.data.path(), &self.project_path)
                 .unwrap()
                 .unwrap()
+        }
+    }
+
+    #[test]
+    fn crop_pad_keeps_raw_bindings_and_prices_the_fitted_conditioning() {
+        let fixture = Fixture::new();
+        for mode in ["crop", "pad"] {
+            let request = fixture.request(json!({"width":64,"height":32,"fitMode":mode}));
+            let resolved = fixture.resolve(&request);
+            assert_eq!(resolved.bindings[0].oriented_size, (83, 67));
+            assert_eq!(resolved.plan.geometry[0].source_size, (83, 67));
+            let fit = resolved.plan.geometry[0].input_fit.unwrap();
+            assert_eq!(fit.canvas, (64, 32));
+            let mut native = gen_core::GenerationRequest {
+                width: 64,
+                height: 32,
+                conditioning: resolved.conditioning.clone(),
+                ..Default::default()
+            };
+            native.extensions.flux3_mut().reference_output = Some(resolved.output_size);
+            native.extensions.flux3_mut().reference_fit = resolved.reference_fit;
+            let engine_plan = gen_core_flux3::references::request_plan(&native)
+                .unwrap()
+                .unwrap();
+            assert_eq!(resolved.resources, engine_plan.memory_resources().unwrap());
+            let prepared = gen_core_flux3::references::prepare_request(&native)
+                .unwrap()
+                .unwrap();
+            assert_eq!(prepared.geometry, resolved.plan.geometry);
+            assert_eq!(
+                resolved.image_fact((64, 32))["geometry"][0]["inputFit"]["canvas"],
+                json!([64, 32])
+            );
+            let plan =
+                super::super::ImagePlan::with_count_and_adapter(&request, 1, "candle_flux3", None);
+            let fact = super::super::write_image_asset(
+                &plan,
+                0,
+                7,
+                64,
+                32,
+                vec![93; 64 * 32 * 3],
+                "candle_flux3",
+                serde_json::Map::new(),
+                &fixture.project_path,
+            )
+            .unwrap();
+            ProjectStore::new(fixture.data.path().to_path_buf(), "worker")
+                .persist_generated_asset(
+                    &fixture.project_id,
+                    "fit-roundtrip",
+                    &plan.genset_id,
+                    &serde_json::Value::Object(fact.clone()),
+                )
+                .unwrap();
+            let recipe = fixture
+                .project_path
+                .join("recipes")
+                .join(format!("{}.recipe.json", fact["assetId"].as_str().unwrap()));
+            let recipe: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(recipe).unwrap()).unwrap();
+            assert_eq!(recipe["rawAdapterSettings"]["fitMode"], mode);
         }
     }
 
@@ -431,7 +526,8 @@ mod tests {
             }
         }
         let payload = json!({"model":"flux3_klein","prompt":"scene","width":64,"height":64,"advanced":{"flux3_layout":{"version":1,"boxes":[{"id":"placed","desc":"cat","bbox":[0.1,0.2,0.7,0.8]}]}}});
-        let request = ImageRequest::from_payload(payload.as_object().unwrap());
+        let payload = payload.as_object().unwrap();
+        let request = ImageRequest::from_resolved(payload, payload).unwrap();
         let layout = resolve_owned_layout(&request, None).unwrap().unwrap();
         let generator = Capture(gen_core::ModelDescriptor {
             id: "flux3_klein",
@@ -445,6 +541,7 @@ mod tests {
             denoiser_output_latent_space: None,
         });
         let surface = super::super::LaneRgbaSurface {
+            execution_report: None,
             flux3_layout: Some(&layout),
             ..Default::default()
         };
@@ -495,9 +592,9 @@ mod tests {
             width: references.plan.output.canvas.0,
             height: references.plan.output.canvas.1,
             conditioning: references.conditioning.clone(),
-            flux3_reference_output: Some(references.output_size),
             ..Default::default()
         };
+        native.extensions.flux3_mut().reference_output = Some(references.output_size);
         layout.apply(&mut native);
         let input = gen_core_flux3::references::upsampler_input(&native).unwrap();
         assert_eq!(
@@ -516,7 +613,16 @@ mod tests {
             .caption
             .contains("\"src_bbox\": [123, 200, 700, 800]"));
         assert!(outcome.caption.contains("\"tgt_bbox\": null"));
-        assert_eq!(native.flux3_layout.as_ref().unwrap().to_json(), &document);
+        assert_eq!(
+            native
+                .extensions
+                .flux3
+                .as_ref()
+                .and_then(|ext| ext.layout.as_ref())
+                .unwrap()
+                .to_json(),
+            &document
+        );
         let (width, height) = references.plan.output.canvas;
         for adapter in ["mlx_flux3", "candle_flux3"] {
             let mut raw = caller_raw_settings(&request.advanced);
@@ -586,7 +692,10 @@ mod tests {
         tampered
             .advanced
             .insert("flux3_reference_ids".into(), json!(["second", "first"]));
-        assert!(resolve_owned_layout(&tampered, Some(&references)).is_err());
+        let bound = resolve_owned_layout(&tampered, Some(&references))
+            .unwrap()
+            .unwrap();
+        assert_eq!(bound.image_fact(), layout.image_fact());
     }
 
     #[test]
@@ -713,14 +822,30 @@ mod tests {
             for adapter in ["mlx_flux3", "candle_flux3"] {
                 let payload = json!({"projectId":fixture.project_id,"model":model,"mode":"text_to_image","prompt":"plain","count":1,"width":64,"height":64,
                     "advanced":{"flux3ReferenceEditing":{"references":[{"contentSha256":"forged"}],"geometry":[[2048,2048]]},"sampler":"euler"}});
-                let request = ImageRequest::from_payload(payload.as_object().unwrap());
+                let payload = payload.as_object().unwrap();
+                let mut clean = payload.clone();
+                clean
+                    .get_mut("advanced")
+                    .unwrap()
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(FACT_KEY);
+                let resolved = ImageRequest::from_resolved(&clean, &clean).unwrap();
                 assert!(resolve_owned_references(
-                    &request,
+                    &resolved,
                     fixture.data.path(),
                     &fixture.project_path
                 )
                 .unwrap()
                 .is_none());
+                let mut resolved = resolved;
+                resolved
+                    .advanced
+                    .insert(FACT_KEY.to_owned(), json!({"forged":true}));
+                let output = resolved_output_settings(&resolved);
+                assert!(!output.contains_key(FACT_KEY));
+                assert_eq!(output["sampler"], "euler");
+                let request = ImageRequest::from_resolved(payload, payload).unwrap();
                 let ingress = caller_raw_settings(&request.advanced);
                 assert!(!ingress.contains_key(FACT_KEY));
                 assert_eq!(ingress["sampler"], "euler");
@@ -856,7 +981,8 @@ mod tests {
     #[test]
     fn live_reference_reordering_cannot_reuse_a_stale_validated_snapshot() {
         let payload = serde_json::json!({"model":"flux3_klein","mode":"edit_image","referenceAssetIds":["a","b"]});
-        let mut request = ImageRequest::from_payload(payload.as_object().unwrap());
+        let payload = payload.as_object().unwrap();
+        let mut request = ImageRequest::from_resolved(payload, payload).unwrap();
         request.reference_asset_ids.reverse();
         let absent = Path::new("this-project-does-not-exist");
         let error = resolve_owned_references(&request, absent, absent)
@@ -864,10 +990,21 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(error.contains("attachment slots changed"), "{error}");
-        let mut request = ImageRequest::from_payload(payload.as_object().unwrap());
+        let mut request = ImageRequest::from_resolved(payload, payload).unwrap();
         request
             .advanced
             .insert("referenceStrength".to_owned(), serde_json::json!(1.0));
+        assert!(validated_request(&request).unwrap().is_some());
+        request
+            .resolved_advanced
+            .as_mut()
+            .unwrap()
+            .reference_strength = Some(sceneworks_core::resolved_options::Bound {
+            value: 1.0,
+            origin: sceneworks_core::resolved_options::Origin::Authored {
+                spelling: "referenceStrength",
+            },
+        });
         assert!(validated_request(&request)
             .unwrap_err()
             .to_string()
@@ -888,7 +1025,7 @@ mod tests {
                 .clone();
             payload.extend(extra.as_object().unwrap().clone());
             let error = resolve_owned_references(
-                &ImageRequest::from_payload(&payload),
+                &ImageRequest::from_resolved(&payload, &payload).unwrap(),
                 nonexistent,
                 nonexistent,
             )

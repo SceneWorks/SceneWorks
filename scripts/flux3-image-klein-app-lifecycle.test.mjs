@@ -32,7 +32,10 @@ test("registered dispatcher isolates lifecycle from catalog and calls exact-comm
   assert.match(dispatcher, /flux3-app-lifecycle:\s+if:.*inputs.profile == 'flux3-image-klein-app-lifecycle'/);
   assert.match(dispatcher, /uses: \.\/.github\/workflows\/flux3-image-klein-app-lifecycle.yml/);
   assert.match(dispatcher, /source_sha: \$\{\{ inputs.ref \}\}/);
-  assert.equal((dispatcher.match(/\(inputs.profile == '' \|\| inputs.profile == 'catalog'\)/g) ?? []).length, 2);
+  for (const lane of ["mlx", "candle"]) {
+    const gate = dispatcher.match(new RegExp(`^  ${lane}:\\n    if: (.+)$`, "m"));
+    assert.match(gate?.[1] ?? "", /\(inputs.profile == '' \|\| inputs.profile == 'catalog'\)/);
+  }
   const workflow = await readFile(new URL("../.github/workflows/flux3-image-klein-app-lifecycle.yml", import.meta.url), "utf8");
   assert.match(workflow, /workflow_call:/); assert.doesNotMatch(workflow, /workflow_dispatch:|push:|pull_request:/);
   assert.match(workflow, /rw-mage/); assert.match(workflow, /rw-starvector/);

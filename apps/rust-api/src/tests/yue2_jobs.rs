@@ -87,10 +87,11 @@ pub(super) async fn register(app: &axum::Router, worker: &str) {
         app.clone(),
         "POST",
         "/api/v1/workers/register",
-        json!({
-            "workerId": worker, "gpuId": "test-gpu", "gpuName": "Test GPU",
-            "capabilities": ["gpu", "audio_generate"], "loadedModels": []
-        }),
+        portable_test_worker_registration(
+            worker,
+            &["gpu", "audio_generate"],
+            TestPortableRoute::MlxMacos,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -101,10 +102,13 @@ pub(super) async fn claim(app: &axum::Router, worker: &str) -> Value {
         app.clone(),
         "POST",
         "/api/v1/jobs/claim",
-        json!({ "workerId": worker }),
+        portable_test_worker_claim(worker, TestPortableRoute::MlxMacos),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{claimed}");
+    if !claimed["job"].is_null() {
+        let _ = extract_attempt_claim(&claimed);
+    }
     claimed["job"].clone()
 }
 
@@ -119,10 +123,13 @@ pub(super) async fn finish(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{job_id}/progress"),
-        json!({
-            "status": status, "stage": status, "progress": 1, "message": "done",
-            "workerId": WORKER, "result": result, "error": error
-        }),
+        with_remembered_attempt_claim(
+            json!({
+                "status": status, "stage": status, "progress": 1, "message": "done",
+                "workerId": WORKER, "result": result, "error": error
+            }),
+            job_id,
+        ),
     )
     .await;
     assert_eq!(code, StatusCode::OK, "{body}");
@@ -932,12 +939,15 @@ async fn timeline_exports_carry_and_enforce_the_usage_policy() {
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{export_id}/progress"),
-        json!({"status": "completed", "stage": "completed", "progress": 1, "message": "done",
-        "workerId": "export-worker",
-        "result": {"generationSetId": "gsx", "assetWrites": [{
-            "type": "video", "assetId": "asset_export1", "mediaPath": "assets/videos/x.mp4",
-            "mimeType": "video/mp4", "createdAt": "2026-09-26T00:00:00Z", "displayName": "Cut"
-        }]}}),
+        with_remembered_attempt_claim(
+            json!({"status": "completed", "stage": "completed", "progress": 1, "message": "done",
+            "workerId": "export-worker",
+            "result": {"generationSetId": "gsx", "assetWrites": [{
+                "type": "video", "assetId": "asset_export1", "mediaPath": "assets/videos/x.mp4",
+                "mimeType": "video/mp4", "createdAt": "2026-09-26T00:00:00Z", "displayName": "Cut"
+            }]}}),
+            &export_id,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1079,6 +1089,7 @@ async fn replays_cannot_swap_the_model_inject_a_block_or_share_a_run() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     // Mutation that reds this: accepting a block the persisted payload did not carry.
@@ -1122,8 +1133,80 @@ async fn replays_cannot_swap_the_model_inject_a_block_or_share_a_run() {
     );
 }
 
+/// SW-7030 (review id 4531291561): the YuE2 `decoder` names the VAE snapshot the worker's
+/// `selected_portable_model_artifact_closure` selects, so a duplicate that changes it is a NEW
+/// source choice and must be admitted fresh — never handed the frozen legacy binding the worker
+/// would refuse before generation. A prompt-only duplicate keeps the frozen binding. Mutations
+/// that red this: dropping `"yue2"` from `is_source_choice_container` (the decoder change
+/// silently keeps the frozen binding), or returning `false` from
+/// `canonicalize_replayed_audio_payload` (no fresh selection even with changed authored
+/// choices).
 #[tokio::test]
-async fn replay_precision_requires_a_choice_for_new_runs_but_preserves_legacy_retries() {
+async fn yue2_duplicate_decoder_change_is_readmitted_but_prompt_change_keeps_the_frozen_source() {
+    let _env = isolate_hf_cache();
+    let temp_dir = tempfile::tempdir().unwrap();
+    let (app, state) = app_with_yue1_and_yue2_state(&temp_dir);
+    let project_id = project(&app).await;
+    let mut body = create_body();
+    body["decoder"] = json!("legacy");
+    let jobs = submit_ok(&app, &project_id, body).await;
+    let original_id = jobs[0]["id"].as_str().unwrap().to_owned();
+    let frozen = state
+        .jobs_store
+        .portable_model_binding(&original_id)
+        .unwrap()
+        .expect("the submitted YuE2 job froze a portable binding");
+    assert_eq!(
+        frozen["authoredOptions"]["yue2"]["decoder"], "legacy",
+        "{frozen}"
+    );
+
+    // A prompt-only duplicate is not a source choice: it keeps the frozen binding.
+    let (status, duplicate) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{original_id}/duplicate"),
+        json!({"payloadChanges": {"prompt": "blue kite"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{duplicate}");
+    let retained = state
+        .jobs_store
+        .portable_model_binding(duplicate["id"].as_str().unwrap())
+        .unwrap()
+        .expect("the prompt duplicate froze a binding");
+    assert_eq!(retained, frozen);
+
+    // A decoder change is a source choice: the duplicate is readmitted with a fresh binding.
+    let mut changed = jobs[0]["payload"]["yue2"].clone();
+    changed["decoder"] = json!("standard");
+    let (status, rebound) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{original_id}/duplicate"),
+        json!({"payloadChanges": {"yue2": changed}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{rebound}");
+    let fresh = state
+        .jobs_store
+        .portable_model_binding(rebound["id"].as_str().unwrap())
+        .unwrap()
+        .expect("the decoder duplicate froze a binding");
+    assert_ne!(fresh, frozen);
+    assert_eq!(
+        fresh["authoredOptions"]["yue2"]["decoder"], "standard",
+        "{fresh}"
+    );
+    // The worker's closure reads the replayed payload block, which carries the new decoder.
+    assert_eq!(
+        rebound["payload"]["yue2"]["decoder"], "standard",
+        "{rebound}"
+    );
+}
+
+#[tokio::test]
+async fn replay_precision_requires_a_choice_and_rejects_unbound_legacy_retries() {
     let _env = isolate_hf_cache();
     let temp_dir = tempfile::tempdir().unwrap();
     let (app, state) = app_with_yue1_and_yue2_state(&temp_dir);
@@ -1131,17 +1214,26 @@ async fn replay_precision_requires_a_choice_for_new_runs_but_preserves_legacy_re
     let legacy_id = stored_yue2_job(&state, &project_id, json!({}));
     let duplicate_route = format!("/api/v1/jobs/{legacy_id}/duplicate");
 
-    // A stored pre-policy job can retry the same run without changing its Legacy semantics.
-    let (status, retried) = request(
+    // SW-7031 AC4 owns the historical carrier upgrade. Until then, a stored pre-policy job
+    // without a portable source binding must refuse replay rather than adopt today's catalog.
+    let (status, refused) = request(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{legacy_id}/retry"),
         json!({}),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED, "{retried}");
-    assert_eq!(retried["payload"]["yue2"]["runId"], "yue2run_stored");
-    assert!(retried["payload"]["yue2"].get("computePolicy").is_none());
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(
+        refused["detail"],
+        "This historical job has no portable source binding. Upgrade its manifest before retrying."
+    );
+    let (_, jobs) = request(app.clone(), "GET", "/api/v1/jobs", Value::Null).await;
+    assert_eq!(
+        jobs.as_array().unwrap().len(),
+        1,
+        "retry queued a job: {jobs}"
+    );
 
     // A duplicate starts a fresh run. Removing this check would queue an implicit Legacy run.
     let (status, missing) = request(
@@ -1165,9 +1257,14 @@ async fn replay_precision_requires_a_choice_for_new_runs_but_preserves_legacy_re
         }}}),
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED, "{duplicate}");
-    assert_eq!(duplicate["payload"]["yue2"]["computePolicy"], "bf16");
-    assert_ne!(duplicate["payload"]["yue2"]["runId"], "yue2run_stored");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{duplicate}");
+    assert_eq!(duplicate["detail"], refused["detail"]);
+    let (_, jobs) = request(app.clone(), "GET", "/api/v1/jobs", Value::Null).await;
+    assert_eq!(
+        jobs.as_array().unwrap().len(),
+        1,
+        "duplicate queued a job: {jobs}"
+    );
 
     let explicit = submit_ok(&app, &project_id, create_body()).await;
     let explicit_id = explicit[0]["id"].as_str().unwrap();
@@ -1206,6 +1303,7 @@ fn stored_yue2_job(state: &AppState, project_id: &str, payload_extra: Value) -> 
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap()
         .id
@@ -1301,8 +1399,12 @@ async fn usage_policies_survive_derivation_and_re_export() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
+    // Directly inserted, so it is a legacy unbound carrier: bind it the way the API's historical
+    // upgrade does before the portable claim (an unbound model job is unclaimable).
+    bind_inserted_test_job(&state, &edit.id, TestPortableRoute::MlxMacos);
     let claimed = claim(&app, WORKER).await;
     assert_eq!(claimed["id"], edit.id);
     let mut derived = audio_fact("asset_edit1");
@@ -1370,8 +1472,10 @@ async fn finish_generic_audio(
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
+    bind_inserted_test_job(state, &job.id, TestPortableRoute::MlxMacos);
     let claimed = claim(app, WORKER).await;
     assert_eq!(claimed["id"], job.id);
     finish(
@@ -1568,12 +1672,15 @@ async fn export_timeline(
         app.clone(),
         "POST",
         &format!("/api/v1/jobs/{export_id}/progress"),
-        json!({"status": "completed", "stage": "completed", "progress": 1, "message": "done",
-               "workerId": "export-worker",
-               "result": {"generationSetId": "gsx", "assetWrites": [{
-                   "type": "video", "assetId": export_asset, "mediaPath": format!("assets/videos/{export_asset}.mp4"),
-                   "mimeType": "video/mp4", "createdAt": "2026-09-26T00:00:00Z", "displayName": "Cut"
-               }]}}),
+        with_remembered_attempt_claim(
+            json!({"status": "completed", "stage": "completed", "progress": 1, "message": "done",
+                   "workerId": "export-worker",
+                   "result": {"generationSetId": "gsx", "assetWrites": [{
+                       "type": "video", "assetId": export_asset, "mediaPath": format!("assets/videos/{export_asset}.mp4"),
+                       "mimeType": "video/mp4", "createdAt": "2026-09-26T00:00:00Z", "displayName": "Cut"
+                   }]}}),
+            &export_id,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1730,7 +1837,7 @@ async fn mcp_agent_renders_a_score_version_only_after_the_user_accepts_the_licen
     assert_eq!(status, StatusCode::CREATED, "{version}");
     let version_id = version["id"].as_str().unwrap().to_owned();
 
-    let client = rmcp::model::ClientInfo::default()
+    let client = rmcp::model::ClientConfig::default()
         .serve(StreamableHttpClientTransport::from_config(
             StreamableHttpClientTransportConfig::with_uri(format!("http://{addr}/mcp")),
         ))

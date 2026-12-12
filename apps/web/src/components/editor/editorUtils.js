@@ -16,20 +16,6 @@ export const MAIN_TRACK_ID = "track_main";
 export const OVERLAY_TRACK_ID = "track_overlay";
 export const AUDIO_TRACK_ID = "track_audio";
 
-// Camera-motion presets mirrored from Video Studio (the real `motion` control is a
-// preset string, not a numeric strength). Kept in sync with VideoStudio's MOTIONS.
-export const MOTIONS = [
-  "static",
-  "slow push-in",
-  "pull out",
-  "pan left",
-  "pan right",
-  "tilt up",
-  "tilt down",
-  "handheld",
-];
-export const DEFAULT_MOTION = "slow push-in";
-
 // Asset origins stamped by the backend when media is generated in a studio. An asset
 // with one of these origins — or (for legacy records with no origin) a generation
 // recipe / batch id — is treated as AI-generated for the violet sparkle affordance.

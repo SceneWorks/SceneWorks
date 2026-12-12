@@ -10,6 +10,7 @@ import { withImageStudioContext, FakeEventSource, response, settle } from "./mai
 import { styleTextForId } from "./data/styleCatalog.js";
 import { composeStyledPrompt } from "./styleComposer.js";
 import { writeWorkflowEmbedNoticeSeen } from "./workflowEmbed.js";
+import { waitForLazyWork } from "./lazyWork.js";
 
 const MOSS_MODEL = JSON5.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../../config/manifests/builtin.models.jsonc"), "utf8"))
   .models.find((model) => model.id === "moss_image_sft");
@@ -46,11 +47,14 @@ describe("SceneWorks app shell", () => {
     });
   });
 
-  afterEach(() => {
-    act(() => {
+  // A batch still running cancels its jobs on unmount through the lazily loaded job actions:
+  // wait for them before the stubs go.
+  afterEach(async () => {
+    await act(async () => {
       root?.unmount();
     });
     container.remove();
+    await act(async () => waitForLazyWork());
     vi.restoreAllMocks();
   });
 
@@ -305,11 +309,21 @@ describe("SceneWorks app shell", () => {
     await act(async () => [...document.body.querySelectorAll("label")].find((label) => label.textContent.trim() === "Keep seed").querySelector("input").click());
     await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Use this recipe").click()); await settle();
     if (baseSeed != null) {
-      await act(async () => [...document.body.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")).click());
+      const runBatch = await vi.waitFor(() => {
+        const button = [...document.body.querySelectorAll("button")].find((b) => b.textContent.includes("Run batch"));
+        expect(button).toBeDefined();
+        return button;
+      });
+      await act(async () => runBatch.click());
       const confirm = document.body.querySelector(".batch-confirm .prompt-cta");
       if (confirm) await act(async () => confirm.click());
     } else {
-      await act(async () => document.body.querySelector(".image-studio form").requestSubmit());
+      const form = await vi.waitFor(() => {
+        const node = document.body.querySelector(".image-studio form");
+        expect(node).not.toBeNull();
+        return node;
+      });
+      await act(async () => form.requestSubmit());
     }
     await settle(); await vi.waitFor(() => expect(payloads).toHaveLength(1));
     const sent = payloads[0];

@@ -3,7 +3,7 @@
 // Every model fixture here is the SHIPPED manifest entry, read from
 // `config/manifests/builtin.models.jsonc` at test time. A retyped fixture would let the studio and
 // the catalog drift into disagreement about the very numbers this story exists to express — the
-// fourteen `17n + 5` duration rungs, the 9/3/3/12 reference caps and the 2-step floor — and a test
+// twenty-two `17n + 5` duration rungs, the 9/3/3/12 reference caps and the 2-step floor — and a test
 // that asserts a control against a hand-written copy of a limit proves nothing about the model the
 // user actually picks.
 //
@@ -26,29 +26,22 @@ vi.mock("../api.js", async (importOriginal) => {
   return { ...actual, apiFetch: vi.fn(async () => ({})) };
 });
 
-// sc-19574 — a switch that forces `audioOnlyReferenceSet` FALSE into the real validator, so the
-// OTHER guard on the same shape (`hasInputs`' r2v arm, which sc-19574 narrowed to require a VISUAL
-// reference) can be asserted on its own. The two are exactly co-extensive on the r2v arm — the
-// narrowing changes the answer only when audio is outgoing and no image or clip is, which is the
-// precise condition `audioOnlyReferenceSet` names — so through the screen neither can be observed
-// while the other holds. That is why re-widening `hasInputs` mutated silently, and why proving it
-// individually needs the other guard suppressed rather than a different fixture.
-//
-// Off by default and reset in `afterEach`, so every other test in this file runs the real thing.
 const validationOverride = vi.hoisted(() => ({ suppressAudioOnly: false }));
-vi.mock("../videoStudioValidation.js", async (importOriginal) => {
-  const actual = await importOriginal();
-  return {
-    ...actual,
-    videoGenerateValidation: (args) =>
-      actual.videoGenerateValidation(
-        validationOverride.suppressAudioOnly ? { ...args, audioOnlyReferenceSet: false } : args,
-      ),
-  };
-});
+vi.mock("../hooks/usePortableFeedback.js", () => ({
+  usePortableFeedback: vi.fn((kind, payload) => {
+    const audioOnly = payload?.mode === "reference_to_video" &&
+      payload.referenceAudioAssetIds?.length > 0 &&
+      !(payload.referenceAssetIds?.length || payload.sourceClipAssetIds?.length);
+    return audioOnly && !validationOverride.suppressAudioOnly
+      ? { state: "invalid", refusal: { code: "invalid_generation_option", field: "referenceAudioAssetIds", detail: "An audio reference can't be the only reference — add a reference image or video clip." } }
+      : { state: "valid" };
+  }),
+}));
 
 import { AppContext } from "../context/AppContext.js";
 import { VideoStudio } from "./VideoStudio.jsx";
+import { servedCatalogFacts } from "../testUtils/servedCatalogFacts.js";
+
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MANIFEST_PATH = resolve(HERE, "../../../../config/manifests/builtin.models.jsonc");
@@ -61,7 +54,7 @@ const shipped = (id) => {
   if (!entry) throw new Error(`manifest has no model ${id}`);
   // The catalog serves the manifest entry plus install state; the studio only renders installed,
   // usable models, so the fixture adds exactly what the route adds.
-  return { ...entry, installState: "installed", usable: true };
+  return { ...entry, ...servedCatalogFacts(id), installState: "installed", usable: true };
 };
 
 const MINIMAX = shipped("minimax_h3");
@@ -153,26 +146,28 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
     [...container.querySelectorAll(".asset-picker-field")].find((field) =>
       field.querySelector(".asset-picker-label")?.textContent.trim() === text,
     );
+  // Every mode these tests use is in the Create group, which is the one showing by default.
   const modeTab = (label) =>
-    [...container.querySelectorAll(".mode-tabs button")].find((b) => b.textContent.trim() === label);
-  const openAdvanced = async () => {
-    const toggle = container.querySelector(".advanced-section-toggle");
-    if (toggle && container.querySelector(".advanced-panel") === null) await click(toggle);
+    [...container.querySelectorAll('.studio-mode-tabs [role="tab"]')].find((b) => b.textContent.trim() === label);
+  // Settings live in a tab strip (studio layout simplification); Model & output is open by default.
+  const openSettingsTab = async (label) => {
+    const tab = [...container.querySelectorAll('.studio-settings-tablist [role="tab"]')].find((node) =>
+      node.textContent.includes(label),
+    );
+    if (tab && tab.getAttribute("aria-selected") !== "true") await click(tab);
   };
 
   // ---------------------------------------------------------------- geometry
 
-  it("offers exactly the fourteen lattice rungs and never 15s", async () => {
+  it("offers the supported lattice through at least twenty seconds", async () => {
     await render(baseContext());
     const options = [...selectLabelled("Duration").querySelectorAll("option")];
 
     // The MENU is the model's declared set, byte for byte — not a range, not a rounded subset.
     expect(options.map((option) => Number(option.value))).toEqual(MINIMAX.limits.durations);
-    expect(options).toHaveLength(14);
+    expect(options).toHaveLength(22);
 
-    // 15.0s is what MiniMax's own documentation advertises. The next lattice rung is 362 frames
-    // = 15.083s, so 15s is REFUSED rather than quietly delivered as 14.375s — it must not be
-    // offered, and neither must anything above the declared hard maximum.
+    // A flat 15 seconds is between rungs; the menu names exact frame counts instead.
     expect(options.some((option) => Number(option.value) === 15)).toBe(false);
     for (const option of options) {
       expect(Number(option.value)).toBeLessThanOrEqual(MINIMAX.limits.hardMaxDuration);
@@ -182,30 +177,23 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
     // Labels name the frame count, because the lattice is a FRAME lattice: every rung's label
     // resolves to a frame count on `17n + 5`, which is what makes "nothing in between" true.
     expect(options[0].textContent).toBe("5.17s · 124 frames");
-    expect(options.at(-1).textContent).toBe("14.38s · 345 frames");
+    expect(options.at(-1).textContent).toBe("20.04s · 481 frames");
     for (const option of options) {
       const frames = Number(option.textContent.match(/· (\d+) frames/)[1]);
       expect(frames % 17, `${option.textContent} is off the 17n+5 lattice`).toBe(5);
     }
   });
 
-  it("tells the user in prose that 15s is refused, not shortened (sc-17162)", async () => {
-    // The menu test above proves the studio cannot SUBMIT 15s. It does not prove the user is ever
-    // told why the option they came for is missing, and an absent option explains nothing — a
-    // user who read MiniMax's advertised "5-15 s" will read the 14.38s cap as a SceneWorks
-    // shortcoming rather than a property of these weights.
-    //
-    // `ui.durationHint` is the field that carries that, and it has exactly ONE reader
-    // (`VideoStudio.jsx` → `<p className="helper-copy">`). Set-derived over the family, so a third
-    // partition is covered the day it ships, and read out of the DOM rather than off the manifest:
-    // pinning the string alone would stay green if the reader were dropped.
+  it("explains the twenty-second frame option in prose", async () => {
+    // Check the rendered guidance so the frame-based twenty-second choice is discoverable.
     for (const model of manifestModels.filter((entry) => entry.family === "minimax-h3")) {
       const fixture = { ...shipped(model.id), installState: "installed", usable: true };
       await render(baseContext({ videoModels: [fixture] }));
-      const helper = [...container.querySelectorAll(".helper-copy")].map((node) => node.textContent);
+      // The duration guidance opens from the (i) beside the Duration label.
+      const helper = [...container.querySelectorAll(".helper-copy, .info-tip-bubble")].map((node) => node.textContent);
       expect(
-        helper.some((text) => /\b15s is refused\b[^.]{0,60}\bshortened\b/.test(text)),
-        `${model.id} must render its durationHint's 15s refusal`,
+        helper.some((text) => /481 frames for at least 20 seconds/.test(text)),
+        `${model.id} must render its durationHint's twenty-second option`,
       ).toBe(true);
     }
   });
@@ -220,7 +208,7 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
     expect(Number(selectLabelled("Duration").value)).toBe(BERNINI.defaults.duration);
     expect(Number(selectLabelled("Duration").value)).not.toBe(BERNINI.limits.durations[0]);
 
-    // The H3 leg still runs: the default has to be ON the fourteen-rung lattice, which is a claim
+    // The H3 leg still runs: the default has to be ON the twenty-two-rung lattice, which is a claim
     // about the menu rather than about which entry is preselected.
     await render(baseContext());
     expect(Number(selectLabelled("Duration").value)).toBe(MINIMAX.defaults.duration);
@@ -238,18 +226,33 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
     expect(context.createVideoJob.mock.calls[0][0].duration).toBe(target);
   });
 
+  it.each(["minimax_h3", "eros_max_h3"])("submits the 481-frame option for %s", async (id) => {
+    const selected = id === "minimax_h3" ? MINIMAX : {
+      ...MINIMAX, id, baseModel: "minimax_h3", minimaxH3Partition: "hybrid",
+      importSourceShape: "transformer_directory",
+      importPlan: { checkpointId: "managed/eros_max_h3", planId: "plan", assembly: { schemaVersion: 1, partition: "hybrid" } },
+    };
+    const context = baseContext({ videoModels: [selected] });
+    await render(context);
+    await act(async () => setSelect(selectLabelled("Duration"), "20.0417"));
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Render clip")));
+    expect(context.createVideoJob).toHaveBeenCalledTimes(1);
+    expect(context.createVideoJob.mock.calls[0][0]).toMatchObject({ model: id, duration: 20.0417 });
+  });
+
   it("takes the Steps floor from the model rather than a hardcoded 1", async () => {
     const context = baseContext({ videoModels: [MINIMAX, BERNINI] });
     await render(context);
-    await openAdvanced();
+    await openSettingsTab("Sampling");
     expect(labelStartingWith("Steps").querySelector("input").getAttribute("min")).toBe(
       String(MINIMAX.limits.hardMinSteps),
     );
 
     // The other leg: a model that declares no floor keeps the historical 1, so this is a per-model
     // fact and not a new blanket.
+    await openSettingsTab("Model");
     await act(async () => setSelect(selectLabelled("Model"), "bernini"));
-    await openAdvanced();
+    await openSettingsTab("Sampling");
     expect(BERNINI.limits.hardMinSteps).toBeUndefined();
     expect(labelStartingWith("Steps").querySelector("input").getAttribute("min")).toBe("1");
   });
@@ -533,9 +536,34 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
     expect(snapshot().expectedImportedModelRef).toBeNull();
   });
 
+  // SW-7473: a Prompt Builder return only writes the prompt (and keeps the same model), so it is
+  // not a launch boundary: the replay's imported identity and the rest of the form survive it.
+  it("keeps a replayed imported identity through a prompt-only Prompt Builder launch", async () => {
+    const imported = { ...MINIMAX, id: "boundary-import-3", family: "minimax-h3", baseModel: "minimax_h3", importSourceShape: "transformer_directory", importPlan: { checkpointId: "checkpoint" }, minimaxH3Partition: "fl2va" };
+    const recipe = { mode: "text_to_video", model: imported.id, prompt: "A cyclist rides", importedModelRef: { modelId: imported.id, checkpointId: "original" }, normalizedSettings: {}, rawAdapterSettings: {} };
+    const context = baseContext({ videoModels: [imported], studioLaunch: { id: "first", view: "Video", recipe } });
+    await render(context);
+    const snapshot = () => JSON.parse(window.localStorage.getItem("sceneworks-studio-video-project_1") ?? "{}");
+    expect(snapshot().expectedImportedModelRef).toEqual(recipe.importedModelRef);
+    const promptBuilder = { model: imported.id, result: { prompt: "A cyclist rides at dusk", mode: "replace" } };
+    await act(async () => {
+      root.render(<AppContext.Provider value={{ ...context, studioLaunch: { id: "built", view: "Video", promptBuilder } }}><VideoStudio /></AppContext.Provider>);
+    });
+    await act(async () => {});
+    expect(container.querySelector('textarea[aria-label="Prompt"]').value).toBe("A cyclist rides at dusk");
+    expect(snapshot().expectedImportedModelRef).toEqual(recipe.importedModelRef);
+    await click([...container.querySelectorAll("button")].find((b) => b.textContent.includes("Render clip")));
+    expect(context.createVideoJob.mock.calls[0][0]).toMatchObject({
+      model: imported.id,
+      prompt: "A cyclist rides at dusk",
+      expectedImportedModelRef: recipe.importedModelRef,
+    });
+  });
+
   for (const override of [{ minimaxH3Partition: "ref2va" }, { family: "other" }, { baseModel: "minimax_h3_ref" }, { minimaxH3Partition: undefined }, { importSourceShape: undefined }, { importPlan: { checkpointId: " " } }]) {
     it(`does not widen last-only support for mismatched catalog declarations ${JSON.stringify(override)}`, async () => {
-      const entry = { ...MINIMAX, id: "other-model", family: "minimax-h3", baseModel: "minimax_h3", importSourceShape: "transformer_directory", importPlan: { checkpointId: "checkpoint" }, minimaxH3Partition: "fl2va", ...override };
+      // The API's verdict for a mismatched declaration is not last-only (SW-7032 serves it).
+      const entry = { ...MINIMAX, id: "other-model", family: "minimax-h3", baseModel: "minimax_h3", importSourceShape: "transformer_directory", importPlan: { checkpointId: "checkpoint" }, minimaxH3Partition: "fl2va", supportsLastOnlyImageToVideo: false, ...override };
       window.localStorage.setItem("sceneworks-studio-video-project_1", JSON.stringify({ mode: "image_to_video", model: entry.id, sourceAssetId: "", lastFrameAssetId: "last" }));
       await render(baseContext({ videoModels: [entry], assets: [asset("last", "image", "last")] }));
       expect(fieldLabelled("Last frame")).toBeFalsy();
@@ -559,7 +587,7 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
 
     // There is no guidance scale and no negative prompt on the pipeline, so neither control is
     // offered — hidden rather than present-and-discarded.
-    await openAdvanced();
+    await openSettingsTab("Sampling");
     expect(labelStartingWith("Guidance")).toBeFalsy();
     expect(labelStartingWith("Negative prompt")).toBeFalsy();
   });
@@ -599,6 +627,58 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
     expect(fieldLabelled("Reference audio")).toBeTruthy();
   });
 
+  it("removes individual references and clears the persisted image selection without restarting", async () => {
+    const ids = ["img_1", "img_2", "img_3"];
+    window.localStorage.setItem("sceneworks-studio-video-project_1", JSON.stringify({
+      mode: "reference_to_video", model: MINIMAX_REF.id, prompt: "A cellist on a rooftop",
+      referenceAssetIds: ids,
+    }));
+    const context = baseContext({
+      videoModels: [MINIMAX_REF], preferencesHydrated: true,
+      assets: ids.map((id) => asset(id, "image", id)),
+    });
+    await render(context);
+    const generate = () => [...container.querySelectorAll("button")].find((button) =>
+      button.textContent.includes("Render clip"),
+    );
+    const edit = () => fieldLabelled("Reference images").querySelector('button[aria-haspopup="dialog"]');
+    const confirm = () => [...document.querySelectorAll(".asset-picker-footer button")].find((button) =>
+      button.textContent.trim() === "Use Selection",
+    );
+    const referenceCard = (id) => [...document.querySelectorAll(".asset-picker-card")].find((card) =>
+      card.textContent.includes(id),
+    );
+
+    await click(edit());
+    await click(referenceCard("img_2"));
+    await click(confirm());
+    await click(generate());
+    expect(context.createVideoJob.mock.calls.at(-1)[0].referenceAssetIds).toEqual(["img_1", "img_3"]);
+
+    await click(edit());
+    await click(referenceCard("img_1"));
+    await click(referenceCard("img_3"));
+    expect(confirm().disabled).toBe(false);
+    await click(confirm());
+    expect(fieldLabelled("Reference images").textContent).toContain("No reference images selected");
+    // SW-6060: a reference-free request is a text render on the reference checkpoint (what a
+    // zero-strength comparison needs), so Render stays available — and sends no references.
+    expect(generate().disabled).toBe(false);
+    expect(JSON.parse(window.localStorage.getItem("sceneworks-studio-video-project_1")).referenceAssetIds)
+      .toEqual([]);
+
+    // The direct Remove control clears a new selection too, without opening the picker.
+    await click(edit());
+    await click(referenceCard("img_2"));
+    await click(confirm());
+    const remove = fieldLabelled("Reference images").querySelector(".asset-picker-clear");
+    expect(remove).toBeTruthy();
+    await click(remove);
+    expect(generate().disabled).toBe(false);
+    expect(JSON.parse(window.localStorage.getItem("sceneworks-studio-video-project_1")).referenceAssetIds)
+      .toEqual([]);
+  });
+
   it("gives Bernini's reference→video images only, not clips or audio", async () => {
     // The per-model half of the gate. Bernini declares no reference-clip or audio cap, so the
     // blanket clip default (8) must NOT be read as "this model takes reference clips" — its engine
@@ -630,7 +710,8 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
     const generate = [...container.querySelectorAll("button")].find((b) =>
       b.textContent.includes("Render clip"),
     );
-    expect(generate.disabled, "no references selected yet").toBe(true);
+    // SW-6060: with nothing selected this is a text render on the reference checkpoint.
+    expect(generate.disabled, "no references selected yet").toBe(false);
 
     await click(fieldLabelled("Reference audio").querySelector("button"));
     await click(
@@ -646,10 +727,10 @@ describe("MiniMax-H3 in the Video Studio (sc-17161)", () => {
       b.textContent.includes("Render clip"),
     );
     expect(stillBlocked.disabled, "audio alone cannot condition the picture").toBe(true);
-    expect(
+    await vi.waitFor(() => expect(
       container.textContent,
       "the refusal must SAY why — an empty image zone next to a full audio one does not",
-    ).toContain("An audio reference can't be the only reference");
+    ).toContain("An audio reference can't be the only reference"));
     expect(context.createVideoJob).not.toHaveBeenCalled();
 
     // …and adding an image clears it, with BOTH lists reaching the payload. Without this leg the

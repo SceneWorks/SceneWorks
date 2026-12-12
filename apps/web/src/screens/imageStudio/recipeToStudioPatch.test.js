@@ -7,6 +7,20 @@ const launch = (rawAdapterSettings = {}, extra = {}) => ({ id: "launch", view: "
   recipe: { model: "new", prompt: "composed prompt", rawAdapterSettings, normalizedSettings: {}, ...extra } });
 
 describe("recipeToStudioPatch", () => {
+  it.each(["Scaled FP8 (E4M3)", "INT8-ConvRot", "NVFP4"])("upgrades %s recipes to their source precision", (label) => {
+    const request = launch({ quantTier: "q8", mlxQuantize: 8, mlxQuantizeExplicit: true, steps: 12 });
+    const known = { ...context, models: [{ id: "new", sourcePrecision: { label } }] };
+    expect(recipeToStudioPatch(request, known).values).toMatchObject({ recipeTierRequest: null, stepsOverride: 12 });
+    expect(recipeToStudioPatch(request, context).values.recipeTierRequest).toEqual({ model: "new", tier: "q8" });
+    expect(request.recipe.rawAdapterSettings.mlxQuantize).toBe(8);
+  });
+  it.each(["edit_image", "character_image", "text_to_image"])("restores Fit for %s and clears an absent saved choice", (mode) => {
+    for (const fitMode of ["crop", "pad"]) {
+      expect(recipeToStudioPatch(launch({ fitMode }, { mode }), context).values.fitMode).toBe(fitMode);
+      expect(recipeToStudioPatch(launch({}, { mode, normalizedSettings: { fitMode } }), context).values.fitMode).toBe(fitMode);
+    }
+    expect(recipeToStudioPatch(launch({}, { mode }), context).values.fitMode).toBe("crop");
+  });
   it("normalizes a replay without mutating its source or clearing absent reference selections", () => {
     const request = launch({ styleId: "style", stylePrompt: "original prompt", strength: 0, usePid: true });
     const before = structuredClone(request);
@@ -18,6 +32,11 @@ describe("recipeToStudioPatch", () => {
     expect(flags).toMatchObject({ skipReferenceTuningReset: true, skipAdvancedDefaultsReset: true,
       referenceTuningDeclaredArmed: false, promptEdited: true });
     expect(recipeToStudioPatch({ view: "Video" }, context)).toBeNull();
+  });
+  it("restores flashAttn from the recipe: an opt-out stays off, absent means on (SW-7276)", () => {
+    expect(recipeToStudioPatch(launch({ flashAttn: false }), context).values.flashAttn).toBe(false);
+    expect(recipeToStudioPatch(launch({}), context).values.flashAttn).toBe(true);
+    expect(recipeToStudioPatch(launch({ flashAttn: true }), context).values.flashAttn).toBe(true);
   });
   it("keeps explicit empty references and same-model reset ownership", () => {
     const { values, flags } = recipeToStudioPatch(launch({}, { model: "old", normalizedSettings: { referenceAssetIds: [] } }), context);
@@ -51,6 +70,75 @@ describe("recipeToStudioPatch", () => {
     expect(values.prompt).toBe("a fox");
     expect(values.styleId).toBe("style");
     expect(values.appearance.looks).toEqual(["look-moody-dark"]);
+  });
+
+  it("restores PAG settings while scrubbing read-only execution reports", () => {
+    const withPag = recipeToStudioPatch(
+      launch({
+        pag: { scale: 1.5, layers: [2, 5], start: 0.1, stop: 0.85, adaptiveScale: 0.25 },
+        pagExecutionReport: {
+          scale: 1.5,
+          adaptiveScale: 0.25,
+          layers: [2, 5],
+          start: 0.1,
+          stop: 0.85,
+          activeSteps: 18,
+          totalSteps: 28,
+        },
+      }),
+      context,
+    );
+    expect(withPag.values.pag).toEqual({
+      scale: "1.5",
+      layers: "2, 5",
+      start: "0.1",
+      stop: "0.85",
+      adaptiveScale: "0.25",
+    });
+
+    const withoutPag = recipeToStudioPatch(
+      launch({
+        pagExecutionReport: {
+          scale: 1.5,
+          adaptiveScale: 0,
+          layers: [2, 5],
+          start: 0.1,
+          stop: 0.85,
+          activeSteps: 18,
+          totalSteps: 28,
+        },
+      }),
+      context,
+    );
+    expect(withoutPag.values.pag).toEqual({
+      scale: "",
+      layers: "",
+      start: "",
+      stop: "",
+      adaptiveScale: "",
+    });
+
+    const withNestedMossPag = recipeToStudioPatch(
+      launch(
+        {
+          mossImage: {
+            acceleration: "off",
+            max_sequence_length: 4096,
+            pag: { scale: 1.75, layers: [20, 20], start: 0.1, stop: 0.8 },
+          },
+        },
+        { model: "moss_image_sft", mode: "edit_image" },
+      ),
+      context,
+    );
+    expect(withNestedMossPag.values.pag).toEqual({
+      scale: "1.75",
+      layers: "20",
+      start: "0.1",
+      stop: "0.8",
+      adaptiveScale: "",
+    });
+    expect(withNestedMossPag.values.mossImage).not.toHaveProperty("pag");
   });
 
 });

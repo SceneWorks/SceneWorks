@@ -1,6 +1,6 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { click, mountRoot, setInput, setSelect, unmountRoot } from "../testUtils/dom.js";
+import { click, imageSize, mountRoot, setImageSize, setInput, setSelect, unmountRoot } from "../testUtils/dom.js";
 
 // Studio UI coverage for Iris-3B (sc-25679 / sc-25681, epic 25678): it rides the generic catalog
 // machinery, so these assert the controls the catalog row declares — exactly the engine's surface:
@@ -23,6 +23,8 @@ vi.mock("../api.js", async (importOriginal) => {
 
 import { AppContext } from "../context/AppContext.js";
 import { ImageStudio } from "./ImageStudio.jsx";
+import { openSettingsTab } from "./imageStudio/studioTestUtils.js";
+import { withoutInfoTips } from "../components/InfoTip.jsx";
 
 // Mirrors the shipped catalog entry's control-bearing keys.
 const IRIS = {
@@ -93,11 +95,11 @@ function baseContext(overrides = {}) {
 
 const labelled = (container, text) =>
   [...container.querySelectorAll("label")].find(
-    (node) => node.querySelector("input, select, textarea") && node.firstChild?.textContent?.trim() === text,
+    (node) => node.querySelector("input, select, textarea") && withoutInfoTips(node.firstChild).trim() === text,
   );
 const field = (container, text) => labelled(container, text)?.querySelector("input, select, textarea");
 const generateButton = () =>
-  [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Generate");
+  [...document.body.querySelectorAll("button")].find((b) => b.textContent.startsWith("Generate"));
 
 function setTextarea(element, value) {
   const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
@@ -129,7 +131,7 @@ describe("ImageStudio — Iris-3B (sc-25679)", () => {
       );
     });
     await act(async () => {});
-    await click(document.body.querySelector(".advanced-section-toggle"));
+    await openSettingsTab("Sampling");
     await act(async () => {});
   }
 
@@ -151,7 +153,7 @@ describe("ImageStudio — Iris-3B (sc-25679)", () => {
     expect(field(container, "Width override").getAttribute("step")).toBe("16");
   });
 
-  it("disables the negative prompt and sends none while guidance is 1.0", async () => {
+  it("hides the negative prompt and sends none while guidance is 1.0", async () => {
     const createImageJob = vi.fn(async () => ({ id: "job-iris" }));
     await render(baseContext({ createImageJob }));
     const negative = field(container, "Negative prompt");
@@ -159,7 +161,7 @@ describe("ImageStudio — Iris-3B (sc-25679)", () => {
     await act(async () => setTextarea(negative, "blurry"));
 
     await act(async () => setInput(field(container, "Guidance"), "1"));
-    expect(field(container, "Negative prompt").disabled).toBe(true);
+    expect(field(container, "Negative prompt")).toBeUndefined();
     await click(generateButton());
     expect(createImageJob.mock.calls[0][0].negativePrompt).toBe("");
 
@@ -227,14 +229,18 @@ describe("ImageStudio — Iris-3B (sc-25679)", () => {
     await render(baseContext());
     const hint = () =>
       [...container.querySelectorAll('[role="note"]')].find((node) => node.textContent.includes("patch grid"));
+    await openSettingsTab("Model");
     expect(hint()).toBeUndefined();
-    await act(async () => setSelect(field(container, "Aspect"), "512x512"));
+    await setImageSize(container, { ratio: "1:1", megapixels: 0.25 });
+    expect(imageSize(container)).toBe("512x512");
     expect(hint()?.textContent).toBe("Below 1024px a side, Iris 3B shows a visible patch grid.");
-    await act(async () => setSelect(field(container, "Aspect"), "1152x896"));
+    await setImageSize(container, { ratio: "4:3", megapixels: 1 });
     expect(hint()?.textContent).toMatch(/patch grid/);
-    await act(async () => setSelect(field(container, "Aspect"), "1024x1024"));
+    await setImageSize(container, { ratio: "1:1", megapixels: 1 });
+    expect(imageSize(container)).toBe("1024x1024");
     expect(hint()).toBeUndefined();
     // The free size override still admits a sub-1024 size on the 16-px grid.
+    await openSettingsTab("Sampling");
     expect(field(container, "Width override").getAttribute("min")).toBe("16");
   });
 
@@ -310,8 +316,10 @@ describe("ImageStudio — Iris-3B (sc-25679)", () => {
   it("packs the prompt batch into native batch jobs of up to 8 / count prompts", async () => {
     const createImageJob = vi.fn(async () => ({ id: `job-${createImageJob.mock.calls.length}` }));
     await render(baseContext({ createImageJob }));
+    await openSettingsTab("Model");
     await act(async () => setInput(field(container, "Variations"), "4"));
     await runBatch("a red fox\na blue whale\na green frog\n[512x512] a gold bird");
+    await act(async () => { await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(3)); });
     const requests = createImageJob.mock.calls.map(([request]) => request);
     expect(requests.map((request) => [request.prompt, request.prompts, request.count])).toEqual([
       ["a red fox", ["a red fox", "a blue whale"], 4],
@@ -325,6 +333,7 @@ describe("ImageStudio — Iris-3B (sc-25679)", () => {
     const createImageJob = vi.fn(async () => ({ id: `job-${createImageJob.mock.calls.length}` }));
     await render(baseContext({ createImageJob }));
     await runBatch("[4:3] a red fox\n[8:6] a blue whale\n[3:4] a green frog\n[1:1] a gold bird");
+    await act(async () => { await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(3)); });
     const requests = createImageJob.mock.calls.map(([request]) => request);
     expect(requests.map(({ prompt, prompts, width, height }) => [prompt, prompts, width, height])).toEqual([
       ["a red fox", ["a red fox", "a blue whale"], 1152, 896],

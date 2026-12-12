@@ -3,24 +3,25 @@ use super::conditioning::pose_entries;
 use super::events::consume_gen_events;
 use super::krea_imported::imported_model_quant;
 use super::krea_imported::resolve_krea_imported_base_tier;
+#[cfg(target_os = "macos")]
+use super::krea_imported::KREA_IMPORTED_DEFAULT_STEPS;
 use super::krea_multiphase::request_has_multiphase;
-use super::mage_finetuned::resolve_mage_finetuned_components;
 #[cfg(not(target_os = "macos"))]
 use super::prepare_cached_candle_base_floor;
 use super::resolve_seed;
 #[cfg(not(target_os = "macos"))]
 use super::routing::imported_base_snapshot_companions;
 use super::routing::imported_generate_request_has_unsupported_shape;
-use super::sdxl_imported::resolve_sdxl_imported_component_dir_cache_only;
+use super::routing::imported_generate_request_has_unsupported_shape_resolved;
+use super::sdxl_imported::resolve_sdxl_imported_component_cache_only;
 use super::sdxl_imported::resolve_sdxl_ldm_tokenizer_root_cache_only;
 use super::stream::drive_gen_items;
 #[cfg(not(target_os = "macos"))]
-use super::stream::start_cached_gen_stream_after_cold_admission;
+use super::stream::start_cached_gen_stream_after_cold_admission_with_placement_using;
 #[cfg(target_os = "macos")]
-use super::stream::start_cached_gen_stream_with_request_state;
+use super::stream::start_cached_gen_stream_with_request_state_using;
 #[cfg(not(target_os = "macos"))]
 use super::stream::ColdLoadAdmission;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use super::stream::GenEvent;
 use super::stream::GeneratedImage;
 use super::CancelFlag;
@@ -76,8 +77,158 @@ use sceneworks_core::checkpoint_plan_store::{
 fn resolve_checkpoint_plan_with_progress(
     store: &CheckpointPlanStore,
     checkpoint_id: &str,
+    settings: &Settings,
 ) -> Result<ResolvedCheckpointV1, CheckpointPlanError> {
+    if let Some(verified) = &settings.verified_plan_layers {
+        // The guard already verified each layer against its frozen ledger (served in place, or
+        // from its leased copy) and holds the route lease. The semantic plan and paths are typed
+        // in-process state, independent of the worker's local checkpoint ID.
+        return verified.resolve_checkpoint(checkpoint_id, &|| Ok(()));
+    }
     store.resolve(checkpoint_id)
+}
+
+#[cfg(test)]
+mod portable_plan_layer_tests {
+    use super::*;
+    use sceneworks_core::checkpoint_import::{ImportLayerV1, ImportPlanV1, SourceLocatorV1};
+
+    #[test]
+    fn private_plan_layers_keep_directory_siblings_and_refuse_missing_layer() {
+        let data = tempfile::tempdir().unwrap();
+        let mut settings = crate::test_env::offline_settings();
+        settings.data_dir = data.path().to_path_buf();
+        let original = data.path().join("library/transformer");
+        let leased = data
+            .path()
+            .join("models/portable-attempts/route/bundle/model0/checkpoint-plan/transformer");
+        std::fs::create_dir_all(&original).unwrap();
+        std::fs::create_dir_all(&leased).unwrap();
+        let files = [
+            (
+                "artifact:backbone",
+                "model.safetensors",
+                b"weights".as_slice(),
+            ),
+            ("artifact:descriptor", "config.json", b"{}".as_slice()),
+        ];
+        let mut layers = Vec::new();
+        let lease = std::sync::Arc::new(
+            sceneworks_core::file_lock::FileLock::open_exclusive(&data.path().join(".lease"))
+                .unwrap(),
+        );
+        let mut verified =
+            crate::external_library_runtime::VerifiedPlanLayers::new_for_test(lease.clone());
+        for (layer_id, name, bytes) in files {
+            let source = original.join(name);
+            let private = leased.join(name);
+            std::fs::write(&source, bytes).unwrap();
+            std::fs::write(&private, bytes).unwrap();
+            let digest = sceneworks_core::checkpoint_plan_store::source_file_sha256_with_check(
+                &source,
+                &|| Ok(()),
+            )
+            .unwrap();
+            let layer = ImportLayerV1 {
+                layer_id: layer_id.to_owned(),
+                role: if name == "config.json" {
+                    "descriptor"
+                } else {
+                    "transformer"
+                }
+                .to_owned(),
+                target_path: format!("transformer/{name}"),
+                container: if name == "config.json" {
+                    CheckpointContainerV1::JsonDescriptor
+                } else {
+                    CheckpointContainerV1::Safetensors
+                },
+                source: SourceLocatorV1::linked("root", format!("transformer/{name}"), digest)
+                    .unwrap(),
+            };
+            layers.push(layer);
+            verified
+                .insert("linked/root/checkpoint", layer_id, private)
+                .unwrap();
+        }
+        let plan =
+            ImportPlanV1::new("plan", CHECKPOINT_PLAN_RESIDENT_BASE_TIERS[0].0, layers).unwrap();
+        let portable = sceneworks_core::model_artifacts::portable_binding::PortableCheckpointPlan::from_import_plan(&plan, None).unwrap();
+        verified
+            .add_plan("linked/root/checkpoint", portable.clone())
+            .unwrap();
+        settings.verified_plan_layers = Some(std::sync::Arc::new(verified));
+        // The loader's source selection sees the private sibling directory, not library paths.
+        let rebound = resolve_checkpoint_plan_with_progress(
+            &CheckpointPlanStore::open(data.path()),
+            "linked/root/checkpoint",
+            &settings,
+        )
+        .unwrap();
+        let selected = checkpoint_plan_primary_selection(
+            &rebound,
+            gen_core::ImportedModelSource::TransformerDirectory,
+        )
+        .unwrap();
+        assert_eq!(selected.directory.as_deref(), Some(leased.as_path()));
+        assert_eq!(selected.layers.len(), 2);
+
+        let mut incomplete =
+            crate::external_library_runtime::VerifiedPlanLayers::new_for_test(lease);
+        incomplete
+            .insert(
+                "linked/root/checkpoint",
+                "artifact:backbone",
+                leased.join("model.safetensors"),
+            )
+            .unwrap();
+        incomplete
+            .add_plan("linked/root/checkpoint", portable.clone())
+            .unwrap();
+        settings.verified_plan_layers = Some(std::sync::Arc::new(incomplete));
+        assert!(resolve_checkpoint_plan_with_progress(
+            &CheckpointPlanStore::open(data.path()),
+            "linked/root/checkpoint",
+            &settings
+        )
+        .is_err());
+
+        let mut altered = portable.clone();
+        altered.layers[0].target_path = "elsewhere/model.safetensors".to_owned();
+        let mut rejected =
+            crate::external_library_runtime::VerifiedPlanLayers::new_for_test(std::sync::Arc::new(
+                sceneworks_core::file_lock::FileLock::open_exclusive(
+                    &data.path().join(".other-lease"),
+                )
+                .unwrap(),
+            ));
+        assert!(rejected
+            .add_plan("linked/root/checkpoint", altered)
+            .is_err());
+        rejected
+            .add_plan("linked/root/checkpoint", portable)
+            .unwrap();
+        rejected
+            .insert(
+                "linked/root/checkpoint",
+                "artifact:backbone",
+                leased.join("model.safetensors"),
+            )
+            .unwrap();
+        rejected
+            .insert(
+                "linked/root/checkpoint",
+                "artifact:descriptor",
+                leased.join("config.json"),
+            )
+            .unwrap();
+        rejected
+            .insert("linked/root/checkpoint", "unplanned", leased.join("extra"))
+            .unwrap();
+        assert!(rejected
+            .resolve_checkpoint("linked/root/checkpoint", &|| Ok(()))
+            .is_err());
+    }
 }
 
 /// The adapter/engine id recorded on assets rendered through the plan-driven route.
@@ -328,7 +479,10 @@ fn checkpoint_plan_request_shape_refusal(
     }
     // Material strict-control intent that did NOT resolve to the Pose operation (a pose set inside
     // edit mode, or a control payload the pose-mode reader rejects) has no lane anywhere.
-    if sceneworks_core::jobs_store::imported_control_intent_is_material(&request.advanced)
+    if (request.advanced_text("controlImage").is_some()
+        || request
+            .advanced_text("controlMode")
+            .is_some_and(|mode| !mode.trim().is_empty()))
         && operation != gen_core::ImportedModelOperation::Pose
     {
         return refuse("cannot combine strict control intent with this operation");
@@ -350,9 +504,9 @@ fn checkpoint_plan_request_shape_refusal(
             }
         }
         gen_core::ImportedModelOperation::Pose => {
-            if !sceneworks_core::jobs_store::imported_pose_control_mode_is_supported(
-                &request.advanced,
-            ) {
+            if !request.advanced_text("controlMode").is_none_or(|mode| {
+                mode.trim().is_empty() || mode.trim().eq_ignore_ascii_case("pose")
+            }) {
                 return refuse("does not support the requested pose control mode");
             }
             if !caps
@@ -437,14 +591,8 @@ fn checkpoint_plan_request_shape_refusal(
 /// [`checkpoint_plan_serves_request_shape`], flips from a DECLINE that its family lane picks up to a
 /// hard refusal. That is a capability regression, not a cleanup. What the table names is precisely
 /// the set of families whose plan-sourced lanes are must-outlive, so the table is must-outlive too.
-const CHECKPOINT_PLAN_BESPOKE_PLAN_SOURCED_FAMILIES: &[&str] = &[
-    "krea_2",
-    "sdxl",
-    "mage-flow",
-    "z-image",
-    "qwen-image",
-    "flux2",
-];
+const CHECKPOINT_PLAN_BESPOKE_PLAN_SOURCED_FAMILIES: &[&str] =
+    &["krea_2", "sdxl", "z-image", "qwen-image", "flux2"];
 
 /// Whether SOME other lane could take this request if the plan route declines it.
 ///
@@ -528,6 +676,15 @@ fn checkpoint_plan_serves_request_shape(request: &ImageRequest) -> bool {
         && request.loras.is_empty()
         && request.reference_asset_id.is_none()
         && !request.hires_fix.enabled
+}
+
+fn checkpoint_plan_serves_request_shape_resolved(
+    execution: &super::conditioning::ResolvedImageExecution,
+) -> bool {
+    !imported_generate_request_has_unsupported_shape_resolved(execution)
+        && execution.loras.is_empty()
+        && execution.reference_asset_id.is_none()
+        && !execution.hires_fix.enabled
 }
 
 /// How this route answers "I cannot serve this request": decline so the entry's own bespoke family
@@ -628,6 +785,8 @@ pub(super) struct PreparedCheckpointPlanSources {
     adapter: &'static gen_core::CheckpointAdapterRegistration,
     /// The registered provider that loads this family/source/operation.
     pub(super) descriptor: gen_core::ModelDescriptor,
+    /// The base provider the checkpoint names, when its loader accepts more than one.
+    bound_provider: Option<&'static str>,
     pub(super) source: gen_core::ImportedModelSource,
     /// The registry operation the request selected, and the one the descriptor was resolved for.
     pub(super) operation: gen_core::ImportedModelOperation,
@@ -635,10 +794,12 @@ pub(super) struct PreparedCheckpointPlanSources {
     /// backbone, a Dir for a component-directory dialect).
     pub(super) primary: WeightsSource,
     /// Components the provider declares as required, resolved to local sources.
-    pub(super) components: Vec<(&'static str, WeightsSource)>,
-    /// Every payload-selected File token the route retains from selection through load: the
-    /// primary's file(s) plus any component sourced from a plan layer.
-    pins: Vec<gen_core::PinnedWeightsFile>,
+    components: Vec<CheckpointPlanComponent>,
+    /// The primary's file(s), with the checkpoint backbone first.
+    primary_pins: Vec<gen_core::PinnedWeightsFile>,
+    /// Existing loader's immutable base root, when the adapter declares component substitution.
+    loader_base: Option<PathBuf>,
+    companion_pins: Vec<gen_core::PinnedWeightsFile>,
 }
 
 /// The backbone role a given source shape's primary layer must carry.
@@ -931,12 +1092,14 @@ pub(super) fn checkpoint_plan_component_from_layers(
 
 /// One provider-declared component, resolved to bytes this backend can load.
 struct CheckpointPlanComponent {
-    id: &'static str,
+    id: std::borrow::Cow<'static, str>,
     source: WeightsSource,
     /// The plan layer this component consumed, when it came from the plan rather than from a
     /// resident tier. Feeds [`checkpoint_plan_unconsumed_layers`].
     consumed: Option<String>,
-    /// The payload-selected File token to keep pinned, when the component is a plan layer.
+    /// The complete file input of a single-file component, even when its loader accepts a
+    /// directory containing that member. An open-ended directory leaves this unset and
+    /// requires a separate admission price.
     pin: Option<gen_core::PinnedWeightsFile>,
 }
 
@@ -965,7 +1128,7 @@ fn resolve_checkpoint_plan_component(
         let (source, layer_id, pin) =
             checkpoint_plan_component_from_layers(resolved, component, role)?;
         Ok(CheckpointPlanComponent {
-            id: component,
+            id: component.into(),
             source,
             consumed: Some(layer_id),
             pin: Some(pin),
@@ -973,7 +1136,7 @@ fn resolve_checkpoint_plan_component(
     };
     match component {
         gen_core::BASE_SNAPSHOT_COMPONENT => Ok(CheckpointPlanComponent {
-            id: component,
+            id: component.into(),
             source: WeightsSource::Dir(checkpoint_plan_resident_base_tier(
                 family,
                 &resolved.checkpoint_id,
@@ -988,7 +1151,7 @@ fn resolve_checkpoint_plan_component(
         // the pinned CLIP-L revision are the SDXL lane's own, so the plan route and that lane hand
         // the loader ONE directory rather than two copies (sc-20644 SDXL row).
         CHECKPOINT_PLAN_LDM_TOKENIZER_COMPONENT => Ok(CheckpointPlanComponent {
-            id: component,
+            id: component.into(),
             source: WeightsSource::Dir(resolve_sdxl_ldm_tokenizer_root_cache_only(
                 settings,
                 &resolved.checkpoint_id,
@@ -1007,31 +1170,23 @@ fn resolve_checkpoint_plan_component(
             // table the bespoke candle lane stages from, so both routes hand the loader the
             // identical directory rather than two copies (sc-20651). `None` here means "not an
             // SDXL component id", which falls through to the family resolvers below.
-            if let Some(dir) = resolve_sdxl_imported_component_dir_cache_only(
+            if let Some((dir, pin)) = resolve_sdxl_imported_component_cache_only(
                 settings,
                 family,
                 component,
                 &resolved.checkpoint_id,
             )? {
                 return Ok(CheckpointPlanComponent {
-                    id: component,
+                    id: component.into(),
                     source: WeightsSource::Dir(dir),
                     consumed: None,
-                    pin: None,
+                    pin: Some(pin),
                 });
             }
-            let resolved_components = checkpoint_plan_family_components(
-                family,
-                component,
-                &resolved.checkpoint_id,
-                settings,
-            )?;
-            Ok(CheckpointPlanComponent {
-                id: component,
-                source: resolved_components,
-                consumed: None,
-                pin: None,
-            })
+            Err(WorkerError::InvalidPayload(format!(
+                "[checkpoint-plan:missing-component] checkpoint {:?} ({family} family) requires                  component '{component}', which this runtime cannot supply for that family",
+                resolved.checkpoint_id
+            )))
         }
     }
 }
@@ -1039,45 +1194,6 @@ fn resolve_checkpoint_plan_component(
 /// The fused-LDM tokenizer component id (SDXL's `ldm_tokenizer`), spelled here because the constant
 /// lives in the MLX-only `mlx-gen-sdxl` crate while this route serves both backends.
 const CHECKPOINT_PLAN_LDM_TOKENIZER_COMPONENT: &str = "ldm_tokenizer";
-
-/// Each plan family's SHARED-COMPONENT resolver: `(plan family, resolver)`.
-///
-/// The sibling of [`CHECKPOINT_PLAN_RESIDENT_BASE_TIERS`] for families whose provider declares named
-/// components rather than one base snapshot. Catalog data, not family truth: the descriptor already
-/// says WHICH components are required; this is only the app's answer to where that family installed
-/// them. Each entry is the family's EXISTING resolver — the same function, not a copy — so a missing
-/// component produces one message and one completeness probe no matter which route asked.
-///
-/// A family with no row refuses the component by name rather than loading a neighbour's (E8).
-#[allow(clippy::type_complexity)]
-pub(super) const CHECKPOINT_PLAN_FAMILY_COMPONENT_RESOLVERS: &[(
-    &str,
-    fn(&Settings) -> WorkerResult<std::collections::BTreeMap<String, WeightsSource>>,
-)] = &[("mage-flow", resolve_mage_finetuned_components)];
-
-/// One provider-declared component resolved through its family's own component resolver.
-fn checkpoint_plan_family_components(
-    family: &str,
-    component: &str,
-    checkpoint_id: &str,
-    settings: &Settings,
-) -> WorkerResult<WeightsSource> {
-    let unsupplyable = || {
-        WorkerError::InvalidPayload(format!(
-            "[checkpoint-plan:missing-component] checkpoint {checkpoint_id:?} ({family} family) \
-             requires component '{component}', which this runtime cannot supply for that family"
-        ))
-    };
-    let (_, resolve) = CHECKPOINT_PLAN_FAMILY_COMPONENT_RESOLVERS
-        .iter()
-        .find(|(candidate, _)| *candidate == family)
-        .ok_or_else(unsupplyable)?;
-    // The family's own resolver raises its own actionable error when the components are not
-    // installed; that error is propagated verbatim rather than replaced with a generic one.
-    resolve(settings)?
-        .remove(component)
-        .ok_or_else(unsupplyable)
-}
 
 /// Each plan family's resident base tier resolver: `(plan family, resolver)`.
 ///
@@ -1112,53 +1228,590 @@ fn checkpoint_plan_resident_base_tier(
     resolve(settings)
 }
 
-/// The companion directories the candle floor prices for this plan's declared components.
-///
-/// Mirrors [`resolve_checkpoint_plan_component`], which is the function that PRODUCED these
-/// components: a `base_snapshot` is a resident family tier whose own `transformer/` is replaced by
-/// the plan's primary file, so it is priced through the shared
-/// [`imported_base_snapshot_companions`] construction (the legacy Krea imported lane's, exactly)
-/// rather than recursively. Pricing the whole snapshot — which is what `admit_candle_load_spec_floor`
-/// does to every `spec.components` value — would charge the plan's DiT twice and over-refuse.
-///
-/// Any component shape this floor cannot account for refuses rather than going unpriced.
+/// Account for the declared components in the cached Candle floor. A base snapshot supplies
+/// only resident companion weights because the imported primary replaces its transformer.
+/// Other components supply their complete file input through the prepared pins, including
+/// auxiliary members such as tokenizer JSON that the snapshot's safetensors scan cannot price.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(super) fn checkpoint_plan_candle_companion_dirs(
+pub(super) fn checkpoint_plan_candle_components(
     sources: &PreparedCheckpointPlanSources,
     spec: &LoadSpec,
-) -> WorkerResult<Vec<PathBuf>> {
+) -> WorkerResult<(Vec<PathBuf>, u64)> {
     let mut companions = Vec::new();
-    for (component, source) in &sources.components {
-        match (*component, source) {
-            (gen_core::BASE_SNAPSHOT_COMPONENT, WeightsSource::Dir(base_dir)) => companions.extend(
-                imported_base_snapshot_companions(base_dir, spec.text_encoder.is_some()),
-            ),
+    let mut auxiliary_members = std::collections::BTreeMap::new();
+    for component in &sources.components {
+        let pin = component
+            .pin
+            .as_ref()
+            .filter(|pin| spec.prepared_file_pins().get(pin.loader_path()) == Some(*pin));
+        match (component.id.as_ref(), &component.source, pin) {
+            (gen_core::BASE_SNAPSHOT_COMPONENT, WeightsSource::Dir(base_dir), None) => companions
+                .extend(imported_base_snapshot_companions(
+                    base_dir,
+                    spec.text_encoder.is_some(),
+                )),
+            (id, WeightsSource::File(path), Some(pin))
+                if id != gen_core::BASE_SNAPSHOT_COMPONENT && pin.loader_path() == path => {}
+            (id, WeightsSource::Dir(dir), Some(pin))
+                if id != gen_core::BASE_SNAPSHOT_COMPONENT
+                    && pin.loader_path().parent() == Some(dir)
+                    && pin.target_fingerprint().size > 0 =>
+            {
+                // Directory member bytes enter the incoming floor through their pins. That
+                // alone supplies no evidence they can be reclaimed from the GPU.
+                auxiliary_members.insert(pin.loader_path(), pin.target_fingerprint().size);
+            }
             _ => {
                 return Err(WorkerError::InvalidPayload(format!(
-                    "[checkpoint-plan:unpriceable-component] checkpoint {:?} ({} family) declares \
-                     component {component:?} as {source:?}, which this route's candle floor cannot \
-                     account for; admitting it would leave those bytes unpriced",
+                    "[checkpoint-plan:unpriceable-component] checkpoint {:?} ({} family) declares component {:?} as {:?}, which this route's candle floor cannot account for; admitting it would leave those bytes unpriced",
                     sources.checkpoint_id,
-                    sources.resolved.family()
+                    sources.resolved.family(),
+                    component.id,
+                    component.source,
                 )))
             }
         }
     }
-    Ok(companions)
+    let auxiliary_bytes = auxiliary_members
+        .into_values()
+        .fold(0_u64, u64::saturating_add);
+    Ok((companions, auxiliary_bytes))
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn prepare_checkpoint_plan_candle_floor(
+    model: &str,
+    settings: &Settings,
+    sources: &PreparedCheckpointPlanSources,
+    spec: &LoadSpec,
+) -> WorkerResult<super::base_admission::CachedCandleBaseFloorAdmission> {
+    let (companions, auxiliary_bytes) = if sources.loader_base.is_some() {
+        // The complete selected companion members are already in the prepared pin set. The base
+        // root supplies architecture JSON only: its original transformer is replaced and unpriced.
+        let auxiliary_bytes = sources
+            .companion_pins
+            .iter()
+            .filter(|pin| {
+                !pin.loader_path()
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("safetensors"))
+            })
+            .fold(0_u64, |total, pin| {
+                total.saturating_add(pin.target_fingerprint().size)
+            });
+        (Vec::new(), auxiliary_bytes)
+    } else {
+        checkpoint_plan_candle_components(sources, spec)?
+    };
+    let companion_refs = companions.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+    Ok(
+        prepare_cached_candle_base_floor(
+            model,
+            "Checkpoint plan",
+            settings,
+            spec,
+            &companion_refs,
+        )?
+        .without_auxiliary_reclaim_credit(auxiliary_bytes),
+    )
 }
 
 /// Select the plan-driven route for a plan-backed manifest entry. An empty selection with no
 /// retained refusal happens only when the entry is not plan-backed; a plan-backed entry that cannot
 /// be served either refuses here or retains its refusal for the router's fall-through, never a
 /// silent fall-through to the stub.
+#[cfg(test)]
 pub(super) fn prepare_checkpoint_plan_sources(
     request: &ImageRequest,
     settings: &Settings,
 ) -> WorkerResult<CheckpointPlanSelection> {
+    prepare_checkpoint_plan_sources_with_shape(
+        request,
+        settings,
+        checkpoint_plan_serves_request_shape(request),
+    )
+}
+
+pub(super) fn prepare_checkpoint_plan_sources_resolved(
+    execution: &super::conditioning::ResolvedImageExecution,
+    settings: &Settings,
+) -> WorkerResult<CheckpointPlanSelection> {
+    prepare_checkpoint_plan_sources_with_shape(
+        execution,
+        settings,
+        checkpoint_plan_serves_request_shape_resolved(execution),
+    )
+}
+
+/// Resolve a registered component replacement against the immutable builtin product declaration.
+/// Both ordinary model loading and this route use the same descriptor/co-requisite resolver.
+#[allow(clippy::type_complexity)]
+fn prepare_reused_checkpoint_loader(
+    adapter: &gen_core::CheckpointAdapterRegistration,
+    descriptor: &gen_core::ModelDescriptor,
+    resolved: &ResolvedCheckpointV1,
+    entry: &JsonObject,
+    moss_options: Option<&gen_core::moss_image::MossImageOptions>,
+    settings: &Settings,
+) -> WorkerResult<
+    Option<(
+        PathBuf,
+        std::collections::BTreeMap<String, WeightsSource>,
+        Vec<gen_core::PinnedWeightsFile>,
+    )>,
+> {
+    let Some(reuse) = adapter.loader_reuse else {
+        return Ok(None);
+    };
+    let base = sceneworks_core::checkpoint_loader::bound_base(entry)
+        .map_err(WorkerError::InvalidPayload)?
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload("Checkpoint loader has no compatible base binding".into())
+        })?;
+    let base_id = base["id"].as_str().expect("builtin base id");
+    let declared_base = resolved
+        .plan
+        .context
+        .get(sceneworks_core::model_artifacts::provenance::MODEL_DECLARATION_KEY)
+        .and_then(|declaration| declaration.pointer("/baseLineage/baseModel"))
+        .and_then(Value::as_str);
+    if declared_base != Some(base_id) {
+        return Err(WorkerError::InvalidPayload(format!(
+            "[checkpoint-plan:base-mismatch] checkpoint {:?} binds base {:?}, but the selected model declares {base_id:?}",
+            resolved.checkpoint_id, declared_base
+        )));
+    }
+    let primary = sceneworks_core::model_artifacts::artifact_selection::model_download(&base)
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload(format!(
+                "Base {base_id:?} has no primary source declaration"
+            ))
+        })?;
+    let snapshot = |row: &Value| -> WorkerResult<PathBuf> {
+        let repo = row.get("repo").and_then(Value::as_str).ok_or_else(|| {
+            WorkerError::InvalidPayload("Base component has no repository".into())
+        })?;
+        let revision = row.get("revision").and_then(Value::as_str).ok_or_else(|| {
+            WorkerError::InvalidPayload("Base component has no immutable revision".into())
+        })?;
+        crate::huggingface_pinned_snapshot_dir(&settings.data_dir, repo, revision)
+            .ok_or_else(|| WorkerError::InvalidPayload(format!("Base {base_id:?} component {repo}@{revision} is missing; install or repair the compatible base in Models")))
+    };
+    let root = snapshot(&primary)?;
+    let mut components = crate::model_jobs::resolve_co_requisites(descriptor, &base, settings)?;
+    // The selected step mode's published low-rank files, from the base's own frozen declaration.
+    let base_entry = base.as_object().expect("builtin base object");
+    let selected = match moss_options {
+        Some(options) => sceneworks_core::moss_image::selected_components(base_entry, options)
+            .map_err(WorkerError::InvalidPayload)?,
+        None => base_entry.clone(),
+    };
+    let selected = Value::Object(selected);
+    let is_step_mode = |row: &Value| {
+        row.get("componentId")
+            .and_then(Value::as_str)
+            .is_some_and(sceneworks_core::moss_image::is_runtime_optional_component_id)
+    };
+    let downloads = selected
+        .get("downloads")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    for id in downloads
+        .iter()
+        .filter(|row| is_step_mode(row))
+        .filter_map(|row| row.get("componentId").and_then(Value::as_str))
+    {
+        let source = crate::model_jobs::resolve_optional_component(&selected, id, settings)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(format!(
+                    "MOSS component {id} missing; install the selected optional package in Models"
+                ))
+            })?;
+        components.insert(id.to_owned(), source);
+    }
+    let mut pins = Vec::new();
+    let mut pin = |path: PathBuf| -> WorkerResult<()> {
+        pins.push(crate::paths::pin_app_managed_model_file(
+            settings,
+            &path,
+            "Checkpoint companion",
+        )?);
+        Ok(())
+    };
+    // A replacement keeps configuration from the base, but never pins/reads its old denoiser.
+    for relative in primary
+        .get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if sceneworks_core::checkpoint_loader::is_base_descriptor(relative)
+            && !relative.contains(['*', '?', '['])
+        {
+            pin(crate::safe_join(&root, relative)?)?;
+        }
+    }
+    for row in downloads {
+        let Some(id) = row.get("componentId").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(source) = components.get(id) else {
+            continue;
+        };
+        if let WeightsSource::File(path) = source {
+            if is_step_mode(row) {
+                verify_moss_step_mode_file(row, path)?;
+            }
+            pin(path.clone())?;
+            continue;
+        }
+        let directory = snapshot(row)?;
+        for relative in row
+            .get("files")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            let path = crate::safe_join(&directory, relative)?;
+            if relative.contains(['*', '?', '[']) {
+                let matches = glob::glob(&path.to_string_lossy())
+                    .map_err(|e| WorkerError::InvalidPayload(e.to_string()))?;
+                for member in matches {
+                    let member = member.map_err(|e| WorkerError::InvalidPayload(e.to_string()))?;
+                    if member.is_file() {
+                        pin(member)?;
+                    }
+                }
+            } else {
+                pin(path)?;
+            }
+        }
+    }
+    if reuse.base_component_role != "base-snapshot" {
+        return Err(WorkerError::InvalidPayload(format!(
+            "Unknown reusable loader base role {:?}",
+            reuse.base_component_role
+        )));
+    }
+    Ok(Some((root, components, pins)))
+}
+
+/// The frozen identity of one published step-mode file, as the built-in MOSS lane checks it.
+fn verify_moss_step_mode_file(row: &Value, path: &Path) -> WorkerResult<()> {
+    let field = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
+    let relative = row
+        .pointer("/files/0")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let pin = gen_core::PinnedWeightsFile::pin(path)
+        .map_err(|error| crate::classify_engine_error("MOSS component pin", error))?;
+    gen_core::moss_image::verify_moss_image_asset(&pin, field("repo"), field("revision"), relative)
+        .map_err(|error| crate::classify_engine_error("MOSS frozen component identity", error))
+}
+
+#[cfg(test)]
+mod reusable_loader_tests {
+    use super::*;
+    use sceneworks_core::checkpoint_import::{
+        CheckpointCatalogRecordV1, ImportLayerV1, ImportPlanV1, SourceLocatorV1,
+    };
+
+    struct Fixture {
+        _data: tempfile::TempDir,
+        _cache: sceneworks_core::hf_home::test_support::CacheRootGuard,
+        settings: Settings,
+        entry: JsonObject,
+        resolved: ResolvedCheckpointV1,
+        descriptor: gen_core::ModelDescriptor,
+        shared_vae: PathBuf,
+    }
+
+    fn fixture() -> Fixture {
+        fixture_bound_to("moss_image_base")
+    }
+
+    fn fixture_bound_to(base_id: &'static str) -> Fixture {
+        let data = tempfile::tempdir().unwrap();
+        let hub = data.path().join("hub");
+        let cache = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+            data.path().to_path_buf(),
+            hub.clone(),
+        );
+        let mut settings = crate::test_env::offline_settings();
+        settings.data_dir = data.path().to_path_buf();
+        let mut entry = json!({"id":"serenity","family":sceneworks_core::model_family::MOSS_IMAGE,"baseModel":base_id})
+            .as_object()
+            .unwrap()
+            .clone();
+        sceneworks_core::checkpoint_loader::apply_bound_base_defaults(&mut entry).unwrap();
+        let base = sceneworks_core::checkpoint_loader::bound_base(&entry)
+            .unwrap()
+            .unwrap();
+        let mut shared_vae = PathBuf::new();
+        for row in sceneworks_core::checkpoint_loader::component_downloads(&base) {
+            let repo = row["repo"].as_str().unwrap();
+            let root = hub
+                .join(format!("models--{}", repo.replace('/', "--")))
+                .join("snapshots")
+                .join(row["revision"].as_str().unwrap());
+            for relative in row["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+            {
+                let path = root.join(relative);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                // Only source selection, hashes and shapes run here; no model loads or arrays.
+                std::fs::write(&path, b"fixture metadata and weight source").unwrap();
+                if relative == "vae/diffusion_pytorch_model.safetensors" {
+                    shared_vae = path;
+                }
+            }
+        }
+        let imported = data.path().join("serenity.safetensors");
+        std::fs::write(&imported, b"selected imported checkpoint bytes").unwrap();
+        let digest = sceneworks_core::checkpoint_plan_store::source_file_sha256_with_check(
+            &imported,
+            &|| Ok(()),
+        )
+        .unwrap();
+        let layer = ImportLayerV1 {
+            layer_id: "transformer".into(),
+            role: "transformer".into(),
+            target_path: "serenity.safetensors".into(),
+            container: CheckpointContainerV1::Safetensors,
+            source: SourceLocatorV1::linked("fixture", "serenity.safetensors", digest).unwrap(),
+        };
+        let mut plan = ImportPlanV1::new(
+            "fixture-plan",
+            sceneworks_core::model_family::MOSS_IMAGE,
+            vec![layer.clone()],
+        )
+        .unwrap();
+        plan.context =
+            sceneworks_core::model_artifacts::provenance::import_declaration_context(&entry)
+                .unwrap();
+        let resolved = ResolvedCheckpointV1 {
+            checkpoint_id: "linked/fixture/serenity.safetensors".into(),
+            record: CheckpointCatalogRecordV1::from_plan(
+                "linked/fixture/serenity.safetensors",
+                &plan,
+            )
+            .unwrap(),
+            plan,
+            layers: vec![ResolvedLayerV1 {
+                layer,
+                path: imported,
+                rehashed: false,
+            }],
+        };
+        let descriptor = gen_core::ModelDescriptor {
+            id: base_id,
+            family: "moss_image",
+            backend: "candle",
+            modality: gen_core::Modality::Image,
+            capabilities: Default::default(),
+            encoder_contract: None,
+            denoiser_output_latent_space: None,
+            required_components: &["moss-shared-snapshot"],
+            control_kinds: None,
+        };
+        Fixture {
+            _data: data,
+            _cache: cache,
+            settings,
+            entry,
+            resolved,
+            descriptor,
+            shared_vae,
+        }
+    }
+
+    #[test]
+    fn reused_loader_pins_the_imported_primary_and_selected_companions() {
+        let fx = fixture();
+        let adapter = &gen_core::MOSS_IMAGE_CHECKPOINT_ADAPTER;
+        let (root, mut components, companion_pins) = prepare_reused_checkpoint_loader(
+            adapter,
+            &fx.descriptor,
+            &fx.resolved,
+            &fx.entry,
+            None,
+            &fx.settings,
+        )
+        .unwrap()
+        .unwrap();
+        let primary =
+            checkpoint_plan_primary(&fx.resolved, gen_core::ImportedModelSource::TransformerFile)
+                .unwrap();
+        let imported = primary.weights.clone();
+        let source = PreparedCheckpointPlanSources {
+            checkpoint_id: fx.resolved.checkpoint_id.clone(),
+            resolved: fx.resolved,
+            adapter,
+            descriptor: fx.descriptor,
+            bound_provider: None,
+            source: gen_core::ImportedModelSource::TransformerFile,
+            operation: gen_core::ImportedModelOperation::Generate,
+            primary: primary.weights,
+            components: vec![CheckpointPlanComponent {
+                id: "moss-shared-snapshot".into(),
+                source: components.remove("moss-shared-snapshot").unwrap(),
+                consumed: None,
+                pin: None,
+            }],
+            primary_pins: primary.pins,
+            loader_base: Some(root.clone()),
+            companion_pins,
+        };
+        let spec = checkpoint_plan_load_spec(&source, None).unwrap();
+        assert_eq!(spec.weights, WeightsSource::Dir(root.clone()));
+        assert_eq!(spec.checkpoint_component("transformer"), Some(&imported));
+        assert!(spec.prepared_file_pins().get(&fx.shared_vae).is_some());
+        let old_base = root.join("transformer/diffusion_pytorch_model-00001-of-00003.safetensors");
+        std::fs::write(&old_base, b"base bytes are not selected").unwrap();
+        assert!(spec.prepared_file_pins().get(&old_base).is_none());
+        assert!(spec.validate_prepared_file_pins().is_ok());
+        let WeightsSource::File(imported) = imported else {
+            panic!("single file source");
+        };
+        std::fs::write(imported, b"changed imported checkpoint").unwrap();
+        assert!(spec.validate_prepared_file_pins().is_err());
+    }
+
+    /// An SFT-bound import runs the published step modes: the selected one's file comes from the
+    /// built-in SFT declaration, and only its frozen bytes are accepted.
+    #[test]
+    fn an_sft_import_binds_the_selected_step_mode_and_checks_its_identity() {
+        use gen_core::moss_image::{MossImageAcceleration, MossImageOptions};
+        let fx = fixture_bound_to("moss_image_sft");
+        let prepare = |acceleration| {
+            prepare_reused_checkpoint_loader(
+                &gen_core::MOSS_IMAGE_CHECKPOINT_ADAPTER,
+                &fx.descriptor,
+                &fx.resolved,
+                &fx.entry,
+                Some(&MossImageOptions {
+                    acceleration,
+                    ..Default::default()
+                }),
+                &fx.settings,
+            )
+        };
+        let (_, components, _) = prepare(MossImageAcceleration::Off).unwrap().unwrap();
+        assert_eq!(
+            components.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["moss-shared-snapshot"]
+        );
+        let error = prepare(MossImageAcceleration::Turbo4Bf16).unwrap_err();
+        assert!(
+            error.to_string().contains("install the selected optional"),
+            "{error}"
+        );
+
+        let base = sceneworks_core::checkpoint_loader::bound_base(&fx.entry)
+            .unwrap()
+            .unwrap();
+        let selected = sceneworks_core::moss_image::selected_components(
+            base.as_object().unwrap(),
+            &MossImageOptions {
+                acceleration: MossImageAcceleration::Turbo4Bf16,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let row = selected["downloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["componentId"]
+                    .as_str()
+                    .is_some_and(sceneworks_core::moss_image::is_runtime_optional_component_id)
+            })
+            .unwrap();
+        let path = fx
+            .settings
+            .data_dir
+            .join("hub")
+            .join(format!(
+                "models--{}",
+                row["repo"].as_str().unwrap().replace('/', "--")
+            ))
+            .join("snapshots")
+            .join(row["revision"].as_str().unwrap())
+            .join(row["files"][0].as_str().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"not the published adapter").unwrap();
+        let error = prepare(MossImageAcceleration::Turbo4Bf16).unwrap_err();
+        assert!(
+            !error.to_string().contains("install the selected optional"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn missing_companion_and_changed_base_binding_refuse_before_loading() {
+        let mut fx = fixture();
+        let adapter = &gen_core::MOSS_IMAGE_CHECKPOINT_ADAPTER;
+        fx.resolved
+            .plan
+            .context
+            .get_mut(sceneworks_core::model_artifacts::provenance::MODEL_DECLARATION_KEY)
+            .unwrap()["baseLineage"]["baseModel"] = json!("moss_image_sft");
+        assert!(prepare_reused_checkpoint_loader(
+            adapter,
+            &fx.descriptor,
+            &fx.resolved,
+            &fx.entry,
+            None,
+            &fx.settings
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("base-mismatch"));
+        fx.resolved.plan.context =
+            sceneworks_core::model_artifacts::provenance::import_declaration_context(&fx.entry)
+                .unwrap();
+        std::fs::remove_file(&fx.shared_vae).unwrap();
+        assert!(prepare_reused_checkpoint_loader(
+            adapter,
+            &fx.descriptor,
+            &fx.resolved,
+            &fx.entry,
+            None,
+            &fx.settings
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("missing"));
+        fx.entry.insert("baseModel".into(), json!("krea_2_raw"));
+        assert!(prepare_reused_checkpoint_loader(
+            adapter,
+            &fx.descriptor,
+            &fx.resolved,
+            &fx.entry,
+            None,
+            &fx.settings
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("incompatible"));
+    }
+}
+
+fn prepare_checkpoint_plan_sources_with_shape(
+    request: &ImageRequest,
+    settings: &Settings,
+    serves_shape: bool,
+) -> WorkerResult<CheckpointPlanSelection> {
     let Some(checkpoint_id) = checkpoint_plan_checkpoint_id(&request.model_manifest_entry) else {
         return Ok(CheckpointPlanSelection::default());
     };
-    if !checkpoint_plan_serves_request_shape(request) {
+    if !serves_shape {
         return checkpoint_plan_unservable_shape(
             request,
             format!(
@@ -1171,7 +1824,7 @@ pub(super) fn prepare_checkpoint_plan_sources(
     let store = CheckpointPlanStore::open(&settings.data_dir);
     // Integrity: never declined, always fatal. A drifted, missing, or tampered plan must not fall
     // through to a lane that would load the same bytes unverified.
-    let resolved = resolve_checkpoint_plan_with_progress(&store, checkpoint_id)
+    let resolved = resolve_checkpoint_plan_with_progress(&store, checkpoint_id, settings)
         .map_err(checkpoint_plan_refusal)?;
     let family = resolved.family().to_owned();
     // Family truth, in the order a planner needs it: is there an adapter at all, is this backend
@@ -1189,9 +1842,14 @@ pub(super) fn prepare_checkpoint_plan_sources(
         Err(error) => return checkpoint_plan_unservable(request, error.to_string()),
     };
     let operation = checkpoint_plan_operation(request);
-    let Some(descriptor) =
-        crate::inference_runtime::imported_model_descriptor(&family, source, operation)
-    else {
+    let bound_provider =
+        sceneworks_core::checkpoint_loader::bound_provider(&request.model_manifest_entry);
+    let Some(descriptor) = crate::inference_runtime::imported_model_descriptor_as(
+        &family,
+        source,
+        operation,
+        bound_provider,
+    ) else {
         return checkpoint_plan_unservable(
             request,
             format!(
@@ -1213,23 +1871,61 @@ pub(super) fn prepare_checkpoint_plan_sources(
     let CheckpointPlanPrimary {
         weights: primary_weights,
         mut consumed,
-        mut pins,
+        pins: primary_pins,
     } = primary;
+    if adapter.loader_reuse.is_some() && request.portable_aux.has_paths() {
+        return Err(WorkerError::InvalidPayload("Portable component bindings for this reusable checkpoint loader must be staged as a complete base closure; local cache fallback is refused".into()));
+    }
+    let moss_options = request
+        .native_generation_request()
+        .map_err(WorkerError::InvalidPayload)?
+        .and_then(|native| native.extensions.moss_image)
+        .and_then(|moss| moss.options);
+    let reused = prepare_reused_checkpoint_loader(
+        adapter,
+        &descriptor,
+        &resolved,
+        &request.model_manifest_entry,
+        moss_options.as_ref(),
+        settings,
+    )?;
+    let (loader_base, mut declared_components, companion_pins) = match reused {
+        Some((root, components, pins)) => (Some(root), components, pins),
+        None => (None, std::collections::BTreeMap::new(), Vec::new()),
+    };
     let mut components = Vec::with_capacity(descriptor.required_components.len());
     for component in descriptor.required_components {
-        let resolved_component =
+        if let Some(source) = declared_components.remove(*component) {
+            components.push(CheckpointPlanComponent {
+                id: (*component).into(),
+                source,
+                consumed: None,
+                pin: None,
+            });
+            continue;
+        }
+        let mut resolved_component =
             match resolve_checkpoint_plan_component(component, &resolved, settings) {
                 Ok(component) => component,
                 Err(error) => return checkpoint_plan_unservable(request, error.to_string()),
             };
-        if let Some(layer_id) = resolved_component.consumed {
+        if let Some(layer_id) = resolved_component.consumed.take() {
             consumed.insert(layer_id);
         }
-        if let Some(pin) = resolved_component.pin {
-            pins.push(pin);
-        }
-        components.push((resolved_component.id, resolved_component.source));
+        components.push(resolved_component);
     }
+    // What the provider does not require: the step mode's files, already pinned above.
+    components.extend(
+        declared_components
+            .into_iter()
+            .filter(|(id, _)| sceneworks_core::moss_image::is_runtime_optional_component_id(id))
+            .map(|(id, source)| CheckpointPlanComponent {
+                id: id.into(),
+                source,
+                consumed: None,
+                pin: None,
+            }),
+    );
     // Last, because a component is one of the things that CAN consume a layer: only now is the
     // consumed set complete, so only now can "this plan carries bytes nobody loads" be decided.
     if let Err(error) = checkpoint_plan_unconsumed_layers(&resolved, &consumed) {
@@ -1241,11 +1937,14 @@ pub(super) fn prepare_checkpoint_plan_sources(
             resolved,
             adapter,
             descriptor,
+            bound_provider,
             source,
             operation,
             primary: primary_weights,
             components,
-            pins,
+            primary_pins,
+            loader_base,
+            companion_pins,
         },
     ))
 }
@@ -1367,76 +2066,6 @@ pub(crate) fn checkpoint_plan_bespoke_primary_pin(
     }
 }
 
-/// The DIRECTORY form of [`checkpoint_plan_bespoke_primary_pin`], for a family whose loader opens a
-/// component directory rather than one file (Mage-Flow's `diffusers` dialect).
-///
-/// Same authority and the same refusals; the only difference is which artifact the lane is handed.
-/// The directory's own layers — the transformer weight file and its `config.json` sidecar — are
-/// consumed by the selection, so a torn artifact is caught here rather than mid-load, and the lane
-/// re-pins the fixed filenames it loads from inside the verified directory.
-pub(crate) fn checkpoint_plan_bespoke_primary_dir(
-    request: &ImageRequest,
-    settings: &Settings,
-    family: &str,
-) -> WorkerResult<Option<CheckpointPlanBespokeDir>> {
-    let Some((checkpoint_id, source, primary)) =
-        checkpoint_plan_bespoke_primary(request, settings, family)?
-    else {
-        return Ok(None);
-    };
-    match primary.weights {
-        WeightsSource::Dir(directory) => Ok(Some(CheckpointPlanBespokeDir {
-            directory,
-            pins: primary.pins,
-        })),
-        WeightsSource::File(_) => Err(WorkerError::InvalidPayload(format!(
-            "[checkpoint-plan:unsupported-operation] checkpoint {checkpoint_id:?} ({family} family) \
-             resolves to a {source:?} source, but this family's loader opens a component directory"
-        ))),
-    }
-}
-
-/// A plan-sourced component directory and the pins covering every plan layer inside it.
-///
-/// The pins matter as much as the path. A LINKED library root is an APPROVED root of the checkpoint
-/// plan store, not an app-managed root, so the lane must NOT re-pin the files it loads through
-/// `paths::pin_app_managed_model_file` — that confinement rejects every linked checkpoint by
-/// construction, which is the wrong answer rather than a safe one. The plan store is the authority
-/// that already proved these bytes: it resolved the approved root, re-checked every layer's digest,
-/// and pinned each one here.
-pub(crate) struct CheckpointPlanBespokeDir {
-    pub(crate) directory: PathBuf,
-    pub(crate) pins: Vec<gen_core::PinnedWeightsFile>,
-}
-
-impl CheckpointPlanBespokeDir {
-    /// The pin for the layer whose file name is `file_name`, or a typed refusal naming what the
-    /// directory does carry. Never falls back to pinning the path itself: a file the plan did not
-    /// record is a file the store never verified.
-    pub(crate) fn pin_named(&self, file_name: &str) -> WorkerResult<gen_core::PinnedWeightsFile> {
-        self.pins
-            .iter()
-            .find(|pin| {
-                pin.loader_path().file_name().and_then(|name| name.to_str()) == Some(file_name)
-            })
-            .cloned()
-            .ok_or_else(|| {
-                let present: Vec<String> = self
-                    .pins
-                    .iter()
-                    .filter_map(|pin| pin.loader_path().file_name())
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .collect();
-                WorkerError::InvalidPayload(format!(
-                    "[checkpoint-plan:missing-component] the compiled checkpoint's component \
-                     directory {} carries no verified {file_name:?} layer; it carries [{}]",
-                    self.directory.display(),
-                    present.join(", ")
-                ))
-            })
-    }
-}
-
 /// A plan-sourced ComfyUI tree: the backbone plus each sidecar role the lane declared it consumes.
 ///
 /// The tree families (Z-Image, Qwen-Image, FLUX.2) differ from the single-file ones in that their
@@ -1513,7 +2142,7 @@ pub(crate) fn checkpoint_plan_bespoke_tree(
     }
     let checkpoint_id = checkpoint_id.to_owned();
     let store = CheckpointPlanStore::open(&settings.data_dir);
-    let resolved = resolve_checkpoint_plan_with_progress(&store, &checkpoint_id)
+    let resolved = resolve_checkpoint_plan_with_progress(&store, &checkpoint_id, settings)
         .map_err(checkpoint_plan_refusal)?;
     checkpoint_plan_family_matches(&resolved, &checkpoint_id, family)?;
     let adapter = checkpoint_plan_adapter(family, &checkpoint_id)?;
@@ -1626,7 +2255,7 @@ pub(crate) fn checkpoint_plan_bespoke_roles(
     }
     let checkpoint_id = checkpoint_id.to_owned();
     let store = CheckpointPlanStore::open(&settings.data_dir);
-    let resolved = resolve_checkpoint_plan_with_progress(&store, &checkpoint_id)
+    let resolved = resolve_checkpoint_plan_with_progress(&store, &checkpoint_id, settings)
         .map_err(checkpoint_plan_refusal)?;
     if resolved.family() != family {
         return Err(WorkerError::InvalidPayload(format!(
@@ -1677,7 +2306,7 @@ fn checkpoint_plan_bespoke_primary(
     }
     let checkpoint_id = checkpoint_id.to_owned();
     let store = CheckpointPlanStore::open(&settings.data_dir);
-    let resolved = resolve_checkpoint_plan_with_progress(&store, &checkpoint_id)
+    let resolved = resolve_checkpoint_plan_with_progress(&store, &checkpoint_id, settings)
         .map_err(checkpoint_plan_refusal)?;
     checkpoint_plan_family_matches(&resolved, &checkpoint_id, family)?;
     let adapter = checkpoint_plan_adapter(family, &checkpoint_id)?;
@@ -1690,7 +2319,7 @@ fn checkpoint_plan_bespoke_primary(
 
 /// Optional per-request override of a u32 knob: `advanced[key]`, else the manifest entry's
 /// `[key]`. `None` means "the provider's own default", which the registry descriptor owns.
-fn checkpoint_plan_u32_override(request: &ImageRequest, key: &str) -> Option<u32> {
+fn resolved_checkpoint_plan_u32(request: &ImageRequest, key: &'static str) -> Option<u32> {
     let parse = |value: &Value| {
         value
             .as_u64()
@@ -1698,13 +2327,12 @@ fn checkpoint_plan_u32_override(request: &ImageRequest, key: &str) -> Option<u32
             .and_then(|value| u32::try_from(value).ok())
     };
     request
-        .advanced
-        .get(key)
-        .and_then(parse)
+        .advanced_i64(key)
+        .and_then(|value| u32::try_from(value).ok())
         .or_else(|| request.model_manifest_entry.get(key).and_then(parse))
 }
 
-fn checkpoint_plan_f32_override(request: &ImageRequest, key: &str) -> Option<f32> {
+fn resolved_checkpoint_plan_f32(request: &ImageRequest, key: &'static str) -> Option<f32> {
     let parse = |value: &Value| {
         value
             .as_f64()
@@ -1712,9 +2340,8 @@ fn checkpoint_plan_f32_override(request: &ImageRequest, key: &str) -> Option<f32
             .map(|value| value as f32)
     };
     request
-        .advanced
-        .get(key)
-        .and_then(parse)
+        .advanced_f64(key)
+        .map(|value| value as f32)
         .or_else(|| request.model_manifest_entry.get(key).and_then(parse))
 }
 
@@ -1725,10 +2352,20 @@ pub(super) fn checkpoint_plan_load_spec(
     sources: &PreparedCheckpointPlanSources,
     quant: Option<Quant>,
 ) -> WorkerResult<LoadSpec> {
-    let mut spec = sources.components.iter().cloned().fold(
-        LoadSpec::new(sources.primary.clone()),
-        |spec, (id, source)| spec.with_component(id, source),
-    );
+    let mut spec = sources
+        .components
+        .iter()
+        .fold(LoadSpec::new(sources.primary.clone()), |spec, component| {
+            spec.with_component(component.id.as_ref(), component.source.clone())
+        });
+    if let Some(root) = &sources.loader_base {
+        let reuse = sources
+            .adapter
+            .loader_reuse
+            .expect("prepared reused loader");
+        spec.weights = WeightsSource::Dir(root.clone());
+        spec = spec.with_checkpoint_component(reuse.component_role, sources.primary.clone());
+    }
     if let Some(quant) = quant {
         spec = spec.with_quant(quant);
     }
@@ -1737,7 +2374,17 @@ pub(super) fn checkpoint_plan_load_spec(
     // await between selection and load can retarget one of them (sc-18306).
     crate::paths::prepare_load_spec_with_file_pins(
         &mut spec,
-        sources.pins.iter().cloned(),
+        sources
+            .primary_pins
+            .iter()
+            .chain(sources.companion_pins.iter())
+            .chain(
+                sources
+                    .components
+                    .iter()
+                    .filter_map(|component| component.pin.as_ref()),
+            )
+            .cloned(),
         "Checkpoint plan source preparation failed",
     )?;
     Ok(spec)
@@ -1750,7 +2397,7 @@ fn checkpoint_plan_raw_settings(
     guidance: Option<f32>,
     quant_bits: Option<i64>,
 ) -> JsonObject {
-    let mut raw = request.advanced.clone();
+    let mut raw = request.effective_advanced_wire();
     // This route consumes pinned source layers directly, not a cache derivative. Never echo an
     // advanced-setting claim as conversion history.
     raw.remove("checkpointDerivative");
@@ -1810,7 +2457,7 @@ fn checkpoint_plan_raw_settings(
 
 /// The plan route's MLX request inputs. This skeleton serves plain text-to-image only — no
 /// references, adapters, PiD, or phases reach it (`prepare_checkpoint_plan_sources` refuses those
-/// shapes) — so this is the identity `krea_imported_memory_inputs(request, &[], None, 0)` produces
+/// shapes) — so this is the identity `krea_imported_memory_inputs(request, &[], None, 0, None)` produces
 /// for the same request, and the two lanes price the same geometry.
 #[cfg(target_os = "macos")]
 pub(super) fn checkpoint_plan_memory_inputs(
@@ -1825,7 +2472,6 @@ pub(super) fn checkpoint_plan_memory_inputs(
         count: request.count,
         mode: request.mode.clone(),
         overlay: None,
-        adapter_count: 0,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
@@ -1839,6 +2485,16 @@ pub(super) fn checkpoint_plan_memory_inputs(
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes: crate::execution_planner::request_pag_workspace_bytes(
+            request,
+            request.width,
+            request.height,
+            1,
+            resolved_checkpoint_plan_u32(request, "steps")
+                .map(|steps| steps.clamp(1, 100))
+                .unwrap_or(KREA_IMPORTED_DEFAULT_STEPS),
+            None,
+        ),
     }
 }
 
@@ -1857,13 +2513,63 @@ pub(super) fn checkpoint_plan_generation_request(request: &ImageRequest) -> Gene
     GenerationRequest {
         width: request.width,
         height: request.height,
-        steps: checkpoint_plan_u32_override(request, "steps").map(|steps| steps.clamp(1, 100)),
-        guidance: checkpoint_plan_f32_override(request, "guidanceScale"),
+        steps: resolved_checkpoint_plan_u32(request, "steps").map(|steps| steps.clamp(1, 100)),
+        guidance: resolved_checkpoint_plan_f32(request, "guidanceScale"),
         ..super::sampling::explicit_sampling_request(request)
     }
 }
 
-/// Plan-driven text-to-image: `count` renders, each its own seed, through the provider the
+/// A live request budget for a component-reusing provider's existing allocation guard. The
+/// provider computes its structural peak from the authenticated selected sources and the actual
+/// request before allocations; no source-size estimate is promoted to a measured request bound.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn checkpoint_plan_provider_memory_context(
+    contract: &gen_core::MemoryProviderContract,
+    precision: gen_core::Precision,
+    quant: Option<gen_core::Quant>,
+    width: u32,
+    height: u32,
+    budget: gen_core::MemoryBudget,
+    cache_state: gen_core::MemoryCacheState,
+) -> gen_core::MemoryRunContext {
+    let calibration = contract.calibration.as_ref();
+    gen_core::MemoryRunContext {
+        selection: gen_core::MemorySelection {
+            strategy: gen_core::MemoryStrategy::Resident,
+            parameters: Default::default(),
+            tier: gen_core::MemoryNumericTier {
+                precision,
+                quant,
+                component_precision_floors: &[],
+            },
+        },
+        optimization_authority: gen_core::MemoryOptimizationAuthority::Resident,
+        calibration_abi: calibration.map_or(0, |identity| identity.abi),
+        calibration_fingerprint: calibration
+            .map_or_else(String::new, |identity| identity.fingerprint.clone()),
+        load_shape: contract.load_shape,
+        mode: gen_core::MemoryMode::TextToImage,
+        has_reference: false,
+        use_pid: false,
+        has_phases: false,
+        geometry: gen_core::MemoryGeometry {
+            width,
+            height,
+            batch: 1,
+            frames: 1,
+            reference_count: 0,
+        },
+        reference_resources: None,
+        overlay: None,
+        budget,
+        predicted_peak_bytes: 0,
+        cache_state,
+        evidence_revision: "provider-owned-structural-request-bound".into(),
+        low_res_start: None,
+    }
+}
+
+/// Plan-driven text-to-image: `prompts × count` renders, each its own seed, through the provider the
 /// registry bound for the plan's family and source shape.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn generate_checkpoint_plan_stream(
@@ -1877,28 +2583,59 @@ pub(super) async fn generate_checkpoint_plan_stream(
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
+    let resolved_pag = super::sampling::resolve_bespoke_pag_with_capability(
+        request,
+        sources.descriptor.capabilities.pag.as_ref(),
+    )?;
     let (quant, quant_bits) =
         imported_model_quant(request, &sources.descriptor, "Checkpoint plan")?;
     let (width, height) = (request.width, request.height);
-    let prototype = checkpoint_plan_generation_request(request);
+    let mut prototype = request
+        .native_generation_request()
+        .map_err(WorkerError::InvalidPayload)?
+        .unwrap_or_else(|| checkpoint_plan_generation_request(request));
+    prototype.features.pag = resolved_pag;
+    prototype.features.nag = request
+        .resolved_nag_with_capability(
+            sources.descriptor.capabilities.nag.as_ref(),
+            prototype.guidance,
+        )
+        .map_err(WorkerError::InvalidPayload)?;
     let steps = prototype.steps;
     let guidance = prototype.guidance;
     let raw_settings = checkpoint_plan_raw_settings(request, &sources, steps, guidance, quant_bits);
     let negative_prompt = checkpoint_plan_negative_prompt(request, &sources.descriptor);
-    let work: Vec<(i64, String)> = (0..request.count as usize)
-        .map(|index| (resolve_seed(request, index), request.prompt.clone()))
+    let work: Vec<(i64, String)> = (0..request.image_count() as usize)
+        .map(|index| {
+            (
+                resolve_seed(request, index),
+                request.image_prompt(index).to_owned(),
+            )
+        })
         .collect();
     let total = work.len();
 
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let checkpoint_path_for_facts = match &sources.primary {
-        WeightsSource::File(path) => Some(path.clone()),
-        _ => None,
-    };
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let manifest_entry_for_facts = request.model_manifest_entry.clone();
+    // Primary selection pins the verified backbone before its sidecars and companions.
+    let primary_pin = sources.primary_pins.first().ok_or_else(|| {
+        WorkerError::InvalidPayload("checkpoint plan has no prepared primary backbone".into())
+    })?;
+    let checkpoint =
+        super::stream::ImportedCheckpointPublisher::new(&request.model_manifest_entry, primary_pin);
     let spec = checkpoint_plan_load_spec(&sources, quant)?;
     let engine_id = sources.descriptor.id;
+    let load_family = sources.resolved.family().to_owned();
+    let load_source = sources.source;
+    let load_operation = sources.operation;
+    let load_provider = sources.bound_provider;
+    let load_generator = move |_id: &str, spec: &LoadSpec| {
+        crate::inference_runtime::load_imported(
+            &load_family,
+            load_source,
+            load_operation,
+            load_provider,
+            spec,
+        )
+    };
 
     // Admission is the legacy Krea imported lane's, not a weaker twin (sc-20634 review).
     //
@@ -1909,9 +2646,31 @@ pub(super) async fn generate_checkpoint_plan_stream(
     // lane leaves it to the cache for exactly that reason.
     //
     // candle: the base snapshot is a companion whose `transformer/` the plan's file replaces, so
-    // the floor is the prepared-pin floor over the shared companion construction — never
-    // `admit_candle_load_spec_floor`, which prices every component value recursively and would
-    // charge the DiT twice.
+    // the cached floor adds the shared companion weights to the exact prepared file sizes.
+    // The replaced transformer stays outside the floor, and independently staged component
+    // files are validated and priced through their pins.
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let plan_backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let plan_tier = crate::payload::tier_for_bits(quant_bits, "bf16");
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        plan_backend,
+        plan_tier,
+        width,
+        height,
+        request.execution_batch(),
+        0,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
     #[cfg(target_os = "macos")]
     let memory_plan = crate::mlx_fit_gate::MlxRequestPlan::try_for_spec_and_manifest(
         engine_id,
@@ -1923,35 +2682,45 @@ pub(super) async fn generate_checkpoint_plan_stream(
     #[cfg(target_os = "macos")]
     let memory_inputs = checkpoint_plan_memory_inputs(request, engine_id, &spec);
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let cold_admission = {
-        let companions = checkpoint_plan_candle_companion_dirs(&sources, &spec)?;
-        let companion_refs = companions.iter().map(PathBuf::as_path).collect::<Vec<_>>();
-        prepare_cached_candle_base_floor(
-            &request.model,
-            "Checkpoint plan",
-            settings,
-            &spec,
-            &companion_refs,
-        )?
-    };
+    let nag_workspace =
+        crate::execution_planner::request_nag_workspace_bytes(request, width, height, 1);
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let cold_admission =
+        prepare_checkpoint_plan_candle_floor(&request.model, settings, &sources, &spec)?
+            .with_pag_workspace(nag_workspace)
+            .with_minimum(cell_minimum)
+            .with_exact_replay(exact_replay_pin)
+            .with_warning_reporter(api, settings, &job.id);
 
     let checkpoint_id = sources.checkpoint_id.clone();
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let reused_loader_context = sources
+        .loader_base
+        .is_some()
+        .then(|| (settings.gpu_id.clone(), spec.precision, spec.quantize));
+    type CompletedImage = (
+        GeneratedImage,
+        super::render::GuidanceReports,
+        gen_core::generator::ExecutionIdentity,
+    );
     let generate_one = move |model: &dyn gen_core::Generator,
                              seed: i64,
                              prompt: String,
                              memory: Option<gen_core::GenerationMemory>,
                              context: Option<&gen_core::MemoryRunContext>,
+                             _cache_state: gen_core::MemoryCacheState,
                              preview: gen_core::PreviewSink,
                              cancel: &CancelFlag,
                              on_progress: &mut dyn FnMut(Progress),
                              negative_prompt: Option<String>,
                              checkpoint_id: &str|
-          -> WorkerResult<Option<GeneratedImage>> {
+          -> WorkerResult<Option<CompletedImage>> {
         if cancel.is_cancelled() {
             return Ok(None);
         }
         let mut generation = GenerationRequest {
             prompt,
+            prompt_batch: Vec::new(),
             negative_prompt,
             width,
             height,
@@ -1964,30 +2733,70 @@ pub(super) async fn generate_checkpoint_plan_stream(
             memory,
             ..prototype.clone()
         };
+        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+        let provider_context = if context.is_none() {
+            reused_loader_context.as_ref().map(|(gpu_id, precision, quant)| {
+                let contract = model.memory_strategy_contract().ok_or_else(|| WorkerError::InvalidPayload(
+                    "A reusable checkpoint loader must publish its existing request memory contract".into()))?;
+                let raw = crate::admission::budget::probe_candle_vram_fresh_blocking(gpu_id)
+                    .map_err(|_| crate::admission::memory_probe_refusal(crate::admission::BudgetDomain::DeviceVram, "checkpoint_loader", "Checkpoint loader device memory budget unavailable"))?;
+                let bytes = |gib: f64| (gib.max(0.0) * crate::fit_gate::BYTES_PER_GIB) as u64;
+                Ok::<_, WorkerError>(checkpoint_plan_provider_memory_context(
+                    contract, *precision, *quant, width, height, gen_core::MemoryBudget {
+                        total_bytes: bytes(raw.total_gb),
+                        committed_bytes: bytes((raw.total_gb - raw.free_gb).max(0.0)),
+                        reclaimable_bytes: 0,
+                        reserved_headroom_bytes: bytes(crate::vram_gate::HEADROOM_GB).saturating_add(nag_workspace),
+                    },
+                    _cache_state,
+                ))
+            }).transpose()?
+        } else {
+            None
+        };
+        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+        let context = context.or(provider_context.as_ref());
         // The same seam every request-scoped MLX lane generates through: the selected memory
         // strategy plus its run context. On candle both are `None` and this is the plain call.
-        let output = match crate::memory_strategy::generate_with_scope(
+        let report = match crate::memory_strategy::generate_with_scope_execution_report(
             model,
             &mut generation,
             context,
             on_progress,
         ) {
-            Ok(output) => output,
+            Ok(report) => report,
+            // A poisoned process keeps its fatal class even when cancellation raced it.
+            Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
+                return Err(super::render::generation_error(
+                    &format!("Checkpoint plan {checkpoint_id:?} generation failed"),
+                    error,
+                ));
+            }
             Err(_) if cancel.is_cancelled() => return Ok(None),
             Err(error) => {
-                return Err(WorkerError::Engine(format!(
-                    "Checkpoint plan {checkpoint_id:?} generation failed: {error}"
-                )));
+                return Err(crate::generation_error(
+                    &format!("Checkpoint plan {checkpoint_id:?} generation failed"),
+                    error,
+                ));
             }
         };
-        match output {
-            GenerationOutput::Images(mut images) => {
+        let execution = report.execution;
+        let reports = super::render::GuidanceReports {
+            pag: report.generation.pag,
+            nag: report.generation.nag,
+        };
+        match report.generation.output {
+            Some(GenerationOutput::Images(mut images)) => {
                 let image = images.pop().ok_or_else(|| {
                     WorkerError::Engine(format!(
                         "Checkpoint plan {checkpoint_id:?} produced no image"
                     ))
                 })?;
-                Ok(Some((seed, image.width, image.height, image.pixels)))
+                Ok(Some((
+                    (seed, image.width, image.height, image.pixels),
+                    reports,
+                    execution,
+                )))
             }
             _ => Err(WorkerError::Engine(format!(
                 "Checkpoint plan {checkpoint_id:?} returned non-image output"
@@ -1996,12 +2805,21 @@ pub(super) async fn generate_checkpoint_plan_stream(
     };
 
     #[cfg(target_os = "macos")]
-    let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    #[cfg(target_os = "macos")]
+    let run_warning_api = api.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_settings = settings.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_job_id = job.id.clone();
+    #[cfg(target_os = "macos")]
+    let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state_using(
         job.id.clone(),
         engine_id,
         0,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         format!("Checkpoint plan {checkpoint_id:?} load failed"),
+        load_generator,
         move |model,
               initial_cache_state,
               loaded_policy,
@@ -2011,14 +2829,15 @@ pub(super) async fn generate_checkpoint_plan_stream(
               cancel| {
             let mut request_cache_state = initial_cache_state;
             let mut warm_policy = crate::execution_planner::WarmPolicyOnce::new(warm_policy);
+            let facts_tx = tx.clone();
             drive_gen_items(
                 tx,
                 work,
-                move |_index, (seed, prompt), preview, on_progress| {
+                move |index, (seed, prompt), preview, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let evaluation = crate::mlx_fit_gate::evaluate_request(
+                    let evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
                         model,
                         &memory_plan,
                         &memory_inputs,
@@ -2026,23 +2845,58 @@ pub(super) async fn generate_checkpoint_plan_stream(
                         loaded_policy.offload_policy,
                         warm_policy.take(),
                         external_committed_bytes,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
                     )?;
+                    if let Some(warning) =
+                        crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                            &evaluation,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
+                        )
+                    {
+                        crate::progress::spawn_report_memory_warning(
+                            &run_warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
                     request_cache_state = gen_core::MemoryCacheState::Warm;
                     let _request_memory_limit = evaluation
                         .process_limit_bytes
                         .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
-                    generate_one(
+                    let Some((generated, reports, execution)) = generate_one(
                         model,
                         seed,
                         prompt,
                         Some(evaluation.memory),
                         Some(&evaluation.context),
+                        evaluation.context.cache_state,
                         preview,
                         &cancel,
                         on_progress,
                         negative_prompt.clone(),
                         &checkpoint_id,
-                    )
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    let mut pag_facts = crate::JsonObject::new();
+                    pag_facts.insert(
+                        "workerExecutionReport".into(),
+                        serde_json::to_value(execution).map_err(WorkerError::Json)?,
+                    );
+                    reports.record(&mut pag_facts);
+                    if !pag_facts.is_empty() {
+                        let _ = facts_tx.blocking_send(GenEvent::ImageFacts {
+                            index,
+                            facts: pag_facts,
+                        });
+                    }
+                    checkpoint.publish(&facts_tx, model);
+                    Ok(Some(generated))
                 },
             )
         },
@@ -2051,7 +2905,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let incoming_reclaimable_weight_bytes = cold_admission.reclaimable_weight_bytes();
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let (cancel, rx, blocking) = start_cached_gen_stream_after_cold_admission(
+    let (cancel, rx, blocking) = start_cached_gen_stream_after_cold_admission_with_placement_using(
         job.id.clone(),
         engine_id,
         0,
@@ -2063,44 +2917,49 @@ pub(super) async fn generate_checkpoint_plan_stream(
                 cold_admission.admit(resident_reclaimable_weight_bytes)
             },
         ),
-        move |model, tx, cancel| {
+        load_generator,
+        move |model, cache_state, _loaded_policy, tx, cancel| {
+            let mut item_cache_state = cache_state;
             let facts_tx = tx.clone();
             drive_gen_items(
                 tx,
                 work,
-                move |_index, (seed, prompt), preview, on_progress| {
-                    let generated = generate_one(
+                move |index, (seed, prompt), preview, on_progress| {
+                    let Some((generated, reports, execution)) = generate_one(
                         model,
                         seed,
                         prompt,
                         None,
                         None,
+                        item_cache_state,
                         preview,
                         &cancel,
                         on_progress,
                         negative_prompt.clone(),
                         &checkpoint_id,
-                    )?;
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    item_cache_state = gen_core::MemoryCacheState::Warm;
+                    let mut pag_facts = crate::JsonObject::new();
+                    pag_facts.insert(
+                        "workerExecutionReport".into(),
+                        serde_json::to_value(execution).map_err(WorkerError::Json)?,
+                    );
+                    reports.record(&mut pag_facts);
+                    if !pag_facts.is_empty() {
+                        let _ = facts_tx.blocking_send(GenEvent::ImageFacts {
+                            index,
+                            facts: pag_facts,
+                        });
+                    }
                     // A plan-backed imported checkpoint reaches the same runtime handle as the
                     // bespoke imported-Krea route, so publish the handle's post-load receipt through
                     // the same event seam. The consumer applies this measured fact set to the image
                     // event that follows, replacing the honest pre-load `no-runtime-receipt` fallback.
-                    if generated.is_some() {
-                        if let Some(facts) =
-                            crate::checkpoint_weight_facts_host::runtime_checkpoint_facts(
-                                &manifest_entry_for_facts,
-                                checkpoint_path_for_facts.as_deref(),
-                                model.checkpoint_weight_facts(),
-                            )
-                        {
-                            let _ = facts_tx.blocking_send(GenEvent::CheckpointWeightFacts {
-                                facts: crate::checkpoint_weight_facts_host::facts_receipt_object(
-                                    &facts,
-                                ),
-                            });
-                        }
-                    }
-                    Ok(generated)
+                    checkpoint.publish(&facts_tx, model);
+                    Ok(Some(generated))
                 },
             )
         },

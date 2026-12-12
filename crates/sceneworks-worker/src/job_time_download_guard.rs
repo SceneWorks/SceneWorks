@@ -27,9 +27,8 @@
 //!    A gate that inherits those cfgs never fires on any required check.
 //!
 //! So the gate is plain `#[cfg(test)]` and reads source **text**. It compiles and runs on Linux with
-//! default features, on macOS, and on Windows — on every PR. Precedent is
-//! [`crate::candle_preview_wiring_tests`], which exists for the same reason, and whose comment
-//! stripper this reuses.
+//! default features, on macOS, and on Windows — on every PR, reusing [`crate::architecture_tests`]'s
+//! comment stripper.
 //!
 //! ## What it asserts
 //!
@@ -164,6 +163,9 @@ const DOWNLOAD_SITES: &[(&str, DownloadRole)] = &[
     ("model_jobs/download.rs", DownloadRole::Installer),
     ("model_jobs/convert.rs", DownloadRole::Installer),
     ("model_jobs/import.rs", DownloadRole::Installer),
+    // SW-6058: the user-requested RefMod download import (explicit HF files or a URL) — an
+    // installer like `lora_import`, fetching small reference latents, never model weights.
+    ("refmod_import_jobs.rs", DownloadRole::Installer),
     // -- Job-time: the population epic 17625 is migrating. Only ever shrinks. --------------------
     // Video/image tier fetches via `model_jobs::ensure_hf_files_cached` at generation time.
     // F17/F93 partitions the former image base into these four actual callers/definitions.
@@ -263,6 +265,8 @@ enum CacheRole {
     /// Every entry here is either a job-time destination epic 17625 is migrating, or a read-only
     /// legacy root kept so an existing install keeps working without re-downloading (AC10).
     Weights,
+    /// A second read of a legacy weight root already listed above. It adds no install/write site.
+    ReadOnlyAlias,
     /// The sanctioned destination: the app-managed Hugging Face hub cache
     /// (`<data_dir>/cache/huggingface/hub`), which the Model Manager installs into.
     HfCache,
@@ -293,20 +297,6 @@ enum CacheRole {
 /// day one appears, this list has to say so out loud.
 const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
     // ---- crates/sceneworks-worker/src ---------------------------------------------------------
-    // Test-support private HF-layout source library; only generated synthetic fixture bytes.
-    (
-        "worker",
-        "minimax_h3_import_fixture.rs",
-        "fixture-hub",
-        CacheRole::HfCache,
-    ),
-    // Regenerable synthetic component headers/configuration used to populate that private library.
-    (
-        "worker",
-        "minimax_h3_import_fixture.rs",
-        "synthetic-component-staging",
-        CacheRole::Scratch,
-    ),
     // Prepared control-training datasets, regenerated from the source images.
     (
         "worker",
@@ -347,6 +337,13 @@ const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
         "core",
         "model_artifacts/provenance.rs",
         "minimax-h3-shared",
+        CacheRole::Scratch,
+    ),
+    // JSON metadata cache of verified external model source fingerprints (never model weights; SW-F397).
+    (
+        "core",
+        "verified_source_cache.rs",
+        "verified-sources",
         CacheRole::Scratch,
     ),
     // ControlNet weights, one destination per family (sc-17628…sc-17631 migrate these).
@@ -469,6 +466,57 @@ const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
         "depth-anything-v2",
         CacheRole::Weights,
     ),
+    // Portable source selection reads these existing legacy roots before a loader runs. The
+    // underlying weight destinations above remain the only installers; this file never writes
+    // under `<data_dir>/cache`. The assertion below requires every alias to match one of them.
+    (
+        "worker",
+        "portable_aux_sources.rs",
+        "depth-anything-v2",
+        CacheRole::ReadOnlyAlias,
+    ),
+    (
+        "worker",
+        "portable_aux_sources.rs",
+        "instantid-controlnet",
+        CacheRole::ReadOnlyAlias,
+    ),
+    (
+        "worker",
+        "portable_aux_sources.rs",
+        "instantid-mlx",
+        CacheRole::ReadOnlyAlias,
+    ),
+    (
+        "worker",
+        "portable_aux_sources.rs",
+        "instantid-openpose",
+        CacheRole::ReadOnlyAlias,
+    ),
+    (
+        "worker",
+        "portable_aux_sources.rs",
+        "ipadapter-flux",
+        CacheRole::ReadOnlyAlias,
+    ),
+    (
+        "worker",
+        "portable_aux_sources.rs",
+        "ipadapter-sdxl",
+        CacheRole::ReadOnlyAlias,
+    ),
+    (
+        "worker",
+        "portable_aux_sources.rs",
+        "pulid-flux",
+        CacheRole::ReadOnlyAlias,
+    ),
+    (
+        "worker",
+        "portable_aux_sources.rs",
+        "pulid-flux-mlx",
+        CacheRole::ReadOnlyAlias,
+    ),
     // Legacy read-only roots the person/pose analyzers still consult so a pre-migration install
     // keeps working without re-downloading (AC10). Paired with a `models/<same>` root at each site.
     (
@@ -530,6 +578,14 @@ const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
         CacheRole::Upload,
     ),
     ("worker", "pose_jobs.rs", "pose-uploads", CacheRole::Upload),
+    // SW-6058: a RefMod download import's staged files (user-requested RefMod latents, not model
+    // weights), removed once each is published or refused; the startup sweep reclaims leftovers.
+    (
+        "core",
+        "refmod/publish.rs",
+        "refmod-downloads",
+        CacheRole::Upload,
+    ),
     // Rendered pose-detection previews, regenerated from the source image.
     ("worker", "pose_jobs.rs", "pose_detect", CacheRole::Scratch),
     // Proven weight-seal SHA-256 digests (sc-26610); deleting one costs a re-hash, never a download.
@@ -588,6 +644,21 @@ const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
     ),
     // The jobs database.
     ("rust-api", "server.rs", "jobs.db", CacheRole::Runtime),
+    // Trusted pinned-file ledgers: small JSON records of upstream (path, size, sha256) per pinned
+    // revision, so admission can verify an installed source offline. Never weight bytes.
+    (
+        "rust-api",
+        "portable_admission.rs",
+        "trusted-pinned-files",
+        CacheRole::Runtime,
+    ),
+    // Ownership-aware sweep of staged originals and derived image-analysis diagnostic PNGs.
+    (
+        "rust-api",
+        "image_ai_analysis.rs",
+        "image-ai-analysis",
+        CacheRole::Scratch,
+    ),
     // Upload-sweep helpers that forward a subdir parameter.
     (
         "rust-api",
@@ -610,8 +681,29 @@ const CACHE_DESTINATIONS: &[(&str, &str, &str, CacheRole)] = &[
         CacheRole::Parameterized,
     ),
     // ---- crates/sceneworks-core/src -----------------------------------------------------------
+    // Test-support private HF-layout source library; only generated synthetic fixture bytes.
+    (
+        "core",
+        "minimax_h3_import_fixture.rs",
+        "fixture-hub",
+        CacheRole::HfCache,
+    ),
+    // Regenerable synthetic component headers/configuration used to populate that private library.
+    (
+        "core",
+        "minimax_h3_import_fixture.rs",
+        "synthetic-component-staging",
+        CacheRole::Scratch,
+    ),
     // Constructs `<data_dir>/cache` itself; no destination inside it.
     ("core", "app_paths.rs", "<cache-root>", CacheRole::CacheRoot),
+    // Private image-analysis attachments: staged originals and derived diagnostic PNGs.
+    (
+        "core",
+        "image_ai_analysis.rs",
+        "image-ai-analysis",
+        CacheRole::Scratch,
+    ),
     // The app-managed Hugging Face hub cache — the destination epic 17625 migrates everything ONTO.
     ("core", "hf_home.rs", "huggingface", CacheRole::HfCache),
     (
@@ -668,6 +760,7 @@ const PARAMETERIZED_CACHE_HELPERS: &[(&str, usize)] = &[
     // Shared API staging and its ordered-image wrapper retain the subdir at argument index 2.
     ("stage_upload", 2),
     ("stage_image_sources", 2),
+    ("sweep_stale_upload_entries", 1),
     ("sweep_stale_uploads", 1),
     ("sweep_stale_uploads_cancellable", 1),
     ("sweep_stale_uploads_retaining", 1),
@@ -755,6 +848,10 @@ const NON_WEIGHT_FETCHERS: &[&str] = &[
     // Verifies an installed receipt against pinned upstream content. Returns only SHA-256 text;
     // no remote bytes or caller-chosen filesystem destination can reach a generation lane.
     "huggingface_file_content_sha256",
+    // Resolves a Hub branch or tag to its immutable commit SHA (the revision API's `sha` field) so a
+    // RefMod import records and downloads exactly that commit (SW-6062). Returns only the SHA
+    // text; it writes nothing and fetches no file content.
+    "resolve_hf_commit",
     // `HfSnapshot::resolve` — an `impl` method that pages the HF *file listing* API for a repo. It
     // returns metadata (names, sizes, SHAs) and writes nothing; a caller still needs a real primitive
     // to turn that listing into bytes on disk. It also needs a `reqwest::Client` handed to it, which
@@ -797,11 +894,20 @@ const SCANNED_CRATES: &[(&str, &str, &str, usize)] = &[
 
 /// Workspace members deliberately NOT scanned, as `(path, why)`.
 ///
-/// Empty, and [`scanned_crates_cover_the_workspace`] keeps it honest: a crate added to
+/// [`scanned_crates_cover_the_workspace`] keeps this explicit: a crate added to
 /// `[workspace] members` must either be scanned or be excluded here on purpose. Without that tie a
 /// brand-new crate can hold a brand-new `<data_dir>/cache` weight destination and never be looked
 /// at — which is the same "hand-maintained list nobody validates" failure the primitive list had.
-const UNSCANNED_WORKSPACE_MEMBERS: &[(&str, &str)] = &[];
+const UNSCANNED_WORKSPACE_MEMBERS: &[(&str, &str)] = &[
+    (
+        "crates/sceneworks-options",
+        "Portable declarations and pure JSON predicates, depending only on serde/serde_json in production. No settings, filesystem, network or job-execution API exposes the app data dir; reclassify if that boundary changes.",
+    ),
+    (
+        "crates/sceneworks-options-wasm",
+        "Browser-only JSON/WASM wrapper over sceneworks-options, depending on serde_json and wasm-bindgen. No filesystem, settings or job-execution API exposes the app data dir; reclassify if that boundary changes.",
+    ),
+];
 
 /// The externally-visible, network-reaching surface of every [`HTTP_CLIENT_FILES`] member **other
 /// than `downloads.rs`**, as `(file, fn name, what it does)`.
@@ -1972,7 +2078,11 @@ fn download_wrappers(files: &[SourceFile]) -> BTreeMap<String, String> {
 ///
 /// Every reqwest request terminates in `.send()`; `reqwest::get` is the one-shot free function. A
 /// body that contains neither cannot itself put bytes on the wire.
-const NETWORK_TERMINALS: &[&str] = &[".send()", "reqwest::get("];
+const NETWORK_TERMINALS: &[&str] = &[
+    ".send()",
+    "reqwest::get(",
+    "sceneworks_core::public_source_fetch::fetch_public_source_url_bytes",
+];
 
 /// Markers for "this expression obtains an HTTP client of its own".
 const HTTP_CLIENT_CONSTRUCTORS: &[&str] = &[
@@ -1980,6 +2090,8 @@ const HTTP_CLIENT_CONSTRUCTORS: &[&str] = &[
     "reqwest::Client::builder",
     "reqwest::ClientBuilder",
     "reqwest::blocking",
+    "sceneworks_core::public_source_fetch::build_pinned_source_url_client",
+    "sceneworks_core::public_source_fetch::bounded_public_source_url_client_with_resolver",
 ];
 
 /// Every externally-visible `fn` in `downloads.rs` whose body transitively reaches an outbound HTTP
@@ -2977,6 +3089,24 @@ fn cache_destinations_match_the_allow_list() {
         CACHE_DESTINATIONS.len(),
         "CACHE_DESTINATIONS has a duplicate (crate, file, subdir) entry"
     );
+    for ((label, file, subdir), role) in &allowed {
+        if *role == CacheRole::ReadOnlyAlias {
+            assert_eq!(
+                (label.as_str(), file.as_str()),
+                ("worker", "portable_aux_sources.rs")
+            );
+            assert!(
+                allowed
+                    .iter()
+                    .any(|((_, other_file, other_subdir), other_role)| {
+                        *other_role == CacheRole::Weights
+                            && other_file != file
+                            && other_subdir == subdir
+                    }),
+                "a read-only cache alias must point to an already recorded weight root: {subdir}"
+            );
+        }
+    }
 
     let added = unregistered_cache_destinations(&found, &allowed);
     let removed: Vec<String> = allowed
@@ -3029,25 +3159,30 @@ fn synthetic_fixture_cache_roles_do_not_authorize_new_destinations() {
             (((*label).into(), (*rel).into(), (*subdir).into()), *role)
         })
         .collect();
-    for (file, subdir, role) in [
+    for (crate_label, file, subdir, role) in [
         (
+            "core",
             "minimax_h3_import_fixture.rs",
             "fixture-hub",
             Some(CacheRole::HfCache),
         ),
         (
+            "core",
             "minimax_h3_import_fixture.rs",
             "synthetic-component-staging",
             Some(CacheRole::Scratch),
         ),
         (
+            "worker",
             "video_jobs/minimax_h3_import_tests.rs",
             "source-library",
             None,
         ),
     ] {
         assert_eq!(
-            allowed.get(&("worker".into(), file.into(), subdir.into())).copied(),
+            allowed
+                .get(&(crate_label.into(), file.into(), subdir.into()))
+                .copied(),
             role,
             "fixture role or test-only absence is exact, not permission for arbitrary generated weight caches"
         );
@@ -3067,13 +3202,7 @@ fn synthetic_fixture_cache_roles_do_not_authorize_new_destinations() {
     );
     let found = discovered
         .into_iter()
-        .map(|subdir| {
-            (
-                "worker".into(),
-                "minimax_h3_import_fixture.rs".into(),
-                subdir,
-            )
-        })
+        .map(|subdir| ("core".into(), "minimax_h3_import_fixture.rs".into(), subdir))
         .collect();
     let rejected = unregistered_cache_destinations(&found, &allowed);
     assert_eq!(

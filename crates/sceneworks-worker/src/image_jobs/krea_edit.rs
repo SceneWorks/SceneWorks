@@ -7,7 +7,7 @@ use super::conditioning::load_reference_image;
 use super::conditioning::resolve_text_style_gain;
 use super::events::consume_gen_events;
 use super::flux2::build_edit_conditioning;
-use super::flux2::fit_edit_references;
+use super::geometry::fit_edit_references;
 use super::load_spec::attach_manifest_text_encoder;
 use super::load_spec::attach_selected_decoder;
 use super::load_spec::load_spec;
@@ -33,13 +33,11 @@ use super::ImageRequest;
 use super::Progress;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 // ---------------------------------------------------------------------------
 // Krea 2 image-edit (macOS, epic 10871): the Kontext-style dual-conditioned edit
 // surface. Routed here from `ImageRoute::KreaEdit` — an `edit_image` job on
@@ -105,35 +103,6 @@ pub(super) fn krea_edit_available(request: &ImageRequest, settings: &Settings) -
         && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
 }
 
-/// Flat telemetry for a Krea edit generation (parity with `flux2_edit_raw_settings`).
-fn krea_edit_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    quant_bits: Option<i64>,
-    guidance: Option<f32>,
-    reference_count: usize,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert(
-        "guidanceScale".to_owned(),
-        guidance.map(|value| json!(value)).unwrap_or(Value::Null),
-    );
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
-    raw.insert(
-        "editEngine".to_owned(),
-        Value::String(krea_edit_engine_id(&request.model).to_owned()),
-    );
-    raw.insert("referenceCount".to_owned(), json!(reference_count));
-    raw
-}
-
 /// Generate one Krea edit image conditioned on `conditioning` (the source `Reference`). Full-CFG: passes
 /// the negative prompt + `guidance`. The `krea_2_edit` generator routes the `Reference` to the Kontext
 /// edit entrypoint. Mirrors [`flux2_edit_generate_one`].
@@ -155,7 +124,7 @@ pub(super) fn krea_edit_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>)> {
+) -> WorkerResult<super::render::GuidedPixels> {
     let mut request = GenerationRequest {
         prompt: prompt.to_owned(),
         negative_prompt,
@@ -165,27 +134,35 @@ pub(super) fn krea_edit_generate_one(
         seed: Some(seed as u64),
         steps: Some(steps),
         guidance,
-        use_pid,
         conditioning,
-        text_style_gain,
         memory: Some(memory_evaluation.memory),
         preview,
         cancel: cancel.clone(),
         ..sampling_controls.clone()
     };
-    let output = crate::memory_strategy::generate_with_scope(
+    if use_pid {
+        request.features.pid = Some(gen_core::PidParams::enabled());
+    }
+    if let Some(gain) = text_style_gain {
+        request.extensions.krea_mut().text_style_gain = Some(gain);
+    }
+    let report = crate::memory_strategy::generate_with_scope_report(
         generator,
         &mut request,
         Some(&memory_evaluation.context),
         on_progress,
     )
-    .map_err(|error| WorkerError::Engine(format!("Krea edit generation failed: {error}")))?;
-    match output {
-        GenerationOutput::Images(mut images) => {
+    .map_err(|error| crate::generation_error("Krea edit generation failed", error))?;
+    let reports = super::render::GuidanceReports {
+        pag: report.pag,
+        nag: report.nag,
+    };
+    match report.output {
+        Some(GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("Krea edit generator produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels))
+            Ok((image.width, image.height, image.pixels, reports))
         }
         _ => Err(WorkerError::Engine(
             "Krea edit generator returned non-image output".to_owned(),
@@ -208,7 +185,7 @@ pub(super) async fn generate_krea_edit_stream(
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
-    let sampling_controls = super::sampling::explicit_sampling_request(request);
+    let _ = super::sampling::resolve_bespoke_pag(request)?;
     let model = mlx_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an MLX-backed model".to_owned()))?;
     let weights_dir = resolve_weights_dir(request, settings)?
@@ -229,6 +206,15 @@ pub(super) async fn generate_krea_edit_stream(
     let (quant, quant_bits) = resolve_quant(request, Some(&weights_dir));
     let steps = resolve_steps(request, &model);
     let guidance = resolve_guidance(request, &model);
+    let engine_id = krea_edit_engine_id(&request.model);
+    let descriptor = crate::inference_runtime::media().generator_descriptor(engine_id);
+    let mut sampling_controls = super::sampling::explicit_sampling_request(request);
+    sampling_controls.features.nag = request
+        .resolved_nag_with_capability(
+            descriptor.and_then(|d| d.capabilities.nag.as_ref()),
+            guidance,
+        )
+        .map_err(WorkerError::InvalidPayload)?;
     let negative_prompt = resolve_negative_prompt(request, &model);
     let adapters = resolve_adapters(request, settings)?;
     let pid_weights = resolve_pid_weights(request, &settings.data_dir, &request.model)?;
@@ -280,12 +266,18 @@ pub(super) async fn generate_krea_edit_stream(
         .map(|index| (resolve_seed(request, index), request.prompt.clone()))
         .collect();
     let total = work.len();
-    let raw_settings =
-        krea_edit_raw_settings(request, &repo, steps, quant_bits, guidance, reference_count);
+    let raw_settings = super::sampling::edit_raw_settings(
+        request,
+        &repo,
+        steps,
+        guidance,
+        Some(quant_bits),
+        engine_id,
+        Some(reference_count),
+    );
 
     let adapter_count = adapters.len();
     // Raw → `krea_2_edit` (full-CFG); Turbo → `krea_2_turbo_edit` (CFG-free distilled, sc-11640).
-    let engine_id = krea_edit_engine_id(&request.model);
     #[cfg(target_os = "macos")]
     let load_quant = mlx_load_quant_for_resolved_artifact(engine_id, quant);
     #[cfg(not(target_os = "macos"))]
@@ -338,7 +330,6 @@ pub(super) async fn generate_krea_edit_stream(
         count: request.count,
         mode: request.mode.clone(),
         overlay: (adapter_count > 0).then(|| format!("adapters:{adapter_count}")),
-        adapter_count,
         has_reference: true,
         reference_count: u32::try_from(reference_count).unwrap_or(u32::MAX),
         use_pid,
@@ -346,15 +337,47 @@ pub(super) async fn generate_krea_edit_stream(
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes: crate::execution_planner::pag_workspace_bytes(
+            width,
+            height,
+            1,
+            steps,
+            model.descriptor.capabilities.pag.as_ref(),
+            sampling_controls.features.pag.as_ref(),
+        )
+        .saturating_add(crate::execution_planner::request_nag_workspace_bytes(
+            request, width, height, 1,
+        )),
     };
     // Krea "text style" tap-reweight gain (sc-12009) — self-gates on `ui.textStyleGain` (Krea only),
     // applied to the edit lane's POSITIVE grounded context by the engine (inference sc-12009).
     let text_style_gain = resolve_text_style_gain(request);
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let tier_label = memory_plan.tier_label();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        tier_label,
+        width,
+        height,
+        1,
+        sources.len() as u32,
+        overlay_bytes,
+        "edit_image",
+        exact_replay_pin.is_some(),
+    );
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         engine_id,
         adapter_count,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         format!("{engine_id} load failed"),
         move |generator,
               cache_state,
@@ -368,14 +391,15 @@ pub(super) async fn generate_krea_edit_stream(
             // item. Hand the real proposal to the first evaluation and an inert one to the rest, so a
             // multi-image job settles exactly one decision and emits exactly one event.
             let mut warm_policy = crate::execution_planner::WarmPolicyOnce::new(warm_policy);
+            let facts_tx = tx.clone();
             drive_gen_items(
                 tx,
                 work,
-                move |_index, (seed, prompt), preview, on_progress| {
+                move |index, (seed, prompt), preview, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request(
+                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
                         generator,
                         &memory_plan,
                         &memory_inputs,
@@ -383,13 +407,30 @@ pub(super) async fn generate_krea_edit_stream(
                         loaded_policy.offload_policy,
                         warm_policy.take(),
                         external_committed_bytes,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
                     )?;
+                    if let Some(warning) =
+                        crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                            &memory_evaluation,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
+                        )
+                    {
+                        crate::progress::spawn_report_memory_warning(
+                            &run_warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
                     request_cache_state = gen_core::MemoryCacheState::Warm;
                     let _request_memory_limit = memory_evaluation
                         .process_limit_bytes
                         .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
                     let conditioning = build_edit_conditioning(&sources);
-                    let (out_w, out_h, pixels) = krea_edit_generate_one(
+                    let (out_w, out_h, pixels, reports) = krea_edit_generate_one(
                         generator,
                         &sampling_controls,
                         &prompt,
@@ -407,6 +448,12 @@ pub(super) async fn generate_krea_edit_stream(
                         &cancel,
                         on_progress,
                     )?;
+                    let mut facts = crate::JsonObject::new();
+                    reports.record(&mut facts);
+                    if !facts.is_empty() {
+                        let _ = facts_tx
+                            .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
+                    }
                     Ok(Some((seed, out_w, out_h, pixels)))
                 },
             )

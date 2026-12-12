@@ -1,3 +1,4 @@
+import { portableFeedbackBlocks } from "../portableFeedbackState.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CharacterAngleSet,
@@ -18,14 +19,109 @@ import { extractFamilies } from "../presetUtils.js";
 import { loadStudioSettings, useStudioSettingsWriter } from "../hooks/useStudioSettings.js";
 import { useAppContext } from "../context/AppContext.js";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
-import { angleModelUsable, downloadOffersFor, poseModelUsable } from "../modelEligibility.js";
-import { DEFAULT_MAC_CAPABILITIES, macAvailableModels } from "../macGating.js";
+import {
+  DEFAULT_CAPABILITIES,
+  angleModelUsable,
+  availableModels,
+  downloadOffersFor,
+  poseModelUsable,
+} from "../modelEligibility.js";
+import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { usePageLeaveGuard } from "../hooks/usePageLeaveGuard.js";
+import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { CHARACTER_OPTION_REGISTRY } from "../optionPanels/characterSchema.js";
+import {
+  createCharacterBuilderRenderer,
+  createStructuredRendererRegistry,
+} from "../optionPanels/structuredRenderers.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { characterStudioHelp } from "./characterStudio.help.js";
+import { applyBuiltPrompt } from "./promptBuilder/returnPrompt.js";
+import { usePromptBuilderLaunch, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
+import { isPromptBatchResult, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
 
 const characterTypes = [
   ["person", "Person"],
   ["creature", "Creature"],
   ["object", "Object"],
 ];
+
+function CharacterIdentityBuilder({
+  draft,
+  setDraft,
+  saveCharacter,
+  handleArchiveSelected,
+  onSendImage,
+  onSendVideo,
+  selectedCharacter,
+  testLookId,
+  approvedReferences,
+}) {
+  const identityItems = [
+    {
+      id: "character.name",
+      skipPredicate: true,
+      binding: {
+        value: draft.name,
+        onChange: (value) => setDraft((item) => ({ ...item, name: value })),
+      },
+    },
+    {
+      id: "character.type",
+      skipPredicate: true,
+      binding: {
+        value: draft.type,
+        onChange: (value) => setDraft((item) => ({ ...item, type: value })),
+        options: characterTypes.map(([value, label]) => ({ value, label })),
+      },
+    },
+  ];
+  return (
+    <form className="character-editor" onSubmit={saveCharacter}>
+      <div className="section-heading">
+        <p className="eyebrow">Identity</p>
+        <h2>Name, type &amp; notes</h2>
+      </div>
+      <GeneratedOptionPanel
+        className="control-grid"
+        items={identityItems}
+        registry={CHARACTER_OPTION_REGISTRY}
+      />
+      <GeneratedOptionControl
+        binding={{
+          className: "prompt-field",
+          value: draft.description,
+          onChange: (value) => setDraft((item) => ({ ...item, description: value })),
+        }}
+        spec={CHARACTER_OPTION_REGISTRY.require("character.description")}
+      />
+      <div className="detail-actions">
+        <button className="primary-action" type="submit">
+          Save
+        </button>
+        <button className="secondary-action" onClick={handleArchiveSelected} type="button">
+          Archive
+        </button>
+        <button
+          className="secondary-action"
+          onClick={() => onSendImage(selectedCharacter, testLookId || null, approvedReferences[0]?.assetId ?? null)}
+          type="button"
+        >
+          Image
+        </button>
+        <button className="secondary-action" onClick={() => onSendVideo(selectedCharacter, testLookId || null)} type="button">
+          Video
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const CHARACTER_STUDIO_RENDERERS = createStructuredRendererRegistry({
+  characterBuilder: createCharacterBuilderRenderer(CharacterIdentityBuilder),
+});
 
 // Tab information architecture (epic 2293): the single stacked column is grouped
 // into five focused workspaces. Order is also the keyboard nav order.
@@ -129,6 +225,7 @@ export function CharacterStudio() {
   const {
     activeProject,
     assets,
+    backgroundCharacterBatch,
     characters,
     createCharacter,
     updateCharacter,
@@ -156,6 +253,7 @@ export function CharacterStudio() {
     setActiveView,
     deleteAsset,
     purgeAsset,
+    purgeAssets,
     imageModels,
     models = [],
     modelCatalogStatus = "ready",
@@ -170,13 +268,20 @@ export function CharacterStudio() {
     trainingDatasetsProjectId,
     createTrainingDataset,
     openDatasetInLibrary,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     preferencesHydrated,
+    openPromptBuilder,
+    releasePromptBuilder,
+    studioLaunch,
   } = useAppContext();
   const latestAssets = latestImageAssets;
-  // Mac UI gating (sc-3486): hide torch-only models from the angle/pose/test pickers.
+  // SW-7473: every positive-prompt box here (Test, Angles, Poses) opens the full-window Prompt
+  // Builder through this one launcher; the studio stays mounted underneath, and unmounting it
+  // closes the builder it opened.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
+  // Served platform availability: hide models blocked on the active backend.
   const macImageModels = useMemo(
-    () => macAvailableModels(imageModels, macCapabilities),
+    () => availableModels(imageModels, macCapabilities),
     [imageModels, macCapabilities],
   );
   const onPreview = setPreviewAsset;
@@ -220,12 +325,19 @@ export function CharacterStudio() {
   const [testLookId, setTestLookId] = useState("");
   const [testCount, setTestCount] = useState(4);
   const [testResolution, setTestResolution] = useState("1024x1024");
+  const [testWidth, testHeight] = testResolution.split("x").map(Number);
+  const testRequest = {
+    prompt: testPrompt, model: testModel, count: Number(testCount),
+    width: testWidth, height: testHeight, lookId: testLookId || null,
+  };
   const [creatingDataset, setCreatingDataset] = useState(false);
   // Archived-characters view (sc-6066). Archived characters aren't in the active
   // `characters` roster (it's fetched without them), so this view lazily fetches
   // them on open and offers a Restore action. Lives here so an archive/restore can
   // refresh it.
-  const [archivedOpen, setArchivedOpen] = useState(false);
+  // Back from Help returns with the archived list as it was (E4).
+  const restoredArchived = useRestoredSubView(characterStudioHelp, "archived");
+  const [archivedOpen, setArchivedOpen] = useState(restoredArchived === "open");
   const [archivedCharacters, setArchivedCharacters] = useState([]);
   const [archivedLoading, setArchivedLoading] = useState(false);
   const [archivedError, setArchivedError] = useState("");
@@ -239,10 +351,44 @@ export function CharacterStudio() {
   const [activeTab, setActiveTab] = useState(() =>
     CHARACTER_TAB_IDS.includes(savedSettings.activeTab) ? savedSettings.activeTab : DEFAULT_CHARACTER_TAB,
   );
+  const testFeedback = usePortableFeedback(
+    "characterTest", testRequest, null, Boolean(selectedCharacterId && activeTab === "test"),
+  );
+  const testRefusal = testFeedback?.state === "invalid" ? testFeedback.refusal : null;
   // Gated on ui-preferences hydration (sc-15425): this writer had no gate because the tab is
   // not catalog-derived, but it still must not persist the DEFAULT tab over a stored one during
   // the window before the durable copy has arrived.
   useStudioSettingsWriter("character", activeProject?.id ?? null, { activeTab }, preferencesHydrated);
+  // SW-7479 (E18): Batch Roulette from the Test tab queues one test job per prompt with the tab's
+  // model, look, count and size. The server gives a test job no negative prompt, so the entries'
+  // negative phrases are not used. The render cap counts every image (prompts × count).
+  const testBatch = usePromptBatchRun({
+    controller: backgroundCharacterBatch,
+    activeProject,
+    settledKey: testModel,
+    portable: testFeedback,
+    origin: "Test",
+    prepare: ({ prompts }) => {
+      if (!selectedCharacter) return { error: "select a character first." };
+      const characterId = selectedCharacter.id;
+      const requests = prompts.map((entry) => ({ ...testRequest, prompt: entry.prompt.trim() }));
+      return {
+        requests,
+        renders: requests.length * Math.max(1, Number(testCount) || 1),
+        createJob: (payload) => createCharacterTestJob(characterId, payload, { openQueue: false }),
+        fallbackError: "Could not start the character test job.",
+        kind: "characterTest",
+      };
+    },
+  });
+  // SW-7473: the main-navigation entry's return targets the Test tab's prompt and model. The Test
+  // tab has no negative prompt box, so the result's negative phrases are not used (SW-7474).
+  usePromptBuilderStudioLaunch(studioLaunch, "Characters", ({ model: launchModel, result }) => {
+    setActiveTab("test");
+    if (launchModel) setTestModel(launchModel);
+    if (isPromptBatchResult(result)) return testBatch.queue(result);
+    setTestPrompt((current) => applyBuiltPrompt(current, result.prompt, result.mode, result.format));
+  });
   const tabRefs = useRef({});
   const activeTabIndex = CHARACTER_TABS.findIndex(([id]) => id === activeTab);
   // Roving-tabindex keyboard nav, matching the TrainingStudio tablist: arrows wrap,
@@ -274,6 +420,12 @@ export function CharacterStudio() {
   );
   const selectedCharacter = characters.find((item) => item.id === selectedCharacterId) ?? characters[0] ?? null;
   const approvedReferences = selectedCharacter?.approvedReferences ?? [];
+  // The help icon opens the section for the open archived list, else the active tab (SW-7501).
+  // The tabs show only once a character is selected. LikenessCompare reports `likeness`.
+  useHelpSubView(characterStudioHelp, {
+    archived: activeProject && archivedOpen ? "open" : null,
+    tab: selectedCharacter ? activeTab : null,
+  });
   // sc-2022: datasets the dataset backend reports as owned by this character,
   // and the character's own images (same match the Dataset editor's Character
   // tab uses) that a new dataset would be seeded from.
@@ -335,8 +487,8 @@ export function CharacterStudio() {
     [macImageModels],
   );
   const poseModels = useMemo(
-    () => macImageModels.filter((item) => item.ui?.poseLibrary),
-    [macImageModels],
+    () => macImageModels.filter((item) => poseModelUsable(item, macCapabilities)),
+    [macImageModels, macCapabilities],
   );
   // Default selection: the first registered backbone (manifest order keeps
   // InstantID first so the existing strict tier remains the default).
@@ -359,6 +511,16 @@ export function CharacterStudio() {
   // The last server snapshot we actually pushed into the drafts ({ id, draft,
   // loraEdits }). Lets the effect tell a clean draft from a dirty one on a bump.
   const lastSeededRef = useRef(null);
+  usePageLeaveGuard(() => {
+    const seed = lastSeededRef.current;
+    const dirty = seed
+      ? !draftsEqual(draft, seed.draft) || !loraEditsEqual(loraEdits, seed.loraEdits)
+      : Boolean(draft.name || draft.description);
+    if (!dirty && !lookDraft.name && !lookDraft.description && !referenceAssetIds.length && !loraId) return true;
+    return appConfirm({ title: "Leave Character Studio?",
+      message: "Your unsaved character, look, reference, or LoRA changes will be discarded.",
+      confirmLabel: "Discard", cancelLabel: "Keep editing", tone: "danger" });
+  });
 
   // Seed the editable draft / LoRA edits from the selected character. A genuine
   // identity change (different id) always loads fresh. An `updatedAt` bump on the
@@ -623,18 +785,10 @@ export function CharacterStudio() {
 
   async function submitTest(event) {
     event.preventDefault();
-    if (!selectedCharacter) {
+    if (!selectedCharacter || portableFeedbackBlocks(testFeedback)) {
       return;
     }
-    const [width, height] = testResolution.split("x").map((value) => Number(value));
-    await createCharacterTestJob(selectedCharacter.id, {
-      prompt: testPrompt,
-      model: testModel,
-      count: Number(testCount),
-      width,
-      height,
-      lookId: testLookId || null,
-    });
+    await createCharacterTestJob(selectedCharacter.id, testRequest);
   }
 
   return (
@@ -658,7 +812,10 @@ export function CharacterStudio() {
 
       <div className="character-layout">
         {!selectedCharacter ? (
-          <div className="empty-panel">No characters yet — use “New character” to start.</div>
+          <div className="empty-panel">
+            No characters yet — use “New character” to start.{" "}
+            <HelpLink anchor="choosing-a-character" topic="characters" />
+          </div>
         ) : (
           <section className="character-detail">
             <div className="mode-tabs character-tabs" role="tablist" aria-label="Character workspace">
@@ -695,53 +852,23 @@ export function CharacterStudio() {
               id="character-panel-character"
               role="tabpanel"
             >
-              <form className="character-editor" onSubmit={saveCharacter}>
-                <div className="section-heading">
-                  <p className="eyebrow">Identity</p>
-                  <h2>Name, type &amp; notes</h2>
-                </div>
-                <div className="control-grid">
-                  <label>
-                    Name
-                    <input onChange={(event) => setDraft((item) => ({ ...item, name: event.target.value }))} value={draft.name} />
-                  </label>
-                  <label>
-                    Type
-                    <select onChange={(event) => setDraft((item) => ({ ...item, type: event.target.value }))} value={draft.type}>
-                      {characterTypes.map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <label className="prompt-field">
-                  Notes
-                  <textarea
-                    onChange={(event) => setDraft((item) => ({ ...item, description: event.target.value }))}
-                    value={draft.description}
-                  />
-                </label>
-                <div className="detail-actions">
-                  <button className="primary-action" type="submit">
-                    Save
-                  </button>
-                  <button className="secondary-action" onClick={handleArchiveSelected} type="button">
-                    Archive
-                  </button>
-                  <button
-                    className="secondary-action"
-                    onClick={() => onSendImage(selectedCharacter, testLookId || null, approvedReferences[0]?.assetId ?? null)}
-                    type="button"
-                  >
-                    Image
-                  </button>
-                  <button className="secondary-action" onClick={() => onSendVideo(selectedCharacter, testLookId || null)} type="button">
-                    Video
-                  </button>
-                </div>
-              </form>
+              <GeneratedOptionControl
+                binding={{
+                  builderProps: {
+                    draft,
+                    setDraft,
+                    saveCharacter,
+                    handleArchiveSelected,
+                    onSendImage,
+                    onSendVideo,
+                    selectedCharacter,
+                    testLookId,
+                    approvedReferences,
+                  },
+                }}
+                customRenderers={CHARACTER_STUDIO_RENDERERS}
+                spec={CHARACTER_OPTION_REGISTRY.require("character.builder")}
+              />
               <div className="guidance-strip">
                 <strong>Reference identity</strong>
                 <span>Approve a reference image, then use Generate variations (or the Image button) to create new images that keep this character's appearance with Kolors IP-Adapter. LoRA conditioning activates in a later runtime slice.</span>
@@ -797,6 +924,7 @@ export function CharacterStudio() {
               role="tabpanel"
             >
               <CharacterAssets
+                active={activeTab === "assets"}
                 addCharacterReference={addCharacterReference}
                 approvedReferences={approvedReferences}
                 assets={assets}
@@ -806,6 +934,7 @@ export function CharacterStudio() {
                 onPreview={onPreview}
                 projectId={activeProject?.id}
                 purgeAsset={purgeAsset}
+                purgeAssets={purgeAssets}
                 selectedCharacter={selectedCharacter}
                 updateAssetStatus={updateAssetStatus}
               />
@@ -833,7 +962,12 @@ export function CharacterStudio() {
                 ready={angleModels.length > 0}
                 initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
                 title="Angle Set needs an angle-capable model"
-                description="Generating character angle sets needs a model like InstantID (RealVisXL). Download one to get started."
+                description={
+                  <>
+                    Generating character angle sets needs a model like InstantID (RealVisXL). Download one to get
+                    started. <HelpLink anchor="angles" topic="characters" />
+                  </>
+                }
                 offers={angleOffers}
                 downloadJobs={modelDownloadJobs}
                 onDownload={createModelDownloadJob}
@@ -854,6 +988,9 @@ export function CharacterStudio() {
                 imageLocalJobs={imageLocalJobs}
                 importAsset={importAsset}
                 latestAssets={latestAssets}
+                activeProject={activeProject}
+                batchController={backgroundCharacterBatch}
+                launchPromptBuilder={launchPromptBuilder}
                 loras={loras}
                 onCancel={onCancelCharacterJob}
                 onDuplicate={onDuplicateCharacterJob}
@@ -878,7 +1015,12 @@ export function CharacterStudio() {
                 ready={poseModels.length > 0}
                 initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
                 title="Pose Library needs a pose-capable model"
-                description="Generating character poses needs a model like InstantID (RealVisXL). Download one to get started."
+                description={
+                  <>
+                    Generating character poses needs a model like InstantID (RealVisXL). Download one to get
+                    started. <HelpLink anchor="poses" topic="characters" />
+                  </>
+                }
                 offers={poseOffers}
                 downloadJobs={modelDownloadJobs}
                 onDownload={createModelDownloadJob}
@@ -897,6 +1039,9 @@ export function CharacterStudio() {
                 imageLocalJobs={imageLocalJobs}
                 importAsset={importAsset}
                 latestAssets={latestAssets}
+                activeProject={activeProject}
+                batchController={backgroundCharacterBatch}
+                launchPromptBuilder={launchPromptBuilder}
                 loras={loras}
                 onCancel={onCancelCharacterJob}
                 onDuplicate={onDuplicateCharacterJob}
@@ -920,6 +1065,8 @@ export function CharacterStudio() {
               role="tabpanel"
             >
               <CharacterTest
+                launchPromptBuilder={launchPromptBuilder}
+                promptBatch={testBatch}
                 addCharacterReference={addCharacterReference}
                 createCharacterTestJob={createCharacterTestJob}
                 createModelDownloadJob={createModelDownloadJob}
@@ -928,6 +1075,7 @@ export function CharacterStudio() {
                 latestAssets={latestAssets}
                 onPreview={onPreview}
                 purgeAsset={purgeAsset}
+                purgeAssets={purgeAssets}
                 selectedCharacter={selectedCharacter}
                 setTestCount={setTestCount}
                 setTestLookId={setTestLookId}
@@ -940,6 +1088,8 @@ export function CharacterStudio() {
                 testModel={testModel}
                 testPrompt={testPrompt}
                 testResolution={testResolution}
+                testRefusal={testRefusal}
+                testFeedback={testFeedback}
                 updateAssetStatus={updateAssetStatus}
               />
             </div>

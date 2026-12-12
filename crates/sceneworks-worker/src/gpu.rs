@@ -12,8 +12,35 @@ fn extend_capabilities_unique(
     }
 }
 
+/// Parse a comma-separated GPU id selector (e.g. `"0,1"` for TP=2) into trimmed non-empty ids.
+pub(crate) fn parse_gpu_id_list(gpu_id: &str) -> Vec<&str> {
+    gpu_id
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+/// Primary single GPU id from a selector (returns `"0"` for `"0,1"` and `gpu_id` for `"0"`).
+pub(crate) fn primary_gpu_id(gpu_id: &str) -> &str {
+    parse_gpu_id_list(gpu_id)
+        .into_iter()
+        .next()
+        .unwrap_or(gpu_id)
+}
+
+/// Return the two explicit GPU ids when `gpu_id` names a distinct 2-GPU pair (e.g. `"0,1"`).
+pub(crate) fn explicit_tp2_gpu_pair(gpu_id: &str) -> Option<(&str, &str)> {
+    let ids = parse_gpu_id_list(gpu_id);
+    if ids.len() >= 2 && ids[0] != ids[1] {
+        Some((ids[0], ids[1]))
+    } else {
+        None
+    }
+}
+
 pub(crate) async fn discover_gpu(settings: &Settings, health: &GpuHealth) -> DiscoveredGpu {
-    let requested_gpu_id = settings.gpu_id.as_str();
+    let requested_gpu_id = primary_gpu_id(settings.gpu_id.as_str());
     if is_cpu_worker(requested_gpu_id) {
         return cpu_gpu();
     }
@@ -234,6 +261,13 @@ pub(crate) fn with_candle_capabilities(
             // A job-type capability (the depth task is not a registry modality), advertised
             // explicitly like smart-select.
             extend_capabilities_unique(&mut gpu.capabilities, [WorkerCapability::ImageDepth]);
+            // DLSS 5 (SW-F396): only when the desktop shell's setup check passed for THIS GPU. The
+            // card floor is checked again here so the spawn environment alone can't advertise it.
+            if compute_cap.is_some_and(|cap| cap >= sceneworks_core::dlss5::MIN_COMPUTE_CAP)
+                && crate::dlss5_jobs::Dlss5Tool::for_gpu(&gpu.id).is_some()
+            {
+                extend_capabilities_unique(&mut gpu.capabilities, [WorkerCapability::ImageDlss5]);
+            }
             // DWPose whole-body pose detection (sc-5496, epic 5482): the off-Mac sibling of the macOS
             // `ort`/CoreML path (sc-3487) — the same RTMW detector via `pose_jobs::run_pose_detect_job`
             // with the CUDA execution provider, serving `pose_detect` for the Pose Library "create from
@@ -285,6 +319,15 @@ pub(crate) fn with_candle_capabilities(
                     INT8_CONVROT_CAPABILITY.to_owned(),
                 ));
             }
+            // Krea 2 W4A8 eligibility marker (SW-6135, feature SW-F287). Same shape as `int8_convrot`:
+            // advertised ONLY when this candle (CUDA) worker's GPU clears the sm_80 floor of the int8
+            // `mma.sync` tensor-core instruction the fused W4A8 GEMM issues (the inference loader
+            // refuses the tier below it too, typed). The web picker shows the `w4a8` tier only when a
+            // live worker advertises this.
+            if compute_cap_meets_w4a8(compute_cap) {
+                gpu.capabilities
+                    .push(WorkerCapability::Unknown(W4A8_CAPABILITY.to_owned()));
+            }
             // NVFP4 tier eligibility marker (sc-11042, epic 11037). Advertised ONLY when this candle
             // worker's GPU clears the sm_120 consumer-Blackwell floor (the FP4 tensor cores the
             // cuBLASLt NVFP4 GEMM needs). Exactly the `int8_convrot` shape above: bundling the candle
@@ -299,6 +342,11 @@ pub(crate) fn with_candle_capabilities(
                 gpu.capabilities
                     .push(WorkerCapability::Unknown(NVFP4_CAPABILITY.to_owned()));
             }
+            extend_capabilities_unique(
+                &mut gpu.capabilities,
+                ideogram46_worker_tiers(compute_cap)
+                    .map(|marker| WorkerCapability::Unknown(marker.to_owned())),
+            );
             // FLUX 3 publisher FP8R eligibility marker (sc-26241): the linked provider advertises
             // `Quant::Fp8Rowwise` AND the GPU clears its sm_89 floor (the inference
             // `DitFormat::check_device` rule). The scheduler requires it for an FP8R job, so a
@@ -512,12 +560,13 @@ const INT8_CONVROT_MIN_COMPUTE_CAP: f32 = 8.9;
 /// worker as ConvRot-ineligible. Cheap, bounded (3s) subprocess, matching [`query_nvidia_gpus`]; the
 /// `compute_cap` query field is a stable nvidia-smi column (driver R495+, well below any CUDA-12 box).
 pub(crate) async fn nvidia_compute_cap(gpu_id: &str) -> Option<f32> {
-    if gpu_id.trim().is_empty() || gpu_id == "auto" || gpu_id == "cpu" {
+    let primary = primary_gpu_id(gpu_id);
+    if primary.is_empty() || primary == "auto" || primary == "cpu" {
         return None;
     }
     let mut command = Command::new("nvidia-smi");
     command
-        .arg(format!("--id={gpu_id}"))
+        .arg(format!("--id={primary}"))
         .args(["--query-gpu=compute_cap", "--format=csv,noheader,nounits"]);
     let output = run_bounded_command(command, Duration::from_secs(3))
         .await
@@ -550,6 +599,23 @@ pub(crate) fn compute_cap_meets_int8_convrot(cap: Option<f32>) -> bool {
     cap.is_some_and(|c| c >= INT8_CONVROT_MIN_COMPUTE_CAP)
 }
 
+/// The advertised marker capability meaning "this candle worker can run the Krea 2 W4A8 tier"
+/// (SW-6135). Mirrors [`INT8_CONVROT_CAPABILITY`]: the candle (CUDA) lane plus a GPU compute
+/// capability >= [`W4A8_MIN_COMPUTE_CAP`]. Its name is the tier key itself.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) const W4A8_CAPABILITY: &str = sceneworks_core::image_request::W4A8_QUANT_TIER;
+
+/// The W4A8 tier's compute-capability floor: **8.0** (Ampere `sm_80`), the first architecture with
+/// the int8 `mma.sync.m16n8k32` tensor-core instruction — the inference `W4A8_COMPUTE_CAP_FLOOR`.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) const W4A8_MIN_COMPUTE_CAP: f32 = 8.0;
+
+/// Whether a probed compute cap clears the W4A8 sm_80 floor. `None` (no probe) ⇒ ineligible.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) fn compute_cap_meets_w4a8(cap: Option<f32>) -> bool {
+    cap.is_some_and(|c| c >= W4A8_MIN_COMPUTE_CAP)
+}
+
 /// The advertised marker capability meaning "this candle worker can run the NVFP4 tier" (sc-11042,
 /// epic 11037). Mirrors [`INT8_CONVROT_CAPABILITY`]: it bundles the candle lane (only pushed under
 /// `backend_candle_enabled` in [`with_candle_capabilities`]) AND a GPU compute capability >= 12.0
@@ -557,7 +623,7 @@ pub(crate) fn compute_cap_meets_int8_convrot(cap: Option<f32>) -> bool {
 /// surfaces it on the worker snapshot and the web picker (`quantTier.js`) shows the `nvfp4` tier only
 /// when a registered worker advertises it, so an ineligible host hides the tier gracefully.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(crate) const NVFP4_CAPABILITY: &str = "nvfp4";
+pub(crate) const NVFP4_CAPABILITY: &str = sceneworks_core::contracts::NVFP4_WORKER_CAPABILITY;
 
 /// The minimum NVIDIA compute capability the NVFP4 tier requires: **12.0** (consumer Blackwell
 /// sm_120 — RTX PRO 6000 / RTX 50-series), the hardware epic 11037 targets and validates on.
@@ -601,6 +667,25 @@ pub(crate) fn fp8r_worker_eligible(cap: Option<f32>) -> bool {
                 .supported_quants
                 .contains(&gen_core::Quant::Fp8Rowwise)
         })
+}
+
+/// Ideogram's publisher formats need both catalog components, the linked CUDA provider, and a
+/// device that supports the format's kernels. Memory fit is evaluated separately per request.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) fn ideogram46_worker_tiers(cap: Option<f32>) -> impl Iterator<Item = &'static str> {
+    use crate::image_jobs::ideogram46::snapshot_row;
+    use sceneworks_core::image_request::ideogram46::{CANDLE_FORMATS, ID};
+
+    let linked = crate::engines::mlx_model(ID).is_some_and(|model| model.backend() == "candle");
+    CANDLE_FORMATS
+        .iter()
+        .filter(move |&&(tier, _, floor)| {
+            linked
+                && cap.is_some_and(|value| value >= floor)
+                && snapshot_row(tier, false).is_some()
+                && snapshot_row(tier, true).is_some()
+        })
+        .map(|&(_, marker, _)| marker)
 }
 
 /// Process-wide cache of the selected GPU's startup compute-cap probe, published by [`discover_gpu`].
@@ -675,15 +760,34 @@ pub(crate) fn parse_f64(value: &str) -> Option<f64> {
 const GPU_UTILIZATION_CACHE_AGE: Duration = Duration::from_secs(1);
 type GpuUtilizationCache =
     tokio::sync::Mutex<HashMap<String, (Instant, Option<WorkerUtilizationSnapshot>)>>;
+static GPU_UTILIZATION_CACHE: std::sync::OnceLock<GpuUtilizationCache> = std::sync::OnceLock::new();
+
+fn gpu_utilization_cache() -> &'static GpuUtilizationCache {
+    GPU_UTILIZATION_CACHE.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()))
+}
+
+/// Forget a pre-eviction snapshot so admission reads the memory the next job can actually use.
+#[cfg(any(native_lane, test))]
+pub(crate) async fn invalidate_gpu_utilization(gpu_id: &str) {
+    if let Some(cache) = GPU_UTILIZATION_CACHE.get() {
+        cache.lock().await.remove(gpu_id);
+    }
+}
+
+/// Drop the cached 1-second `nvidia-smi` heartbeat reading for `gpu_id` so the next admission
+/// probe after a cache eviction queries fresh driver free memory (`SW-7060`).
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) async fn invalidate_gpu_utilization_cache(gpu_id: &str) {
+    invalidate_gpu_utilization(gpu_id).await;
+}
 
 pub(crate) async fn gpu_utilization(gpu_id: &str) -> Option<WorkerUtilizationSnapshot> {
     if is_cpu_worker(gpu_id) {
         return None;
     }
-    static CACHE: std::sync::OnceLock<GpuUtilizationCache> = std::sync::OnceLock::new();
     cached_gpu_utilization_with(
         gpu_id,
-        CACHE.get_or_init(|| tokio::sync::Mutex::new(HashMap::new())),
+        gpu_utilization_cache(),
         GPU_UTILIZATION_CACHE_AGE,
         |gpu_id| async move { query_gpu_utilization(&gpu_id).await },
     )
@@ -698,11 +802,15 @@ async fn query_gpu_utilization(gpu_id: &str) -> Option<WorkerUtilizationSnapshot
     if gpu_id == "mlx" {
         return query_mlx_utilization().await;
     }
-    query_nvidia_gpus()
-        .await
-        .into_iter()
-        .find(|gpu| gpu.id == gpu_id)
-        .and_then(|gpu| gpu.utilization)
+    let primary = primary_gpu_id(gpu_id);
+    let gpus = query_nvidia_gpus().await;
+    if primary.is_empty() || primary == "auto" {
+        gpus.into_iter().next().and_then(|gpu| gpu.utilization)
+    } else {
+        gpus.into_iter()
+            .find(|gpu| gpu.id == primary)
+            .and_then(|gpu| gpu.utilization)
+    }
 }
 
 pub(crate) async fn cached_gpu_utilization_with<F, Fut>(
@@ -757,6 +865,31 @@ pub(crate) async fn nvidia_vram_budget_gb(gpu_id: &str) -> Option<crate::vram_ga
     })
 }
 
+/// Async fresh NVIDIA VRAM budget probe bypassing [`gpu_utilization`]'s 1-second heartbeat cache
+/// (`SW-7060`). Callers that run immediately after a preflight cache eviction use this so
+/// follow-up strategy selection observes actual post-evict free VRAM rather than a stale
+/// pre-eviction reading.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) async fn nvidia_vram_budget_gb_fresh(
+    gpu_id: &str,
+) -> Option<crate::vram_gate::VramBudget> {
+    if gpu_id == "cpu" {
+        return None;
+    }
+    let snapshot = query_gpu_utilization(gpu_id).await;
+    gpu_utilization_cache()
+        .lock()
+        .await
+        .insert(gpu_id.to_owned(), (Instant::now(), snapshot.clone()));
+    let snapshot = snapshot?;
+    let total_mb = snapshot.memory_total_mb?;
+    let free_mb = snapshot.memory_free_mb?;
+    Some(crate::vram_gate::VramBudget {
+        free_gb: free_mb as f64 / 1024.0,
+        total_gb: total_mb as f64 / 1024.0,
+    })
+}
+
 /// Fresh, bounded NVIDIA budget probe for the serialized generator-cache cold-load transaction.
 ///
 /// The cache worker is a dedicated OS thread, not a Tokio executor thread. Building a private
@@ -783,13 +916,120 @@ pub(crate) fn nvidia_vram_budget_gb_fresh_blocking(
     })
 }
 
+/// Fresh per-GPU VRAM budgets for a 2-GPU Candle/CUDA tensor-parallel pair (`SW-7362` / `SW-7363`).
+///
+/// Respects `CUDA_VISIBLE_DEVICES` and maps strictly to the two physical cards that correspond to
+/// logical CUDA ordinals `0` and `1` (the exact devices `candle-llm::device::select_cuda_devices(2)`
+/// opens). Returns `None` when fewer than two distinct CUDA GPUs are visible to this process, when
+/// `gpu_id == "cpu"`, or when an explicit pair does not match logical ordinals `0` and `1`.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) async fn nvidia_tp2_pair_budgets_fresh(
+    gpu_id: &str,
+) -> Option<[crate::fit_gate::VramBudget; 2]> {
+    if is_cpu_worker(gpu_id) {
+        return None;
+    }
+    let gpus = query_nvidia_gpus().await;
+    let visible_env = std::env::var("CUDA_VISIBLE_DEVICES").ok();
+    let [(free0, total0), (free1, total1)] =
+        select_tp2_pair_budgets_for_visible(gpu_id, &gpus, visible_env.as_deref())?;
+    Some([
+        crate::fit_gate::VramBudget {
+            free_gb: free0,
+            total_gb: total0,
+        },
+        crate::fit_gate::VramBudget {
+            free_gb: free1,
+            total_gb: total1,
+        },
+    ])
+}
+
+/// Filter and order `nvidia-smi` GPUs into the logical CUDA ordinal order visible to this process
+/// under `CUDA_VISIBLE_DEVICES`.
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn visible_nvidia_gpus<'a>(
+    gpus: &'a [DiscoveredGpu],
+    cuda_visible_devices: Option<&str>,
+) -> Vec<&'a DiscoveredGpu> {
+    let Some(raw) = cuda_visible_devices else {
+        return gpus.iter().collect();
+    };
+    let tokens: Vec<&str> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|tok| !tok.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let mut visible = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if token == "-1"
+            || token.eq_ignore_ascii_case("none")
+            || token.eq_ignore_ascii_case("nodevfiles")
+        {
+            return Vec::new();
+        }
+        if let Some(gpu) = gpus.iter().find(|g| g.id == token) {
+            if !visible
+                .iter()
+                .any(|seen: &&DiscoveredGpu| seen.id == gpu.id)
+            {
+                visible.push(gpu);
+            }
+        }
+    }
+    visible
+}
+
+/// Returns `[(free_gb, total_gb); 2]` for the two physical cards backing logical CUDA ordinals `0`
+/// and `1` (the exact devices `candle-llm::device::select_cuda_devices(2)` opens).
+#[cfg_attr(
+    not(all(not(target_os = "macos"), feature = "backend-candle")),
+    allow(dead_code)
+)]
+pub(crate) fn select_tp2_pair_budgets_for_visible(
+    gpu_id: &str,
+    gpus: &[DiscoveredGpu],
+    cuda_visible_devices: Option<&str>,
+) -> Option<[(f64, f64); 2]> {
+    let budget_of = |gpu: &DiscoveredGpu| -> Option<(f64, f64)> {
+        let util = gpu.utilization.as_ref()?;
+        Some((
+            util.memory_free_mb? as f64 / 1024.0,
+            util.memory_total_mb? as f64 / 1024.0,
+        ))
+    };
+    let visible = visible_nvidia_gpus(gpus, cuda_visible_devices);
+    if visible.len() < 2 {
+        return None;
+    }
+    let g0 = visible[0];
+    let g1 = visible[1];
+    if let Some((a, b)) = explicit_tp2_gpu_pair(gpu_id) {
+        let matches_physical = (g0.id == a && g1.id == b) || (g0.id == b && g1.id == a);
+        let matches_logical = (a == "0" && b == "1") || (a == "1" && b == "0");
+        if !matches_physical && !matches_logical {
+            return None;
+        }
+    }
+    // Always preserve logical CUDA ordinal order `[0, 1]` so callers crediting a resident TP=1
+    // refiner on logical GPU 0 (and matching `candle-llm::device::select_cuda_devices(2)`) credit
+    // the exact card holding that model even when `CUDA_VISIBLE_DEVICES` reorders physical indices.
+    Some([budget_of(g0)?, budget_of(g1)?])
+}
+
 /// Apple-Silicon unified-memory + GPU-load snapshot for the `mlx` worker, shaped
 /// like the nvidia path. Total = the machine's unified RAM (`sysctl hw.memsize`).
-/// Used = **system-wide** memory pressure from `vm_stat` (App + Wired + Compressed,
-/// the same figure Activity Monitor shows as "Memory Used") — on unified memory the
-/// GPU draws from this whole pool, so the IOAccelerator "In use system memory" stat
-/// (GPU-resident only) badly under-reports it (it stays ~5-7% while the machine is
-/// half-full). Load = IOKit's `IOAccelerator` "Device Utilization %" (`ioreg`,
+/// Used = **system-wide** memory pressure from `vm_stat` and the kernel's pageable internal
+/// page count (App + Wired + Compressed, the same figure Activity Monitor shows as
+/// "Memory Used") — on unified memory the GPU draws from this whole pool, so the
+/// IOAccelerator "In use system memory" stat (GPU-resident only) badly under-reports
+/// it (it stays ~5-7% while the machine is half-full). Load = IOKit's `IOAccelerator` "Device Utilization %" (`ioreg`,
 /// unprivileged). Returns `None` only when no probe yields anything.
 #[cfg(target_os = "macos")]
 pub(crate) async fn query_mlx_utilization() -> Option<WorkerUtilizationSnapshot> {
@@ -797,9 +1037,13 @@ pub(crate) async fn query_mlx_utilization() -> Option<WorkerUtilizationSnapshot>
     // per-probe timeouts (sysctl 2s + vm_stat 2s + ioreg 3s) could stack to ~7s of latency on a hung
     // machine and push a heartbeat past the sweep budget; `join!` bounds the wait to the slowest
     // single probe (~3s) instead (sc-8928).
-    let (total_mb, used_mb, gpu_load_percent) =
-        tokio::join!(sysctl_memsize_mb(), vm_stat_used_mb(), ioreg_gpu_load(),);
-    mlx_utilization_from(total_mb, used_mb, gpu_load_percent)
+    let (total_mb, used_bytes, gpu_load_percent) =
+        tokio::join!(sysctl_memsize_mb(), vm_stat_used_bytes(), ioreg_gpu_load(),);
+    mlx_utilization_from(
+        total_mb,
+        used_bytes.map(|bytes| bytes >> 20),
+        gpu_load_percent,
+    )
 }
 
 #[cfg(target_os = "macos")]
@@ -895,6 +1139,7 @@ async fn sysctl_memsize_mb() -> Option<u64> {
 /// then no-ops rather than blocking a possibly-fine job). This helper is macOS-only because its sole
 /// caller is the MLX FLUX.2 edit path; the native Candle lane applies its own device-memory policy.
 #[cfg(target_os = "macos")]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) async fn total_unified_memory_gb() -> Option<f64> {
     sysctl_memsize_mb().await.map(|mb| mb as f64 / 1024.0)
 }
@@ -970,15 +1215,46 @@ async fn ioreg_gpu_load() -> Option<f64> {
         .map(|value| *value as f64)
 }
 
-/// System-wide used memory (MB) from `vm_stat`, i.e. Activity Monitor's
-/// "Memory Used" = App Memory + Wired + Compressed. Returns `None` when the
-/// page size or the required counters can't be read.
+/// System-wide used memory (bytes), i.e. Activity Monitor's "Memory Used" = App
+/// Memory + Wired + Compressed. App Memory comes from the kernel's
+/// `vm.page_pageable_internal_count`; wired, compressor, purgeable and the page size
+/// come from `vm_stat`. Returns `None` when either probe or a required counter fails.
 #[cfg(target_os = "macos")]
-async fn vm_stat_used_mb() -> Option<u64> {
-    let output = run_bounded_command(Command::new("vm_stat"), Duration::from_secs(2))
-        .await
+async fn vm_stat_used_bytes() -> Option<u64> {
+    let mut sysctl = Command::new("sysctl");
+    sysctl.args(["-n", "vm.page_pageable_internal_count"]);
+    // Boxed: the two bounded-command futures joined inline would enlarge every future that
+    // awaits this probe (the utility-job dispatcher included) and overflowed a 2 MiB test stack.
+    let (vm_stat, internal) = Box::pin(async {
+        tokio::join!(
+            run_bounded_command(Command::new("vm_stat"), Duration::from_secs(2)),
+            run_bounded_command(sysctl, Duration::from_secs(2)),
+        )
+    })
+    .await;
+    let pageable_internal_pages = String::from_utf8_lossy(&internal.ok()?.stdout)
+        .trim()
+        .parse::<u64>()
         .ok()?;
-    system_used_mb_from_vm_stat(&String::from_utf8_lossy(&output.stdout))
+    system_used_bytes_from_vm_stat(
+        &String::from_utf8_lossy(&vm_stat.ok()?.stdout),
+        pageable_internal_pages,
+    )
+}
+
+/// Physical capacity still available for a new request, including reclaimable file cache.
+#[cfg(target_os = "macos")]
+pub(crate) async fn available_unified_memory_bytes() -> Option<u64> {
+    let used = vm_stat_used_bytes().await?;
+    available_unified_memory_from_used(total_unified_memory_bytes()?, used)
+}
+
+/// Physical memory minus system-wide used memory. `None` when the used reading exceeds
+/// physical memory: that reading is inconsistent, and admission reports it as a typed
+/// unavailable host-RAM budget rather than a zero or wrapped budget.
+#[cfg(target_os = "macos")]
+pub(crate) fn available_unified_memory_from_used(total: u64, used: u64) -> Option<u64> {
+    total.checked_sub(used)
 }
 
 /// The page size (bytes) from the `vm_stat` header `(page size of N bytes)`.
@@ -1009,21 +1285,29 @@ fn parse_vm_stat_counts(output: &str) -> BTreeMap<String, u64> {
     counts
 }
 
-/// Compute Activity Monitor's "Memory Used" (App + Wired + Compressed) in MB from
-/// raw `vm_stat` output. App Memory = anonymous pages minus the purgeable (cache)
-/// pages that can be reclaimed. `None` if the page size or any required counter is
-/// absent.
+/// Compute Activity Monitor's "Memory Used" (App + Wired + Compressed) in bytes from
+/// raw `vm_stat` output and the kernel's pageable internal (anonymous) page count.
+/// App Memory = pageable internal pages minus the purgeable (cache) pages that can be
+/// reclaimed. `vm_stat`'s own "Anonymous pages" line is deliberately ignored: on
+/// macOS 27 it can exceed physical memory under load (8.64M pages on an 8.39M-page
+/// Mac, while `vm.page_pageable_internal_count` read 5.14M and Activity Monitor
+/// agreed with the latter, SW-7512). `None` if the page size or any required counter
+/// is absent.
 #[cfg(target_os = "macos")]
-fn system_used_mb_from_vm_stat(output: &str) -> Option<u64> {
+pub(crate) fn system_used_bytes_from_vm_stat(
+    output: &str,
+    pageable_internal_pages: u64,
+) -> Option<u64> {
     let page_size = parse_vm_stat_page_size(output)?;
     let counts = parse_vm_stat_counts(output);
-    let anonymous = counts.get("Anonymous pages").copied()?;
     let wired = counts.get("Pages wired down").copied()?;
     let compressed = counts.get("Pages occupied by compressor").copied()?;
     let purgeable = counts.get("Pages purgeable").copied().unwrap_or(0);
-    let app_pages = anonymous.saturating_sub(purgeable);
-    let used_pages = app_pages + wired + compressed;
-    Some(used_pages.saturating_mul(page_size) / (1024 * 1024))
+    let app_pages = pageable_internal_pages.saturating_sub(purgeable);
+    app_pages
+        .checked_add(wired)?
+        .checked_add(compressed)?
+        .checked_mul(page_size)
 }
 
 /// Build the snapshot from the unified-memory total, system-wide used memory, and
@@ -1242,28 +1526,7 @@ pub(crate) fn fallback_gpu(gpu_id: &str) -> DiscoveredGpu {
     }
 }
 
-// Preserve the existing trim/"0" parser and all legacy truthy values. The one
-// explicit preparation scope is narrower, never a way to enable GPU work.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum UtilityJobScope {
-    Disabled,
-    All,
-    ModelDownload,
-}
-
-pub(crate) fn utility_job_scope(value: Option<&str>) -> UtilityJobScope {
-    match value.map(str::trim) {
-        Some("0") => UtilityJobScope::Disabled,
-        Some("model_download") => UtilityJobScope::ModelDownload,
-        _ => UtilityJobScope::All,
-    }
-}
-
-// Settings and the API's in-process override already trim/default the id. Keep
-// the exact CPU identity used by discovery and utilization (not case-folding).
-pub(crate) fn is_cpu_worker(gpu_id: &str) -> bool {
-    gpu_id == "cpu"
-}
+pub(crate) use sceneworks_core::worker_scope::{is_cpu_worker, utility_job_scope, UtilityJobScope};
 
 pub(crate) fn worker_capabilities_for_scope(
     gpu: &DiscoveredGpu,
@@ -1300,6 +1563,9 @@ pub(crate) fn worker_capabilities_with_utility(
             WorkerCapability::ModelImport,
             WorkerCapability::ModelConvert,
             WorkerCapability::LoraImport,
+            // SW-6058: portable RefMod download import — fetch, validate with the inference
+            // reader and publish; no model loads, so it runs on the CPU utility lane.
+            WorkerCapability::RefModImport,
             // Explicit built-in LoRA download (sc-5944): fetches the catalog LoRA's HF
             // repo/file into the shared HF cache, same as model_download.
             WorkerCapability::LoraDownload,
@@ -1372,6 +1638,21 @@ Pages stored in compressor:                  3915548.
 Pages occupied by compressor:                2483449.
 ";
 
+    // Trimmed `vm_stat` output from a loaded macOS 27.0.1 Mac with 8,388,608 physical pages.
+    const MACOS27_LOADED_VM_STAT_SAMPLE: &str =
+        "Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                   345690.
+Pages active:                                3066332.
+Pages inactive:                              6548014.
+Pages speculative:                             22181.
+Pages wired down:                             819290.
+Pages purgeable:                               40067.
+File-backed pages:                            995858.
+Anonymous pages:                             8640669.
+Pages stored in compressor:                  1998241.
+Pages occupied by compressor:                1002015.
+";
+
     #[test]
     fn ioreg_parser_extracts_load_and_skips_string_values() {
         let stats = parse_ioreg_accelerator_stats(IOREG_SAMPLE);
@@ -1401,18 +1682,48 @@ Pages occupied by compressor:                2483449.
 
     #[test]
     fn vm_stat_used_is_app_plus_wired_plus_compressed() {
-        let used = system_used_mb_from_vm_stat(VM_STAT_SAMPLE).expect("used computed");
-        // App (anonymous - purgeable) + wired + compressed, in 16 KB pages.
-        let expected = (3_033_035u64 - 18_353 + 1_655_232 + 2_483_449) * 16_384 / (1024 * 1024);
+        let used =
+            system_used_bytes_from_vm_stat(VM_STAT_SAMPLE, 3_033_035).expect("used computed");
+        // App (pageable internal - purgeable) + wired + compressed, in 16 KB pages.
+        let expected = (3_033_035u64 - 18_353 + 1_655_232 + 2_483_449) * 16_384;
         assert_eq!(used, expected);
         // ~109 GB on this sample — system-wide, not the ~few-GB GPU-resident figure.
-        assert!(used > 100_000, "expected system-wide used, got {used} MB");
+        assert!(
+            used > 100_000 << 20,
+            "expected system-wide used, got {used} bytes"
+        );
     }
 
     #[test]
     fn vm_stat_used_is_none_without_required_counters() {
-        assert!(system_used_mb_from_vm_stat("Pages free: 10.\n").is_none());
-        assert!(system_used_mb_from_vm_stat("garbage").is_none());
+        assert!(system_used_bytes_from_vm_stat("Pages free: 10.\n", 1).is_none());
+        assert!(system_used_bytes_from_vm_stat("garbage", 1).is_none());
+    }
+
+    /// SW-7512: recorded on a loaded 128 GiB M5 Max under macOS 27.0.1. `vm_stat`'s
+    /// "Anonymous pages" (8,640,669) exceeds the 8,388,608 physical pages, so the old
+    /// anonymous-based figure (170.8 GB) underflowed `physical - used`. The kernel's
+    /// `vm.page_pageable_internal_count` read 5,143,848 at the same moment, and
+    /// Activity Monitor's Memory Used agreed with the figure built from it.
+    #[test]
+    fn vm_stat_used_ignores_anonymous_pages_that_exceed_physical_memory() {
+        const PHYSICAL: u64 = 137_438_953_472;
+        let used = system_used_bytes_from_vm_stat(MACOS27_LOADED_VM_STAT_SAMPLE, 5_143_848)
+            .expect("used computed");
+        assert_eq!(used, (5_143_848u64 - 40_067 + 819_290 + 1_002_015) * 16_384);
+        assert!(used < PHYSICAL);
+        let old_anonymous_based = (8_640_669u64 - 40_067 + 819_290 + 1_002_015) * 16_384;
+        assert!(old_anonymous_based > PHYSICAL);
+
+        assert_eq!(
+            available_unified_memory_from_used(PHYSICAL, used),
+            Some(PHYSICAL - used)
+        );
+        // An inconsistent reading above physical memory is unavailable, never wrapped.
+        assert_eq!(
+            available_unified_memory_from_used(PHYSICAL, old_anonymous_based),
+            None
+        );
     }
 
     #[test]
@@ -1549,13 +1860,15 @@ mod bounded_probe_tests {
         let pid = dir.path().join("pid");
         let command = fake_probe(&pid);
         let job = tokio::spawn(run_bounded_command(command, Duration::from_secs(30)));
+        // The shell creates the file before it writes the pid.
+        let written = || std::fs::read_to_string(&pid).is_ok_and(|text| text.ends_with('\n'));
         for _ in 0..100 {
-            if pid.exists() {
+            if written() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert!(pid.exists());
+        assert!(written());
         job.abort();
         assert!(job.await.unwrap_err().is_cancelled());
         assert_reaped(&pid).await;
@@ -1593,5 +1906,42 @@ mod bounded_probe_tests {
                 .stdout,
             b"137438953472"
         );
+    }
+}
+
+#[cfg(test)]
+mod utilization_eviction_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn eviction_invalidates_the_old_budget_and_preserves_other_devices() {
+        let gpu_id = "llm-eviction-test";
+        let other_id = "llm-eviction-other-device";
+        let cache = GPU_UTILIZATION_CACHE.get_or_init(Default::default);
+        let snapshot = |free| WorkerUtilizationSnapshot {
+            memory_total_mb: Some(98_000),
+            memory_used_mb: Some(98_000 - free),
+            memory_free_mb: Some(free),
+            gpu_load_percent: Some(0.0),
+        };
+        {
+            let mut entries = cache.lock().await;
+            entries.insert(gpu_id.to_owned(), (Instant::now(), Some(snapshot(35_000))));
+            entries.insert(
+                other_id.to_owned(),
+                (Instant::now(), Some(snapshot(35_000))),
+            );
+        }
+        invalidate_gpu_utilization(gpu_id).await;
+        let refreshed =
+            cached_gpu_utilization_with(gpu_id, cache, Duration::from_secs(60), |_| async {
+                Some(snapshot(90_000))
+            })
+            .await;
+        assert_eq!(refreshed, Some(snapshot(90_000)));
+        let mut entries = cache.lock().await;
+        assert_eq!(entries[other_id].1, Some(snapshot(35_000)));
+        entries.remove(gpu_id);
+        entries.remove(other_id);
     }
 }

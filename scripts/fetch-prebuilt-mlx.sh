@@ -83,7 +83,14 @@ if [ -f "$manifest" ] && [ -f "$dest/libmlx.a" ] && [ -f "$dest/libmlxc.a" ] && 
   exit 0
 fi
 
-command -v zstd >/dev/null || { echo "fetch-prebuilt-mlx: zstd is required to extract $asset (brew install zstd)" >&2; exit 2; }
+extractor=zstd
+if ! command -v zstd >/dev/null; then
+  if ! command -v node >/dev/null || ! node -e 'process.exit(typeof require("node:zlib").createZstdDecompress === "function" ? 0 : 1)'; then
+    echo "fetch-prebuilt-mlx: extracting $asset requires zstd or Node >=22.15 with Zstandard support" >&2
+    exit 2
+  fi
+  extractor=node
+fi
 base="https://github.com/${RELEASE_REPO}/releases/download/prebuilt-${sha12}"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/pmetal-mlx-prebuilt.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
@@ -94,7 +101,11 @@ if ! curl -fsSL --retry 3 -o "$tmp/$asset" "$base/$asset" || ! curl -fsSL --retr
 fi
 (cd "$tmp" && shasum -a 256 -c "$asset.sha256" >&2) || { echo "fetch-prebuilt-mlx: sha256 mismatch for $asset" >&2; exit 3; }
 mkdir -p "$dest"
-zstd -dc "$tmp/$asset" | tar -x -C "$dest"
+if [ "$extractor" = zstd ]; then
+  zstd -dc "$tmp/$asset" | tar -x -C "$dest"
+else
+  node "$ROOT/scripts/decompress-zstd.mjs" "$tmp/$asset" | tar -x -C "$dest"
+fi
 for f in libmlx.a libmlxc.a mlx.metallib pmetal-mlx-prebuilt.txt; do
   [ -f "$dest/$f" ] || { echo "fetch-prebuilt-mlx: $asset did not contain $f" >&2; rm -rf "$dest"; exit 3; }
 done

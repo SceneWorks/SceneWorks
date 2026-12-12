@@ -76,7 +76,16 @@ pub(super) async fn generate_wan(
         seed: resolve_video_seed(request) as u64,
         ..VideoGenInput::default()
     };
-    generate_video(api, settings, job, backend, &request.advanced, input).await
+    generate_video(
+        api,
+        settings,
+        job,
+        backend,
+        request.options(),
+        &request.portable_aux,
+        input,
+    )
+    .await
 }
 
 /// Raw-settings recorded on a real MLX Wan asset: the request's `advanced` knobs plus
@@ -363,7 +372,7 @@ pub(super) const WAN_LIGHTNING_REVISION: &str = "18bccf8884ec0a078eed79785eb4ef1
 #[cfg(native_lane)]
 mod lightning_policy {
     #[cfg(target_os = "macos")]
-    pub(super) use runtime_macos::providers::wan::product_load::{
+    pub(super) use crate::inference_runtime::mlx::converters::wan::product_load::{
         lightning_default, lightning_subdir, LIGHTNING_GUIDANCE, LIGHTNING_STEPS,
     };
 
@@ -461,7 +470,7 @@ pub(super) fn wan_tier_repo(model: &str) -> Option<(&'static str, &'static str)>
 /// precise "highest tier that fits the video-runtime budget" default is the deferred sc-10733 (S8).
 #[cfg(target_os = "macos")]
 pub(super) fn wan_tier_order(request: &VideoRequest) -> &'static [&'static str] {
-    match request.quant_bits() {
+    match request.resolved_quant_bits() {
         Some(b) if b <= 0 => &["bf16", "q8", "q4"],
         Some(b) if b >= 8 => &["q8", "q4"],
         // No explicit pick (`None`) OR an explicit `1..=4` ⇒ q4-first (sc-10859 video carve-out).
@@ -525,7 +534,7 @@ pub(super) fn wan_load_quant(
     request: &VideoRequest,
     packed_tier: bool,
 ) -> WorkerResult<Option<Quant>> {
-    runtime_macos::providers::wan::product_load::load_quant(
+    crate::inference_runtime::mlx::converters::wan::product_load::load_quant(
         engine_id,
         resolve_wan_quant(request),
         packed_tier,
@@ -553,7 +562,7 @@ pub(super) async fn ensure_wan_tier_present(
     let Some((repo, revision)) = wan_tier_repo(&request.model) else {
         return Ok(());
     };
-    let tier = match request.quant_bits() {
+    let tier = match request.resolved_quant_bits() {
         Some(b) if b <= 0 => "bf16",
         Some(b) if b >= 8 => "q8",
         // q4 default — ships with the base install, nothing to fetch on demand.
@@ -644,8 +653,14 @@ pub(super) fn resolve_lightning_loras(
     // macOS: the MLX provider crate names the per-architecture pair (the product's single source).
     #[cfg(target_os = "macos")]
     {
-        runtime_macos::providers::wan::product_load::lightning_lora_files(engine_id, &snapshot)
-            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))
+        crate::inference_runtime::mlx::converters::wan::product_load::lightning_lora_files(
+            engine_id, &snapshot,
+        )
+        .map_err(|error| {
+            crate::provider_error(error, |error| {
+                WorkerError::InvalidPayload(error.to_string())
+            })
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -715,7 +730,11 @@ pub(super) fn resolve_wan_adapters(
         let (high, low) = resolve_lightning_loras(settings, engine_id)?;
         // macOS: the MLX provider crate builds the product's pair (strength 1.0, high/low experts).
         #[cfg(target_os = "macos")]
-        for adapter in runtime_macos::providers::wan::product_load::lightning_adapters(high, low) {
+        for adapter in
+            crate::inference_runtime::mlx::converters::wan::product_load::lightning_adapters(
+                high, low,
+            )
+        {
             specs.push(settings, adapter)?;
         }
         #[cfg(not(target_os = "macos"))]
@@ -935,7 +954,12 @@ pub(super) fn build_wan_boundary_conditioning(
     let mut conditioning = vec![Conditioning::Keyframe {
         image: left_frame,
         frame_idx: 0,
-        strength: advanced::f32(&request.advanced, "videoConditioningStrength", 1.0),
+        strength: request
+            .options()
+            .video_conditioning_strength
+            .as_ref()
+            .map(|v| v.value as f32)
+            .unwrap_or(1.0),
     }];
     if request.mode == "video_bridge" {
         let right = right_frame.ok_or_else(|| {
@@ -947,11 +971,12 @@ pub(super) fn build_wan_boundary_conditioning(
         conditioning.push(Conditioning::Keyframe {
             image: right,
             frame_idx: -1,
-            strength: advanced::f32(
-                &request.advanced,
-                "bridgeRightVideoConditioningStrength",
-                1.0,
-            ),
+            strength: request
+                .options()
+                .bridge_right_video_conditioning_strength
+                .as_ref()
+                .map(|v| v.value as f32)
+                .unwrap_or(1.0),
         });
     }
     Ok(conditioning)
@@ -1109,7 +1134,7 @@ async fn extract_clip_boundary_frame(
 /// `None`: dense bf16, or the engine builds it quantized from a pre-quantized snapshot.
 #[cfg(target_os = "macos")]
 pub(super) fn resolve_wan_quant(request: &VideoRequest) -> Option<Quant> {
-    match crate::payload::tier_for_bits(request.quant_bits(), "bf16") {
+    match crate::payload::tier_for_bits(request.resolved_quant_bits(), "bf16") {
         "bf16" => None,
         "q4" => Some(Quant::Q4),
         _ => Some(Quant::Q8),
@@ -1125,28 +1150,35 @@ pub(super) fn resolve_wan_quant(request: &VideoRequest) -> Option<Quant> {
 #[cfg(native_lane)]
 pub(super) const WAN5B_INTERIM_STEPS: u32 = 20;
 
-/// An optional positive-integer `advanced` knob (`steps`); accepts a number or a numeric string.
-/// Shared by the MLX path and the candle video lane (sc-5097).
+/// The resolved step override shared by the MLX and candle video lanes.
 #[cfg(native_lane)]
-pub(super) fn advanced_opt_u32(request: &VideoRequest, key: &str) -> Option<u32> {
-    request.advanced.get(key).and_then(|value| {
-        value
-            .as_u64()
-            .or_else(|| value.as_str()?.trim().parse().ok())
-            .map(|value| value as u32)
-    })
+pub(super) fn resolved_video_u32(request: &VideoRequest, key: &str) -> Option<u32> {
+    match key {
+        "steps" => request
+            .options()
+            .steps
+            .as_ref()
+            .and_then(|v| u32::try_from(v.value).ok()),
+        _ => None,
+    }
 }
 
-/// An optional float `advanced` knob (`guidanceScale`); accepts a number or a numeric string.
-/// Shared by the MLX path and the candle video lane (sc-5097).
+/// The resolved floating sampling overrides shared by the MLX and candle lanes.
 #[cfg(native_lane)]
-pub(super) fn advanced_opt_f32(request: &VideoRequest, key: &str) -> Option<f32> {
-    request.advanced.get(key).and_then(|value| {
-        value
-            .as_f64()
-            .or_else(|| value.as_str()?.trim().parse().ok())
-            .map(|value| value as f32)
-    })
+pub(super) fn resolved_video_f32(request: &VideoRequest, key: &str) -> Option<f32> {
+    match key {
+        "guidanceScale" => request
+            .options()
+            .guidance_scale
+            .as_ref()
+            .map(|v| v.value as f32),
+        "schedulerShift" => request
+            .options()
+            .scheduler_shift
+            .as_ref()
+            .map(|v| v.value as f32),
+        _ => None,
+    }
 }
 
 /// `true` if the A14B MoE Lightning distill is engaged for this request (sc-10047). The Lightning
@@ -1163,9 +1195,10 @@ pub(super) fn wan_lightning_on(engine_id: &str, request: &VideoRequest) -> bool 
     }
     // Absent ⇒ default-on for A14B; only an explicit strict-bool `false` opts out.
     request
-        .advanced
-        .get("lightning")
-        .and_then(serde_json::Value::as_bool)
+        .options()
+        .lightning
+        .as_ref()
+        .map(|v| v.value)
         .unwrap_or(true)
 }
 
@@ -1188,20 +1221,20 @@ pub(super) fn wan_sampling(engine_id: &str, request: &VideoRequest) -> (Option<u
             // adapter (resolve_wan_adapters), so a user `steps`/`guidanceScale` can override the CFG-off recommendation.
             return (
                 Some(lightning_policy::LIGHTNING_STEPS),
-                advanced_opt_f32(request, "guidanceScale")
+                resolved_video_f32(request, "guidanceScale")
                     .or(Some(lightning_policy::LIGHTNING_GUIDANCE)),
             );
         }
         // Toggle off: native multi-step CFG. Honor an explicit user override, else `None` so the
         // engine's config.json A14B non-distill defaults (multi-step + CFG on) stand exactly.
-        let steps = advanced_opt_u32(request, "steps");
-        let guidance = advanced_opt_f32(request, "guidanceScale");
+        let steps = resolved_video_u32(request, "steps");
+        let guidance = resolved_video_f32(request, "guidanceScale");
         return (steps, guidance);
     }
     // wan2_2_ti2v_5b (dense): user override wins, else the interim default; CFG left to the
     // engine (guide 5.0) unless the user disables it via `guidanceScale`.
-    let steps = advanced_opt_u32(request, "steps").or(Some(WAN5B_INTERIM_STEPS));
-    let guidance = advanced_opt_f32(request, "guidanceScale");
+    let steps = resolved_video_u32(request, "steps").or(Some(WAN5B_INTERIM_STEPS));
+    let guidance = resolved_video_f32(request, "guidanceScale");
     (steps, guidance)
 }
 
@@ -1221,10 +1254,11 @@ pub(super) fn scail2_sampling(
     lightning: bool,
 ) -> (Option<u32>, Option<f32>, Option<f32>) {
     (
-        advanced_opt_u32(request, "steps").or(lightning.then_some(SCAIL2_LIGHTNING_STEPS)),
-        advanced_opt_f32(request, "guidanceScale")
+        resolved_video_u32(request, "steps").or(lightning.then_some(SCAIL2_LIGHTNING_STEPS)),
+        resolved_video_f32(request, "guidanceScale")
             .or(lightning.then_some(SCAIL2_LIGHTNING_GUIDANCE)),
-        advanced_opt_f32(request, "schedulerShift").or(lightning.then_some(SCAIL2_LIGHTNING_SHIFT)),
+        resolved_video_f32(request, "schedulerShift")
+            .or(lightning.then_some(SCAIL2_LIGHTNING_SHIFT)),
     )
 }
 
@@ -1234,14 +1268,15 @@ pub(super) fn scail2_sampling(
 /// engine surfaces the real load error downstream).
 #[cfg(target_os = "macos")]
 pub(super) fn scail2_adapters_have_lightning(adapters: &[AdapterSpec]) -> bool {
-    adapters
-        .iter()
-        .any(|a| runtime_macos::providers::scail2::has_diff_patch_keys(&a.path).unwrap_or(false))
+    adapters.iter().any(|a| {
+        crate::inference_runtime::mlx::converters::scail2::has_diff_patch_keys(&a.path)
+            .unwrap_or(false)
+    })
 }
 
 /// In-place ComfyUI Wan2.2 A14B experts for the sc-10671 base lane (epic 10451 Phase 2c). When set on a
-/// [`VideoGenInput`], [`generate_video`] builds the two experts from these files (key remap +
-/// scaled-fp8 dequant, `runtime_cuda::providers::wan::load_from_comfyui_experts`) via the uncached bespoke load path
+/// [`VideoGenInput`], [`generate_video`] builds the two experts through the source codec readers
+/// (`runtime_cuda::providers::wan::load_from_comfyui_experts`) via the uncached load path
 /// instead of the registry snapshot. The UMT5 TE + VAE are read in place too when `te_file` / `vae_file`
 /// are set (sc-10909), else they come from `model_dir` (a resident Wan snapshot tier); the tiny
 /// tokenizer always comes from `model_dir`. Read in place, never copied.
@@ -1283,6 +1318,256 @@ impl ComfyuiWanExperts {
             i2v,
         }
     }
+
+    fn checkpoint_receipt_scope(&self, snapshot: &Path) -> gen_core::Result<ComfyuiWanReceipts> {
+        // The uncached constructor takes paths instead of a LoadSpec. Prepare the exact files
+        // selected by the source resolver and only the snapshot components the provider opens.
+        // In particular, neither of the snapshot's transformer directories is used here.
+        let mut sources = LoadSpec::new(WeightsSource::File(self.high_file.clone()));
+        sources.components.insert(
+            "transformer_2".into(),
+            WeightsSource::File(self.low_file.clone()),
+        );
+        sources.text_encoder = Some(self.te_file.clone().map_or_else(
+            || WeightsSource::Dir(snapshot.join("text_encoder")),
+            WeightsSource::File,
+        ));
+        sources.components.insert(
+            "vae".into(),
+            self.vae_file.clone().map_or_else(
+                || WeightsSource::Dir(snapshot.join("vae")),
+                WeightsSource::File,
+            ),
+        );
+        sources.components.insert(
+            "tokenizer".into(),
+            WeightsSource::File(snapshot.join("tokenizer/tokenizer.json")),
+        );
+        let inventory = gen_core::SourceInventory::capture(&sources)?;
+        sources.bind_source_inventory(inventory)?;
+        let expert_pin = |path: &Path| {
+            sources
+                .prepared_file_pin_for(path)?
+                .cloned()
+                .ok_or_else(|| {
+                    gen_core::Error::Msg(format!(
+                        "missing prepared Wan expert at {}",
+                        path.display()
+                    ))
+                })
+        };
+        Ok(ComfyuiWanReceipts {
+            high: expert_pin(&self.high_file)?,
+            low: expert_pin(&self.low_file)?,
+            scope: gen_core::CheckpointReceiptScope::for_load(&sources)?,
+        })
+    }
+}
+
+#[cfg(native_lane)]
+#[derive(Clone)]
+struct ComfyuiWanReceipts {
+    high: gen_core::PinnedWeightsFile,
+    low: gen_core::PinnedWeightsFile,
+    scope: gen_core::CheckpointReceiptScope,
+}
+
+#[cfg(native_lane)]
+impl ComfyuiWanReceipts {
+    fn expert_entry<'a>(
+        &self,
+        sources: &[gen_core::SourceBinding],
+        primary: &'a serde_json::Map<String, Value>,
+        low: &'a serde_json::Map<String, Value>,
+    ) -> Option<(bool, &'a serde_json::Map<String, Value>)> {
+        // Each ComfyUI expert is one prepared file. Auxiliary weights can also use a matching
+        // codec, so the engine's observed source binding must identify the correct expert.
+        let [source] = sources else { return None };
+        let matches = |pin: &gen_core::PinnedWeightsFile| {
+            source.canonical_path() == pin.canonical_target_path()
+                && source.target_fingerprint() == pin.target_fingerprint()
+        };
+        if matches(&self.high) {
+            Some((true, primary))
+        } else if matches(&self.low) {
+            Some((false, low))
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(native_lane)]
+fn comfyui_wan_low_expert_entry(
+    primary: &serde_json::Map<String, Value>,
+) -> Option<serde_json::Map<String, Value>> {
+    let low = primary
+        .get("components")?
+        .as_array()?
+        .iter()
+        .find(|component| {
+            component.get("role").and_then(Value::as_str) == Some("transformer_low")
+        })?;
+    // This is the scanner's typed classification for the low expert. Give the shared receipt
+    // translator that component's label; it still corroborates it against the observed reader.
+    Some(serde_json::Map::from_iter([(
+        "importQuantFormat".into(),
+        low.get("quant")?.clone(),
+    )]))
+}
+
+#[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
+mod comfyui_checkpoint_receipt_tests {
+    use super::*;
+
+    fn write_source(root: &Path, name: &str) -> PathBuf {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"source").unwrap();
+        path
+    }
+
+    #[test]
+    fn every_in_place_wan_source_is_guarded_before_a_deferred_read() {
+        let dir = tempfile::tempdir().unwrap();
+        write_source(dir.path(), "tokenizer/tokenizer.json");
+        let [high, low, te, vae] = ["high", "low", "te", "vae"].map(|name| dir.path().join(name));
+        let experts = ComfyuiWanExperts::new(
+            high.clone(),
+            low.clone(),
+            Some(te.clone()),
+            Some(vae.clone()),
+            false,
+        );
+        let paths = [&high, &low, &te, &vae];
+        for changed in paths {
+            for path in paths {
+                std::fs::write(path, b"source").unwrap();
+            }
+            let scope = experts.checkpoint_receipt_scope(dir.path()).unwrap().scope;
+            scope
+                .with_prepared(|| {
+                    assert!(gen_core::CheckpointReceiptScope::current().is_some());
+                    Ok(())
+                })
+                .unwrap();
+            std::fs::write(changed, b"changed source").unwrap();
+            let result: gen_core::Result<()> =
+                scope.with_prepared(|| panic!("read {changed:?} through a stale pin"));
+            assert!(result.is_err(), "{changed:?} was outside the prepared set");
+        }
+    }
+
+    #[test]
+    fn fallback_snapshot_guards_only_selected_components_and_tokenizer() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let high = write_source(root, "external/high.safetensors");
+        let low = write_source(root, "external/low.safetensors");
+        let unused_expert = write_source(root, "transformer/unused.safetensors");
+        for (external_te, external_vae) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let snapshot_te = write_source(root, "text_encoder/model.safetensors");
+            let snapshot_vae = write_source(root, "vae/model.safetensors");
+            let tokenizer = write_source(root, "tokenizer/tokenizer.json");
+            let te = external_te.then(|| write_source(root, "external/te.safetensors"));
+            let vae = external_vae.then(|| write_source(root, "external/vae.safetensors"));
+            let experts = ComfyuiWanExperts::new(high.clone(), low.clone(), te, vae, false);
+            let guarded = [
+                Some(tokenizer),
+                (!external_te).then(|| snapshot_te.clone()),
+                (!external_vae).then(|| snapshot_vae.clone()),
+            ];
+            for path in guarded.into_iter().flatten() {
+                let scoped = experts.checkpoint_receipt_scope(root).unwrap();
+                std::fs::write(&unused_expert, b"unused expert change").unwrap();
+                if external_te {
+                    std::fs::write(&snapshot_te, b"unused encoder change").unwrap();
+                }
+                if external_vae {
+                    std::fs::write(&snapshot_vae, b"unused VAE change").unwrap();
+                }
+                scoped.scope.with_prepared(|| Ok(())).unwrap();
+                std::fs::write(&path, b"changed after preparation").unwrap();
+                let result: gen_core::Result<()> = scoped
+                    .scope
+                    .with_prepared(|| panic!("read {path:?} through a stale pin"));
+                assert!(result.is_err(), "{path:?} was outside the prepared set");
+                std::fs::write(&path, b"source").unwrap();
+            }
+            for component in [
+                (!external_te).then_some("text_encoder"),
+                (!external_vae).then_some("vae"),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let scoped = experts.checkpoint_receipt_scope(root).unwrap();
+                let new_shard = write_source(root, &format!("{component}/added.safetensors"));
+                let result: gen_core::Result<()> = scoped
+                    .scope
+                    .with_prepared(|| panic!("read a shard added after source preparation"));
+                assert!(
+                    result.is_err(),
+                    "{component} did not guard shard membership"
+                );
+                std::fs::remove_file(new_shard).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_expert_receipts_select_the_codec_of_the_bound_expert() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let high = write_source(root, "high.safetensors");
+        let low = write_source(root, "low.safetensors");
+        let te = write_source(root, "te.safetensors");
+        write_source(root, "tokenizer/tokenizer.json");
+        let vae = write_source(root, "vae.safetensors");
+        let binding = |path| {
+            [
+                gen_core::SourceBinding::verify(&gen_core::PinnedWeightsFile::pin(path).unwrap())
+                    .unwrap(),
+            ]
+        };
+        let experts = ComfyuiWanExperts::new(
+            high.clone(),
+            low.clone(),
+            Some(te.clone()),
+            Some(vae),
+            false,
+        );
+        let scoped = experts.checkpoint_receipt_scope(root).unwrap();
+        let entry = serde_json::json!({
+            "importQuantFormat": "fp8_e4m3_scalar",
+            "components": [
+                {"role": "transformer_high", "quant": "fp8_e4m3_scalar"},
+                {"role": "transformer_low", "quant": "fp8_e5m2_scalar"},
+                {"role": "text_encoder", "quant": "fp8_e4m3_scalar"}
+            ]
+        });
+        let primary = entry.as_object().unwrap();
+        let secondary = comfyui_wan_low_expert_entry(primary).unwrap();
+        let (is_high, entry) = scoped
+            .expert_entry(&binding(&high), primary, &secondary)
+            .unwrap();
+        assert!(is_high);
+        assert_eq!(entry["importQuantFormat"], "fp8_e4m3_scalar");
+        let (is_high, entry) = scoped
+            .expert_entry(&binding(&low), primary, &secondary)
+            .unwrap();
+        assert!(!is_high);
+        assert_eq!(entry["importQuantFormat"], "fp8_e5m2_scalar");
+        assert!(scoped
+            .expert_entry(&binding(&te), primary, &secondary)
+            .is_none());
+        std::fs::write(&low, b"new expert at the original path").unwrap();
+        assert!(scoped
+            .expert_entry(&binding(&low), primary, &secondary)
+            .is_none());
+    }
 }
 
 /// The resolved inputs for one video generation (engine load + request build), shared by
@@ -1322,6 +1607,15 @@ pub(super) struct VideoGenInput {
     /// MiniMax-H3's image-reference resize policy (`advanced.referenceImageResizeMode`, sc-26691).
     /// `None` ⇒ the engine's own default (`match`); set only by the MiniMax-H3 arms.
     pub(super) reference_image_resize_mode: Option<gen_core::ReferenceImageResizeMode>,
+    /// MiniMax-H3's explicit video checkpoint (SW-6060), set from the selected catalog entry
+    /// (`minimax_h3` -> Base, `minimax_h3_ref` -> Reference) so the engine no longer derives it from
+    /// the conditioning. `None` for every other family and for imported checkpoints.
+    pub(super) h3_checkpoint: Option<gen_core::H3Checkpoint>,
+    /// MiniMax-H3's request-level RefMod composition (SW-6059: retention, A/B axis values, scramble
+    /// seed, denoising-step curve), parsed from this job's own payload and passed to
+    /// `H3Extension::refmods` unchanged. `None` = the identity composition. Per-RefMod options ride
+    /// on each `Conditioning::RefModLatent` in `conditioning`.
+    pub(super) h3_ref_mod_composition: Option<gen_core::refmod::RefModComposition>,
     /// Stage the tier's alternate diffusion decoder instead of the default Conv VAE.
     pub(super) use_diffusion_decoder: bool,
     pub(super) steps: Option<u32>,
@@ -1336,6 +1630,9 @@ pub(super) struct VideoGenInput {
     /// fold-in + the SVD/LTX sampler-only outliers, until candle adoption) leaves these `None`.
     pub(super) sampler: Option<String>,
     pub(super) scheduler: Option<String>,
+    /// Explicit user opt-in diffusion step caching (`advanced.stepCache`, SW-7444 / OPT-17).
+    /// Default is `None`; never auto-enabled by admission or memory strategy.
+    pub(super) step_cache: Option<gen_core::StepCacheConfig>,
     pub(super) seed: u64,
     /// Per-request control-clip conditioning scale (Wan-VACE `conditioning_scale`, sc-3441 /
     /// sc-3521); `None` ⇒ the engine default (1.0). Unused by the non-control paths.
@@ -1373,7 +1670,8 @@ pub(super) struct VideoGenInput {
     ///
     /// MiniMax-H3 is the first video family whose tiered weights live in a DIFFERENT repo from its
     /// shared components: the pre-quantized DiT partitions come from `SceneWorks/minimax-h3-mlx`
-    /// while the text encoder, tokenizer and both VAEs come from the upstream `MiniMaxAI/MiniMax-H3`
+    /// (off-Mac q4/q8: the GGML-block `SceneWorks/minimax-h3-candle`) while the text encoder,
+    /// tokenizer and both VAEs come from the upstream `MiniMaxAI/MiniMax-H3`
     /// snapshot. `model_dir` (⇒ `spec.weights`) can only name one root, so the other has to ride the
     /// components map — the same mechanism LTX's optional `uncensored_enhancer` uses.
     pub(super) dit_component_dir: Option<PathBuf>,
@@ -1399,16 +1697,11 @@ pub(super) struct VideoGenInput {
     /// MLX (macOS) path and the resident-only LTX candle engine. SVD-XT also selects Sequential in
     /// sc-14625 for its conditioner → UNet → VAE lifecycle.
     pub(super) offload_policy: OffloadPolicy,
-    /// Per-request memory-rung knobs selected by the video memory gate (sc-18814), or `None` for
-    /// the provider's own defaults. Set ONLY by [`generate_video_using`], from
-    /// `crate::video_admission::admit_video_generation`; every handler leaves it at the
-    /// `Default` so a route the gate makes no decision on is byte-identical to before the gate
-    /// existed. The image lane's equivalent is `mlx_fit_gate::evaluate_request`'s
-    /// `MlxRequestEvaluation::memory`.
+    // Standalone provider fixtures can supply a preselected scope. Production admission
+    // attaches the result directly to the owned GenerationRequest and its execution call.
+    #[cfg(test)]
     pub(super) memory: Option<gen_core::GenerationMemory>,
-    /// Contract/evidence handshake for provider safety and the request-scoped lifecycle. Kept
-    /// separate from `memory`: a Resident selection still carries context while preserving the
-    /// provider's request defaults with `memory == None`.
+    #[cfg(test)]
     pub(super) memory_context: Option<gen_core::MemoryRunContext>,
     /// Imported H3 plan/source identity. The shared load handoff seals the actual native component
     /// closure before deriving the warm key. This is not an executed-tensor attestation.
@@ -1420,6 +1713,8 @@ pub(super) struct VideoGenInput {
     /// whose staged assembly already exposes the companion as the DiT's sibling.
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     pub(super) imported_h3_companion_dir: Option<PathBuf>,
+    #[cfg(test)]
+    pub(super) scail2_fit_fixture: Option<crate::video_admission::Scail2FitFixture>,
     /// Optional fallible admission consumed only by the serialized generator-cache cold-miss path.
     /// SCAIL Candle and the uncalibrated dual-expert VACE-Fun lane set it; other video families leave
     /// it `None`. It is deliberately outside
@@ -1433,7 +1728,9 @@ pub(super) struct VideoGenInput {
 impl Default for VideoGenInput {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
             memory: None,
+            #[cfg(test)]
             memory_context: None,
             imported_h3_identity: None,
             imported_h3_authority: None,
@@ -1458,12 +1755,15 @@ impl Default for VideoGenInput {
             temporal_upsample_rounds: None,
             reference_image_short_edge: None,
             reference_image_resize_mode: None,
+            h3_checkpoint: None,
+            h3_ref_mod_composition: None,
             use_diffusion_decoder: false,
             steps: None,
             guidance: None,
             scheduler_shift: None,
             sampler: None,
             scheduler: None,
+            step_cache: None,
             seed: 0,
             control_scale: None,
             video_mode: None,
@@ -1482,6 +1782,8 @@ impl Default for VideoGenInput {
             dit_component_dir: None,
             text_encoder_component_dir: None,
             offload_policy: OffloadPolicy::Resident,
+            #[cfg(test)]
+            scail2_fit_fixture: None,
             #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
             cold_load_admission: None,
         }
@@ -1513,7 +1815,8 @@ pub(super) fn video_load_spec(input: &VideoGenInput) -> LoadSpec {
     // * MiniMax-H3's tiered DiT (`"transformer"`, sc-19508): its quantized partitions live in a
     //   different repo from its shared components, and `weights` can only name one root.
     // * MiniMax-H3's per-tier PACKED text encoder (`"text_encoder"`, sc-19120 / sc-19506): the
-    //   packed conditioner ships beside the DiT tiers in `SceneWorks/minimax-h3-mlx`, while the
+    //   packed conditioner ships beside the DiT tiers in `SceneWorks/minimax-h3-mlx` (off-Mac:
+    //   `SceneWorks/minimax-h3-candle`), while the
     //   dense bf16 one comes from upstream, so it is the same different-repo problem the DiT
     //   has. Absent ⇒ `mlx-gen-minimax-h3` falls back to `<weights>/text_encoder`, the dense
     //   upstream copy. It does NOT read `LoadSpec::text_encoder` — that field has zero hits in
@@ -1583,8 +1886,9 @@ pub(super) fn video_load_spec(input: &VideoGenInput) -> LoadSpec {
 /// `no_audio` is the live case), so the resolved provider mode must not borrow the ordinary
 /// no-overlay curve until a receipt names this exact carrier.
 #[cfg(native_lane)]
-pub(super) fn video_admission_overlay(
+pub(super) fn video_admission_overlay_for_carrier(
     input: &VideoGenInput,
+    conditioning: &[Conditioning],
     mode: &str,
     contract: Option<&gen_core::MemoryProviderContract>,
 ) -> WorkerResult<Option<String>> {
@@ -1650,7 +1954,7 @@ pub(super) fn video_admission_overlay(
                 crate::video_admission::LANE,
                 input.width,
                 input.height,
-                &input.conditioning,
+                conditioning,
             )
             .map_err(WorkerError::InvalidPayload)?,
         );
@@ -1661,7 +1965,7 @@ pub(super) fn video_admission_overlay(
                 crate::video_admission::LANE,
                 input.width,
                 input.height,
-                &input.conditioning,
+                conditioning,
             )
             .map_err(WorkerError::InvalidPayload)?,
         );
@@ -1672,7 +1976,7 @@ pub(super) fn video_admission_overlay(
                 crate::video_admission::LANE,
                 input.width,
                 input.height,
-                &input.conditioning,
+                conditioning,
             )
             .map_err(WorkerError::InvalidPayload)?,
         );
@@ -1688,12 +1992,12 @@ pub(super) fn video_admission_overlay(
                 mode,
                 input.width,
                 input.height,
-                &input.conditioning,
+                conditioning,
             )
             .map_err(WorkerError::InvalidPayload)?,
         );
     } else if mode == "replace_person"
-        && !input.conditioning.is_empty()
+        && !conditioning.is_empty()
         && !matches!(
             input.engine_id,
             "ltx_2_3" | "ltx_2_3_distilled" | "ltx_2_5" | "ltx_2_5_distilled"
@@ -1704,7 +2008,7 @@ pub(super) fn video_admission_overlay(
                 crate::video_admission::LANE,
                 input.width,
                 input.height,
-                &input.conditioning,
+                conditioning,
             )
             .map_err(WorkerError::InvalidPayload)?,
         );
@@ -1714,7 +2018,7 @@ pub(super) fn video_admission_overlay(
                 crate::video_admission::LANE,
                 input.width,
                 input.height,
-                &input.conditioning,
+                conditioning,
             )
             .map_err(WorkerError::InvalidPayload)?,
         );
@@ -1723,7 +2027,7 @@ pub(super) fn video_admission_overlay(
         input.engine_id,
         "ltx_2_3" | "ltx_2_3_distilled" | "ltx_2_5" | "ltx_2_5_distilled"
     ) {
-        let mut references = input.conditioning.iter().filter_map(|conditioning| {
+        let mut references = conditioning.iter().filter_map(|conditioning| {
             let Conditioning::Reference { image, strength } = conditioning else {
                 return None;
             };
@@ -1741,8 +2045,7 @@ pub(super) fn video_admission_overlay(
         // `ControlClip + MultiReference` request becomes a deterministic ordered contact sheet at
         // frame zero plus masked IC-LoRA clip tokens. Include every observable request fact in the
         // admission key so it cannot borrow an I2V/clip curve or silently erase a reference order.
-        let controls = input
-            .conditioning
+        let controls = conditioning
             .iter()
             .filter_map(|conditioning| match conditioning {
                 Conditioning::ControlClip {
@@ -1761,8 +2064,7 @@ pub(super) fn video_admission_overlay(
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let multi_references = input
-            .conditioning
+        let multi_references = conditioning
             .iter()
             .filter_map(|conditioning| match conditioning {
                 Conditioning::MultiReference { images } => Some(images.as_slice()),
@@ -1813,8 +2115,7 @@ pub(super) fn video_admission_overlay(
                 ));
             }
         }
-        let keyframes = input
-            .conditioning
+        let keyframes = conditioning
             .iter()
             .filter_map(|conditioning| {
                 let Conditioning::Keyframe {
@@ -1842,8 +2143,7 @@ pub(super) fn video_admission_overlay(
                 last_strength.to_bits()
             ));
         }
-        let clips = input
-            .conditioning
+        let clips = conditioning
             .iter()
             .filter_map(|conditioning| {
                 let Conditioning::VideoClip {
@@ -2015,12 +2315,99 @@ pub(super) fn video_admission_reference_shape(
         }
         return "none";
     }
+    // H3 (including imported checkpoints) carries ordered Reference/ReferenceVideo/ReferenceAudio
+    // entries directly. Classify those shared carrier types rather than treating R2V as "none":
+    // a nonzero reference count paired with "none" makes admission abstain before selecting a
+    // memory strategy, which native CUDA correctly refuses before loading tensors.
+    if mode == "reference_to_video" {
+        let mut kinds = 0;
+        for entry in conditioning {
+            kinds |= match entry {
+                Conditioning::Reference { .. } => 1,
+                Conditioning::ReferenceVideo { .. } => 2,
+                Conditioning::ReferenceAudio { .. } => 4,
+                _ => return "none",
+            };
+        }
+        return match kinds {
+            1 if conditioning.len() == 1 => "image",
+            1 => "multi_image",
+            2 => "reference_video",
+            3 => "image+reference_video",
+            4 => "audio",
+            5 => "image+audio",
+            6 => "reference_video+audio",
+            7 => "image+reference_video+audio",
+            _ => "none",
+        };
+    }
     match mode {
         "image_to_video" => "image",
         "first_last_frame" | "extend_clip" | "video_bridge" => "keyframe",
         // No carrier this admission can name exactly. `"none"` is the emitters' own spelling for
         // an absent reference surface and cannot be confused with a measured carrier.
         _ => "none",
+    }
+}
+
+/// The admission reference identity `(reference_count, reference_shape)` for one video request.
+///
+/// MiniMax-H3 (`engine_id == "minimax_h3"`: both checkpoints and every imported one) admits with
+/// the engine's own [`GenerationRequest::memory_reference_count`]: the provider's request scope
+/// refuses any request whose count differs from the admitted `MemoryGeometry::reference_count`,
+/// so a private worker count is a guaranteed failure whenever the two disagree (SW-6062). That
+/// count includes native reference images and keyframes, and excludes RefMods (stored latents,
+/// priced as packed rows from the conditioning by the native allocation estimate), reference
+/// clips, reference audio and guide clips. The shape is named by [`h3_admission_reference_shape`]
+/// from those same counted carriers, so the pair cannot disagree for any H3 composition: admission
+/// abstains on a shape/count disagreement, and native CUDA turns that abstention into a refusal
+/// before any tensor loads.
+///
+/// Every other engine keeps its measured-evidence identity.
+#[cfg(native_lane)]
+pub(super) fn video_admission_references(
+    engine_id: &str,
+    model_id: &str,
+    mode: &str,
+    request: &GenerationRequest,
+) -> (u32, &'static str) {
+    let conditioning = &request.conditioning;
+    if engine_id != "minimax_h3" {
+        return (
+            video_admission_reference_count(model_id, mode, conditioning),
+            video_admission_reference_shape(model_id, mode, conditioning),
+        );
+    }
+    let count = request.memory_reference_count();
+    (count, h3_admission_reference_shape(count, conditioning))
+}
+
+/// The H3 reference shape, named from exactly the carriers `memory_reference_count` counts on an H3
+/// request — keyframes and native reference images — and from nothing it does not count (RefMods,
+/// reference clips, reference audio, guide clips), whatever the mode. `none` exactly when `count`
+/// is zero, and a named carrier otherwise, so the identity is always coherent. No stored H3 video
+/// evidence is keyed on a shape, so these names bind nothing yet; they describe the carrier.
+#[cfg(native_lane)]
+fn h3_admission_reference_shape(count: u32, conditioning: &[Conditioning]) -> &'static str {
+    if count == 0 {
+        return "none";
+    }
+    let keyframes = conditioning
+        .iter()
+        .any(|entry| matches!(entry, Conditioning::Keyframe { .. }));
+    let images = conditioning
+        .iter()
+        .filter(|entry| matches!(entry, Conditioning::Reference { .. }))
+        .count();
+    match (keyframes, images) {
+        (true, 0) => "keyframe",
+        (true, 1) => "keyframe+image",
+        (true, _) => "keyframe+multi_image",
+        (false, 1) => "image",
+        (false, 2..) => "multi_image",
+        // A counted image input H3 does not accept today (control, depth, mask, ...): still named,
+        // never `none`, because the engine counts it.
+        (false, 0) => "image_input",
     }
 }
 
@@ -2093,90 +2480,206 @@ pub(super) fn video_admission_reference_count(
         .fold(0_u32, u32::saturating_add)
 }
 
-/// Whether the resolved provider input is inside the promoted SC-18810 calibration surface.
-/// This check runs before the live-budget probe and before contract selection, so unsupported
-/// I2V/keyframe/clip, overlay, enhancer, no-audio, and out-of-envelope FPS requests keep the
-/// historical direct-generate path instead of reaching provider safety with invented coverage.
-#[cfg(native_lane)]
 /// Apply the admission result at the single loaded-video handoff. Keeping the provider knobs and
 /// lifecycle context in one operation makes it impossible for the generation request to carry an
 /// optimized rung while silently bypassing its safety/begin/configure/finish contract.
 #[cfg(native_lane)]
 pub(super) fn apply_video_admission_outcome(
-    input: &mut VideoGenInput,
+    request: &mut GenerationRequest,
     outcome: crate::video_admission::VideoAdmissionOutcome,
-) -> WorkerResult<()> {
-    if let Some(refusal) = outcome.refusal {
-        return Err(WorkerError::InvalidPayload(refusal));
+) -> WorkerResult<Option<gen_core::MemoryRunContext>> {
+    if let Some(error) = outcome.refusal_error() {
+        return Err(error);
     }
-    input.memory = outcome.memory;
-    input.memory_context = outcome.context;
-    Ok(())
+    request.memory = outcome.memory;
+    Ok(outcome.context)
 }
 
-/// Run one generation to a [`DecodedVideo`] (RGB8 frames + fps + optional audio) against an already
-/// loaded video generator, streaming denoise progress via `on_progress` and honoring `cancel`.
-/// The engine fills the audio track (LTX) or leaves it `None` (Wan).
+/// Move the resolved carrier into its final request before the cache can start a load.
+/// Admission and execution borrow these same images, including full temporal clips.
 #[cfg(native_lane)]
-pub(super) fn run_loaded_video_generation(
-    generator: &dyn Generator,
-    input: VideoGenInput,
+pub(super) fn take_video_request(
+    input: &mut VideoGenInput,
     cancel: &CancelFlag,
-    on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<DecodedVideo> {
-    let memory_context = input.memory_context;
+) -> GenerationRequest {
     let mut req = GenerationRequest {
-        veda: input.veda,
-        prompt: input.prompt,
-        negative_prompt: input.negative_prompt,
+        prompt: std::mem::take(&mut input.prompt),
+        negative_prompt: input.negative_prompt.take(),
         width: input.width,
         height: input.height,
         // An explicit frame count wins over auto-duration in gen-core. Leave it absent only for an
         // opted-in LTX-2.5 request so the duration head is actually reached.
         frames: input.auto_duration.is_none().then_some(input.frames),
         fps: Some(input.fps),
-        auto_duration: input.auto_duration,
-        temporal_upsample_rounds: input.temporal_upsample_rounds,
-        // sc-23402. `None` ⇒ gen-core's own `REFERENCE_IMAGE_SHORT_EDGE_DEFAULT`; an out-of-range
-        // value never reaches here, because the parse that produced it refused it.
-        reference_image_short_edge: input.reference_image_short_edge,
-        // sc-26691. `None` ⇒ gen-core's `match`; a misspelt mode never reaches here, because the
-        // parse that produced it refused it.
-        reference_image_resize_mode: input.reference_image_resize_mode,
         steps: input.steps,
         guidance: input.guidance,
         scheduler_shift: input.scheduler_shift,
         // Per-generation sampler / scheduler (sc-7127), already N3-guarded against the engine's
         // advertised surface in `generate_video`, so an unsupported name was dropped to `None` (the
         // engine default) before reaching here — `validate_request` only ever sees an advertised name.
-        sampler: input.sampler,
-        scheduler: input.scheduler,
+        sampler: input.sampler.take().map(Into::into),
+        scheduler: input.scheduler.take().map(Into::into),
         seed: Some(input.seed),
-        conditioning: input.conditioning,
+        conditioning: std::mem::take(&mut input.conditioning),
         control_scale: input.control_scale,
-        video_mode: input.video_mode,
+        video_mode: input.video_mode.clone().map(Into::into),
         enhance_prompt: input.enhance_prompt,
-        use_uncensored_enhancer: input.use_uncensored_enhancer,
         enhance_max_tokens: input.enhance_max_tokens,
         enhance_temperature: input.enhance_temperature,
-        motion_bucket_id: input.motion_bucket_id,
-        noise_aug_strength: input.noise_aug_strength,
-        decode_chunk_size: input.decode_chunk_size,
-        conditioning_fps: input.conditioning_fps,
-        softness: input.softness,
-        // The video memory gate's selection (sc-18814). `None` — every route the gate does not
-        // decide, plus a selected resident rung — leaves the provider's own defaults in place.
+        #[cfg(test)]
         memory: input.memory,
+        step_cache: input.step_cache,
         cancel: cancel.clone(),
         ..Default::default()
     };
-    let output = crate::memory_strategy::generate_with_scope(
+    let veda = input.veda.take();
+    let ref_mod_composition = input.h3_ref_mod_composition.take();
+    if veda.is_some()
+        || input.reference_image_short_edge.is_some()
+        || input.reference_image_resize_mode.is_some()
+        || input.h3_checkpoint.is_some()
+        || ref_mod_composition.is_some()
+    {
+        let h3 = req.extensions.h3_mut();
+        h3.veda = veda;
+        // sc-23402. `None` ⇒ gen-core's own `REFERENCE_IMAGE_SHORT_EDGE_DEFAULT`; an out-of-range
+        // value never reaches here, because the parse that produced it refused it.
+        h3.reference_image_short_edge = input.reference_image_short_edge;
+        // sc-26691. `None` ⇒ gen-core's `match`; a misspelt mode never reaches here, because the
+        // parse that produced it refused it.
+        h3.reference_image_resize_mode = input.reference_image_resize_mode;
+        // SW-6060: the engine takes the checkpoint from here; `None` keeps it derived.
+        h3.checkpoint = input.h3_checkpoint;
+        // SW-6059: the request-level RefMod composition, exactly as the job authored it.
+        h3.refmods = ref_mod_composition;
+    }
+    if input.auto_duration.is_some()
+        || input.temporal_upsample_rounds.is_some()
+        || input.use_uncensored_enhancer
+    {
+        let ltx = req.extensions.ltx_mut();
+        ltx.auto_duration = input.auto_duration;
+        ltx.temporal_upsample_rounds = input.temporal_upsample_rounds;
+        ltx.use_uncensored_enhancer = input.use_uncensored_enhancer;
+    }
+    if input.motion_bucket_id.is_some()
+        || input.noise_aug_strength.is_some()
+        || input.decode_chunk_size.is_some()
+        || input.conditioning_fps.is_some()
+    {
+        let svd = req.extensions.svd_mut();
+        svd.motion_bucket_id = input.motion_bucket_id;
+        svd.noise_aug_strength = input.noise_aug_strength;
+        svd.decode_chunk_size = input.decode_chunk_size;
+        svd.conditioning_fps = input.conditioning_fps;
+    }
+    if let Some(softness) = input.softness {
+        req.extensions.seedvr2_mut().softness = Some(softness);
+    }
+    req
+}
+
+#[cfg(native_lane)]
+pub(super) fn prepare_video_reservation(
+    spec: &LoadSpec,
+    input: &VideoGenInput,
+    request: &GenerationRequest,
+    model: &str,
+    mode: &str,
+) -> WorkerResult<Option<crate::video_admission::PlannedVideoReservation>> {
+    let Some(plan) = crate::inference_runtime::media()
+        .compile_video_plan(input.engine_id, spec, request)
+        .map_err(|error| crate::classify_engine_error("video plan rejected", error))?
+    else {
+        return Ok(None);
+    };
+    let overlay = video_admission_overlay_for_carrier(input, &request.conditioning, mode, None)?;
+    crate::video_admission::PlannedVideoReservation::new(
+        plan,
+        model,
+        crate::video_admission::LANE,
+        overlay,
+    )
+    .map(Some)
+    .map_err(|error| crate::classify_engine_error("video reservation rejected", error))
+}
+
+#[cfg(all(test, native_lane))]
+pub(super) fn run_loaded_video_generation(
+    generator: &dyn Generator,
+    mut input: VideoGenInput,
+    cancel: &CancelFlag,
+    on_progress: &mut dyn FnMut(Progress),
+) -> WorkerResult<DecodedVideo> {
+    let mut request = take_video_request(&mut input, cancel);
+    run_prepared_video_generation(
         generator,
-        &mut req,
-        memory_context.as_ref(),
+        &mut request,
+        input.memory_context.as_ref(),
+        None,
         on_progress,
     )
+}
+
+#[cfg(all(test, native_lane))]
+pub(super) fn run_prepared_video_generation(
+    generator: &dyn Generator,
+    request: &mut GenerationRequest,
+    context: Option<&gen_core::MemoryRunContext>,
+    plan: Option<(&gen_core::VideoRenderPlan, &LoadSpec)>,
+    on_progress: &mut dyn FnMut(Progress),
+) -> WorkerResult<DecodedVideo> {
+    run_prepared_video_generation_with_receipts(
+        generator,
+        request,
+        context,
+        plan,
+        on_progress,
+        None,
+    )
+}
+
+#[cfg(native_lane)]
+fn run_prepared_video_generation_with_receipts(
+    generator: &dyn Generator,
+    request: &mut GenerationRequest,
+    context: Option<&gen_core::MemoryRunContext>,
+    plan: Option<(&gen_core::VideoRenderPlan, &LoadSpec)>,
+    on_progress: &mut dyn FnMut(Progress),
+    receipts: Option<&gen_core::CheckpointReceiptScope>,
+) -> WorkerResult<DecodedVideo> {
+    let mut generate = || match plan {
+        Some((plan, spec)) => crate::memory_strategy::generate_video_with_scope_execution_report(
+            generator,
+            request,
+            context,
+            plan,
+            spec,
+            on_progress,
+        ),
+        None => crate::memory_strategy::generate_with_scope_execution_report(
+            generator,
+            request,
+            context,
+            on_progress,
+        ),
+    };
+    let completed = match receipts {
+        Some(scope) => scope.with_prepared(generate),
+        None => generate(),
+    }
     .map_err(|error| crate::classify_engine_error("video generation failed", error))?;
+    let veda_execution = completed
+        .generation
+        .veda_report()
+        .filter(|report| report.requested)
+        .map(|report| report.outcome_json());
+    let adapter_apply_reports = completed.generation.adapter_apply_reports;
+    let step_cache = completed.generation.step_cache;
+    let output = completed
+        .generation
+        .output
+        .ok_or_else(|| WorkerError::Engine("video model produced no output".to_owned()))?;
     match output {
         GenerationOutput::Video { frames, fps, audio } => Ok(DecodedVideo {
             frames: frames
@@ -2193,11 +2696,21 @@ pub(super) fn run_loaded_video_generation(
                 sample_rate: track.sample_rate,
                 channels: track.channels,
             }),
-            adapter_apply_reports: generator.adapter_apply_reports(),
-            veda_execution: generator
-                .veda_execution_report()
-                .filter(|report| report.requested)
-                .map(|report| report.outcome_json()),
+            adapter_apply_reports,
+            veda_execution,
+            step_cache,
+            execution_report: Some(completed.execution),
+            memory_decision: context.map(|ctx| super::VideoMemoryDecisionStamp {
+                strategy: ctx.selection.strategy,
+                backend: if cfg!(target_os = "macos") {
+                    "mlx"
+                } else {
+                    "candle"
+                },
+                predicted_peak_bytes: ctx.predicted_peak_bytes,
+                minimum_bytes: None,
+                minimum_basis: None,
+            }),
         }),
         // Either channel count is the same contract violation. `ImagesRgba` (sc-24111) is
         // unreachable on this path — no video request sets `output_channels` — but the match
@@ -2209,6 +2722,15 @@ pub(super) fn run_loaded_video_generation(
         // produces it, so it is as much an engine contract violation here as `Images`.
         GenerationOutput::Audio(_) => Err(WorkerError::Engine(
             "video model returned audio, expected video frames".to_owned(),
+        )),
+        GenerationOutput::Interleaved { .. } => Err(WorkerError::Engine(
+            "video model returned interleaved output, expected video frames".to_owned(),
+        )),
+        GenerationOutput::Vector(_) => Err(WorkerError::Engine(
+            "video model returned vector output, expected video frames".to_owned(),
+        )),
+        GenerationOutput::Latents { .. } => Err(WorkerError::Engine(
+            "video model returned latent output, expected video frames".to_owned(),
         )),
     }
 }
@@ -2326,6 +2848,7 @@ fn video_stall_timeout(input: &VideoGenInput) -> WorkerResult<VideoStallTimeoutP
             conditioning: &input.conditioning,
             reference_image_short_edge: input.reference_image_short_edge,
             reference_image_resize_mode: input.reference_image_resize_mode,
+            refmods: input.h3_ref_mod_composition.as_ref(),
         },
     ))
 }
@@ -2622,7 +3145,8 @@ pub(super) async fn generate_video(
     settings: &Settings,
     job: &JobSnapshot,
     backend: &str,
-    advanced: &JsonObject,
+    options: &sceneworks_core::video_request::VideoOptions,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
     input: VideoGenInput,
 ) -> WorkerResult<DecodedVideo> {
     generate_video_using(
@@ -2630,7 +3154,7 @@ pub(super) async fn generate_video(
         settings,
         job,
         backend,
-        advanced,
+        (options, portable_aux),
         input,
         crate::inference_runtime::load,
     )
@@ -2655,21 +3179,32 @@ pub(super) async fn generate_video_using(
     settings: &Settings,
     job: &JobSnapshot,
     backend: &str,
-    advanced: &JsonObject,
+    resolved: (
+        &sceneworks_core::video_request::VideoOptions,
+        &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
+    ),
     mut input: VideoGenInput,
     load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
         + Send
         + 'static,
 ) -> WorkerResult<DecodedVideo> {
+    let (options, portable_aux) = resolved;
     if input.veda.as_ref().is_some_and(|veda| veda.enabled) {
-        let component_settings = settings.clone();
-        // Hashing is blocking disk work. Absence/corruption is a soft omission; the provider
-        // records its repair/install dense-fallback reason when the enabled request runs.
-        input.veda_predictor = crate::load_progress::spawn_blocking(move || {
-            super::minimax_h3::resolve_veda_predictor_offline(&component_settings)
-        })
-        .await
-        .map_err(|error| WorkerError::Engine(error.to_string()))?;
+        if portable_aux.has_paths() {
+            let path = portable_aux.path("veda_predictor").ok_or_else(|| {
+                WorkerError::InvalidPayload("portable Veda predictor is not bound".to_owned())
+            })?;
+            input.veda_predictor = Some(WeightsSource::File(path.to_path_buf()));
+        } else {
+            let component_settings = settings.clone();
+            // Hashing is blocking disk work. Absence/corruption is a soft omission; the provider
+            // records its repair/install dense-fallback reason when the enabled request runs.
+            input.veda_predictor = crate::load_progress::spawn_blocking(move || {
+                super::minimax_h3::resolve_veda_predictor_offline(&component_settings)
+            })
+            .await
+            .map_err(|error| WorkerError::Engine(error.to_string()))?;
+        }
     }
     // Per-generation sampler / scheduler axis for video (epic 7114 P5, sc-7127). The handlers leave
     // `input.sampler`/`scheduler` `None`; read them from the caller's already-parsed `advanced` block
@@ -2680,8 +3215,9 @@ pub(super) async fn generate_video_using(
     // `advanced` by reference avoids re-parsing the whole payload into a throwaway VideoRequest per
     // generation (F-118).
     {
-        let (raw_sampler, raw_scheduler, raw_shift) =
-            crate::image_jobs::read_advanced_sampling_knobs(advanced);
+        let raw_sampler = options.sampler.as_ref().map(|v| v.value.clone());
+        let raw_scheduler = options.scheduler.as_ref().map(|v| v.value.clone());
+        let raw_shift = options.scheduler_shift.as_ref().map(|v| v.value as f32);
         let (samplers, schedulers) = video_engine_sampling_surface(input.engine_id);
         input.sampler = crate::image_jobs::normalize_sampling_knob(
             raw_sampler,
@@ -2723,17 +3259,45 @@ pub(super) async fn generate_video_using(
     // The fitted-curve identity uses the catalog family, not the provider descriptor's internal
     // family. Resolve it exactly like the asset path's `resolve_family`, without re-parsing the
     // entire payload into another `VideoRequest` merely for this admission-only key.
-    let admission_manifest_entry = job
+    let manifest_entry = job
         .payload
         .get("modelManifestEntry")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    // SW-7444 (OPT-17): explicit user opt-in diffusion step caching. Default is `None`;
+    // admission and memory strategy below MUST NEVER set or modify `input.step_cache`.
+    if input.step_cache.is_none() {
+        input.step_cache = options
+            .resolved_step_cache(&admission_model_id, &manifest_entry)
+            .map_err(WorkerError::InvalidPayload)?;
+    }
+    let admission_manifest_entry = manifest_entry.clone();
     let admission_model_family =
         super::resolve_catalog_video_family(&admission_model_id, &admission_manifest_entry);
     // Bind fitted curves to the same request mode `VideoRequest::from_payload` resolves. The
     // promoted LTX curve is T2V; every other mode falls back until its own curve exists.
     let admission_mode = sceneworks_core::video_request::payload_video_mode(&job.payload);
+    let exact_replay_pinned =
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload);
+    let has_payload_loras = job
+        .payload
+        .get("loras")
+        .and_then(Value::as_array)
+        .is_some_and(|loras| !loras.is_empty());
+    let payload_overlay_bytes =
+        sceneworks_core::admission::extract_payload_overlay_bytes(&job.payload);
+    let admission_overlay_bytes = if payload_overlay_bytes > 0 {
+        payload_overlay_bytes
+    } else if has_payload_loras {
+        gen_core::adapter_stack_resident_bytes(
+            &input.adapters,
+            gen_core::AdapterResidencyMode::Additive,
+        )
+        .unwrap_or(0)
+    } else {
+        0
+    };
     // No closure lookup here (sc-22738): a packaged curve or anchor matches this request on its
     // identity alone, whether or not the provider's compile closure has moved since capture.
 
@@ -2757,44 +3321,38 @@ pub(super) async fn generate_video_using(
     // (sc-10418), so the completion-time metrics POST reports exactly what reached
     // the engine (resolved quant / sampler / scheduler / guidance / dims / seed).
     let video_settings = VideoSettingsSnapshot::from_input(&input);
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Progress>(64);
+    let (tx, rx) = tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(64);
+    let chunk_collector =
+        std::sync::Arc::new(std::sync::Mutex::new(gen_core::TerminalChunkCollector::<
+            DecodedVideo,
+        >::new(cancel.clone())));
+    let measured_facts_slot = std::sync::Arc::new(std::sync::Mutex::new(Vec::<
+        sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1,
+    >::new()));
     let blocking = {
         let cancel = cancel.clone();
         let engine_id = input.engine_id;
         let receipt_job_id = job.id.clone();
         let receipt_backend = backend.to_owned();
+        let chunk_collector_for_task = chunk_collector.clone();
+        let measured_facts_for_task = measured_facts_slot.clone();
         // The frozen component closure comparison resolves the persisted declaration against the
         // data dir's source library; captured before `input` moves so it reaches the spawned task.
         let preparation_data_dir = settings.data_dir.clone();
         #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
         let cold_load_admission = input.cold_load_admission.take();
         // sc-10671: an in-place ComfyUI Wan MoE takes the bespoke **uncached** load path
-        // (`load_from_comfyui_experts` — two experts read in place + remapped + dequant'd), which frees
+        // (`load_from_comfyui_experts` — two experts read in place with remapped keys), which frees
         // any resident cached generator first; every other job takes the registry cached path. On the
         // non-candle/macOS build `comfyui` is always `None`, so only the cached path is compiled.
-        let comfyui_load = input.comfyui.as_ref().map(|e| {
-            (
-                e.high_file.clone(),
-                e.low_file.clone(),
-                e.te_file.clone(),
-                e.vae_file.clone(),
-                input.model_dir.clone(),
-                e.i2v,
-            )
-        });
-        // The admission tier/headroom read the model DIRECTORY (`spec_component_bytes` sums the
-        // snapshot's safetensors and asks the registry for a footprint), so they are filesystem
-        // work and must not run on a reactor thread. The clone is cheap (`LoadSpec` is `Clone`;
-        // `spec` itself moves into the loader) and lets both derivations happen inside `run`, which
-        // executes on the generator cache thread — the same position the image lane derives its
-        // own from, inside the blocking closure.
-        let admission_geometry = (
-            input.width,
-            input.height,
-            input.frames,
-            input.decode_chunk_size,
-        );
-        #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+        let comfyui_load = input
+            .comfyui
+            .clone()
+            .map(|experts| (experts, input.model_dir.clone()));
+        let fit_gpu = settings.gpu_id.clone();
+        let warning_api = api.clone();
+        let warning_settings = settings.clone();
+        let warning_job_id = job.id.clone();
         let host_probe_runtime = tokio::runtime::Handle::current();
         crate::load_progress::spawn(async move {
             let mut spec = video_load_spec(&input);
@@ -2900,8 +3458,102 @@ pub(super) async fn generate_video_using(
                     "Video generation canceled before H3 native load.".into(),
                 ));
             }
+            // A plan may seal full RGB clips or inspect snapshot metadata. Keep that work off
+            // the async runtime and ahead of any cache eviction or provider factory call.
+            let fit_runtime = host_probe_runtime.clone();
+            let fit_job = receipt_job_id.clone();
+            let prepare_cancel = cancel.clone();
+            let prepare_model = admission_model_id.clone();
+            let prepare_mode = admission_mode.clone();
+            let prepared = crate::load_progress::spawn_blocking(move || {
+                let request = take_video_request(&mut input, &prepare_cancel);
+                let character_count = if engine_id == "scail2_14b" {
+                    gen_core::generator::Scail2CharacterReferences::from_request(
+                        engine_id, &request,
+                    )
+                    .map_err(|e| {
+                        crate::classify_engine_error("SCAIL-2 reference carrier rejected", e)
+                    })?
+                    .reference_count()
+                } else {
+                    0
+                };
+                let evidence = if character_count > 1 {
+                    let probe = crate::video_admission::Scail2FitProbe {
+                        runtime: fit_runtime,
+                        gpu: fit_gpu,
+                        #[cfg(test)]
+                        fixture: input.scail2_fit_fixture.take(),
+                    };
+                    let rows = probe.witnesses(character_count as usize)?;
+                    if !rows.is_empty() {
+                        // The existing cache key includes the actual snapshot members. Avoid
+                        // acquiring any large files when this hardware has no measured row.
+                        gen_core::generator::scail2_fit::Scail2FitProfile::prepare_load(
+                            &mut spec, &request,
+                        )
+                        .map_err(|e| {
+                            WorkerError::InvalidPayload(format!(
+                                "SCAIL-2 plural memory source could not be verified: {e}"
+                            ))
+                        })?;
+                    }
+                    Some((probe, rows))
+                } else {
+                    None
+                };
+                let plan = prepare_video_reservation(
+                    &spec,
+                    &input,
+                    &request,
+                    &prepare_model,
+                    &prepare_mode,
+                )?;
+                let plural_fit = match evidence {
+                    Some((probe, rows)) => {
+                        let p = plan.as_ref().ok_or_else(|| {
+                            WorkerError::InvalidPayload(
+                                "SCAIL-2 plural fit requires its registered native render plan"
+                                    .into(),
+                            )
+                        })?;
+                        Some(std::sync::Arc::new(
+                            crate::video_admission::Scail2PluralFit::prepare(
+                                p, &spec, &request, &fit_job, probe, &rows,
+                            )?,
+                        ))
+                    }
+                    None => None,
+                };
+                Ok::<_, WorkerError>((input, request, plan, spec, plural_fit))
+            })
+            .await
+            .map_err(|error| WorkerError::Engine(error.to_string()))?;
+            if cancel.is_cancelled() {
+                return Err(WorkerError::Canceled(
+                    "Video generation canceled during reservation preparation.".into(),
+                ));
+            }
+            let (input, mut request, plan, spec, plural_fit) = prepared?;
+            let is_plural = plural_fit.is_some();
+            let cold_fit = plural_fit.clone();
+            let fit_cancel = cancel.clone();
             let cold_h3_receipt = h3_receipt.clone();
             let load_generator = move |id: &str, spec: &LoadSpec| {
+                #[cfg(not(target_os = "macos"))]
+                if let Some(fit) = &cold_fit {
+                    fit.check_live(spec, gen_core::MemoryCacheState::Cold, "cold_load", 0)
+                        .map_err(|error| match error {
+                            WorkerError::ProcessPoisoned(detail) => {
+                                gen_core::Error::ProcessPoisoned(detail)
+                            }
+                            WorkerError::Canceled(_) => gen_core::Error::Canceled,
+                            other => crate::loader_error(other),
+                        })?;
+                }
+                if is_plural && fit_cancel.is_cancelled() {
+                    return Err(gen_core::Error::Canceled);
+                }
                 if let Some(receipt) = &cold_h3_receipt {
                     receipt
                         .validate(spec)
@@ -2918,6 +3570,33 @@ pub(super) async fn generate_video_using(
             let admission_spec = spec.clone();
             #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
             let cold_load_cancel = cancel.clone();
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            let comfyui_load = if let Some((experts, snapshot)) = comfyui_load {
+                Some(
+                    crate::load_progress::spawn_blocking(move || {
+                        let receipts =
+                            experts
+                                .checkpoint_receipt_scope(&snapshot)
+                                .map_err(|error| {
+                                    crate::classify_engine_error(
+                                        "ComfyUI Wan source preparation failed",
+                                        error,
+                                    )
+                                })?;
+                        Ok::<_, WorkerError>((experts, snapshot, receipts))
+                    })
+                    .await
+                    .map_err(|error| WorkerError::Engine(error.to_string()))??,
+                )
+            } else {
+                None
+            };
+            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+            let comfyui_receipts = comfyui_load
+                .as_ref()
+                .map(|(_, _, receipts)| receipts.clone());
+            #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+            let comfyui_receipts: Option<ComfyuiWanReceipts> = None;
             let run = move |generator: &dyn Generator,
                             cache_state: gen_core::MemoryCacheState,
                             loaded_policy: crate::generator_cache::ExecutionPolicy,
@@ -2930,7 +3609,28 @@ pub(super) async fn generate_video_using(
                     crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory,
                 );
                 let load_policy = loaded_policy.offload_policy;
-                let mut input = input;
+                let mut admission_spec = admission_spec;
+                if plan.is_some() {
+                    admission_spec = admission_spec.with_load_shape(loaded_policy.load_shape);
+                    admission_spec.offload_policy = load_policy;
+                    admission_spec.load_shape_declaration_result =
+                        loaded_policy.load_shape_declaration_result;
+                }
+                if let (Some(fit), Some(plan)) = (&plural_fit, &plan) {
+                    fit.check_live(
+                        &admission_spec,
+                        cache_state,
+                        "execution",
+                        generator
+                            .video_plan_resident_weight_bytes(&plan.plan)
+                            .unwrap_or(0),
+                    )?;
+                    if cancel.is_cancelled() {
+                        return Err(WorkerError::Canceled(
+                            "Video generation canceled during SCAIL-2 fit verification.".into(),
+                        ));
+                    }
+                }
                 let execution_span = if let Some(identity) = &input.imported_h3_identity {
                     tracing::info_span!("h3_import_execution", jobId = %receipt_job_id,
                         checkpointId = %identity["checkpointId"], semanticDigest = %identity["semanticDigest"])
@@ -2965,61 +3665,81 @@ pub(super) async fn generate_video_using(
                         "Imported H3 acquired a generator with its sealed file closure; not an executed-tensor or peak-memory receipt"
                     );
                 }
-                let admission_tier =
-                    crate::mlx_fit_gate::resolved_video_numeric_tier(engine_id, &admission_spec)?;
+                let sparse_bound = query_video_workspace_bound(
+                    generator,
+                    &mut request,
+                    input.width,
+                    input.height,
+                    input.frames,
+                )?;
+                let planned = plan
+                    .as_ref()
+                    .map(|reservation| {
+                        let provider_tier =
+                            generator.video_memory_evidence_tier(&reservation.plan, &request)?;
+                        Ok::<_, gen_core::Error>(crate::video_admission::PlannedVideoRequest {
+                            reservation,
+                            request: &request,
+                            provider_tier,
+                        })
+                    })
+                    .transpose()
+                    .map_err(|error| {
+                        crate::classify_engine_error("video admission evidence rejected", error)
+                    })?;
+                let admission_tier = match planned.and_then(|planned| planned.provider_tier) {
+                    Some(tier) => tier,
+                    None => crate::mlx_fit_gate::resolved_video_numeric_tier(
+                        engine_id,
+                        &admission_spec,
+                    )?,
+                };
                 let spec_headroom_bytes =
                     crate::mlx_fit_gate::spec_headroom_bytes(engine_id, &admission_spec);
-                let reference_count = video_admission_reference_count(
-                    &admission_model_id,
-                    &admission_mode,
-                    &input.conditioning,
-                );
-                // This is the provider-facing carrier, not a synonym for the user-visible mode:
-                // Wan turns clip extension/bridging into pinned keyframes, while I2V reaches the
-                // reference-image encoder. A future measured row must name that real residency
+                let geometry = planned.map(|planned| planned.reservation.plan.geometry());
+                // The shape is the provider-facing carrier, not a synonym for the user-visible
+                // mode: Wan turns clip extension/bridging into pinned keyframes, while I2V reaches
+                // the reference-image encoder. A future measured row must name that real residency
                 // surface before request-scoped selection can use it.
-                let admission_reference_shape = video_admission_reference_shape(
-                    &admission_model_id,
-                    &admission_mode,
-                    &input.conditioning,
-                );
-                let admission_overlay = video_admission_overlay(
-                    &input,
-                    &admission_mode,
-                    generator.memory_strategy_contract(),
-                )?;
-                let sparse_bound = generator
-                    .veda_workspace_bound(gen_core_h3::veda::workspace::Request {
-                        veda: input.veda.as_ref(),
-                        width: input.width,
-                        height: input.height,
-                        frames: input.frames,
-                        count: 1,
-                        prompt: &input.prompt,
-                        conditioning: &input.conditioning,
-                        reference_image_short_edge: input.reference_image_short_edge,
-                        reference_image_resize_mode: input.reference_image_resize_mode,
-                    })
-                    .map_err(|e| WorkerError::InvalidPayload(e.to_string()))?;
+                let (request_reference_count, admission_reference_shape) =
+                    video_admission_references(
+                        engine_id,
+                        &admission_model_id,
+                        &admission_mode,
+                        &request,
+                    );
+                let reference_count =
+                    geometry.map_or(request_reference_count, |geometry| geometry.reference_count);
+                let unplanned_overlay;
+                let admission_overlay = if let Some(reservation) = &plan {
+                    reservation.overlay.as_deref()
+                } else {
+                    unplanned_overlay = video_admission_overlay_for_carrier(
+                        &input,
+                        &request.conditioning,
+                        &admission_mode,
+                        generator.memory_strategy_contract(),
+                    )?;
+                    unplanned_overlay.as_deref()
+                };
                 let native_quant_request = generator
                     .memory_strategy_contract()
                     .and_then(|contract| contract.phase_facts.as_ref())
                     .and_then(|phase| phase.native_quant.as_ref())
                     .map(|_| crate::video_admission::NativeQuantRequest {
                         shape: gen_core_h3::veda::workspace::Request {
-                            veda: input.veda.as_ref(),
                             width: input.width,
                             height: input.height,
                             frames: input.frames,
                             count: 1,
-                            prompt: &input.prompt,
-                            conditioning: &input.conditioning,
                             reference_image_short_edge: input.reference_image_short_edge,
                             reference_image_resize_mode: input.reference_image_resize_mode,
+                            ..gen_core_h3::veda::workspace::Request::from(&request)
                         },
                         evaluations: input.steps,
                     });
                 let mut admission_inputs = crate::video_admission::VideoAdmissionInputs {
+                    planned,
                     native_quant_request,
                     model_id: &admission_model_id,
                     model_family: &admission_model_family,
@@ -3027,32 +3747,54 @@ pub(super) async fn generate_video_using(
                     mode: &admission_mode,
                     reference_count,
                     reference_shape: admission_reference_shape,
-                    overlay: admission_overlay.as_deref(),
+                    overlay: admission_overlay,
                     lane: crate::video_admission::LANE,
                     tier: admission_tier,
                     transformer_variant: input.memory_transformer_variant,
                     decoder: input.memory_decoder,
-                    width: admission_geometry.0,
-                    height: admission_geometry.1,
-                    frames: admission_geometry.2,
-                    decode_chunk_size: admission_geometry.3,
+                    width: geometry.map_or(input.width, |g| g.width),
+                    height: geometry.map_or(input.height, |g| g.height),
+                    frames: geometry.map_or(input.frames, |g| g.frames),
+                    decode_chunk_size: request
+                        .extensions
+                        .svd
+                        .as_ref()
+                        .and_then(|ext| ext.decode_chunk_size),
                     fps: input.fps,
                     runtime: None,
                     headroom_bytes: spec_headroom_bytes,
+                    overlay_bytes: admission_overlay_bytes,
+                    manifest_entry: (!admission_manifest_entry.is_empty())
+                        .then_some(&admission_manifest_entry),
+                    exact_replay_pinned,
                 };
                 // Evidence is the preflight: an unsupported request stays direct generation without
                 // attempting a platform memory probe that could fail independently of admission.
-                let admission_runtime = if sparse_bound.is_some()
+                let resolved_minimum =
+                    crate::video_admission::resolve_video_request_minimum(&admission_inputs);
+                let packaged_or_sparse = sparse_bound.is_some()
                     || crate::video_admission::packaged_video_evidence_covers_request(
                         generator,
                         &admission_inputs,
-                    ) {
+                    );
+                let admission_runtime = if packaged_or_sparse {
                     crate::video_admission::live_video_runtime_state(
                         engine_id,
                         cache_state,
                         load_policy,
                         provider_resident_bytes,
+                        generator.retained_weight_bytes(),
                     )?
+                } else if resolved_minimum.is_some() {
+                    crate::video_admission::live_video_runtime_state(
+                        engine_id,
+                        cache_state,
+                        load_policy,
+                        provider_resident_bytes,
+                        generator.retained_weight_bytes(),
+                    )
+                    .ok()
+                    .flatten()
                 } else {
                     None
                 };
@@ -3083,34 +3825,66 @@ pub(super) async fn generate_video_using(
                 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
                 if engine_id == "minimax_h3" && outcome.refusal.is_none() {
                     if outcome.context.is_none() {
-                        return Err(WorkerError::InvalidPayload(
-                            "H3 CUDA source allocation facts or the current GPU budget are unavailable; refusing before tensor materialization.".into()));
+                        return Err(crate::admission::refusal_to_worker_error(
+                            sceneworks_core::admission::AdmissionRefusal::probe_unavailable(
+                                "minimax_h3",
+                                sceneworks_core::admission::AdmissionPhase::Run,
+                                sceneworks_core::admission::BudgetDomain::DeviceVram,
+                                Vec::new(),
+                                Vec::new(),
+                                "H3 CUDA source allocation facts or the current GPU budget are unavailable",
+                            )
+                            .with_message(
+                                "H3 CUDA source allocation facts or the current GPU budget are unavailable; refusing before tensor materialization.",
+                            ),
+                        ));
                     }
                     let host_bytes =
-                        runtime_cuda::providers::minimax_h3::memory_strategy::host_peak_bytes(
+                        crate::inference_runtime::cuda::memory_helpers::minimax_h3::memory_strategy::host_peak_bytes(
                             &admission_spec,
                             gen_core_h3::veda::workspace::Request {
-                                veda: input.veda.as_ref(),
                                 width: input.width,
                                 height: input.height,
                                 frames: input.frames,
                                 count: 1,
-                                prompt: &input.prompt,
-                                conditioning: &input.conditioning,
                                 reference_image_short_edge: input.reference_image_short_edge,
                                 reference_image_resize_mode: input.reference_image_resize_mode,
+                                ..gen_core_h3::veda::workspace::Request::from(&request)
                             },
                             outcome
                                 .memory
                                 .is_some_and(|memory| memory.stream_transformer_blocks),
                         )
-                        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+                        .map_err(|error| {
+                            crate::provider_error(error, |error| {
+                                WorkerError::InvalidPayload(error.to_string())
+                            })
+                        })?;
                     crate::video_admission::admit_h3_host_bytes(
                         host_bytes,
-                        host_probe_runtime.block_on(crate::yue2_admission::host_available_bytes()),
+                        host_probe_runtime
+                            .block_on(crate::admission::budget::probe_host_available_bytes()),
                     )?;
                 }
-                apply_video_admission_outcome(&mut input, outcome)?;
+                #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+                if let Some(planned) = planned.filter(|_| outcome.context.is_some()) {
+                    let needed = planned.reservation.additional_host_bytes;
+                    if needed > 0 {
+                        let available = host_probe_runtime
+                            .block_on(crate::admission::budget::probe_host_available_bytes());
+                        crate::video_admission::admit_video_host_bytes(needed, available)?;
+                    }
+                }
+                let run_memory_warning = outcome.memory_warning.clone();
+                let context = apply_video_admission_outcome(&mut request, outcome)?;
+                if let Some(warning) = run_memory_warning {
+                    host_probe_runtime.block_on(crate::progress::report_memory_warning(
+                        &warning_api,
+                        &warning_settings,
+                        &warning_job_id,
+                        &warning,
+                    ));
+                }
                 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
                 let proof_observation_error = std::cell::RefCell::new(None);
                 let mut on_progress = |progress: Progress| {
@@ -3136,16 +3910,174 @@ pub(super) async fn generate_video_using(
                     // 409); trip the engine flag so the denoise bails instead of running unheard
                     // (sc-8804, F-003 — the swallowed-closed-channel leak).
                     crate::load_progress::generator_progress(&progress);
-                    if tx.blocking_send(progress).is_err() {
-                        cancel.cancel();
+                    let stream_event = match progress {
+                        Progress::Step { current, total } => {
+                            Some(crate::generation_lane::consumer::StreamEvent::Step {
+                                index: 0,
+                                current,
+                                total,
+                            })
+                        }
+                        Progress::Decoding => {
+                            Some(crate::generation_lane::consumer::StreamEvent::Decoding {
+                                index: 0,
+                            })
+                        }
+                        Progress::PostProcessing => Some(
+                            crate::generation_lane::consumer::StreamEvent::PostProcessing {
+                                index: 0,
+                            },
+                        ),
+                        Progress::Loading(phase) => {
+                            Some(crate::generation_lane::consumer::StreamEvent::Loading {
+                                index: 0,
+                                phase,
+                            })
+                        }
+                        Progress::PromptEncodingComplete
+                        | Progress::PromptUpsamplingComplete
+                        | Progress::ConditioningComplete
+                        | Progress::Upsampling { .. } => None,
+                    };
+                    if let Some(event) = stream_event {
+                        if tx.blocking_send(event).is_err() {
+                            cancel.cancel();
+                        }
                     }
                 };
                 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
                 if engine_id == "minimax_h3" {
                     super::minimax_h3::record_cuda_proof_pool(&receipt_job_id, "before")?;
                 }
-                let result =
-                    run_loaded_video_generation(generator, input, &cancel, &mut on_progress);
+                let receipt_scope = comfyui_receipts.as_ref().map(|receipts| &receipts.scope);
+                let mut generate = || {
+                    run_prepared_video_generation_with_receipts(
+                        generator,
+                        &mut request,
+                        context.as_ref(),
+                        plan.as_ref()
+                            .map(|reservation| (&reservation.plan, &admission_spec)),
+                        &mut on_progress,
+                        receipt_scope,
+                    )
+                };
+                let mut result = match &plural_fit {
+                    Some(fit) => fit.with_execution(generate),
+                    None => generate(),
+                };
+                if let (Ok(ref mut decoded), Some(ref min)) = (&mut result, &resolved_minimum) {
+                    match &mut decoded.memory_decision {
+                        Some(stamp) => {
+                            stamp.minimum_bytes = Some(min.minimum_bytes);
+                            stamp.minimum_basis = Some(min.basis);
+                        }
+                        None => {
+                            decoded.memory_decision = Some(super::VideoMemoryDecisionStamp {
+                                strategy: gen_core::MemoryStrategy::Resident,
+                                backend: if cfg!(target_os = "macos") {
+                                    "mlx"
+                                } else {
+                                    "candle"
+                                },
+                                predicted_peak_bytes: min.minimum_bytes,
+                                minimum_bytes: Some(min.minimum_bytes),
+                                minimum_basis: Some(min.basis),
+                            });
+                        }
+                    }
+                }
+                let mut primary_checkpoint_facts = None;
+                let mut low_checkpoint_facts = None;
+                let mut same_codec_experts = false;
+                if result.is_ok() {
+                    // Read this generator's receipts after lazy component loads and the actual
+                    // forward. Keep each physical source binding; one primary getter cannot
+                    // describe a normalized multi-shard checkpoint or its inherited components.
+                    if let Some(primary_codec) =
+                        sceneworks_core::jobs_store::imported_entry_source_codec(
+                            &admission_manifest_entry,
+                        )
+                    {
+                        let source_facts = match &comfyui_receipts {
+                            Some(receipts) => receipts.scope.try_snapshots().map_err(|error| {
+                                crate::classify_engine_error(
+                                    "ComfyUI Wan checkpoint receipt validation failed",
+                                    error,
+                                )
+                            })?,
+                            None => generator.checkpoint_weight_facts_by_source(),
+                        };
+                        let low_entry = comfyui_receipts
+                            .as_ref()
+                            .and_then(|_| comfyui_wan_low_expert_entry(&admission_manifest_entry));
+                        same_codec_experts = low_entry
+                            .as_ref()
+                            .and_then(sceneworks_core::jobs_store::imported_entry_source_codec)
+                            == Some(primary_codec);
+                        let receipts: Vec<_> = source_facts
+                            .into_iter()
+                            .filter_map(|facts| {
+                                let (entry, primary, same_codec_low) = match &comfyui_receipts {
+                                    Some(receipts) => {
+                                        let (high, entry) = receipts.expert_entry(
+                                            facts.source_bindings(),
+                                            &admission_manifest_entry,
+                                            low_entry.as_ref().unwrap_or(&admission_manifest_entry),
+                                        )?;
+                                        (entry, high, !high && same_codec_experts)
+                                    }
+                                    None => (
+                                        &admission_manifest_entry,
+                                        h3_receipt.as_ref().is_some_and(|receipt| {
+                                            receipt
+                                                .binds_transformer_receipt(facts.source_bindings())
+                                        }),
+                                        false,
+                                    ),
+                                };
+                                let codec =
+                                    sceneworks_core::jobs_store::imported_entry_source_codec(
+                                        entry,
+                                    )?;
+                                if !facts.source().declares(codec) {
+                                    return None;
+                                }
+                                let sources: Vec<_> = facts
+                                    .source_bindings()
+                                    .iter()
+                                    .map(|binding| binding.canonical_path().to_path_buf())
+                                    .collect();
+                                if sources.is_empty() {
+                                    return None;
+                                }
+                                let single_source = match sources.as_slice() {
+                                    [source] => Some(source.as_path()),
+                                    _ => None,
+                                };
+                                let measured =
+                                    crate::checkpoint_weight_facts_host::runtime_checkpoint_facts(
+                                        entry,
+                                        single_source,
+                                        Some(facts),
+                                    )?;
+                                let log = serde_json::json!({
+                                    "sourcePaths": sources,
+                                    "checkpointWeightFacts": measured,
+                                });
+                                if primary {
+                                    primary_checkpoint_facts = Some(measured);
+                                } else if same_codec_low {
+                                    low_checkpoint_facts = Some(measured);
+                                }
+                                Some(log)
+                            })
+                            .collect();
+                        tracing::info!(event = "checkpoint_weight_materialization",
+                            jobId = %receipt_job_id, provider = engine_id,
+                            receipts = %serde_json::Value::Array(receipts),
+                            "Completed video request source-bound weight materialization");
+                    }
+                }
                 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
                 if engine_id == "minimax_h3" {
                     // Scope cleanup has already run, including cancellation and failed forwards.
@@ -3161,28 +4093,39 @@ pub(super) async fn generate_video_using(
                         tracing::error!(%error, "H3 proof-pool observation failed after generation error");
                     }
                 }
-                result
+                // The phase record has one codec. Include both Wan experts when the verified
+                // primary codec describes both, and leave it unmeasured if either is missing.
+                result.map(|decoded| {
+                    let facts = match (primary_checkpoint_facts, low_checkpoint_facts) {
+                        (Some(primary), Some(low)) => vec![primary, low],
+                        (Some(primary), None) if !same_codec_experts => vec![primary],
+                        _ => Vec::new(),
+                    };
+                    (decoded, facts)
+                })
             };
             #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
             let result = match comfyui_load {
-                Some((high, low, te, vae, snapshot, i2v)) => {
+                Some((experts, snapshot, receipts)) => {
                     debug_assert!(cold_load_admission.is_none());
                     crate::generator_cache::with_uncached_generator(
                         move || {
-                            runtime_cuda::providers::wan::wan14b::load_from_comfyui_experts_with_offload(
-                                high,
-                                low,
-                                te,
-                                vae,
-                                snapshot,
-                                i2v,
-                                OffloadPolicy::Sequential,
-                            )
+                            receipts.scope.with_prepared(|| {
+                                crate::inference_runtime::cuda::converters::wan::wan14b::load_from_comfyui_experts_with_offload(
+                                    experts.high_file,
+                                    experts.low_file,
+                                    experts.te_file,
+                                    experts.vae_file,
+                                    snapshot,
+                                    experts.i2v,
+                                    OffloadPolicy::Sequential,
+                                )
+                            })
                             .map_err(|error| {
                                 crate::classify_engine_error("video load failed", error)
                             })
                         },
-                        // The uncached in-place route loads eagerly under the hardcoded policy and
+                        // The uncached in-place route uses sequential offload and
                         // has no request-scoped planner seam, so the loaded policy is synthesized
                         // here and the proposal is inert (the run closure declines it regardless).
                         move |generator, cache_state, load_policy, external, provider| {
@@ -3228,255 +4171,281 @@ pub(super) async fn generate_video_using(
                     }
                 },
             };
-            #[cfg(not(all(not(target_os = "macos"), feature = "backend-candle")))]
+            #[cfg(target_os = "macos")]
             let result = {
                 let _ = comfyui_load;
+                let mut load =
+                    crate::generator_cache::GeneratorRequestLoad::from((spec, prepared_h3_context));
+                load.scail2_fit = cold_fit;
                 crate::generator_cache::with_cached_generator_for_request_using(
                     engine_id,
-                    (spec, prepared_h3_context),
+                    load,
                     "video load failed",
                     load_generator,
                     run,
                 )
                 .await
             };
-            result
+            let (decoded, facts) = result?;
+            let causal_policy = if engine_id == "krea_realtime_14b" {
+                Some(gen_core::CausalCodecStatePolicy::FullSequenceKv)
+            } else {
+                Some(gen_core::CausalCodecStatePolicy::Stateless)
+            };
+            gen_core::emit_terminal_chunk(
+                &mut *chunk_collector_for_task
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner()),
+                decoded,
+                causal_policy,
+            )
+            .map_err(|error| match error {
+                gen_core::Error::Canceled => WorkerError::Canceled(CANCEL_MESSAGE.to_owned()),
+                other => {
+                    WorkerError::Engine(format!("video terminal chunk emission failed: {other}"))
+                }
+            })?;
+            *measured_facts_for_task
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = facts;
+            Ok(())
         })
     };
 
-    // Bind the blocking generation task to its cancel flag (sc-8804, F-003): every `update_job`/
-    // `heartbeat` `?` in the loop below returns early on a transient POST failure or a 409
-    // (stale-sweep reclaim); on that early return this guard trips the engine `CancelFlag` and
-    // aborts the still-running denoise instead of leaving it burning GPU memory alongside the next
-    // claimed job. The stall/abandon watchdog and final join reach through `guard.handle_mut()` /
-    // `guard.into_handle()`. `cancel` is kept alongside (it's `Clone`) for the in-loop pollers.
-    let mut guard = CancelJoinGuard::new(cancel.clone(), blocking);
-    let mut canceled = false;
-    // Set when the watchdog (not the user) tripped, so the job is failed with a stall error
-    // rather than reported as a clean user cancellation.
-    let mut stalled = false;
-    // Once a stall is detected we request engine cancel and wait at most `VIDEO_STALL_GRACE`
-    // for the blocking task to unwind; past this deadline we abandon it (a hard Metal wedge)
-    // so the watchdog never re-hangs on the join.
-    let mut abandon_deadline: Option<Instant> = None;
-    let mut abandoned = false;
-    let mut last_cancel = Instant::now();
-    // Time of the most recent progress event; the forward-progress watchdog fails the job if
-    // this goes stale for `stall_timeout` (covers both the silent load phase and step-to-step).
-    let mut last_progress = Instant::now();
-    // Until the first denoise step the job is preparing and cold-loading, which the per-step
-    // budget does not model; see [`video_stall_window`].
-    let mut first_step_seen = false;
-    // Interval arm so the cold model-load phase (crate::inference_runtime::load emits no progress)
-    // still heartbeats and polls cancel, instead of looking dead to the API's
-    // staleness check until the first denoise step (sc-4276 / F-MLXW-12; mirrors
-    // the caption-job select!-with-interval).
-    let mut interval = tokio::time::interval(crate::progress_report_interval(settings));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // Per-phase wall-clock (epic 10402, sc-10405): load = start→first Step,
-    // sample = Step→Decoding, decode = Decoding→engine-return (video emits no
-    // per-frame decode-done event). Posted best-effort at clean completion.
-    let mut phase_timer = crate::job_metrics::PhaseTimer::new(Instant::now());
-    // Effective denoise step count from the Step event (sc-10406).
-    let mut video_effective_steps: Option<u32> = None;
-    // Run the progress loop capturing its Result so any `?`-error path performs the explicit awaited
-    // bounded-join teardown BEFORE returning, instead of drop-and-run (sc-8804, F-003). The stall/
-    // abandon watchdog inside the loop still handles the hard-wedge case via `abandoned`.
-    let loop_result: WorkerResult<()> = async {
-        loop {
-            tokio::select! {
-                maybe_progress = rx.recv() => {
-                    let Some(progress) = maybe_progress else {
-                        break;
-                    };
-                    last_progress = Instant::now(); // forward progress — reset the stall watchdog.
-                    if canceled {
-                        continue; // drain so the blocking sender never blocks.
-                    }
-                    // sc-9618: a process shutdown is a cancel checkpoint too — short-circuit the API
-                    // poll so a quit stops the gen at this frame step, matching a user cancel.
-                    if shutdown_requested() {
-                        begin_video_cancel(api, &job.id, &cancel, backend).await;
-                        canceled = true;
-                        continue;
-                    }
-                    if last_cancel.elapsed() >= Duration::from_secs(2) {
-                        last_cancel = Instant::now();
-                        if cancel_requested_peek(api, &job.id).await {
-                            begin_video_cancel(api, &job.id, &cancel, backend).await;
-                            canceled = true;
-                            continue;
-                        }
-                        heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
-                    }
-                    // Phase-boundary capture (sc-10405), borrowing so `progress` is
-                    // still owned by the fraction/message match below.
-                    match &progress {
-                        Progress::Step { total, .. } => {
-                            first_step_seen = true;
-                            phase_timer.mark_sample_step(Instant::now());
-                            if video_effective_steps.is_none() {
-                                video_effective_steps = Some(*total);
-                            }
-                        }
-                        Progress::Decoding => phase_timer.mark_decoding(Instant::now()),
-                        Progress::Loading(_) => {}
-                        Progress::PromptEncodingComplete | Progress::PromptUpsamplingComplete | Progress::PostProcessing => {}
-                        // FLUX 3 image enhancement is not a Wan sampling/decode boundary.
-                        Progress::ConditioningComplete | Progress::Upsampling { .. } => {}
-                    }
-                    let (status, stage, fraction, message) = match progress {
-                        Progress::PromptEncodingComplete | Progress::PromptUpsamplingComplete => continue,
-                        Progress::ConditioningComplete | Progress::Upsampling { .. } => continue,
-                        Progress::Step { current, total } => (
-                            JobStatus::Running,
-                            ProgressStage::Generating,
-                            0.25 + 0.30 * (current as f64 / total.max(1) as f64),
-                            format!("Generating frames — step {current}/{total}."),
-                        ),
-                        Progress::PostProcessing => (
-                            JobStatus::Running, ProgressStage::Generating, 0.58, "Finishing output.".to_owned(),
-                        ),
-                        Progress::Decoding => (
-                            JobStatus::Running,
-                            ProgressStage::Generating,
-                            0.58,
-                            "Decoding frames.".to_owned(),
-                        ),
-                        Progress::Loading(phase) => (
-                            crate::load_progress::generator_phase_stage(phase).0,
-                            crate::load_progress::generator_phase_stage(phase).1,
-                            0.24,
-                            crate::load_progress::generator_phase(phase).to_owned(),
-                        ),
-                    };
-                    update_job(
-                        api,
-                        &job.id,
-                        video_progress(
-                            status,
-                            stage,
-                            fraction,
-                            &message,
-                            None,
-                            backend,
-                        ),
-                    )
-                    .await?;
-                }
-                _ = interval.tick() => {
-                    heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
-                    // sc-9618: honor a process shutdown on every tick (local flag read, unthrottled).
-                    if !canceled && (shutdown_requested()
-                        || (last_cancel.elapsed() >= Duration::from_secs(2) && {
-                            last_cancel = Instant::now();
-                            cancel_requested_peek(api, &job.id).await
-                        }))
-                    {
-                        begin_video_cancel(api, &job.id, &cancel, backend).await;
-                        canceled = true;
-                    }
-                    // Forward-progress watchdog: a wedged engine keeps this async loop heartbeating
-                    // (the block runs on a separate thread), so the API sees a healthy job forever.
-                    // If no progress has arrived for `stall_timeout`, request engine cancel and start
-                    // the abandon countdown.
-                    let stall_window = video_stall_window(stall_policy, first_step_seen);
-                    if !canceled && last_progress.elapsed() >= stall_window {
-                        tracing::warn!(
-                            event = "rust_worker_video_stalled",
-                            jobId = %job.id,
-                            engine = %log_engine_id,
-                            stallSeconds = stall_window.as_secs(),
-                            firstStepSeen = first_step_seen,
-                            "no progress within the stall window — requesting engine cancel"
-                        );
-                        cancel.cancel();
-                        canceled = true;
-                        stalled = true;
-                        abandon_deadline = Some(Instant::now() + VIDEO_STALL_GRACE);
-                    }
-                    if let Some(deadline) = abandon_deadline {
-                        if Instant::now() >= deadline {
-                            abandoned = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-    .await;
-    if let Err(error) = loop_result {
-        guard.cancel_and_join().await;
-        return Err(error);
+    // Bind the blocking generation task to the shared StreamSupervisor-backed event consumer
+    // (`SW-7062` / `LANE-4` / `PIPE-16`), guaranteeing producer cancellation + bounded join on
+    // every exit path while preserving the dynamic load-vs-step stall watchdog and video metrics.
+    struct VideoStreamSink<'a> {
+        api: &'a ApiClient,
+        job: &'a JobSnapshot,
+        backend: &'a str,
+        cancel: CancelFlag,
+        video_settings: &'a VideoSettingsSnapshot,
+        manifest_entry: &'a JsonObject,
+        chunk_collector:
+            std::sync::Arc<std::sync::Mutex<gen_core::TerminalChunkCollector<DecodedVideo>>>,
+        measured_facts: std::sync::Arc<
+            std::sync::Mutex<
+                Vec<sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1>,
+            >,
+        >,
+        asset_writes: Vec<Value>,
     }
 
-    if abandoned {
-        // The engine never honored the cancel flag within the grace window (a hard Metal wedge).
-        // Detach the still-running blocking task instead of awaiting it — awaiting would re-hang
-        // the very failure path this watchdog exists to break. The thread (and the GPU it holds)
-        // leaks until the worker is restarted by the supervisor.
-        tracing::error!(
-            event = "rust_worker_video_abandoned",
-            jobId = %job.id,
-            engine = %log_engine_id,
-            graceSeconds = VIDEO_STALL_GRACE.as_secs(),
-            "engine did not respond to cancellation within the grace window — exiting the worker \
-             so the supervisor can recover the wedged GPU task"
-        );
-        guard.handle_mut().abort();
-        std::process::exit(70);
+    impl crate::generation_lane::OutputSink for VideoStreamSink<'_> {
+        fn on_progress(
+            &mut self,
+            update: crate::generation_lane::ProgressUpdate,
+        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async move {
+                update_job(
+                    self.api,
+                    &self.job.id,
+                    video_progress(
+                        update.status,
+                        update.stage,
+                        update.progress,
+                        &update.message,
+                        None,
+                        self.backend,
+                    ),
+                )
+                .await?;
+                Ok(())
+            })
+        }
+
+        fn stage_output(
+            &mut self,
+            input: crate::generation_lane::StagedOutputInput,
+        ) -> crate::generation_lane::BoxFuture<
+            '_,
+            WorkerResult<crate::generation_lane::StagedOutputArtifact>,
+        > {
+            Box::pin(async move {
+                match input {
+                    crate::generation_lane::StagedOutputInput::PrewrittenAsset {
+                        index,
+                        fact,
+                        output,
+                    } => {
+                        let fact_val = Value::Object(fact);
+                        self.asset_writes.push(fact_val.clone());
+                        Ok(crate::generation_lane::StagedOutputArtifact {
+                            index,
+                            fact: fact_val,
+                            output,
+                        })
+                    }
+                    crate::generation_lane::StagedOutputInput::ImagePixels { .. } => {
+                        Err(WorkerError::InvalidPayload(
+                            "video stream sink does not stage raw image pixels".to_owned(),
+                        ))
+                    }
+                }
+            })
+        }
+
+        fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
+            Box::pin(async move {
+                begin_video_cancel(self.api, &self.job.id, &self.cancel, self.backend).await;
+            })
+        }
+
+        fn on_canceled(
+            &mut self,
+            message: &str,
+        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            let message = message.to_owned();
+            Box::pin(async move {
+                crate::progress::update_job_terminal_with_redelivery(
+                    self.api,
+                    &self.job.id,
+                    video_progress(
+                        JobStatus::Canceled,
+                        ProgressStage::Canceled,
+                        1.0,
+                        &message,
+                        None,
+                        self.backend,
+                    ),
+                )
+                .await?;
+                Ok(())
+            })
+        }
+
+        fn on_stream_completed(
+            &mut self,
+            effective_steps: Option<u32>,
+            _measured_checkpoint_facts: Option<
+                &sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1,
+            >,
+            phase_metrics: Option<(Option<u64>, Option<u64>, Option<u64>)>,
+        ) -> crate::generation_lane::BoxFuture<'_, ()> {
+            Box::pin(async move {
+                let mut timing = GenerationMetrics::default();
+                if let Some((load_ms, sample_ms, decode_ms)) = phase_metrics {
+                    timing.load_ms = load_ms;
+                    timing.sample_ms = sample_ms;
+                    timing.decode_ms = decode_ms;
+                }
+                let model = self
+                    .job
+                    .payload
+                    .get("model")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned);
+                let mut metrics =
+                    build_video_metrics(timing, self.video_settings, model, effective_steps);
+                let measured_facts = self
+                    .measured_facts
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .clone();
+                crate::checkpoint_weight_facts_host::record_checkpoint_metrics(
+                    &mut metrics,
+                    self.manifest_entry,
+                    &measured_facts,
+                );
+                {
+                    let collector_guard = self
+                        .chunk_collector
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    if let Some(chunk) = collector_guard.chunk() {
+                        record_video_veda_metrics(
+                            &mut metrics,
+                            chunk.payload.veda_execution.as_ref(),
+                        );
+                    }
+                }
+                crate::job_metrics::post_generation_metrics(self.api, &self.job.id, &metrics).await;
+            })
+        }
+
+        fn asset_writes(&self) -> &[Value] {
+            self.asset_writes.as_slice()
+        }
     }
-    // Loop exited cleanly — reclaim the handle (disarming the drop-guard) and join the finished task.
-    let result = guard
-        .into_handle()
-        .await
-        .map_err(|error| task_join_error("video task join", error))?;
-    if stalled {
-        return Err(WorkerError::Engine(format!(
-            "Video generation stalled: no progress for {}s. The job was canceled.",
-            video_stall_window(stall_policy, first_step_seen).as_secs()
-        )));
-    }
-    if canceled {
-        // Reached only on a genuine user cancel — the stall/abandon watchdog returns above.
-        // Generation has actually stopped now, so post the TERMINAL Canceled here (not at the
-        // earlier cancel poll, which only tripped the flag + showed "Cancelling…"). This terminal
-        // write is what frees the worker row (`jobs_store::update_job_progress`), so it lands as
-        // the worker returns to its claim loop — the next queued job waits only until the GPU is
-        // genuinely free (sc-5516; mirrors the image path sc-5515).
-        update_job(
-            api,
-            &job.id,
-            video_progress(
-                JobStatus::Canceled,
-                ProgressStage::Canceled,
-                1.0,
-                CANCEL_MESSAGE,
-                None,
-                backend,
-            ),
+
+    let watchdog = crate::generation_lane::WatchdogPolicy::for_settings(settings)
+        .with_load_and_step_stall_timeout(
+            video_stall_window(stall_policy, false),
+            video_stall_window(stall_policy, true),
         )
-        .await?;
-        return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
+        .with_stall_grace(VIDEO_STALL_GRACE);
+    let consumer_config = crate::generation_lane::consumer::StreamConsumerConfig::for_video(
+        watchdog,
+        CANCEL_MESSAGE,
+        Some(crate::generation_lane::consumer::StallWatchdogMeta {
+            job_id: job.id.clone(),
+            engine_id: log_engine_id.to_owned(),
+            exit_on_abandon: Some(70),
+        }),
+    );
+    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, &job.id);
+    let mut sink = VideoStreamSink {
+        api,
+        job,
+        backend,
+        cancel: cancel.clone(),
+        video_settings: &video_settings,
+        manifest_entry: &manifest_entry,
+        chunk_collector: chunk_collector.clone(),
+        measured_facts: measured_facts_slot,
+        asset_writes: Vec::new(),
+    };
+    match crate::generation_lane::consumer::consume_stream_events(
+        consumer_config,
+        rx,
+        cancel,
+        blocking,
+        &mut control,
+        &mut sink,
+        crate::mlx_worker_recovery::global(),
+    )
+    .await?
+    {
+        crate::generation_lane::consumer::StreamConsumeOutcome::Canceled { message, .. } => {
+            Err(WorkerError::Canceled(message))
+        }
+        crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_) => {
+            drop(sink);
+            let collector = std::sync::Arc::try_unwrap(chunk_collector)
+                .map_err(|_| {
+                    WorkerError::Engine(
+                        "video terminal chunk collector still referenced after producer join"
+                            .to_owned(),
+                    )
+                })?
+                .into_inner()
+                .unwrap_or_else(|poison| poison.into_inner());
+            collector.into_output().map_err(|error| {
+                WorkerError::Engine(format!("video terminal chunk missing: {error}"))
+            })
+        }
     }
-    // Post the video metrics (epic 10402): the resolved effective settings
-    // (quant / sampler / scheduler / guidance / dims / seed, sc-10418) + model +
-    // effective steps (sc-10406) folded with the per-phase timing (sc-10405).
-    // into_metrics closes the decode span still open at completion (video emits no
-    // decode-done event). Best-effort; coalesce-merges with the S2 hardware block
-    // server-side.
-    let timing = phase_timer.into_metrics(Instant::now()).unwrap_or_default();
-    let model = job
-        .payload
-        .get("model")
-        .and_then(|value| value.as_str())
-        .map(str::to_owned);
-    let mut metrics = build_video_metrics(timing, &video_settings, model, video_effective_steps);
-    if let Ok(decoded) = &result {
-        record_video_veda_metrics(&mut metrics, decoded.veda_execution.as_ref());
-    }
-    crate::job_metrics::post_generation_metrics(api, &job.id, &metrics).await;
+}
+
+/// Query a generator's optional sparse-attention workspace bound for the effective video geometry
+/// without cloning `request.conditioning` (which can carry full decoded multi-clip video frames).
+#[cfg(native_lane)]
+pub(super) fn query_video_workspace_bound(
+    generator: &dyn Generator,
+    request: &mut GenerationRequest,
+    width: u32,
+    height: u32,
+    frames: u32,
+) -> WorkerResult<Option<gen_core_h3::veda::workspace::WorkspaceBound>> {
+    let saved = (request.width, request.height, request.frames, request.count);
+    request.width = width;
+    request.height = height;
+    request.frames = Some(frames);
+    request.count = 1;
+    let result = generator.request_workspace_bound(request);
+    (request.width, request.height, request.frames, request.count) = saved;
     result
+        .map_err(|e| crate::provider_error(e, |e| WorkerError::InvalidPayload(e.to_string())))
+        .map(|bound| bound.and_then(gen_core::RequestWorkspaceBound::into_sparse_attention))
 }

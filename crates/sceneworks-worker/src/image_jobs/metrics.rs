@@ -58,42 +58,19 @@ pub(super) fn image_settings_metrics(
         } else {
             (quant_label, quant_bits)
         };
-    let adv = &request.advanced;
-    let string_or = |key: &str, default: &str| -> Option<String> {
-        Some(
-            adv.get(key)
-                .and_then(Value::as_str)
-                .unwrap_or(default)
-                .to_owned(),
-        )
+    let string_or = |key: &'static str, default: &str| -> Option<String> {
+        Some(request.advanced_text(key).unwrap_or(default).to_owned())
     };
-    let number_field = |key: &str| -> Option<serde_json::Number> {
-        adv.get(key)
-            .and_then(|value| {
-                value
-                    .as_f64()
-                    .or_else(|| value.as_str()?.trim().parse().ok())
-            })
+    let number_field = |key: &'static str| -> Option<serde_json::Number> {
+        request
+            .advanced_f64(key)
             .and_then(serde_json::Number::from_f64)
     };
     let loras: Vec<String> = request.loras.iter().filter_map(lora_label).collect();
-    // Two more facts beside the tier (sc-21484, epic 11037). `quant_label` answers "which variant
-    // was selected"; it does NOT answer "what is this checkpoint stored in" or "what did this host
-    // execute", and a stats row that reports only the tier lets a reader conclude that a
-    // `nvfp4`-tier run executed NVFP4 natively on a box that in fact took the dense BF16 fallback.
-    //
-    // Both come from the verified source classification and the load receipt, never from
-    // `quant_label` and never from the host's capability — see `checkpoint_weight_facts_host`.
-    let (source_codec, execution_representation) =
-        crate::checkpoint_weight_facts_host::manifest_entry_metrics_pair(
-            &request.model_manifest_entry,
-        );
     GenerationMetrics {
         model: (!request.model.is_empty()).then(|| request.model.clone()),
         quant_label,
         quant_bits: quant_bits.map(|bits| bits as u32),
-        source_codec,
-        execution_representation,
         sampler: string_or("sampler", "default"),
         scheduler: string_or("scheduler", "default"),
         scheduler_shift: number_field("schedulerShift"),
@@ -104,11 +81,8 @@ pub(super) fn image_settings_metrics(
             .and_then(serde_json::Number::from_f64),
         true_cfg_scale: number_field("trueCfgScale"),
         guidance_method: string_or("guidanceMethod", "cfg"),
-        use_pid: Some(adv.get("usePid").and_then(Value::as_bool).unwrap_or(false)),
-        pid_target: adv
-            .get("pidTarget")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        use_pid: Some(request.advanced_bool("usePid").unwrap_or(false)),
+        pid_target: request.advanced_text("pidTarget").map(str::to_owned),
         width: Some(request.width),
         height: Some(request.height),
         seed: request.seed.or_else(|| request.seeds.first().copied()),
@@ -155,13 +129,14 @@ pub(super) fn effective_quant_label_gated(
     nvfp4_host: bool,
     tier_dir: Option<&Path>,
 ) -> (Option<String>, Option<i64>) {
-    if request
-        .advanced
-        .get("convRot")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+    if request.advanced_bool("convRot").unwrap_or(false) {
         return (Some("int8-convrot".to_owned()), None);
+    }
+    // SW-6135: the Krea W4A8 tier, by identity (no honest bit width). A W4A8 pick that cannot
+    // resolve its artifacts is refused before load, so the label always names what ran.
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    if super::artifact_resolution::wants_krea_w4a8(request) {
+        return (Some(super::W4A8_TIER.to_owned()), None);
     }
     #[cfg(target_os = "macos")]
     if is_dense_te_tier(request) {
@@ -240,7 +215,7 @@ pub(super) fn effective_quant_label_gated(
 /// effective-settings metrics for an image job (epic 10402, sc-10406). A build
 /// with neither the MLX nor candle backend reports quant/guidance as none.
 #[cfg(native_lane)]
-pub(super) fn build_image_metrics(
+pub(crate) fn build_image_metrics(
     request: &ImageRequest,
     effective_steps: Option<u32>,
     image_count: u32,
@@ -258,7 +233,7 @@ pub(super) fn build_image_metrics(
     )
 }
 #[cfg(not(native_lane))]
-pub(super) fn build_image_metrics(
+pub(crate) fn build_image_metrics(
     request: &ImageRequest,
     effective_steps: Option<u32>,
     image_count: u32,

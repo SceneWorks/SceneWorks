@@ -48,52 +48,129 @@ use crate::{fresh_asset_id, now_rfc3339};
 use serde_json::json;
 // MOSS uses the generic image stream/cache transaction, with its own exact author admission.
 // The same function is reached from the MLX and Candle `_using` loader-injection seams.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::providers::moss_image::memory_strategy as moss_memory;
-#[cfg(target_os = "macos")]
-use runtime_macos::providers::moss_image::memory_strategy as moss_memory;
+#[cfg(native_lane)]
+use crate::inference_runtime::memory_helpers::moss_image::memory_strategy as moss_memory;
 
 fn moss_live_budget(settings: &Settings) -> WorkerResult<gen_core::MemoryBudget> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = settings;
-        crate::mlx_fit_gate::live_request_budget("moss_image_sft")
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        let budget = crate::vram_gate::live_capped_budget_fresh_blocking(&settings.gpu_id)
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "MOSS-Image device memory budget unavailable; refusing an unbounded load"
-                        .into(),
-                )
-            })?;
-        let bytes = |n: f64| (n * 1024.0 * 1024.0 * 1024.0).max(0.0) as u64;
-        Ok(gen_core::MemoryBudget {
-            total_bytes: bytes(budget.total_gb),
-            committed_bytes: bytes((budget.total_gb - budget.free_gb).max(0.0)),
-            reclaimable_bytes: 0,
-            reserved_headroom_bytes: bytes(crate::vram_gate::HEADROOM_GB),
-        })
+    crate::admission::budget::probe_moss_live_budget(&settings.gpu_id)
+}
+#[cfg_attr(not(test), allow(dead_code))]
+fn moss_admit(peak: u64, owned: u64, budget: gen_core::MemoryBudget) -> WorkerResult<()> {
+    moss_admit_with_minimum(peak, owned, budget, None, None).map(|_| ())
+}
+
+fn moss_admit_with_minimum(
+    peak: u64,
+    owned: u64,
+    budget: gen_core::MemoryBudget,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let resolved = crate::admission::image::admit_moss_image_with_minimum(
+        backend,
+        peak,
+        owned,
+        budget,
+        minimum,
+        exact_replay,
+    );
+    match resolved.decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
+        _ => Ok(resolved.warning),
     }
 }
-fn moss_admit(peak: u64, owned: u64, budget: gen_core::MemoryBudget) -> WorkerResult<()> {
-    // Credit belongs only to this exact cache entry: measured load ownership or its actual
-    // retained native census, bounded by current committed bytes. Source estimates earn no credit.
-    let incremental = peak.saturating_sub(owned.min(budget.committed_bytes));
-    if incremental > budget.effective_bytes() {
-        return Err(WorkerError::InvalidPayload(format!("MOSS-Image selected precision/context/batch needs {incremental} additional bytes; {} available. Reduce dimensions, image count or context, select the smaller precision, or free device memory.", budget.effective_bytes())));
+
+/// Slice the prompt-major output sequence, including chunks that cut across images per prompt.
+/// Flattening to count=1 keeps the native output order and seed+index contract intact.
+/// Preserve the native choice of scalar prompt or prompt batch; they are mutually exclusive.
+fn moss_text_chunk(native: &GenerationRequest, start: usize, len: usize) -> GenerationRequest {
+    let mut chunk = native.clone();
+    chunk.count = 1;
+    if !native.prompt_batch.is_empty()
+        && start.is_multiple_of(native.count as usize)
+        && len.is_multiple_of(native.count as usize)
+    {
+        // Keep images-per-prompt when the chunk lands on prompt boundaries, avoiding duplicate
+        // text encoding and preserving the original native request when the entire batch fits.
+        let per_prompt = native.count as usize;
+        chunk.prompt_batch =
+            native.prompt_batch[start / per_prompt..(start + len) / per_prompt].to_vec();
+        chunk.count = native.count;
+    } else if !native.prompt_batch.is_empty() {
+        chunk.prompt_batch = (start..start + len)
+            .map(|index| native.prompt_batch[index / native.count as usize].clone())
+            .collect();
     }
-    Ok(())
+    chunk.seed = native.seed.map(|seed| seed.wrapping_add(start as u64));
+    chunk
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn moss_fitting_batch(
+    peaks: &[u64],
+    remaining: usize,
+    owned: u64,
+    budget: gen_core::MemoryBudget,
+) -> WorkerResult<usize> {
+    moss_fitting_batch_with_minimum(peaks, remaining, owned, budget, None, None).map(|(n, _)| n)
+}
+
+fn moss_fitting_batch_with_minimum(
+    peaks: &[u64],
+    remaining: usize,
+    owned: u64,
+    budget: gen_core::MemoryBudget,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<(usize, Option<sceneworks_core::admission::MemoryWarning>)> {
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    crate::admission::image::select_moss_fitting_batch_with_minimum(
+        backend,
+        peaks,
+        remaining,
+        owned,
+        budget,
+        minimum,
+        exact_replay,
+    )
+    .map_err(|refusal| crate::admission::refusal_to_worker_error(*refusal))
 }
 /// The actual worker factory boundary: a cold estimate receives no residency credit and must
 /// pass before the provider is allowed to construct or materialize any weights.
+#[cfg_attr(not(test), allow(dead_code))]
 fn moss_load_admitted<T>(
     peak: u64,
     budget: gen_core::MemoryBudget,
     load: impl FnOnce() -> gen_core::Result<T>,
 ) -> gen_core::Result<T> {
-    moss_admit(peak, 0, budget).map_err(|e| gen_core::Error::Unsupported(e.to_string()))?;
+    moss_admit(peak, 0, budget).map_err(crate::loader_error)?;
+    load()
+}
+
+fn moss_load_admitted_with_minimum<T>(
+    peak: u64,
+    budget: gen_core::MemoryBudget,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+    on_warning: impl FnOnce(sceneworks_core::admission::MemoryWarning),
+    load: impl FnOnce() -> gen_core::Result<T>,
+) -> gen_core::Result<T> {
+    if let Some(warning) = moss_admit_with_minimum(peak, 0, budget, minimum, exact_replay)
+        .map_err(|e| gen_core::Error::Unsupported(e.to_string()))?
+    {
+        on_warning(warning);
+    }
     load()
 }
 fn moss_execution_asset_selected(
@@ -101,17 +178,14 @@ fn moss_execution_asset_selected(
     repo: &str,
     path: &str,
 ) -> bool {
-    !(mode
-        == gen_core::moss_image::MossImageAcceleration::Dmd(
-            gen_core::moss_image::MossDmdPrecision::FullFp32,
-        )
+    !(mode.uses_replacement_transformer()
         && repo == gen_core::moss_image::SFT_REPO
         && path.starts_with("transformer/"))
 }
 fn moss_owned_weight_bytes(generator: &dyn Generator, measured_load_delta: u64) -> u64 {
     // A lazy renderer can materialize after the loader delta was measured. The current provider
     // census describes only this serialized cache entry's actually retained weights.
-    measured_load_delta.max(generator.moss_image_owned_weight_bytes().unwrap_or(0))
+    measured_load_delta.max(generator.retained_weight_bytes().unwrap_or(0))
 }
 /// Pins every selected MOSS weight file. `on_file(done, total)` fires before each pin so a cold
 /// seal (a full SHA-256 of a multi-GB file, sc-26610) is visible as progress, not a static stage.
@@ -177,7 +251,10 @@ fn moss_pin_spec_with_adapters(
             } else {
                 gen_core::moss_image_edit::EDIT_WEIGHTS_SHA256
             };
-            if sceneworks_core::hashing::hex(pin.content_sha256()) != expected {
+            let actual = pin.require_content_sha256_hex().map_err(|error| {
+                crate::classify_engine_error("MOSS edit frozen component identity", error)
+            })?;
+            if actual != expected {
                 return Err(WorkerError::InvalidPayload(format!(
                     "MOSS edit frozen component identity mismatch: {relative}"
                 )));
@@ -221,16 +298,22 @@ fn moss_render(
     adapter_identities: &[lane_controls::AdapterIdentity],
     on_progress: &mut dyn FnMut(Progress),
 ) -> WorkerResult<(Vec<(i64, Image)>, JsonObject)> {
-    let output = generator
-        .generate(request, on_progress)
+    let completed = generator
+        .generate_with_execution_report(request, on_progress)
         .map_err(|error| crate::classify_engine_error("MOSS generation", error))?;
     if request.cancel.is_cancelled() {
         return Err(WorkerError::Canceled("MOSS generation canceled".into()));
     }
-    let receipt = generator.moss_image_execution_report().ok_or_else(|| {
-        WorkerError::Engine("MOSS provider completed without its actual execution receipt".into())
-    })?;
-    let GenerationOutput::Images(images) = output else {
+    let receipt = completed
+        .generation
+        .moss_image_report()
+        .cloned()
+        .ok_or_else(|| {
+            WorkerError::Engine(
+                "MOSS provider completed without its actual execution receipt".into(),
+            )
+        })?;
+    let Some(GenerationOutput::Images(images)) = completed.generation.output else {
         return Err(WorkerError::Engine(
             "MOSS provider returned non-image output".into(),
         ));
@@ -257,13 +340,25 @@ fn moss_render(
     let mut facts = lane_controls::image_facts(
         &[],
         adapter_identities,
-        &generator.adapter_apply_reports(),
+        &completed.generation.adapter_apply_reports,
         None,
     )
     .unwrap_or_default();
     facts.insert(
         sceneworks_core::moss_image::REPORT_KEY.into(),
-        serde_json::to_value(receipt).map_err(|e| WorkerError::Engine(e.to_string()))?,
+        serde_json::to_value(&receipt).map_err(|e| WorkerError::Engine(e.to_string()))?,
+    );
+    lane_controls::record_pag_execution_report(
+        &mut facts,
+        receipt
+            .data()
+            .pag
+            .as_ref()
+            .or(completed.generation.pag.as_ref()),
+    );
+    facts.insert(
+        "workerExecutionReport".into(),
+        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
     );
     Ok((images, facts))
 }
@@ -340,17 +435,23 @@ fn moss_edit_peak(
     options: sceneworks_core::moss_image::EditOptions,
     advanced: gen_core::moss_image::MossImageAdvancedInputs<'_>,
 ) -> WorkerResult<u64> {
-    generator
-        .moss_image_edit_request_peak(
-            request,
+    let mut edit_request = request.clone();
+    edit_request.extensions.moss_image_mut().edit = Some(
+        gen_core::moss_image_edit::MossImageEditRequest::from_inputs(
             gen_core::moss_image_edit::MossImageEditInputs {
                 references,
                 reference_max_edge: options.reference_max_edge,
                 use_kv_cache: options.use_kv_cache,
                 advanced,
             },
-        )
-        .map_err(|e| crate::classify_engine_error("MOSS edit admission", e))
+        ),
+    );
+    generator
+        .request_memory_peak(&edit_request)
+        .map_err(|e| crate::classify_engine_error("MOSS edit admission", e))?
+        .ok_or_else(|| {
+            WorkerError::Engine("MOSS edit provider does not support request memory peak".into())
+        })
 }
 fn moss_edit_render(
     generator: &dyn Generator,
@@ -361,23 +462,27 @@ fn moss_edit_render(
     adapter_identities: &[lane_controls::AdapterIdentity],
     progress: &mut dyn FnMut(Progress),
 ) -> WorkerResult<(gen_core::moss_image::MossImageAdvancedOutput, JsonObject)> {
-    let output = generator
-        .generate_moss_image_edit(
-            request,
+    let mut edit_request = request.clone();
+    edit_request.extensions.moss_image_mut().edit = Some(
+        gen_core::moss_image_edit::MossImageEditRequest::from_inputs(
             gen_core::moss_image_edit::MossImageEditInputs {
                 references,
                 reference_max_edge: options.reference_max_edge,
                 use_kv_cache: options.use_kv_cache,
                 advanced,
             },
-            progress,
-        )
+        ),
+    );
+    let completed = generator
+        .generate_with_execution_report(&edit_request, progress)
         .map_err(|e| crate::classify_engine_error("MOSS edit", e))?;
     if request.cancel.is_cancelled() {
         return Err(WorkerError::Canceled("MOSS edit canceled".into()));
     }
-    let report = generator
-        .moss_image_edit_execution_report()
+    let report = completed
+        .generation
+        .moss_image_edit_report()
+        .cloned()
         .ok_or_else(|| {
             WorkerError::Engine("MOSS edit completed without its actual execution receipt".into())
         })?;
@@ -398,36 +503,26 @@ fn moss_edit_render(
             "MOSS edit receipt differs from actual output/reference provenance".into(),
         ));
     }
-    let output_count = match &output {
-        gen_core::moss_image::MossImageAdvancedOutput::Images(images)
+    let output = match completed.generation.output {
+        Some(GenerationOutput::Images(images))
             if advanced.output == gen_core::moss_image::MossImageOutputKind::Images =>
         {
-            images.len()
+            gen_core::moss_image::MossImageAdvancedOutput::Images(images)
         }
-        gen_core::moss_image::MossImageAdvancedOutput::Latents { values, shape }
+        Some(GenerationOutput::Latents { values, shape })
             if advanced.output == gen_core::moss_image::MossImageOutputKind::Latents =>
         {
-            let expected = shape.iter().try_fold(1usize, |n, d| n.checked_mul(*d));
-            if shape[1..]
-                != [
-                    128,
-                    request.height as usize / 16,
-                    request.width as usize / 16,
-                ]
-                || expected != Some(values.len())
-                || !values.iter().all(|v| v.is_finite())
-            {
-                return Err(WorkerError::Engine(
-                    "MOSS native latent shape/finite mismatch".into(),
-                ));
-            }
-            shape[0]
+            gen_core::moss_image::MossImageAdvancedOutput::Latents { values, shape }
         }
         _ => {
             return Err(WorkerError::Engine(
                 "MOSS native output kind differs from authored output".into(),
             ))
         }
+    };
+    let output_count = match &output {
+        gen_core::moss_image::MossImageAdvancedOutput::Images(images) => images.len(),
+        gen_core::moss_image::MossImageAdvancedOutput::Latents { shape, .. } => shape[0],
     };
     if report.base.data().latent_shape
         != [
@@ -451,13 +546,21 @@ fn moss_edit_render(
     let mut facts = lane_controls::image_facts(
         &[],
         adapter_identities,
-        &generator.adapter_apply_reports(),
+        &completed.generation.adapter_apply_reports,
         None,
     )
     .unwrap_or_default();
     facts.insert(
         sceneworks_core::moss_image::EDIT_REPORT_KEY.into(),
-        serde_json::to_value(report).map_err(|e| WorkerError::Engine(e.to_string()))?,
+        serde_json::to_value(&report).map_err(|e| WorkerError::Engine(e.to_string()))?,
+    );
+    lane_controls::record_pag_execution_report(
+        &mut facts,
+        report.pag.as_ref().or(report.base.data().pag.as_ref()),
+    );
+    facts.insert(
+        "workerExecutionReport".into(),
+        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
     );
     Ok((output, facts))
 }
@@ -468,7 +571,11 @@ fn write_moss_tensor_companion(
     index: usize,
     raw: &JsonObject,
     seed: Option<u64>,
-) -> WorkerResult<Value> {
+    stager: Option<&crate::generation_lane::staging::SharedAttemptStager>,
+) -> WorkerResult<(
+    Value,
+    Option<sceneworks_core::attempt_staging::StagedCompanionFile>,
+)> {
     use sha2::{Digest, Sha256};
     let mut payload = plan.workflow_source.as_deref().cloned().unwrap_or_else(|| {
         JsonObject::from_iter([
@@ -507,12 +614,32 @@ fn write_moss_tensor_companion(
         "assets/tensors/{}/{index:04}.sceneworks-workflow.json",
         plan.genset_id
     );
-    let path = safe_project_path(project, &relative)?;
-    std::fs::write(path, &bytes)?;
-    Ok(
+    let (write_path, staged_companion) = if let Some(stager) = stager {
+        let mut guard = stager
+            .lock()
+            .map_err(|_| WorkerError::Engine("attempt output stager lock poisoned".into()))?;
+        let (staged_rel, staged_abs) = guard.prepare_staged_target(&relative)?;
+        (
+            staged_abs,
+            Some(sceneworks_core::attempt_staging::StagedCompanionFile {
+                staged_path: staged_rel,
+                target_path: relative.clone(),
+            }),
+        )
+    } else {
+        let path = safe_project_path(project, &relative)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        (path, None)
+    };
+    sceneworks_core::fsutil::write_atomic(&write_path, &bytes)?;
+    Ok((
         json!({"path":relative,"mimeType":"application/json","sha256":format!("{:x}",Sha256::digest(&bytes))}),
-    )
+        staged_companion,
+    ))
 }
+#[cfg(test)]
 fn emit_moss_advanced_outputs(
     tx: &tokio::sync::mpsc::Sender<GenEvent>,
     plan: &ImagePlan,
@@ -521,6 +648,29 @@ fn emit_moss_advanced_outputs(
     facts: &JsonObject,
     raw: JsonObject,
     request: &GenerationRequest,
+) -> WorkerResult<()> {
+    let active_stager = crate::progress::current_attempt_stager();
+    emit_moss_advanced_outputs_with_stager(
+        tx,
+        plan,
+        project,
+        output,
+        facts,
+        raw,
+        request,
+        active_stager.as_ref(),
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn emit_moss_advanced_outputs_with_stager(
+    tx: &tokio::sync::mpsc::Sender<GenEvent>,
+    plan: &ImagePlan,
+    project: &Path,
+    output: gen_core::moss_image::MossImageAdvancedOutput,
+    facts: &JsonObject,
+    raw: JsonObject,
+    request: &GenerationRequest,
+    stager: Option<&crate::generation_lane::staging::SharedAttemptStager>,
 ) -> WorkerResult<()> {
     let report: gen_core::moss_image_edit::MossImageEditExecutionReport =
         serde_json::from_value(facts[sceneworks_core::moss_image::EDIT_REPORT_KEY].clone())
@@ -571,24 +721,55 @@ fn emit_moss_advanced_outputs(
                 )
                 .map_err(WorkerError::InvalidPayload)?;
                 let relative = format!("assets/tensors/{}/{index:04}.npy", plan.genset_id);
-                let path = safe_project_path(project, &relative)?;
-                std::fs::create_dir_all(path.parent().expect("tensor directory"))?;
-                std::fs::write(&path, &bytes)?;
-                let metadata = sceneworks_core::tensor_artifact::inspect(&path)
+                let (write_path, staged_media_rel) = if let Some(stager) = stager {
+                    let mut guard = stager.lock().map_err(|_| {
+                        WorkerError::Engine("attempt output stager lock poisoned".into())
+                    })?;
+                    let (staged_rel, staged_abs) = guard.prepare_staged_target(&relative)?;
+                    (staged_abs, Some(staged_rel))
+                } else {
+                    let path = safe_project_path(project, &relative)?;
+                    std::fs::create_dir_all(path.parent().expect("tensor directory"))?;
+                    (path, None)
+                };
+                sceneworks_core::fsutil::write_atomic(&write_path, &bytes)?;
+                let metadata = sceneworks_core::tensor_artifact::inspect(&write_path)
                     .map_err(WorkerError::InvalidPayload)?;
                 let mut settings = raw.clone();
                 let reference_ids = sceneworks_core::moss_image::edit_reference_slots(&raw)
                     .map_err(WorkerError::InvalidPayload)?;
                 settings.insert("referenceAssetIds".into(), json!(reference_ids));
                 settings.insert("mossImageSampleIndex".into(), json!(index));
-                let companion =
-                    write_moss_tensor_companion(plan, project, index, &settings, sample.seed)?;
-                let fact = json!({"assetId":fresh_asset_id(),"type":"tensor","mediaPath":relative,"mimeType":sceneworks_core::tensor_artifact::MIME,
-                    "tensor":metadata,"batchIndex":index,"parents":moss_input_parents(&raw)?,"displayName":format!("MOSS sampled latents {}",index+1),"createdAt":now_rfc3339(),
+                let (companion, staged_companion) = write_moss_tensor_companion(
+                    plan,
+                    project,
+                    index,
+                    &settings,
+                    sample.seed,
+                    stager,
+                )?;
+                let mut fact = json!({"assetId":fresh_asset_id(),"type":"tensor","mediaPath":relative,"mimeType":sceneworks_core::tensor_artifact::MIME,
+                    "tensor":metadata,"index":index,"batchIndex":index,"parents":moss_input_parents(&plan.request)?,"displayName":format!("MOSS sampled latents {}",index+1),"createdAt":now_rfc3339(),
                     "mode":"edit_image","model":plan.request.model,"adapter":plan.adapter,"prompt":plan.request.image_prompt(index),"negativePrompt":plan.request.negative_prompt,
                     "seed":sample.seed,"count":plan.request.count,"normalizedWidth":request.width,"normalizedHeight":request.height,
                     "sourceAssetId":reference_ids.first(),
-                    "rawAdapterSettings":settings,"extra":{"workflowCompanion":companion,"mossOutput":{"kind":"sampled_latents","sampleIndex":index,"nativeBatchShape":shape,"artifactSha256":metadata.sha256}}});
+                    "rawAdapterSettings":settings,"workerExecutionReport":facts.get("workerExecutionReport"),
+                    "extra":{"workflowCompanion":companion,"mossOutput":{"kind":"sampled_latents","sampleIndex":index,"nativeBatchShape":shape,"artifactSha256":metadata.sha256}}});
+                if let Some(object) = fact.as_object_mut() {
+                    if let Some(staged_rel) = staged_media_rel {
+                        object.insert(
+                            sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+                            Value::String(staged_rel),
+                        );
+                    }
+                    if let Some(staged_companion) = staged_companion {
+                        object.insert(
+                            sceneworks_core::attempt_staging::STAGED_COMPANIONS_KEY.to_owned(),
+                            serde_json::to_value(vec![staged_companion])
+                                .map_err(WorkerError::Json)?,
+                        );
+                    }
+                }
                 tx.blocking_send(GenEvent::AssetWritten {
                     index,
                     fact: fact.as_object().expect("fact object").clone(),
@@ -645,10 +826,15 @@ fn prepare_moss_preload_with_check(
             .ok_or_else(|| WorkerError::InvalidPayload("missing MOSS model".into()))?;
     let variant = MossImageVariant::from_provider_id(&request.model).expect("validated MOSS id");
     let resolved = MossImageResolved::resolve(variant, &native)
-        .map_err(|e| WorkerError::InvalidPayload(e.to_string()))?;
+        .map_err(|e| crate::provider_error(e, |e| WorkerError::InvalidPayload(e.to_string())))?;
     let entry = sceneworks_core::moss_image::selected_components(
         &request.model_manifest_entry,
-        native.moss_image.as_ref().expect("options"),
+        native
+            .extensions
+            .moss_image
+            .as_ref()
+            .and_then(|ext| ext.options.as_ref())
+            .expect("options"),
     )
     .map_err(WorkerError::InvalidPayload)?;
     let runtime = NativeMossStreamRuntime;
@@ -711,12 +897,14 @@ pub(crate) fn moss_generation_preload_for_test_with_check(
     let adapters = prepared.spec.adapters.iter().map(|adapter| {
         check().map_err(|e| crate::classify_engine_error("MOSS preload canceled", e))?;
         let headers = gen_core::weightsmeta::safetensors_path_tensor_headers(&adapter.path)
-            .map_err(|e| WorkerError::InvalidPayload(e.to_string()))?;
+            .map_err(|e| crate::provider_error(e, |e| WorkerError::InvalidPayload(e.to_string())))?;
         let tensor_bytes = headers.iter().try_fold(0_u64, |sum, header| sum.checked_add(header.data_bytes)
             .ok_or_else(|| WorkerError::InvalidPayload("MOSS adapter header bytes overflow".into())))?;
         let pin=gen_core::PinnedWeightsFile::pin_with_check(&adapter.path, &mut *check).map_err(|e|crate::classify_engine_error("MOSS adapter preload canceled", e))?;
-        let sha256=sceneworks_core::hashing::hex(pin.content_sha256());
-        pin.ensure_unchanged().map_err(|e|WorkerError::InvalidPayload(e.to_string()))?;
+        let sha256 = pin
+            .require_content_sha256_hex()
+            .map_err(|e| crate::provider_error(e, |e| WorkerError::InvalidPayload(e.to_string())))?;
+        pin.ensure_unchanged().map_err(|e|crate::provider_error(e, |e| WorkerError::InvalidPayload(e.to_string())))?;
         Ok(json!({"path":adapter.path,"scale":adapter.scale,"tensorBytes":tensor_bytes,"sha256":sha256}))
     }).collect::<WorkerResult<Vec<Value>>>()?;
     Ok(json!({
@@ -760,10 +948,100 @@ pub(super) trait MossStreamRuntime: Send + Sync {
         progress: &mut dyn FnMut(usize, usize),
     ) -> WorkerResult<LoadSpec>;
     fn cold_peak(&self, input: MossColdRequest<'_>) -> WorkerResult<u64>;
+    fn text_batch_peaks(
+        &self,
+        variant: gen_core::moss_image::MossImageVariant,
+        spec: &LoadSpec,
+        native: &GenerationRequest,
+        resolved: &gen_core::moss_image::MossImageResolved,
+        total_count: u32,
+    ) -> WorkerResult<Vec<u64>> {
+        let max_batch = if native.prompt_batch.is_empty() {
+            1
+        } else {
+            total_count
+        };
+        (1..=max_batch)
+            .map(|images| {
+                let chunk = moss_text_chunk(native, 0, images as usize);
+                self.cold_peak(MossColdRequest {
+                    variant,
+                    spec,
+                    native: &chunk,
+                    references: &[],
+                    edit_options: Default::default(),
+                    resolved,
+                    total_count: images,
+                    edit: false,
+                    advanced: Default::default(),
+                    check: None,
+                })
+            })
+            .collect()
+    }
     fn budget(&self, settings: &Settings) -> WorkerResult<gen_core::MemoryBudget>;
     fn cache(&self) -> crate::generator_cache::GeneratorCacheHandle {
         crate::generator_cache::GeneratorCacheHandle::global()
     }
+}
+// Component binding is the common preparation stage before frozen-byte sealing.
+fn moss_bind_optional_components(
+    mut spec: LoadSpec,
+    entry: &JsonObject,
+    settings: &Settings,
+    request: &ImageRequest,
+) -> WorkerResult<LoadSpec> {
+    for row in entry
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(id) = row
+            .get("componentId")
+            .and_then(Value::as_str)
+            .filter(|id| sceneworks_core::moss_image::is_runtime_optional_component_id(id))
+        {
+            let source = if request.portable_aux.has_paths() {
+                let path = request
+                    .portable_aux
+                    .path(id)
+                    .map(std::path::Path::to_path_buf)
+                    .ok_or_else(|| {
+                        WorkerError::InvalidPayload(format!(
+                            "portable MOSS component {id} is not bound"
+                        ))
+                    })?;
+                match sceneworks_core::portable_sources::portable_aux_source_shape(
+                    id,
+                    &Value::Object(entry.clone()),
+                ) {
+                    Some(sceneworks_core::portable_sources::PortableAuxSourceShape::File) => {
+                        WeightsSource::File(path)
+                    }
+                    Some(sceneworks_core::portable_sources::PortableAuxSourceShape::Directory) => {
+                        WeightsSource::Dir(path)
+                    }
+                    None => {
+                        return Err(WorkerError::InvalidPayload(format!(
+                            "portable MOSS component {id} has no declared source shape"
+                        )))
+                    }
+                }
+            } else {
+                crate::model_jobs::resolve_optional_component(
+                        &Value::Object(entry.clone()),
+                        id,
+                        settings,
+                    )
+                    .ok_or_else(|| WorkerError::InvalidPayload(format!(
+                        "MOSS component {id} missing; install the selected optional package in Models"
+                    )))?
+            };
+            spec = spec.with_component(id, source);
+        }
+    }
+    Ok(spec)
 }
 pub(super) struct NativeMossStreamRuntime;
 impl MossStreamRuntime for NativeMossStreamRuntime {
@@ -801,28 +1079,7 @@ impl MossStreamRuntime for NativeMossStreamRuntime {
             mode
         ));
         spec = attach_required_components(spec, variant.provider_id(), entry, settings)?;
-        for row in entry
-            .get("downloads")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(id) = row.get("componentId").and_then(Value::as_str).filter(|id| {
-                id.starts_with("moss-dmd-") || *id == gen_core::moss_image_edit::EDIT_COMPONENT
-            }) {
-                let source = crate::model_jobs::resolve_optional_component(
-                    &Value::Object(entry.clone()),
-                    id,
-                    settings,
-                )
-                .ok_or_else(|| {
-                    WorkerError::InvalidPayload(format!(
-                    "MOSS component {id} missing; install the selected optional package in Models"
-                ))
-                })?;
-                spec = spec.with_component(id, source);
-            }
-        }
+        spec = moss_bind_optional_components(spec, entry, settings, request)?;
         let prepared_adapters = resolve_prepared_adapters(request, settings)?;
         spec = spec.with_adapters(prepared_adapters.specs);
         moss_pin_spec_with_adapters(
@@ -889,14 +1146,17 @@ impl MossStreamRuntime for NativeMossStreamRuntime {
                 } else {
                     1
                 };
-            let workspace = moss_memory::request_workspace_bytes(
+            let workspace = moss_memory::request_workspace_bytes_for_mode(
                 native.width,
                 native.height,
                 expanded as usize,
                 resolved.max_sequence_length,
                 branches,
+                resolved.acceleration,
             )
-            .map_err(|e| WorkerError::InvalidPayload(e.to_string()))?;
+            .map_err(|e| {
+                crate::provider_error(e, |e| WorkerError::InvalidPayload(e.to_string()))
+            })?;
             facts
                 .base_bytes
                 .checked_add(facts.overlay_bytes)
@@ -994,14 +1254,27 @@ pub(super) async fn generate_moss_stream_with_runtime(
     } else {
         Default::default()
     };
-    let edit_options = sceneworks_core::moss_image::edit_options(&request.advanced)
-        .map_err(WorkerError::InvalidPayload)?;
+    let edit_options = request
+        .resolved_advanced
+        .as_ref()
+        .expect("image options must be resolved")
+        .moss_image_edit
+        .as_ref()
+        .map(|bound| bound.value)
+        .unwrap_or_default();
     let references = if edit {
         sceneworks_core::moss_image::edit_reference_ids(&job.payload)
             .map_err(WorkerError::InvalidPayload)?
             .iter()
             .map(|id| {
-                moss_load_reference(&settings.data_dir, &request.project_id, id, project_path)
+                let image =
+                    moss_load_reference(&settings.data_dir, &request.project_id, id, project_path)?;
+                super::geometry::fit_reference_image(
+                    image,
+                    native.width,
+                    native.height,
+                    &request.fit_mode,
+                )
             })
             .collect::<WorkerResult<Vec<_>>>()?
     } else {
@@ -1009,18 +1282,21 @@ pub(super) async fn generate_moss_stream_with_runtime(
     };
     let variant = MossImageVariant::from_provider_id(&request.model).expect("validated MOSS id");
     let resolved = MossImageResolved::resolve(variant, &native)
-        .map_err(|e| WorkerError::InvalidPayload(e.to_string()))?;
+        .map_err(|e| crate::provider_error(e, |e| WorkerError::InvalidPayload(e.to_string())))?;
     if edit {
         advanced
             .validate(&native, &resolved)
             .map_err(WorkerError::InvalidPayload)?;
     }
+    let moss_options = native
+        .extensions
+        .moss_image
+        .as_ref()
+        .and_then(|ext| ext.options.as_ref())
+        .expect("options");
     let entry = sceneworks_core::moss_image::selected_components_for_purpose(
         &request.model_manifest_entry,
-        sceneworks_core::moss_image::request_purpose(
-            &job.payload,
-            native.moss_image.as_ref().expect("options"),
-        ),
+        sceneworks_core::moss_image::request_purpose(&job.payload, moss_options),
     )
     .map_err(WorkerError::InvalidPayload)?;
     let prepared = runtime.prepare(
@@ -1036,21 +1312,60 @@ pub(super) async fn generate_moss_stream_with_runtime(
         &mut |_, _| {},
     );
     let spec = prepared?;
-    let peak = runtime.cold_peak(MossColdRequest {
-        variant,
-        spec: &spec,
-        native: &native,
-        references: &references,
-        edit_options,
-        resolved: &resolved,
-        total_count: request.image_count(),
-        edit,
-        advanced: advanced.inputs(),
-        check: None,
-    })?;
-    let peak = peak
-        .checked_add(advanced.host_bytes as u64)
-        .ok_or_else(|| WorkerError::InvalidPayload("MOSS host tensor admission overflow".into()))?;
+    let moss_pag_workspace_bytes = crate::execution_planner::pag_workspace_bytes(
+        native.width,
+        native.height,
+        if edit {
+            native.count.max(1)
+        } else if native.prompt_batch.is_empty() {
+            1
+        } else {
+            request.image_count()
+        },
+        resolved.steps,
+        Some(&gen_core::moss_image::moss_image_pag_capability()),
+        native.features.pag.as_ref(),
+    );
+    let peaks = if edit {
+        vec![runtime
+            .cold_peak(MossColdRequest {
+                variant,
+                spec: &spec,
+                native: &native,
+                references: &references,
+                edit_options,
+                resolved: &resolved,
+                total_count: request.image_count(),
+                edit,
+                advanced: advanced.inputs(),
+                check: None,
+            })?
+            .checked_add(advanced.host_bytes as u64)
+            .and_then(|value| value.checked_add(moss_pag_workspace_bytes))
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload("MOSS host tensor admission overflow".into())
+            })?]
+    } else {
+        runtime
+            .text_batch_peaks(variant, &spec, &native, &resolved, request.image_count())?
+            .into_iter()
+            .enumerate()
+            .map(|(index, peak)| {
+                peak.checked_add(crate::execution_planner::pag_workspace_bytes(
+                    native.width,
+                    native.height,
+                    (index + 1) as u32,
+                    resolved.steps,
+                    Some(&gen_core::moss_image::moss_image_pag_capability()),
+                    native.features.pag.as_ref(),
+                ))
+                .ok_or_else(|| WorkerError::InvalidPayload("MOSS batch admission overflow".into()))
+            })
+            .collect::<WorkerResult<Vec<_>>>()?
+    };
+    // A cold load only needs to fit one image. Size actual native chunks after cache ownership
+    // is known, never borrowing another entry's residency during source or precision changes.
+    let peak = peaks[0];
     let adapter_identities =
         lane_controls::adapter_identities(api, settings, job, request, &spec.adapters).await;
     let settings_owned = settings.clone();
@@ -1070,8 +1385,15 @@ pub(super) async fn generate_moss_stream_with_runtime(
     raw.insert("steps".to_owned(), json!(resolved.steps));
     raw.insert(
         sceneworks_core::moss_image::OPTIONS_KEY.into(),
-        serde_json::to_value(native.moss_image.as_ref().expect("options"))
-            .map_err(|e| WorkerError::InvalidPayload(e.to_string()))?,
+        serde_json::to_value(
+            native
+                .extensions
+                .moss_image
+                .as_ref()
+                .and_then(|ext| ext.options.as_ref())
+                .expect("options"),
+        )
+        .map_err(|e| WorkerError::InvalidPayload(e.to_string()))?,
     );
     if edit {
         let carriers = json!({"referenceAssetIds":request.reference_asset_ids,"sourceAssetId":request.source_asset_id,"referenceAssetId":request.reference_asset_id});
@@ -1091,21 +1413,70 @@ pub(super) async fn generate_moss_stream_with_runtime(
     let output_plan = plan.clone();
     let output_path = project_path.to_owned();
     let output_raw = raw.clone();
+    let output_stager = crate::progress::current_attempt_stager();
     let adapter_count = spec.adapters.len();
+    let moss_backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec))
+            .saturating_add(moss_pag_workspace_bytes);
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        moss_backend,
+        "bf16",
+        native.width,
+        native.height,
+        request.image_count().max(1),
+        references.len() as u32,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
+    let cold_minimum = cell_minimum.clone();
+    let cold_exact_replay = exact_replay_pin.clone();
+    let warning_runtime = tokio::runtime::Handle::current();
+    let cold_warning_runtime = warning_runtime.clone();
+    let cold_warning_api = api.clone();
+    let cold_warning_settings = settings.clone();
+    let cold_warning_job_id = job.id.clone();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
+    #[cfg(target_os = "macos")]
+    let request_load =
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone());
+    #[cfg(not(target_os = "macos"))]
+    let request_load = crate::generator_cache::GeneratorRequestLoad::from(spec);
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state_using_owned(
         job.id.clone(),
         engine_id,
         adapter_count,
-        spec,
+        request_load,
         "MOSS exact native load".into(),
         CachedGeneratorFactory {
             cache,
             load: move |id: &str, spec: &LoadSpec| {
-                moss_load_admitted(
+                moss_load_admitted_with_minimum(
                     peak,
                     cold_runtime
                         .budget(&cold_settings)
-                        .map_err(|e| gen_core::Error::Unsupported(e.to_string()))?,
+                        .map_err(crate::loader_error)?,
+                    cold_minimum.as_ref(),
+                    cold_exact_replay.as_ref(),
+                    |warning| {
+                        crate::progress::spawn_report_memory_warning(
+                            &cold_warning_runtime,
+                            cold_warning_api,
+                            cold_warning_settings,
+                            cold_warning_job_id,
+                            warning,
+                        );
+                    },
                     || load_generator(id, spec),
                 )
             },
@@ -1114,8 +1485,8 @@ pub(super) async fn generate_moss_stream_with_runtime(
             warm_policy
                 .decline(crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory);
             native.cancel = cancel.clone();
-            let peak = if edit {
-                moss_edit_peak(
+            if edit {
+                let peak = moss_edit_peak(
                     generator,
                     &native,
                     &references,
@@ -1123,18 +1494,25 @@ pub(super) async fn generate_moss_stream_with_runtime(
                     advanced.inputs(),
                 )?
                 .checked_add(advanced.host_bytes as u64)
+                .and_then(|value| value.checked_add(moss_pag_workspace_bytes))
                 .ok_or_else(|| {
                     WorkerError::InvalidPayload("MOSS host tensor admission overflow".into())
-                })?
-            } else {
-                peak
-            };
-            moss_admit(
-                peak,
-                moss_owned_weight_bytes(generator, owned),
-                runtime.budget(&settings_owned)?,
-            )?;
-            if edit {
+                })?;
+                if let Some(warning) = moss_admit_with_minimum(
+                    peak,
+                    moss_owned_weight_bytes(generator, owned),
+                    runtime.budget(&settings_owned)?,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                )? {
+                    crate::progress::spawn_report_memory_warning(
+                        &warning_runtime,
+                        run_warning_api.clone(),
+                        run_warning_settings.clone(),
+                        run_warning_job_id.clone(),
+                        warning,
+                    );
+                }
                 native.seed = if advanced.noise.is_some() {
                     None
                 } else {
@@ -1150,7 +1528,7 @@ pub(super) async fn generate_moss_stream_with_runtime(
                     &adapter_identities,
                     &mut progress,
                 )?;
-                emit_moss_advanced_outputs(
+                emit_moss_advanced_outputs_with_stager(
                     &tx,
                     &output_plan,
                     &output_path,
@@ -1158,6 +1536,7 @@ pub(super) async fn generate_moss_stream_with_runtime(
                     &facts,
                     output_raw.clone(),
                     &native,
+                    output_stager.as_ref(),
                 )?;
                 return Ok(());
             }
@@ -1166,6 +1545,21 @@ pub(super) async fn generate_moss_stream_with_runtime(
                 for index in 0..count {
                     if cancel.is_cancelled() {
                         return Err(WorkerError::Canceled("MOSS generation canceled".into()));
+                    }
+                    if let Some(warning) = moss_admit_with_minimum(
+                        peaks[0],
+                        moss_owned_weight_bytes(generator, owned),
+                        runtime.budget(&settings_owned)?,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )? {
+                        crate::progress::spawn_report_memory_warning(
+                            &warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
                     }
                     let seed = resolve_seed(&job_request, index);
                     native.seed = Some(seed as u64);
@@ -1189,32 +1583,68 @@ pub(super) async fn generate_moss_stream_with_runtime(
                 }
                 Ok(())
             } else {
-                let seed = resolve_seed(&job_request, 0);
-                native.seed = Some(seed as u64);
-                let mut progress = |p| send_gen_progress(&tx, 0, p);
-                native.preview = preview_sink_for(&tx, 0);
-                let (images, facts) =
-                    moss_render(generator, &native, &adapter_identities, &mut progress)?;
-                if images.len() != count {
-                    return Err(WorkerError::Engine(
-                        "MOSS batch output count mismatch".into(),
-                    ));
-                }
-                for (index, (actual_seed, image)) in images.into_iter().enumerate() {
+                native.seed = Some(resolve_seed(&job_request, 0) as u64);
+                let mut start = 0;
+                while start < count {
                     if cancel.is_cancelled() {
                         return Err(WorkerError::Canceled("MOSS generation canceled".into()));
                     }
-                    let _ = tx.blocking_send(GenEvent::ImageFacts {
-                        index,
-                        facts: facts.clone(),
-                    });
-                    if !send_generated_image(
-                        &tx,
-                        index,
-                        (actual_seed, image.width, image.height, image.pixels),
-                    ) {
-                        break;
+                    let budget = runtime.budget(&settings_owned)?;
+                    let resident = moss_owned_weight_bytes(generator, owned);
+                    let (len, warning) = moss_fitting_batch_with_minimum(
+                        &peaks,
+                        count - start,
+                        resident,
+                        budget,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )?;
+                    if let Some(warning) = warning {
+                        crate::progress::spawn_report_memory_warning(
+                            &warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
                     }
+                    tracing::info!(
+                        event = "moss_native_batch_chunk",
+                        start,
+                        images = len,
+                        total = count,
+                        estimated_peak_bytes = peaks[len - 1],
+                        resident_credit_bytes = resident.min(budget.committed_bytes),
+                        available_bytes = budget.effective_bytes()
+                    );
+                    let mut chunk = moss_text_chunk(&native, start, len);
+                    let mut progress = |p| send_gen_progress(&tx, start, p);
+                    chunk.preview = preview_sink_for(&tx, start);
+                    let (images, facts) =
+                        moss_render(generator, &chunk, &adapter_identities, &mut progress)?;
+                    if images.len() != len {
+                        return Err(WorkerError::Engine(
+                            "MOSS batch output count mismatch".into(),
+                        ));
+                    }
+                    for (offset, (actual_seed, image)) in images.into_iter().enumerate() {
+                        if cancel.is_cancelled() {
+                            return Err(WorkerError::Canceled("MOSS generation canceled".into()));
+                        }
+                        let index = start + offset;
+                        let _ = tx.blocking_send(GenEvent::ImageFacts {
+                            index,
+                            facts: facts.clone(),
+                        });
+                        if !send_generated_image(
+                            &tx,
+                            index,
+                            (actual_seed, image.width, image.height, image.pixels),
+                        ) {
+                            return Ok(());
+                        }
+                    }
+                    start += len;
                 }
                 Ok(())
             }

@@ -118,7 +118,9 @@ fn render(
     if let Some(a) = adapter {
         spec = spec.with_adapters(vec![a]);
     }
-    let generator = runtime_macos::providers::sdxl::load(&spec).expect("load mlx sdxl generator");
+    let generator = crate::inference_runtime::media()
+        .load("sdxl", &spec)
+        .expect("load mlx sdxl generator");
     let req = GenerationRequest {
         prompt: prompt.to_owned(),
         negative_prompt: Some("blurry, low quality, deformed, watermark".to_owned()),
@@ -137,7 +139,7 @@ fn render(
     let output = generator
         .generate(&req, &mut |_p| {})
         .expect("sdxl generate");
-    mlx_rs::memory::clear_cache();
+    crate::inference_runtime::mlx::clear_cache();
     match output {
         GenerationOutput::Images(mut images) => images.pop().expect("engine returned an image"),
         other => panic!("expected Images output, got {other:?}"),
@@ -266,13 +268,12 @@ fn illustrious_train_apply_mlx_smoke() {
         "[ill-train {model}/{network_str}] loading SDXL trainer from bf16 tier {} ...",
         bf16_dir.display()
     );
-    mlx_rs::memory::clear_cache();
-    mlx_rs::memory::reset_peak_memory();
+    crate::inference_runtime::mlx::clear_cache();
+    crate::inference_runtime::mlx::reset_peak_memory();
     let t0 = Instant::now();
-    let mut trainer = runtime_macos::providers::sdxl::load_trainer(&LoadSpec::new(
-        WeightsSource::Dir(bf16_dir.clone()),
-    ))
-    .expect("mlx sdxl trainer loads from the Illustrious bf16 tier");
+    let mut trainer = crate::inference_runtime::media()
+        .load_trainer("sdxl", &LoadSpec::new(WeightsSource::Dir(bf16_dir.clone())))
+        .expect("mlx sdxl trainer loads from the Illustrious bf16 tier");
     trainer
         .validate(&request)
         .expect("trainer accepts the Illustrious training plan");
@@ -307,9 +308,9 @@ fn illustrious_train_apply_mlx_smoke() {
         })
         .expect("training runs to completion");
     let train_secs = t0.elapsed().as_secs_f64();
-    let train_peak_gb = mlx_rs::memory::get_peak_memory() as f64 / 1e9;
+    let train_peak_gb = crate::inference_runtime::mlx::peak_memory_bytes() as f64 / 1e9;
     drop(trainer);
-    mlx_rs::memory::clear_cache();
+    crate::inference_runtime::mlx::clear_cache();
 
     let adapter_path = output.adapter_path.clone();
     println!(

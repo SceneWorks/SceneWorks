@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
           cache: "npm"
@@ -55,6 +55,11 @@ jobs:
       - name: Run web test suite
         run: npm --prefix apps/web run test
       - name: Build web production bundle
+        # Measure the bundle budgets on the configuration every shipped build uses (desktop
+        # sidecar, Docker API image): an empty VITE_API_BASE_URL. The unset dev default chunks
+        # differently, so a pass here without it let a desktop-only first-paint overrun reach main.
+        env:
+          VITE_API_BASE_URL: ""
         run: npm --prefix apps/web run build
 
   # `parity` IS THE REQUIRED STATUS CHECK, and it is an aggregator — the work fans out into
@@ -72,13 +77,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         with:
           toolchain: "1.98.0"
-      - uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2 (v2.9.1+1)
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2 (v2.9.1+1)
         with:
           shared-key: cargo-deny-0.19.9
           add-rust-environment-hash-key: false
@@ -135,12 +140,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: "pip"
           cache-dependency-path: ".github/workflows/check.yml"
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
@@ -173,7 +178,7 @@ jobs:
       # Both exact and prefix restores must exclude the old full-DWARF target cache.
       # rust-cache hashes the CARGO_* profile settings into its restore prefix too;
       # retain that hashing so future profile changes cannot mix build artifacts.
-      - uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2 (v2.9.1+1)
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2 (v2.9.1+1)
         with:
           prefix-key: v1-rust-parity-lean
           add-rust-environment-hash-key: true
@@ -232,20 +237,21 @@ jobs:
           echo "SCENEWORKS_RUST_API_BINARY=${{ github.workspace }}/target/debug/sceneworks-rust-api" >> "$GITHUB_ENV"
           echo "SCENEWORKS_RUST_WORKER_BINARY=${{ github.workspace }}/target/debug/sceneworks-rust-worker" >> "$GITHUB_ENV"
       - name: Run end-to-end job pipeline test
+        # Collect product tests here. Manual model qualification has its own Python environment.
         # tests/conftest.py fails this gate (via `require_tool` + an all-skipped
         # session guard) if `CI` is set and every collected test skips -- e.g. a
         # future change dropping the cargo toolchain would otherwise turn the gate
         # into a silent green no-op. GitHub Actions sets CI=true automatically
         # (sc-8935 / F-133).
-        run: python -m pytest -q -m e2e --strict-markers
+        run: python -m pytest -q tests/ -m e2e --strict-markers
       - name: Run Rust API contract snapshot tests
         # Same all-skipped guard as the e2e step: a parity run that exercised
         # nothing fails instead of reporting success (sc-8935 / F-133).
-        run: python -m pytest -q -m parity --strict-markers
+        run: python -m pytest -q tests/ -m parity --strict-markers
 
-  # Node-only: `npm run check` and its neighbours read Cargo.toml as TEXT (the pin regex in
-  # generate-memory-matrix.mjs) and never invoke cargo, so this needs no Rust toolchain and no
-  # rust-cache — which is what lets it run beside the compile instead of in front of it.
+  # Node-only: `npm run check` and its neighbours read Cargo.toml as TEXT and never invoke cargo, so
+  # this needs no Rust toolchain and no rust-cache — which is what lets it run beside the compile
+  # instead of in front of it.
   parity-scaffold:
     needs: changes
     # A broken selector runs the job; parity also rejects missing/failed selection explicitly.
@@ -257,17 +263,17 @@ jobs:
       # The apple-metal lock/lease tests spawn `python3.12` by name. ubuntu-latest began
       # rolling to ubuntu-26.04, which does not ship it, so install it rather than rely on
       # the runner image.
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: package-lock.json
       # The Apple Metal execution-lock tests spawn `python3.12` by name. ubuntu-24.04 shipped it as
       # the system Python; ubuntu-26.04 (ubuntu-latest since late Oct 2026) does not.
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Install pinned scaffold dependencies
@@ -280,6 +286,14 @@ jobs:
           set -euo pipefail
           git fetch --no-tags --depth=1 origin 7090f742a7d2973dc3cc1c144aa8a272cdc293c9
           test "$(git rev-parse 7090f742a7d2973dc3cc1c144aa8a272cdc293c9:Cargo.lock)" = 93b2c6e0634b1493ae8621f85e5154fc25ca2aab
+          # The Krea scoped-acceptance planner test reads the FROZEN baseline catalog (SW-F336 app
+          # 2aa525df) from Git; one more immutable commit, same posture as the fixture above.
+          git fetch --no-tags --depth=1 origin 2aa525dfb2fb1ab889bd6a15f80c0a0cc1df1e2d
+          git cat-file -e 2aa525dfb2fb1ab889bd6a15f80c0a0cc1df1e2d:config/manifests/builtin.models.jsonc
+          # The candidate-only SCAIL tests read the pre-plural catalog and its file inventory.
+          git fetch --no-tags --depth=1 origin 01344e8bad35885d2a4c3ac6a3e5c313810c9267
+          git cat-file -e 01344e8bad35885d2a4c3ac6a3e5c313810c9267:config/manifests/builtin.models.jsonc
+          git cat-file -e 01344e8bad35885d2a4c3ac6a3e5c313810c9267:config/download-pattern-evidence.json
       - name: Run portable scaffold and compose checks
         run: node scripts/unit-hf-sandbox.mjs -- node scripts/scaffold-test-selection.mjs --portable
       # DISABLED at PR time (sc-19758). release.yml still scans the BUILT bundle in all three of its
@@ -338,7 +352,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
           cache: "npm"
@@ -350,7 +364,7 @@ jobs:
         run: node scripts/prepare-inference-history.mjs --key
       - name: Restore immutable inference history
         id: history-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/inference-history.git
           key: inference-history-v1-${{ runner.os }}-${{ hashFiles('scripts/prepare-inference-history.mjs', 'scripts/anchor-loader-closure.mjs') }}-${{ steps.history-key.outputs.key }}
@@ -360,7 +374,7 @@ jobs:
         run: node scripts/prepare-inference-history.mjs
       - name: Save immutable inference history on main
         if: github.ref == 'refs/heads/main' && steps.history-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/inference-history.git
           key: ${{ steps.history-cache.outputs.cache-primary-key }}
@@ -375,7 +389,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       - name: Verify the per-lane inference closure digests against real pinned source (DISABLED)
@@ -439,7 +453,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       - name: Decide whether to run the Docker runtime smoke
@@ -508,7 +522,7 @@ jobs:
           # scripts/platform-review-contracts.test.mjs, same as every other lane's input.
           toolchain: "1.98.0"
           components: clippy
-      - uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2 (v2.9.1+1)
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2 (v2.9.1+1)
         with:
           # A distinct key from `parity`'s: this job compiles the same crates under a different
           # feature set, so sharing one cache would thrash both.

@@ -17,6 +17,7 @@ import JSON5 from "json5";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppContext } from "../context/AppContext.js";
 import { SimpleShell } from "./SimpleShell.jsx";
+import { servedCatalogFacts } from "../testUtils/servedCatalogFacts.js";
 import { click, mountRoot, unmountRoot } from "../testUtils/dom.js";
 import { readSimpleStudioSnapshot } from "../simpleStudioStore.js";
 
@@ -40,22 +41,29 @@ const manifestModels = (() => {
 })();
 const MINIMAX = {
   ...manifestModels.find((model) => model.id === "minimax_h3"),
+  ...servedCatalogFacts("minimax_h3"),
   installState: "installed",
   supportsLastOnlyImageToVideo: true,
+  usable: true,
+};
+const SVD = {
+  ...manifestModels.find((model) => model.id === "svd"),
+  ...servedCatalogFacts("svd"),
+  installState: "installed",
   usable: true,
 };
 
 /// The shipped 768p turbo entry as the catalog route serves it — the manifest entry (so the step
 /// count and the declared `modelIds` partition are the real ones) plus the install state
 /// `normalize_lora_entry` probes.
-function turboFixture() {
+function turboFixture(id = "minimax_h3_turbo_4step_768p") {
   return {
     ...JSON5.parse(
       readFileSync(resolve(HERE, "../../../../config/manifests/builtin.loras.jsonc"), "utf8"),
-    ).loras.find((lora) => lora.id === "minimax_h3_turbo_4step_768p"),
+    ).loras.find((lora) => lora.id === id),
     scope: "builtin",
     installState: "installed",
-    installedPath: "/data/loras/minimax_h3_turbo_4step_768p.safetensors",
+    installedPath: `/data/loras/${id}.safetensors`,
   };
 }
 
@@ -133,8 +141,42 @@ describe("SimpleVideoStudio with MiniMax-H3 (sc-17161)", () => {
     window.localStorage.setItem("sceneworks-simple-studio",JSON.stringify({"project-1":{video:{mode:"image_to_video",model:"minimax_h3",prompt:"A cyclist rides",resolution:"768x768",duration:5.1667,lastFrameAssetId:"last",sourceAssetId:null}}}));
     const context={...baseContext(),assets:[{id:"last",type:"image",displayName:"Last image",file:{path:"last.png",width:768,height:768}}]};
     await openVideo(context);expect(container.textContent).toContain("Last frame");
-    const button=[...container.querySelectorAll("button")].find(b=>/generate|create|render/i.test(b.textContent.trim()));expect(button.disabled).toBe(false);await click(button);
+    const button=[...container.querySelectorAll("button")].find(b=>/generate|create|render/i.test(b.textContent.trim()));await vi.waitFor(() => expect(button.disabled).toBe(false));await click(button);
     expect(context.createVideoJob.mock.calls.at(-1)[0].lastFrameAssetId).toBe("last");expect(context.createVideoJob.mock.calls.at(-1)[0].sourceAssetId).toBeNull();
+  });
+
+  it("submits image-only SVD with an empty prompt", async () => {
+    window.localStorage.setItem("sceneworks-simple-studio", JSON.stringify({ "project-1": { video: {
+      mode: "image_to_video", model: "svd", prompt: "", resolution: "1024x576", duration: 4,
+      sourceAssetId: "source-image",
+    } } }));
+    const context = { ...baseContext(), videoModels: [SVD], models: [SVD], assets: [
+      { id: "source-image", type: "image", projectId: "project-1", displayName: "Source image", file: { path: "source.png", width: 1024, height: 576 } },
+    ] };
+    await openVideo(context);
+    const generate = container.querySelector(".su-generate");
+    expect(generate.disabled).toBe(false);
+    await click(generate);
+    expect(context.createVideoJob).toHaveBeenCalledWith(expect.objectContaining({
+      model: "svd", mode: "image_to_video", prompt: "", sourceAssetId: "source-image",
+    }));
+  });
+
+  // SW-7506: a Text → Video request carries no image, so that tab offers no Reference image tile;
+  // Image → Video still does.
+  it("offers the Reference image tile on Image → Video only", async () => {
+    await openVideo(baseContext());
+    expect(container.textContent).not.toContain("Reference image");
+    expect(container.querySelector(".su-tiles")).toBeNull();
+
+    const imageTab = [...container.querySelectorAll(".su-tab")].find((tab) => tab.textContent.includes("Image"));
+    await click(imageTab);
+    expect(container.textContent).toContain("Reference image");
+  });
+
+  it("keeps an ordinary text video run blocked until a prompt is written", async () => {
+    await openVideo(baseContext());
+    expect(container.querySelector(".su-generate").disabled).toBe(true);
   });
 
   it("carries the licence-required attribution", async () => {
@@ -145,7 +187,7 @@ describe("SimpleVideoStudio with MiniMax-H3 (sc-17161)", () => {
     expect(line.textContent).toContain("MiniMax H3");
   });
 
-  it("labels the fourteen lattice rungs legibly and offers no 15s chip", async () => {
+  it("labels all twenty-two lattice rungs through twenty seconds", async () => {
     await openVideo(baseContext());
     const chips = [...container.querySelectorAll("button")].filter((node) =>
       /^\d+(\.\d+)?s$/.test(node.textContent.trim()),
@@ -166,6 +208,14 @@ describe("SimpleVideoStudio with MiniMax-H3 (sc-17161)", () => {
       "12.96s",
       "13.67s",
       "14.38s",
+      "15.08s",
+      "15.79s",
+      "16.5s",
+      "17.21s",
+      "17.92s",
+      "18.63s",
+      "19.33s",
+      "20.04s",
     ]);
     // Raw values would read "5.1667s" — the label is rounded, the underlying value is not.
     expect(labels.some((label) => label.includes("1667"))).toBe(false);
@@ -174,15 +224,13 @@ describe("SimpleVideoStudio with MiniMax-H3 (sc-17161)", () => {
   });
 
   it("renders the model's declared duration hint, not just the chips (sc-17162)", async () => {
-    // `ui.durationHint` had ONE reader (Advanced's helper copy), so the refusal it carries — "15s is
-    // refused rather than shortened" — reached no Simple user at all. Read back out of the DOM and
-    // compared against the MANIFEST string rather than a typed literal, so copy edits travel and a
-    // hint that renders empty is red.
+    // Read the hint from the DOM and compare with the shared manifest so Simple users receive
+    // the same duration and memory guidance as Advanced users.
     await openVideo(baseContext());
     const hint = container.querySelector(".su-duration-hint");
     expect(hint, "Simple must carry the model's duration copy, not only its chips").toBeTruthy();
     expect(hint.textContent).toBe(MINIMAX.ui.durationHint);
-    expect(hint.textContent).toContain("15s is refused");
+    expect(hint.textContent).toContain("481 frames for at least 20 seconds");
   });
 
   it("renders the model's declared description, not just its name (sc-17162)", async () => {
@@ -268,7 +316,7 @@ describe("SimpleVideoStudio with MiniMax-H3 (sc-17161)", () => {
     const payload = context.createVideoJob.mock.calls[0][0];
     expect((payload.loras ?? []).map((lora) => lora.id)).toContain(turbo.id);
     // …and it is not counted against the user's own LoRA budget: it is a builtin, which is the one
-    // slot of headroom MAX_USER_JOB_LORAS (4) leaves inside MAX_JOB_LORAS_TOTAL (5).
+    // slot of headroom MAX_USER_JOB_LORAS (9) leaves inside MAX_JOB_LORAS_TOTAL (10).
     expect(payload.loras.find((lora) => lora.id === turbo.id).scope).toBe("builtin");
   });
 
@@ -329,5 +377,29 @@ describe("SimpleVideoStudio with MiniMax-H3 (sc-17161)", () => {
     await openVideo(relaunched);
     expect(container.querySelector(`button[aria-label="Remove ${turbo.name}"]`)).toBeNull();
     expect(await generate(relaunched)).not.toContain(turbo.id);
+  });
+
+  // A hybrid H3 import serves both partitions, but Simple's modes (Text/Image → Video) only ever run
+  // the base one, and the API refuses the ref2v turbo adapter there. The "Add LoRA" sheet must
+  // filter against the same mode-narrowed model as the hook: offering ref2v here would let a user
+  // pick an adapter the hook's `compatibleLoras` then silently drops from the request.
+  it("offers a hybrid import only the base partition's turbo adapter", async () => {
+    const fl2v = turboFixture();
+    const ref2v = turboFixture("minimax_h3_ref2v_turbo_4step");
+    const hybrid = {
+      ...MINIMAX,
+      id: "my_h3_hybrid",
+      name: "My H3 Hybrid",
+      supportsMinimaxH3Turbo: true,
+      adapterPartitionModels: ["minimax_h3", "minimax_h3_ref"],
+    };
+    const context = { ...baseContext(), videoModels: [hybrid], models: [hybrid], loras: [fl2v, ref2v] };
+    await openVideo(context);
+    // The base partition's adapter is the seeded default...
+    expect(container.querySelector(`button[aria-label="Remove ${fl2v.name}"]`)).toBeTruthy();
+    // ...and the sheet does not offer the reference partition's one alongside it.
+    await click(container.querySelector(".su-lora-add"));
+    const offered = [...container.querySelectorAll(".su-lora-pick-row strong")].map((node) => node.textContent);
+    expect(offered).not.toContain(ref2v.name);
   });
 });

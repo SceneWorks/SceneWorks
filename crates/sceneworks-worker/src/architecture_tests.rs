@@ -216,11 +216,10 @@ pub(crate) fn code_without_comments(source: &str) -> String {
 /// (the production source remains compiled by rustc), but it understands nested block comments and
 /// escaped quoted strings so a `JobType::Variant` mention outside code cannot satisfy the guard.
 ///
-/// Shared with [`crate::candle_preview_wiring_tests`] (sc-16962), whose guard reads the candle image
-/// lanes' own source: without comment stripping, a doc comment that NAMES the forbidden
-/// `preview: Default::default()` would trip the guard it documents. [`crate::job_time_download_guard`]
-/// (sc-17637) uses it for the same reason — ~25 doc comments name `ensure_hf_cached_file` in files
-/// that never call it.
+/// Shared with [`crate::job_time_download_guard`] (sc-17637): without comment stripping, doc
+/// comments naming a forbidden symbol (e.g. ~25 doc comments naming `ensure_hf_cached_file` in
+/// files that never call it) would trip the guard they document. (Previously also shared with the
+/// retired `candle_preview_wiring_tests` source scan deleted in SW-7060.)
 pub(crate) fn code_without_comments_or_literals(source: &str) -> String {
     let comment_free = code_without_comments(source);
     let bytes = comment_free.as_bytes();
@@ -449,7 +448,7 @@ fn real_image_job_modules_import_the_json_macro_they_invoke() {
 // ## Why an inventory rather than a flat prohibition
 //
 // The prohibition is not true today and writing it as one would produce either a red tree or a
-// vacuous scan. Nine family allow-lists exist at this commit, every one of them with a reason that
+// vacuous scan. Six family allow-lists exist at this commit, every one of them with a reason that
 // is a fact about a real deployment or a real crate graph rather than about laziness. So the guard
 // is shaped the way `crate::candle_preview_wiring_tests` is: an explicit inventory of what is
 // known and recorded, a directory-wide sweep for everything that is not, a non-vacuity floor so a
@@ -468,7 +467,8 @@ fn real_image_job_modules_import_the_json_macro_they_invoke() {
 // outputs). A gate for a family that vocabulary does not yet contain is invisible to it. That hole
 // is closed as far as source text can close it by
 // `the_family_token_vocabulary_covers_every_family_the_live_tables_name`, which fails the moment a
-// new family reaches any of the three live tables without reaching the vocabulary.
+// new family reaches either of the two live const tables, or the checked-in native import facts the
+// derived `IMPORT_SUPPORTED_FAMILIES` is built from, without reaching the vocabulary.
 //
 // A second hole is not closable from source text at all, and is stated rather than papered over: a
 // constant naming exactly ONE token, and that token an AMBIGUOUS one, is not judged a family
@@ -498,6 +498,7 @@ const CHECKPOINT_PLAN_FAMILY_TOKENS: &[&str] = &[
     "ltx-video",
     "ideogram",
     "anima",
+    "moss-image",
 ];
 
 /// Family tokens that are ALSO a builtin model id, and are therefore ambiguous on their own.
@@ -550,30 +551,24 @@ const RECORDED_FAMILY_ALLOW_LISTS: &[(&str, &str, &str)] = &[
     ),
     (
         "src/image_jobs/checkpoint_plan.rs",
-        "CHECKPOINT_PLAN_FAMILY_COMPONENT_RESOLVERS",
-        "Catalog data, not family truth: the adapter's `component_topology` says WHICH components \
-         are required; this says where THIS app installed them. Mage-Flow's fine-tunes live at \
-         `<data>/models/finetunes/<loraId>`, outside `CheckpointPlanStore::installs_root()`.",
-    ),
-    (
-        "src/image_jobs/checkpoint_plan.rs",
         "CHECKPOINT_PLAN_RESIDENT_BASE_TIERS",
         "Catalog data, not family truth: the adapter declares the `base-snapshot` dependency and \
          which families satisfy it; this is only where the app installed that tier.",
     ),
     (
-        "src/external_library_runtime.rs",
+        "../sceneworks-core/src/model_artifacts/artifact_selection.rs",
         "PLAN_BACKED_RESIDENT_BASE_MODELS",
-        "Catalog data, not family truth, and the same split the two plan tables above record: \
+        "Shared API/worker catalog data, not family truth, and the same split the two plan tables above record: \
          `CheckpointAdapterRegistration::base_compatibility` declares the base-snapshot dependency \
          and which families satisfy it, but carries no builtin catalog MODEL ID or tier — and an id \
          plus a tier is exactly what building the base's requirement closure through \
-         `selected_requirements_for_model` needs. NOT DERIVABLE here for a second reason the plan \
-         tables do not have: this one lives in the pre-loader guard, which compiles on EVERY build, \
-         while the adapter registry is cfg-gated to macOS-or-candle (see IMPORT_SUPPORTED_FAMILIES) \
-         — a derived list would be empty on the candle-off build and silently return every imported \
-         checkpoint to the source library. Pinned in BOTH directions against \
-         CHECKPOINT_PLAN_RESIDENT_BASE_TIERS + CHECKPOINT_PLAN_FAMILY_COMPONENT_RESOLVERS, and \
+         `selected_resident_base_closure_for_row` needs. The checked-in native import facts \
+         (`config/engine-capabilities/capabilities.{mlx,candle}.json` `imports[]`) that \
+         `IMPORT_SUPPORTED_FAMILIES` is now derived from carry family, source shape and provider id \
+         but no resident base model id or tier either, and no typed `ModelSpec` declares itself the \
+         resident base for a family's imports, so there is no typed source to derive this pairing \
+         from: it is product data that names which shipped install an import borrows. Pinned in BOTH directions against \
+         CHECKPOINT_PLAN_RESIDENT_BASE_TIERS, and \
          against each family resolver's own repo/tier constants, by \
          `the_guard_resident_base_table_mirrors_the_checkpoint_plan_family_tables`, so a family \
          added to the plan tables cannot skip this one and this one cannot drift off them.",
@@ -587,45 +582,11 @@ const RECORDED_FAMILY_ALLOW_LISTS: &[(&str, &str, &str)] = &[
          admits no import; widening it changes which manifest entries a memory audit measures.",
     ),
     (
-        "../sceneworks-core/src/base_weights.rs",
-        "IMPORT_SUPPORTED_FAMILIES",
-        "NOT DERIVABLE at this commit. The adapter registry is \
-         `gen_core::ProviderRegistry::checkpoint_adapters`, and `sceneworks-core` already depends on \
-         `sceneworks-gen-core`, but the populated runtime registry is composed in the worker, not \
-         in gen-core or core. That worker composition is cfg-gated to macOS-or-candle: on the candle-off build `inference_runtime::media()` is EMPTY, so a \
-         derived list would refuse every import there. And the registry binds at least six families \
-         against this list's four (`flux2`, `krea_2`, `mage-flow`, `sdxl`), so deriving would \
-         silently WIDEN what import accepts.",
-    ),
-    (
         "../sceneworks-core/src/checkpoint_inspector.rs",
         "MULTI_EXPERT_FAMILIES",
         "Checkpoint truth the adapter cannot carry: it is what makes `refine_multi_expert_role` \
          provably ADDITIVE, so no other family's already-compiled plan can change. An adapter is \
          resolved from the family this list helps determine, so deriving it from one is circular.",
-    ),
-    (
-        "../sceneworks-core/src/jobs_store/routing/catalog.rs",
-        "MLX_ROUTED_FAMILIES",
-        "Catalog routing authority in core, which cannot depend on the worker-owned populated \
-         runtime registry (see IMPORT_SUPPORTED_FAMILIES). Pinned against the import gate by \
-         `mlx_routed_families_agree_with_import_supported_families`, so the two cannot drift.",
-    ),
-    (
-        "../sceneworks-core/src/jobs_store/routing/catalog.rs",
-        "CANDLE_ROUTED_FAMILIES",
-        "The candle twin of MLX_ROUTED_FAMILIES, same reason, same parity assertion.",
-    ),
-    (
-        "../sceneworks-core/src/jobs_store/routing/catalog.rs",
-        "EXPECTED_MLX_ROUTED_FAMILIES",
-        "A `#[cfg(test)]` fixture that pins MLX_ROUTED_FAMILIES by value. Not a production gate; it \
-         exists so a silent edit to the production list is red.",
-    ),
-    (
-        "../sceneworks-core/src/jobs_store/routing/catalog.rs",
-        "EXPECTED_CANDLE_ROUTED_FAMILIES",
-        "The candle twin of EXPECTED_MLX_ROUTED_FAMILIES.",
     ),
 ];
 
@@ -634,10 +595,6 @@ const LIVE_FAMILY_TABLES: &[(&str, &str)] = &[
     (
         "src/image_jobs/checkpoint_plan.rs",
         "CHECKPOINT_PLAN_BESPOKE_PLAN_SOURCED_FAMILIES",
-    ),
-    (
-        "../sceneworks-core/src/base_weights.rs",
-        "IMPORT_SUPPORTED_FAMILIES",
     ),
     (
         "../sceneworks-core/src/checkpoint_inspector.rs",
@@ -970,7 +927,7 @@ fn no_family_allow_list_exists_outside_the_recorded_exception_inventory() {
 }
 
 /// The plan-driven route is adapter-mediated: `checkpoint_plan.rs` names a family only inside its
-/// three recorded catalog-data tables, never in a branch.
+/// two recorded catalog-data tables, never in a branch.
 ///
 /// This is the "no bespoke imported route" half, and it is the half the allow-list sweep cannot see:
 /// `if family == "flux2" { .. }` declares no constant. The route resolves its adapter, its provider,
@@ -979,7 +936,7 @@ fn no_family_allow_list_exists_outside_the_recorded_exception_inventory() {
 /// construction a bespoke route.
 ///
 /// Failing mutation: add `if resolved.family() == "flux2" { .. }` anywhere in `checkpoint_plan.rs`
-/// outside the three tables.
+/// outside the two tables.
 #[test]
 fn the_checkpoint_plan_route_names_a_family_only_inside_its_recorded_tables() {
     let file = "src/image_jobs/checkpoint_plan.rs";
@@ -999,13 +956,13 @@ fn the_checkpoint_plan_route_names_a_family_only_inside_its_recorded_tables() {
         })
         .map(|(_, _, range)| range)
         .collect();
-    // Fixture check: all three of this file's recorded tables were located. Without it a scanner
+    // Fixture check: both of this file's recorded tables were located. Without it a scanner
     // that found zero tables would leave every literal "outside a table", and one that swallowed
     // the whole file would leave every literal inside one — opposite failures, both silent.
     assert_eq!(
         tables.len(),
-        3,
-        "expected the plan route's three recorded family tables, located {}",
+        2,
+        "expected the plan route's two recorded family tables, located {}",
         tables.len()
     );
 
@@ -1065,6 +1022,37 @@ fn the_family_token_vocabulary_covers_every_family_the_live_tables_name() {
                  allow-list sweep is blind to every gate written for it."
             );
         }
+    }
+
+    // The import gate and the test-only MLX/Candle routed-family fixtures are no longer const
+    // slices the sweep can read: they are derived at runtime from the checked-in native import
+    // facts. Check the vocabulary against that typed source directly — every family a native
+    // import route registers, and the derived import gate itself.
+    let mut derived: BTreeSet<String> = BTreeSet::new();
+    for export in [
+        sceneworks_core::sga_capabilities::macos_mlx(),
+        sceneworks_core::sga_capabilities::candle_cuda(),
+    ] {
+        for route in &export.imported_models {
+            derived.insert(route.family.clone());
+        }
+    }
+    derived.extend(
+        sceneworks_core::base_weights::IMPORT_SUPPORTED_FAMILIES
+            .iter()
+            .map(|family| (*family).to_owned()),
+    );
+    assert!(
+        derived.len() >= 2,
+        "the native import facts named {derived:?} — the derived-source read is broken"
+    );
+    for family in derived {
+        assert!(
+            vocabulary.contains(family.as_str()),
+            "the native import facts (and so the derived IMPORT_SUPPORTED_FAMILIES) name the \
+             family {family:?}, which CHECKPOINT_PLAN_FAMILY_TOKENS does not carry. Add it there, \
+             or the family allow-list sweep is blind to every gate written for it."
+        );
     }
 }
 
@@ -1177,13 +1165,117 @@ fn the_family_allow_list_scanner_recognises_the_shapes_it_must_judge() {
     );
 }
 
+/// SW-F394: the acceptance harness downloads through the worker loop's streaming client, never the
+/// API client's control-plane client, whose total timeout (body included) cut every weight shard
+/// that took longer than 30 s. That client sets connect and read timeouts only. reqwest exposes no
+/// getter for a client's timeouts, so this pins the wiring; the downloads tests pin the timeouts'
+/// behaviour.
+#[test]
+fn the_acceptance_harness_downloads_with_no_total_timeout() {
+    let harness = code_without_comments_or_literals(include_str!("test_support.rs"));
+    assert!(
+        !harness.contains("http_client()"),
+        "the acceptance harness must not hand the control-plane client to a download"
+    );
+    let client = harness
+        .split_once("fn acceptance_download_client()")
+        .expect("the harness names its download client")
+        .1
+        .split_once('}')
+        .expect("the download client builder ends")
+        .0;
+    assert!(
+        client.contains("streaming_download_client()"),
+        "the harness must download with the worker loop's streaming client"
+    );
+    for dispatch in ["run_utility_job(", "run_job_with_shutdown("] {
+        let call = harness
+            .split_once(&format!("crate::{dispatch}"))
+            .unwrap_or_else(|| panic!("the harness dispatches through {dispatch}"))
+            .1;
+        assert!(
+            call.split_once(')')
+                .is_some_and(|(arguments, _)| arguments.contains("&downloads")),
+            "{dispatch} must receive the streaming download client"
+        );
+    }
+    let downloads = code_without_comments_or_literals(include_str!("downloads.rs"));
+    for builder in [
+        "fn apply_download_timeouts(",
+        "fn streaming_download_client(",
+    ] {
+        let body = downloads
+            .split_once(builder)
+            .unwrap_or_else(|| panic!("{builder} exists"))
+            .1
+            .split_once("\n}")
+            .expect("the builder ends")
+            .0;
+        assert!(
+            !body.contains(".timeout("),
+            "{builder} must set no total request timeout"
+        );
+    }
+}
+
+/// SW-F394 (E7, E11) / SW-7421 (MMA-5 / E3): a describer tier (and every other catalog-only
+/// refusing lane) the worker cannot hold is refused through the shared pre-guard minimum check
+/// before the source guard, whose first pass may hash-verify the whole tier or download it.
+/// Behaviour is pinned by `an_unfit_describer_tier_is_refused_before_the_source_guard_runs`; this
+/// pins the order, and that any refusal ends the job (its result is propagated with `?`, never
+/// discarded).
+#[test]
+fn an_unfit_describer_is_refused_before_the_source_guard_verifies_its_files() {
+    const CALL: &str = "evaluate_worker_pre_guard_minimum(";
+    let code = code_without_comments_or_literals(UTILITY_DISPATCH);
+    let function = code
+        .split_once("async fn run_utility_job_inner(")
+        .expect("worker must declare run_utility_job")
+        .1;
+    let (before_guard, _) = function
+        .split_once("begin_source_guard_before_fetch_cancelable(")
+        .expect("run_utility_job must admit every job through the source guard");
+    let (lead, call) = before_guard
+        .split_once(CALL)
+        .expect("the pre-guard minimum admission check must run before the source guard");
+    // The pre-guard check is never discarded via `let _ =`.
+    let opening = lead.rsplit([';', '{', '}']).next().unwrap_or_default();
+    assert!(
+        !opening.contains("let _"),
+        "the pre-guard admission check must not be discarded: `{}`",
+        opening.trim()
+    );
+    // The call expression ends in `?` so any Refusal stops before the source guard.
+    let mut depth = 1i32;
+    let end = call
+        .char_indices()
+        .find(|&(_, c)| {
+            if depth == 0 && (c == ';' || c == '{') {
+                return true;
+            }
+            match c {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
+                _ => {}
+            }
+            false
+        })
+        .map(|(index, _)| index)
+        .expect("the pre-guard admission check expression must end");
+    assert!(
+        call[..end].trim_end().ends_with('?'),
+        "the pre-guard admission check's result must be propagated with `?`: `{CALL}{}`",
+        &call[..end]
+    );
+}
+
 /// sc-21534 — the pre-loader source guard (sc-19708) can re-verify a multi-GB resolved bundle,
 /// which outlasts the API's 90s stale-worker timeout. `run_utility_job` must therefore await the
 /// guard's blocking task through the `heartbeat_while_blocking` keepalive (whose behavior is
 /// pinned by `heartbeat_while_blocking_keeps_worker_live_through_a_long_pass`), never bare —
 /// a bare `.await` is exactly how the Krea bf16 lost-heartbeat incident swept a healthy worker.
 /// Source-structure assertion in the same style as the dispatch-matrix test above: behavior lives
-/// in the wrapper's own test; this pins the WIRING at the one admission call site.
+/// in the wrapper's own test; this pins the wiring at initial admission and after a cold fetch.
 #[test]
 fn the_source_guard_await_is_wrapped_in_the_heartbeat_keepalive() {
     let code = code_without_comments_or_literals(UTILITY_DISPATCH);
@@ -1192,9 +1284,20 @@ fn the_source_guard_await_is_wrapped_in_the_heartbeat_keepalive() {
         .expect("worker must declare run_utility_job")
         .1;
     let after_guard_spawn = function
-        .split_once("RuntimeSourceGuard::begin(")
+        .split_once("begin_source_guard_before_fetch_cancelable(")
         .expect("run_utility_job must admit every job through the source guard")
         .1;
+    let helper = code
+        .split_once("fn begin_source_guard_before_fetch_cancelable(")
+        .expect("the pre-fetch source guard helper must exist")
+        .1
+        .split_once("async fn run_utility_job_inner(")
+        .expect("the source guard helper must precede job dispatch")
+        .0;
+    assert!(
+        helper.contains("RuntimeSourceGuard::begin_with_binding_cancelable("),
+        "the pre-fetch helper must invoke the runtime source guard"
+    );
     let between_guard_and_dispatch = after_guard_spawn
         .split_once("dispatch_utility_job(")
         .expect("the guard must run before the job-type dispatch")
@@ -1216,5 +1319,21 @@ fn the_source_guard_await_is_wrapped_in_the_heartbeat_keepalive() {
             .0
             .contains("guard_task"),
         "heartbeat_while_blocking must receive the source guard's own JoinHandle (guard_task)"
+    );
+    let after_retry_guard = between_guard_and_dispatch
+        .split_once("RuntimeSourceGuard::begin_with_binding_cancelable(")
+        .expect("a cold source fetch must be followed by another source guard")
+        .1;
+    let after_retry_wrapper = after_retry_guard
+        .split_once("heartbeat_while_blocking(")
+        .expect("the post-fetch source guard must also keep the worker heartbeat live")
+        .1;
+    assert!(
+        after_retry_wrapper
+            .split_once(')')
+            .expect("the post-fetch keepalive call must close its argument list")
+            .0
+            .contains("guard_task"),
+        "the post-fetch heartbeat must receive its own source guard JoinHandle"
     );
 }

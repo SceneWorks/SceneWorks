@@ -3,6 +3,7 @@ use super::WeightsSource;
 use crate::huggingface_snapshot_dir;
 use crate::safe_weight_filename;
 use crate::Path;
+#[cfg(all(test, target_os = "macos"))]
 use crate::Value;
 use crate::WorkerResult;
 // Per-generation PiD (pixel-diffusion) super-resolving decoder routing (epic 7840, sc-7849).
@@ -70,126 +71,27 @@ const PID_GEMMA_REPO: &str = "SceneWorks/gemma-2-2b-it";
 /// their own request and do not yet thread PiD — they stay on the native VAE, mirroring the engine-side
 /// scope decisions in sc-7846/47/48 (tracked as a follow-up).
 fn pid_backbone_for(model: &str) -> Option<&'static str> {
-    match model {
-        // qwenimage (sc-7845): Qwen-Image T2I + its strict-pose control variant (both the `qwen_image`
-        // model id), every Qwen-Image-Edit variant (all → the one `qwen_image_edit` engine), Krea 2.
-        "qwen_image"
-        | "qwen_image_edit"
-        | "qwen_image_edit_2509"
-        | "qwen_image_edit_2511"
-        | "qwen_image_edit_2511_lightning"
-        | "krea_2_turbo"
-        | "krea_2_raw" => Some("qwenimage"),
-        // flux (sc-7846): FLUX.1, Boogu-Image, Chroma, and Z-Image — Z-Image is in the FLUX.1 VAE latent
-        // space (PiD's zimage tags alias the flux checkpoint), not the qwenimage space.
-        "flux_dev" | "flux_schnell" | "boogu_image" | "boogu_image_turbo" | "boogu_image_edit"
-        | "chroma1_hd" | "chroma1_base" | "chroma1_flash" | "z_image_turbo" | "z_image_edit" => {
-            Some("flux")
-        }
-        // flux2 (sc-7847): FLUX.2-dev, every klein-9b variant, Lens, Ideogram 4 (packed 128-ch latent).
-        "flux2_dev"
-        | "flux2_klein_9b"
-        | "flux2_klein_9b_kv"
-        | "flux2_klein_9b_true_v2"
-        | "lens"
-        | "lens_turbo"
-        | "ideogram_4"
-        | "ideogram_4_turbo" => Some("flux2"),
-        // sdxl (sc-7848): SDXL base, RealVisXL (+ Lightning), Kolors (reuses the SDXL VAE). InstantID
-        // (sc-8370/8371) composes the SDXL VAE too, so its Angles/Poses latents decode through the same
-        // `sdxl` PiD student — the engine's `InstantId::with_pid` loads that one checkpoint.
-        // Illustrious-XL (epic 10609) ships the stock SDXL VAE (scaling_factor 0.13025 — verified on
-        // the converted turnkey), so its latents decode through the same `sdxl` PiD student.
-        "sdxl"
-        | "realvisxl"
-        | "realvisxl_lightning"
-        | "kolors"
-        | "instantid_realvisxl"
-        | "illustrious_xl_v1"
-        | "illustrious_xl_v2" => Some("sdxl"),
-        _ => None,
-    }
+    sceneworks_core::portable_sources::pid_backbone_for(model)
 }
 
 /// PiD super-resolves the sampler latent by a FIXED 4× (`mlx_gen_pid` `sr_scale`, baked into every
-/// released student), so the *output* image is always `effective_base × 4`. There is no engine knob for
-/// the factor — the only lever on the output resolution is the base fed to the decode. `advanced.pidTarget`
-/// (opt-in, opaque pass-through like `usePid`) picks which tier that base×4 lands on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PidOutputTier {
-    /// ~2048-px-ceiling output: the effective base long side is capped to 512 (×4 = 2048). Lower
-    /// pixel-space decode peak (F-013 memory-relief valve).
-    Res2k,
-    /// `base × 4` at the requested base, untouched — the default and the byte-identical pre-sc-10054
-    /// behavior (a typical 1024 base → 4096 output).
-    Res4k,
-}
+/// released student), so the *output* image is always `effective_base × 4`. Shared with
+/// `sceneworks-options::low_res_start` (`SW-7221`).
+pub(crate) use sceneworks_core::options::low_res_start::{
+    pid_effective_dims, pid_output_tier_from_str, PidOutputTier,
+};
 
-/// PiD's fixed spatial super-resolution factor (`mlx_gen_pid` `sr_scale`). Output pixels = base × this.
-const PID_SR_SCALE: u32 = 4;
-/// Base-dimension granularity for the 2K tier. Every PiD-eligible engine requires the base width/height
-/// to be a multiple of at least 16 (`mlx-gen-flux` `model.rs` validates `is_multiple_of(16)`; the flux2
-/// packed latent is coarser). Snap the down-scaled 2K base to 32 so it stays legal for ALL backbones.
-const PID_DIM_MULTIPLE: u32 = 32;
-
-/// Resolve the requested PiD output tier from `advanced.pidTarget` (sc-10054). Default + any
-/// unrecognized value → `Res4k` (today's full-resolution behavior); only an explicit `"2k"` opts down.
+/// Resolve the requested PiD output tier from `advanced.pidTarget` (sc-10054, `SW-7221`). Default +
+/// any unrecognized value → `Res4k` (today's full-resolution behavior); only an explicit `"2k"` opts down.
 pub(crate) fn pid_output_tier(request: &ImageRequest) -> PidOutputTier {
-    match request
-        .advanced
-        .get("pidTarget")
-        .and_then(Value::as_str)
-        .map(str::trim)
-    {
-        Some(tier) if tier.eq_ignore_ascii_case("2k") => PidOutputTier::Res2k,
-        _ => PidOutputTier::Res4k,
-    }
-}
-
-/// The effective base (pre-super-resolve) dimensions to hand the engine so PiD's `base × 4` output lands
-/// on `tier`. Only reshapes when PiD actually runs (`use_pid`) AND the caller asked for `2k`; otherwise
-/// returns the request dims unchanged (the byte-identical default path — so a stray `pidTarget` on a
-/// non-PiD generation can never shrink a native-VAE image). For `2k`, scales the requested aspect down
-/// so the longer output side is ~2048 (base long side ≤ 512), snapping each side to `PID_DIM_MULTIPLE`
-/// (min 256). Never upscales: a base already at/under the 2K ceiling is left as-is.
-pub(crate) fn pid_effective_dims(
-    width: u32,
-    height: u32,
-    use_pid: bool,
-    tier: PidOutputTier,
-) -> (u32, u32) {
-    if !use_pid || tier == PidOutputTier::Res4k {
-        return (width, height);
-    }
-    let base_cap = 2048 / PID_SR_SCALE; // 512: max base long side for a ~2K output
-    let longest = width.max(height);
-    if longest <= base_cap {
-        return (width, height);
-    }
-    let scale = f64::from(base_cap) / f64::from(longest);
-    let snap = |v: u32| {
-        let scaled = (f64::from(v) * scale).round();
-        let rounded = (scaled / f64::from(PID_DIM_MULTIPLE)).round() as u32 * PID_DIM_MULTIPLE;
-        rounded.max(256)
-    };
-    (snap(width), snap(height))
+    pid_output_tier_from_str(request.advanced_text("pidTarget"))
 }
 
 /// True when the request opted into the PiD decoder via `advanced.usePid` (an opaque pass-through bool,
 /// like `mlxQuantize` / `schedulerShift` — no top-level `ImageRequest` field, so zero contract-snapshot
 /// drift). Accepts a JSON bool or the string `"true"`.
 pub(super) fn pid_requested(request: &ImageRequest) -> bool {
-    request
-        .advanced
-        .get("usePid")
-        .map(|value| {
-            value.as_bool().unwrap_or_else(|| {
-                value
-                    .as_str()
-                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("true"))
-            })
-        })
-        .unwrap_or(false)
+    request.advanced_bool("usePid").unwrap_or(false)
 }
 
 /// The `res2k` (2K-tuned) student filename for a backbone that ships one — flux + flux2 (sc-10056).
@@ -283,23 +185,67 @@ pub(super) fn resolve_pid_weights(
     };
 
     let ckpt_cfg = request
-        .advanced
-        .get("pidCheckpoint")
-        .and_then(Value::as_object);
+        .resolved_advanced
+        .as_ref()
+        .expect("image options must be resolved")
+        .pid_checkpoint
+        .as_ref()
+        .map(|bound| &bound.value);
     let repo = ckpt_cfg
-        .and_then(|c| c.get("repo"))
-        .and_then(crate::payload::trimmed_value_str)
+        .and_then(|c| c.repo.as_deref())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
         .unwrap_or(default_repo);
     // Validate a per-request filename override EARLY — before the cache check below — so a traversal /
     // non-plain-component filename is rejected with a field-pointed `InvalidPayload` rather than silently
     // ignored when the repo happens not to be cached (sc-8821 / F-019). `None` ⇒ use the tier default.
     let filename_override = ckpt_cfg
-        .and_then(|c| c.get("filename"))
-        .and_then(crate::payload::trimmed_value_str)
+        .and_then(|c| c.filename.as_deref())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
         .map(|s| safe_weight_filename(s, "advanced.pidCheckpoint.filename"))
         .transpose()?;
-    let gemma_repo =
-        crate::payload::trimmed_string(request.advanced.get("pidGemma")).unwrap_or(PID_GEMMA_REPO);
+    let gemma_repo = request
+        .advanced_text("pidGemma")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(PID_GEMMA_REPO);
+
+    if request.portable_aux.has_paths() {
+        let snapshot = request
+            .portable_aux
+            .path("pid_checkpoint")
+            .map(std::path::Path::to_path_buf)
+            .ok_or_else(|| {
+                crate::WorkerError::InvalidPayload("missing bound PiD checkpoint".to_owned())
+            })?;
+        let gemma = request
+            .portable_aux
+            .path("pid_gemma")
+            .map(std::path::Path::to_path_buf)
+            .ok_or_else(|| {
+                crate::WorkerError::InvalidPayload("missing bound PiD Gemma".to_owned())
+            })?;
+        let filename = filename_override.unwrap_or_else(|| {
+            pid_default_file(
+                backbone,
+                pid_output_tier(request),
+                &snapshot,
+                default_2kto4k_file,
+            )
+            .to_owned()
+        });
+        let checkpoint = snapshot.join(filename);
+        if !checkpoint.is_file() {
+            return Err(crate::WorkerError::InvalidPayload(
+                "bound PiD checkpoint is missing".to_owned(),
+            ));
+        }
+        return Ok(Some(gen_core::PidWeights {
+            checkpoint: WeightsSource::File(checkpoint),
+            gemma: WeightsSource::Dir(gemma),
+        }));
+    }
 
     // Both snapshots must be cached, or fall through to the native VAE (no partial/half-loaded PiD).
     let Some(snapshot) = huggingface_snapshot_dir(data_dir, repo) else {
@@ -338,11 +284,61 @@ mod pid_tests {
     use serde_json::json;
 
     fn request(model: &str, advanced: Value) -> ImageRequest {
-        ImageRequest::from_payload(
-            json!({ "model": model, "advanced": advanced })
-                .as_object()
-                .unwrap(),
-        )
+        let payload = json!({ "model": model, "advanced": advanced });
+        let authored = payload.as_object().unwrap();
+        let mut effective = authored.clone();
+        if let Some(value) = effective
+            .get_mut("advanced")
+            .and_then(Value::as_object_mut)
+            .and_then(|advanced| advanced.get_mut("usePid"))
+        {
+            *value = json!(sceneworks_core::options::legacy_image_flag(value));
+        }
+        let mut request = ImageRequest::from_resolved(authored, &effective).unwrap();
+        if let Some(paths) = advanced.get("__portableAuxPaths") {
+            let stamp = json!({"advanced":{
+                "__portableFrozenSources":true,
+                "__portableAuxPaths":paths,
+            }});
+            request.portable_aux =
+                sceneworks_core::portable_aux_bindings::PortableAuxBindings::from_trusted_dispatch(
+                    stamp.as_object().unwrap(),
+                )
+                .unwrap();
+        }
+        request
+    }
+
+    #[test]
+    fn candle_pulid_pid_uses_frozen_decoder_and_gemma_or_refuses_missing_source() {
+        let root = tempfile::tempdir().unwrap();
+        let decoder = root.path().join("decoder");
+        let gemma = root.path().join("gemma");
+        std::fs::create_dir_all(&decoder).unwrap();
+        std::fs::create_dir_all(&gemma).unwrap();
+        let checkpoint = decoder.join("pid_flux_2kto4k_v1pt5.safetensors");
+        std::fs::write(&checkpoint, b"fixture").unwrap();
+        let input = request(
+            "pulid_flux_dev",
+            json!({
+                "usePid": true,
+                "__portableAuxPaths": {"pid_checkpoint": decoder, "pid_gemma": gemma}
+            }),
+        );
+        let resolved = resolve_pid_weights(&input, root.path(), "pulid_flux_dev")
+            .unwrap()
+            .expect("candle PuLID PiD must resolve");
+        assert!(matches!(resolved.checkpoint, WeightsSource::File(path) if path == checkpoint));
+        assert!(matches!(resolved.gemma, WeightsSource::Dir(path) if path == gemma));
+
+        let missing = request(
+            "pulid_flux_dev",
+            json!({
+                "usePid": true,
+                "__portableAuxPaths": {"pid_checkpoint": decoder}
+            }),
+        );
+        assert!(resolve_pid_weights(&missing, root.path(), "pulid_flux_dev").is_err());
     }
 
     #[test]
@@ -354,13 +350,11 @@ mod pid_tests {
         assert_eq!(pid_backbone_for("krea_2_raw"), Some("qwenimage"));
         // flux (sc-7846) — incl. Z-Image, which is in the FLUX.1 VAE latent space.
         assert_eq!(pid_backbone_for("flux_dev"), Some("flux"));
-        assert_eq!(pid_backbone_for("boogu_image_turbo"), Some("flux"));
         assert_eq!(pid_backbone_for("chroma1_flash"), Some("flux"));
         assert_eq!(pid_backbone_for("z_image_turbo"), Some("flux"));
-        // flux2 (sc-7847) — incl. every klein-9b variant, Lens, Ideogram 4.
+        // flux2 (sc-7847) — incl. every klein-9b variant and Ideogram 4.
         assert_eq!(pid_backbone_for("flux2_dev"), Some("flux2"));
         assert_eq!(pid_backbone_for("flux2_klein_9b_true_v2"), Some("flux2"));
-        assert_eq!(pid_backbone_for("lens_turbo"), Some("flux2"));
         assert_eq!(pid_backbone_for("ideogram_4"), Some("flux2"));
         // sdxl (sc-7848)
         assert_eq!(pid_backbone_for("sdxl"), Some("sdxl"));

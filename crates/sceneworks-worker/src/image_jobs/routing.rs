@@ -6,6 +6,7 @@ use super::bernini::bernini_image_available;
 use super::bernini::bernini_image_candle_available;
 #[cfg(not(target_os = "macos"))]
 use super::bernini::CANDLE_BERNINI_IMAGE_ADAPTER;
+#[cfg(all(test, native_lane))]
 use super::checkpoint_plan::prepare_checkpoint_plan_sources;
 use super::checkpoint_plan::PreparedCheckpointPlanSources;
 #[cfg(not(target_os = "macos"))]
@@ -19,7 +20,7 @@ use super::conditioning::edit_grouping;
 #[cfg(target_os = "macos")]
 use super::conditioning::grouped_edit_image_count;
 #[cfg(not(target_os = "macos"))]
-use super::conditioning::is_mage_edit_model;
+use super::conditioning::is_minimax_h3_image_edit;
 #[cfg(not(target_os = "macos"))]
 use super::conditioning::is_qwen_image_2_1_edit;
 #[cfg(not(target_os = "macos"))]
@@ -30,6 +31,7 @@ use super::conditioning::pose_entries;
 use super::conditioning::sensenova_edit_candle_available;
 #[cfg(target_os = "macos")]
 use super::conditioning::EditGrouping;
+use super::conditioning::ResolvedImageExecution;
 #[cfg(target_os = "macos")]
 use super::flux1_control::flux1_dev_control_available;
 #[cfg(target_os = "macos")]
@@ -103,9 +105,6 @@ use super::krea_imported::krea_imported_available;
 ))]
 use super::krea_imported::krea_imported_control_available;
 #[cfg(target_os = "macos")]
-use super::krea_imported::prepare_krea_imported_control_sources;
-use super::krea_imported::prepare_krea_imported_sources;
-#[cfg(target_os = "macos")]
 use super::krea_imported::PreparedKreaImportedControlSources;
 use super::krea_imported::PreparedKreaImportedSources;
 #[cfg(not(target_os = "macos"))]
@@ -115,14 +114,6 @@ use super::krea_imported::KREA_IMPORTED_ENGINE;
 use super::krea_multiphase::krea_multiphase_available;
 use super::krea_multiphase::request_has_multiphase;
 use super::krea_turbo_raw::krea_turbo_on_raw_available;
-#[cfg(test)]
-use super::mage_finetuned::mage_finetuned_available;
-use super::mage_finetuned::prepare_mage_finetuned_transformer;
-use super::mage_finetuned::PreparedMageFinetunedTransformer;
-#[cfg(not(target_os = "macos"))]
-use super::mage_finetuned::MAGE_FINETUNED_ENGINE;
-#[cfg(target_os = "macos")]
-use super::mage_finetuned::MAGE_FINETUNED_ENGINE;
 use super::mlx_model;
 #[cfg(not(target_os = "macos"))]
 use super::moss::moss_adapter_label;
@@ -156,7 +147,6 @@ use super::sdxl_control::SDXL_CONTROL_ADAPTER_LABEL;
 use super::sdxl_edit_candle;
 #[cfg(not(target_os = "macos"))]
 use super::sdxl_edit_candle_available;
-use super::sdxl_imported::prepare_sdxl_imported_sources;
 #[cfg(test)]
 use super::sdxl_imported::sdxl_imported_available;
 use super::sdxl_imported::PreparedSdxlImportedSources;
@@ -191,10 +181,6 @@ use super::ImageRequest;
 #[cfg(not(target_os = "macos"))]
 use super::CANDLE_ADAPTER;
 use super::STUB_ADAPTER;
-#[cfg(not(target_os = "macos"))]
-use crate::advanced;
-#[cfg(any(all(not(target_os = "macos"), feature = "backend-candle"), test))]
-use crate::Path;
 #[cfg(any(all(not(target_os = "macos"), feature = "backend-candle"), test))]
 use crate::PathBuf;
 use crate::Settings;
@@ -203,30 +189,83 @@ use crate::Value;
 #[cfg(not(target_os = "macos"))]
 use crate::WorkerError;
 use crate::WorkerResult;
+#[cfg(any(all(not(target_os = "macos"), feature = "backend-candle"), test))]
+use std::path::Path;
 /// Resolve one exact imported generate surface and reject every request axis the selected provider
 /// cannot execute. Source shape is part of the registry key: a sibling route for the same family is
 /// never unioned in. The ComfyUI lanes are ordinary Generate routes; only a singular Reference is
 /// admitted when that exact descriptor advertises it.
 pub(super) fn imported_generate_request_has_unsupported_shape(request: &ImageRequest) -> bool {
+    imported_generate_request_has_unsupported_shape_with_pose_count(
+        request,
+        pose_entries(request).len(),
+    )
+}
+
+pub(super) fn imported_generate_request_has_unsupported_shape_resolved(
+    execution: &ResolvedImageExecution,
+) -> bool {
+    imported_generate_request_has_unsupported_shape_with_pose_count(
+        execution,
+        execution.pose_source_count(),
+    )
+}
+
+fn imported_generate_request_has_unsupported_shape_with_pose_count(
+    request: &ImageRequest,
+    pose_count: usize,
+) -> bool {
     request.mode == "edit_image"
-        || !pose_entries(request).is_empty()
+        || pose_count > 0
         || request.source_asset_id.is_some()
         || request.mask_asset_id.is_some()
         || request.character_id.is_some()
         || request.character_look_id.is_some()
         || !request.reference_asset_ids.is_empty()
         || request_has_multiphase(request)
-        || sceneworks_core::jobs_store::imported_control_intent_is_material(&request.advanced)
+        || request.advanced_text("controlImage").is_some()
+        || request
+            .advanced_text("controlMode")
+            .is_some_and(|mode| !mode.trim().is_empty())
 }
 
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn imported_generate_request_supported(
     request: &ImageRequest,
     family: &str,
     source: gen_core::ImportedModelSource,
 ) -> Option<gen_core::ModelDescriptor> {
-    // Reject shape before registry/path resolution so every shared Generate consumer (Mage and the
-    // three ComfyUI Candle lanes) refuses material control intent at the same admission seam.
-    if imported_generate_request_has_unsupported_shape(request) {
+    imported_generate_request_supported_with_shape(
+        request,
+        family,
+        source,
+        imported_generate_request_has_unsupported_shape(request),
+    )
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn imported_generate_request_supported_resolved(
+    execution: &ResolvedImageExecution,
+    family: &str,
+    source: gen_core::ImportedModelSource,
+) -> Option<gen_core::ModelDescriptor> {
+    imported_generate_request_supported_with_shape(
+        execution,
+        family,
+        source,
+        imported_generate_request_has_unsupported_shape_resolved(execution),
+    )
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn imported_generate_request_supported_with_shape(
+    request: &ImageRequest,
+    family: &str,
+    source: gen_core::ImportedModelSource,
+    unsupported_shape: bool,
+) -> Option<gen_core::ModelDescriptor> {
+    // Reject unsupported control intent before resolving the exact Candle provider.
+    if unsupported_shape {
         return None;
     }
     let descriptor = crate::inference_runtime::imported_model_descriptor(
@@ -258,7 +297,7 @@ fn mlx_available(request: &ImageRequest, settings: &Settings) -> bool {
 
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ImageRoute {
+pub(crate) enum ImageRoute {
     /// FLUX.1's IP-Adapter and strict-control providers are separate graphs.  A reference plus
     /// pose set must not be claimed by the control route, which would otherwise consume the pose
     /// while treating the reference only as post-generation scoring input.
@@ -317,14 +356,6 @@ pub(super) enum ImageRoute {
     /// A fused SDXL LDM/A1111 single-file checkpoint. The file carries the UNet, both text encoders,
     /// and VAE; tokenizer assets are borrowed from the installed SDXL base turnkey.
     SdxlImported,
-    /// This app's OWN full base fine-tune of Mage-Flow Base (sc-15036, epic 14034 F6): a non-builtin
-    /// `mage-flow`-family catalog entry whose `paths.model` is a complete diffusers transformer
-    /// component dir → the bespoke fine-tuned lane, which stages the installed base's shared text
-    /// encoder + VAE and loads through `mage::load_finetuned`. A builtin Mage id never reaches here
-    /// (`resolve_mage_finetuned_transformer` returns `None` for a `MODEL_TABLE` id), so the tiered
-    /// snapshot path is untouched. txt2img only — the non-edit Mage variants advertise no
-    /// conditioning and the fine-tuned entrypoint refuses adapters.
-    MageFinetuned,
     InstantId,
     /// Generic SDXL OpenPose ControlNet, shared by the five independently accepted model ids.
     SdxlControl,
@@ -333,7 +364,7 @@ pub(super) enum ImageRoute {
     SensenovaEdit,
     Bernini,
     /// A strict-pose job on a WIRED MLX pose family (one with a `…_control_available` lane, i.e. a
-    /// [`WIRED_MLX_POSE_FAMILIES`] id) whose control base/overlay is NOT installed — its
+    /// MLX wired pose id) whose control base/overlay is NOT installed — its
     /// `…_control_available` gate failed, so it reached the fall-through. Reject loudly instead of
     /// falling through to `Mlx` (plain txt2img) and silently dropping the poses (sc-11796 generalized to
     /// every wired family, sc-11814) — the MLX twin of the candle `CandleImageRoute::PoseControlBaseMissing`.
@@ -345,33 +376,62 @@ pub(super) enum ImageRoute {
     Mlx,
 }
 
-/// Image model ids the MLX router HAS a bespoke strict-pose control lane for — each is claimed by an
-/// `… _control_available` arm in [`prepare_image_route`] BEFORE the generic `mlx_available` txt2img arm,
-/// but only when its control base/overlay resolves locally. This is the SINGLE source for the
-/// fall-through reject: a wired family that reached the fall-through means its control base is absent
-/// (its lane's local weight-gate failed) → [`ImageRoute::PoseControlBaseMissing`], never silent txt2img.
-/// The MLX twin of [`WIRED_CANDLE_POSE_FAMILIES`] (sc-11171/F-008), and the SAME id set — every candle
-/// wired family has a matching MLX control lane:
-///   - `z_image_turbo` → `zimage_control_available` (Turbo Fun-Controlnet-Union)
-///   - `z_image`       → `zimage_base_control_available` (base full-CFG Fun-Controlnet-Union, sc-8251)
-///   - `qwen_image`    → `qwen_control_available` (2512 Fun-Controlnet-Union)
-///   - `kolors`        → `kolors_control_available` (Kolors ControlNet; also needs a reference)
-///   - `krea_2_turbo`  → `krea_control_available` (trained control-branch overlay, sc-8465)
-///   - `flux_dev`      → `flux1_dev_control_available` (Shakker Union-Pro-2.0)
-///   - `flux2_dev`     → `flux2_dev_control_available` (Fun-Controlnet-Union)
-///
-/// Distinct from a non-wired MLX pose family, which reaches the sc-5968
-/// [`ImageRoute::PoseReject`] instead. (sc-11814.)
-#[cfg(target_os = "macos")]
-pub(super) const WIRED_MLX_POSE_FAMILIES: &[&str] = &[
-    "z_image_turbo",
-    "z_image",
-    "qwen_image",
-    "kolors",
-    "krea_2_turbo",
-    "flux_dev",
-    "flux2_dev",
-];
+/// Distinguish a missing installed control base from a model with no pose lane. A shipped
+/// text-to-image route is wired when the native strict-control table registers its provider's
+/// `{route.id}_control` engine; `z_image_edit` shares the Turbo provider but is edit-only, and
+/// generic SDXL ControlNet registers under `"sdxl"` (not `"sdxl_control"`), so Candle's separate
+/// `"sdxl_control"` registry descriptor must not pull the 5 SDXL ids into the strict-control set.
+#[cfg(native_lane)]
+fn wired_pose_family(model: &str, backend: &str) -> bool {
+    sceneworks_core::registry::builtin_model_spec(model).is_some_and(|spec| {
+        spec.product
+            .fields
+            .get("capabilities")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|caps| caps.iter().any(|cap| cap == "text_to_image"))
+            && spec.routes.get(backend).is_some_and(|route| {
+                super::strict_control::strict_control_engine(&format!("{}_control", route.id))
+                    .is_some()
+            })
+    })
+}
+
+#[cfg(native_lane)]
+pub(super) fn wired_pose_families(backend: &str) -> Vec<String> {
+    sceneworks_core::builtin_manifests::builtin_model_entries()
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .filter(|id| wired_pose_family(id, backend))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn wired_pose_membership_follows_typed_routes_and_control_engines() {
+    let expected: std::collections::BTreeSet<String> = [
+        "z_image_turbo",
+        "z_image",
+        "qwen_image",
+        "kolors",
+        "krea_2_turbo",
+        "flux_dev",
+        "flux2_dev",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    for backend in ["mlx", "candle"] {
+        assert_eq!(
+            wired_pose_families(backend)
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+            expected
+        );
+        assert!(!wired_pose_family("sdxl", backend));
+        assert!(!wired_pose_family("chroma1_base", backend));
+    }
+}
 
 /// FLUX.1-dev has independent IP-Adapter and strict-control providers, neither of which composes
 /// the other's conditioning. Keep this predicate at route selection so a combined request is
@@ -384,6 +444,13 @@ fn flux1_ipadapter_pose_combination(request: &ImageRequest) -> bool {
         && !pose_entries(request).is_empty()
 }
 
+fn flux1_ipadapter_pose_combination_resolved(execution: &ResolvedImageExecution) -> bool {
+    execution.model == "flux_dev"
+        && execution.mode != "edit_image"
+        && non_empty(&execution.reference_asset_id)
+        && !execution.poses().is_empty()
+}
+
 /// The production FLUX strict-control router, expressed as the exact base-model → dedicated
 /// provider mapping used by the two `..._control_available` arms below. Keeping this pure seam next
 /// to [`prepare_image_route`] lets source-bound audits ask the router whether a model really has a
@@ -393,10 +460,19 @@ fn flux1_ipadapter_pose_combination(request: &ImageRequest) -> bool {
 /// checkpoint. Only the two Dev bases route to their dedicated registry providers.
 #[cfg(target_os = "macos")]
 pub(crate) fn mlx_flux_strict_control_engine_id(model: &str) -> Option<&'static str> {
-    match model {
-        "flux_dev" => Some(FLUX1_DEV_CONTROL_ENGINE_ID),
-        "flux2_dev" => Some(FLUX2_DEV_CONTROL_ENGINE_ID),
-        _ => None,
+    if !model.starts_with("flux") {
+        return None;
+    }
+    let spec = sceneworks_core::registry::builtin_model_spec(model);
+    let resolver =
+        crate::generation_lane::route_resolver::DataDrivenImageRouteResolver::for_runtime();
+    let control_id = resolver.resolve_control_engine_id(model, "mlx", None, spec)?;
+    match control_id.as_str() {
+        FLUX1_DEV_CONTROL_ENGINE_ID => Some(FLUX1_DEV_CONTROL_ENGINE_ID),
+        FLUX2_DEV_CONTROL_ENGINE_ID => Some(FLUX2_DEV_CONTROL_ENGINE_ID),
+        id => crate::inference_runtime::media()
+            .generator_descriptor(id)
+            .map(|descriptor| descriptor.id),
     }
 }
 
@@ -404,37 +480,61 @@ pub(crate) fn mlx_flux_strict_control_engine_id(model: &str) -> Option<&'static 
 #[allow(clippy::too_many_arguments)]
 fn resolve_image_route_with_imported_availability(
     request: &ImageRequest,
+    execution: Option<&ResolvedImageExecution>,
     settings: &Settings,
     checkpoint_plan_available: bool,
     imported_control_available: bool,
     imported_available: bool,
     sdxl_imported_available: bool,
-    mage_finetuned_available: bool,
 ) -> Option<ImageRoute> {
-    if flux1_ipadapter_pose_combination(request) {
+    if execution.map_or_else(
+        || flux1_ipadapter_pose_combination(request),
+        flux1_ipadapter_pose_combination_resolved,
+    ) {
         Some(ImageRoute::FluxIpAdapterPoseReject)
-    } else if zimage_control_available(request, settings) {
+    } else if execution.map_or_else(
+        || zimage_control_available(request, settings),
+        |value| super::zimage::zimage_control_available_resolved(value, settings),
+    ) {
         Some(ImageRoute::ZImageControl)
-    } else if zimage_base_control_available(request, settings) {
+    } else if execution.map_or_else(
+        || zimage_base_control_available(request, settings),
+        |value| super::zimage::zimage_base_control_available_resolved(value, settings),
+    ) {
         // Base (non-distilled, full-CFG) Z-Image strict control (advanced.poses on `z_image`) →
         // base Fun-Controlnet-Union (`z_image_control`). The base mirror of the Turbo control arm
         // above; keyed on the base model id so the Turbo path is untouched (sc-8251).
         Some(ImageRoute::ZImageBaseControl)
-    } else if qwen_control_available(request, settings) {
+    } else if execution.map_or_else(
+        || qwen_control_available(request, settings),
+        |value| super::qwen::qwen_control_available_resolved(value, settings),
+    ) {
         Some(ImageRoute::QwenControl)
-    } else if kolors_control_available(request, settings) {
+    } else if execution.map_or_else(
+        || kolors_control_available(request, settings),
+        |value| super::kolors::kolors_control_available_resolved(value, settings),
+    ) {
         Some(ImageRoute::KolorsControl)
-    } else if krea_control_available(request, settings) {
+    } else if execution.map_or_else(
+        || krea_control_available(request, settings),
+        |value| super::krea_control::krea_control_available_resolved(value, settings),
+    ) {
         // Krea 2 Turbo strict pose (advanced.poses on `krea_2_turbo`) → the trained control-branch
         // overlay (sc-8465, epic 8459 S5). Wins over the generic `mlx_available` arm below — `krea_2_turbo`
         // is in MODEL_TABLE, so `mlx_available` would otherwise render it as plain t2i and silently drop
         // the poses. The MLX twin of the candle `CandleImageRoute::KreaControl` resolver arm.
         Some(ImageRoute::KreaControl)
-    } else if flux1_dev_control_available(request, settings) {
+    } else if execution.map_or_else(
+        || flux1_dev_control_available(request, settings),
+        |value| super::flux1_control::flux1_dev_control_available_resolved(value, settings),
+    ) {
         // FLUX.1-dev strict control (advanced.poses on flux_dev) → Shakker Union-Pro-2.0. Wins over the
         // PuLID-FLUX / generic MLX arms below: a flux_dev pose job is the real ControlNet path (sc-8244).
         Some(ImageRoute::Flux1DevControl)
-    } else if flux2_dev_control_available(request, settings) {
+    } else if execution.map_or_else(
+        || flux2_dev_control_available(request, settings),
+        |value| super::flux2::flux2_dev_control_available_resolved(value, settings),
+    ) {
         // FLUX.2-dev strict pose (advanced.poses) → Fun-Controlnet-Union. Wins over the edit/
         // best-effort pose tier below (`flux2_edit_available` needs a reference; a flux2_dev pose
         // job is the real ControlNet path, with the reference an opt-in img2img-init).
@@ -457,7 +557,10 @@ fn resolve_image_route_with_imported_availability(
         // (epic 10871). Wins over the generic MLX arm below — `krea_2_raw` is in MODEL_TABLE, so
         // `mlx_available` would otherwise render it as plain t2i and silently drop the source.
         Some(ImageRoute::KreaEdit)
-    } else if krea_turbo_on_raw_available(request, settings) {
+    } else if execution.map_or_else(
+        || krea_turbo_on_raw_available(request, settings),
+        |value| super::krea_turbo_raw::krea_turbo_on_raw_available_resolved(value, settings),
+    ) {
         // Krea 2 Raw t2i + the accelerator (turbo) LoRA (sc-13882) → the single-phase turbo-on-Raw
         // lane (epic 13879 S3, sc-13883): the Raw base + LoRA additive, sampled as Turbo (fixed mu
         // 1.15 / ~8 steps / CFG-off) by routing to the `krea_2_turbo` engine. Wins over the generic
@@ -488,14 +591,12 @@ fn resolve_image_route_with_imported_availability(
         Some(ImageRoute::KreaImported)
     } else if sdxl_imported_available {
         Some(ImageRoute::SdxlImported)
-    } else if mage_finetuned_available {
-        // A fine-tuned Mage-Flow base (sc-15036). The fine-tune's id is in no `MODEL_TABLE`, so
-        // `mlx_available` is `false` for it — this arm is what routes it to real MLX generation at
-        // all. A builtin Mage id is claimed by the generic `mlx_available` arm below, unchanged.
-        Some(ImageRoute::MageFinetuned)
     } else if instantid_available(request, settings) {
         Some(ImageRoute::InstantId)
-    } else if sdxl_control_candidate(request) {
+    } else if execution.map_or_else(
+        || sdxl_control_candidate(request),
+        super::sdxl_control::sdxl_control_candidate_resolved,
+    ) {
         // Keep the generic SDXL ControlNet route after InstantID and before every SDXL edit,
         // IP-Adapter, and generic route. The handler validates conflicts and malformed carriers,
         // so a pose can never be silently discarded by a sibling conditioned path.
@@ -513,15 +614,17 @@ fn resolve_image_route_with_imported_availability(
         // `video_mode` unset, which the engine treats as a multi-frame video request.
         Some(ImageRoute::Bernini)
     } else if request.mode != "edit_image"
-        && !pose_entries(request).is_empty()
-        && (WIRED_MLX_POSE_FAMILIES.contains(&request.model.as_str())
-            || mlx_available(request, settings))
+        && execution.map_or_else(
+            || !pose_entries(request).is_empty(),
+            |value| value.pose_source_count() > 0,
+        )
+        && (wired_pose_family(&request.model, "mlx") || mlx_available(request, settings))
     {
         // A strict-pose job that fell past every `…_control_available` lane above (and the edit / identity /
         // bernini lanes) must be REJECTED, not silently rendered as plain txt2img with the poses dropped —
         // the MLX twin of the candle fall-through reject (base.rs, sc-11171/F-008 + sc-5968). Two sub-cases,
         // distinguished by whether the family has a wired MLX pose lane at all:
-        //  - WIRED MLX pose family (`WIRED_MLX_POSE_FAMILIES`): its control lane exists but the base/overlay
+        //  - WIRED MLX pose family (derived wired MLX pose family): its control lane exists but the base/overlay
         //    snapshot is absent (the lane's `…_control_available` weight-gate failed) → `PoseControlBaseMissing`.
         //    Fires regardless of whether the plain base weights resolve, because the control gate can fail while
         //    `mlx_available` succeeds — for `krea_2_turbo` the control base (`resolve_krea_control_base`) diverges
@@ -530,7 +633,7 @@ fn resolve_image_route_with_imported_availability(
         //  - A non-wired MLX pose family that `mlx_available` would render as plain txt2img →
         //    the sc-5968 no-silent-T2I `PoseReject`.
         // Checked BEFORE the generic `mlx_available` arm.
-        if WIRED_MLX_POSE_FAMILIES.contains(&request.model.as_str()) {
+        if wired_pose_family(&request.model, "mlx") {
             Some(ImageRoute::PoseControlBaseMissing)
         } else {
             Some(ImageRoute::PoseReject)
@@ -600,6 +703,7 @@ pub(super) fn resolve_image_route(
 ) -> Option<ImageRoute> {
     resolve_image_route_with_imported_availability(
         request,
+        None,
         settings,
         // Loud, not `matches!`: a plan-backed entry that REFUSES is a typed diagnostic, and
         // collapsing it into "route unavailable" would make every refusal look like a missing
@@ -609,7 +713,6 @@ pub(super) fn resolve_image_route(
         krea_imported_control_available(request, settings),
         krea_imported_available(request, settings),
         sdxl_imported_available(request, settings),
-        mage_finetuned_available(request, settings),
     )
 }
 
@@ -620,7 +723,6 @@ pub(super) enum PreparedImageRoute {
     KreaImported(Box<PreparedKreaImportedSources>),
     KreaImportedControl(Box<PreparedKreaImportedControlSources>),
     SdxlImported(Box<PreparedSdxlImportedSources>),
-    MageFinetuned(Box<PreparedMageFinetunedTransformer>),
 }
 
 #[cfg(target_os = "macos")]
@@ -632,7 +734,6 @@ impl PreparedImageRoute {
             Self::KreaImported(_) => ImageRoute::KreaImported,
             Self::KreaImportedControl(_) => ImageRoute::KreaImportedControl,
             Self::SdxlImported(_) => ImageRoute::SdxlImported,
-            Self::MageFinetuned(_) => ImageRoute::MageFinetuned,
         }
     }
 }
@@ -642,30 +743,31 @@ impl PreparedImageRoute {
 /// the matching handler.
 #[cfg(target_os = "macos")]
 pub(super) fn prepare_image_route(
-    request: &ImageRequest,
+    request: &ResolvedImageExecution,
     settings: &Settings,
 ) -> WorkerResult<Option<PreparedImageRoute>> {
     // The plan-driven route is offered the request first. It claims the shapes it serves; a shape
     // it does not serve declines to the entry's own bespoke family lane when the entry has loadable
     // bytes, and refuses outright when it does not. The decline RETAINS its refusal, re-raised
     // below if no lane claims the request at all (sc-20636).
-    let checkpoint_plan = prepare_checkpoint_plan_sources(request, settings)?;
-    let imported_control = prepare_krea_imported_control_sources(request, settings)?;
+    let checkpoint_plan =
+        super::checkpoint_plan::prepare_checkpoint_plan_sources_resolved(request, settings)?;
+    let imported_control =
+        super::krea_imported::prepare_krea_imported_control_sources_resolved(request, settings)?;
     let imported = if imported_control.is_none() {
-        prepare_krea_imported_sources(request, settings)?
+        super::krea_imported::prepare_krea_imported_sources_resolved(request, settings)?
     } else {
         None
     };
-    let sdxl = prepare_sdxl_imported_sources(request, settings)?;
-    let mage_finetuned = prepare_mage_finetuned_transformer(request, settings)?;
+    let sdxl = super::sdxl_imported::prepare_sdxl_imported_sources_resolved(request, settings)?;
     let Some(kind) = resolve_image_route_with_imported_availability(
         request,
+        Some(request),
         settings,
         checkpoint_plan.is_available(),
         imported_control.is_some(),
         imported.is_some(),
         sdxl.is_some(),
-        mage_finetuned.is_some(),
     ) else {
         // Zero lanes claimed the request. For a plan-backed entry that is never "no route": the
         // plan route declined only because the entry has SceneWorks-owned bytes some bespoke lane
@@ -689,9 +791,6 @@ pub(super) fn prepare_image_route(
         )),
         ImageRoute::SdxlImported => PreparedImageRoute::SdxlImported(Box::new(
             sdxl.expect("prepared SDXL imported route lost its sources"),
-        )),
-        ImageRoute::MageFinetuned => PreparedImageRoute::MageFinetuned(Box::new(
-            mage_finetuned.expect("prepared Mage fine-tuned route lost its transformer"),
         )),
         route => PreparedImageRoute::Plain(route),
     }))
@@ -764,16 +863,46 @@ impl ImageRoute {
             // conditioning; strict-pose requests use the separate control route above.
             | ImageRoute::KreaImported
             | ImageRoute::SdxlImported
-            // Plan-driven checkpoints (sc-20634) are plain per-image txt2img: `count` renders.
-            | ImageRoute::CheckpointPlan
-            // A fine-tuned Mage-Flow base (sc-15036) is plain per-image txt2img too: `count`
-            // renders, each its own seed. No angle/pose grouping (the lane claims no conditioning).
-            | ImageRoute::MageFinetuned
             | ImageRoute::FluxIpAdapterPoseReject
             | ImageRoute::PoseControlBaseMissing
             | ImageRoute::PoseReject => request.count,
-            // The generic lane also serves a native prompt batch (sc-25681): `prompts × count`.
-            ImageRoute::Mlx => request.image_count(),
+            // Generic providers and checkpoint plans serve `prompts × count` native batches.
+            ImageRoute::Mlx | ImageRoute::CheckpointPlan => request.image_count(),
+        }
+    }
+
+    pub(super) fn image_count_resolved(
+        self,
+        execution: &ResolvedImageExecution,
+        settings: &Settings,
+    ) -> u32 {
+        match self {
+            ImageRoute::ZImageControl
+            | ImageRoute::ZImageBaseControl
+            | ImageRoute::SdxlControl
+            | ImageRoute::QwenControl
+            | ImageRoute::KolorsControl
+            | ImageRoute::KreaControl
+            | ImageRoute::Flux1DevControl
+            | ImageRoute::Flux2DevControl
+            | ImageRoute::KreaImportedControl => execution.poses().len() as u32,
+            ImageRoute::Flux2Edit | ImageRoute::QwenEdit => {
+                match super::conditioning::edit_grouping_resolved(execution) {
+                    EditGrouping::Angles => CHARACTER_ANGLE_SET_ORDER.len() as u32,
+                    EditGrouping::Poses(count) => count as u32,
+                    EditGrouping::Plain => execution.count,
+                }
+            }
+            ImageRoute::SensenovaEdit => {
+                match super::conditioning::edit_grouping_resolved(execution) {
+                    EditGrouping::Angles => CHARACTER_ANGLE_SET_ORDER.len() as u32,
+                    EditGrouping::Poses(_) | EditGrouping::Plain => execution.count,
+                }
+            }
+            ImageRoute::InstantId => {
+                super::instantid::instantid_image_count_resolved(execution, settings)
+            }
+            _ => self.image_count(execution, settings),
         }
     }
 
@@ -787,7 +916,6 @@ impl ImageRoute {
             ImageRoute::CheckpointPlan => CHECKPOINT_PLAN_ENGINE,
             ImageRoute::KreaImported | ImageRoute::KreaImportedControl => KREA_IMPORTED_ENGINE,
             ImageRoute::SdxlImported => SDXL_IMPORTED_ENGINE,
-            ImageRoute::MageFinetuned => MAGE_FINETUNED_ENGINE,
             ImageRoute::InstantId => INSTANTID_ENGINE,
             ImageRoute::PulidFlux => PULID_ADAPTER_LABEL,
             ImageRoute::PoseControlBaseMissing | ImageRoute::PoseReject => STUB_ADAPTER,
@@ -795,6 +923,135 @@ impl ImageRoute {
                 .map(|model| model.adapter_label())
                 .unwrap_or(STUB_ADAPTER),
         }
+    }
+
+    /// Project this resolved MLX route into [`crate::generation_lane::route_resolver::ImageRouteResolutionInput`]
+    /// so [`crate::generation_lane::GenerationLane::plan`] resolves engine IDs, render-plan mode,
+    /// cache eligibility, and adapter labels through [`DataDrivenImageRouteResolver`] (`SW-7058` / `LANE-2`).
+    pub(super) fn to_route_resolution_input(
+        self,
+        request: &ImageRequest,
+        expected_outputs: u32,
+        backend: &str,
+    ) -> crate::generation_lane::route_resolver::ImageRouteResolutionInput {
+        use crate::generation_lane::route_resolver::{
+            ImageRouteClass, ImageRouteResolutionInput, ImportedCheckpointRouteHint,
+        };
+        let (route_class, engine_override, imported, uses_cache) = match self {
+            ImageRoute::ZImageControl
+            | ImageRoute::ZImageBaseControl
+            | ImageRoute::QwenControl
+            | ImageRoute::KolorsControl
+            | ImageRoute::KreaControl
+            | ImageRoute::Flux1DevControl
+            | ImageRoute::Flux2DevControl
+            | ImageRoute::SdxlControl => {
+                (ImageRouteClass::Control { kind: None }, None, None, true)
+            }
+            ImageRoute::Flux2Edit
+            | ImageRoute::QwenEdit
+            | ImageRoute::KreaEdit
+            | ImageRoute::SensenovaEdit => (ImageRouteClass::Edit, None, None, true),
+            ImageRoute::PulidFlux => (ImageRouteClass::IpAdapter, None, None, true),
+            // InstantID runs through its admitted `LaneHooks` bridge pending `inference` adding
+            // `memory_strategy_contract()` / `load_with_memory_context` to `InstantIdGenerator`.
+            ImageRoute::InstantId => (ImageRouteClass::IpAdapter, None, None, false),
+            ImageRoute::SdxlAdvanced => {
+                let class = if request.mode == "edit_image" {
+                    ImageRouteClass::Edit
+                } else {
+                    ImageRouteClass::IpAdapter
+                };
+                (class, None, None, true)
+            }
+            ImageRoute::KreaTurboOnRaw => (
+                ImageRouteClass::TextToImage,
+                Some("krea_2_turbo".to_owned()),
+                None,
+                true,
+            ),
+            ImageRoute::KreaMultiPhase => (
+                ImageRouteClass::TextToImage,
+                Some("krea_2_raw".to_owned()),
+                None,
+                true,
+            ),
+            ImageRoute::Bernini => (
+                ImageRouteClass::TextToImage,
+                Some("bernini".to_owned()),
+                None,
+                true,
+            ),
+            ImageRoute::CheckpointPlan => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: request
+                        .model_manifest_entry
+                        .get("family")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(&request.model)
+                        .to_owned(),
+                    source: gen_core::ImportedModelSource::TransformerFile,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("CheckpointPlan".to_owned()),
+                }),
+                true,
+            ),
+            ImageRoute::KreaImportedControl => (
+                ImageRouteClass::ImportedCheckpoint,
+                Some("krea_2_turbo_control".to_owned()),
+                Some(ImportedCheckpointRouteHint {
+                    family: "krea_2".to_owned(),
+                    source: gen_core::ImportedModelSource::TransformerFile,
+                    operation: gen_core::ImportedModelOperation::Pose,
+                    bound_provider: Some("krea_2_turbo_control".to_owned()),
+                    legacy_route_name: Some("KreaImportedControl".to_owned()),
+                }),
+                true,
+            ),
+            ImageRoute::KreaImported => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "krea_2".to_owned(),
+                    source: gen_core::ImportedModelSource::TransformerFile,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("KreaImported".to_owned()),
+                }),
+                true,
+            ),
+            ImageRoute::SdxlImported => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "sdxl".to_owned(),
+                    source: gen_core::ImportedModelSource::FusedCheckpoint,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("SdxlImported".to_owned()),
+                }),
+                true,
+            ),
+            ImageRoute::FluxIpAdapterPoseReject
+            | ImageRoute::PoseControlBaseMissing
+            | ImageRoute::PoseReject => (ImageRouteClass::Refusal, None, None, false),
+            ImageRoute::Mlx => (ImageRouteClass::TextToImage, None, None, true),
+        };
+        let mut input = ImageRouteResolutionInput::for_class(
+            request.model.clone(),
+            backend,
+            route_class,
+            expected_outputs,
+        );
+        input.route_name_override = Some(format!("{self:?}"));
+        input.engine_id_override = engine_override;
+        input.adapter_label_override = Some(self.adapter_label(request).to_owned());
+        input.uses_shared_generator_cache_override = Some(uses_cache);
+        input.imported = imported;
+        input
     }
 }
 
@@ -806,7 +1063,7 @@ impl ImageRoute {
 /// falls through to the stub, exactly as before.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CandleImageRoute {
+pub(crate) enum CandleImageRoute {
     /// Typed native MOSS editing, using the shared MOSS stream rather than generic conditioning.
     MossImageEdit,
     /// InstantID identity (sc-5491) — the off-Mac sibling of `ImageRoute::InstantId`. Checked first
@@ -824,14 +1081,16 @@ pub(super) enum CandleImageRoute {
     SenseNovaEdit,
     /// Z-Image img2img / edit (sc-6595).
     ZimageEdit,
-    /// Mage-Flow Base/RL/Turbo instruction edit. Uses the generic registry stream, but requires
-    /// source-first ordered multi-reference conditioning rather than the plain T2I request shape.
-    MageEdit,
     /// Qwen-Image 2.1 reference / local editing (sc-24110). `qwen_image_2_1` is ALSO a candle
     /// txt2img id, so a conditioned request must divert here first or the generic arm would render
     /// it as plain text-to-image and silently drop every reference. Uses the same generic registry
     /// stream once the ordered conditioning list is resolved.
     QwenImage21Edit,
+    /// MiniMax-H3-Image edit (SW-7101): 1..=16 ordered references. `minimax_h3_image` is ALSO a
+    /// candle txt2img id, so an edit diverts here first for the same reason as
+    /// [`Self::QwenImage21Edit`]; it uses the same generic registry stream.
+    MinimaxH3ImageEdit,
+    Ideogram46Reference,
     /// Ordered FLUX.3 reference conditioning through the ordinary registered generator.
     Flux3Reference,
     /// Krea 2 Kontext-style dual-conditioned image-edit — `krea_2_raw` + `edit_image` + a source, with
@@ -867,8 +1126,6 @@ pub(super) enum CandleImageRoute {
     /// Off-Mac twin of [`ImageRoute::CheckpointPlan`] (sc-20634): a plan-backed user checkpoint
     /// resolved through the plan store and rendered by the registry-bound candle provider.
     CheckpointPlan,
-    /// A generated full-fine-tune Mage transformer paired with the installed Base TE/VAE.
-    MageFinetuned,
     /// Off-Mac twin of [`ImageRoute::SdxlImported`], loaded by candle from the fused checkpoint plus
     /// the three caller-staged SDXL components.
     SdxlImported,
@@ -928,29 +1185,6 @@ pub(super) enum CandleImageRoute {
     CandleTxt2Img,
 }
 
-/// Candle-routed image model ids that HAVE a bespoke worker strict-pose control lane — each is claimed
-/// by an `else if …_control_available(…)` arm in [`prepare_candle_image_route`] BEFORE the generic
-/// txt2img arm, but only when its control base snapshot resolves locally. This is the SINGLE source for
-/// (a) the fall-through reject branch below (a wired family reaching the fall-through means its control
-/// base is absent → [`CandleImageRoute::PoseControlBaseMissing`], never silent txt2img) and (b) the
-/// reject error message that enumerates the wired families — previously hand-duplicated across the
-/// `resolve_candle_image_route` `matches!` guard, the handler comment, and the reject error string, which
-/// had already drifted (the handler comment omitted `krea_2_turbo`). (sc-11171, F-008.)
-///
-/// NOTE: deliberately DISTINCT from the router's `model_has_candle_pose_lane` (sceneworks-core),
-/// which omits `krea_2_turbo` so other GPU descriptors decline Krea pose jobs and candle reliably
-/// owns the request — do not conflate the two lists.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(super) const WIRED_CANDLE_POSE_FAMILIES: &[&str] = &[
-    "qwen_image",
-    "kolors",
-    "z_image_turbo",
-    "z_image",
-    "flux2_dev",
-    "flux_dev",
-    "krea_2_turbo",
-];
-
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 impl CandleImageRoute {
     /// True only for routes whose actual load path applies the request's LoRA/LoKr stack. This is
@@ -977,7 +1211,6 @@ impl CandleImageRoute {
             | CandleImageRoute::QwenImageComfyui
             | CandleImageRoute::ZimageEdit
             | CandleImageRoute::KolorsEdit
-            | CandleImageRoute::MageEdit
             | CandleImageRoute::KreaEdit
             | CandleImageRoute::KreaTurboOnRaw
             | CandleImageRoute::KreaMultiPhase
@@ -992,6 +1225,8 @@ impl CandleImageRoute {
             // real-weight evidence run caught it).
             CandleImageRoute::CandleTxt2Img
             | CandleImageRoute::QwenImage21Edit
+            | CandleImageRoute::Ideogram46Reference
+            | CandleImageRoute::MinimaxH3ImageEdit
             | CandleImageRoute::Flux3Reference => {
                 mlx_model(&request.model).is_some_and(|model| model.supports_adapters())
             }
@@ -1028,13 +1263,40 @@ impl CandleImageRoute {
             {
                 sceneworks_core::angle_kps::BUILTIN_ANGLE_SET_ORDER.len() as u32
             }
-            // The generic lane also serves a native prompt batch (sc-25681): `prompts × count`.
-            CandleImageRoute::CandleTxt2Img | CandleImageRoute::MossImageEdit => {
-                request.image_count()
-            }
+            // Generic providers and checkpoint plans serve `prompts × count` native batches.
+            CandleImageRoute::CandleTxt2Img
+            | CandleImageRoute::MossImageEdit
+            | CandleImageRoute::CheckpointPlan => request.image_count(),
             // Every other lane (plain txt2img, the edit/reference/identity/comfyui/bernini lanes, and the
             // pose-reject arms — which error before generation) produces the requested count.
             _ => request.count,
+        }
+    }
+
+    pub(super) fn image_count_resolved(
+        self,
+        execution: &ResolvedImageExecution,
+        settings: &Settings,
+    ) -> u32 {
+        match self {
+            CandleImageRoute::QwenControl
+            | CandleImageRoute::SdxlControl
+            | CandleImageRoute::KolorsControl
+            | CandleImageRoute::ZimageControl
+            | CandleImageRoute::Flux2Control
+            | CandleImageRoute::Flux1Control
+            | CandleImageRoute::KreaControl
+            | CandleImageRoute::KreaImportedControl => execution.poses().len() as u32,
+            CandleImageRoute::QwenEdit
+                if qwen_edit_candle::qwen_edit_candle_pose_count_resolved(execution)
+                    .is_some_and(|count| count > 0) =>
+            {
+                execution.poses().len() as u32
+            }
+            CandleImageRoute::InstantId => {
+                super::instantid::instantid_image_count_resolved(execution, settings)
+            }
+            _ => self.image_count(execution, settings),
         }
     }
 
@@ -1060,7 +1322,6 @@ impl CandleImageRoute {
             CandleImageRoute::KreaImported => KREA_IMPORTED_ENGINE,
             CandleImageRoute::KreaImportedControl => KREA_IMPORTED_ENGINE,
             CandleImageRoute::CheckpointPlan => CHECKPOINT_PLAN_ENGINE,
-            CandleImageRoute::MageFinetuned => MAGE_FINETUNED_ENGINE,
             CandleImageRoute::SdxlImported => SDXL_IMPORTED_ENGINE,
             CandleImageRoute::SdxlIpAdapter => sdxl_ipadapter::SDXL_IPADAPTER_ENGINE,
             CandleImageRoute::KolorsIpAdapter => kolors_ipadapter::KOLORS_IPADAPTER_ENGINE,
@@ -1081,11 +1342,194 @@ impl CandleImageRoute {
             CandleImageRoute::Flux2Comfyui => flux2_comfyui_candle::FLUX2_COMFYUI_CANDLE_ENGINE,
             CandleImageRoute::Bernini => CANDLE_BERNINI_IMAGE_ADAPTER,
             CandleImageRoute::MossImageEdit
-            | CandleImageRoute::MageEdit
             | CandleImageRoute::QwenImage21Edit
+            | CandleImageRoute::Ideogram46Reference
+            | CandleImageRoute::MinimaxH3ImageEdit
             | CandleImageRoute::Flux3Reference
             | CandleImageRoute::CandleTxt2Img => candle_adapter_label(&request.model),
         }
+    }
+
+    /// Project this resolved Candle route into [`crate::generation_lane::route_resolver::ImageRouteResolutionInput`]
+    /// so [`crate::generation_lane::GenerationLane::plan`] resolves engine IDs, render-plan mode,
+    /// cache eligibility, and adapter labels through [`DataDrivenImageRouteResolver`] (`SW-7058` / `LANE-2`).
+    pub(super) fn to_route_resolution_input(
+        self,
+        request: &ImageRequest,
+        expected_outputs: u32,
+        backend: &str,
+    ) -> crate::generation_lane::route_resolver::ImageRouteResolutionInput {
+        use crate::generation_lane::route_resolver::{
+            ImageRouteClass, ImageRouteResolutionInput, ImportedCheckpointRouteHint,
+        };
+        let (route_class, engine_override, imported, uses_cache) = match self {
+            CandleImageRoute::SdxlControl => (
+                ImageRouteClass::Control { kind: None },
+                Some("sdxl_control".to_owned()),
+                None,
+                true,
+            ),
+            CandleImageRoute::QwenControl | CandleImageRoute::KreaControl => {
+                (ImageRouteClass::Control { kind: None }, None, None, true)
+            }
+            // Admitted `LaneHooks` compatibility bridge pending `inference` adding
+            // `memory_strategy_contract()` / admitted `load_with_memory_context*` on these
+            // bespoke Candle control `dyn Generator` wrappers.
+            CandleImageRoute::KolorsControl
+            | CandleImageRoute::ZimageControl
+            | CandleImageRoute::Flux2Control
+            | CandleImageRoute::Flux1Control => {
+                (ImageRouteClass::Control { kind: None }, None, None, false)
+            }
+            // Admitted `LaneHooks` compatibility bridge for bespoke Candle edit wrappers lacking
+            // `memory_strategy_contract()`.
+            CandleImageRoute::SdxlEdit | CandleImageRoute::Flux2Edit => {
+                (ImageRouteClass::Edit, None, None, false)
+            }
+            CandleImageRoute::QwenEdit
+            | CandleImageRoute::SenseNovaEdit
+            | CandleImageRoute::ZimageEdit
+            | CandleImageRoute::MossImageEdit
+            | CandleImageRoute::QwenImage21Edit
+            | CandleImageRoute::Ideogram46Reference
+            | CandleImageRoute::MinimaxH3ImageEdit
+            | CandleImageRoute::KolorsEdit
+            | CandleImageRoute::KreaEdit => (ImageRouteClass::Edit, None, None, true),
+            // Admitted `LaneHooks` compatibility bridge for bespoke Candle identity/IP wrappers
+            // lacking `memory_strategy_contract()`.
+            CandleImageRoute::SdxlIpAdapter
+            | CandleImageRoute::KolorsIpAdapter
+            | CandleImageRoute::FluxIpAdapter
+            | CandleImageRoute::Pulid
+            | CandleImageRoute::InstantId => (ImageRouteClass::IpAdapter, None, None, false),
+            CandleImageRoute::Flux3Reference => (ImageRouteClass::IpAdapter, None, None, true),
+            CandleImageRoute::KreaTurboOnRaw => (
+                ImageRouteClass::TextToImage,
+                Some("krea_2_turbo".to_owned()),
+                None,
+                true,
+            ),
+            CandleImageRoute::KreaMultiPhase => (
+                ImageRouteClass::TextToImage,
+                Some("krea_2_raw".to_owned()),
+                None,
+                true,
+            ),
+            CandleImageRoute::Bernini => (
+                ImageRouteClass::TextToImage,
+                Some("bernini".to_owned()),
+                None,
+                true,
+            ),
+            CandleImageRoute::CheckpointPlan => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: request
+                        .model_manifest_entry
+                        .get("family")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(&request.model)
+                        .to_owned(),
+                    source: gen_core::ImportedModelSource::TransformerFile,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("CheckpointPlan".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::KreaImportedControl => (
+                ImageRouteClass::ImportedCheckpoint,
+                Some("krea_2_turbo_control".to_owned()),
+                Some(ImportedCheckpointRouteHint {
+                    family: "krea_2".to_owned(),
+                    source: gen_core::ImportedModelSource::TransformerFile,
+                    operation: gen_core::ImportedModelOperation::Pose,
+                    bound_provider: Some("krea_2_turbo_control".to_owned()),
+                    legacy_route_name: Some("KreaImportedControl".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::KreaImported => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "krea_2".to_owned(),
+                    source: gen_core::ImportedModelSource::TransformerFile,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("KreaImported".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::SdxlImported => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "sdxl".to_owned(),
+                    source: gen_core::ImportedModelSource::FusedCheckpoint,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("SdxlImported".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::ZimageComfyui => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "z-image".to_owned(),
+                    source: gen_core::ImportedModelSource::ComfyUiTree,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("ZimageComfyui".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::QwenImageComfyui => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "qwen-image".to_owned(),
+                    source: gen_core::ImportedModelSource::ComfyUiTree,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("QwenImageComfyui".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::Flux2Comfyui => (
+                ImageRouteClass::ImportedCheckpoint,
+                None,
+                Some(ImportedCheckpointRouteHint {
+                    family: "flux2".to_owned(),
+                    source: gen_core::ImportedModelSource::ComfyUiTree,
+                    operation: gen_core::ImportedModelOperation::Generate,
+                    bound_provider: None,
+                    legacy_route_name: Some("Flux2Comfyui".to_owned()),
+                }),
+                true,
+            ),
+            CandleImageRoute::PoseReject
+            | CandleImageRoute::PoseControlBaseMissing
+            | CandleImageRoute::FluxIpAdapterPoseReject
+            | CandleImageRoute::KolorsCompositeReject => {
+                (ImageRouteClass::Refusal, None, None, false)
+            }
+            CandleImageRoute::CandleTxt2Img => (ImageRouteClass::TextToImage, None, None, true),
+        };
+        let mut input = ImageRouteResolutionInput::for_class(
+            request.model.clone(),
+            backend,
+            route_class,
+            expected_outputs,
+        );
+        input.route_name_override = Some(format!("{self:?}"));
+        input.engine_id_override = engine_override;
+        input.adapter_label_override = Some(self.adapter_label(request).to_owned());
+        input.uses_shared_generator_cache_override = Some(uses_cache);
+        input.imported = imported;
+        input
     }
 }
 
@@ -1098,7 +1542,6 @@ pub(super) enum PreparedCandleImageRoute {
     ZimageComfyui(Box<zimage_comfyui_candle::ComfyuiZImagePaths>),
     QwenImageComfyui(Box<qwen_comfyui_candle::ComfyuiQwenPaths>),
     Flux2Comfyui(Box<flux2_comfyui_candle::ComfyuiFlux2Paths>),
-    MageFinetuned(Box<PreparedMageFinetunedTransformer>),
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -1112,7 +1555,6 @@ impl PreparedCandleImageRoute {
             Self::ZimageComfyui(_) => CandleImageRoute::ZimageComfyui,
             Self::QwenImageComfyui(_) => CandleImageRoute::QwenImageComfyui,
             Self::Flux2Comfyui(_) => CandleImageRoute::Flux2Comfyui,
-            Self::MageFinetuned(_) => CandleImageRoute::MageFinetuned,
         }
     }
 }
@@ -1128,6 +1570,7 @@ impl PreparedCandleImageRoute {
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn resolve_candle_image_route_with_prepared_availability(
     request: &ImageRequest,
+    execution: Option<&ResolvedImageExecution>,
     settings: &Settings,
     checkpoint_plan_available: bool,
     imported_available: bool,
@@ -1135,7 +1578,6 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
     zimage_comfyui_available: bool,
     qwen_comfyui_available: bool,
     flux2_comfyui_available: bool,
-    mage_finetuned_available: bool,
 ) -> Option<CandleImageRoute> {
     if !settings.backend_candle_enabled {
         return None;
@@ -1145,11 +1587,17 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
     // without diverting first they'd be silently rendered as plain txt2img, dropping the source / poses).
     if sceneworks_core::moss_image::is_moss(&request.model) && request.mode == "edit_image" {
         Some(CandleImageRoute::MossImageEdit)
-    } else if flux1_ipadapter_pose_combination(request) {
+    } else if execution.map_or_else(
+        || flux1_ipadapter_pose_combination(request),
+        flux1_ipadapter_pose_combination_resolved,
+    ) {
         Some(CandleImageRoute::FluxIpAdapterPoseReject)
     } else if instantid_available(request, settings) {
         Some(CandleImageRoute::InstantId)
-    } else if sdxl_control_candidate(request) {
+    } else if execution.map_or_else(
+        || sdxl_control_candidate(request),
+        super::sdxl_control::sdxl_control_candidate_resolved,
+    ) {
         // Same precedence as the core router: InstantID stays isolated, then generic SDXL control
         // claims every material pose carrier before edit/IP/generic routes can discard it.
         Some(CandleImageRoute::SdxlControl)
@@ -1162,32 +1610,34 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
             | "qwen_image_edit_2509"
             | "qwen_image_edit_2511"
             | "qwen_image_edit_2511_lightning"
-    ) && candle_conditioned_pose_requires_reject(request)
-    {
+    ) && execution.map_or_else(
+        || candle_conditioned_pose_requires_reject(request),
+        candle_conditioned_pose_requires_reject_resolved,
+    ) {
         // Defense in depth for direct worker calls: the scheduler rejects malformed pose carriers
         // and valid pose sets paired with unsupported conditioned modes. The worker must reject the
         // same shapes rather than letting typed parsing erase them or falling through to the stub.
         Some(CandleImageRoute::PoseReject)
-    } else if flux2_control_candle_available(request, settings) {
+    } else if execution.map_or_else(
+        || flux2_control_candle_available(request, settings),
+        |value| {
+            super::flux2_control_candle::flux2_control_candle_available_resolved(value, settings)
+        },
+    ) {
         // Character Studio FLUX.2 pose payloads also carry a reference image. The pose/control lane
         // must win before reference edit so the skeleton is never silently dropped.
         Some(CandleImageRoute::Flux2Control)
     } else if flux2_edit_candle_available(request, settings) {
         Some(CandleImageRoute::Flux2Edit)
-    } else if qwen_edit_candle_available(request, settings) {
+    } else if execution.map_or_else(
+        || qwen_edit_candle_available(request, settings),
+        |value| super::qwen_edit_candle::qwen_edit_candle_available_resolved(value, settings),
+    ) {
         Some(CandleImageRoute::QwenEdit)
     } else if sensenova_edit_candle_available(request, settings) {
         Some(CandleImageRoute::SenseNovaEdit)
     } else if zimage_edit_candle_available(request, settings) {
         Some(CandleImageRoute::ZimageEdit)
-    } else if is_mage_edit_model(&request.model)
-        && request.mode == "edit_image"
-        && request
-            .source_asset_id
-            .as_deref()
-            .is_some_and(|id| !id.trim().is_empty())
-    {
-        Some(CandleImageRoute::MageEdit)
     } else if request
         .flux3_reference_request
         .as_ref()
@@ -1201,21 +1651,44 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
         // before load, rather than a missing/invalid slot falling through to a T2I or stub path.
         Some(CandleImageRoute::Flux3Reference)
     } else if is_qwen_image_2_1_edit(request) {
-        // Qwen-Image 2.1 reference / local editing (sc-24110), named by the resolver for the same
-        // reason Mage Edit is: the id is a candle txt2img id, so a conditioned request that fell
+        // Qwen-Image 2.1 reference / local editing (sc-24110) uses the same id as txt2img.
+        // A conditioned request that fell
         // through would be rendered as plain T2I with every reference silently dropped. The core
         // router's `CandleImageLane::QwenImage21Edit` claims exactly these shapes.
         Some(CandleImageRoute::QwenImage21Edit)
+    } else if request.model == sceneworks_core::image_request::ideogram46::ID
+        && (request.mode == "edit_image"
+            || request.source_asset_id.is_some()
+            || request.reference_asset_id.is_some()
+            || !request.reference_asset_ids.is_empty())
+    {
+        Some(CandleImageRoute::Ideogram46Reference)
+    } else if is_minimax_h3_image_edit(request) {
+        // MiniMax-H3-Image edit (SW-7101): a conditioned request on a candle txt2img id, named so it
+        // can never fall through as plain T2I with its references dropped. The core router's
+        // `CandleImageLane::MinimaxH3ImageEdit` claims exactly these shapes.
+        Some(CandleImageRoute::MinimaxH3ImageEdit)
     } else if request.model == "kolors"
-        && ((non_empty(&request.reference_asset_id) && !pose_entries(request).is_empty())
+        && ((non_empty(&request.reference_asset_id)
+            && execution.map_or_else(
+                || !pose_entries(request).is_empty(),
+                |value| value.pose_source_count() > 0,
+            ))
             || (non_empty(&request.reference_asset_id)
-                && advanced::flag(&request.advanced, "usePid")))
+                && request.advanced_bool("usePid").unwrap_or(false)))
     {
         // Kolors IP-Adapter is its own provider (not a base overlay), and ControlNet owns a
         // separate pose provider. Neither implementation composes IP+Control or IP+PiD, so this
         // must fail before either precedence arm can discard an input.
         Some(CandleImageRoute::KolorsCompositeReject)
-    } else if zimage_identity_candle_available(request, settings) {
+    } else if execution.map_or_else(
+        || zimage_identity_candle_available(request, settings),
+        |value| {
+            super::zimage_identity_candle::zimage_identity_candle_available_resolved(
+                value, settings,
+            )
+        },
+    ) {
         // The registered Z-Image Turbo generator owns both Reference conditioning and adapters.
         Some(CandleImageRoute::CandleTxt2Img)
     } else if sdxl_ipadapter_available(request, settings) {
@@ -1226,17 +1699,34 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
         Some(CandleImageRoute::FluxIpAdapter)
     } else if pulid_candle_available(request, settings) {
         Some(CandleImageRoute::Pulid)
-    } else if qwen_control_available(request, settings) {
+    } else if execution.map_or_else(
+        || qwen_control_available(request, settings),
+        |value| super::qwen_control::qwen_control_available_resolved(value, settings),
+    ) {
         Some(CandleImageRoute::QwenControl)
-    } else if kolors_control_available(request, settings) {
+    } else if execution.map_or_else(
+        || kolors_control_available(request, settings),
+        |value| super::kolors_control::kolors_control_available_resolved(value, settings),
+    ) {
         Some(CandleImageRoute::KolorsControl)
     } else if kolors_edit_candle_available(request, settings) {
         Some(CandleImageRoute::KolorsEdit)
-    } else if zimage_control_available(request, settings) {
+    } else if execution.map_or_else(
+        || zimage_control_available(request, settings),
+        |value| super::zimage_control::zimage_control_available_resolved(value, settings),
+    ) {
         Some(CandleImageRoute::ZimageControl)
-    } else if flux1_control_candle_available(request, settings) {
+    } else if execution.map_or_else(
+        || flux1_control_candle_available(request, settings),
+        |value| {
+            super::flux1_control_candle::flux1_control_candle_available_resolved(value, settings)
+        },
+    ) {
         Some(CandleImageRoute::Flux1Control)
-    } else if krea_control_candle_available(request, settings) {
+    } else if execution.map_or_else(
+        || krea_control_candle_available(request, settings),
+        |value| super::krea_control_candle::krea_control_candle_available_resolved(value, settings),
+    ) {
         // Krea 2 pose-ControlNet (sc-8464): `krea_2_turbo` + `advanced.poses` is the bespoke candle
         // `Krea2Control` lane, diverted before the registry txt2img arm (which would render it as plain
         // txt2img and drop the poses). Mirrors `jobs_store::krea_control_candle_eligible`.
@@ -1259,7 +1749,10 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
         // 9992) so an edit job runs the dual-conditioning Kontext render instead of being flattened to plain
         // txt2img. Mirrors `jobs_store::krea_edit_candle_eligible`.
         Some(CandleImageRoute::KreaEdit)
-    } else if krea_turbo_on_raw_available(request, settings) {
+    } else if execution.map_or_else(
+        || krea_turbo_on_raw_available(request, settings),
+        |value| super::krea_turbo_raw::krea_turbo_on_raw_available_resolved(value, settings),
+    ) {
         // Krea 2 Raw t2i + the accelerator (turbo) LoRA (sc-13882) → the single-phase turbo-on-Raw lane
         // (epic 13879 S3, sc-13883; candle sc-13887): the Raw base + LoRA additive, sampled as Turbo
         // (fixed mu 1.15 / ~8 steps / CFG-off) by routing to the `krea_2_turbo` candle engine
@@ -1275,7 +1768,10 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
         // A plan-backed user checkpoint (epic 20398, sc-20634): claimed before every bespoke imported
         // lane; the plan store is the route's sole source of truth.
         Some(CandleImageRoute::CheckpointPlan)
-    } else if krea_imported_control_available(request, settings) {
+    } else if execution.map_or_else(
+        || krea_imported_control_available(request, settings),
+        |value| super::krea_imported::krea_imported_control_available_resolved(value, settings),
+    ) {
         // An imported single-file Krea 2 checkpoint + a strict-pose set: the pose control branch rides
         // the file-loaded imported DiT. Checked BEFORE the plain imported arm so a pose set renders one
         // pose-locked image per pose instead of falling into per-image t2i (dropping the poses).
@@ -1285,10 +1781,6 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
         // `is_candle_engine`, so this bespoke text-to-image/img2img/edit route must claim them before
         // the generic/external fall-through.
         Some(CandleImageRoute::KreaImported)
-    } else if mage_finetuned_available {
-        // A fine-tuned Mage-Flow base (sc-15036): its id is in no `MODEL_TABLE` / `is_candle_engine`
-        // arm, so this route is what dispatches it to real candle generation at all.
-        Some(CandleImageRoute::MageFinetuned)
     } else if sdxl_imported_available {
         Some(CandleImageRoute::SdxlImported)
     } else if zimage_comfyui_available {
@@ -1314,18 +1806,21 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
         Some(CandleImageRoute::Bernini)
     } else if is_candle_engine(&request.model)
         && request.mode != "edit_image"
-        && !pose_entries(request).is_empty()
+        && execution.map_or_else(
+            || !pose_entries(request).is_empty(),
+            |value| value.pose_source_count() > 0,
+        )
     {
         // A strict-pose candle job that reached here was NOT claimed by any `…_control_available` lane
         // above, so it must be REJECTED, not silently rendered as plain txt2img (poses dropped). Two
         // sub-cases, distinguished by whether the family has a wired candle pose lane at all:
-        //  - WIRED pose family (`WIRED_CANDLE_POSE_FAMILIES`): the lane exists but its control base
+        //  - WIRED pose family (derived wired Candle pose family): the lane exists but its control base
         //    snapshot is absent (the lane's local weight-gate failed) → `PoseControlBaseMissing`
         //    ("control base snapshot not installed"). Previously this family was excluded from the reject
         //    entirely and fell through to `CandleTxt2Img`, silently dropping the poses (sc-11171, F-008).
         //  - No candle pose lane → the sc-5968 no-silent-T2I `PoseReject`.
         // Checked BEFORE the txt2img arm below.
-        if WIRED_CANDLE_POSE_FAMILIES.contains(&request.model.as_str()) {
+        if wired_pose_family(&request.model, "candle") {
             Some(CandleImageRoute::PoseControlBaseMissing)
         } else {
             Some(CandleImageRoute::PoseReject)
@@ -1339,13 +1834,19 @@ pub(super) fn resolve_candle_image_route_with_prepared_availability(
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 fn candle_conditioned_pose_requires_reject(request: &ImageRequest) -> bool {
-    let pose_count = match request.advanced.get("poses") {
-        None | Some(Value::Null) => return false,
-        Some(Value::Array(poses))
-            if poses.len() <= sceneworks_core::image_request::MAX_JOB_POSES
-                && poses.iter().all(Value::is_object) =>
+    let poses = request
+        .resolved_advanced
+        .as_ref()
+        .expect("image options must be resolved")
+        .poses
+        .as_ref();
+    let pose_count = match poses {
+        None => return false,
+        Some(poses)
+            if poses.value.len() <= sceneworks_core::image_request::MAX_JOB_POSES
+                && poses.value.iter().all(Value::is_object) =>
         {
-            poses.len()
+            poses.value.len()
         }
         Some(_) => return true,
     };
@@ -1366,6 +1867,32 @@ fn candle_conditioned_pose_requires_reject(request: &ImageRequest) -> bool {
     }
 }
 
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn candle_conditioned_pose_requires_reject_resolved(execution: &ResolvedImageExecution) -> bool {
+    if !execution.has_pose_source() {
+        return false;
+    }
+    let pose_count = execution.pose_source_count();
+    if pose_count > sceneworks_core::image_request::MAX_JOB_POSES
+        || !execution.invalid_pose_entries().is_empty()
+    {
+        return true;
+    }
+    if pose_count == 0 {
+        return false;
+    }
+    match execution.model.as_str() {
+        "flux2_dev" => execution.mode == "edit_image",
+        "qwen_image_edit"
+        | "qwen_image_edit_2509"
+        | "qwen_image_edit_2511"
+        | "qwen_image_edit_2511_lightning" => {
+            !qwen_edit_candle::qwen_edit_candle_mode_resolved(execution)
+        }
+        _ => false,
+    }
+}
+
 /// Test-facing pure route probe. Production uses [`prepare_candle_image_route`] so imported File
 /// tokens remain owned across admission and dispatch.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle", test))]
@@ -1375,6 +1902,7 @@ pub(super) fn resolve_candle_image_route(
 ) -> Option<CandleImageRoute> {
     resolve_candle_image_route_with_prepared_availability(
         request,
+        None,
         settings,
         // See the macOS twin: a typed refusal must surface, not read as "route unavailable".
         checkpoint_plan_available_or_panic(request, settings),
@@ -1383,7 +1911,6 @@ pub(super) fn resolve_candle_image_route(
         zimage_comfyui_candle::zimage_comfyui_available(request, settings),
         qwen_comfyui_candle::qwen_comfyui_available(request, settings),
         flux2_comfyui_candle::flux2_comfyui_available(request, settings),
-        mage_finetuned_available(request, settings),
     )
 }
 
@@ -1391,7 +1918,7 @@ pub(super) fn resolve_candle_image_route(
 /// later await. Only the route that wins the existing predicate order consumes its prepared bundle.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn prepare_candle_image_route(
-    request: &ImageRequest,
+    request: &ResolvedImageExecution,
     settings: &Settings,
 ) -> WorkerResult<Option<PreparedCandleImageRoute>> {
     if !settings.backend_candle_enabled {
@@ -1414,22 +1941,24 @@ pub(super) fn prepare_candle_image_route(
     // The plan-driven route is offered the request first (sc-20634). Per-request claim, exactly as
     // in the macOS twin: it takes the shapes it serves, the family's bespoke lane keeps the rest,
     // and the decline's retained refusal is re-raised below when no lane claims it (sc-20636).
-    let checkpoint_plan = prepare_checkpoint_plan_sources(request, settings)?;
+    let checkpoint_plan =
+        super::checkpoint_plan::prepare_checkpoint_plan_sources_resolved(request, settings)?;
     // A pose-bearing imported checkpoint is claimed by the `KreaImportedControl` arm, which resolves
     // its own sources; skip pinning a second File token for the plain imported bundle in that case
     // (mirrors the macOS `prepare_image_route` guard).
-    let imported = if krea_imported_control_available(request, settings) {
-        None
-    } else {
-        prepare_krea_imported_sources(request, settings)?
-    };
-    let sdxl = prepare_sdxl_imported_sources(request, settings)?;
-    let zimage = zimage_comfyui_candle::prepare_zimage_comfyui_sources(request, settings)?;
-    let qwen = qwen_comfyui_candle::prepare_qwen_comfyui_sources(request, settings)?;
-    let flux2 = flux2_comfyui_candle::prepare_flux2_comfyui_sources(request, settings)?;
-    let mage_finetuned = prepare_mage_finetuned_transformer(request, settings)?;
+    let imported =
+        if super::krea_imported::krea_imported_control_available_resolved(request, settings) {
+            None
+        } else {
+            super::krea_imported::prepare_krea_imported_sources_resolved(request, settings)?
+        };
+    let sdxl = super::sdxl_imported::prepare_sdxl_imported_sources_resolved(request, settings)?;
+    let zimage = zimage_comfyui_candle::prepare_zimage_comfyui_sources_resolved(request, settings)?;
+    let qwen = qwen_comfyui_candle::prepare_qwen_comfyui_sources_resolved(request, settings)?;
+    let flux2 = flux2_comfyui_candle::prepare_flux2_comfyui_sources_resolved(request, settings)?;
     let Some(kind) = resolve_candle_image_route_with_prepared_availability(
         request,
+        Some(request),
         settings,
         checkpoint_plan.is_available(),
         imported.is_some(),
@@ -1437,7 +1966,6 @@ pub(super) fn prepare_candle_image_route(
         zimage.is_some(),
         qwen.is_some(),
         flux2.is_some(),
-        mage_finetuned.is_some(),
     ) else {
         // See the macOS twin: zero lanes claimed a plan-backed entry means the bespoke lane the
         // plan route deferred to does not exist for this shape. Raise the retained typed refusal
@@ -1465,9 +1993,6 @@ pub(super) fn prepare_candle_image_route(
         )),
         CandleImageRoute::Flux2Comfyui => PreparedCandleImageRoute::Flux2Comfyui(Box::new(
             flux2.expect("prepared FLUX.2 route lost its sources"),
-        )),
-        CandleImageRoute::MageFinetuned => PreparedCandleImageRoute::MageFinetuned(Box::new(
-            mage_finetuned.expect("prepared Mage fine-tuned route lost its transformer"),
         )),
         route => PreparedCandleImageRoute::Plain(route),
     }))
@@ -1524,8 +2049,10 @@ pub(super) fn candle_adapter_label(model: &str) -> &'static str {
         "moss_image_base" | "moss_image_sft" => moss_adapter_label(model, "candle"),
         // Supra2-IMG (sc-24214): the off-Mac sibling of the `mlx_supra2` MODEL_TABLE label.
         "supra2_img" => "candle_supra2",
+        // MiniMax-H3-Image (SW-7100): the off-Mac sibling of the `mlx_minimax_h3_image` label.
+        "ideogram_4_6_dev" => "candle_ideogram_4_6_dev",
+        "minimax_h3_image" => "candle_minimax_h3_image",
         "chroma1_hd" | "chroma1_base" | "chroma1_flash" => "candle_chroma",
-        "lens" | "lens_turbo" => "candle_lens",
         "kolors" => "candle_kolors",
         "sensenova_u1_8b"
         | "sensenova_u1_8b_infographic_v2"
@@ -1534,13 +2061,6 @@ pub(super) fn candle_adapter_label(model: &str) -> &'static str {
         | "sensenova_u1_8b_infographic_v2_fast"
         | "sensenova_u1_8b_infographic_v3_fast" => "candle_sensenova",
         "ideogram_4" | "ideogram_4_turbo" => "candle_ideogram",
-        "boogu_image" | "boogu_image_turbo" | "boogu_image_edit" => "candle_boogu",
-        "mage_flow_base"
-        | "mage_flow"
-        | "mage_flow_turbo"
-        | "mage_flow_edit_base"
-        | "mage_flow_edit"
-        | "mage_flow_edit_turbo" => "candle_mage",
         "krea_2_turbo" | "krea_2_raw" => "candle_krea",
         // Stable Diffusion 3.5 (sc-7880): Large / Large Turbo / Medium share the candle SD3.5 engine.
         "sd3_5_large" | "sd3_5_large_turbo" | "sd3_5_medium" => "candle_sd3",
@@ -1569,3 +2089,8 @@ mod candle_disabled_plan_backed_refusal_tests;
 #[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
 #[path = "tests/candle_label_tests.rs"]
 mod candle_label_tests;
+
+#[cfg(native_lane)]
+#[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
+#[path = "tests/krea_w4a8_tests.rs"]
+mod krea_w4a8_tests;

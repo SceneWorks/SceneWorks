@@ -1,6 +1,9 @@
 use super::adapters::resolve_adapters;
 use super::admit_conditioning_paths;
-use super::artifact_resolution::krea_model_subdir;
+use super::artifact_resolution::krea_model_subdir_in_roots;
+use super::candle_strict_control::{
+    start_cached_strict_control_stream, CachedCandleStrictControl, StrictControlStreamContext,
+};
 use super::conditioning::pose_entries;
 use super::conditioning::resolve_text_style_gain;
 #[cfg(target_os = "macos")]
@@ -34,22 +37,25 @@ use super::krea_control::KREA_CONTROL_SCALE_CAP;
 #[cfg(target_os = "macos")]
 use super::krea_control::KREA_CONTROL_WEIGHTS_ENV;
 use super::load_spec::attach_manifest_text_encoder;
-use super::memory::gate_with_evict_reclaim;
-use super::metrics::lora_label;
 use super::nvfp4_host_eligible;
 use super::nvfp4_selected;
+#[cfg(test)]
 use super::quantization::gate_tier_key;
+use super::quantization::gate_tier_key_resolved;
 use super::run_candle_strict_control;
-use super::sampling::resolve_advanced_or_manifest_u32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::strict_control::trusted_control_weight_revision;
 use super::AdapterSpec;
 use super::CancelFlag;
 use super::CandleStrictControl;
+use super::Conditioning;
+use super::ControlKind;
+use super::GenerationRequest;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
-use super::Progress;
-use crate::advanced;
+use super::LoadSpec;
+use super::WeightsSource;
 use crate::conditioning_fit::ConditioningAdmission;
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
@@ -58,6 +64,7 @@ use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
+#[cfg(test)]
 use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
@@ -65,7 +72,6 @@ use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 
 // Candle (Windows/CUDA) Krea 2 pose-ControlNet route (sc-8464, epic 8459) — `krea_2_turbo` +
 // `advanced.poses` off-Mac via `runtime_cuda::providers::krea::Krea2Control`. The first Krea backbone control lane and
@@ -96,13 +102,14 @@ const KREA_CONTROL_BASE_REPO: &str = "krea/Krea-2-Turbo";
 /// The `SceneWorks/krea-2-turbo-mlx` turnkey (q8 default / q4 / bf16 self-contained subdirs) — the SAME
 /// base the txt2img `krea_2_turbo` lane installs and loads. Now that the dense `krea/Krea-2-Turbo` download
 /// is retired, this is what a user actually has on disk, so the control base resolves the installed tier
-/// here (via the shared [`krea_model_subdir`]) when the legacy dense repo is absent. candle-gen packed-
+/// here (via the shared `krea_model_subdir`) when the legacy dense repo is absent. candle-gen packed-
 /// detects the tier and the composable control DiT dequantizes it on load (candle-gen #471, sc-11727):
 /// q8 renders ≈ bf16, q4 stays pose-locked (mild haze) — GPU-proven.
 const KREA_CONTROL_MLX_REPO: &str = "SceneWorks/krea-2-turbo-mlx";
 /// Pose ControlNet conditioning-scale default (candle-gen `Krea2Control::DEFAULT_CONTROL_SCALE`). The S0
 /// spike found the usable band ~0.5–0.85 for the distilled CFG-free base; ship a comfortable mid.
-const KREA_CONTROL_DEFAULT_SCALE: f32 = runtime_cuda::providers::krea::DEFAULT_CONTROL_SCALE;
+const KREA_CONTROL_DEFAULT_SCALE: f32 =
+    crate::inference_runtime::cuda::converters::krea::DEFAULT_CONTROL_SCALE;
 /// Hard cap on the exposed `control_scale` — above ~0.85 the frozen CFG-free base over-drives to halftone
 /// (S0 finding: graceful soft-haze, never confetti, but not a usable range).
 const KREA_CONTROL_SCALE_CAP: f32 = 0.85;
@@ -140,6 +147,7 @@ pub(super) const KREA_CONTROL_OVERLAY_REVISION: &str = "cb3a0ac7590f5ec594a4eeb4
 /// Standard turnkey basenames are authoritative because `krea_model_subdir` can clamp/fall back away
 /// from the requested bits. Opaque dense roots deliberately fall through to the request key; NVFP4 is
 /// likewise used only when no standard tier basename resolved.
+#[cfg(test)]
 fn krea_control_gate_tier(
     convrot_resolved: bool,
     resolved_base: &Path,
@@ -188,7 +196,7 @@ fn krea_control_memory_spec(
     spec
 }
 
-/// Verify that the live request is inside sc-16013's exact rendered-device envelope: 1024² on sm_120,
+/// Verify that the live artifacts match sc-16013's rendered-device identity on sm_120:
 /// the pinned shipping base tier, and the pinned default control overlay. Custom/legacy artifacts and
 /// adapters may still run best-effort, but cannot inherit the calibrated hard-reject verdict.
 fn krea_control_runtime_evidence_verified(
@@ -198,10 +206,9 @@ fn krea_control_runtime_evidence_verified(
     base: &Path,
     control: &Path,
 ) -> bool {
-    if request.width != 1024
-        || request.height != 1024
-        || crate::gpu::cached_compute_cap() != Some(12.0)
-    {
+    // This establishes artifact/device identity, not geometry. The ladder separately grades the
+    // exact measured cell and resolution-aware estimates; rejecting other sizes here disabled both.
+    if crate::gpu::cached_compute_cap() != Some(12.0) {
         return false;
     }
     let Some(download) = request
@@ -291,10 +298,15 @@ pub(super) fn resolve_krea_control_base(
         }
     }
     if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
+        .advanced_text("modelPath")
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .or_else(|| {
+            request
+                .model_manifest_entry
+                .get("modelPath")
+                .and_then(crate::payload::trimmed_value_str)
+        })
         .map(str::to_owned)
     {
         return resolve_app_managed_model_dir(settings, &path, "Krea control modelPath").map(Some);
@@ -303,13 +315,8 @@ pub(super) fn resolve_krea_control_base(
         .unwrap_or_else(|| {
             crate::engines::default_repo_for(&request.model).unwrap_or(KREA_CONTROL_BASE_REPO)
         });
-    if let Some(root) = huggingface_snapshot_dir(&settings.data_dir, repo) {
-        if repo == KREA_CONTROL_MLX_REPO {
-            let tier = krea_model_subdir(&root, request);
-            if tier.join("transformer").is_dir() {
-                return Ok(Some(tier));
-            }
-        } else {
+    if repo != KREA_CONTROL_MLX_REPO {
+        if let Some(root) = huggingface_snapshot_dir(&settings.data_dir, repo) {
             // Explicit legacy / bring-your-own dense diffusers base.
             return Ok(Some(root));
         }
@@ -320,13 +327,21 @@ pub(super) fn resolve_krea_control_base(
     // packed-detects the tier; the composable control DiT dequantizes the packed base on load (candle-gen
     // #471, sc-11727). Gate on `transformer/` so a partial download surfaces "base not installed" rather
     // than half-loading.
-    if let Some(root) = huggingface_snapshot_dir(&settings.data_dir, KREA_CONTROL_MLX_REPO) {
-        let tier = krea_model_subdir(&root, request);
-        if tier.join("transformer").is_dir() {
-            return Ok(Some(tier));
-        }
-    }
-    Ok(None)
+    //
+    // SW-7285: a packed q4/q8 the catalog platform-splits onto a Candle twin is probed in the twin
+    // snapshot this OS installs (bf16 stays in the turnkey).
+    let entry = Value::Object(request.model_manifest_entry.clone());
+    let roots = crate::platform_tier_roots::TierRoots::for_entry(
+        &settings.data_dir,
+        &entry,
+        crate::platform_tier_roots::worker_os(),
+        KREA_CONTROL_MLX_REPO,
+        huggingface_snapshot_dir(&settings.data_dir, KREA_CONTROL_MLX_REPO),
+    );
+    Ok(
+        krea_model_subdir_in_roots(&roots, request, super::nvfp4_host_eligible())
+            .filter(|tier| tier.join("transformer").is_dir()),
+    )
 }
 
 /// True when this is a candle-eligible Krea 2 strict-pose job: `krea_2_turbo` with a non-empty
@@ -334,10 +349,33 @@ pub(super) fn resolve_krea_control_base(
 /// `jobs_store::krea_control_candle_eligible` so the worker and router agree. The overlay weights are NOT
 /// part of the gate: they are resolved on first use in the stream.
 pub(super) fn krea_control_candle_available(request: &ImageRequest, settings: &Settings) -> bool {
+    krea_control_candle_available_with_pose_count(request, settings, pose_entries(request).len())
+}
+
+pub(super) fn krea_control_candle_available_resolved(
+    execution: &super::conditioning::ResolvedImageExecution,
+    settings: &Settings,
+) -> bool {
+    krea_control_candle_available_with_pose_count(
+        execution,
+        settings,
+        execution.pose_source_count(),
+    )
+}
+
+fn krea_control_candle_available_with_pose_count(
+    request: &ImageRequest,
+    settings: &Settings,
+    pose_count: usize,
+) -> bool {
     is_krea_control_model(&request.model)
         && request.mode != "edit_image"
-        && !pose_entries(request).is_empty()
-        && if super::artifact_resolution::wants_krea_convrot(request) {
+        && pose_count > 0
+        // SW-6135: a W4A8 pose job is CLAIMED here so it meets this lane's typed refusal, instead of
+        // falling through to a route that would render it without its poses.
+        && if super::artifact_resolution::wants_krea_w4a8(request) {
+            true
+        } else if super::artifact_resolution::wants_krea_convrot(request) {
             super::artifact_resolution::resolve_krea_convrot_dit(settings).is_some()
         } else {
             matches!(resolve_krea_control_base(request, settings), Ok(Some(_)))
@@ -346,7 +384,7 @@ pub(super) fn krea_control_candle_available(request: &ImageRequest, settings: &S
 
 /// Resolve denoise steps: `advanced.steps` (clamped 1..=50) → manifest `steps` → default (8).
 fn krea_control_candle_steps(request: &ImageRequest) -> u32 {
-    resolve_advanced_or_manifest_u32(request, "steps", KREA_CONTROL_DEFAULT_STEPS, 1..=50)
+    resolved_option_or_manifest_u32(request, "steps", KREA_CONTROL_DEFAULT_STEPS, 1..=50)
 }
 
 /// The (repo, filename) of the hosted control overlay — `advanced.controlWeights.{repo,filename}`
@@ -356,15 +394,15 @@ fn krea_control_candle_steps(request: &ImageRequest) -> u32 {
 pub(super) fn krea_control_overlay_repo_file(
     request: &ImageRequest,
 ) -> WorkerResult<(String, String)> {
-    let cw = request
-        .advanced
-        .get("controlWeights")
-        .and_then(Value::as_object);
+    let cw = super::strict_control::resolved_control_weights(request);
     let pick = |key: &str, default: &str| {
-        cw.and_then(|m| m.get(key))
-            .and_then(crate::payload::trimmed_value_str)
-            .unwrap_or(default)
-            .to_owned()
+        cw.and_then(|fields| match key {
+            "repo" => fields.repo.valid_trimmed(),
+            "filename" => fields.filename.valid_trimmed(),
+            _ => None,
+        })
+        .unwrap_or(default)
+        .to_owned()
     };
     let repo = pick("repo", KREA_CONTROL_OVERLAY_REPO);
     let file = safe_weight_filename(
@@ -387,12 +425,8 @@ pub(super) fn krea_control_payload_overlay_path(
     settings: &Settings,
     request: &ImageRequest,
 ) -> WorkerResult<Option<PathBuf>> {
-    let Some(path) = request
-        .advanced
-        .get("controlWeights")
-        .and_then(Value::as_object)
-        .and_then(|cw| cw.get("path"))
-        .and_then(crate::payload::trimmed_value_str)
+    let Some(path) = super::strict_control::resolved_control_weights(request)
+        .and_then(|fields| fields.path.valid_trimmed())
     else {
         return Ok(None);
     };
@@ -404,7 +438,8 @@ pub(super) fn krea_control_payload_overlay_path(
 }
 
 /// Resolve the control-branch overlay checkpoint the `Krea2Control` provider loads, downloading on first
-/// use. Order (most specific wins): the `SCENEWORKS_CONTROLNET_KREA` env (validation / bring-your-own) → an
+/// use. Order (most specific wins): the verified portable strict-control path, then the
+/// `SCENEWORKS_CONTROLNET_KREA` env (validation / bring-your-own) → an
 /// `advanced.controlWeights.path` (a studio-trained or registered LOCAL overlay the API resolved,
 /// B4/sc-10165) → an `advanced.controlWeights.{repo,filename}` hosted override / the default published
 /// overlay repo (`SceneWorks/krea2-pose-controlnet-beta`, sc-8466), fetched into the app cache. The
@@ -416,12 +451,12 @@ async fn ensure_krea_control_weights(
     job: &JobSnapshot,
     request: &ImageRequest,
 ) -> WorkerResult<PathBuf> {
-    // 1. Env override — a local overlay `.safetensors` (validation against the spike, bring-your-own).
-    if let Ok(p) = std::env::var(KREA_CONTROL_WEIGHTS_ENV) {
-        let p = PathBuf::from(p.trim());
-        if p.is_file() {
-            return Ok(p);
-        }
+    let env_override = std::env::var(KREA_CONTROL_WEIGHTS_ENV).ok();
+    if let Some(path) = crate::portable_aux_sources::selected_krea_control_override_typed(
+        &request.portable_aux,
+        env_override.as_deref(),
+    )? {
+        return Ok(path);
     }
     // 2. A LOCAL overlay path the API resolved from a studio-trained / registered overlay selection
     //    (B4/sc-10165 `resolve_control_overlay_selection` writes `advanced.controlWeights.path`),
@@ -463,70 +498,18 @@ async fn ensure_krea_control_weights(
     Ok(dst)
 }
 
-/// Flat telemetry recorded on candle Krea control assets.
-fn krea_control_candle_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    steps: u32,
-    control_scale: f32,
-    pose_count: usize,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("controlScale".to_owned(), json!(control_scale));
-    raw.insert("poseCount".to_owned(), json!(pose_count));
-    raw.insert(
-        "controlEngine".to_owned(),
-        Value::String(KREA_CONTROL_ENGINE.to_owned()),
-    );
-    // User LoRA labels applied on top of the pose control branch (sc-11721) — mirrors the
-    // `image_settings_metrics` `loras` field so the control-lane asset records what rode alongside the
-    // pose lock. Omitted when no LoRA was requested (the sc-4408 omit-when-absent contract).
-    let loras: Vec<Value> = request
-        .loras
-        .iter()
-        .filter_map(lora_label)
-        .map(Value::String)
-        .collect();
-    if !loras.is_empty() {
-        raw.insert("loras".to_owned(), Value::Array(loras));
-    }
-    raw
-}
-
-/// The per-lane half of the candle Krea strict-control [`CandleStrictControl`] driver: the resolved base +
-/// overlay paths + request numerics. Krea 2 Turbo is CFG-free (no guidance / negative pass) and bf16
-/// (no quant tier). Moved onto the blocking thread, loaded once, drives every pose.
+/// The per-lane half of the candle Krea strict-control [`CandleStrictControl`] driver: the resolved
+/// finalized `LoadSpec` + overlay + request numerics. Routed through the registered cached
+/// `"krea_2_turbo_control"` `dyn Generator` (`SW-7058`).
 pub(super) struct KreaStrictControl {
-    base: PathBuf,
-    /// Complete API-prepared load receipt retained through the bespoke provider construction.
+    /// Complete API-prepared load receipt retained through the cached provider load.
     load_spec: gen_core::LoadSpec,
-    /// Immutable INT8-ConvRot DiT selected by the request. `None` loads `base/transformer`.
-    convrot_dit: Option<PathBuf>,
     control: PathBuf,
-    /// User LoRA/LoKr adapters applied additively to the frozen base DiT (sc-11721) — a character/style
-    /// adapter reshapes the subject while the control branch keeps the pose lock. Empty ⇒ stock control.
-    adapters: Vec<AdapterSpec>,
-    /// The tier the control branch is packed to — **tier integrity, not a rung** (sc-15799). Derived
-    /// from the resolved BASE tier by `krea_control_fit::control_branch_tier_for_key`, so it is the same
-    /// on a 16 GB card and a 96 GB one: a q8 base carries a q8 branch, a q4 base floors at q8 (the
-    /// declared, measured exception), and only a dense base carries a dense branch. Folds the ~6.6 GB
-    /// published bf16 branch onto the GPU packed (dequant-on-forward) so a packed render never holds
-    /// precision it did not ask for.
-    branch_tier: Option<gen_core::Quant>,
-    /// Force the seam-free tiled VAE decode (sc-11744) — the fit ladder's first speed-cost rung after
-    /// sequential residency, engaged only when the predicted decode-phase peak exceeds free VRAM.
-    /// `false` (the big-card default) is the monolithic full-speed decode. A *speed* cost, no quality cost.
+    /// Force the seam-free tiled VAE decode (sc-11744) — the fit ladder's first speed-cost rung.
     tile_vae_decode: bool,
-    /// Engage sc-6217-style query-row attention chunking on the composable base stack + control branch
-    /// (sc-11745, candle-gen #496) — the fit ladder's DEEPEST rung, engaged only when the predicted
-    /// denoise-phase activation peak exceeds free VRAM. `false` (the big-card default) is the unchunked
-    /// full-speed forward. A *speed* cost (~+6%), byte-identical output.
+    /// Engage query-row attention chunking (sc-11745) — forwarded via `GenerationMemory`.
     chunk_attention: bool,
-    /// Request-scoped residency selection for this bespoke provider. It is not a registered generator,
-    /// so the control fit gate owns this decision instead of consulting `supports_sequential_offload`.
+    /// Request-scoped residency selection — forwarded via `GenerationMemory`.
     stage_residency: bool,
     prompt: String,
     sampling: gen_core::GenerationRequest,
@@ -534,9 +517,6 @@ pub(super) struct KreaStrictControl {
     height: u32,
     steps: u32,
     control_scale: f32,
-    /// Krea "text style" tap-reweight gain (sc-12009) — self-gates on `ui.textStyleGain` (Krea only);
-    /// `None`/g≈1 is a byte-exact no-op. Applied to the pose-control lane's CFG-free context by the
-    /// engine (inference sc-12009, `Krea2ControlRequest.text_style_gain`).
     text_style_gain: Option<f32>,
 }
 
@@ -545,13 +525,9 @@ pub(super) struct KreaStrictControl {
 #[cfg(test)]
 pub(super) fn krea_strict_control_test_fixture(path: PathBuf) -> KreaStrictControl {
     KreaStrictControl {
-        base: path.clone(),
         load_spec: gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(path.clone()))
             .with_control(gen_core::WeightsSource::File(path.clone())),
-        convrot_dit: None,
         control: path,
-        adapters: Vec::new(),
-        branch_tier: None,
         tile_vae_decode: false,
         chunk_attention: false,
         stage_residency: false,
@@ -566,41 +542,16 @@ pub(super) fn krea_strict_control_test_fixture(path: PathBuf) -> KreaStrictContr
 }
 
 impl KreaStrictControl {
-    /// Exact artifact set handed to the pinned inference provider. Factoring this out keeps the
-    /// ConvRot identity and its additive adapter stack inseparable at the final load boundary.
-    fn provider_paths(&self) -> runtime_cuda::providers::krea::Krea2ControlPaths {
-        runtime_cuda::providers::krea::Krea2ControlPaths {
-            root: self.base.clone(),
-            convrot_dit: self.convrot_dit.clone(),
-            native_dit: None,
-            control: self.control.clone(),
-            adapters: self.adapters.clone(),
-            // Tier integrity (sc-15799): the branch's tier is a function of the base tier, decided
-            // before the fit ladder runs and identical on every card.
-            branch_tier: self.branch_tier,
-            // Unchunked (full speed) by default; the fit ladder (sc-11745) forces query-row attention
-            // chunking only to bound the denoise activation peak on a constrained card — byte-identical.
-            chunk_attention: self.chunk_attention,
-            // Compatibility-only load field; request-scoped residency is authoritative.
-            offload_policy: gen_core::OffloadPolicy::Resident,
-        }
-    }
-
-    /// Build this lane's bespoke request. Split out of [`CandleStrictControl::generate_one`] so the
-    /// preview wiring is reachable without a loaded 20 GB provider — see
-    /// `candle_strict_control_requests_carry_the_live_preview_sink` in `image_jobs::tests`, which
-    /// calls this and asserts an emitted frame reaches the sink the driver supplied.
-    ///
-    /// `preview` is the job's live sink and is **cloned onto the request**, never defaulted (epic 16948,
-    /// sc-16962). Krea 2 emits per-step latent previews from every render route as of inference
-    /// `f94c0b1c` (sc-16950); before this the lane passed `Default::default()` and the user saw nothing.
+    /// Build this lane's `GenerationRequest` (minus control conditioning). Split out so
+    /// `candle_strict_control_requests_carry_the_live_preview_sink` can assert live preview
+    /// wiring without loading weights.
     pub(super) fn control_request(
         &self,
         seed: u64,
         cancel: &CancelFlag,
         preview: &gen_core::PreviewSink,
-    ) -> runtime_cuda::providers::krea::Krea2ControlRequest {
-        runtime_cuda::providers::krea::Krea2ControlRequest {
+    ) -> GenerationRequest {
+        let mut req = GenerationRequest {
             prompt: self.prompt.clone(),
             guidance: self.sampling.guidance,
             negative_prompt: self.sampling.negative_prompt.clone(),
@@ -609,21 +560,27 @@ impl KreaStrictControl {
             scheduler_shift: self.sampling.scheduler_shift,
             width: self.width,
             height: self.height,
-            steps: self.steps as usize,
-            control_scale: self.control_scale,
-            text_style_gain: self.text_style_gain,
-            seed,
-            tile_vae_decode: self.tile_vae_decode,
-            stage_residency: self.stage_residency,
+            count: 1,
+            steps: Some(self.steps),
+            seed: Some(seed),
+            memory: Some(gen_core::GenerationMemory {
+                tile_vae_decode: self.tile_vae_decode,
+                chunk_attention: self.chunk_attention,
+                stage_residency: self.stage_residency,
+                ..Default::default()
+            }),
             cancel: cancel.clone(),
             preview: preview.clone(),
+            ..Default::default()
+        };
+        if let Some(gain) = self.text_style_gain {
+            req.extensions.krea_mut().text_style_gain = Some(gain);
         }
+        req
     }
 }
 
 impl CandleStrictControl for KreaStrictControl {
-    type Model = runtime_cuda::providers::krea::Krea2Control;
-
     fn engine_id(&self) -> &'static str {
         KREA_CONTROL_ENGINE_ID
     }
@@ -644,50 +601,66 @@ impl CandleStrictControl for KreaStrictControl {
         self.height
     }
 
-    /// This lane is admitted in its OWN preamble — `generate_candle_krea_control_stream` runs both the
-    /// shared weights floor ([`admit_conditioning_paths`]) and the measured [`crate::krea_control_fit`]
-    /// ladder there — so the shared driver's gate stands down (sc-16069).
-    ///
-    /// **It is an ORDERING requirement, not an exemption.** The preamble records the peak it admitted at
-    /// with [`crate::vram_gate::note_loaded_peak`]. A rejection arriving after that call would leave a
-    /// reclaimable high-water standing for a load that never allocated — over-crediting the pool, which
-    /// lets the NEXT gate over-admit an OOM. So the floor has to run BEFORE the ladder, which is before
-    /// control ever reaches the driver. Re-gating in the driver would add a second `nvidia-smi` probe and
-    /// risk a second generator eviction for no new information.
-    ///
-    /// The floor and the ladder answer different questions and both are needed here. Current measured
-    /// tiers use the ladder for transient-aware rejection; at a tier with no priced row it cannot judge
-    /// the render at all
-    /// (`KreaControlFit::Unverified`). In both cases the floor is the only check that can still refuse a
-    /// host which cannot hold the weights. Its footprint prices the files each route actually loads.
     fn conditioning_admission(&self) -> ConditioningAdmission {
         ConditioningAdmission::GatedInPreamble {
             gate: "krea_control_fit",
         }
     }
 
-    fn load(&self) -> WorkerResult<Self::Model> {
-        let paths = self.provider_paths();
-        runtime_cuda::providers::krea::Krea2Control::load_with_spec(&paths, &self.load_spec)
-            .map_err(|error| {
-                WorkerError::Engine(format!("Krea 2 strict-pose control load failed: {error}"))
-            })
+    fn start_stream(
+        self,
+        ctx: StrictControlStreamContext,
+    ) -> (
+        CancelFlag,
+        tokio::sync::mpsc::Receiver<super::stream::GenEvent>,
+        tokio::task::JoinHandle<WorkerResult<()>>,
+    ) {
+        start_cached_strict_control_stream(self, ctx)
+    }
+}
+
+impl CachedCandleStrictControl for KreaStrictControl {
+    fn load_error_context(&self) -> &'static str {
+        "Krea 2 strict-pose control load failed"
     }
 
-    fn generate_one(
+    fn load_spec(&self) -> LoadSpec {
+        let mut spec = self.load_spec.clone();
+        if spec.control.is_none() {
+            spec = spec.with_control(WeightsSource::File(self.control.clone()));
+        }
+        spec
+    }
+
+    fn build_request(
         &self,
-        model: &Self::Model,
         control: &Image,
+        control_kind: &ControlKind,
         seed: u64,
         cancel: &CancelFlag,
         preview: &gen_core::PreviewSink,
-        on_progress: &mut dyn FnMut(Progress),
-    ) -> WorkerResult<Image> {
-        let req = self.control_request(seed, cancel, preview);
-        model.generate(&req, control, on_progress).map_err(|error| {
-            WorkerError::Engine(format!("Krea 2 strict-pose generation failed: {error}"))
-        })
+    ) -> GenerationRequest {
+        let mut req = self.control_request(seed, cancel, preview);
+        req.conditioning = vec![Conditioning::Control {
+            image: control.clone(),
+            kind: control_kind.clone(),
+            scale: Some(self.control_scale),
+        }];
+        req
     }
+}
+
+/// Krea pose control runs on the composable control trunk, which has no W4A8 projection (the
+/// inference control provider refuses the tier by type). Refuse it here, before the bf16 base or
+/// the overlay is fetched, with the same reason API validation gives (SW-6135).
+pub(super) fn refuse_krea_control_w4a8(request: &ImageRequest) -> WorkerResult<()> {
+    if !super::artifact_resolution::wants_krea_w4a8(request) {
+        return Ok(());
+    }
+    Err(WorkerError::InvalidPayload(
+        sceneworks_core::image_request::w4a8_tier_refusal(&request.model, false, true, None)
+            .unwrap_or_else(|| "Krea pose control does not run on the W4A8 tier".to_owned()),
+    ))
 }
 
 /// Real candle Krea 2 strict-pose generation: one image per pose, each conditioned on a full DWPose
@@ -696,18 +669,27 @@ impl CandleStrictControl for KreaStrictControl {
 /// the shared [`run_candle_strict_control`] driver (validation against `krea_2_turbo_control`'s
 /// `supported_kinds` = {Pose}, per-pose skeleton rendering, scoring). Krea is CFG-free bf16. The pose path
 /// is byte-preserved; `control_scale = 0` is byte-identical to base.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn generate_candle_krea_control_stream(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
     plan: &ImagePlan,
+    execution: &super::conditioning::ResolvedImageExecution,
     project_path: &Path,
     backend: &str,
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
+    request
+        .reject_active_pag("Krea pose control")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_active_nag("Krea pose control")
+        .map_err(WorkerError::InvalidPayload)?;
+    refuse_krea_control_w4a8(request)?;
     if super::artifact_resolution::wants_krea_convrot(request) {
-        super::artifact_resolution::ensure_krea_convrot_base_present(api, settings, job, request)
+        super::artifact_resolution::ensure_krea_dense_base_present(api, settings, job, request)
             .await?;
     }
     let (base, convrot_dit) = if super::artifact_resolution::wants_krea_convrot(request) {
@@ -739,8 +721,8 @@ pub(super) async fn generate_candle_krea_control_stream(
             })?;
 
     let steps = krea_control_candle_steps(request);
-    let control_scale = advanced::f32_clamped(
-        &request.advanced,
+    let control_scale = super::sampling::resolved_f32_clamped(
+        request,
         "controlScale",
         KREA_CONTROL_DEFAULT_SCALE,
         0.0..=KREA_CONTROL_SCALE_CAP,
@@ -751,9 +733,18 @@ pub(super) async fn generate_candle_krea_control_stream(
         })
         .to_owned();
 
-    let pose_count = pose_entries(request).len();
-    let raw_settings =
-        krea_control_candle_raw_settings(request, &repo, steps, control_scale, pose_count);
+    let pose_count = execution.pose_source_count();
+    let mut raw_settings = super::tier_resolver::control_raw_settings(
+        request,
+        &repo,
+        steps,
+        control_scale,
+        pose_count,
+        super::tier_resolver::ControlBackend::Candle,
+        None,
+        Some(KREA_CONTROL_ENGINE),
+    );
+    super::sampling::attach_lora_labels(request, &mut raw_settings);
 
     // VRAM fit ladder (sc-11754, epic 8459 → epic 10765). The control lane is diverted around the base.rs
     // `generate_candle_stream` fit-gate, so it gets its own here: predict the control-lane peak (base tier
@@ -776,11 +767,10 @@ pub(super) async fn generate_candle_krea_control_stream(
     // resolver clamps/falls back to an installed tier, so request bits can disagree with the directory
     // that loads (for example, requested q4 with only q8 installed). Dense/opaque roots have no tier
     // basename and deliberately retain the request/NVFP4 fallback.
-    let tier = krea_control_gate_tier(
+    let tier = gate_tier_key_resolved(
         convrot_dit.is_some(),
         &base,
-        &request.advanced,
-        &request.model_manifest_entry,
+        request,
         nvfp4_selected(request, nvfp4_host_eligible(), Some(&base)),
     );
     // Tier integrity (sc-15799): the control branch's tier is derived from the resolved BASE tier, NOT
@@ -826,6 +816,28 @@ pub(super) async fn generate_candle_krea_control_stream(
     // — so pricing the file would over-count a packed base by several GB and could refuse a render that
     // fits, the one direction this gate must never take. A DENSE branch (`branch_tier == None`, i.e. a
     // bf16 base) loads at exactly the published bytes, so there it is counted and the floor is tighter.
+    let preamble_exact_replay = request.exact_replay_memory_pin();
+    let preamble_overlay_bytes = if adapter_bytes > 0 {
+        adapter_bytes
+    } else {
+        crate::admission::image::request_overlay_bytes_for_minimum(
+            &request.loras,
+            Some(&memory_spec),
+        )
+    };
+    let preamble_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier,
+        request.width,
+        request.height,
+        request.execution_batch(),
+        1,
+        preamble_overlay_bytes,
+        "edit_image",
+        preamble_exact_replay.is_some(),
+    );
     if let Some(convrot_dit) = convrot_dit.as_deref() {
         // The bf16 surface supplies only tokenizer/Qwen3-VL/VAE on this route; its dense transformer is
         // not loaded. Price the actual ConvRot DiT plus the two weight-bearing shared component dirs so
@@ -833,14 +845,19 @@ pub(super) async fn generate_candle_krea_control_stream(
         let shared_components = [admitted_text_encoder.clone(), base.join("vae")];
         let shared_component_paths: Vec<&Path> =
             shared_components.iter().map(PathBuf::as_path).collect();
-        admit_conditioning_paths(
+        if let Some(warning) = admit_conditioning_paths(
             settings,
             "Krea 2 INT8-ConvRot",
             "pose-ControlNet shared components",
             convrot_dit,
             &shared_component_paths,
+            preamble_minimum.as_ref(),
+            preamble_exact_replay.as_ref(),
         )
-        .await?;
+        .await?
+        {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
     } else {
         // Price the exact component set so a replacement does not silently keep charging the
         // bundled encoder while omitting the selected file. Tokenizer/config files are negligible;
@@ -851,14 +868,19 @@ pub(super) async fn generate_candle_krea_control_stream(
         if branch_tier.is_none() {
             component_paths.push(control.as_path());
         }
-        admit_conditioning_paths(
+        if let Some(warning) = admit_conditioning_paths(
             settings,
             "Krea 2",
             "pose-ControlNet branch",
             &transformer,
             &component_paths,
+            preamble_minimum.as_ref(),
+            preamble_exact_replay.as_ref(),
         )
-        .await?;
+        .await?
+        {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
     }
     let provider_memory_contract = crate::inference_runtime::media()
         .memory_strategy_contract(KREA_CONTROL_ENGINE_ID, &memory_spec)
@@ -873,15 +895,16 @@ pub(super) async fn generate_candle_krea_control_stream(
         // evidence probe. A zero here makes a current measured cell structurally ineligible.
         reference_count: crate::krea_control_fit::KREA_CONTROL_REFERENCE_COUNT,
     };
-    let runtime_evidence_verified = adapter_bytes == 0
-        && selected_text_encoder.is_none()
+    let runtime_evidence_verified = selected_text_encoder.is_none()
         && krea_control_runtime_evidence_verified(request, settings, tier, &base, &control);
 
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     // sc-13960 two-pass: walk the ladder against raw free, then — only if reclaiming the cudarc pool
     // would step it off a needless rung (a strict improvement; the reclaimed budget only grows) — evict
     // the resident generator and act on the reclaimed walk.
-    let (fit, _budget) = gate_with_evict_reclaim(
+    let (fit, resolved_budget) = crate::admission::budget::probe_candle_vram_with_evict_reclaim(
         &settings.gpu_id,
         raw_budget,
         // sc-16069: ONE seam (`fit_ladder_for_entry`) reads every manifest row for the resolved tier,
@@ -923,17 +946,41 @@ pub(super) async fn generate_candle_krea_control_stream(
                 )
             ) && raw != reclaimed
         },
+        crate::generator_cache::evict_cached_generator,
     )
     .await?;
-    // The peak this admitted load actually leaves in the cudarc pool (sc-13960) — recorded below as the
-    // reclaimable high-water. Computed before the by-value match consumes `fit`; `None` on a reject.
-    let incurred_peak = crate::krea_control_fit::incurred_peak_gb_with_adapter_bytes(
-        &fit,
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes = if adapter_bytes > 0 {
+        adapter_bytes
+    } else {
+        crate::admission::image::request_overlay_bytes_for_minimum(
+            &request.loras,
+            Some(&memory_spec),
+        )
+    };
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
         &request.model_manifest_entry,
+        "candle",
         tier,
-        adapter_bytes,
+        request.width,
+        request.height,
+        request.execution_batch(),
+        1,
+        overlay_bytes,
+        "edit_image",
+        exact_replay_pin.is_some(),
     );
-    let (offload_policy, tile_vae_decode, chunk_attention) = match fit {
+    let live_budget_bytes = resolved_budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::candle_vram_reserve_bytes();
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
+    let krea_below_minimum_warning;
+    let (mut offload_policy, mut tile_vae_decode, mut chunk_attention) = match fit {
         // Big-card fast path (or no signal): monolithic full-speed decode, unchunked attention.
         crate::krea_control_fit::KreaControlFit::Unknown
         | crate::krea_control_fit::KreaControlFit::Fits {
@@ -943,7 +990,16 @@ pub(super) async fn generate_candle_krea_control_stream(
             // Measured or estimate-scoped (sc-18097) — the knobs are identical; only
             // `incurred_peak_gb_with_adapter_bytes` (computed above) distinguishes them.
             estimate_scoped: _,
-        } => (gen_core::OffloadPolicy::Resident, false, false),
+        } => {
+            krea_below_minimum_warning =
+                crate::admission::image::below_minimum_warning_for_candle_budget(
+                    live_budget_bytes,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                    sceneworks_core::admission::MemoryWarningPhase::Claim,
+                );
+            (gen_core::OffloadPolicy::Resident, false, false)
+        }
         // Constrained card: the fit ladder engaged the cheapest sufficient set of rungs to fit —
         // sequential residency (sc-12176), the seam-free tiled VAE decode (sc-11744), and query-row
         // attention chunking (sc-11745). All three are speed-only; the branch tier is not among them.
@@ -963,6 +1019,13 @@ pub(super) async fn generate_candle_krea_control_stream(
                 "Krea control VRAM fit ladder: predicted peak exceeds free VRAM — engaging rungs \
                  (sequential residency, VAE-decode tiling, attention chunking) to fit"
             );
+            krea_below_minimum_warning =
+                crate::admission::image::below_minimum_warning_for_candle_budget(
+                    live_budget_bytes,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                    sceneworks_core::admission::MemoryWarningPhase::Claim,
+                );
             (offload_policy, tile, chunk)
         }
         // The `candle.control` block exists but carries NO peak row for the resolved base tier
@@ -992,6 +1055,13 @@ pub(super) async fn generate_candle_krea_control_stream(
                  reactive CUDA OOM. Add direct peakGbByTier and sequentialPeakGbByTier measurements \
                  for it."
             );
+            krea_below_minimum_warning =
+                crate::admission::image::below_minimum_warning_for_candle_budget(
+                    live_budget_bytes,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                    sceneworks_core::admission::MemoryWarningPhase::Claim,
+                );
             (offload_policy, tile, chunk)
         }
         // Generic stale-evidence fallback: engage every speed-only rung and let the reactive CUDA-OOM
@@ -1006,16 +1076,26 @@ pub(super) async fn generate_candle_krea_control_stream(
             tracing::warn!(
                 model = %request.model,
                 tier,
+                width = request.width,
+                height = request.height,
+                adapter_bytes,
                 offload_policy = ?offload_policy,
                 tile_vae_decode = tile,
                 chunk_attention = chunk,
                 branch_tier = ?branch_tier,
                 needed_gb,
                 available_gb,
-                "Krea control VRAM fit ladder: predicted peak exceeds free VRAM at every rung, but the \
-                 control-lane evidence is not current. Admitting best-effort with every speed-only rung \
-                 engaged rather than rejecting from stale evidence."
+                "Krea control VRAM fit ladder: no eligible measured or estimated strategy fits this \
+                 request. Using the bounded best-effort fallback; the logged calibration peak is not \
+                 a verified peak for this request's geometry and artifacts."
             );
+            krea_below_minimum_warning =
+                crate::admission::image::below_minimum_warning_for_candle_budget(
+                    live_budget_bytes,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                    sceneworks_core::admission::MemoryWarningPhase::Claim,
+                );
             (offload_policy, tile, chunk)
         }
         // Won't fit even at the deepest rung, on CURRENT evidence ⇒ reject before the reactive CUDA OOM.
@@ -1023,7 +1103,7 @@ pub(super) async fn generate_candle_krea_control_stream(
             needed_gb,
             available_gb,
         } => {
-            return Err(WorkerError::InvalidPayload(format!(
+            let message = format!(
                 "Krea 2 pose-ControlNet at the {tier} base tier needs ~{needed} GB of VRAM (with \
                  headroom, sequential residency + tiled VAE decode + attention chunking) but \
                  GPU {gpu} has ~{available} GB available. Lower the output resolution or run on a card \
@@ -1031,24 +1111,58 @@ pub(super) async fn generate_candle_krea_control_stream(
                 needed = needed_gb.round() as i64,
                 available = available_gb.round() as i64,
                 gpu = settings.gpu_id,
-            )));
+            );
+            // Ensure the ladder peak passed to `AdmissionPipeline` strictly exceeds `available_gb`
+            // past `fit_gate::exceeds_budget`'s epsilon boundary so sub-ULP float rejections still
+            // refuse cleanly without panicking (matching `mlx_fit_gate/request.rs`).
+            let refusal_peak_gb = if crate::fit_gate::exceeds_budget(needed_gb, available_gb) {
+                needed_gb
+            } else {
+                needed_gb.max((available_gb + f64::EPSILON).next_up())
+            };
+            let resolved =
+                crate::admission::image::admit_candle_krea_control_floor_first_with_minimum(
+                    KREA_CONTROL_ENGINE_ID,
+                    None,
+                    Some(refusal_peak_gb),
+                    Some(available_gb),
+                    live_budget_bytes,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
+                );
+            match resolved.decision {
+                crate::admission::AdmissionDecision::Admit(_) => {
+                    krea_below_minimum_warning = resolved.warning;
+                    (gen_core::OffloadPolicy::Sequential, true, true)
+                }
+                crate::admission::AdmissionDecision::Refuse(refusal) => {
+                    return Err(crate::admission::refusal_to_worker_error(
+                        refusal.with_message(message),
+                    ));
+                }
+                crate::admission::AdmissionDecision::NotRouted { .. } => {
+                    return Err(WorkerError::InvalidPayload(message));
+                }
+            }
         }
     };
-    // sc-13960: record the admitted control peak so a repeated control render (or a following
-    // txt2img/edit gate) can reclaim these pooled pages — the control lane recorded nothing before this,
-    // which is why its own repeated renders could not reclaim. Dropped when `run_candle_strict_control`
-    // returns; `None` (unmeasured / rejected) ⇒ no-op.
-    if let Some(peak_gb) = incurred_peak {
-        crate::vram_gate::note_loaded_peak(&settings.gpu_id, peak_gb);
+    if let Some(warning) = krea_below_minimum_warning {
+        if cell_minimum
+            .as_ref()
+            .is_some_and(|m| m.optimized_strategy.is_optimized())
+        {
+            offload_policy = gen_core::OffloadPolicy::Sequential;
+            tile_vae_decode = true;
+            chunk_attention = true;
+        }
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
     }
+    // SW-7060 / LANE-3: peak residency is recorded automatically by `generator_cache` into
+    // `admission::budget` when `"krea_2_turbo_control"` loads.
 
     let provider = KreaStrictControl {
-        base,
         load_spec: memory_spec,
-        convrot_dit,
         control,
-        adapters,
-        branch_tier,
         tile_vae_decode,
         chunk_attention,
         stage_residency: matches!(offload_policy, gen_core::OffloadPolicy::Sequential),
@@ -1070,6 +1184,7 @@ pub(super) async fn generate_candle_krea_control_stream(
         backend,
         provider,
         raw_settings,
+        execution,
         asset_writes,
     )
     .await
@@ -1082,15 +1197,13 @@ mod krea_control_tier_reconcile_tests {
     use serde_json::json;
 
     fn request(bits: i64) -> ImageRequest {
-        ImageRequest::from_payload(
-            json!({
-                "model": "krea_2_turbo",
-                "advanced": { "mlxQuantize": bits },
-                "modelManifestEntry": {}
-            })
-            .as_object()
-            .unwrap(),
-        )
+        let value = json!({
+            "model": "krea_2_turbo",
+            "advanced": { "mlxQuantize": bits },
+            "modelManifestEntry": {}
+        });
+        let payload = value.as_object().unwrap();
+        ImageRequest::from_resolved(payload, payload).unwrap()
     }
 
     #[test]
@@ -1122,12 +1235,8 @@ mod krea_control_tier_reconcile_tests {
         assert_eq!(memory_spec.adapters[0].path, adapter.path);
 
         let provider = KreaStrictControl {
-            base: base.clone(),
             load_spec: memory_spec.clone(),
-            convrot_dit: Some(convrot.clone()),
             control: control.clone(),
-            adapters: vec![adapter.clone()],
-            branch_tier: Some(gen_core::Quant::Q8),
             tile_vae_decode: false,
             chunk_attention: true,
             stage_residency: false,
@@ -1139,18 +1248,20 @@ mod krea_control_tier_reconcile_tests {
             control_scale: 0.7,
             text_style_gain: None,
         };
-        let paths = provider.provider_paths();
-        assert_eq!(paths.root, base);
-        assert_eq!(paths.convrot_dit, Some(convrot));
-        assert_eq!(paths.control, control);
-        assert_eq!(paths.adapters.len(), 1);
-        assert_eq!(paths.adapters[0].path, adapter.path);
-        assert_eq!(paths.adapters[0].scale, 0.75);
+        let spec = provider.load_spec();
+        assert!(matches!(spec.weights, WeightsSource::Dir(ref p) if p == &base));
         assert!(matches!(
-            paths.adapters[0].kind,
-            gen_core::AdapterKind::Lora
+            spec.components.get(gen_core::KREA_CONVROT_DIT_COMPONENT),
+            Some(WeightsSource::File(p)) if p == &convrot
         ));
-        assert!(paths.chunk_attention);
+        assert!(matches!(spec.control, Some(WeightsSource::File(ref p)) if p == &control));
+        assert_eq!(spec.adapters.len(), 1);
+        assert_eq!(spec.adapters[0].path, adapter.path);
+        assert_eq!(spec.adapters[0].scale, 0.75);
+        assert!(matches!(spec.adapters[0].kind, gen_core::AdapterKind::Lora));
+        let req =
+            provider.control_request(7, &CancelFlag::new(), &gen_core::PreviewSink::default());
+        assert!(req.memory.expect("memory").chunk_attention);
     }
 
     #[test]

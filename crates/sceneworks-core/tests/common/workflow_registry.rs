@@ -175,7 +175,7 @@ pub const ADVANCED_BUILDERS: &[AdvancedBuilder] = &[
     AdvancedBuilder {
         source: AdvancedKeySource::InterleaveBuilder,
         path: "apps/web/src/screens/DocumentStudio.jsx",
-        function: "submit",
+        function: "buildInterleaveAdvanced",
         shape: AdvancedBuilderShape::AssignedObject,
         lane: "POST /api/v1/image/interleave/jobs, written by `sensenova_jobs.rs` through \
                `write_image_asset`",
@@ -203,12 +203,12 @@ pub const ADVANCED_BUILDERS: &[AdvancedBuilder] = &[
     AdvancedBuilder {
         source: AdvancedKeySource::VideoStudioBuilder,
         path: "apps/web/src/screens/videoStudio/useVideoSubmission.js",
-        function: "submit",
+        function: "buildRequest",
         shape: AdvancedBuilderShape::SpreadAdvancedLiteral,
         lane: "POST /api/v1/jobs type=video_generate — the Video Studio, written by \
                `video_jobs/mod.rs::encode_media`",
         anchors: &[
-            "motion",
+            "durationHint",
             "selectedPersonTrack",
             "replacementModeLabel",
             "lightning",
@@ -224,7 +224,7 @@ pub const ADVANCED_BUILDERS: &[AdvancedBuilder] = &[
         shape: AdvancedBuilderShape::AssignedObject,
         lane: "POST /api/v1/jobs type=video_generate — the timeline editor's shared video payload \
                (queueTimelineVideoJob), written by `video_jobs/mod.rs::encode_media`",
-        anchors: &["resolution", "motion", "lightning"],
+        anchors: &["resolution", "mlxQuantize", "lightning"],
         minimum_keys: 6,
         spread_of: &[],
     },
@@ -362,10 +362,11 @@ pub const PERMANENT_EXEMPTION: &str = "PERMANENT EXEMPTION:";
 /// to know which web builder feeds a Rust seam — so what it guarantees is that the statement had
 /// to be written at all, and that the honest version of it fails the build. Review is what catches
 /// the dishonest one.
-pub const DEFERRED_ADVANCED_BUILDERS: &[DeferredAdvancedBuilder] = &[DeferredAdvancedBuilder {
-    path: "apps/web/src/training/trainingConfig.js",
-    function: "trainingConfigSnapshot",
-    reason: "PERMANENT EXEMPTION: the Training Studio's `advanced` is a DIFFERENT namespace \
+pub const DEFERRED_ADVANCED_BUILDERS: &[DeferredAdvancedBuilder] = &[
+    DeferredAdvancedBuilder {
+        path: "apps/web/src/training/trainingConfig.js",
+        function: "trainingConfigSnapshot",
+        reason: "PERMANENT EXEMPTION: the Training Studio's `advanced` is a DIFFERENT namespace \
                  from the image payload's — trainer hyperparameters (networkType, lrScheduler, \
                  sampleSteps, decomposeFactor) on a training job, not generation intent for an \
                  image. No training write seam EMBEDS a workflow, nothing sanitizes these keys \
@@ -374,7 +375,30 @@ pub const DEFERRED_ADVANCED_BUILDERS: &[DeferredAdvancedBuilder] = &[DeferredAdv
                  would have to change is a training write seam that embeds. Then, and only then, \
                  this entry moves into `ADVANCED_BUILDERS` and every key it emits needs an \
                  allow/deny decision.",
-}];
+    },
+    DeferredAdvancedBuilder {
+        path: "apps/web/src/pageJobState.js",
+        function: "shellPayload",
+        reason: "PERMANENT EXEMPTION: read-only in-memory UI shell summary that trims an \
+                 already-received job snapshot down to `{ advanced: { timelineAction } }` for \
+                 the shell's Editor activity indicator while inactive pages are released. It \
+                 never submits a job request and feeds no embedding write seam (`timelineAction` \
+                 is already classified under the timeline builders). What would have to change is \
+                 this helper feeding a job submission that reaches an embedding write seam; then, \
+                 and only then, this entry moves into `ADVANCED_BUILDERS`.",
+    },
+    DeferredAdvancedBuilder {
+        path: "apps/web/src/screens/imageStudio/useImageRefMods.js",
+        function: "useImageRefMods",
+        reason: "PERMANENT EXEMPTION: the draft Image Studio sends to the RefMod composition \
+                 preview (`POST /api/v1/video/ref-mods/compose`), whose `{ advanced: { scheduler } \
+                 }` sets the steps the preview reports. The route queues nothing and feeds no \
+                 embedding write seam (`scheduler` is already classified under the Studio \
+                 builder). What would have to change is this draft becoming a job submission that \
+                 reaches an embedding write seam; then, and only then, this entry moves into \
+                 `ADVANCED_BUILDERS`.",
+    },
+];
 
 /// A (file, function) reference to one entry in [`ADVANCED_BUILDERS`] or
 /// [`DEFERRED_ADVANCED_BUILDERS`] (sc-16113).
@@ -485,7 +509,7 @@ pub const WORKFLOW_WRITE_SEAMS: &[WorkflowWriteSeam] = &[
     },
     WorkflowWriteSeam {
         path: "crates/sceneworks-worker/src/image_jobs.rs",
-        function: "write_image_asset",
+        function: "write_image_asset_staged",
         lane: "POST /api/v1/image/jobs (text_to_image / edit_image / character_image) and \
                POST /api/v1/image/interleave/jobs — the one funnel every generated image is \
                written through",
@@ -500,9 +524,19 @@ pub const WORKFLOW_WRITE_SEAMS: &[WorkflowWriteSeam] = &[
     },
     WorkflowWriteSeam {
         path: "crates/sceneworks-worker/src/image_jobs.rs",
-        function: "write_upscaled_asset",
+        function: "write_upscaled_asset_staged",
         lane: "POST /api/v1/image/jobs — the inline-upscaled variant's own PNG",
         disposition: SeamDisposition::Embeds(GENERATE_JOB_BUILDERS),
+    },
+    WorkflowWriteSeam {
+        path: "crates/sceneworks-worker/src/image_jobs.rs",
+        function: "attach_render_reports_to_share",
+        lane: "POST /api/v1/image/jobs — sanitized per-output render facts on the existing share",
+        disposition: SeamDisposition::Inert(
+            "Mutates `share.advanced` on an envelope already constructed and written by \
+             `write_image_asset_staged` and `upscaled_workflow_share`; it constructs and writes no \
+             envelope of its own.",
+        ),
     },
     WorkflowWriteSeam {
         path: "crates/sceneworks-worker/src/image_jobs.rs",
@@ -600,6 +634,16 @@ pub const WORKFLOW_WRITE_SEAMS: &[WorkflowWriteSeam] = &[
              change its colour type.",
         ),
     },
+    WorkflowWriteSeam {
+        path: "crates/sceneworks-worker/src/dlss5_jobs.rs",
+        function: "run_image_dlss5_job_using",
+        lane: "POST /api/v1/jobs type=image_dlss5 — the Image Editor's DLSS 5 layer",
+        disposition: SeamDisposition::Declines(
+            "The job's PNG is an editor layer, not a generated image: it is a pass over whatever the \
+             document showed, so there is no generation recipe to replay. The edit and its settings \
+             are recorded on the image the editor saves.",
+        ),
+    },
 ];
 
 /// The builder behind an upscaled clip (sc-15956 review).
@@ -626,7 +670,7 @@ const VIDEO_UPSCALE_BUILDERS: &[WebBuilderRef] = &[WebBuilderRef {
 const VIDEO_JOB_BUILDERS: &[WebBuilderRef] = &[
     WebBuilderRef {
         path: "apps/web/src/screens/videoStudio/useVideoSubmission.js",
-        function: "submit",
+        function: "buildRequest",
     },
     WebBuilderRef {
         path: "apps/web/src/components/editor/useEditorGeneration.js",
@@ -716,6 +760,6 @@ const IMAGE_JOB_BUILDERS: &[WebBuilderRef] = &[
     },
     WebBuilderRef {
         path: "apps/web/src/screens/DocumentStudio.jsx",
-        function: "submit",
+        function: "buildInterleaveAdvanced",
     },
 ];

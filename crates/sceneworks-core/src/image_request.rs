@@ -12,14 +12,27 @@
 //! The engine remains authoritative for geometry beyond the declared product envelope.
 
 pub mod flux3;
+pub use gen_core_family::ideogram_4_6 as ideogram46_native;
+pub use gen_core_family::ideogram_4_6::artifacts as ideogram46_artifacts;
+pub use gen_core_family::ideogram_4_6::caption::is_authored_json as ideogram46_authored_caption;
+pub use gen_core_family::ideogram_4_6::plan_geometry as ideogram46_geometry;
+
+pub fn ideogram46_affine_conversion(id: &str) -> Option<ideogram46_artifacts::AffineTier> {
+    use ideogram46_artifacts::AffineTier;
+    [AffineTier::Q4, AffineTier::Q8]
+        .into_iter()
+        .find(|tier| tier.conversion_id() == id)
+}
+pub use sceneworks_options::image_request::ideogram46;
 
 use serde_json::Value;
 
 use crate::contracts::{HiresFixRequest, ImageUpscaleRequest, JsonObject};
 use crate::payload_util::{
-    array_or_empty, declared_resolution, int_array, nonempty_string_or, object_or_empty,
-    optional_i64, optional_id, string_list, string_or,
+    array_or_empty, int_array, nonempty_string_or, object_or_empty, optional_i64, optional_id,
+    string_list, string_or,
 };
+use crate::resolved_options::{BindingError, BindingInput, Bound, Origin};
 
 /// Default model when the payload omits one (matches the Python worker).
 const DEFAULT_MODEL: &str = "z_image_turbo";
@@ -46,18 +59,18 @@ const DEFAULT_DIMENSION: u32 = 1024;
 /// historical blanket, kept for models that declare no `defaults.count`.
 const DEFAULT_COUNT: u32 = 4;
 
+pub use sceneworks_options::image_request::authored_quant_tier;
 /// The payload-sanity bounds on batch size. NOT a model's limit: that is `limits.count`, which is
 /// still unread (sc-12335 — a menu, and a separate question from this default).
-const MIN_COUNT: u32 = 1;
 /// `pub(crate)` so `workflow_share`'s pose budget can be derived from it rather than restate it:
 /// a pose set is the pose lane's batch size (one image per pose), so this is the ceiling it is
 /// measured against.
-pub(crate) const MAX_COUNT: u32 = 8;
+pub use sceneworks_options::image_request::MAX_COUNT;
 
 /// The historical ceiling on `advanced.steps` the generic image lane forwards (raised to a model's
 /// own default where that is higher). The worker clamps above it; Image Studio's Steps input
 /// mirrors it (`BASE_MAX_STEPS`), and Supra2's request boundary refuses above it (sc-24215).
-pub const BASE_MAX_IMAGE_STEPS: u32 = 80;
+pub use sceneworks_options::image_request::BASE_MAX_IMAGE_STEPS;
 
 /// The maximum number of strict poses one image-generation job may render.
 ///
@@ -69,7 +82,7 @@ pub const BASE_MAX_IMAGE_STEPS: u32 = 80;
 ///
 /// This is the product/request contract. The workflow-share envelope derives its entry cap from
 /// this value, and the web's mechanically pinned twin is checked by a cross-file drift test.
-pub const MAX_JOB_POSES: usize = 8 * MAX_COUNT as usize;
+pub use sceneworks_options::MAX_JOB_POSES;
 
 /// `defaults.count` from a resolved manifest entry, or `None` for the blanket [`DEFAULT_COUNT`].
 ///
@@ -92,22 +105,7 @@ pub const MAX_JOB_POSES: usize = 8 * MAX_COUNT as usize;
 ///
 /// Same never-invent-from-a-typo posture as its siblings: a declared count outside
 /// [`MIN_COUNT`]`..=`[`MAX_COUNT`] is not a batch anyone meant, so it falls back to the blanket.
-pub fn default_count(model_manifest_entry: &JsonObject) -> Option<u32> {
-    model_manifest_entry
-        .get("defaults")
-        .and_then(Value::as_object)
-        .and_then(|defaults| defaults.get("count"))
-        .and_then(Value::as_u64)
-        .filter(|count| (u64::from(MIN_COUNT)..=u64::from(MAX_COUNT)).contains(count))
-        .map(|count| count as u32)
-}
-
-/// The payload-sanity bounds on either dimension (the Python `safe_int` clamp). Deliberately wider
-/// than the video lane's 1920 ceiling: image models legitimately render at 2048 (the sensenova U1
-/// family declares `2048x2048`), which is why [`default_resolution`] takes its bounds rather than
-/// sharing one envelope across lanes.
-const MIN_DIMENSION: u32 = 256;
-const MAX_DIMENSION: u32 = 4096;
+pub use sceneworks_options::image_request::default_count;
 
 /// `defaults.resolution` from a resolved manifest entry as `(width, height)`, or `None` for the
 /// blanket [`DEFAULT_DIMENSION`] square.
@@ -120,8 +118,436 @@ const MAX_DIMENSION: u32 = 4096;
 /// `768x768`.
 ///
 /// Same never-invent-from-a-typo posture as its video twin; see [`declared_resolution`].
-pub fn default_resolution(model_manifest_entry: &JsonObject) -> Option<(u32, u32)> {
-    declared_resolution(model_manifest_entry, MIN_DIMENSION, MAX_DIMENSION)
+pub use sceneworks_options::image_request::default_resolution;
+
+/// The two caller-selectable PiD checkpoint fields; filename confinement remains a native
+/// artifact-selection check after binding.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PidCheckpoint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+}
+
+/// A nested control-weight field retains the shape distinction needed by tolerant legacy
+/// routes and by SDXL's strict refusal. Malformed content is never used as a path or revision.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ControlWeightField<T> {
+    #[default]
+    Absent,
+    Null,
+    Valid(T),
+    Invalid,
+}
+
+impl<T> ControlWeightField<T> {
+    pub fn valid(&self) -> Option<&T> {
+        match self {
+            Self::Valid(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn is_invalid(&self) -> bool {
+        matches!(self, Self::Invalid)
+    }
+}
+
+impl ControlWeightField<String> {
+    pub fn valid_trimmed(&self) -> Option<&str> {
+        self.valid()
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    }
+}
+
+/// Typed view of the resolved control-weight carrier. Parsing never grants trust to `path`,
+/// `revision`, or `_catalogAuthorized`; native route checks still confine and authorize them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ControlWeightsFields {
+    pub repo: ControlWeightField<String>,
+    pub filename: ControlWeightField<String>,
+    pub path: ControlWeightField<String>,
+    pub revision: ControlWeightField<String>,
+    pub overlay_id: ControlWeightField<String>,
+    pub catalog_authorized: ControlWeightField<bool>,
+}
+
+impl<'de> serde::Deserialize<'de> for ControlWeightsFields {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let map = JsonObject::deserialize(deserializer)?;
+        fn text(map: &JsonObject, key: &str) -> ControlWeightField<String> {
+            match map.get(key) {
+                None => ControlWeightField::Absent,
+                Some(Value::Null) => ControlWeightField::Null,
+                Some(Value::String(value)) => ControlWeightField::Valid(value.clone()),
+                Some(_) => ControlWeightField::Invalid,
+            }
+        }
+        let catalog_authorized = match map.get("_catalogAuthorized") {
+            None => ControlWeightField::Absent,
+            Some(Value::Null) => ControlWeightField::Null,
+            Some(Value::Bool(value)) => ControlWeightField::Valid(*value),
+            Some(_) => ControlWeightField::Invalid,
+        };
+        Ok(Self {
+            repo: text(&map, "repo"),
+            filename: text(&map, "filename"),
+            path: text(&map, "path"),
+            revision: text(&map, "revision"),
+            overlay_id: text(&map, "overlayId"),
+            catalog_authorized,
+        })
+    }
+}
+
+impl serde::Serialize for ControlWeightsFields {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = JsonObject::new();
+        fn put<T: serde::Serialize>(
+            map: &mut JsonObject,
+            key: &str,
+            field: &ControlWeightField<T>,
+        ) {
+            match field {
+                ControlWeightField::Valid(value) => {
+                    map.insert(
+                        key.to_owned(),
+                        serde_json::to_value(value).expect("typed field serializes"),
+                    );
+                }
+                ControlWeightField::Null => {
+                    map.insert(key.to_owned(), Value::Null);
+                }
+                ControlWeightField::Absent | ControlWeightField::Invalid => {}
+            }
+        }
+        put(&mut map, "repo", &self.repo);
+        put(&mut map, "filename", &self.filename);
+        put(&mut map, "path", &self.path);
+        put(&mut map, "revision", &self.revision);
+        put(&mut map, "overlayId", &self.overlay_id);
+        put(&mut map, "_catalogAuthorized", &self.catalog_authorized);
+        serde::Serialize::serialize(&map, serializer)
+    }
+}
+
+/// Image options lowered once from the shared resolver's canonical effective request.
+/// Each value retains whether the caller supplied it or the resolver applied a default.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImageAdvanced {
+    pub sampler: Option<Bound<String>>,
+    pub scheduler: Option<Bound<String>>,
+    pub scheduler_shift: Option<Bound<f64>>,
+    /// SenseNova interleave reads the legacy alias itself, independently of schedulerShift.
+    pub interleave_timestep_shift: Option<Bound<f64>>,
+    pub steps: Option<Bound<i64>>,
+    pub guidance_scale: Option<Bound<f64>>,
+    pub guidance_method: Option<Bound<String>>,
+    pub cfg_zero_star: Option<Bound<bool>>,
+    pub cfg_interval: Option<Bound<Vec<f64>>>,
+    pub caption_overflow: Option<Bound<String>>,
+    pub num_inference_steps: Option<Bound<i64>>,
+    pub enhance_prompt: Option<Bound<bool>>,
+    pub enhance_max_tokens: Option<Bound<i64>>,
+    pub enhance_temperature: Option<Bound<f64>>,
+    pub decoder: Option<Bound<String>>,
+    pub use_pid: Option<Bound<bool>>,
+    pub pid_target: Option<Bound<String>>,
+    pub pid_checkpoint: Option<Bound<PidCheckpoint>>,
+    pub pid_gemma: Option<Bound<String>>,
+    pub ip_adapter_scale: Option<Bound<f64>>,
+    pub ip_adapter_repo: Option<Bound<String>>,
+    pub controlnet_conditioning_scale: Option<Bound<f64>>,
+    pub true_cfg_scale: Option<Bound<f64>>,
+    pub strength: Option<Bound<f64>>,
+    pub top_level_strength_malformed: bool,
+    pub reference_strength: Option<Bound<f64>>,
+    pub denoising_strength: Option<Bound<f64>>,
+    pub image_strength: Option<Bound<f64>>,
+    pub ip_adapter_scale_legacy: Option<Bound<f64>>,
+    pub text_style_gain: Option<Bound<f64>>,
+    pub view_angle: Option<Bound<String>>,
+    pub view_angles: Option<Bound<Vec<String>>>,
+    pub poses: Option<Bound<Vec<Value>>>,
+    pub face_restore: Option<Bound<bool>>,
+    pub control_mode: Option<Bound<String>>,
+    pub control_image: Option<Bound<String>>,
+    pub control_weights: Option<Bound<ControlWeightsFields>>,
+    pub control_scale: Option<Bound<f64>>,
+    pub open_pose_scale: Option<Bound<f64>>,
+    pub cn_scale: Option<Bound<f64>>,
+    pub tile: Option<Bound<i64>>,
+    pub overlap: Option<Bound<i64>>,
+    pub prompt: Option<Bound<String>>,
+    pub negative_prompt: Option<Bound<String>>,
+    pub tile_control_net_repo: Option<Bound<String>>,
+    pub id_weight: Option<Bound<f64>>,
+    pub timestep_to_start_cfg: Option<Bound<i64>>,
+    pub angle_set: Option<Bound<bool>>,
+    pub keypoint_collection_id: Option<Bound<String>>,
+    pub system_message: Option<Bound<String>>,
+    pub image_guidance_scale: Option<Bound<f64>>,
+    pub max_images: Option<Bound<i64>>,
+    pub max_new_tokens: Option<Bound<i64>>,
+    pub think_mode: Option<Bound<bool>>,
+    pub phases: Option<Bound<Vec<Value>>>,
+    pub flash_attn: Option<Bound<bool>>,
+    /// Outer `None` means absent; inner `None` means an authored null that suppresses
+    /// fallback to the verified portable bound tier.
+    pub mlx_quantize: Option<Bound<Option<i64>>>,
+    pub mlx_quantize_explicit: Option<Bound<bool>>,
+    pub conv_rot: Option<Bound<bool>>,
+    pub quant_tier: Option<Bound<String>>,
+    pub quant: Option<Bound<String>>,
+    pub model_path: Option<Bound<String>>,
+    pub text_encoder_model: Option<Bound<String>>,
+    pub transparent_background: Option<Bound<bool>>,
+    pub structured_prompt: Option<Bound<JsonObject>>,
+    pub ideogram46: Option<Bound<gen_core::Ideogram46Extension>>,
+    pub flux3_layout: Option<Bound<JsonObject>>,
+    pub flux3_reference_ids: Option<Bound<Vec<String>>>,
+    pub moss_image: Option<Bound<gen_core::moss_image::MossImageOptions>>,
+    pub moss_image_edit: Option<Bound<crate::moss_image::EditOptions>>,
+    pub moss_image_advanced: Option<Bound<crate::moss_image_advanced::EditAdvanced>>,
+    pub pag: Option<Bound<sceneworks_options::pag::PagWireConfig>>,
+    pub nag: Option<Bound<sceneworks_options::nag::NagWireConfig>>,
+    /// SW-6132: the per-job lossy CUDA attention opt-in (`advanced.lossyAttention`).
+    pub lossy_attention: Option<Bound<sceneworks_options::lossy_attention::LossyAttentionWire>>,
+    /// SW-7444: explicit user opt-in diffusion step caching (`advanced.stepCache`).
+    pub step_cache: Option<Bound<sceneworks_options::step_cache::StepCacheWire>>,
+    pub low_res_start: Option<Bound<sceneworks_options::low_res_start::LowResStartWireConfig>>,
+    pub chained_denoise_passes:
+        Option<Bound<sceneworks_options::chained_denoise_passes::ChainedDenoisePassesWireConfig>>,
+    pub memory_strategy: Option<Bound<crate::resolved_options::RouteMemoryStrategy>>,
+}
+
+/// The `advanced.mlxQuantize` bit count of a standard tier name (`q4`, `q8`, `bf16`).
+pub(crate) fn standard_tier_bits(tier: &str) -> Option<i64> {
+    match tier {
+        "q4" => Some(4),
+        "q8" => Some(8),
+        "bf16" => Some(0),
+        _ => None,
+    }
+}
+
+impl ImageAdvanced {
+    /// Bind a job's top-level `variant` — the tier selection admission ranks first
+    /// (`requested_runtime_variant`) — over the advanced carriers: it becomes the named
+    /// `quantTier`, and the bit count becomes the variant's (q4 → 4, q8 → 8, bf16 → 0), or absent
+    /// for a tier with no bit count (nvfp4, fp8r, …), since admission reads neither carrier once a
+    /// variant is named. The variant also decides ConvRot, as admission does
+    /// ([`crate::portable_sources::conv_rot_selected`]): `int8-convrot` turns `convRot` on and any
+    /// other variant turns a `convRot: true` off. A blank or absent variant changes nothing.
+    pub fn bind_variant(&mut self, variant: Option<&str>) {
+        let Some(tier) = variant
+            .map(str::trim)
+            .filter(|tier| !tier.is_empty())
+            .map(str::to_ascii_lowercase)
+        else {
+            return;
+        };
+        let origin = Origin::Authored {
+            spelling: "variant",
+        };
+        self.mlx_quantize = standard_tier_bits(&tier).map(|bits| Bound {
+            value: Some(bits),
+            origin,
+        });
+        let conv_rot = crate::portable_sources::conv_rot_selected(Some(&tier), false);
+        if conv_rot || self.conv_rot.as_ref().is_some_and(|bound| bound.value) {
+            self.conv_rot = Some(Bound {
+                value: conv_rot,
+                origin,
+            });
+        }
+        self.quant_tier = Some(Bound {
+            value: tier,
+            origin,
+        });
+    }
+
+    /// Serialize the resolved typed fields at the provider and workflow wire boundary.
+    /// This never reads the authored option bag and does not parse a serialized value back.
+    pub fn provider_wire(&self) -> JsonObject {
+        let mut wire = JsonObject::new();
+        macro_rules! put {
+            ($field:ident, $key:literal) => {
+                if let Some(value) = &self.$field {
+                    wire.insert(
+                        $key.to_owned(),
+                        serde_json::to_value(&value.value).expect("bound image option serializes"),
+                    );
+                }
+            };
+        }
+        put!(sampler, "sampler");
+        put!(scheduler, "scheduler");
+        put!(scheduler_shift, "schedulerShift");
+        put!(interleave_timestep_shift, "timestepShift");
+        put!(steps, "steps");
+        put!(guidance_scale, "guidanceScale");
+        put!(guidance_method, "guidanceMethod");
+        put!(cfg_interval, "cfgInterval");
+        put!(caption_overflow, "captionOverflow");
+        put!(num_inference_steps, "numInferenceSteps");
+        put!(enhance_prompt, "enhancePrompt");
+        put!(enhance_max_tokens, "enhanceMaxTokens");
+        put!(enhance_temperature, "enhanceTemperature");
+        put!(decoder, "decoder");
+        put!(use_pid, "usePid");
+        put!(pid_target, "pidTarget");
+        put!(pid_checkpoint, "pidCheckpoint");
+        put!(pid_gemma, "pidGemma");
+        put!(ip_adapter_scale, "ipAdapterScale");
+        put!(ip_adapter_repo, "ipAdapterRepo");
+        put!(controlnet_conditioning_scale, "controlnetConditioningScale");
+        put!(true_cfg_scale, "trueCfgScale");
+        put!(strength, "strength");
+        put!(reference_strength, "referenceStrength");
+        put!(denoising_strength, "denoisingStrength");
+        put!(image_strength, "imageStrength");
+        put!(ip_adapter_scale_legacy, "ip_adapter_scale");
+        put!(text_style_gain, "textStyleGain");
+        put!(view_angle, "viewAngle");
+        put!(view_angles, "viewAngles");
+        put!(poses, "poses");
+        put!(face_restore, "faceRestore");
+        put!(control_mode, "controlMode");
+        put!(control_image, "controlImage");
+        put!(control_weights, "controlWeights");
+        put!(control_scale, "controlScale");
+        put!(open_pose_scale, "openPoseScale");
+        put!(cn_scale, "cnScale");
+        put!(tile, "tile");
+        put!(overlap, "overlap");
+        put!(prompt, "prompt");
+        put!(negative_prompt, "negativePrompt");
+        put!(tile_control_net_repo, "tileControlNetRepo");
+        put!(id_weight, "idWeight");
+        put!(timestep_to_start_cfg, "timestepToStartCfg");
+        put!(angle_set, "angleSet");
+        put!(keypoint_collection_id, "keypointCollectionId");
+        put!(system_message, "systemMessage");
+        put!(image_guidance_scale, "imageGuidanceScale");
+        put!(max_images, "maxImages");
+        put!(max_new_tokens, "maxNewTokens");
+        put!(think_mode, "thinkMode");
+        put!(phases, "phases");
+        put!(flash_attn, "flashAttn");
+        put!(mlx_quantize, "mlxQuantize");
+        put!(mlx_quantize_explicit, "mlxQuantizeExplicit");
+        put!(conv_rot, "convRot");
+        put!(quant_tier, "quantTier");
+        put!(quant, "quant");
+        put!(model_path, "modelPath");
+        put!(text_encoder_model, "textEncoderModel");
+        put!(transparent_background, "transparentBackground");
+        put!(structured_prompt, "structuredPrompt");
+        put!(flux3_layout, "flux3_layout");
+        put!(ideogram46, "ideogram46");
+        put!(flux3_reference_ids, "flux3_reference_ids");
+        put!(moss_image, "mossImage");
+        put!(moss_image_edit, "mossImageEdit");
+        put!(moss_image_advanced, "mossImageAdvanced");
+        put!(pag, "pag");
+        put!(nag, "nag");
+        put!(lossy_attention, "lossyAttention");
+        put!(step_cache, "stepCache");
+        put!(low_res_start, "lowResStart");
+        put!(chained_denoise_passes, "chainedDenoisePasses");
+        put!(cfg_zero_star, "cfgZeroStar");
+        wire
+    }
+
+    pub fn bind(input: &BindingInput<'_>) -> Result<Self, BindingError> {
+        let (strength, top_level_strength_malformed) =
+            input.number_with_top_level_carrier("advanced", "strength", "strength")?;
+        Ok(Self {
+            sampler: input.text("advanced", "sampler")?,
+            scheduler: input.text("advanced", "scheduler")?,
+            scheduler_shift: input.number("advanced", "schedulerShift")?,
+            interleave_timestep_shift: input.number_exact_alias("advanced", "timestepShift")?,
+            steps: input.integer("advanced", "steps")?,
+            guidance_scale: input.number("advanced", "guidanceScale")?,
+            guidance_method: input.text("advanced", "guidanceMethod")?,
+            cfg_zero_star: input.boolean("advanced", "cfgZeroStar")?,
+            cfg_interval: input.structured("advanced", "cfgInterval")?,
+            caption_overflow: input.text("advanced", "captionOverflow")?,
+            num_inference_steps: input.integer("advanced", "numInferenceSteps")?,
+            enhance_prompt: input.boolean("advanced", "enhancePrompt")?,
+            enhance_max_tokens: input.integer("advanced", "enhanceMaxTokens")?,
+            enhance_temperature: input.number("advanced", "enhanceTemperature")?,
+            decoder: input.text("advanced", "decoder")?,
+            use_pid: input.boolean("advanced", "usePid")?,
+            pid_target: input.text("advanced", "pidTarget")?,
+            pid_checkpoint: input.structured("advanced", "pidCheckpoint")?,
+            pid_gemma: input.text("advanced", "pidGemma")?,
+            ip_adapter_scale: input.number("advanced", "ipAdapterScale")?,
+            ip_adapter_repo: input.text("advanced", "ipAdapterRepo")?,
+            controlnet_conditioning_scale: input
+                .number("advanced", "controlnetConditioningScale")?,
+            true_cfg_scale: input.number("advanced", "trueCfgScale")?,
+            strength,
+            top_level_strength_malformed,
+            reference_strength: input.number("advanced", "referenceStrength")?,
+            denoising_strength: input.number("advanced", "denoisingStrength")?,
+            image_strength: input.number("advanced", "imageStrength")?,
+            ip_adapter_scale_legacy: input.number("advanced", "ip_adapter_scale")?,
+            text_style_gain: input.number("advanced", "textStyleGain")?,
+            view_angle: input.text("advanced", "viewAngle")?,
+            view_angles: input.structured("advanced", "viewAngles")?,
+            poses: input.structured("advanced", "poses")?,
+            face_restore: input.boolean("advanced", "faceRestore")?,
+            control_mode: input.text("advanced", "controlMode")?,
+            control_image: input.text("advanced", "controlImage")?,
+            control_weights: input.structured("advanced", "controlWeights")?,
+            control_scale: input.number("advanced", "controlScale")?,
+            open_pose_scale: input.number("advanced", "openPoseScale")?,
+            cn_scale: input.number("advanced", "cnScale")?,
+            tile: input.integer("advanced", "tile")?,
+            overlap: input.integer("advanced", "overlap")?,
+            prompt: input.text("advanced", "prompt")?,
+            negative_prompt: input.text("advanced", "negativePrompt")?,
+            tile_control_net_repo: input.text("advanced", "tileControlNetRepo")?,
+            id_weight: input.number("advanced", "idWeight")?,
+            timestep_to_start_cfg: input.integer("advanced", "timestepToStartCfg")?,
+            angle_set: input.boolean("advanced", "angleSet")?,
+            keypoint_collection_id: input.text("advanced", "keypointCollectionId")?,
+            system_message: input.text("advanced", "systemMessage")?,
+            image_guidance_scale: input.number("advanced", "imageGuidanceScale")?,
+            max_images: input.integer("advanced", "maxImages")?,
+            max_new_tokens: input.integer("advanced", "maxNewTokens")?,
+            think_mode: input.boolean("advanced", "thinkMode")?,
+            phases: input.structured("advanced", "phases")?,
+            flash_attn: input.boolean("advanced", "flashAttn")?,
+            mlx_quantize: input.nullable_integer("advanced", "mlxQuantize")?,
+            mlx_quantize_explicit: input.boolean("advanced", "mlxQuantizeExplicit")?,
+            conv_rot: input.boolean("advanced", "convRot")?,
+            quant_tier: input.text("advanced", "quantTier")?,
+            quant: input.text("advanced", "quant")?,
+            model_path: input.text("advanced", "modelPath")?,
+            text_encoder_model: input.text("advanced", "textEncoderModel")?,
+            transparent_background: input.boolean("advanced", "transparentBackground")?,
+            structured_prompt: input.structured("advanced", "structuredPrompt")?,
+            flux3_layout: input.structured("advanced", "flux3_layout")?,
+            ideogram46: input.structured("advanced", "ideogram46")?,
+            flux3_reference_ids: input.structured("advanced", "flux3_reference_ids")?,
+            moss_image: input.structured("advanced", "mossImage")?,
+            moss_image_edit: input.structured("advanced", "mossImageEdit")?,
+            moss_image_advanced: input.structured("advanced", "mossImageAdvanced")?,
+            pag: input.structured("advanced", "pag")?,
+            nag: input.structured("advanced", "nag")?,
+            lossy_attention: input.structured("advanced", "lossyAttention")?,
+            step_cache: input.structured("advanced", "stepCache")?,
+            low_res_start: input.structured("advanced", "lowResStart")?,
+            chained_denoise_passes: input.structured("advanced", "chainedDenoisePasses")?,
+            memory_strategy: input.structured("advanced", "memoryStrategy")?,
+        })
+    }
 }
 
 /// A typed image-generation request, parsed from a job payload.
@@ -163,6 +589,13 @@ pub struct ImageRequest {
     /// singular `reference_asset_id`; the FLUX.2-dev multi-image Image-Studio picker sends these.
     /// Empty for every single-reference / character flow (which keeps using `reference_asset_id`).
     pub reference_asset_ids: Vec<String>,
+    /// Saved RefMods (SW-7367), in order, as [`crate::video_request::VideoRequest::ref_mod_ids`].
+    /// Only MiniMax-H3-Image takes them; every other image model refuses them.
+    pub ref_mod_ids: Vec<crate::refmod::RefModSelection>,
+    /// Why `refModIds` could not be read whole, when it could not: such a request is refused.
+    pub ref_mod_ids_error: Option<String>,
+    /// The authored request-level `refModComposition`, when the request carries one.
+    pub ref_mod_composition: Option<JsonObject>,
     /// Family-local raw carrier validation and authored dimension intent, captured before tolerant
     /// parsing/defaults can erase malformed slots or make an omitted dimension look explicit.
     pub flux3_reference_request: Option<Result<flux3::ReferenceRequest, String>>,
@@ -171,8 +604,17 @@ pub struct ImageRequest {
     pub fit_mode: String,
     /// The resolved model manifest entry (repo/quant/limits/…), passed through.
     pub model_manifest_entry: JsonObject,
+    /// The job's top-level `variant`, as the caller authored it (trimmed; blank is absent). The
+    /// API's tier admission (`requested_runtime_variant`) ranks it above `advanced.quantTier` and
+    /// `advanced.mlxQuantize`, so a loader that honours an explicit tier reads it first too.
+    pub variant: Option<String>,
     /// Per-family advanced knobs (steps, guidanceScale, mlxQuantize, …), passed through.
     pub advanced: JsonObject,
+    /// Canonical effective options for execution. `None` denotes a legacy authoring/parser
+    /// request that has not crossed the shared resolver boundary.
+    pub resolved_advanced: Option<ImageAdvanced>,
+    /// Worker-verified local sources. The API never binds client-authored path claims.
+    pub portable_aux: crate::portable_aux_bindings::PortableAuxBindings,
     /// Image Studio "Upscale" toggle (sc-8091): when `enabled`, the worker upscales each
     /// generated image with `engine` (`seedvr2` / `real-esrgan`) at `factor` and writes a
     /// second "(Nx upscaled)" asset — mirroring the Python worker. Disabled when omitted.
@@ -182,9 +624,873 @@ pub struct ImageRequest {
 }
 
 impl ImageRequest {
-    /// Explicit quantization bits, before model-specific defaults or tier validation.
+    /// Images ONE engine call renders together: the batch memory is priced at. `count` images of an
+    /// ordinary request render one after another, so they are one image at a time however many are
+    /// asked for. The submit check prices the same number.
+    pub fn execution_batch(&self) -> u32 {
+        crate::image_sampling_controls::effective_execution_batch(
+            self.prompts.len(),
+            self.count,
+            Some(&self.model_manifest_entry),
+        )
+    }
+
+    /// The bound base owns sampling policy; the imported id remains the selected model identity.
+    pub fn policy_model(&self) -> &str {
+        self.model_manifest_entry
+            .get("policyModel")
+            .and_then(Value::as_str)
+            .unwrap_or(&self.model)
+    }
+
+    /// Reuse the selected base model's request policy while retaining this checkpoint's identity.
+    /// Ordinary provider requests return `None` and keep the caller's shared sampling builder.
+    pub fn native_generation_request(&self) -> Result<Option<gen_core::GenerationRequest>, String> {
+        let payload = serde_json::json!({
+            "model": self.model, "mode": self.mode, "prompt": self.prompt,
+            "prompts": self.prompts, "negativePrompt": self.negative_prompt,
+            "width": self.width, "height": self.height, "count": self.count,
+            "advanced": self.effective_advanced_wire(),
+            "referenceAssetIds": self.reference_asset_ids,
+            "referenceAssetId": self.reference_asset_id, "sourceAssetId": self.source_asset_id,
+            "maskAssetId": self.mask_asset_id, "characterId": self.character_id,
+            "characterLookId": self.character_look_id,
+        });
+        crate::moss_image::native_request(
+            payload.as_object().expect("request object"),
+            &self.model_manifest_entry,
+        )
+    }
+
+    pub fn resolved_flux3_tier(&self) -> Result<Flux3Tier, String> {
+        flux3_requested_tier_resolved(
+            self.resolved_advanced
+                .as_ref()
+                .expect("image options must be resolved"),
+        )
+    }
+
+    pub fn effective_advanced_wire(&self) -> JsonObject {
+        self.resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .provider_wire()
+    }
+
+    /// Typed `OPT-6` exact-replay rung lock bound once from `advanced.memoryStrategy` during
+    /// request resolution (`ImageAdvanced::bind`), with zero raw `advanced` map reads.
+    pub fn exact_replay_memory_pin(&self) -> Option<crate::admission::ExactReplayPin> {
+        self.resolved_advanced
+            .as_ref()
+            .and_then(|options| options.memory_strategy.as_ref())
+            .and_then(|bound| bound.value.exact_replay_pin())
+    }
+
+    /// Access canonical scalar options only after `from_resolved`. A missing binding is a
+    /// programming error at an execution boundary, not a reason to reinterpret authored JSON.
+    pub fn advanced_bool(&self, key: &'static str) -> Option<bool> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        let value = match key {
+            "enhancePrompt" => &options.enhance_prompt,
+            "usePid" => &options.use_pid,
+            "faceRestore" => &options.face_restore,
+            "angleSet" => &options.angle_set,
+            "thinkMode" => &options.think_mode,
+            "flashAttn" => &options.flash_attn,
+            "mlxQuantizeExplicit" => &options.mlx_quantize_explicit,
+            "convRot" => &options.conv_rot,
+            "transparentBackground" => &options.transparent_background,
+            _ => panic!("undeclared image boolean accessor: {key}"),
+        };
+        value.as_ref().map(|bound| bound.value)
+    }
+
+    pub fn advanced_i64(&self, key: &'static str) -> Option<i64> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        if key == "mlxQuantize" {
+            return options.mlx_quantize.as_ref().and_then(|bound| bound.value);
+        }
+        let value = match key {
+            "steps" => &options.steps,
+            "enhanceMaxTokens" => &options.enhance_max_tokens,
+            "numInferenceSteps" => &options.num_inference_steps,
+            "tile" => &options.tile,
+            "overlap" => &options.overlap,
+            "timestepToStartCfg" => &options.timestep_to_start_cfg,
+            "maxImages" => &options.max_images,
+            "maxNewTokens" => &options.max_new_tokens,
+            _ => panic!("undeclared image integer accessor: {key}"),
+        };
+        value.as_ref().map(|bound| bound.value)
+    }
+
+    /// A route with its own sampling recipe can ignore another model's materialized step default.
+    pub fn authored_advanced_steps(&self) -> Option<i64> {
+        self.resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .steps
+            .as_ref()
+            .filter(|bound| matches!(bound.origin, Origin::Authored { .. }))
+            .map(|bound| bound.value)
+    }
+
+    pub fn advanced_f64(&self, key: &'static str) -> Option<f64> {
+        self.advanced_f64_bound(key).map(|bound| bound.value)
+    }
+
+    /// Use an authored override ahead of another option's materialized model default.
+    pub fn authored_advanced_f64(&self, key: &'static str) -> Option<f64> {
+        self.advanced_f64_bound(key)
+            .filter(|bound| matches!(bound.origin, Origin::Authored { .. }))
+            .map(|bound| bound.value)
+    }
+
+    fn advanced_f64_bound(&self, key: &'static str) -> Option<&Bound<f64>> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        let value = match key {
+            "schedulerShift" | "timestepShift" => &options.scheduler_shift,
+            "guidanceScale" => &options.guidance_scale,
+            "enhanceTemperature" => &options.enhance_temperature,
+            "ipAdapterScale" => &options.ip_adapter_scale,
+            "controlnetConditioningScale" => &options.controlnet_conditioning_scale,
+            "trueCfgScale" => &options.true_cfg_scale,
+            "strength" => &options.strength,
+            "referenceStrength" => &options.reference_strength,
+            "denoisingStrength" => &options.denoising_strength,
+            "imageStrength" => &options.image_strength,
+            "ip_adapter_scale" => &options.ip_adapter_scale_legacy,
+            "textStyleGain" => &options.text_style_gain,
+            "controlScale" => &options.control_scale,
+            "openPoseScale" => &options.open_pose_scale,
+            "cnScale" => &options.cn_scale,
+            "idWeight" => &options.id_weight,
+            "imageGuidanceScale" => &options.image_guidance_scale,
+            _ => panic!("undeclared image number accessor: {key}"),
+        };
+        value.as_ref()
+    }
+
+    pub fn advanced_text(&self, key: &'static str) -> Option<&str> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        let value = match key {
+            "sampler" => &options.sampler,
+            "scheduler" => &options.scheduler,
+            "guidanceMethod" => &options.guidance_method,
+            "captionOverflow" => &options.caption_overflow,
+            "decoder" => &options.decoder,
+            "pidTarget" => &options.pid_target,
+            "pidGemma" => &options.pid_gemma,
+            "ipAdapterRepo" => &options.ip_adapter_repo,
+            "viewAngle" => &options.view_angle,
+            "controlMode" => &options.control_mode,
+            "controlImage" => &options.control_image,
+            "prompt" => &options.prompt,
+            "negativePrompt" => &options.negative_prompt,
+            "tileControlNetRepo" => &options.tile_control_net_repo,
+            "keypointCollectionId" => &options.keypoint_collection_id,
+            "systemMessage" => &options.system_message,
+            "quantTier" => &options.quant_tier,
+            "quant" => &options.quant,
+            "modelPath" => &options.model_path,
+            "textEncoderModel" => &options.text_encoder_model,
+            _ => panic!("undeclared image text accessor: {key}"),
+        };
+        value.as_ref().map(|bound| bound.value.as_str())
+    }
+
+    /// Bind a request after portable validation has produced `effective`. The legacy parser
+    /// remains available to authoring and persistence callers; execution uses these typed fields.
+    pub fn from_resolved(
+        authored: &JsonObject,
+        effective: &JsonObject,
+    ) -> Result<Self, BindingError> {
+        let mut request = Self::from_payload_internal(effective, false);
+        request.resolved_advanced = Some(ImageAdvanced::bind(&BindingInput::new(
+            authored, effective,
+        ))?);
+        if flux3::is_model(&request.model) {
+            request.flux3_reference_request = Some(flux3::parse_resolved(
+                effective,
+                request.resolved_advanced.as_ref().expect("bound above"),
+            ));
+        }
+        // Keep exactly what the caller authored for upgrade and persistence. Execution reads
+        // only `resolved_advanced` and other typed fields from the effective request.
+        request.advanced = object_or_empty(authored, "advanced");
+        // Admission reads the authored job payload's `variant`, so the loader must see that one.
+        if crate::source_precision::SourcePrecision::for_entry(&request.model_manifest_entry)
+            .is_none()
+        {
+            request.variant = optional_id(authored, "variant");
+        }
+        request.bind_admitted_tier();
+        Ok(request)
+    }
+
+    /// Bind the tier admission selected (`requested_runtime_variant`: the top-level `variant`,
+    /// then `advanced.quantTier`, then the legacy `advanced.quant`, then the `advanced.mlxQuantize`
+    /// bit count) into the resolved options, so every loader that reads `resolved_quant_bits` or
+    /// the named `quantTier` loads the tier the job was admitted and priced with.
+    ///
+    /// * On an imported image checkpoint, a legacy `quant` without a `quantTier` becomes the named
+    ///   `quantTier` (SW-7184): admission reads it in that slot there, as the imported-checkpoint
+    ///   loaders always have. Elsewhere no loader or admission reads `quant`.
+    /// * A `variant` replaces both carriers ([`ImageAdvanced::bind_variant`]).
+    /// * Without one, a q4/q8/bf16 `quantTier`, or a bit count admission reads as another tier
+    ///   than the loaders do (`>= 9` is bf16 to admission, q8 to `tier_for_bits`), sets the bit
+    ///   count to that tier's. FLUX 3 Klein is left alone here: its resolver reads both carriers
+    ///   itself and refuses a conflicting pair.
+    fn bind_admitted_tier(&mut self) {
+        use crate::model_artifacts::artifact_selection::requested_runtime_variant_typed;
+        let options = self
+            .resolved_advanced
+            .as_mut()
+            .expect("image options are bound before the tier");
+        if options
+            .quant_tier
+            .as_ref()
+            .is_none_or(|bound| bound.value.trim().is_empty())
+            && crate::jobs_store::imported_entry_honors_legacy_quant(&self.model_manifest_entry)
+        {
+            if let Some(quant) = options
+                .quant
+                .as_ref()
+                .filter(|bound| !bound.value.trim().is_empty())
+            {
+                options.quant_tier = Some(quant.clone());
+            }
+        }
+        if self.variant.is_some() {
+            options.bind_variant(self.variant.as_deref());
+            return;
+        }
+        if FLUX3_TIERED_MODEL_IDS.contains(&self.model.as_str()) {
+            return;
+        }
+        let named = options
+            .quant_tier
+            .as_ref()
+            .map(|bound| bound.value.as_str())
+            .filter(|tier| !tier.trim().is_empty());
+        let bits = options.mlx_quantize.as_ref().and_then(|bound| bound.value);
+        let Some(admitted_bits) = requested_runtime_variant_typed(None, named, bits)
+            .as_deref()
+            .and_then(standard_tier_bits)
+        else {
+            return;
+        };
+        // The tier a loader reads from the bit count (the worker's `tier_for_bits`).
+        let loaded = bits.map(|bits| match bits {
+            bits if bits <= 0 => 0,
+            bits if bits <= 4 => 4,
+            _ => 8,
+        });
+        if loaded == Some(admitted_bits) {
+            return;
+        }
+        let origin = match (named, &options.mlx_quantize) {
+            (Some(_), _) => options.quant_tier.as_ref().map_or(
+                Origin::Authored {
+                    spelling: "quantTier",
+                },
+                |bound| bound.origin,
+            ),
+            (None, Some(bound)) => bound.origin,
+            (None, None) => return,
+        };
+        options.mlx_quantize = Some(Bound {
+            value: Some(admitted_bits),
+            origin,
+        });
+    }
+
+    /// The resolved `advanced.lossyAttention` opt-in (SW-6132); `None` when absent or null.
+    pub fn lossy_attention(
+        &self,
+    ) -> Option<&sceneworks_options::lossy_attention::LossyAttentionWire> {
+        self.resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .lossy_attention
+            .as_ref()
+            .map(|bound| &bound.value)
+    }
+
+    /// The resolved `advanced.stepCache` opt-in (SW-7444); `None` when absent or null.
+    pub fn step_cache(&self) -> Option<&sceneworks_options::step_cache::StepCacheWire> {
+        self.resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .step_cache
+            .as_ref()
+            .map(|bound| &bound.value)
+    }
+
+    /// Resolve and validate `advanced.stepCache` into `Option<gen_core::StepCacheConfig>`
+    /// (SW-7444 / OPT-17). Default is `Ok(None)`; never auto-enabled.
+    pub fn resolved_step_cache(&self) -> Result<Option<gen_core::StepCacheConfig>, String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        let Some(bound) = options.step_cache.as_ref() else {
+            return Ok(None);
+        };
+        let Some(config) = crate::step_cache::to_gen_core_config(&bound.value)? else {
+            return Ok(None);
+        };
+        let sampler = options.sampler.as_ref().map(|b| b.value.as_str());
+        sceneworks_options::step_cache::validate_step_cache_route(
+            &self.model,
+            None,
+            None,
+            None,
+            sampler,
+            &self.model_manifest_entry,
+        )
+        .map_err(|err| err.detail)?;
+        Ok(Some(config))
+    }
+
+    /// Validate NAG against the selected provider and the guidance actually sent to it.
+    pub fn resolved_nag_with_capability(
+        &self,
+        capability: Option<&gen_core::NagCapability>,
+        guidance: Option<f32>,
+    ) -> Result<Option<gen_core::NagConfig>, String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        let Some(bound) = options.nag.as_ref() else {
+            return Ok(None);
+        };
+        let cfg = bound
+            .value
+            .to_policy_config()
+            .map_err(|error| error.detail)?;
+        if !cfg.is_active() {
+            return Ok(None);
+        }
+        if capability.is_some_and(|cap| {
+            self.hires_fix.enabled
+                && self
+                    .hires_fix
+                    .cfg_scale
+                    .is_some_and(|v| v as f32 != cap.cfg_off_guidance)
+        }) {
+            return Err("NAG requires CFG off in the Hires.fix refinement".into());
+        }
+        let phases: Vec<_> = options
+            .phases
+            .iter()
+            .flat_map(|bound| &bound.value)
+            .map(|phase| {
+                phase
+                    .get("guidance")
+                    .and_then(Value::as_f64)
+                    .map(|v| v as f32)
+            })
+            .collect();
+        let pag_active = self.resolved_pag()?.is_some_and(|pag| pag.scale > 0.0);
+        gen_core::resolve_nag(capability, Some(&cfg), guidance, &phases, pag_active)
+            .map_err(|error| format!("{}: {error}", self.model))?;
+        if capability.is_some_and(|cap| cap.workspace.is_none_or(|workspace| !workspace.is_valid()))
+        {
+            return Err(format!(
+                "{}: NAG route memory dimensions are unavailable",
+                self.model
+            ));
+        }
+        Ok(cfg.is_active().then_some(cfg))
+    }
+    pub fn reject_active_nag(&self, lane_label: &str) -> Result<(), String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        if let Some(bound) = options.nag.as_ref() {
+            let cfg = bound
+                .value
+                .to_policy_config()
+                .map_err(|error| error.detail)?;
+            if cfg.is_active() {
+                return Err(format!(
+                    "{}: Normalized Attention Guidance is unsupported on {lane_label}",
+                    self.model
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn resolved_pag(&self) -> Result<Option<gen_core::PagConfig>, String> {
+        let Some(bound) = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .pag
+            .as_ref()
+        else {
+            return Ok(None);
+        };
+        let cfg = bound
+            .value
+            .to_policy_config()
+            .map_err(|error| format!("{}: {}", self.model, error.detail))?;
+        let capability = sceneworks_options::pag::capability_from_entry(&self.model_manifest_entry)
+            .map_err(|error| format!("{}: {}", self.model, error.detail))?
+            .or_else(|| {
+                crate::registry::builtin_model_spec(&self.model)
+                    .and_then(crate::registry::ModelSpec::pag_value)
+                    .and_then(|pag| {
+                        let mut stub = JsonObject::new();
+                        stub.insert(sceneworks_options::pag::PAG_KEY.to_owned(), pag);
+                        sceneworks_options::pag::capability_from_entry(&stub)
+                            .ok()
+                            .flatten()
+                    })
+            });
+        let Some(capability) = capability else {
+            return Err(format!(
+                "{} does not support Perturbed-Attention Guidance (advanced.pag)",
+                self.model
+            ));
+        };
+        capability
+            .resolve(Some(&cfg))
+            .map_err(|error| format!("{}: {error}", self.model))?;
+        Ok(Some(cfg))
+    }
+
+    /// Resolve typed `advanced.pag` directly against a linked provider's [`gen_core::PagCapability`].
+    pub fn resolved_pag_with_capability(
+        &self,
+        capability: Option<&gen_core::PagCapability>,
+    ) -> Result<Option<gen_core::PagConfig>, String> {
+        let Some(bound) = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .pag
+            .as_ref()
+        else {
+            return Ok(None);
+        };
+        let cfg = bound
+            .value
+            .to_policy_config()
+            .map_err(|error| format!("{}: {}", self.model, error.detail))?;
+        let Some(capability) = capability else {
+            return Err(format!(
+                "{} does not support Perturbed-Attention Guidance (advanced.pag)",
+                self.model
+            ));
+        };
+        capability
+            .resolve(Some(&cfg))
+            .map_err(|error| format!("{}: {error}", self.model))?;
+        Ok(Some(cfg))
+    }
+
+    /// Refuse active Perturbed-Attention Guidance (`scale > 0.0`) on lanes that cannot execute a
+    /// native perturbed-attention pass (external ComfyUI graph execution, SDXL tile detail, or
+    /// bespoke pose-control adapters without PAG). `None` or `scale == 0.0` is a valid no-op.
+    pub fn reject_active_pag(&self, lane_label: &str) -> Result<(), String> {
+        let Some(bound) = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .pag
+            .as_ref()
+        else {
+            return Ok(());
+        };
+        let cfg = bound
+            .value
+            .to_policy_config()
+            .map_err(|error| format!("{}: {}", self.model, error.detail))?;
+        cfg.validate()
+            .map_err(|error| format!("{}: {error}", self.model))?;
+        if cfg.scale > 0.0 {
+            return Err(format!(
+                "{}: Perturbed-Attention Guidance (advanced.pag) is not supported on the {lane_label} lane",
+                self.model
+            ));
+        }
+        Ok(())
+    }
+
+    /// Return the resolved `advanced.lowResStart` wire config when bound on this request.
+    pub fn resolved_low_res_start(
+        &self,
+    ) -> Option<sceneworks_options::low_res_start::LowResStartWireConfig> {
+        self.resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .low_res_start
+            .as_ref()
+            .map(|bound| bound.value.clone())
+    }
+
+    /// Resolve typed `advanced.lowResStart` against the linked provider's `supports_low_res_start`
+    /// capability and the request's resolved step count (`SW-6942`: `FEAT-1`, `PIPE-2`, `E5`).
+    ///
+    /// Uses bound portable auxiliary PiD paths (`portable_aux_has_bound_pid`) when no explicit
+    /// `pid_active` decision is passed; worker lanes that resolve PiD weights against `data_dir`
+    /// call [`Self::resolved_low_res_start_spec_with_pid`] (`SW-7221`).
+    pub fn resolved_low_res_start_spec(
+        &self,
+        supports_low_res_start: bool,
+        resolved_steps: u32,
+    ) -> Result<Option<gen_core::LowResStartSpec>, String> {
+        self.resolved_low_res_start_spec_with_pid(
+            supports_low_res_start,
+            resolved_steps,
+            self.portable_aux_has_bound_pid(),
+        )
+    }
+
+    /// Resolve typed `advanced.lowResStart` with the effective PiD activation flag (`pid_active`)
+    /// from weight resolution (`resolve_pid_weights`) (`SW-7221`).
+    pub fn resolved_low_res_start_spec_with_pid(
+        &self,
+        supports_low_res_start: bool,
+        resolved_steps: u32,
+        pid_active: bool,
+    ) -> Result<Option<gen_core::LowResStartSpec>, String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        let Some(bound) = options.low_res_start.as_ref() else {
+            return Ok(None);
+        };
+        if !supports_low_res_start {
+            return Err(format!(
+                "{}: The selected model route does not support Low Res Start.",
+                self.model
+            ));
+        }
+        let wire = &bound.value;
+        wire.validate_bounds()
+            .map_err(|error| format!("{}: {}", self.model, error.detail))?;
+        if options.phases.as_ref().is_some_and(|b| !b.value.is_empty()) {
+            return Err(format!(
+                "{}: Low Res Start cannot be combined with multi-phase sampling (advanced.phases).",
+                self.model
+            ));
+        }
+        if !matches!(self.mode.as_str(), "text_to_image" | "image_generation") {
+            return Err(format!(
+                "{}: Low Res Start is only supported for text-to-image or ordinary single-source img2img, not mode '{}'.",
+                self.model, self.mode
+            ));
+        }
+        let has_source_asset_id = self
+            .source_asset_id
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        let has_reference_asset_id = self
+            .reference_asset_id
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        let has_authored_ip_adapter_repo = options.ip_adapter_repo.as_ref().is_some_and(|b| {
+            matches!(b.origin, Origin::Authored { .. }) && !b.value.trim().is_empty()
+        });
+        let plain_img2img_reference_asset = has_reference_asset_id
+            && sceneworks_options::low_res_start::route_admits_reference_asset_for_plain_img2img(
+                &self.model,
+                &self.model_manifest_entry,
+                has_source_asset_id,
+                has_authored_ip_adapter_repo,
+                self.advanced_f64("referenceStrength"),
+            );
+        let disallow_reference_asset_id = has_reference_asset_id && !plain_img2img_reference_asset;
+        let has_forbidden_conditioning = disallow_reference_asset_id
+            || !self.reference_asset_ids.is_empty()
+            || self
+                .mask_asset_id
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .character_id
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .character_look_id
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || options.poses.as_ref().is_some_and(|b| !b.value.is_empty())
+            || options
+                .control_image
+                .as_ref()
+                .is_some_and(|b| !b.value.trim().is_empty())
+            || options
+                .control_mode
+                .as_ref()
+                .is_some_and(|b| !b.value.trim().is_empty())
+            || options.control_weights.is_some()
+            || has_authored_ip_adapter_repo;
+        if has_forbidden_conditioning {
+            return Err(format!(
+                "{}: Low Res Start cannot be combined with pass-0 edit, reference, IP-Adapter, identity, or control conditioning.",
+                self.model
+            ));
+        }
+        let has_source = has_source_asset_id || plain_img2img_reference_asset;
+        let authored_strength = self.resolved_authored_img2img_strength()?;
+        let executed_steps =
+            sceneworks_options::low_res_start::executed_steps_after_img2img_strength(
+                resolved_steps,
+                has_source,
+                authored_strength,
+            );
+        if executed_steps < 2 || wire.k >= executed_steps {
+            return Err(format!(
+                "{}: advanced.lowResStart.k must satisfy 1 <= k < executed_steps (got k={}, executed_steps={executed_steps})",
+                self.model, wire.k
+            ));
+        }
+        let (eff_width, eff_height) = self.pid_effective_base_dimensions(pid_active);
+        sceneworks_options::low_res_start::quantize_low_res_dimensions(
+            eff_width,
+            eff_height,
+            wire.scale,
+            sceneworks_options::low_res_start::LOW_RES_START_QUANTUM,
+            sceneworks_options::low_res_start::LOW_RES_START_MIN_DIM,
+        )
+        .map_err(|error| format!("{}: {}", self.model, error.detail))?;
+        Ok(Some(gen_core::LowResStartSpec {
+            version: wire.version,
+            k: wire.k as usize,
+            scale: Some(wire.scale as f32),
+            estimate_source: gen_core::EstimateSource::EndpointEvaluation,
+        }))
+    }
+
+    /// Return the authored img2img strength normalized across `advanced.strength` (preferred) and
+    /// top-level `strength`, validated to `[0.0, 1.0]` without clamping (`SW-7220`).
+    pub fn resolved_authored_img2img_strength(&self) -> Result<Option<f64>, String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        if options.top_level_strength_malformed {
+            return Err(format!(
+                "{}: advanced.strength must be a finite number in [0.0, 1.0]",
+                self.model
+            ));
+        }
+        let Some(strength) = self.authored_advanced_f64("strength") else {
+            return Ok(None);
+        };
+        sceneworks_options::low_res_start::validate_img2img_strength_value(
+            strength,
+            "advanced.strength",
+        )
+        .map(Some)
+        .map_err(|error| format!("{}: {}", self.model, error.detail))
+    }
+
+    /// Whether bound portable auxiliary source paths (`portable_aux`) include both `pid_checkpoint`
+    /// and `pid_gemma` (`SW-7221`).
+    pub fn portable_aux_has_bound_pid(&self) -> bool {
+        self.portable_aux.path("pid_checkpoint").is_some()
+            && self.portable_aux.path("pid_gemma").is_some()
+    }
+
+    /// Effective base dimensions `(width, height)` for this request after PiD base reduction when
+    /// `usePid` is requested and PiD is effectively active (`pid_active`) on a PiD-eligible model
+    /// (`SW-7221`).
+    pub fn pid_effective_base_dimensions(&self, pid_active: bool) -> (u32, u32) {
+        let use_pid = pid_active
+            && sceneworks_options::low_res_start::pid_backbone_for(&self.model).is_some()
+            && self.advanced_bool("usePid").unwrap_or(false);
+        let tier = sceneworks_options::low_res_start::pid_output_tier_from_str(
+            self.advanced_text("pidTarget"),
+        );
+        sceneworks_options::low_res_start::pid_effective_dims(
+            self.width,
+            self.height,
+            use_pid,
+            tier,
+        )
+    }
+
+    /// Refuse active `advanced.lowResStart` on bespoke lanes (ControlNet, IP-Adapter, PuLID,
+    /// multi-phase, external ComfyUI, etc.) that cannot execute low-res generation.
+    pub fn reject_low_res_start(&self, lane_label: &str) -> Result<(), String> {
+        if self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .low_res_start
+            .is_some()
+        {
+            return Err(format!(
+                "{}: Low Res Start (advanced.lowResStart) is not supported on the {lane_label} lane",
+                self.model
+            ));
+        }
+        Ok(())
+    }
+
+    /// Return the resolved `advanced.chainedDenoisePasses` wire config when bound on this request.
+    pub fn resolved_chained_denoise_passes(
+        &self,
+    ) -> Option<sceneworks_options::chained_denoise_passes::ChainedDenoisePassesWireConfig> {
+        self.resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .chained_denoise_passes
+            .as_ref()
+            .map(|bound| bound.value.clone())
+    }
+
+    /// Lower validated `advanced.chainedDenoisePasses` directly into the engine's canonical
+    /// [`gen_core::ChainedDenoisePassesSpec`] without a parallel schema (`SW-7048`: `FEAT-2`,
+    /// `§6.15`, `OPT-6`).
+    pub fn resolved_chained_denoise_passes_spec(
+        &self,
+        supports_chained_denoise_passes: bool,
+    ) -> Result<Option<gen_core::ChainedDenoisePassesSpec>, String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        let Some(bound) = options.chained_denoise_passes.as_ref() else {
+            return Ok(None);
+        };
+        if !supports_chained_denoise_passes {
+            return Err(format!(
+                "{}: The selected model route does not support chained denoise passes.",
+                self.model
+            ));
+        }
+        if options.phases.as_ref().is_some_and(|b| !b.value.is_empty()) {
+            return Err(format!(
+                "{}: Chained denoise passes cannot be combined with multi-phase sampling (advanced.phases).",
+                self.model
+            ));
+        }
+        bound
+            .value
+            .validate_structure()
+            .map_err(|error| format!("{}: {}", self.model, error.detail))?;
+        let raw = serde_json::to_value(&bound.value).map_err(|error| {
+            format!("{}: invalid chainedDenoisePasses wire: {error}", self.model)
+        })?;
+        let spec: gen_core::ChainedDenoisePassesSpec =
+            serde_json::from_value(raw).map_err(|error| {
+                format!("{}: invalid chainedDenoisePasses spec: {error}", self.model)
+            })?;
+        spec.validate_structure(&self.model)
+            .map_err(|error| error.to_string())?;
+        Ok(Some(spec))
+    }
+
+    /// Resolve `advanced.cfgZeroStar` against route capability (`features.cfg_zero_star`),
+    /// failing closed when enabled on an unsupported route or combined with `advanced.phases`.
+    pub fn resolved_cfg_zero_star(&self, supports_cfg_zero_star: bool) -> Result<bool, String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        let enabled = options
+            .cfg_zero_star
+            .as_ref()
+            .is_some_and(|bound| bound.value);
+        if !enabled {
+            return Ok(false);
+        }
+        if !supports_cfg_zero_star {
+            return Err(format!(
+                "{}: The selected model route does not support CFG-Zero* guidance (advanced.cfgZeroStar).",
+                self.model
+            ));
+        }
+        if options.phases.as_ref().is_some_and(|b| !b.value.is_empty()) {
+            return Err(format!(
+                "{}: CFG-Zero* guidance (advanced.cfgZeroStar) cannot be combined with multi-phase sampling (advanced.phases).",
+                self.model
+            ));
+        }
+        Ok(true)
+    }
+
+    /// Refuse active `advanced.chainedDenoisePasses` (and `advanced.cfgZeroStar`) on bespoke lanes
+    /// that do not run the shared pass runner.
+    pub fn reject_chained_denoise_passes(&self, lane_label: &str) -> Result<(), String> {
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        if options.chained_denoise_passes.is_some() {
+            return Err(format!(
+                "{}: Chained denoise passes (advanced.chainedDenoisePasses) is not supported on the {lane_label} lane",
+                self.model
+            ));
+        }
+        if options.cfg_zero_star.as_ref().is_some_and(|b| b.value) {
+            return Err(format!(
+                "{}: CFG-Zero* guidance (advanced.cfgZeroStar) is not supported on the {lane_label} lane",
+                self.model
+            ));
+        }
+        Ok(())
+    }
+
+    /// Legacy authoring/persistence reader. Execution uses [`Self::resolved_quant_bits`].
+    /// Explicit quantization bits (or the verified portable binding's frozen tier), before
+    /// model-specific defaults or tier validation.
     pub fn quant_bits(&self) -> Option<i64> {
-        crate::payload_util::optional_i64(&self.advanced, "mlxQuantize")
+        crate::payload_util::request_quant_bits(&self.advanced)
+    }
+
+    /// Precision for native execution, including the verified portable tier only when the
+    /// caller left `mlxQuantize` absent. Authored null deliberately suppresses that fallback.
+    pub fn resolved_quant_bits(&self) -> Option<i64> {
+        if crate::source_precision::SourcePrecision::for_entry(&self.model_manifest_entry).is_some()
+        {
+            return None;
+        }
+        let options = self
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved");
+        crate::payload_util::request_quant_bits_typed(
+            options.mlx_quantize.as_ref(),
+            self.portable_aux.bound_tier(),
+        )
+    }
+
+    /// Probe one exact artifact tier without rewriting the authored request or its verified
+    /// source binding. The probe is transient and cannot be persisted as user intent.
+    pub fn with_probe_quant_bits(&self, bits: i64) -> Self {
+        let mut probe = self.clone();
+        probe
+            .resolved_advanced
+            .as_mut()
+            .expect("image options must be resolved")
+            .mlx_quantize = Some(Bound {
+            value: Some(bits),
+            origin: crate::resolved_options::Origin::Internal("artifact tier probe"),
+        });
+        probe
     }
 
     /// The prompt image `index` of this job rendered: `prompt` for an ordinary request, and
@@ -196,7 +1502,7 @@ impl ImageRequest {
         } else {
             // MOSS repeats each prompt's images together (prompt-major); other providers use
             // the historical prompt-minor convention.
-            let prompt_index = if crate::moss_image::is_moss(&self.model) {
+            let prompt_index = if crate::moss_image::is_moss(self.policy_model()) {
                 index / self.count.max(1) as usize
             } else {
                 index % self.prompts.len()
@@ -208,17 +1514,16 @@ impl ImageRequest {
     /// The images this request produces: `count`, or `prompts × count` for a native prompt batch.
     pub fn image_count(&self) -> u32 {
         let embedding_batch =
-            if crate::moss_image::is_moss(&self.model) && self.mode == "edit_image" {
-                self.advanced
-                    .get(crate::moss_image_advanced::KEY)
-                    .and_then(|v| v.get("positive"))
-                    .and_then(|v| v.get("values"))
-                    .and_then(|v| v.get("metadata"))
-                    .and_then(|v| v.get("shape"))
-                    .and_then(|v| v.get(0))
-                    .and_then(Value::as_u64)
-                    .filter(|n| *n <= 8)
-                    .unwrap_or(1) as usize
+            if crate::moss_image::is_moss(self.policy_model()) && self.mode == "edit_image" {
+                self.resolved_advanced
+                    .as_ref()
+                    .and_then(|options| options.moss_image_advanced.as_ref())
+                    .and_then(|bound| bound.value.positive.as_ref())
+                    .and_then(|positive| positive.values.metadata.as_ref())
+                    .and_then(|metadata| metadata.shape.first())
+                    .copied()
+                    .filter(|count| *count <= 8)
+                    .unwrap_or(1)
             } else {
                 1
             };
@@ -231,12 +1536,24 @@ impl ImageRequest {
     /// missing fields fall back to the Python defaults and `project_id` may be empty
     /// — the caller validates it is present (the worker rejects an empty project id).
     pub fn from_payload(payload: &JsonObject) -> Self {
+        Self::from_payload_internal(payload, true)
+    }
+
+    fn from_payload_internal(payload: &JsonObject, parse_flux3: bool) -> Self {
         // Hoisted above the struct literal because the geometry now depends on it — the same shape
         // `VideoRequest::from_payload` uses, and the reason the field is read here rather than in
         // field order below.
         let model_manifest_entry = object_or_empty(payload, "modelManifestEntry");
         let (default_width, default_height) = default_resolution(&model_manifest_entry)
             .unwrap_or((DEFAULT_DIMENSION, DEFAULT_DIMENSION));
+        let (default_width, default_height) = if payload.get("model").and_then(Value::as_str)
+            == Some(ideogram46::ID)
+            && ideogram46::reference_ids(payload).is_ok_and(|ids| !ids.is_empty())
+        {
+            (0, 0)
+        } else {
+            (default_width, default_height)
+        };
         let default_count = default_count(&model_manifest_entry).unwrap_or(DEFAULT_COUNT);
         Self {
             project_id: string_or(payload, "projectId", ""),
@@ -268,16 +1585,19 @@ impl ImageRequest {
             source_asset_id: optional_id(payload, "sourceAssetId"),
             reference_asset_id: optional_id(payload, "referenceAssetId"),
             reference_asset_ids: string_list(payload, "referenceAssetIds"),
-            flux3_reference_request: flux3::is_model(&nonempty_string_or(
-                payload,
-                "model",
-                DEFAULT_MODEL,
-            ))
+            ref_mod_ids: crate::refmod::payload_ref_mod_selections(payload),
+            ref_mod_ids_error: crate::refmod::ref_mod_ids_payload_error(payload),
+            ref_mod_composition: crate::refmod::payload_ref_mod_composition(payload),
+            flux3_reference_request: (parse_flux3
+                && flux3::is_model(&nonempty_string_or(payload, "model", DEFAULT_MODEL)))
             .then(|| flux3::parse(payload)),
             mask_asset_id: optional_id(payload, "maskAssetId"),
             fit_mode: normalize_fit_mode(payload.get("fitMode").and_then(Value::as_str)),
             model_manifest_entry,
+            variant: optional_id(payload, "variant"),
             advanced: object_or_empty(payload, "advanced"),
+            resolved_advanced: None,
+            portable_aux: Default::default(),
             upscale: parse_upscale(payload),
             hires_fix: parse_hires_fix(payload),
         }
@@ -328,6 +1648,10 @@ pub fn hires_fix_request_error(request: &ImageRequest, family: &str) -> Option<S
             "Hires.fix and the post-generation Upscale option are mutually exclusive.".to_owned(),
         );
     }
+    let options = request
+        .resolved_advanced
+        .as_ref()
+        .expect("Hires.fix execution options must be resolved");
     let advertises_img2img = request
         .model_manifest_entry
         .get("ui")
@@ -346,46 +1670,37 @@ pub fn hires_fix_request_error(request: &ImageRequest, family: &str) -> Option<S
         || request.mask_asset_id.is_some()
         || request.character_id.is_some()
         || request.character_look_id.is_some()
-        || request
-            .advanced
-            .get("poses")
-            .and_then(Value::as_array)
-            .is_some_and(|poses| !poses.is_empty())
-        || request
-            .advanced
-            .get("controlImage")
-            .and_then(Value::as_str)
-            .is_some_and(|id| !id.trim().is_empty());
+        || options
+            .poses
+            .as_ref()
+            .is_some_and(|poses| !poses.value.is_empty())
+        || options
+            .control_image
+            .as_ref()
+            .is_some_and(|id| !id.value.trim().is_empty());
     if has_edit_or_control_input {
         return Some(
             "Hires.fix cannot be combined with image-edit, reference, character, mask, or strict-control inputs."
                 .to_owned(),
         );
     }
-    if request
-        .advanced
-        .get("usePid")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+    if options.use_pid.as_ref().is_some_and(|value| value.value) {
         return Some("Hires.fix and PiD super-resolution are mutually exclusive.".to_owned());
     }
-    if request
-        .advanced
-        .get("phases")
-        .and_then(Value::as_array)
-        .is_some_and(|phases| !phases.is_empty())
+    if options
+        .phases
+        .as_ref()
+        .is_some_and(|phases| !phases.value.is_empty())
     {
         return Some("Hires.fix cannot be combined with multi-phase sampling.".to_owned());
     }
-    let acceleration_sampler = request
-        .advanced
-        .get("sampler")
-        .and_then(Value::as_str)
-        .map(str::trim)
+    let acceleration_sampler = options
+        .sampler
+        .as_ref()
+        .map(|sampler| sampler.value.trim())
         .map(str::to_ascii_lowercase)
         .is_some_and(|sampler| matches!(sampler.as_str(), "lightning" | "lcm" | "hyper"));
-    if request.model == "realvisxl_lightning" || acceleration_sampler {
+    if !model_supports_hires_fix(request) || acceleration_sampler {
         return Some(
             "Hires.fix is not supported by Lightning, LCM, or Hyper acceleration samplers because they do not accept the required img2img second pass."
                 .to_owned(),
@@ -403,11 +1718,20 @@ pub fn hires_fix_request_error(request: &ImageRequest, family: &str) -> Option<S
     None
 }
 
-/// The post-first-pass target side: `dimension × upscale_by`, rounded. Shared by the enqueue
-/// gate above and the worker's HiresFixPlan.
-pub fn hires_fix_target_dimension(dimension: u32, upscale_by: f32) -> u32 {
-    (dimension as f64 * upscale_by as f64).round() as u32
+/// The checkpoint's `image.supportsHiresFix` product fact (absent means true). A builtin reads it
+/// from its compiled typed spec, which author choices cannot change, so overriding the model's
+/// defaults in `user.models.jsonc` can never re-enable a pass the checkpoint cannot run. Any other
+/// model reads the manifest entry the request carries.
+fn model_supports_hires_fix(request: &ImageRequest) -> bool {
+    match crate::registry::builtin_model_spec(&request.model) {
+        Some(spec) => spec.product.supports_hires_fix(),
+        None => crate::registry::supports_hires_fix(request.model_manifest_entry.get("image")),
+    }
 }
+
+/// The post-first-pass target side: `dimension × upscale_by`, rounded. Shared by the enqueue
+/// gate above and the worker's Hires.fix multi-pass refinement contract.
+pub use sceneworks_options::image_request::hires_fix_target_dimension;
 
 pub(crate) fn normalize_fit_mode(value: Option<&str>) -> String {
     let normalized = value
@@ -427,278 +1751,54 @@ pub(crate) fn normalize_fit_mode(value: Option<&str>) -> String {
 /// why the order is semantic rather than bookkeeping.
 pub use crate::jobs_store::qwen_image_2_1_reference_ids as ordered_image_reference_ids;
 
-/// The family-specific flattened list. FLUX.3 retains duplicate slots and refuses masks; the
-/// historical Qwen helper deliberately deduplicates and treats a mask as an ordinary reference.
-/// These policies must not be shared merely because both engines consume an ordered list.
-pub fn ordered_image_reference_ids_for_model(
-    model: &str,
-    payload: &JsonObject,
-) -> Option<Vec<String>> {
-    if flux3::is_model(model) {
-        flux3::reference_ids(payload).ok()
-    } else {
-        ordered_image_reference_ids(payload)
-    }
-}
+pub use sceneworks_options::image_request::{
+    ordered_image_reference_error, ordered_image_reference_ids_for_model,
+};
 
-/// Reject an `edit_image` / `character_image` request for a model whose route is ONE ordered
-/// conditioning list, or `None` when the request is admissible (sc-24110).
-///
-/// The SHAPE half only. **Counting is not done here** — the cap lives in
-/// `limits.maxReferenceAssets` and is enforced once, by
-/// [`crate::image_limits::image_reference_limit_error`], so there is exactly one place that knows
-/// what the ceiling is. What is left is everything else an ordered list can be wrong about:
-///
-///   1. **no references at all.** The conditioned modes ARE the conditioning call; with nothing to
-///      condition on there is no request to make. A 400 rather than a silent fall-back to
-///      text-to-image, which would render something the caller did not ask for.
-///   2. **a per-reference strength.** Upstream's condition images carry no strength and the engine
-///      refuses anything but unset-or-1.0; this says so at enqueue in the engine's own terms.
-///   3. **a malformed carrier**, which fails closed.
-///
-/// `None` for every model that declares no `limits.maxReferenceAssets` — the same declaration that
-/// arms the cap arms this, so the two halves can never be armed separately and the image models
-/// neither story touches are byte-for-byte unchanged.
-///
-/// Per-reference GEOMETRY and FORMAT are not judged here either — that needs the asset store, so it
-/// lives beside the call site (`apps/rust-api`'s `validate_ordered_image_references`).
-pub fn ordered_image_reference_error(
-    model: &str,
-    payload: &JsonObject,
-    model_manifest_entry: &JsonObject,
-) -> Option<String> {
-    if flux3::is_model(model) {
-        return flux3::parse(payload).err();
-    }
-    if payload
-        .get("advanced")
-        .and_then(Value::as_object)
-        .is_some_and(|advanced| {
-            ["flux3_layout", "flux3_reference_ids"]
-                .iter()
-                .any(|key| advanced.get(*key).is_some_and(|value| !value.is_null()))
-        })
-    {
-        return Some(format!("{model}: FLUX.3 layout and attachment-instance controls are unsupported; remove them or select FLUX.3."));
-    }
-    let cap = crate::image_limits::image_max_reference_assets(model_manifest_entry)?;
-    let mode = payload.get("mode").and_then(Value::as_str).unwrap_or("");
-    // sc-24114: `image_to_image` is the declared single-reference face of the same call, so it is
-    // a CONDITIONED mode exactly like the edit modes (it needs at least one reference).
-    let conditioned_mode = matches!(mode, "edit_image" | "character_image" | "image_to_image");
-    let Some(ids) = ordered_image_reference_ids(payload) else {
-        return Some(format!(
-            "{model}: one of sourceAssetId / maskAssetId / referenceAssetId / referenceAssetIds is \
-             malformed — each must be a non-blank asset id string, and referenceAssetIds must be an \
-             array of them."
-        ));
-    };
-    if ids.is_empty() {
-        if !conditioned_mode {
-            // A plain text-to-image request: nothing to condition on, nothing to judge.
-            return None;
-        }
-        return Some(format!(
-            "{model} conditions on an ordered list of 1 to {cap} reference images, but this \
-             {mode} request supplies none. Add at least one reference, or send a text-to-image \
-             request instead."
-        ));
-    }
-    // A non-empty list IS the conditioning call whatever the mode says (the router claims it
-    // mode-independently), so a strength is refused on every mode that carries references.
-    ordered_image_reference_strength_error(model, payload)
-}
+pub use sceneworks_options::image_request::{
+    flux3_requested_tier, requests_fp8r_tier, Flux3Tier, FLUX3_PRECISION_CARRIERS,
+    FLUX3_TIERED_MODEL_IDS, FP8R_QUANT_TIER,
+};
 
-/// The strength half of [`ordered_image_reference_error`], split out so the four carriers the UI
-/// and the API have historically used for this one quantity are read in one place.
-///
-/// The refusal carries the ENGINE's reason, not a SceneWorks-flavored restatement of it: a
-/// condition image on this route is composed at full weight because upstream's pipeline has no
-/// strength input at all — there is nothing to turn down. A value of exactly 1.0 is accepted (it is
-/// what "full weight" spells), and so is an absent one.
-fn ordered_image_reference_strength_error(model: &str, payload: &JsonObject) -> Option<String> {
-    let advanced = payload.get("advanced").and_then(Value::as_object);
-    for key in ["strength", "referenceStrength"] {
-        let Some(value) = payload
-            .get(key)
-            .or_else(|| advanced.and_then(|advanced| advanced.get(key)))
-            .filter(|value| !value.is_null())
-        else {
-            continue;
-        };
-        let Some(strength) = value.as_f64() else {
-            return Some(format!("{model}: `{key}` must be a number, or absent."));
-        };
-        if (strength - 1.0).abs() > f64::EPSILON {
-            return Some(format!(
-                "{model} conditions on a reference at full weight — upstream's condition images \
-                 have no strength, so `{key}: {strength}` has nothing to apply to. Drop the field \
-                 (or send 1.0)."
-            ));
-        }
-    }
-    None
-}
+pub use sceneworks_options::image_request::{
+    is_w4a8_tier, requests_w4a8_tier, w4a8_tier_refusal, BLOCK_STREAMING_RUNG, W4A8_QUANT_TIER,
+    W4A8_TIER_MODEL_ID,
+};
 
-/// The `advanced.quantTier` label of the publisher FP8 rowwise package (sc-26241): the inference
-/// `Quant::Fp8Rowwise` tier, wire key `fp8r`. It is a tier IDENTITY, never a point on the
-/// `mlxQuantize` bits ladder — aliasing it to q8 would load different numerics than the request
-/// named.
-pub const FP8R_QUANT_TIER: &str = "fp8r";
-
-/// The image models whose precision is one of the [`Flux3Tier`] packages (sc-26241). FLUX 3 Image
-/// Klein (distilled) is the only catalog FLUX 3 model; it is also the only model that ships a
-/// publisher FP8R package, so `quantTier: "fp8r"` anywhere else is refused rather than run at some
-/// other precision.
-pub const FLUX3_TIERED_MODEL_IDS: &[&str] = &["flux3_klein", "flux3_klein_base"];
-
-/// The `advanced` keys that select a FLUX 3 precision. A consumer that judges the rest of the
-/// request surface strips exactly these once [`flux3_requested_tier`] has accepted them.
-pub const FLUX3_PRECISION_CARRIERS: &[&str] =
-    &["quantTier", "mlxQuantize", "mlxQuantizeExplicit", "convRot"];
-
-/// One FLUX 3 Image Klein weight package (sc-26241). Every tier is a DIFFERENT artifact, never a
-/// load-time transform of another:
-///
-/// * `bf16` — the dense package at the pinned snapshot root (both backends);
-/// * `q4` / `q8` — native packages converted on this machine from that dense package
-///   (`localDerivation`): Candle GGML Q4_1 / Q8_0 off-Mac, MLX affine W4/W8 (group 64) on macOS;
-/// * `fp8r` / `nvfp4` — the publisher packages at `variants/<tier>` inside the same snapshot, loaded
-///   as shipped by the Candle provider on CUDA hardware that clears their device floor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Flux3Tier {
-    Bf16,
-    Q4,
-    Q8,
-    Fp8Rowwise,
-    Nvfp4,
-}
-
-impl Flux3Tier {
-    pub const ALL: [Self; 5] = [
-        Self::Bf16,
-        Self::Q4,
-        Self::Q8,
-        Self::Fp8Rowwise,
-        Self::Nvfp4,
-    ];
-
-    /// The tier key every consumer names it by (manifest `variant`, fit gate, telemetry).
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::Bf16 => "bf16",
-            Self::Q4 => "q4",
-            Self::Q8 => "q8",
-            Self::Fp8Rowwise => FP8R_QUANT_TIER,
-            Self::Nvfp4 => "nvfp4",
-        }
-    }
-
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|tier| tier.key() == key)
-    }
-
-    /// Whether the native MLX provider has this package (its descriptor advertises q4/q8 only).
-    pub const fn served_by_mlx(self) -> bool {
-        matches!(self, Self::Bf16 | Self::Q4 | Self::Q8)
-    }
-
-    /// Whether the native Candle provider has this package (q4/q8 on every build; fp8r/nvfp4 on
-    /// CUDA, gated per worker by [`Self::required_worker_capability`]).
-    pub const fn served_by_candle(self) -> bool {
-        true
-    }
-
-    /// The `mlxQuantize` bit width the recipe records, when the tier has an honest one.
-    pub const fn recipe_bits(self) -> Option<i64> {
-        match self {
-            Self::Q4 => Some(4),
-            Self::Q8 => Some(8),
-            Self::Bf16 | Self::Fp8Rowwise | Self::Nvfp4 => None,
-        }
-    }
-
-    /// The device-floor marker a Candle worker must advertise to be handed this tier: FP8R needs
-    /// sm_89+ and NVFP4 sm_120+ (the inference `DitFormat::check_device` floors). `None` for the
-    /// tiers every Candle device runs.
-    pub const fn required_worker_capability(self) -> Option<&'static str> {
-        match self {
-            Self::Fp8Rowwise => Some(FP8R_QUANT_TIER),
-            Self::Nvfp4 => Some("flux3_nvfp4"),
-            Self::Bf16 | Self::Q4 | Self::Q8 => None,
-        }
-    }
-
-    /// A publisher package shipped inside the pinned snapshot at `variants/<key>`.
-    pub const fn is_publisher_variant(self) -> bool {
-        matches!(self, Self::Fp8Rowwise | Self::Nvfp4)
-    }
-
-    /// A package converted locally from the dense one (a `localDerivation` catalog row).
-    pub const fn is_local_derivation(self) -> bool {
-        matches!(self, Self::Q4 | Self::Q8)
-    }
-}
-
-/// Whether `advanced.quantTier` names the FP8R tier (trimmed, ASCII case-insensitive — the same
-/// normalization every other named-tier reader applies).
-pub fn requests_fp8r_tier(advanced: &JsonObject) -> bool {
-    advanced
-        .get("quantTier")
-        .and_then(Value::as_str)
-        .is_some_and(|tier| tier.trim().eq_ignore_ascii_case(FP8R_QUANT_TIER))
-}
-
-/// The FLUX 3 package a request's precision carriers name. Both public spellings are accepted —
-/// the named `quantTier` and the studio's `mlxQuantize` bit width (`0` dense, `4`, `8`) — and they
-/// must agree when both are present. Absent carriers mean the dense `bf16` package, never the
-/// app-wide `q8` default: a FLUX 3 tier is an installed artifact the request chooses.
-pub fn flux3_requested_tier(advanced: &JsonObject) -> Result<Flux3Tier, String> {
-    let named = match advanced.get("quantTier") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(tier)) if tier.trim().is_empty() => None,
-        Some(Value::String(tier)) => {
-            let key = tier.trim().to_ascii_lowercase();
-            Some(match key.as_str() {
-                "dense" => Flux3Tier::Bf16,
+pub fn flux3_requested_tier_resolved(options: &ImageAdvanced) -> Result<Flux3Tier, String> {
+    let named = options
+        .quant_tier
+        .as_ref()
+        .map(|bound| bound.value.trim())
+        .filter(|tier| !tier.is_empty())
+        .map(|tier| {
+            let key = tier.to_ascii_lowercase();
+            match key.as_str() {
+                "dense" => Ok(Flux3Tier::Bf16),
                 other => Flux3Tier::from_key(other).ok_or_else(|| {
                     format!(
                         "advanced.quantTier {tier:?} is not a FLUX 3 Image Klein package; the \
                          packages are bf16, q4, q8, fp8r and nvfp4"
                     )
-                })?,
-            })
-        }
-        Some(other) => {
-            return Err(format!(
-                "advanced.quantTier must be a tier name, not {other}"
-            ))
-        }
-    };
-    let bits = match advanced.get("mlxQuantize") {
-        None | Some(Value::Null) => None,
-        Some(value) => {
-            let bits = value
-                .as_i64()
-                .or_else(|| value.as_str()?.trim().parse().ok())
-                .ok_or_else(|| format!("advanced.mlxQuantize must be an integer, not {value}"))?;
-            Some(match bits {
-                bits if bits <= 0 => Flux3Tier::Bf16,
-                4 => Flux3Tier::Q4,
-                8 => Flux3Tier::Q8,
-                other => {
-                    return Err(format!(
-                        "advanced.mlxQuantize {other} is not a FLUX 3 Image Klein package; the bit \
-                         tiers are 0 (bf16), 4 and 8"
-                    ))
-                }
-            })
-        }
-    };
-    if advanced
-        .get("convRot")
-        .is_some_and(|convrot| !matches!(convrot, Value::Null | Value::Bool(false)))
-    {
+                }),
+            }
+        })
+        .transpose()?;
+    let bits = options
+        .mlx_quantize
+        .as_ref()
+        .and_then(|bound| bound.value)
+        .map(|bits| match bits {
+            bits if bits <= 0 => Ok(Flux3Tier::Bf16),
+            4 => Ok(Flux3Tier::Q4),
+            8 => Ok(Flux3Tier::Q8),
+            other => Err(format!(
+                "advanced.mlxQuantize {other} is not a FLUX 3 Image Klein package; the bit \
+                 tiers are 0 (bf16), 4 and 8"
+            )),
+        })
+        .transpose()?;
+    if options.conv_rot.as_ref().is_some_and(|bound| bound.value) {
         return Err("advanced.convRot is not a FLUX 3 Image Klein package".to_owned());
     }
     match (named, bits) {
@@ -714,28 +1814,42 @@ pub fn flux3_requested_tier(advanced: &JsonObject) -> Result<Flux3Tier, String> 
     }
 }
 
-/// The request-shape rule for named precision tiers, shared by the API (typed 400), routing (the
-/// candle gap wording) and the worker trust boundary (raw queue writes, stored jobs). `None` =
-/// acceptable; `Some(reason)` = refuse.
-///
-/// * A [`FLUX3_TIERED_MODEL_IDS`] model must name exactly one of its packages
-///   ([`flux3_requested_tier`]).
-/// * Only those models ship a publisher FP8R package.
-///
-/// Backend capability (MLX serves bf16/q4/q8; FP8R/NVFP4 need a CUDA worker past their device
-/// floor) is NOT judged here: routing owns which lane and worker may run the tier.
-pub fn image_quant_tier_refusal(model: &str, advanced: &JsonObject) -> Option<String> {
+pub use sceneworks_options::image_request::image_quant_tier_refusal;
+
+pub fn image_quant_tier_refusal_resolved(model: &str, options: &ImageAdvanced) -> Option<String> {
     if FLUX3_TIERED_MODEL_IDS.contains(&model) {
-        return flux3_requested_tier(advanced)
+        return flux3_requested_tier_resolved(options)
             .err()
             .map(|reason| format!("{model}: {reason}"));
     }
-    requests_fp8r_tier(advanced).then(|| {
-        format!(
-            "advanced.quantTier \"{FP8R_QUANT_TIER}\" selects a publisher FP8 rowwise package, and \
-             {model} ships none (only {FLUX3_TIERED_MODEL_IDS:?} do)"
-        )
-    })
+    // SW-6135: the W4A8 tier, judged by the same rule the raw API validation applies. The
+    // routing probe carries only precision fields, so pose and memory-rung shape stay with that
+    // validation and the worker's own load-time refusals.
+    if options
+        .quant_tier
+        .as_ref()
+        .is_some_and(|tier| is_w4a8_tier(&tier.value))
+    {
+        let has_bits = options
+            .mlx_quantize
+            .as_ref()
+            .is_some_and(|bound| bound.value.is_some());
+        let has_poses = options
+            .poses
+            .as_ref()
+            .is_some_and(|poses| !poses.value.is_empty());
+        return w4a8_tier_refusal(model, has_bits, has_poses, None);
+    }
+    options
+        .quant_tier
+        .as_ref()
+        .is_some_and(|tier| tier.value.trim().eq_ignore_ascii_case(FP8R_QUANT_TIER))
+        .then(|| {
+            format!(
+                "advanced.quantTier \"{FP8R_QUANT_TIER}\" selects a publisher FP8 rowwise package, and \
+                 {model} ships none (only {FLUX3_TIERED_MODEL_IDS:?} do)"
+            )
+        })
 }
 
 /// Refuse a FLUX 3 package absent from the authoritative catalog. Tier routing is a native
@@ -743,18 +1857,52 @@ pub fn image_quant_tier_refusal(model: &str, advanced: &JsonObject) -> Option<St
 /// borrow distilled conversion hashes or silently fall through to the default dense row.
 /// The API applies this after preset/model canonicalization; workers independently verify the
 /// selected package and its conversion pins before loading it.
+///
+/// `variant` is the job's top-level variant: like admission, it outranks the advanced carriers
+/// ([`ImageAdvanced::bind_variant`]).
 pub fn flux3_catalog_tier_refusal(
     model: &str,
+    variant: Option<&str>,
     advanced: &JsonObject,
     manifest: &Value,
 ) -> Option<String> {
     if !FLUX3_TIERED_MODEL_IDS.contains(&model) {
         return None;
     }
-    let tier = match flux3_requested_tier(advanced) {
+    let named = if variant.is_some_and(|tier| !tier.trim().is_empty()) {
+        let mut options = ImageAdvanced::default();
+        options.bind_variant(variant);
+        flux3_requested_tier_resolved(&options)
+    } else {
+        flux3_requested_tier(advanced)
+    };
+    let tier = match named {
         Ok(tier) => tier,
         Err(reason) => return Some(format!("{model}: {reason}")),
     };
+    flux3_catalog_tier_refusal_for_tier(model, tier, manifest)
+}
+
+pub fn flux3_catalog_tier_refusal_resolved(
+    model: &str,
+    options: &ImageAdvanced,
+    manifest: &Value,
+) -> Option<String> {
+    if !FLUX3_TIERED_MODEL_IDS.contains(&model) {
+        return None;
+    }
+    let tier = match flux3_requested_tier_resolved(options) {
+        Ok(tier) => tier,
+        Err(reason) => return Some(format!("{model}: {reason}")),
+    };
+    flux3_catalog_tier_refusal_for_tier(model, tier, manifest)
+}
+
+fn flux3_catalog_tier_refusal_for_tier(
+    model: &str,
+    tier: Flux3Tier,
+    manifest: &Value,
+) -> Option<String> {
     let declared =
         manifest
             .get("downloads")
@@ -787,6 +1935,472 @@ mod tests {
 
     fn payload(value: Value) -> JsonObject {
         value.as_object().cloned().unwrap()
+    }
+
+    /// Memory is priced at the images one engine call holds, not at how many the job asks for.
+    #[test]
+    fn execution_batch_counts_images_rendered_together() {
+        let batch = |value| ImageRequest::from_payload(&payload(value)).execution_batch();
+        assert_eq!(batch(json!({"projectId": "p", "count": 4})), 1);
+        assert_eq!(
+            batch(json!({"projectId": "p", "prompt": "a", "prompts": ["a", "b"], "count": 2})),
+            4
+        );
+        assert_eq!(
+            batch(json!({
+                "projectId": "p",
+                "count": 3,
+                "modelManifestEntry": {"image": {"nativeCountBatch": true}}
+            })),
+            3
+        );
+    }
+
+    /// SW-7166: execution keeps the AUTHORED top-level `variant` — the field admission ranks
+    /// first — even when the resolved payload does not carry it; blank is absent.
+    #[test]
+    fn a_resolved_request_keeps_the_authored_top_level_variant() {
+        let authored = payload(json!({"projectId": "p", "variant": " q4 "}));
+        let effective = payload(json!({"projectId": "p"}));
+        let request = ImageRequest::from_resolved(&authored, &effective).unwrap();
+        assert_eq!(request.variant.as_deref(), Some("q4"));
+        let blank = payload(json!({"projectId": "p", "variant": "  "}));
+        assert_eq!(
+            ImageRequest::from_resolved(&blank, &blank).unwrap().variant,
+            None
+        );
+    }
+
+    /// SW-7183: the execution request carries the tier admission selected
+    /// (`requested_runtime_variant`), so a loader reading `resolved_quant_bits` or the named
+    /// `quantTier` loads what admission priced: `variant` over `quantTier` over `mlxQuantize`.
+    #[test]
+    fn the_resolved_tier_is_the_one_admission_selects() {
+        use crate::model_artifacts::artifact_selection::requested_runtime_variant;
+        let bits_tier = |bits: Option<i64>| match bits {
+            Some(bits) if bits <= 0 => Some("bf16"),
+            Some(bits) if bits <= 4 => Some("q4"),
+            Some(_) => Some("q8"),
+            None => None,
+        };
+        // (payload, resolved bits, resolved named tier)
+        let cases = [
+            (
+                json!({"variant": "q4", "advanced": {"mlxQuantize": 8}}),
+                Some(4),
+                Some("q4"),
+            ),
+            (
+                json!({"variant": " Q8 ", "advanced": {"quantTier": "q4"}}),
+                Some(8),
+                Some("q8"),
+            ),
+            (
+                json!({"variant": "bf16", "advanced": {"mlxQuantize": null}}),
+                Some(0),
+                Some("bf16"),
+            ),
+            (
+                json!({"advanced": {"quantTier": "q4", "mlxQuantize": 8}}),
+                Some(4),
+                Some("q4"),
+            ),
+            (
+                json!({"advanced": {"quantTier": "q8"}}),
+                Some(8),
+                Some("q8"),
+            ),
+            (json!({"advanced": {"mlxQuantize": 16}}), Some(0), None),
+            (json!({"advanced": {"mlxQuantize": 6}}), Some(6), None),
+            (
+                json!({"variant": "nvfp4", "advanced": {"mlxQuantize": null}}),
+                None,
+                Some("nvfp4"),
+            ),
+            (
+                json!({"advanced": {"quantTier": "nvfp4"}}),
+                None,
+                Some("nvfp4"),
+            ),
+            (json!({}), None, None),
+        ];
+        for (fields, bits, named) in cases {
+            let mut value = json!({"projectId": "p", "model": "sdxl"});
+            for (key, field) in fields.as_object().unwrap() {
+                value[key] = field.clone();
+            }
+            let payload = payload(value);
+            let request = ImageRequest::from_resolved(&payload, &payload).unwrap();
+            assert_eq!(request.resolved_quant_bits(), bits, "{fields}");
+            assert_eq!(request.advanced_text("quantTier"), named, "{fields}");
+            let admitted = requested_runtime_variant(&payload);
+            let loaded = named.filter(|tier| *tier == "nvfp4").or(bits_tier(bits));
+            assert_eq!(loaded, admitted.as_deref(), "{fields}");
+            // The caller's authored options are kept as written.
+            assert_eq!(request.advanced, object_or_empty(&payload, "advanced"));
+        }
+
+        // FLUX 3 Klein reads the variant through its own package resolver, and still refuses an
+        // advanced.quantTier / advanced.mlxQuantize pair that names two packages.
+        let flux3 = |fields: Value| {
+            let mut value = json!({"projectId": "p", "model": "flux3_klein"});
+            for (key, field) in fields.as_object().unwrap() {
+                value[key] = field.clone();
+            }
+            let payload = payload(value);
+            ImageRequest::from_resolved(&payload, &payload)
+                .unwrap()
+                .resolved_flux3_tier()
+        };
+        assert_eq!(flux3(json!({"variant": "q4"})), Ok(Flux3Tier::Q4));
+        assert_eq!(
+            flux3(json!({"variant": "q8", "advanced": {"quantTier": "fp8r"}})),
+            Ok(Flux3Tier::Q8)
+        );
+        assert!(flux3(json!({"advanced": {"quantTier": "q4", "mlxQuantize": 8}})).is_err());
+    }
+
+    /// SW-7184: the two tier carriers admission and the loaders used to read differently. A
+    /// top-level `variant` decides ConvRot (`int8-convrot` on, any other variant off), and the
+    /// legacy `advanced.quant` names the tier in `quantTier`'s slot, so the loaders' `convRot`
+    /// flag and named tier are the ones admission (`requested_runtime_variant`) priced.
+    #[test]
+    fn convrot_variant_and_legacy_quant_bind_the_tier_admission_selects() {
+        use crate::model_artifacts::artifact_selection::requested_runtime_variant;
+        use crate::resolved_options::RouteOptionFacts;
+        let imported = json!({
+            "id": "imported_krea", "type": "image", "family": "krea_2",
+            "importSourceShape": "transformer_file"
+        });
+        let bind = |fields: Value| {
+            let mut value = json!({"projectId": "p", "model": "krea_2_turbo"});
+            for (key, field) in fields.as_object().unwrap() {
+                value[key] = field.clone();
+            }
+            let payload = payload(value);
+            let request = ImageRequest::from_resolved(&payload, &payload).unwrap();
+            (payload, request)
+        };
+        // (payload, admitted tier, loaded convRot, loaded named tier, loaded bits)
+        let cases = [
+            (
+                json!({"variant": "int8-convrot"}),
+                Some("int8-convrot"),
+                Some(true),
+                Some("int8-convrot"),
+                None,
+            ),
+            (
+                json!({"variant": "INT8-ConvRot", "advanced": {"convRot": false, "mlxQuantize": 8}}),
+                Some("int8-convrot"),
+                Some(true),
+                Some("int8-convrot"),
+                None,
+            ),
+            (
+                json!({"variant": "q8", "advanced": {"convRot": true}}),
+                Some("q8"),
+                Some(false),
+                Some("q8"),
+                Some(8),
+            ),
+            (
+                json!({"advanced": {"convRot": true}}),
+                None,
+                Some(true),
+                None,
+                None,
+            ),
+            (
+                json!({"advanced": {"quant": "q8", "mlxQuantize": 4}, "modelManifestEntry": imported.clone()}),
+                Some("q8"),
+                None,
+                Some("q8"),
+                Some(8),
+            ),
+            (
+                json!({"advanced": {"quantTier": "q4", "quant": "q8"}, "modelManifestEntry": imported.clone()}),
+                Some("q4"),
+                None,
+                Some("q4"),
+                Some(4),
+            ),
+            (
+                json!({"advanced": {"quant": "nvfp4"}, "modelManifestEntry": imported.clone()}),
+                Some("nvfp4"),
+                None,
+                Some("nvfp4"),
+                None,
+            ),
+            // No builtin loader honors `quant`, so neither does admission there.
+            (
+                json!({"advanced": {"quant": "q8", "mlxQuantize": 4}}),
+                Some("q4"),
+                None,
+                None,
+                Some(4),
+            ),
+        ];
+        for (fields, admitted, conv_rot, named, bits) in cases {
+            let (payload, request) = bind(fields.clone());
+            let facts = RouteOptionFacts::from_payload_syntax(&payload);
+            assert_eq!(
+                requested_runtime_variant(&payload).as_deref(),
+                admitted,
+                "{fields}"
+            );
+            assert_eq!(request.advanced_bool("convRot"), conv_rot, "{fields}");
+            assert_eq!(
+                facts.conv_rot_selected(),
+                conv_rot == Some(true),
+                "{fields}: admission's ConvRot choice"
+            );
+            assert_eq!(request.advanced_text("quantTier"), named, "{fields}");
+            assert_eq!(request.resolved_quant_bits(), bits, "{fields}");
+        }
+    }
+
+    #[test]
+    fn resolved_image_options_preserve_effective_values_and_authored_origin() {
+        let authored = payload(json!({
+            "projectId": "p",
+            "advanced": {"steps": "8", "timestepShift": "2.5", "enhancePrompt": true}
+        }));
+        let effective = payload(json!({
+            "projectId": "p",
+            "advanced": {"steps": 8, "schedulerShift": 2.5, "enhancePrompt": true, "decoder": "native"}
+        }));
+        let request = ImageRequest::from_resolved(&authored, &effective).unwrap();
+        assert_eq!(request.advanced.get("steps"), Some(&json!("8")));
+        assert_eq!(request.advanced_i64("steps"), Some(8));
+        assert_eq!(request.advanced_f64("timestepShift"), Some(2.5));
+        assert_eq!(request.advanced_bool("enhancePrompt"), Some(true));
+        assert_eq!(request.advanced_text("decoder"), Some("native"));
+        assert_eq!(
+            request.effective_advanced_wire(),
+            effective
+                .get("advanced")
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .clone()
+        );
+        let options = request.resolved_advanced.unwrap();
+        assert_eq!(
+            options.scheduler_shift.unwrap().origin,
+            crate::resolved_options::Origin::Authored {
+                spelling: "timestepShift"
+            }
+        );
+        assert!(matches!(
+            options.decoder.unwrap().origin,
+            crate::resolved_options::Origin::Default(_)
+        ));
+    }
+
+    #[test]
+    fn resolved_image_options_reject_noncanonical_effective_numbers() {
+        let payload = payload(json!({"advanced": {"steps": "8"}}));
+        assert!(matches!(
+            ImageRequest::from_resolved(&payload, &payload),
+            Err(BindingError::InvalidEffectiveValue { .. })
+        ));
+    }
+
+    #[test]
+    fn resolved_image_options_preserve_explicit_null_quantization() {
+        let authored = payload(json!({"advanced": {"mlxQuantize": null}}));
+        let request = ImageRequest::from_resolved(&authored, &authored).unwrap();
+        assert_eq!(request.advanced_i64("mlxQuantize"), None);
+        assert_eq!(request.resolved_quant_bits(), None);
+        assert_eq!(
+            request.effective_advanced_wire().get("mlxQuantize"),
+            Some(&Value::Null)
+        );
+        assert!(matches!(
+            request
+                .resolved_advanced
+                .unwrap()
+                .mlx_quantize
+                .unwrap()
+                .origin,
+            crate::resolved_options::Origin::Authored {
+                spelling: "mlxQuantize"
+            }
+        ));
+        let absent = payload(json!({"advanced": {}}));
+        assert!(ImageRequest::from_resolved(&absent, &absent)
+            .unwrap()
+            .resolved_advanced
+            .unwrap()
+            .mlx_quantize
+            .is_none());
+    }
+
+    #[test]
+    fn verified_bound_tier_fills_only_absent_quantization() {
+        let trusted = payload(json!({"advanced": {
+            "__portableFrozenSources": true,
+            "__portableBoundTier": "q4"
+        }}));
+        let portable_aux =
+            crate::portable_aux_bindings::PortableAuxBindings::from_trusted_dispatch(&trusted)
+                .unwrap();
+        let empty = payload(json!({"advanced": {}}));
+        let mut request = ImageRequest::from_resolved(&empty, &empty).unwrap();
+        request.portable_aux = portable_aux.clone();
+        assert_eq!(request.resolved_quant_bits(), Some(4));
+
+        let explicit = payload(json!({"advanced": {"mlxQuantize": 8}}));
+        let mut request = ImageRequest::from_resolved(&explicit, &explicit).unwrap();
+        request.portable_aux = portable_aux.clone();
+        assert_eq!(request.resolved_quant_bits(), Some(8));
+
+        let null = payload(json!({"advanced": {"mlxQuantize": null}}));
+        let mut request = ImageRequest::from_resolved(&null, &null).unwrap();
+        request.portable_aux = portable_aux;
+        assert_eq!(request.resolved_quant_bits(), None);
+    }
+
+    #[test]
+    fn artifact_probe_changes_only_typed_quantization() {
+        let payload = payload(json!({"advanced": {"mlxQuantize": null}}));
+        let request = ImageRequest::from_resolved(&payload, &payload).unwrap();
+        let probe = request.with_probe_quant_bits(4);
+        assert_eq!(probe.resolved_quant_bits(), Some(4));
+        assert_eq!(request.resolved_quant_bits(), None);
+        assert_eq!(probe.advanced, request.advanced);
+        assert_eq!(
+            probe.effective_advanced_wire().get("mlxQuantize"),
+            Some(&json!(4))
+        );
+        assert_eq!(
+            probe
+                .resolved_advanced
+                .unwrap()
+                .mlx_quantize
+                .unwrap()
+                .origin,
+            crate::resolved_options::Origin::Internal("artifact tier probe")
+        );
+    }
+
+    #[test]
+    fn typed_flux3_tier_preserves_named_bits_and_conflict() {
+        for (advanced, expected) in [
+            (json!({}), Ok(Flux3Tier::Bf16)),
+            (json!({"quantTier":"Q4"}), Ok(Flux3Tier::Q4)),
+            (json!({"mlxQuantize":8}), Ok(Flux3Tier::Q8)),
+            (
+                json!({"quantTier":"dense","mlxQuantize":0}),
+                Ok(Flux3Tier::Bf16),
+            ),
+            (json!({"quantTier":"q4","mlxQuantize":8}), Err(())),
+            (json!({"convRot":true}), Err(())),
+        ] {
+            let authored = payload(json!({"model": "flux3_klein", "advanced": advanced}));
+            let request = ImageRequest::from_resolved(&authored, &authored).unwrap();
+            assert_eq!(request.resolved_flux3_tier().map_err(|_| ()), expected);
+            assert_eq!(
+                request.resolved_flux3_tier(),
+                flux3_requested_tier(&request.advanced)
+            );
+        }
+    }
+
+    #[test]
+    fn flux3_reference_request_uses_bound_advanced_fields() {
+        let valid = payload(json!({
+            "model": "flux3_klein", "mode": "edit_image",
+            "referenceAssetId": "asset-a",
+            "advanced": {"flux3_reference_ids": ["slot-a"]}
+        }));
+        let request = ImageRequest::from_resolved(&valid, &valid).unwrap();
+        let references = request.flux3_reference_request.unwrap().unwrap();
+        assert_eq!(references.asset_ids, vec!["asset-a"]);
+        assert_eq!(references.reference_ids, Some(vec!["slot-a".to_owned()]));
+
+        let unsupported = payload(json!({
+            "model": "flux3_klein", "referenceAssetId": "asset-a",
+            "advanced": {"strength": 1.0}
+        }));
+        let request = ImageRequest::from_resolved(&unsupported, &unsupported).unwrap();
+        assert!(request
+            .flux3_reference_request
+            .unwrap()
+            .unwrap_err()
+            .contains("strength"));
+
+        let authored =
+            payload(json!({"model":"flux3_klein","referenceAssetId":"asset-a","advanced":{}}));
+        let effective = payload(
+            json!({"model":"flux3_klein","referenceAssetId":"asset-a","advanced":{"strength":0.5}}),
+        );
+        assert!(ImageRequest::from_resolved(&authored, &effective)
+            .unwrap()
+            .flux3_reference_request
+            .unwrap()
+            .is_ok());
+    }
+
+    #[test]
+    fn pid_checkpoint_binds_named_fields() {
+        let payload = payload(json!({"advanced": {"pidCheckpoint": {
+            "repo": "SceneWorks/pid-flux", "filename": "student.safetensors"
+        }}}));
+        let request = ImageRequest::from_resolved(&payload, &payload).unwrap();
+        let checkpoint = &request
+            .resolved_advanced
+            .unwrap()
+            .pid_checkpoint
+            .unwrap()
+            .value;
+        assert_eq!(checkpoint.repo.as_deref(), Some("SceneWorks/pid-flux"));
+        assert_eq!(checkpoint.filename.as_deref(), Some("student.safetensors"));
+    }
+
+    #[test]
+    fn control_weights_preserve_nested_shape_for_route_specific_checks() {
+        let payload = payload(json!({"advanced": {"controlWeights": {
+            "repo": 7, "filename": " ../escape ", "overlayId": " depth ",
+            "_catalogAuthorized": "yes", "revision": null
+        }}}));
+        let request = ImageRequest::from_resolved(&payload, &payload).unwrap();
+        let weights = &request
+            .resolved_advanced
+            .as_ref()
+            .unwrap()
+            .control_weights
+            .as_ref()
+            .unwrap()
+            .value;
+        assert!(weights.repo.is_invalid());
+        assert_eq!(weights.filename.valid_trimmed(), Some("../escape"));
+        assert_eq!(weights.overlay_id.valid_trimmed(), Some("depth"));
+        assert!(weights.catalog_authorized.is_invalid());
+        assert_eq!(weights.revision, ControlWeightField::Null);
+        assert_eq!(
+            request
+                .effective_advanced_wire()
+                .get("controlWeights")
+                .unwrap(),
+            &json!({"filename":" ../escape ","overlayId":" depth ","revision":null})
+        );
+    }
+
+    #[test]
+    fn moss_embedding_batch_count_uses_bound_metadata() {
+        let request = payload(json!({
+            "model": "moss_image_sft",
+            "mode": "edit_image",
+            "count": 2,
+            "advanced": {"mossImageAdvanced": {"positive": {"values": {
+                "assetId": "embedding-1", "sha256": "abc",
+                "metadata": {"dtype": "f32", "shape": [3, 64], "byteLength": 768, "sha256": "abc"}
+            }}}}
+        }));
+        let bound = ImageRequest::from_resolved(&request, &request).unwrap();
+        assert_eq!(bound.image_count(), 6);
     }
 
     #[test]
@@ -851,6 +2465,71 @@ mod tests {
             "projectId": "p", "hiresFix": "yes please"
         })));
         assert!(bad.hires_fix.is_disabled());
+    }
+
+    /// RealVisXL Lightning's Hires.fix exclusion is its typed `image.supportsHiresFix: false`
+    /// fact, which author choices cannot change: overriding its defaults (or trying to override
+    /// the fact itself) in user.models.jsonc still refuses Hires.fix, while a model without the
+    /// fact is unaffected.
+    #[test]
+    fn hires_fix_refusal_follows_the_immutable_supports_hires_fix_fact() {
+        let hires = |model: &str, entry: Value| {
+            let payload = payload(json!({
+                "projectId": "p",
+                "model": model,
+                "mode": "text_to_image",
+                "width": 1024,
+                "height": 1024,
+                "modelManifestEntry": entry,
+                "hiresFix": { "enabled": true, "upscaleBy": 1.5 }
+            }));
+            ImageRequest::from_resolved(&payload, &payload).unwrap()
+        };
+        let lightning = crate::registry::builtin_model_spec("realvisxl_lightning").unwrap();
+        assert!(!lightning.product.supports_hires_fix());
+        let user = json!({
+            "defaults": { "steps": 4 },
+            "image": { "supportsHiresFix": true },
+            "ui": { "label": "My Lightning" }
+        });
+        let projected = lightning.project(Some(&user));
+        assert_eq!(
+            projected["defaults"]["steps"],
+            json!(4),
+            "the author choice applies"
+        );
+        assert_eq!(
+            projected["image"]["supportsHiresFix"],
+            json!(false),
+            "an author choice cannot change the checkpoint fact"
+        );
+        let refusal = hires_fix_request_error(&hires("realvisxl_lightning", projected), "sdxl")
+            .expect("Hires.fix is refused for RealVisXL Lightning");
+        assert!(refusal.contains("Lightning"), "{refusal}");
+        // The builtin's compiled fact wins even over a carried entry that omits it.
+        assert!(
+            hires_fix_request_error(&hires("realvisxl_lightning", json!({})), "sdxl").is_some()
+        );
+
+        let realvisxl = crate::registry::builtin_model_spec("realvisxl").unwrap();
+        assert!(realvisxl.product.supports_hires_fix());
+        assert_eq!(
+            hires_fix_request_error(&hires("realvisxl", realvisxl.project(None)), "sdxl"),
+            None
+        );
+        // A non-builtin entry carries its own fact.
+        assert!(hires_fix_request_error(
+            &hires(
+                "user_sdxl",
+                json!({ "image": { "supportsHiresFix": false } })
+            ),
+            "sdxl"
+        )
+        .is_some());
+        assert_eq!(
+            hires_fix_request_error(&hires("user_sdxl", json!({})), "sdxl"),
+            None
+        );
     }
 
     #[test]
@@ -1080,13 +2759,16 @@ mod tests {
     fn flux3_catalog_requires_a_real_row_for_the_requested_package() {
         let advanced = |tier| payload(json!({"quantTier":tier}));
         let dense_only = json!({"downloads":[{"variant":"bf16","default":true}]});
-        assert!(
-            flux3_catalog_tier_refusal("flux3_klein_base", &advanced("bf16"), &dense_only)
-                .is_none()
-        );
+        assert!(flux3_catalog_tier_refusal(
+            "flux3_klein_base",
+            None,
+            &advanced("bf16"),
+            &dense_only
+        )
+        .is_none());
         for tier in ["q4", "q8"] {
             let reason =
-                flux3_catalog_tier_refusal("flux3_klein_base", &advanced(tier), &dense_only)
+                flux3_catalog_tier_refusal("flux3_klein_base", None, &advanced(tier), &dense_only)
                     .unwrap();
             assert!(
                 reason.contains(tier) && reason.contains("SHA-256") && !reason.contains("403"),
@@ -1094,30 +2776,82 @@ mod tests {
             );
             assert!(reason.contains("No dense fallback"), "{reason}");
             let malformed = json!({"downloads":[{"variant":tier,"localDerivation":{}}]});
-            assert!(
-                flux3_catalog_tier_refusal("flux3_klein_base", &advanced(tier), &malformed)
-                    .is_some()
-            );
+            assert!(flux3_catalog_tier_refusal(
+                "flux3_klein_base",
+                None,
+                &advanced(tier),
+                &malformed
+            )
+            .is_some());
             // SYNTHETIC pins test the shared path only, never production base weight evidence.
             let pinned = json!({"downloads":[{"variant":tier,"localDerivation":{
                 "fromVariant":"bf16","conversion":"fixture-only","weightsFile":"model.safetensors",
                 "weightsBytes":1,"weightsSha256":"a".repeat(64)
             }}]});
             assert!(
-                flux3_catalog_tier_refusal("flux3_klein_base", &advanced(tier), &pinned).is_none()
-            );
-        }
-        for tier in ["fp8r", "nvfp4"] {
-            assert!(
-                flux3_catalog_tier_refusal("flux3_klein_base", &advanced(tier), &dense_only)
-                    .is_some()
-            );
-            let declared = json!({"downloads":[{"variant":tier}]});
-            assert!(
-                flux3_catalog_tier_refusal("flux3_klein_base", &advanced(tier), &declared)
+                flux3_catalog_tier_refusal("flux3_klein_base", None, &advanced(tier), &pinned)
                     .is_none()
             );
         }
+        for tier in ["fp8r", "nvfp4"] {
+            assert!(flux3_catalog_tier_refusal(
+                "flux3_klein_base",
+                None,
+                &advanced(tier),
+                &dense_only
+            )
+            .is_some());
+            let declared = json!({"downloads":[{"variant":tier}]});
+            assert!(flux3_catalog_tier_refusal(
+                "flux3_klein_base",
+                None,
+                &advanced(tier),
+                &declared
+            )
+            .is_none());
+        }
+        // SW-7183: a top-level variant outranks the advanced carriers, as in admission.
+        let dense = payload(json!({"quantTier": "bf16", "mlxQuantize": 0}));
+        assert!(
+            flux3_catalog_tier_refusal("flux3_klein_base", Some("q4"), &dense, &dense_only)
+                .is_some_and(|reason| reason.contains("q4"))
+        );
+        assert!(
+            flux3_catalog_tier_refusal("flux3_klein_base", Some(" "), &dense, &dense_only)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn resolved_w4a8_refusal_matches_the_raw_request_rule() {
+        let resolve = |model: &str, fields: Value| {
+            let payload = payload(json!({"projectId": "p", "model": model, "advanced": fields}));
+            let request = ImageRequest::from_resolved(&payload, &payload).unwrap();
+            image_quant_tier_refusal_resolved(model, request.resolved_advanced.as_ref().unwrap())
+        };
+        assert_eq!(resolve("krea_2_turbo", json!({"quantTier": "w4a8"})), None);
+        assert!(resolve(
+            "krea_2_turbo",
+            json!({"quantTier": "w4a8", "mlxQuantize": 8})
+        )
+        .unwrap()
+        .contains("requantized"));
+        assert!(resolve("z_image", json!({"quantTier": "w4a8"}))
+            .unwrap()
+            .contains("z_image"));
+        // A top-level variant clears the bits carrier, so it names the tier cleanly.
+        let payload = payload(
+            json!({"projectId": "p", "model": "krea_2_turbo", "variant": "w4a8",
+            "advanced": {"mlxQuantize": 8}}),
+        );
+        let request = ImageRequest::from_resolved(&payload, &payload).unwrap();
+        assert_eq!(
+            image_quant_tier_refusal_resolved(
+                "krea_2_turbo",
+                request.resolved_advanced.as_ref().unwrap()
+            ),
+            None
+        );
     }
 
     #[test]
@@ -1151,69 +2885,141 @@ mod tests {
         .expect("conflict refused");
         assert!(reason.contains("flux3_klein"), "{reason}");
     }
+
+    #[test]
+    fn sw_6946_resolved_low_res_start_spec_admits_plain_img2img_reference_asset_and_rejects_identity_or_ip_adapter(
+    ) {
+        for model in ["sd3_5_medium", "flux2_klein_9b"] {
+            let valid = payload(json!({
+                "projectId": "p",
+                "model": model,
+                "mode": "text_to_image",
+                "referenceAssetId": "src_1200x700",
+                "width": 1024,
+                "height": 768,
+                "advanced": {
+                    "steps": 10,
+                    "strength": 0.4,
+                    "lowResStart": { "version": 1, "k": 3, "scale": 0.5 }
+                }
+            }));
+            let request = ImageRequest::from_resolved(&valid, &valid).unwrap();
+            let spec = request
+                .resolved_low_res_start_spec_with_pid(true, 10, false)
+                .expect("plain img2img reference_asset_id must resolve")
+                .expect("lowResStart active");
+            assert_eq!(spec.k, 3, "{model}");
+            assert_eq!(spec.scale, Some(0.5), "{model}");
+
+            // Strength 0.4 with 10 steps truncates executed_steps M to 6; k=6 must be refused:
+            let k_too_large = payload(json!({
+                "projectId": "p",
+                "model": model,
+                "mode": "text_to_image",
+                "referenceAssetId": "src_1200x700",
+                "width": 1024,
+                "height": 768,
+                "advanced": {
+                    "steps": 10,
+                    "strength": 0.4,
+                    "lowResStart": { "version": 1, "k": 6, "scale": 0.5 }
+                }
+            }));
+            let err = ImageRequest::from_resolved(&k_too_large, &k_too_large)
+                .unwrap()
+                .resolved_low_res_start_spec_with_pid(true, 10, false)
+                .expect_err("k >= executed_steps after reference_asset_id strength truncation must be refused");
+            assert!(
+                err.contains("executed_steps=6"),
+                "{model}: unexpected error {err}"
+            );
+
+            // Combined source_asset_id + reference_asset_id must be refused:
+            let dual_source = payload(json!({
+                "projectId": "p",
+                "model": model,
+                "mode": "text_to_image",
+                "sourceAssetId": "src_1",
+                "referenceAssetId": "ref_1",
+                "width": 1024,
+                "height": 768,
+                "advanced": {
+                    "steps": 10,
+                    "strength": 0.4,
+                    "lowResStart": { "version": 1, "k": 3, "scale": 0.5 }
+                }
+            }));
+            let err = ImageRequest::from_resolved(&dual_source, &dual_source)
+                .unwrap()
+                .resolved_low_res_start_spec_with_pid(true, 10, false)
+                .expect_err("combined source_asset_id + reference_asset_id must be refused");
+            assert!(
+                err.contains("Low Res Start cannot be combined with pass-0"),
+                "{model}: unexpected error {err}"
+            );
+
+            // Positive referenceStrength activates identity conditioning and must be refused:
+            let identity_init = payload(json!({
+                "projectId": "p",
+                "model": model,
+                "mode": "text_to_image",
+                "referenceAssetId": "ref_1",
+                "width": 1024,
+                "height": 768,
+                "advanced": {
+                    "steps": 10,
+                    "referenceStrength": 0.6,
+                    "lowResStart": { "version": 1, "k": 3, "scale": 0.5 }
+                }
+            }));
+            let err = ImageRequest::from_resolved(&identity_init, &identity_init)
+                .unwrap()
+                .resolved_low_res_start_spec_with_pid(true, 10, false)
+                .expect_err("positive referenceStrength must be refused");
+            assert!(
+                err.contains("Low Res Start cannot be combined with pass-0"),
+                "{model}: unexpected error {err}"
+            );
+        }
+
+        for forbidden_model in ["flux_dev", "flux2_dev", "kolors", "sdxl"] {
+            let payload = payload(json!({
+                "projectId": "p",
+                "model": forbidden_model,
+                "mode": "text_to_image",
+                "referenceAssetId": "ref_1",
+                "width": 1024,
+                "height": 1024,
+                "advanced": {
+                    "steps": 10,
+                    "lowResStart": { "version": 1, "k": 3, "scale": 0.5 }
+                }
+            }));
+            let err = ImageRequest::from_resolved(&payload, &payload)
+                .unwrap()
+                .resolved_low_res_start_spec_with_pid(true, 10, false)
+                .expect_err("flux_dev and kolors must refuse reference_asset_id with lowResStart");
+            assert!(
+                err.contains("Low Res Start cannot be combined with pass-0"),
+                "{forbidden_model}: unexpected error {err}"
+            );
+        }
+    }
 }
 
-fn unsigned_or(value: Option<&Value>, default: u32) -> u32 {
-    value
-        .and_then(|value| {
-            value
-                .as_u64()
-                .or_else(|| value.as_str()?.trim().parse().ok())
-        })
-        .and_then(|n| u32::try_from(n).ok())
-        .unwrap_or(default)
-}
+pub use sceneworks_options::image_request::{image_count_error, unsigned_or};
 
-/// Count validation shared by typed HTTP requests and raw worker payloads.
-pub fn image_count_error(count: u32) -> Option<String> {
-    (!(MIN_COUNT..=MAX_COUNT).contains(&count)).then(|| "count must be between 1 and 8".to_owned())
-}
-
-/// Validate raw queued intent before tolerant parsing can hide malformed fields. Uses the canonical
-/// manifest's existing per-model envelope and FLUX.3's reference-derived geometry contract.
 pub fn validate_image_request_payload(
     payload: &JsonObject,
     entry: &JsonObject,
 ) -> Result<(), String> {
-    for key in ["count", "width", "height"] {
-        if let Some(value) = payload.get(key).filter(|v| !v.is_null()) {
-            if value.as_u64().and_then(|n| u32::try_from(n).ok()).is_none() {
-                return Err(format!("{key} must be an unsigned integer"));
-            }
-        }
+    sceneworks_options::image_request::validate_image_request_payload(payload, entry)?;
+    if payload.get("model").and_then(Value::as_str) == Some(ideogram46::ID) {
+        use gen_core_family::ideogram_4_6::caption::{verify_prompts, CaptionIssuePolicy};
+        let prompt = payload.get("prompt").and_then(Value::as_str).unwrap_or("");
+        verify_prompts(&[prompt], CaptionIssuePolicy::Reject).map_err(|err| err.to_string())?;
     }
-    let count = unsigned_or(
-        payload.get("count"),
-        default_count(entry).unwrap_or(DEFAULT_COUNT),
-    );
-    if let Some(error) = image_count_error(count) {
-        return Err(error);
-    }
-    let model = payload
-        .get("model")
-        .and_then(Value::as_str)
-        .unwrap_or(DEFAULT_MODEL);
-    let reference_derived = flux3::is_model(model) && !flux3::parse(payload)?.asset_ids.is_empty();
-    if !reference_derived {
-        let (width, height) =
-            default_resolution(entry).unwrap_or((DEFAULT_DIMENSION, DEFAULT_DIMENSION));
-        if let Some(error) = crate::image_limits::image_dimension_error(
-            model,
-            unsigned_or(payload.get("width"), width),
-            unsigned_or(payload.get("height"), height),
-            entry,
-            MIN_DIMENSION,
-            MAX_DIMENSION,
-        ) {
-            return Err(error);
-        }
-    }
-    let upscale = match payload.get("upscale").filter(|v| !v.is_null()) {
-        None => ImageUpscaleRequest::default(),
-        Some(value) => serde_json::from_value::<ImageUpscaleRequest>(value.clone())
-            .map_err(|error| format!("upscale: {error}"))?,
-    };
-    upscale.validate()
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1254,6 +3060,37 @@ mod request_validation_tests {
         assert!(check(json!({"width":16,"height":32}), json!({})).is_err());
         assert!(check(json!({"width":2049,"height":32}), entry).is_err());
     }
+    /// SW-7100 (E25): the shipped MiniMax-H3-Image entry admits its 6272 px preset and its 9408 px
+    /// ~36 MP row up to the declared 9408 edge; the same sizes stay refused for a model that
+    /// declares no `maxDimension` (the 4096 blanket).
+    #[test]
+    fn minimax_h3_image_declared_edge_is_its_own() {
+        let manifest =
+            crate::builtin_manifests::builtin_manifest("builtin.models.jsonc").expect("embedded");
+        let entry = manifest["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["id"] == "minimax_h3_image")
+            .expect("shipped entry")
+            .clone();
+        let preset = json!({"model":"minimax_h3_image","width":6272,"height":2688,"count":1});
+        assert!(check(preset.clone(), entry.clone()).is_ok());
+        // Above the native 16 MP table and up to the declared 24 MP area ceiling (`maxPixels`).
+        let above_16mp = json!({"model":"minimax_h3_image","width":7648,"height":3264,"count":1});
+        assert!(check(above_16mp, entry.clone()).is_ok());
+        // The 9408 edge still admits a long, thin size inside the area ceiling...
+        assert!(check(json!({"width":9408,"height":1024}), entry.clone()).is_ok());
+        assert!(check(json!({"width":9409,"height":1024}), entry.clone()).is_err());
+        // ...but the former ~36 MP presets are refused by area, not shrunk.
+        assert!(check(json!({"width":9408,"height":4032}), entry.clone()).is_err());
+        assert!(check(json!({"width":6144,"height":6144}), entry.clone()).is_err());
+        assert!(check(json!({"width":6272,"height":2688}), json!({})).is_err());
+        assert_eq!(
+            default_resolution(entry.as_object().unwrap()),
+            Some((2048, 2048))
+        );
+    }
     #[test]
     fn flux3_reference_floor_and_omitted_sides_keep_provider_contract() {
         assert!(check(
@@ -1266,5 +3103,81 @@ mod request_validation_tests {
             json!({})
         )
         .is_err());
+    }
+
+    #[test]
+    fn step_cache_opt_in_resolves_only_when_explicitly_requested_on_supported_image_models() {
+        let empty = JsonObject::new();
+        let default_payload = json!({
+            "projectId": "p",
+            "model": "flux2_dev",
+            "mode": "text_to_image",
+            "prompt": "a lighthouse at dusk"
+        });
+        let default_resolved = crate::request_validation::resolve(
+            "image",
+            default_payload.as_object().unwrap(),
+            &empty,
+        )
+        .expect("default resolves");
+        let default_req =
+            ImageRequest::from_resolved(default_payload.as_object().unwrap(), &default_resolved)
+                .expect("default binds");
+        assert!(default_req.step_cache().is_none());
+        assert_eq!(default_req.resolved_step_cache().unwrap(), None);
+
+        let opt_in_payload = json!({
+            "projectId": "p",
+            "model": "flux2_dev",
+            "mode": "text_to_image",
+            "prompt": "a lighthouse at dusk",
+            "advanced": {
+                "step_cache": {
+                    "strategy": "tea_cache",
+                    "threshold": 0.15,
+                    "first_steps_to_keep": 2,
+                    "last_steps_to_keep": 1,
+                    "max_consecutive_skips": 3
+                }
+            }
+        });
+        let opt_in_resolved = crate::request_validation::resolve(
+            "image",
+            opt_in_payload.as_object().unwrap(),
+            &empty,
+        )
+        .expect("opt-in resolves");
+        let opt_in_req =
+            ImageRequest::from_resolved(opt_in_payload.as_object().unwrap(), &opt_in_resolved)
+                .expect("opt-in binds");
+        assert_eq!(
+            opt_in_req.resolved_step_cache().unwrap(),
+            Some(gen_core::StepCacheConfig {
+                threshold: 0.15,
+                strategy: gen_core::StepCacheStrategy::TeaCache,
+                first_steps_to_keep: 2,
+                last_steps_to_keep: 1,
+                max_consecutive_skips: 3,
+            })
+        );
+
+        let distilled_payload = json!({
+            "projectId": "p",
+            "model": "qwen_image_2_1_turbo",
+            "mode": "text_to_image",
+            "prompt": "a lighthouse at dusk",
+            "advanced": {
+                "stepCache": { "strategy": "first_block_cache", "threshold": 0.12 }
+            }
+        });
+        assert!(
+            crate::request_validation::resolve_request(
+                "image",
+                distilled_payload.as_object().unwrap(),
+                &empty
+            )
+            .is_err(),
+            "distilled turbo image route must reject stepCache"
+        );
     }
 }

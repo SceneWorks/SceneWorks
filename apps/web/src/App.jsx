@@ -1,8 +1,17 @@
+import { subscribeJobSubmitWarnings } from "./api/jobs.js";
+import { jobsApi } from "./api/jobsResources.js";
+import { retainPageJobs, pageNeedsJobDetails } from "./pageJobState.js";
+import { useBatchController } from "./hooks/useBatchController.js";
+import { isSettingsRefusal, SettingsRefusal } from "./components/SettingsRefusal.jsx";
+import { hydrationDomainsForRoute } from "./appHydration.js";
 import { useAppDomainValue } from "./context/useAppDomainValue.js";
-import { KEEP_ALIVE_VIEWS, navSections, viewTitles, KeepAlivePane, ProjectSwitcher, FirstRunProjectGate } from "./components/shell/ShellChrome.jsx";
+import { navSections, viewTitles, ProjectSwitcher } from "./components/shell/ShellChrome.jsx";
+import { PAGE_FOR_SIMPLE_SCREEN } from "./shellPages.js";
 import { useThemeAccent } from "./hooks/useThemeAccent.js";
 import { useWebView2RepaintPump } from "./hooks/useWebView2RepaintPump.js";
 import { useShellHydration } from "./hooks/useShellHydration.js";
+import { useFullAssetHydration } from "./hooks/useFullAssetHydration.js";
+import { useCatalogAssetById } from "./hooks/useCatalogAssetById.js";
 import { useJobCreators } from "./hooks/useJobCreators.js";
 import { useJobActions } from "./hooks/useJobActions.js";
 import { useSendToStudio } from "./hooks/useSendToStudio.js";
@@ -14,20 +23,23 @@ import { systemApi } from "./api/systemResources.js";
 import { projectsApi } from "./api/projectsResources.js";
 
 import { AppVersion, useAppUpdate } from "./components/AppVersion.jsx";
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { isAbortError } from "./api.js";
 import { recordStartupMark } from "./startupTiming.js";
+import { setServerValidatorVersion } from "./portableValidationState.js";
 
 import { AccentPicker } from "./components/AccentPicker.jsx";
 import { Icon } from "./components/Icons.jsx";
-import { lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
+import { InteractionLoadError, lazyInteraction, lazyScreen } from "./components/LazyScreen.jsx";
 import { AccessGate } from "./components/AccessGate.jsx";
+import { useHelpHistory, useHelpNavigation } from "./help/useHelpNavigation.js";
+import { readHelpAddress } from "./help/helpAddress.js";
+import { HelpActionsContext, useHelpActions } from "./help/helpActions.js";
+import { HELP_GATE_PAGES } from "./help/helpPages.js";
 import { Logo } from "./components/Logo.jsx";
 import { StatusDot } from "./components/StatusDot.jsx";
-import { FullscreenPreview } from "./components/assetPanels.jsx";
 import { isLibraryAsset, terminalStatuses } from "./constants.js";
 import { isEditorJob } from "./jobTypes.js";
-import { LibraryScreen } from "./screens/LibraryScreen.jsx";
 
 import { sortNewest } from "./sorters.js";
 import { useCharacters } from "./hooks/useCharacters.js";
@@ -40,7 +52,7 @@ import { usePersonTracks } from "./hooks/usePersonTracks.js";
 import { useTimelines } from "./hooks/useTimelines.js";
 import { useAccessGate } from "./hooks/useAccessGate.js";
 import { useDropNavigationGuard } from "./hooks/useDropNavigationGuard.js";
-import { useWorkflowDrop } from "./hooks/useWorkflowDrop.js";
+import { useWorkflowDropRequests } from "./hooks/useWorkflowDropRequests.js";
 import {
   persistWorkflowEmbedPreference,
   readEmbedWorkflowInImages,
@@ -52,14 +64,15 @@ import {
 import { useJobEvents } from "./hooks/useJobEvents.js";
 import { AppStaticContext, AppLiveContext } from "./context/AppContext.js";
 
-import { DEFAULT_MAC_CAPABILITIES } from "./macGating.js";
-import { generationModelsForType } from "./modelEligibility.js";
+import { DEFAULT_CAPABILITIES, generationModelsForType } from "./modelEligibility.js";
 import { isAccentId } from "./accents.js";
 import { writeDefaultGenerationQuality } from "./generationQuality.js";
 import { persistNavigationPreferences, putUiPreferences } from "./uiPreferences.js";
 import { seedLastTiersFromServer } from "./lastTierStore.js";
+import { seedH3ExpanderModelFromServer } from "./h3ExpanderModelStore.js";
 import { seedSimpleStudiosFromServer } from "./simpleStudioStore.js";
 import { seedStudioSettingsFromServer } from "./hooks/useStudioSettings.js";
+import { UpgradeError } from "./requestUpgrade.js";
 import {
   dropUpscaledVariants,
   findFoldedAssetById,
@@ -69,7 +82,6 @@ import {
 import { buildWorkersById } from "./workers.js";
 import { createEditorScratchRegistry } from "./editorScratch.js";
 import { ConfirmHost } from "./appConfirm.jsx";
-import { ModelLibraryRestartDialog } from "./components/ModelLibraryRestartDialog.jsx";
 import {
   adoptModelLibrary,
   createModelLibraryGate,
@@ -89,7 +101,7 @@ import {
   uiModeLockedToSimple,
   writeStoredSimpleDefault,
 } from "./simple/uiMode.js";
-import { buildLocalJobStack, canWorkerTakeWork, isActiveWorker, isAudioGenerationJob, isImageGenerationJob, isInterleaveJob, isPlaceholderOnlyGpuWorker, isSelectableGpuWorker, isVideoGenerationJob, localJobStackLimit } from "./appHelpers.js";
+import { mergeFreshJobs, buildLocalJobStack, canWorkerTakeWork, isActiveWorker, isAudioGenerationJob, isImageGenerationJob, isInterleaveJob, isPlaceholderOnlyGpuWorker, isSelectableGpuWorker, isVideoGenerationJob, localJobStackLimit } from "./appHelpers.js";
 import { hasVisibleLocalFailureForView, selectEditorMediaAssets } from "./appStateHelpers.js";
 
 // Simple UI (design handoff "Simple UI for creative studios") — an ALTERNATIVE shell that
@@ -104,6 +116,17 @@ import { hasVisibleLocalFailureForView, selectEditorMediaAssets } from "./appSta
 
 // Lazy-load the canvas editor so Konva (canvas-based, heavy) stays out of the
 // initial bundle and the jsdom test path — it only loads when the view is opened.
+const LibraryScreen = lazyScreen(
+  () => import("./screens/LibraryScreen.jsx"),
+  "LibraryScreen",
+  "Assets",
+);
+const FullscreenPreview = lazyInteraction(
+  () => import("./components/assetPanels.jsx"),
+  "FullscreenPreview",
+  "Asset preview",
+  { modal: true },
+);
 const ImageStudio = lazyScreen(
   () => import("./screens/ImageStudio.jsx"),
   "ImageStudio",
@@ -201,10 +224,21 @@ const LicensesScreen = lazyScreen(
   "LicensesScreen",
   "Licenses",
 );
+// In-app help (SW-7491): the Help screen and its whole topic corpus load on first open.
+const HelpScreen = lazyScreen(
+  () => import("./help/HelpScreen.jsx"),
+  "HelpScreen",
+  "Help",
+);
 const SetupWizard = lazyScreen(
   () => import("./screens/SetupWizard.jsx"),
   "SetupWizard",
   "Setup Wizard",
+);
+const FirstRunProjectGate = lazyScreen(
+  () => import("./components/shell/FirstRunProjectGate.jsx"),
+  "FirstRunProjectGate",
+  "Create your first workspace",
 );
 const SimpleShell = lazyScreen(
   () => import("./simple/SimpleShell.jsx"),
@@ -216,18 +250,40 @@ const ModelLibraryDialog = lazyInteraction(
   "ModelLibraryDialog",
   "Model library recovery",
 );
+// Shown only after the user relocates the model library (sc-19709).
+const ModelLibraryRestartDialog = lazyInteraction(
+  () => import("./components/ModelLibraryRestartDialog.jsx"),
+  "ModelLibraryRestartDialog",
+  "Model library restart",
+);
 const WorkflowEmbedDecisionModal = lazyInteraction(
   () => import("./components/WorkflowEmbedNotice.jsx"),
   "WorkflowEmbedDecisionModal",
   "Workflow sharing choice",
 );
-const WorkflowDropPanel = lazyInteraction(
-  () => import("./components/WorkflowDropPanel.jsx"),
-  "WorkflowDropPanel",
-  "Workflow details",
+// SW-7472: the full-window Prompt Builder. Loaded only when a studio opens it.
+const PromptBuilderScreen = lazyInteraction(
+  () => import("./screens/promptBuilder/PromptBuilderScreen.jsx"),
+  "PromptBuilderScreen",
+  "Prompt Builder",
+  { modal: true },
 );
+// SW-7473: the main-navigation entry's target-studio picker.
+const PromptBuilderTargetPicker = lazyInteraction(
+  () => import("./screens/promptBuilder/PromptBuilderTargetPicker.jsx"),
+  "PromptBuilderTargetPicker",
+  "Prompt Builder",
+  { modal: true },
+);
+const NO_HELD_CATALOGS = Object.freeze([]);
 
-export { KEEP_ALIVE_VIEWS, navSections, viewTitles } from "./components/shell/ShellChrome.jsx";
+export { navSections, viewTitles } from "./components/shell/ShellChrome.jsx";
+
+function shellQueueSummary(summary) {
+  if (!summary || !("activeJobs" in summary)) return summary;
+  const { activeJobs, ...shell } = summary;
+  return { ...shell, counts: { ...shell.counts, active: activeJobs.length } };
+}
 
 export function App() {
   const [health, setHealth] = useState(null);
@@ -237,25 +293,49 @@ export function App() {
   // true = no wizard needed (web, or already completed), false = show the wizard.
   const [setupCompleted, setSetupCompleted] = useState(isDesktopShell ? null : true);
   const [activeProject, setActiveProject] = useState(null);
-  const [activeView, setActiveView] = useState("Library");
+  // A help address (`#help/<topic>/<anchor>`, SW-7492) opens Help at load, in either UI.
+  const [helpAddressAtLoad] = useState(() => readHelpAddress(window.location.hash));
+  const [activeView, setActiveView] = useState(helpAddressAtLoad ? "Help" : "Library");
+  // True once BOTH preference reads have settled: the public one (shell paint, last view) and the
+  // token-gated one (studio settings, tier picks, builder sessions). Every durable studio writer
+  // waits on it, so nothing writes its defaults over a server copy this client has not read yet.
   const [navigationHydrated, setNavigationHydrated] = useState(false);
+  const preferenceReadsRef = useRef({ public: false, private: false, view: null });
   // Bumped when the durable studio snapshot is seeded into the localStorage cache (sc-15425).
-  // Part of the kept-alive studios' React key, so a studio that mounted before the seed landed
-  // remounts and re-reads it. See the seed call in the ui-preferences effect.
+  // Part of the studios' React key, so a studio that mounted before the seed landed
+  // remounts and re-reads it. See the seed call in the private ui-preferences effect.
   const [studioRestoreEpoch, setStudioRestoreEpoch] = useState(0);
-  const [simpleActiveScreen, setSimpleActiveScreen] = useState("image");
-  // Selective lazy keep-alive (sc-11959): the set of keep-alive views the user has
-  // visited at least once. A view mounts on first visit (activeView === view) and,
-  // once here, stays mounted (hidden) across navigation so its state survives.
-  const [visitedKeepAliveViews, setVisitedKeepAliveViews] = useState(() => new Set());
-  const [jobs, setJobs] = useState([]);
+  const [simpleActiveScreen, setSimpleActiveScreen] = useState(helpAddressAtLoad ? "help" : "image");
+  // Help's open topic, section and return-to page (SW-7491), shared by both shells.
+  const help = useHelpNavigation(helpAddressAtLoad);
+  // The page each UI showed before Help, where the browser's Back out of Help returns (SW-7492).
+  const pageBeforeHelpRef = useRef({ advancedView: "Library", simpleScreen: "image" });
+  const [jobs, setStoredJobs] = useState([]);
+  const jobsRef = useRef([]);
+  const pageJobPolicyRef = useRef({ route: "Library", simple: false, projectId: null });
+  const setJobs = useCallback((update) => {
+    setStoredJobs((current) => {
+      const incoming = typeof update === "function" ? update(current) : update;
+      const next = retainPageJobs(incoming, pageJobPolicyRef.current);
+      jobsRef.current = next;
+      return next;
+    });
+  }, []);
   const [localGenerationJobIds, setLocalGenerationJobIds] = useState({ image: [], video: [], audio: [], document: [] });
   const [workers, setWorkers] = useState([]);
-  const [queueSummary, setQueueSummary] = useState(null);
-  // Mac UI gating (sc-3486): the value is inert until the capabilities endpoint reports
-  // macGatingActive, but keep a separate readiness bit so consumers do not mistake that
-  // temporary fallback for authoritative Candle capability facts.
-  const [macCapabilities, setMacCapabilities] = useState(DEFAULT_MAC_CAPABILITIES);
+  const [queueSummary, setStoredQueueSummary] = useState(null);
+  const setQueueSummary = useCallback((summary) => {
+    const { route, simple } = pageJobPolicyRef.current;
+    if (!summary || route === "Queue" || (simple && route === "queue")) {
+      setStoredQueueSummary(summary);
+    } else {
+      setStoredQueueSummary(shellQueueSummary(summary));
+    }
+  }, []);
+  // Platform capability gating: inert until the capabilities endpoint responds, while keeping a
+  // separate readiness bit so consumers do not mistake the temporary fallback for authoritative
+  // capability facts.
+  const [macCapabilities, setMacCapabilities] = useState(DEFAULT_CAPABILITIES);
   const [macCapabilitiesAuthoritative, setMacCapabilitiesAuthoritative] = useState(false);
   const [macCapabilitiesError, setMacCapabilitiesError] = useState("");
   const [macCapabilitiesLoading, setMacCapabilitiesLoading] = useState(false);
@@ -267,7 +347,11 @@ export function App() {
   const [trainingPresets, setTrainingPresets] = useState({ schemaVersion: 1, presets: [] });
   const [trainingTargetsError, setTrainingTargetsError] = useState("");
   const [trainingPresetsError, setTrainingPresetsError] = useState("");
-  const [loadedAssets, setAssets] = useState([]);
+  const [loadedAssets, setStoredAssets] = useState([]);
+  const assetsResidentRef = useRef(true);
+  const setAssets = useCallback((update) => {
+    if (assetsResidentRef.current || (Array.isArray(update) && update.length === 0)) setStoredAssets(update);
+  }, []);
   const [loadedAssetsProjectId, setLoadedAssetsProjectId] = useState(null);
   const [assetLoadState, setAssetLoadState] = useState({
     projectId: null,
@@ -312,32 +396,86 @@ export function App() {
   // character's assets. `null` falls back to "all assets" for any legacy caller
   // that opens the preview without a scope.
   const [previewScopeIds, setPreviewScopeIds] = useState(null);
+  // Scope entries the navigable (non-trashed) catalog lacked WHEN THE VIEWER OPENED, by
+  // id: `{ asset, inCatalog }` with the launcher's own object. Covers dataset-owned
+  // file/Parquet imports (synthetic ids, never in the catalog) and trashed library
+  // members the launcher deliberately showed. Decided once at open, so an asset that
+  // was navigable then and is purged/trashed while the viewer is open drops out.
+  const [previewScopeSnapshot, setPreviewScopeSnapshot] = useState(null);
+  // Latest navigable folded set and catalog ids, read by the stable openPreview.
+  const foldedPreviewAssetsRef = useRef([]);
+  const catalogAssetIdsRef = useRef(new Set());
   // Which way the user last scrolled in the fullscreen preview, so discarding an
   // asset advances in that same direction.
   const previewDirectionRef = useRef("next");
+  // SW-7466: the dataset editor's preview controller (training/datasetPreviewController.js) when
+  // the viewer was opened from a dataset, which puts it in dataset mode. Prev/next keep it.
+  const [previewDataset, setPreviewDataset] = useState();
+  const closePreview = useCallback(() => {
+    setPreviewScopeIds(null);
+    setPreviewScopeSnapshot(null);
+    setPreviewDataset();
+    setPreviewAsset(null);
+  }, []);
   // Open the fullscreen preview bound to the collection it was launched from.
   // `scopeAssets` is the exact list the calling gallery rendered (folded or not);
   // we snapshot its ids so navigation tracks the live asset state but never
   // wanders outside that collection. Passing no scope clears it (global nav).
   // sc-4194: useCallback so the context-exposed setPreviewAsset identity is stable.
-  const openPreview = useCallback((asset, scopeAssets) => {
-    if (!asset) {
-      setPreviewScopeIds(null);
-      setPreviewAsset(null);
-      return;
+  const openPreview = useCallback((asset, scopeAssets, datasetController) => {
+    if (!asset) return closePreview();
+    setPreviewDataset(datasetController);
+    const fallback = new Map();
+    if (Array.isArray(scopeAssets)) {
+      for (const item of scopeAssets) {
+        if (!findFoldedAssetById(foldedPreviewAssetsRef.current, item.id)) {
+          fallback.set(item.id, { asset: item, inCatalog: catalogAssetIdsRef.current.has(item.id) });
+        }
+      }
     }
+    setPreviewScopeSnapshot(fallback.size ? fallback : null);
     setPreviewScopeIds(
       Array.isArray(scopeAssets) && scopeAssets.length
         ? scopeAssets.map((item) => item.id)
         : null,
     );
     setPreviewAsset(asset);
-  }, []);
-  const closePreview = useCallback(() => {
-    setPreviewScopeIds(null);
-    setPreviewAsset(null);
-  }, []);
+  }, [closePreview]);
   const [studioLaunch, setStudioLaunch] = useState(null);
+  // SW-7472: the open Prompt Builder, or null. A studio opens it with
+  // `{ owner, studio, studioLabel, model, onReturn({ prompt, negative, format, mode }) }` and stays
+  // mounted underneath, so `onReturn` writes into that studio's prompt without touching its other
+  // settings. `studio` is the target studio's id ("image", "video" or "character"), which keys the
+  // builder's stored session (SW-7477); `studioLabel` is only display text, and `model` is the
+  // studio's selected model entry, which sets the prompt format (SW-7474).
+  // The builder lives only as long as its owner: `owner` is a token unique to the opening studio
+  // instance, and that studio calls `releasePromptBuilder(owner)` when it unmounts — whatever
+  // unmounted it (navigation, project or UI-mode switch, the access gate, a settings refusal) — so
+  // a return can never target a studio that is gone. A release from a stale owner is ignored.
+  //
+  // SW-7473: a launch also belongs to the SHELL that was on screen when it opened (`shell`,
+  // "advanced" or "simple", stamped here so no caller can get it wrong). It renders only in that
+  // shell and is dropped as soon as that shell is not the one rendered (see
+  // `promptBuilderHostShell` below). The main-navigation entry's launch has no studio behind it, so
+  // this shell rule is what ends it.
+  const [promptBuilderLaunch, setPromptBuilderLaunch] = useState(null);
+  const promptBuilderHostShellRef = useRef(null);
+  const openPromptBuilder = useCallback((launch) => {
+    setPromptBuilderLaunch(launch ? { ...launch, shell: promptBuilderHostShellRef.current } : null);
+  }, []);
+  const closePromptBuilder = useCallback(() => setPromptBuilderLaunch(null), []);
+  // SW-7473: the Advanced main-navigation entry's target picker (the Simple shell owns its own).
+  const [promptBuilderPickerOpen, setPromptBuilderPickerOpen] = useState(false);
+  // Catalogs a dialog keeps loaded over whatever page it opens on: the picker lists every studio's
+  // models and the project's characters from any page. `holdCatalogDomains` returns the release.
+  const [heldCatalogDomains, setHeldCatalogDomains] = useState(NO_HELD_CATALOGS);
+  const holdCatalogDomains = useCallback((domains) => {
+    setHeldCatalogDomains(domains);
+    return () => setHeldCatalogDomains((current) => (current === domains ? NO_HELD_CATALOGS : current));
+  }, []);
+  const releasePromptBuilder = useCallback((owner) => {
+    setPromptBuilderLaunch((current) => (current && current.owner === owner ? null : current));
+  }, []);
   // sc-8730: the launch channel INTO the Image Editor canvas (crop/upscale/refine
   // screen, activeView === "ImageEditor"). Mirrors studioLaunch but targets the
   // editor's openAsset(assetId) rather than Image Studio. `id` is a fresh UUID per
@@ -368,6 +506,11 @@ export function App() {
   // Back-compat: the existing setError(msg)/setError("") call sites map onto the
   // "general" notice kind — a truthy message replaces it, "" dismisses only it.
   const setError = useCallback((message) => pushNotice("general", message), [pushNotice]);
+  useEffect(
+    () => subscribeJobSubmitWarnings((_warning, _job, text) => pushNotice("memory-warning", text)),
+    [pushNotice],
+  );
+  const [studioSettingsRefusal, setStudioSettingsRefusal] = useState(null);
   // Domain loaders and mutations own separate notice slots. A successful Models
   // request must never erase a Training or Characters failure (sc-14783).
   const setDomainError = useCallback(
@@ -416,8 +559,8 @@ export function App() {
   // action to resume but with exactly the same two-write ordering and undo.
   const modelLibraryRelocator = useMemo(
     () => ({
-      validate: (path) => validateModelLibrary(token, path),
-      adopt: (path) => relocateModelLibrary(token, path),
+      validate: (path, options) => validateModelLibrary(token, path, options),
+      adopt: (path, options) => relocateModelLibrary(token, path, options),
       // Durable persistence of a relocated library is desktop state: the API hands back the exact
       // HF_HOME the shell must store, in the same field, file and normalization as the first-run
       // storage step. Returns an undo so the gate can restore the previous location if the
@@ -446,6 +589,11 @@ export function App() {
             "The current model library location could not be read, so nothing was changed.",
           );
         }
+        // Already persisted (a reformatted or replaced drive re-bound in place): nothing to write.
+        // Compared against the shell's PERSISTED location, never the running API's: after an
+        // unapplied relocation ("Later") the two differ, and re-adopting the running library
+        // must still put the persisted copy back.
+        if (before?.hfHome === target.hfHome) return () => {};
         await tauriInvoke("set_model_library", { path: target.hfHome });
         return () => tauriInvoke("set_model_library", { path: previous });
       },
@@ -472,6 +620,43 @@ export function App() {
   // that comes back while the user is choosing a folder must not resume the submission behind a
   // modal OS dialog the user cannot see past.
   const [modelLibraryPickerOpen, setModelLibraryPickerOpen] = useState(false);
+  // What the user is told once the prompt's relocation is adopted. A re-bind of the library this
+  // process already reads is in effect now (the gate resumed the blocked action), so there is no
+  // restart to disclose, only which models now need downloading again. Any other location applies
+  // after a restart, as before.
+  // `refreshModels` comes from `useModelsAndLoras` further down; a ref lets the adoption handler
+  // reach it without reordering the hooks.
+  const refreshModelsRef = useRef(null);
+  const settleModelLibraryAdoption = useCallback(
+    (adopted) => {
+      if (!adopted) return;
+      const demoted = adopted.replacement?.demotedRepositories ?? [];
+      const redownload = demoted.length
+        ? ` ${demoted.length} ${demoted.length === 1 ? "model is" : "models are"} no longer on it and must be downloaded again: ${demoted.join(", ")}.`
+        : "";
+      if (adopted.restartRequired === false) {
+        // In effect now: the server rebuilt its catalog, so the client's copy must follow, or a
+        // demoted model keeps its stale "Ready" row and the re-download the notice asks for is
+        // unreachable until a reload.
+        refreshModelsRef.current?.().catch(() => {});
+        pushNotice(
+          "general",
+          `SceneWorks is using the model library at ${adopted.libraryRoot ?? adopted.hfHome} again.${redownload}`,
+        );
+        return;
+      }
+      if (!adopted.hfHome) return;
+      // `droppedSubmission`: the prompt path dropped whatever the user was submitting; the restart
+      // disclosure says so. The Settings path below has no submission to drop.
+      setModelLibraryRelocation({ ...adopted, droppedSubmission: true });
+      // The notice outlives the dialog, so "Later" still leaves the reason visible.
+      pushNotice(
+        "general",
+        `Model library set to ${adopted.hfHome} — restart SceneWorks to apply it. The generation you started was not queued; submit it again after the restart.${redownload}`,
+      );
+    },
+    [pushNotice],
+  );
   const chooseModelLibraryLocation = useCallback(async () => {
     if (!isDesktopShell) return;
     setModelLibraryPickerOpen(true);
@@ -482,18 +667,21 @@ export function App() {
       setModelLibraryPickerOpen(false);
     }
     if (!picked) return;
-    const adopted = await modelLibraryGate.relocate(picked);
-    if (adopted?.hfHome) {
-      // `droppedSubmission`: the prompt path dropped whatever the user was submitting; the restart
-      // disclosure says so. The Settings path below has no submission to drop.
-      setModelLibraryRelocation({ ...adopted, droppedSubmission: true });
-      // The notice outlives the dialog, so "Later" still leaves the reason visible.
-      pushNotice(
-        "general",
-        `Model library set to ${adopted.hfHome} — restart SceneWorks to apply it. The generation you started was not queued; submit it again after the restart.`,
-      );
-    }
-  }, [modelLibraryGate, pushNotice]);
+    settleModelLibraryAdoption(await modelLibraryGate.relocate(picked));
+  }, [modelLibraryGate, settleModelLibraryAdoption]);
+  // "Use the library at this location": the configured library is present but is not the one
+  // SceneWorks recorded (the drive was reformatted or replaced). The same guarded relocation as a
+  // picked folder, so anything the library lacks still stops at the confirmation first.
+  const useCurrentModelLibrary = useCallback(
+    async (libraryPath) => {
+      if (!isDesktopShell || !libraryPath) return;
+      settleModelLibraryAdoption(await modelLibraryGate.relocate(libraryPath));
+    },
+    [modelLibraryGate, settleModelLibraryAdoption],
+  );
+  const confirmModelLibraryReplacement = useCallback(async () => {
+    settleModelLibraryAdoption(await modelLibraryGate.confirmReplacement());
+  }, [modelLibraryGate, settleModelLibraryAdoption]);
   // Settings → Storage → Model library → Change…: the same relocation (validate, persist, re-bind,
   // undo on failure) and the same restart disclosure as the prompt, with no blocked action. Resolves
   // to the adopted target, `null` when the picker was dismissed; rejects with the user-facing
@@ -622,14 +810,6 @@ export function App() {
     [settlePendingWorkflowGeneration],
   );
 
-  const openWorkflowSharingSettings = useCallback(() => {
-    setWorkflowEmbedNoticeOpen(false);
-    setWorkflowEmbedDecisionError("");
-    settlePendingWorkflowGeneration(false);
-    setSettingsSharingFocusRequest((request) => request + 1);
-    setSimpleActiveScreen("settings");
-    setActiveView("Settings");
-  }, [settlePendingWorkflowGeneration]);
   // A completed choice is mirrored to other mounted tabs so they cannot ask independently.
   useEffect(
     () =>
@@ -682,12 +862,10 @@ export function App() {
   // A screen (the Image Editor, sc-2434) can register a guard that runs before a
   // user-initiated navigation leaves it — e.g. to confirm discarding unsaved edits.
   // Programmatic setActiveView calls (post-generation hops) deliberately bypass it.
-  const leaveGuardRef = useRef(null);
+  const leaveGuardsRef = useRef(new Set());
   const registerLeaveGuard = useCallback((guard) => {
-    leaveGuardRef.current = guard;
-    return () => {
-      if (leaveGuardRef.current === guard) leaveGuardRef.current = null;
-    };
+    leaveGuardsRef.current.add(guard);
+    return () => { leaveGuardsRef.current.delete(guard); };
   }, []);
   // In-flight Image-Editor AI-op scratch registry (sc-8850). The editor stages an
   // ephemeral scratch asset per AI op and normally loads the result back + purges
@@ -704,7 +882,6 @@ export function App() {
   }
   const editorScratchRegistry = editorScratchRegistryRef.current;
   // Latest jobs list, so the claim-release sweep can read it without re-subscribing.
-  const jobsRef = useRef([]);
   const trackEditorScratchOp = useCallback(
     (jobId, assets, options) => editorScratchRegistry.track(jobId, assets, options),
     [editorScratchRegistry],
@@ -717,32 +894,82 @@ export function App() {
     (getClaimedIds) => editorScratchRegistry.registerClaim(getClaimedIds, () => jobsRef.current),
     [editorScratchRegistry],
   );
-  const navTo = useCallback((viewId) => {
-    if (viewId === activeViewRef.current) return;
-    const guard = leaveGuardRef.current;
-    if (!guard) {
-      setActiveView(viewId);
-      return;
+  // An accepted page exit also closes the Prompt Builder (its own guard asked about its work), so
+  // a builder with no studio behind it does not stay over the page the user moved to.
+  const requestPageExit = useCallback((onAccepted) => {
+    const guards = [...leaveGuardsRef.current];
+    function proceed(index) {
+      if (index === guards.length) {
+        if (onAccepted() === false) return false;
+        setPromptBuilderLaunch(null);
+        return true;
+      }
+      const decision = guards[index]();
+      if (decision && typeof decision.then === "function") {
+        return decision.then((ok) => ok !== false && proceed(index + 1));
+      }
+      return decision !== false && proceed(index + 1);
     }
-    // The guard may answer synchronously (a bare boolean, legacy) or asynchronously
-    // (a Promise<boolean> — the Image Editor's desktop-safe appConfirm dialog, sc-11968).
-    // Only a strict `false` / a promise resolving falsy cancels the leave; anything else
-    // proceeds. A promise defers the view switch until the user answers the dialog.
-    const decision = guard();
-    if (decision && typeof decision.then === "function") {
-      decision.then((ok) => {
-        if (ok) setActiveView(viewId);
-      });
-      return;
-    }
-    if (decision === false) return; // guard returned false → user cancelled the leave
-    setActiveView(viewId);
+    return proceed(0);
   }, []);
+  const navTo = useCallback((viewId) => {
+    if (viewId === activeViewRef.current) return true;
+    return requestPageExit(() => setActiveView(viewId));
+  }, [requestPageExit]);
+  // SW-7473 (E5): the main-navigation entry. After its picker names a target studio and model, the
+  // builder opens with no studio behind it; its return opens that studio with the prompt applied.
+  // The prompt travels through the ordinary studio launch, `{ id, view, promptBuilder: { model,
+  // result } }`, which the target studio applies once (usePromptBuilderStudioLaunch); `result` is
+  // the builder's return payload unchanged. In the Advanced shell the move to another page goes
+  // through the page-exit guards; a refusal returns false and the builder stays open. The Simple
+  // shell has no page guards and moves by screen id.
+  // SW-7478: `batchLaunch` (`batch`, `batchText`) says whether the target studio runs a Batch
+  // Roulette and holds its current batch list; the list returns the same way.
+  const openPromptBuilderForStudio = useCallback(({ view, studio, label, model, ...batchLaunch }) => {
+    // The shell on screen now is the one the builder belongs to (openPromptBuilder stamps the same).
+    const shell = promptBuilderHostShellRef.current;
+    openPromptBuilder({
+      owner: {},
+      studio,
+      studioLabel: label,
+      model: model ?? null,
+      ...batchLaunch,
+      onReturn: (result) => {
+        // crypto.randomUUID exists only in a secure context, so plain-HTTP LAN mode has none.
+        const id = globalThis.crypto?.randomUUID?.() ?? `prompt-builder-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const launch = { id, view, promptBuilder: { model: model?.id ?? null, result } };
+        const land = () => {
+          if (shell === "simple") setSimpleActiveScreen(view);
+          else setActiveView(view);
+          setStudioLaunch(launch);
+        };
+        if (shell === "simple" || view === activeViewRef.current) {
+          land();
+          return true;
+        }
+        return requestPageExit(land);
+      },
+    });
+  }, [openPromptBuilder, requestPageExit]);
+  const changeUiMode = useCallback((next) => {
+    if (next === uiMode) return true;
+    return requestPageExit(() => setUiModeOverride(next));
+  }, [requestPageExit, uiMode]);
+  const openWorkflowSharingSettings = useCallback(() => {
+    requestPageExit(() => {
+      setWorkflowEmbedNoticeOpen(false);
+      setWorkflowEmbedDecisionError("");
+      settlePendingWorkflowGeneration(false);
+      setSettingsSharingFocusRequest((request) => request + 1);
+      setSimpleActiveScreen("settings");
+      setActiveView("Settings");
+    });
+  }, [requestPageExit, settlePendingWorkflowGeneration]);
 
   // A screen holding an unsaved draft (Training Studio / Data Sets, sc-11970) can register
   // a guard consulted before the active PROJECT is switched — which would otherwise silently
   // reset the screen and discard the draft. Distinct from the nav leave-guard above: project
-  // switch bypasses navTo entirely, and keep-alive screens must NOT prompt on plain nav, only
+  // switch bypasses navTo entirely, and page leave guards protect ordinary navigation as well as
   // on a project change. Like the nav guard, a promise defers the switch until the user
   // answers; only a falsy answer cancels it. The guard receives the target project.
   const projectSwitchGuardRef = useRef(null);
@@ -768,9 +995,9 @@ export function App() {
         decision && typeof decision.then === "function" ? await decision : decision !== false;
       if (!proceed) return false; // guard cancelled → user kept editing, nothing discarded
     }
-    setActiveProject(project);
-    return true;
-  }, []);
+    if (guard) { setActiveProject(project); return true; }
+    return requestPageExit(() => setActiveProject(project));
+  }, [requestPageExit]);
   // The ProjectSwitcher's onSelect fires the guarded switch and forgets the result.
   const selectProject = useCallback(
     (project) => {
@@ -779,11 +1006,63 @@ export function App() {
     [requestProjectSwitch],
   );
 
+  // Only the foreground route owns catalogs. The shell keeps job lifecycle state
+  // separately so switching pages never interrupts work or its live progress.
+  const hydrationRoute = isDesktopShell && setupCompleted === false && authenticated
+    ? "Setup" : uiMode === SIMPLE_MODE ? simpleActiveScreen : activeView;
+  const simpleHydrationRoute = hydrationRoute !== "Setup" && uiMode === SIMPLE_MODE;
+  const residentDomains = useMemo(() => new Set(ready ? [
+    ...hydrationDomainsForRoute(hydrationRoute, { simple: simpleHydrationRoute }),
+    ...hydrationDomainsForRoute(hydrationRoute, { simple: simpleHydrationRoute, deferred: true }),
+    ...heldCatalogDomains,
+  ] : []), [hydrationRoute, simpleHydrationRoute, ready, heldCatalogDomains]);
+
+  useInsertionEffect(() => {
+    assetsResidentRef.current = residentDomains.has("assets");
+    pageJobPolicyRef.current = {
+      route: hydrationRoute, simple: simpleHydrationRoute, projectId: activeProject?.id,
+      ownsScratch: (id) => editorScratchRegistry.owns(id),
+    };
+  }, [hydrationRoute, simpleHydrationRoute, activeProject?.id, editorScratchRegistry, residentDomains]);
+  useLayoutEffect(() => {
+    setJobs((current) => current);
+    setStoredQueueSummary((current) => {
+      if (!current || hydrationRoute === "Queue" || (simpleHydrationRoute && hydrationRoute === "queue")) return current;
+      return shellQueueSummary(current);
+    });
+    closePreview();
+    setStudioLaunch((current) => current?.view === hydrationRoute ? current : null);
+    if (hydrationRoute !== "ImageEditor") setEditorLaunch(null);
+  }, [hydrationRoute, simpleHydrationRoute, closePreview, setJobs]);
+
+  // Detailed history is page data. Reacquire it on entry without reconnecting
+  // or reducing the live job stream used for progress and background batches.
+  useEffect(() => {
+    if (!ready || !projectsLoaded || !pageNeedsJobDetails(hydrationRoute, simpleHydrationRoute)) return;
+    const controller = new AbortController();
+    jobsApi.list(token, { signal: controller.signal }).then((items) => {
+      if (!controller.signal.aborted) setJobs((current) => mergeFreshJobs(current, items));
+    }).catch((error) => {
+      if (!isAbortError(error) && !controller.signal.aborted) setDomainError("jobs", error.message);
+    });
+    return () => controller.abort();
+  }, [hydrationRoute, simpleHydrationRoute, activeProject?.id, projectsLoaded, ready, token, setJobs, setDomainError]);
+
+  const { jobAction, cancelJobs, context: jobActionsContext } = useJobActions({ token, setJobs, setError });
+  const backgroundImageBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
+  // SW-7479: Video, Character and Simple Image Studio's Batch Roulette runs, owned here like Image
+  // Studio's so a run keeps queueing and reporting progress when its studio is closed. Simple Image
+  // has its own: a controller keeps the runtime it first loaded, and Image Studio's is its own.
+  const backgroundVideoBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
+  const backgroundCharacterBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
+  const backgroundSimpleImageBatch = useBatchController({ activeProject, jobs, jobAction, cancelJobs });
+
   const { createVideoJob, context: jobCreatorsContext } = useJobCreators({
     token, activeProject, requestedGpu, setJobs, setError, setActiveView, activeViewRef, confirmWorkflowEmbeddingBeforeGeneration
   });
 
   const { setCharacters, refreshCharacters, context: charactersContext } = useCharacters({
+    resident: residentDomains.has("characters"),
     token,
     activeProject,
     activeProjectRef,
@@ -792,9 +1071,10 @@ export function App() {
     setActiveView,
   });
 
-  const { setPresets, refreshPresets, context: presetsContext } = usePresets({ token, activeProject, activeProjectRef, setError: domainErrors.presets });
+  const { setPresets, refreshPresets, context: presetsContext } = usePresets({ resident: residentDomains.has("presets"), token, activeProject, activeProjectRef, setError: domainErrors.presets });
 
   const { setSavedVoices, refreshSavedVoices, context: savedVoicesContext } = useSavedVoices({
+    resident: residentDomains.has("savedVoices"),
     token,
     activeProject,
     activeProjectRef,
@@ -802,6 +1082,7 @@ export function App() {
   });
 
   const { setPromptBatches, refreshPromptBatches, context: promptBatchesContext } = usePromptBatches({
+    resident: residentDomains.has("promptBatches"),
     token,
     activeProject,
     activeProjectRef,
@@ -809,6 +1090,7 @@ export function App() {
   });
 
   const { setTrainingDatasets, setTrainingDatasetsProjectId, setTrainingDatasetsError, refreshTrainingDatasets, context: trainingContext } = useTraining({
+    resident: residentDomains.has("trainingDatasets"),
     token,
     activeProject,
     activeProjectRef,
@@ -817,6 +1099,8 @@ export function App() {
   });
 
   const { refreshModels, refreshModelAndLoras, models, loras, setLoras, refreshLoras, createModelDownloadJob, createLoraDownloadJob, context: modelsAndLorasContext } = useModelsAndLoras({
+    resident: residentDomains.has("models"),
+    lorasResident: residentDomains.has("loras"),
     token,
     activeProject,
     activeProjectRef,
@@ -825,8 +1109,12 @@ export function App() {
     setJobs,
     setActiveView,
   });
+  useEffect(() => {
+    refreshModelsRef.current = refreshModels;
+  }, [refreshModels]);
 
   const { setPersonTracks, refreshPersonTracks, context: personTracksContext } = usePersonTracks({
+    resident: residentDomains.has("personTracks"),
     token,
     activeProject,
     activeProjectRef,
@@ -836,6 +1124,7 @@ export function App() {
   });
 
   const { setTimelines, setTimelinesProjectId, setSelectedTimelineId, setActiveTimeline, refreshTimelines, enqueueTimelineGenerationApply, context: timelinesContext } = useTimelines({
+    resident: residentDomains.has("timelines"),
     token,
     activeProject,
     activeProjectRef,
@@ -870,27 +1159,51 @@ export function App() {
     () => foldUpscaledAssetVariants(assets.filter((asset) => !asset.status?.trashed)),
     [assets],
   );
+  foldedPreviewAssetsRef.current = foldedPreviewAssets;
+  catalogAssetIdsRef.current = useMemo(() => new Set(assets.map((asset) => asset.id)), [assets]);
+  // SW-7466: dataset mode never folds — the viewer shows the exact member asked for, so an original
+  // whose upscale is in the catalog stays the original.
   const previewedAsset = useMemo(
-    () => (previewAsset ? findFoldedAssetById(foldedPreviewAssets, previewAsset.id) ?? previewAsset : null),
-    [foldedPreviewAssets, previewAsset],
+    () => (previewAsset && !previewDataset ? findFoldedAssetById(foldedPreviewAssets, previewAsset.id) ?? previewAsset : previewAsset),
+    [foldedPreviewAssets, previewAsset, previewDataset],
   );
+  // The catalog holds summary listings; the asset open in the detail panel or the fullscreen
+  // viewer is upgraded in place to its full envelope (recipe, generation set, adapter settings).
+  useFullAssetHydration({
+    assets,
+    assetIds: [selectedAsset?.id, previewAsset?.id],
+    token,
+    setAssets,
+    activeProjectRef,
+  });
   // The ordered, folded set the preview can navigate — restricted to the launch
   // collection so scrolling never escapes into the Library or another character.
-  const previewScopeAssets = useMemo(
-    () => restrictFoldedToScope(foldedPreviewAssets, previewScopeIds),
-    [foldedPreviewAssets, previewScopeIds],
-  );
+  const previewScopeAssets = useMemo(() => {
+    // Fallback applies only to ids the navigable set lacked at open (see
+    // previewScopeSnapshot). One that was in the catalog then (a trashed member) must
+    // still be there; if it has since been purged it drops out.
+    let fallbackById = null;
+    if (previewScopeSnapshot && previewScopeIds) {
+      const catalogIds = new Set(assets.map((asset) => asset.id));
+      fallbackById = new Map();
+      for (const [id, entry] of previewScopeSnapshot) {
+        if (!entry.inCatalog || catalogIds.has(id)) fallbackById.set(id, entry.asset);
+      }
+    }
+    return restrictFoldedToScope(foldedPreviewAssets, previewScopeIds, fallbackById);
+  }, [assets, foldedPreviewAssets, previewScopeIds, previewScopeSnapshot]);
   // The source image an edit was derived from (asset.lineage.sourceAssetId), resolved
   // from the live asset set so the Image Viewer can offer an Original↔Edited side-by-side
   // compare (the edit stays its own separate tile — this is a view link, not a fold).
-  // Null when the previewed asset isn't a derived edit or its source is gone (purged).
-  const previewSourceAsset = useMemo(() => {
-    const sourceId = previewedAsset?.lineage?.sourceAssetId;
-    if (!sourceId) {
-      return null;
-    }
-    return assets.find((candidate) => candidate.id === sourceId) ?? null;
-  }, [assets, previewedAsset]);
+  // Null when the previewed asset isn't a derived edit or its source is gone (purged). On the
+  // Library routes the catalog is the Library slice, so a Character Studio source is fetched on
+  // its own rather than silently dropping the compare.
+  const previewSourceAsset = useCatalogAssetById({
+    assets,
+    assetId: previewedAsset?.lineage?.sourceAssetId ?? null,
+    projectId: previewedAsset?.projectId ?? activeProject?.id ?? null,
+    token,
+  });
   const previewNavigation = useMemo(() => {
     if (!previewedAsset || previewScopeAssets.length < 2) {
       return { previous: null, next: null };
@@ -917,7 +1230,7 @@ export function App() {
   const recentImageAssets = useMemo(
     () =>
       dropUpscaledVariants(
-        assets.filter((asset) => asset.type === "image" && (!activeProject?.id || asset.projectId === activeProject.id)),
+        assets.filter((asset) => !asset.status?.trashed && asset.type === "image" && (!activeProject?.id || asset.projectId === activeProject.id)),
       )
         .sort(sortNewest)
         .slice(0, 20),
@@ -926,7 +1239,7 @@ export function App() {
   const recentVideoAssets = useMemo(
     () =>
       assets
-        .filter((asset) => asset.type === "video" && (!activeProject?.id || asset.projectId === activeProject.id))
+        .filter((asset) => !asset.status?.trashed && asset.type === "video" && (!activeProject?.id || asset.projectId === activeProject.id))
         .slice()
         .sort(sortNewest)
         .slice(0, 20),
@@ -938,7 +1251,7 @@ export function App() {
   const recentAudioAssets = useMemo(
     () =>
       assets
-        .filter((asset) => asset.type === "audio" && (!activeProject?.id || asset.projectId === activeProject.id))
+        .filter((asset) => !asset.status?.trashed && asset.type === "audio" && (!activeProject?.id || asset.projectId === activeProject.id))
         .slice()
         .sort(sortNewest)
         .slice(0, 20),
@@ -964,7 +1277,7 @@ export function App() {
     if (queueSummary?.counts) {
       return {
         ...queueSummary.counts,
-        active: queueSummary.activeJobs?.length ?? jobs.filter((job) => !terminalStatuses.has(job.status)).length,
+        active: queueSummary.activeJobs?.length ?? queueSummary.counts.active ?? jobs.filter((job) => !terminalStatuses.has(job.status)).length,
       };
     }
     return jobs.reduce(
@@ -1032,18 +1345,16 @@ export function App() {
   }, [activeView]);
 
   useEffect(() => {
-    if (!navigationHydrated) return;
+    if (activeView !== "Help") pageBeforeHelpRef.current.advancedView = activeView;
+    if (simpleActiveScreen !== "help") pageBeforeHelpRef.current.simpleScreen = simpleActiveScreen;
+  }, [activeView, simpleActiveScreen]);
+
+  useEffect(() => {
+    // Help is never the page a launch returns to (SW-7491): it would open with no way back and
+    // ahead of a first-run screen. The page Help was opened from stays the persisted one.
+    if (!navigationHydrated || activeView === "Help") return;
     persistNavigationPreferences({ activeView });
   }, [activeView, navigationHydrated]);
-
-  // Record a keep-alive view the first time it becomes active so it stays mounted
-  // thereafter (sc-11959). Never-visited keep-alive views are absent from the DOM.
-  useEffect(() => {
-    if (!KEEP_ALIVE_VIEWS.has(activeView)) {
-      return;
-    }
-    setVisitedKeepAliveViews((prev) => (prev.has(activeView) ? prev : new Set(prev).add(activeView)));
-  }, [activeView]);
 
   // Passive effects run after React commits the state batch from refreshData.
   // Keep this before the active-project effect so the marks reflect the commit
@@ -1073,6 +1384,25 @@ export function App() {
   // the access gate has a token, and the server keeps the GET public precisely so the theme
   // can paint pre-auth without a flash. Only the disk-writing PUT is gated (sc-8869,
   // F-067), which is why the writes go through `putUiPreferences` instead (sc-15136).
+  // Both reads have to settle before the last view is restored and the studio writers start: the
+  // view can mount a studio, which must find the private read's seed already in its cache.
+  const settlePreferenceRead = useCallback((read) => {
+    const reads = preferenceReadsRef.current;
+    reads[read] = true;
+    if (!reads.public || !reads.private) return;
+    const view = reads.view;
+    reads.view = null;
+    // A help address in the bar (SW-7492) wins over the remembered page, and Help is never restored.
+    if (
+      view !== "Help" &&
+      !readHelpAddress(window.location.hash) &&
+      navSections.some((section) => section.items.some((item) => item.id === view && !item.opens))
+    ) {
+      setActiveView(view);
+    }
+    setNavigationHydrated(true);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     systemApi.uiPreferences("")
@@ -1104,31 +1434,8 @@ export function App() {
         if (prefs?.defaultGenerationQuality) {
           writeDefaultGenerationQuality(prefs.defaultGenerationQuality);
         }
-        // Re-prime the per-(screen,model) tier sticky cache from the durable server copy (epic 10721
-        // R1), so a tier a user picked for a model in a previous session is returned by readLastTier
-        // even after the desktop origin — and its localStorage — changed on relaunch.
-        if (prefs?.perModelTier) {
-          seedLastTiersFromServer(prefs.perModelTier);
-        }
-        // Re-prime the Simple studios' settings cache from the durable server copy, for exactly
-        // the same reason as the tier sticky above: the desktop shell's per-launch origin wipes
-        // localStorage, so the model/prompt/resolution a user left in a Simple studio would be
-        // gone every relaunch. SimpleShell waits for `navigationHydrated` before reading this,
-        // so it can't race the seed and restore an empty snapshot.
-        if (prefs?.simpleStudio) {
-          seedSimpleStudiosFromServer(prefs.simpleStudio);
-        }
-        // The advanced studios' equivalent (sc-15425). Seeded BEFORE `setActiveView` below, on
-        // purpose: restoring the view can mount a keep-alive studio in the same commit, and that
-        // studio reads `loadStudioSettings` synchronously at mount — so the cache has to already
-        // hold the durable copy or it would come up on defaults and never re-read.
-        if (prefs?.advancedStudio && seedStudioSettingsFromServer(prefs.advancedStudio) > 0) {
-          // Remount the kept-alive studios so a studio the user opened BEFORE this landed
-          // re-reads the now-seeded cache — being keep-alive, it never would on its own. Only
-          // when something was actually restored, so the common case (nothing stored yet)
-          // doesn't throw away what they typed while the GET was in flight.
-          setStudioRestoreEpoch((epoch) => epoch + 1);
-        }
+        // SW-7208: the MiniMax-H3-Image expander's saved model, for the same reason.
+        seedH3ExpanderModelFromServer(prefs?.h3ImageExpanderModel);
         // The embedded-workflow preference and its disclosure flag (sc-15953). Both ABSENT
         // states are meaningful and both are the permissive one: absent embedding means ON (the
         // worker's own reader agrees), and an absent notice flag means the user has never been
@@ -1155,10 +1462,8 @@ export function App() {
             settlePendingWorkflowGeneration(true);
           }
         }
-        const persistedView = prefs?.activeView;
-        if (navSections.some((section) => section.items.some((item) => item.id === persistedView))) {
-          setActiveView(persistedView);
-        }
+        // Restored once the private read has seeded the studios too (see `settlePreferenceRead`).
+        preferenceReadsRef.current.view = prefs?.activeView;
       })
       .catch(() => {})
       .finally(() => {
@@ -1169,13 +1474,54 @@ export function App() {
           for (const resolve of workflowEmbedHydrationWaitersRef.current.splice(0)) {
             resolve();
           }
-          setNavigationHydrated(true);
+          settlePreferenceRead("public");
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [setAccent, setTheme, settlePendingWorkflowGeneration]);
+  }, [setAccent, setTheme, settlePendingWorkflowGeneration, settlePreferenceRead]);
+
+  // The preferences that carry user content (studio prompts, tier picks by model, Prompt Builder
+  // drafts), read with the token once the gate lets this client in, never from the public read
+  // above. A no-token install and the loopback-trusted desktop pass without one. Each seed re-primes
+  // a localStorage cache the desktop shell's per-launch origin wipes on every relaunch.
+  useEffect(() => {
+    if (!authenticated) return undefined;
+    let cancelled = false;
+    systemApi.privateUiPreferences(token)
+      .then((prefs) => {
+        if (cancelled) return;
+        // Epic 10721 R1: a tier picked for a model in a previous session.
+        seedLastTiersFromServer(prefs?.perModelTier);
+        // The Simple studios' settings; SimpleShell reads them once `navigationHydrated` is set.
+        seedSimpleStudiosFromServer(prefs?.simpleStudio);
+        // The advanced studios' equivalent (sc-15425), seeded before the last view is restored
+        // (`settlePreferenceRead`), because a studio reads `loadStudioSettings` synchronously at
+        // mount. A studio the user opened BEFORE this landed is remounted to re-read the cache, but
+        // only when something was restored, so the common case (nothing stored yet) keeps what
+        // they typed meanwhile.
+        if (seedStudioSettingsFromServer(prefs?.advancedStudio) > 0) {
+          setStudioRestoreEpoch((epoch) => epoch + 1);
+        }
+        // SW-7477: the Prompt Builder's last build per target studio.
+        import("./promptBuilderSessionStore.js").then((store) => cancelled || store.seedPromptBuilderSessionsFromServer(prefs?.promptBuilderSessions), () => {});
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        if (isSettingsRefusal(error)) setStudioSettingsRefusal(error);
+        else if (error instanceof UpgradeError) setError(`Saved studio settings could not be restored: ${error.message}`);
+        // A refused read means this client's credential lapsed: the gate re-locks and this effect
+        // runs again after sign-in. Until then the studio copies stay unknown, so no writer runs.
+        if (error?.status === 401) throw error;
+      })
+      .then(() => {
+        if (!cancelled) settlePreferenceRead("private");
+      }, () => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authenticated, token, setError, settlePreferenceRead]);
 
   const refreshHealth = useCallback(() => {
     healthRequestRef.current?.abort();
@@ -1184,6 +1530,7 @@ export function App() {
     return systemApi.health("", { signal: controller.signal })
       .then((nextHealth) => {
         if (healthRequestRef.current === controller) {
+          setServerValidatorVersion(nextHealth.optionsValidatorSchemaVersion);
           setHealth(nextHealth);
         }
       })
@@ -1206,15 +1553,18 @@ export function App() {
       return;
     }
     tauriInvoke("get_storage_setup")
-      .then((setup) => setSetupCompleted(Boolean(setup?.setupCompleted)))
+      .then((setup) => {
+        setSetupCompleted(Boolean(setup?.setupCompleted));
+        if (setup?.gpuSetupError) pushNotice("gpu-setup", setup.gpuSetupError);
+      })
       // Never block the app on a storage-state read failure; fall through to the studio.
       .catch(() => setSetupCompleted(true));
-  }, []);
+  }, [pushNotice]);
 
   useWebView2RepaintPump();
 
-  const { refreshAssets, hydrateLaunchDomains, context: shellHydrationContext } = useShellHydration({
-    ready, token, activeProject, setAssets, setLoadedAssetsProjectId, setAssetLoadState, setCharacters, setSavedVoices, setPersonTracks, setTimelines, setTimelinesProjectId, setPresets, setPromptBatches, setLoras, setTrainingDatasets, setTrainingDatasetsProjectId, setTrainingDatasetsError, setSelectedTimelineId, setActiveTimeline, setMacCapabilitiesAuthoritative, setMacCapabilitiesLoading, setMacCapabilities, setMacCapabilitiesError, setDomainError, setProjects, setActiveProject, setProjectsLoaded, setJobs, setQueueSummary, setWorkers, refreshModels, domainErrors, setTrainingTargets, setTrainingTargetsError, setTrainingPresets, setTrainingPresetsError, activeProjectRef, loadedAssetsProjectId, setSelectedAssetId, refreshLoras, setupCompleted, authenticated, uiMode, simpleActiveScreen, activeView, refreshCharacters, refreshSavedVoices, refreshPresets, refreshPromptBatches, refreshTrainingDatasets, refreshPersonTracks, refreshTimelines, projectsLoaded, activeAssetLoadState, hasLibraryConsumerAsset
+  const { refreshAssets, hydrateLaunchDomains, assetCatalogComplete, context: shellHydrationContext } = useShellHydration({
+    residentDomains, jobsRef, loadedAssets, ready, token, activeProject, setAssets, setLoadedAssetsProjectId, setAssetLoadState, setCharacters, setSavedVoices, setPersonTracks, setTimelines, setTimelinesProjectId, setPresets, setPromptBatches, setLoras, setTrainingDatasets, setTrainingDatasetsProjectId, setTrainingDatasetsError, setSelectedTimelineId, setActiveTimeline, setMacCapabilitiesAuthoritative, setMacCapabilitiesLoading, setMacCapabilities, setMacCapabilitiesError, setDomainError, setProjects, setActiveProject, setProjectsLoaded, setJobs, setQueueSummary, setWorkers, refreshModels, domainErrors, setTrainingTargets, setTrainingTargetsError, setTrainingPresets, setTrainingPresetsError, activeProjectRef, loadedAssetsProjectId, setSelectedAssetId, refreshLoras, setupCompleted, authenticated, uiMode, simpleActiveScreen, activeView, refreshCharacters, refreshSavedVoices, refreshPresets, refreshPromptBatches, refreshTrainingDatasets, refreshPersonTracks, refreshTimelines, projectsLoaded, activeAssetLoadState, hasLibraryConsumerAsset
   });
   // sc-11231 (F-037): useJobEvents captures whichever callback existed at subscribe time
   // (its SSE effect deps are only [access.authRequired, ready, token]), so this MUST have a
@@ -1264,6 +1614,10 @@ export function App() {
   useEffect(() => {
     jobsRef.current = jobs;
     editorScratchRegistry.sweep(jobs);
+    const retainedIds = new Set(jobs.map((job) => job.id));
+    for (const id of generatedAssetRefreshesRef.current.keys()) {
+      if (!retainedIds.has(id)) generatedAssetRefreshesRef.current.delete(id);
+    }
   }, [jobs, editorScratchRegistry]);
 
   // saveToken / lockRemote (the remote-browser login + lock affordances, epic 4484
@@ -1290,7 +1644,7 @@ export function App() {
         body: JSON.stringify({ name: trimmed }),
       });
       setProjects((items) => [created, ...items.filter((item) => item.id !== created.id)]);
-      // Switching to the new workspace resets keep-alive screens — including a Data Sets draft.
+      // Switching to the new workspace resets project-owned screens — including a Data Sets draft.
       // Route through the guard so a dirty draft prompts (consistent with picking an EXISTING
       // project) instead of silently wiping it (sc-11970). On cancel: stay on the current
       // project + view, draft intact; the created workspace remains in the list to open later.
@@ -1323,6 +1677,7 @@ export function App() {
   }, []);
 
   const { sendAssetToImageEdit, sendAssetToImageEditor, launchImageRecipe, sendAssetRecipeToStudio, sendAssetRecipeToQueue, context: sendToStudioContext } = useSendToStudio({
+    requestPageExit,
     setSelectedAssetId, setStudioLaunch, setActiveView, imageModels, setEditorLaunch, uiMode, uiModeLocked, setUiModeOverride, activeProjectRef, stableHydrateLaunchDomains: hydrateLaunchDomains, closePreview, token, requestedGpu, models, assets, confirmWorkflowEmbeddingBeforeGeneration, setJobs
   });
 
@@ -1391,7 +1746,9 @@ export function App() {
         .map((job) => job.id),
     [jobs],
   );
-  const workflowDrop = useWorkflowDrop({
+  // The offer's controller (`useWorkflowDrop`) and its panel load on the first drop or asset
+  // request (see useWorkflowDropRequests.js); these are that hook's options, unchanged.
+  const workflowDropOptions = {
     // Inspecting needs a live, authenticated API. Before the gate opens every request 401s, and
     // a drop on the login screen has nothing to prefill anyway.
     enabled: gateStatus === "open",
@@ -1415,6 +1772,10 @@ export function App() {
     failedInstallJobIds,
     installModel: createModelDownloadJob,
     installLora: createLoraDownloadJob,
+  };
+  const workflowDrop = useWorkflowDropRequests({
+    enabled: workflowDropOptions.enabled,
+    projectId: workflowDropOptions.projectId,
   });
   // The viewer's "Use this recipe" for an IMPORTED asset. The preview closes first, the way the
   // recorded-recipe path does — the offer is a modal of its own, and stacking it over the viewer
@@ -1430,67 +1791,46 @@ export function App() {
     [closePreview, offerAssetWorkflow],
   );
   useDropNavigationGuard({ onUnclaimedFileDrop: workflowDrop.handleDroppedFile });
-  // Rendered from a single place even though the app has two shells: `Modal` portals to
-  // <body>, so this element does not have to sit inside whichever shell is on screen.
-  const workflowDropPanel = workflowDrop.offer ? (
-    <WorkflowDropPanel
-      assets={workflowInputAssets}
+  // The drop guard runs in both shells, so the offer it opens must render in both; `Modal` portals
+  // to <body>, so the panel does not have to sit inside whichever shell is on screen. Every return
+  // below — the access gate's and the settings refusal's included — renders this host first, through
+  // `withWorkflowDropHost`, so the controller keeps its offer and any launch in flight when the shell
+  // flips or the gate closes, as it did when the hook ran in App. The panel shows only with a shell,
+  // and so does the notice that the host failed to load, whose Try again loads it for the same request.
+  const WorkflowDropHost = workflowDrop.Host;
+  const workflowDropVisible = gateStatus === "open" && !studioSettingsRefusal;
+  const workflowDropHost = WorkflowDropHost ? (
+    <WorkflowDropHost
       canImport={Boolean(activeProject)}
-      importState={workflowDrop.importState}
-      missing={workflowDrop.missing}
-      offer={workflowDrop.offer}
-      onDismiss={workflowDrop.dismiss}
-      onImport={workflowDrop.importImage}
-      onUse={workflowDrop.useWorkflow}
+      options={workflowDropOptions}
+      panelAssets={workflowInputAssets}
+      request={workflowDrop.request}
+      visible={workflowDropVisible}
     />
+  ) : workflowDrop.loadFailed && workflowDropVisible ? (
+    <InteractionLoadError label="Workflow details" onRetry={workflowDrop.retryLoad} />
   ) : null;
-
-  // The unavailable-model-library prompt and its post-relocation restart disclosure (sc-19709).
-  // Built once and rendered in BOTH shells for the same reason `workflowDropPanel` is: the handler
-  // that opens them is registered at App level and therefore fires in both, so a Simple-UI user
-  // whose library is disconnected would otherwise have their submission swallowed by a dialog that
-  // was never mounted — a silently dead Generate button. Both portal to <body>, so neither
-  // disturbs the shell it renders in.
-  const modelLibraryOverlays = (
+  const withWorkflowDropHost = (content) => (
     <>
-      {["blocked", "retrying", "relocating"].includes(modelLibraryState?.status) ? (
-        <ModelLibraryDialog
-          autoProbePaused={modelLibraryPickerOpen}
-          canRelocate={isDesktopShell}
-          onCancel={modelLibraryGate.cancel}
-          onRelocate={chooseModelLibraryLocation}
-          onRetry={modelLibraryGate.retry}
-          state={modelLibraryState}
-        />
-      ) : null}
-      <ModelLibraryRestartDialog
-        canRestart={isDesktopShell}
-        onLater={() => setModelLibraryRelocation(null)}
-        // The rejection is RE-THROWN after the notice: the dialog needs it to leave its restarting
-        // state, or a restart that never launched would leave the disclosure permanently stuck on
-        // "Restarting SceneWorks…" with both buttons disabled, for this and every later relocation.
-        onRestart={() =>
-          tauriInvoke("restart_app").catch((error) => {
-            pushNotice("general", `SceneWorks could not restart: ${String(error)}`);
-            throw error;
-          })
-        }
-        relocation={modelLibraryRelocation}
-        runningJobCount={runningJobCount}
-      />
+      {workflowDropHost}
+      {content}
     </>
   );
 
+  // The pending generation's workflow-embedding question, rendered in both shells.
+  const workflowEmbedNotice = workflowEmbedNoticeOpen ? (
+    <WorkflowEmbedDecisionModal
+      error={workflowEmbedDecisionError}
+      onChoose={chooseWorkflowEmbedding}
+      onOpenSettings={openWorkflowSharingSettings}
+      saving={workflowEmbedDecisionSaving}
+    />
+  ) : null;
+
   const appUpdate = useAppUpdate(token, authenticated);
 
-  const { context: jobActionsContext } = useJobActions({
-    token, setJobs, setError
-  });
 
   const titleInfo = viewTitles[activeView] ?? { title: activeView, blurb: "" };
-  // A keep-alive view is rendered once it is active OR has been visited before
-  // (sc-11959): it mounts on first visit and then stays mounted (hidden) thereafter.
-  const keepAliveMounted = (view) => activeView === view || visitedKeepAliveViews.has(view);
   // Activity dots only — counts live in the topbar so nav button textContent stays clean.
   // The Editor dot means editor work is IN FLIGHT (export / frame extract / timeline-
   // initiated generation). It used to be `timelines.length > 0`, which lit permanently
@@ -1525,6 +1865,164 @@ export function App() {
   // clause here too; it now short-circuits BOTH shells from the early return below.)
   const shellGated = showSetupWizard || setupGateLoading || needsFirstProject;
   const showSimpleShell = uiMode === SIMPLE_MODE && !shellGated;
+  // Help is the page on screen in the shell being rendered.
+  const helpShown = showSimpleShell ? simpleActiveScreen === "help" : activeView === "Help";
+  // A Sharing request is answered by the Settings page it opens, so it ends when that page goes:
+  // a later visit, Back from Help included, opens Settings as usual (SW-7510).
+  const settingsShown = showSimpleShell ? simpleActiveScreen === "settings" : activeView === "Settings";
+  useEffect(() => { if (!settingsShown) setSettingsSharingFocusRequest(0); }, [settingsShown]);
+  // The sub-view reports of both shells, and the sub-views of the page Help opened over (enterHelp).
+  // They stay while Help and then that page show, since parts of a page may mount after it does;
+  // each is used once (useRestoredSubView), and all are dropped when another page shows.
+  const helpSubViews = useMemo(() => ({ reports: new Set(), returning: { current: null } }), []);
+  const shownScreen = `${showSimpleShell ? SIMPLE_MODE : ADVANCED_MODE}:${showSimpleShell ? simpleActiveScreen : activeView}`;
+  useEffect(() => {
+    if (!helpShown && helpSubViews.returning.current?.screen !== shownScreen) helpSubViews.returning.current = null;
+  }, [helpShown, shownScreen, helpSubViews]);
+  // Help stays open when the window crosses the phone width and the other shell takes over (E15),
+  // however Help was opened. Each shell keeps its own page, so the shell taking over shows Help
+  // instead of its last page, at the same topic and section (the help state is App's). This is
+  // adjusted while rendering, so no commit shows that page in between and the address and its
+  // history stay as they were. An explicit switch (the sidebar's Simple / Advanced, a Simple
+  // control opening an Advanced page) shows that shell's own page, as before.
+  const renderedShell = showSimpleShell ? SIMPLE_MODE : ADVANCED_MODE;
+  const [lastShell, setLastShell] = useState({ shell: renderedShell, locked: uiModeLocked, help: helpShown });
+  if (lastShell.shell !== renderedShell || lastShell.locked !== uiModeLocked || lastShell.help !== helpShown) {
+    const carry = lastShell.help && !helpShown && lastShell.shell !== renderedShell && lastShell.locked !== uiModeLocked;
+    if (carry && showSimpleShell) setSimpleActiveScreen("help");
+    else if (carry) setActiveView("Help");
+    setLastShell({ shell: renderedShell, locked: uiModeLocked, help: helpShown || carry });
+  }
+
+  // The unavailable-model-library prompt and its post-relocation restart disclosure (sc-19709).
+  // Built once and rendered in BOTH shells for the same reason the workflow offer is: the handler
+  // that opens them is registered at App level and therefore fires in both, so a Simple-UI user
+  // whose library is disconnected would otherwise have their submission swallowed by a dialog that
+  // was never mounted — a silently dead Generate button. Both portal to <body>, so neither
+  // disturbs the shell it renders in.
+  // The restart note is the one App-level dialog Help does not close: its "Restart now" is the
+  // choice the user opened Help to read about, so it is hidden while Help is shown and comes
+  // back with the page ("Back to ..."). Every other App-level dialog closes in `enterHelp`.
+  const modelLibraryOverlays = (
+    <>
+      {["blocked", "retrying", "relocating", "confirmingReplacement"].includes(
+        modelLibraryState?.status,
+      ) ? (
+        <ModelLibraryDialog
+          autoProbePaused={modelLibraryPickerOpen}
+          canRelocate={isDesktopShell}
+          onCancel={modelLibraryGate.cancel}
+          onCancelReplacement={modelLibraryGate.cancelReplacement}
+          onConfirmReplacement={confirmModelLibraryReplacement}
+          onRelocate={chooseModelLibraryLocation}
+          onUseCurrentLibrary={useCurrentModelLibrary}
+          onRetry={modelLibraryGate.retry}
+          state={modelLibraryState}
+        />
+      ) : null}
+      {modelLibraryRelocation && !helpShown ? (
+        <ModelLibraryRestartDialog
+          canRestart={isDesktopShell}
+          onLater={() => setModelLibraryRelocation(null)}
+          // The rejection is RE-THROWN after the notice: the dialog needs it to leave its restarting
+          // state, or a restart that never launched would leave the disclosure permanently stuck on
+          // "Restarting SceneWorks…" with both buttons disabled, for this and every later relocation.
+          onRestart={() =>
+            tauriInvoke("restart_app").catch((error) => {
+              pushNotice("general", `SceneWorks could not restart: ${String(error)}`);
+              throw error;
+            })
+          }
+          relocation={modelLibraryRelocation}
+          runningJobCount={runningJobCount}
+        />
+      ) : null}
+    </>
+  );
+
+  // SW-7472 / SW-7473: the shell that can host the builder right now — "advanced", "simple", or
+  // null while neither is on screen (access gate, settings refusal). A launch renders only in the
+  // shell it was opened from, and whenever that shell stops being the rendered one (gate lock,
+  // settings refusal, a switch to the other shell) the launch is dropped, owned or not, so a builder
+  // never reappears later with a return aimed at something that has since remounted. The
+  // main-navigation picker follows the same rule.
+  const promptBuilderHostShell = gateStatus === "open" && !studioSettingsRefusal
+    ? (showSimpleShell ? "simple" : "advanced")
+    : null;
+  promptBuilderHostShellRef.current = promptBuilderHostShell;
+  useEffect(() => {
+    setPromptBuilderLaunch((current) => (current && current.shell !== promptBuilderHostShell ? null : current));
+    if (promptBuilderHostShell !== "advanced") setPromptBuilderPickerOpen(false);
+  }, [promptBuilderHostShell]);
+  const promptBuilderShown = promptBuilderLaunch && promptBuilderLaunch.shell === promptBuilderHostShell
+    ? promptBuilderLaunch
+    : null;
+
+  // In-app help (SW-7491). The help icon names what fills the page area: a first-run screen
+  // when one replaces the page, otherwise the active page. Help renders in place of the
+  // first-run screens, and Back returns to `activeView`, which shows them again.
+  const onHelp = activeView === "Help";
+  const helpPage = onHelp ? "Help"
+    : showSetupWizard ? HELP_GATE_PAGES.setup
+      : needsFirstProject ? HELP_GATE_PAGES.firstWorkspace : activeView;
+  const helpPageLabel = helpPage === HELP_GATE_PAGES.setup ? "Setup wizard"
+    : helpPage === HELP_GATE_PAGES.firstWorkspace ? "Create your first workspace"
+      : titleInfo.title;
+  // Every way into Help (SW-7493): the help icon, HelpLink / InfoTip "Learn more", the sidebar's
+  // Help item, back/forward onto a help address, and the Simple shell's own help actions. After
+  // the page leave guard, App-level overlays close first, since Help replaces the page: the asset
+  // preview, the workflow-embed question (its generation is declined, as its Settings link does),
+  // a dropped workflow's offer, the model library prompt, and the Prompt Builder's studio picker
+  // (the builder itself, with its save and load dialogs, closes with the page exit). The model
+  // library restart note stays and is hidden while Help is shown (`helpShown`).
+  // A library relocation in flight cannot be abandoned halfway, so Help does not open during one
+  // (the dialog says so) and this returns false. `open` sets which topic Help shows.
+  // Opened over a page (not over Help), the page's reported sub-views are kept for the way back
+  // (E4): the page remounts after Help and reads its tab or mode from them (useRestoredSubView).
+  const enterHelp = (open) => requestPageExit(() => {
+    if (modelLibraryState?.status === "relocating") return false;
+    if (!helpShown) helpSubViews.returning.current = { screen: shownScreen, reports: [...helpSubViews.reports], used: new Set() };
+    closePreview();
+    setWorkflowEmbedNoticeOpen(false);
+    settlePendingWorkflowGeneration(false);
+    workflowDrop.dismiss();
+    modelLibraryGate.cancel();
+    setPromptBuilderPickerOpen(false);
+    open?.();
+    if (showSimpleShell) setSimpleActiveScreen("help");
+    else setActiveView("Help");
+  });
+  // The help icon (no target) and HelpLink / InfoTip "Learn more" (`{ topic, anchor }`) in the
+  // Advanced shell. Help opened from Help keeps the existing way back. The sub-views the page
+  // reported (useHelpSubView) go along for the Help screen to resolve.
+  const helpActions = useHelpActions((target) => enterHelp(() => help.openFor(
+    { mode: ADVANCED_MODE, page: helpPage, reports: [...helpActions.reports], ...target },
+    onHelp ? help.origin : { mode: ADVANCED_MODE, page: activeView, label: helpPageLabel },
+  )), helpSubViews);
+  const openHelpHome = () => enterHelp(help.openHome);
+  // Where "Back to ..." returns. Help opened in the Simple shell and carried here by a width change
+  // returns to the Advanced page for the Simple screen it was opened from, or to the Library when
+  // there is none.
+  const advancedHelpOrigin = useMemo(() => {
+    const origin = help.origin;
+    if (!origin || origin.mode === ADVANCED_MODE) return origin;
+    const mapped = PAGE_FOR_SIMPLE_SCREEN[origin.page];
+    const page = mapped && mapped !== "Help" ? mapped : "Library";
+    return { mode: ADVANCED_MODE, page, label: viewTitles[page]?.title ?? page };
+  }, [help.origin]);
+  const returnFromHelp = useCallback(() => {
+    if (advancedHelpOrigin) navTo(advancedHelpOrigin.page);
+  }, [advancedHelpOrigin, navTo]);
+  // Back/forward onto a help address opens Help in whichever shell shows it (SW-7492); off one,
+  // returns to the page shown before Help. The Help screen writes the address; a refused open
+  // clears it.
+  useHelpHistory(help.showTopic, {
+    open: showSimpleShell ? simpleActiveScreen === "help" : onHelp,
+    onOpen: enterHelp,
+    onLeave: () => (showSimpleShell
+      ? setSimpleActiveScreen(pageBeforeHelpRef.current.simpleScreen)
+      : navTo(pageBeforeHelpRef.current.advancedView)),
+  });
 
   // sc-1651 Phase B: shared primitives screens read via useAppContext() instead of
   // drilled props. Screens build any screen-specific wrappers from these (e.g. a
@@ -1545,6 +2043,10 @@ export function App() {
   //     cold-only consumers reading via useAppStatic() no longer re-render on job ticks.
   // Owner-memoized domain values are composed without mirrored dependency lists.
   const appLiveValue = useAppDomainValue({
+    backgroundImageBatch,
+    backgroundVideoBatch,
+    backgroundCharacterBatch,
+    backgroundSimpleImageBatch,
     // Jobs / queue (high-churn — new identity per SSE tick)
     jobs,
     filteredJobs,
@@ -1561,6 +2063,8 @@ export function App() {
 
   const shellContext = useAppDomainValue({
     activeProject,
+    heldCatalogDomains,
+    holdCatalogDomains,
     mediaAssets,
     setPreviewAsset: openPreview,
     assets,
@@ -1570,6 +2074,8 @@ export function App() {
       activeAssetLoadState.status === "ready"
     ),
     assetsLoading: activeAssetLoadState.status === "loading",
+    // False while a Library-sliced catalog is being widened for this route (see useShellHydration).
+    assetCatalogComplete,
     assetsError: activeAssetLoadState.error,
     selectedAsset,
     selectedAssetId,
@@ -1601,7 +2107,10 @@ export function App() {
     trainingPresetsError,
     trainingTargets,
     trainingTargetsError,
-    setActiveView,
+    setActiveView: navTo,
+    openPromptBuilder,
+    openPromptBuilderForStudio,
+    releasePromptBuilder,
     registerLeaveGuard,
     registerProjectSwitchGuard,
     trackEditorScratchOp,
@@ -1635,7 +2144,7 @@ export function App() {
   // a fully live, fully empty shell. Placed after the providers' useMemos so the hook
   // order is identical whether or not the gate is up.
   if (gateStatus !== "open") {
-    return (
+    return withWorkflowDropHost(
       <AccessGate
         authError={authError}
         notices={notices}
@@ -1644,7 +2153,7 @@ export function App() {
         passwordDraft={passwordDraft}
         setPasswordDraft={setPasswordDraft}
         status={gateStatus}
-      />
+      />,
     );
   }
 
@@ -1664,8 +2173,10 @@ export function App() {
     />
   );
 
+  if (studioSettingsRefusal) return withWorkflowDropHost(<SettingsRefusal error={studioSettingsRefusal} />);
+
   if (showSimpleShell) {
-    return (
+    return withWorkflowDropHost(
       <AppStaticContext.Provider value={appStaticValue}>
         <AppLiveContext.Provider value={appLiveValue}>
           <SimpleShell
@@ -1677,10 +2188,11 @@ export function App() {
             lockedToSimple={uiModeLocked}
             onAccentChange={changeAccent}
             onEmbedWorkflowChange={changeEmbedWorkflow}
-            onModeChange={setUiModeOverride}
+            onModeChange={changeUiMode}
             onScreenChange={setSimpleActiveScreen}
             onSimpleDefaultChange={changeSimpleUiDefault}
             requestedScreen={simpleActiveScreen}
+            help={help}
             settingsSharingFocusRequest={settingsSharingFocusRequest}
             /* The same flag that gates the durable `activeView` write: until the
                ui-preferences GET has landed, the Simple studios must neither restore from
@@ -1690,29 +2202,31 @@ export function App() {
             onSidebarCollapsedChange={changeSidebarCollapsed}
             simpleDefault={simpleUiDefault}
             workspaceSwitcher={workspaceSwitcher}
+            /* App-level overlays render inside the Simple shell, so a help link in them opens
+               Simple Help; opening Help closes them (SW-7493). SW-7473: so does a builder opened
+               from this shell (a Simple studio or its navigation entry); the page exit that opens
+               Help closes it, and the Simple shell's own confirm host answers its discard question. */
+            onOpenHelp={enterHelp}
+            helpSubViews={helpSubViews}
+            overlays={(
+              <>
+                {workflowEmbedNotice}
+                {modelLibraryOverlays}
+                {promptBuilderShown ? (
+                  <PromptBuilderScreen launch={promptBuilderShown} onClose={closePromptBuilder} />
+                ) : null}
+              </>
+            )}
           />
-          {workflowEmbedNoticeOpen ? (
-            <WorkflowEmbedDecisionModal
-              error={workflowEmbedDecisionError}
-              onChoose={chooseWorkflowEmbedding}
-              onOpenSettings={openWorkflowSharingSettings}
-              saving={workflowEmbedDecisionSaving}
-            />
-          ) : null}
-          {/* The dropped-workflow offer (sc-15951). The drop guard is installed at App level
-              and therefore runs in BOTH shells, so the panel it opens has to render in both
-              too — otherwise a Simple-UI user's drop would be inspected and then answered by
-              nothing. It portals to <body>, so it does not disturb this shell's layout. */}
-          {workflowDropPanel}
-          {modelLibraryOverlays}
         </AppLiveContext.Provider>
-      </AppStaticContext.Provider>
+      </AppStaticContext.Provider>,
     );
   }
 
-  return (
+  return withWorkflowDropHost(
     <AppStaticContext.Provider value={appStaticValue}>
     <AppLiveContext.Provider value={appLiveValue}>
+    <HelpActionsContext.Provider value={helpActions}>
     <main className={sidebarCollapsed ? "app sidebar-collapsed" : "app"}>
       <aside className="sidebar" aria-label="Primary">
         <button
@@ -1725,17 +2239,17 @@ export function App() {
         >
           <Icon.Sidebar collapsed={sidebarCollapsed} />
         </button>
-        <div className="sidebar-scroll">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              <Logo size={32} />
-            </span>
-            <div>
-              <h1>Scene<span className="light">Works</span></h1>
-              <p>Local creative studio</p>
-            </div>
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            <Logo size={32} />
+          </span>
+          <div>
+            <h1>Scene<span className="light">Works</span></h1>
+            <p>Local creative studio</p>
           </div>
+        </div>
 
+        <div className="sidebar-scroll">
           {workspaceSwitcher}
 
           {navSections.map((section) => (
@@ -1746,13 +2260,20 @@ export function App() {
                   const IconComponent = item.icon;
                   const active = activeIndicators[item.id];
                   const label = item.label ?? item.id;
+                  // SW-7473: an entry that opens a tool over the current page instead of a page.
+                  const opensPromptBuilder = item.opens === "promptBuilder";
                   return (
                     <button
                       aria-label={label}
-                      aria-current={activeView === item.id ? "page" : undefined}
-                      className={activeView === item.id ? "nav-item active" : "nav-item"}
+                      aria-current={!opensPromptBuilder && activeView === item.id ? "page" : undefined}
+                      aria-haspopup={opensPromptBuilder ? "dialog" : undefined}
+                      className={!opensPromptBuilder && activeView === item.id ? "nav-item active" : "nav-item"}
                       key={item.id}
-                      onClick={() => navTo(item.id)}
+                      onClick={
+                        item.id === "Help"
+                          ? openHelpHome
+                          : () => (opensPromptBuilder ? setPromptBuilderPickerOpen(true) : navTo(item.id))
+                      }
                       title={label}
                       type="button"
                     >
@@ -1777,7 +2298,7 @@ export function App() {
             <button
               aria-label="Switch to Simple UI"
               className="icon-btn"
-              onClick={() => setUiModeOverride(SIMPLE_MODE)}
+              onClick={() => changeUiMode(SIMPLE_MODE)}
               title="Switch to Simple UI"
               type="button"
             >
@@ -1787,7 +2308,7 @@ export function App() {
             <SimpleModeSwitch
               locked={uiModeLocked}
               mode={ADVANCED_MODE}
-              onChange={setUiModeOverride}
+              onChange={changeUiMode}
             />
           )}
         </div>
@@ -1805,7 +2326,7 @@ export function App() {
                 Clicking through opens the Queue, where the per-worker/job detail lives. */}
             <button
               className={health?.status === "ok" ? "status-pill status-summary" : "status-pill status-summary warning"}
-              onClick={() => setActiveView("Queue")}
+              onClick={() => navTo("Queue")}
               title="Workers and GPU activity — open the Queue for detail"
               type="button"
             >
@@ -1817,7 +2338,7 @@ export function App() {
               {gpuOptions.length > 1 ? `${gpuOptions.length - 1} GPU` : "GPU auto"}
               <Icon.ChevDown className="status-summary-caret" size={13} />
             </button>
-            <button className="queue-chip" onClick={() => setActiveView("Queue")} type="button">
+            <button className="queue-chip" onClick={() => navTo("Queue")} type="button">
               Queue {queueCounts.active}
             </button>
           </div>
@@ -1830,6 +2351,15 @@ export function App() {
             type="button"
           >
             {theme === "light" ? <Icon.Moon /> : <Icon.Sun />}
+          </button>
+          <button
+            aria-label={`Help for ${helpPageLabel}`}
+            className="icon-btn topbar-help"
+            onClick={() => helpActions.open()}
+            title={`Help for ${helpPageLabel}`}
+            type="button"
+          >
+            <Icon.Help />
           </button>
           {/* Lock/forget the saved password (epic 4484 story 7) — only meaningful in a
               remote browser where a password was entered to unlock the host. */}
@@ -1850,48 +2380,53 @@ export function App() {
             pushed once and never re-pushed, so without an X it sat above every screen for
             the rest of the session. Dismissing removes only this kind; the same kind
             failing again re-raises it. */}
-        {notices.map((notice) => (
-          <div className="notice error" key={notice.kind} role="alert">
-            <span className="notice-message">{notice.message}</span>
-            <button
-              aria-label="Dismiss this message"
-              className="notice-dismiss"
-              onClick={() => dismissNoticeKind(notice.kind)}
-              title="Dismiss"
-              type="button"
+        {notices.map((notice) => {
+          const isWarning = notice.kind === "memory-warning";
+          return (
+            <div
+              className={isWarning ? "notice warning" : "notice error"}
+              key={notice.kind}
+              role={isWarning ? "status" : "alert"}
             >
-              <Icon.Close size={15} />
-            </button>
-          </div>
-        ))}
+              <span className="notice-message">{notice.message}</span>
+              <button
+                aria-label="Dismiss this message"
+                className="notice-dismiss"
+                onClick={() => dismissNoticeKind(notice.kind)}
+                title="Dismiss"
+                type="button"
+              >
+                <Icon.Close size={15} />
+              </button>
+            </div>
+          );
+        })}
 
-        {workflowEmbedNoticeOpen ? (
-          <WorkflowEmbedDecisionModal
-            error={workflowEmbedDecisionError}
-            onChoose={chooseWorkflowEmbedding}
-            onOpenSettings={openWorkflowSharingSettings}
-            saving={workflowEmbedDecisionSaving}
-          />
-        ) : null}
+        {workflowEmbedNotice}
 
+        {onHelp ? <HelpScreen help={help} mode={ADVANCED_MODE} onBack={returnFromHelp} onOpenPage={navTo} origin={advancedHelpOrigin} /> : null}
+        {/* A first-run screen stays mounted (hidden) while Help is open, so its step, typed
+            name and started downloads survive Help -> Back (SW-7491). */}
         {showSetupWizard ? (
-          <SetupWizard
-            token={token}
-            jobs={jobs}
-            macCapabilities={macCapabilities}
-            models={models}
-            onComplete={completeSetupWizard}
-            onCreateProject={createProject}
-            onDownloadModel={createModelDownloadJob}
-            onOpenQueue={() => setActiveView("Queue")}
-          />
+          <div className="first-run-host" hidden={onHelp}>
+            <SetupWizard
+              token={token}
+              jobs={jobs}
+              macCapabilities={macCapabilities}
+              models={models}
+              onComplete={completeSetupWizard}
+              onCreateProject={createProject}
+              onDownloadModel={createModelDownloadJob}
+              onOpenQueue={() => navTo("Queue")}
+            />
+          </div>
         ) : setupGateLoading ? null : needsFirstProject ? (
-          <FirstRunProjectGate disabled={!authenticated} onCreate={createProject} />
+          <div className="first-run-host" hidden={onHelp}>
+            <FirstRunProjectGate disabled={!authenticated} onCreate={createProject} />
+          </div>
         ) : (
           <>
-        {/* OUT screens (Library/Assets, Queue, Models, Settings, Stats, Logs,
-            Licenses): keep the conditional-unmount behavior — mounted only while
-            active, unmounted on navigation (sc-11959). */}
+        {/* Only the foreground top-level page is mounted. */}
         {activeView === "Library" ? <LibraryScreen /> : null}
         {activeView === "Queue" ? <QueueScreen /> : null}
         {activeView === "Models" ? <ModelManagerScreen /> : null}
@@ -1917,102 +2452,57 @@ export function App() {
         {activeView === "Logs" ? <LogsScreen /> : null}
         {activeView === "Licenses" ? <LicensesScreen /> : null}
 
-        {/* Keep-alive screens (sc-11959): mounted on first visit via keepAliveMounted,
-            then kept mounted and toggled visible/hidden by KeepAlivePane so their
-            state survives navigation. The key={activeProject?.id} on the studios +
-            Image Editor is preserved so a PROJECT switch still remounts (resets) them
-            even while kept alive. The studioLaunch apply effects inside each studio are
-            keyed on the launch token id, not on mount, so a fresh "Use this Recipe" /
-            "Use in Studio" injection still fires on an already-mounted studio. */}
-        {keepAliveMounted("Image") ? (
-          <KeepAlivePane active={activeView === "Image"}>
+        {/* Creative pages unmount on navigation. Persisted controls restore on return;
+            DOM, media, and page-owned requests are released. */}
+        {activeView === "Image" ? (
             <ImageStudio key={`${activeProject?.id ?? "default"}:${studioRestoreEpoch}`} />
-          </KeepAlivePane>
         ) : null}
 
-        {keepAliveMounted("Video") ? (
-          <KeepAlivePane active={activeView === "Video"}>
+        {activeView === "Video" ? (
             <VideoStudio key={`${activeProject?.id ?? "default"}:${studioRestoreEpoch}`} />
-          </KeepAlivePane>
         ) : null}
 
-        {keepAliveMounted("Audio") ? (
-          <KeepAlivePane active={activeView === "Audio"}>
+        {activeView === "Audio" ? (
             <AudioStudio key={`${activeProject?.id ?? "default"}:${studioRestoreEpoch}`} />
-          </KeepAlivePane>
         ) : null}
 
-        {keepAliveMounted("Characters") ? (
-          <KeepAlivePane active={activeView === "Characters"}>
+        {activeView === "Characters" ? (
             <CharacterStudio key={`${activeProject?.id ?? "default"}:${studioRestoreEpoch}`} />
-          </KeepAlivePane>
         ) : null}
 
-        {keepAliveMounted("Document") ? (
-          <KeepAlivePane active={activeView === "Document"}>
+        {activeView === "Document" ? (
             <DocumentStudio key={activeProject?.id ?? "default"} />
-          </KeepAlivePane>
         ) : null}
 
-        {keepAliveMounted("Train") ? (
-          <KeepAlivePane active={activeView === "Train"}>
+        {activeView === "Train" ? (
             <TrainingStudio />
-          </KeepAlivePane>
         ) : null}
 
-        {keepAliveMounted("LibraryDataSets") ? (
-          <KeepAlivePane active={activeView === "LibraryDataSets"}>
+        {activeView === "LibraryDataSets" ? (
             <TrainingDataSetsLibrary />
-          </KeepAlivePane>
         ) : null}
 
-        {keepAliveMounted("Presets") ? (
-          <KeepAlivePane active={activeView === "Presets"}>
+        {activeView === "Presets" ? (
             <PresetManagerScreen />
-          </KeepAlivePane>
         ) : null}
 
-        {keepAliveMounted("Poses") ? (
-          <KeepAlivePane active={activeView === "Poses"}>
-            {/* Keyed on the project id (sc-11971): the Create tab's staged sources / phase
-                are PROJECT-SCOPED, so a project switch must remount (reset) the screen —
-                exactly like the studios — while keep-alive preserves in-progress review
-                across a plain nav round trip. Otherwise project-A source picks could submit
-                a pose_detect job under project B. */}
+        {activeView === "Poses" ? (
             <PoseLibraryScreen key={activeProject?.id ?? "default"} />
-          </KeepAlivePane>
         ) : null}
 
-        {keepAliveMounted("Keypoints") ? (
-          <KeepAlivePane active={activeView === "Keypoints"}>
-            {/* NOT keyed on the project id (sc-11971): the Key Point Library is GLOBAL
-                (GLOBAL_KEYPOINTS_PROJECT_ID), so its capture / collection work must survive
-                a project switch as well as a plain nav — keep-alive alone, no remount. */}
+        {activeView === "Keypoints" ? (
             <KeyPointLibraryScreen />
-          </KeepAlivePane>
         ) : null}
 
-        {keepAliveMounted("Editor") ? (
-          <KeepAlivePane active={activeView === "Editor"}>
-            {/* Deliberately NOT keyed on the studio restore epoch (sc-15425), unlike the four
-                studios. The Editor holds timeline edit state and live scratch-op claims
-                (registerEditorScratchClaim), so remounting it to recover its `editor-video`
-                generation settings would risk discarding real editing work and leaking a claim —
-                a far worse trade than the settings it would recover. It picks up a restored
-                snapshot on its next mount instead. */}
+        {activeView === "Editor" ? (
             <EditorScreen />
-          </KeepAlivePane>
         ) : null}
 
-        {keepAliveMounted("ImageEditor") ? (
-          <KeepAlivePane active={activeView === "ImageEditor"}>
+        {activeView === "ImageEditor" ? (
             <ImageEditor key={activeProject?.id ?? "default"} />
-          </KeepAlivePane>
         ) : null}
-        {keepAliveMounted("VectorStudio") ? (
-          <KeepAlivePane active={activeView === "VectorStudio"}>
+        {activeView === "VectorStudio" ? (
             <VectorStudio key={activeProject?.id ?? "default"} />
-          </KeepAlivePane>
         ) : null}
           </>
         )}
@@ -2021,6 +2511,7 @@ export function App() {
       {previewedAsset ? (
         <FullscreenPreview
           asset={previewedAsset}
+          dataset={previewDataset}
           deleteAsset={deletePreviewAsset}
           nextAsset={previewNavigation.next}
           onClose={closePreview}
@@ -2041,19 +2532,32 @@ export function App() {
           appConfirm()/useConfirm() anywhere — including a leave-guard callback handed to
           navTo — resolve through a real React dialog instead of window.confirm (which
           silently no-ops in the Tauri WebView). Renders nothing until a confirm is asked. */}
+      {/* SW-7472: the full-window Prompt Builder, above the whole shell (sidebar and header
+          included). Its Modal portals to the document body before the confirm host's dialog
+          does, so a discard confirmation still stacks on top of it. */}
+      {promptBuilderShown ? (
+        <PromptBuilderScreen launch={promptBuilderShown} onClose={closePromptBuilder} />
+      ) : null}
+      {promptBuilderPickerOpen ? (
+        <PromptBuilderTargetPicker
+          onChoose={(target) => {
+            setPromptBuilderPickerOpen(false);
+            openPromptBuilderForStudio(target);
+          }}
+          onClose={() => setPromptBuilderPickerOpen(false)}
+          shell="advanced"
+        />
+      ) : null}
+
       <ConfirmHost />
 
       {/* The unavailable-model-library prompt and its post-relocation restart disclosure
           (sc-19709), built above and rendered in BOTH shells. Renders nothing while the gate is
           idle, which is every normal run. */}
       {modelLibraryOverlays}
-
-      {/* "Workflow found" (sc-15951) — opened by a drop no in-app dropzone claimed, and only
-          after the file turned out to carry a recipe. Renders nothing otherwise, which is the
-          common case for every image that did not come from SceneWorks. */}
-      {workflowDropPanel}
     </main>
+    </HelpActionsContext.Provider>
     </AppLiveContext.Provider>
-    </AppStaticContext.Provider>
+    </AppStaticContext.Provider>,
   );
 }

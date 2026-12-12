@@ -22,6 +22,9 @@ source "$(dirname "$0")/common.sh"
 
 build_catalog_args
 CATALOG_ARGS+=(--adapter "$ADAPTER")
+if [[ "${ARTIFACT_ONLY:-false}" == true ]]; then
+  CATALOG_ARGS+=(--no-commit)
+fi
 while IFS= read -r flag; do
   [[ -z "$flag" ]] && continue
   CATALOG_ARGS+=("$flag")
@@ -39,33 +42,33 @@ WALK_PID=$!
 tail -f "$LOG" &
 TAIL_PID=$!
 
-if [[ ! "${PUSH_EVERY:-1}" =~ ^[1-9][0-9]*$ ]]; then
-  echo "::warning title=Bad push_every::'${PUSH_EVERY:-}' is not a positive integer; pushing after every anchor"
-  PUSH_EVERY=1
-fi
-
-pushed=0
-base_count="$(git rev-list --count HEAD)"
-
 cleanup() {
   kill "$TAIL_PID" 2>/dev/null || true
 }
 trap cleanup EXIT
 
-while kill -0 "$WALK_PID" 2>/dev/null; do
-  sleep 60
-  count="$(git rev-list --count HEAD)"
-  landed=$(( count - base_count ))
-  if (( landed - pushed >= PUSH_EVERY )); then
-    if git push --set-upstream origin "HEAD:${CAMPAIGN_BRANCH}"; then
-      pushed=$landed
-      echo "pushed ${pushed} landed anchor commit(s) to ${CAMPAIGN_BRANCH}"
-    else
-      # A transient push failure must not kill a multi-hour walk; the always() push retries.
-      echo "::warning title=Campaign push failed::could not push after ${landed} commits; will retry"
-    fi
+if [[ "${ARTIFACT_ONLY:-false}" != true ]]; then
+  if [[ ! "${PUSH_EVERY:-1}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "::warning title=Bad push_every::'${PUSH_EVERY:-}' is not a positive integer; pushing after every anchor"
+    PUSH_EVERY=1
   fi
-done
+  pushed=0
+  base_count="$(git rev-list --count HEAD)"
+  while kill -0 "$WALK_PID" 2>/dev/null; do
+    sleep 60
+    count="$(git rev-list --count HEAD)"
+    landed=$(( count - base_count ))
+    if (( landed - pushed >= PUSH_EVERY )); then
+      if git push --set-upstream origin "HEAD:${CAMPAIGN_BRANCH}"; then
+        pushed=$landed
+        echo "pushed ${pushed} landed anchor commit(s) to ${CAMPAIGN_BRANCH}"
+      else
+        # A transient push failure must not kill a multi-hour walk; the always() push retries.
+        echo "::warning title=Campaign push failed::could not push after ${landed} commits; will retry"
+      fi
+    fi
+  done
+fi
 
 set +e
 wait "$WALK_PID"

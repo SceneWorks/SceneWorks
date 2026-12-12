@@ -23,6 +23,7 @@ fn workflow_parent(store: &JobsStore) -> JobSnapshot {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: Some(JobStatus::PendingWorkflow),
+            memory_warning: None,
         })
         .expect("workflow parent creates")
 }
@@ -119,6 +120,7 @@ fn startup_recovery_cannot_lose_a_workflow_behind_the_public_list_cap() {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .expect("newer job creates");
     }

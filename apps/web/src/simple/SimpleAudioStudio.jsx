@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useAppContext } from "../context/AppContext.js";
+import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { audioModelServesMode } from "../modelEligibility.js";
 import { audioAssetRunGroups, audioRunGroups } from "../audioTakes.js";
 import { useAudioTakePlayer } from "../components/audioTakeParts.jsx";
@@ -8,6 +10,13 @@ import { SimpleAudioDeck, SimpleTakeCard, takeGridColumns } from "./simpleAudioP
 import { useSimpleUi } from "./SimpleUiContext.js";
 import { useStudioState } from "./useStudioState.js";
 import { Chips, ModelDescription, SheetSelect, StudioRunStatus, jobIsRunning, newestLocalJob } from "./studioParts.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { SIMPLE_AUDIO_OPTION_REGISTRY } from "../optionPanels/simpleSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { simpleAudioHelp } from "./simpleAudio.help.js";
+
+const SIMPLE_AUDIO_COMPONENTS = Object.freeze({ Chips, SheetSelect });
 
 // Simple Audio Studio (design handoff → Audio Studio redesign, epic 14361 / sc-14365).
 //
@@ -47,6 +56,8 @@ export function SimpleAudioStudio() {
   const [voice, setVoice] = useStudioState("audio", "voice", "");
   const [duration, setDuration] = useStudioState("audio", "duration", 8);
   const [submitting, setSubmitting] = useState(false);
+  // The help icon opens the Simple UI subsection for the active tab (SW-7501).
+  useHelpSubView(simpleAudioHelp, { mode });
 
   // Per-mode eligibility comes from the model's own `audio` sub-block, exactly as the
   // advanced studio resolves it — never a hardcoded id list.
@@ -102,6 +113,12 @@ export function SimpleAudioStudio() {
   const latestJob = newestLocalJob(audioLocalJobs);
   const busy = submitting || jobIsRunning(latestJob);
   const canGenerate = Boolean(prompt.trim()) && Boolean(model) && !busy;
+  const portableDraft = buildSimpleAudioRequest({
+    model, prompt, mode, voice: voices.length ? voice : "",
+    durationSecs: showDuration ? duration : null,
+  });
+  const portableFeedback = usePortableFeedback("audio", portableDraft, selectedModel, canGenerate);
+  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
 
   // Every take this project's audio runs have produced, newest run first — the same derived
   // grouping the Advanced studio reads, flattened into one grid (Simple shows takes, not runs).
@@ -137,15 +154,7 @@ export function SimpleAudioStudio() {
     }
     setSubmitting(true);
     try {
-      const job = await createAudioJob(
-        buildSimpleAudioRequest({
-          model,
-          prompt,
-          mode,
-          voice: voices.length ? voice : "",
-          durationSecs: showDuration ? duration : null,
-        }),
-      );
+      const job = await createAudioJob(portableDraft);
       if (job) {
         rememberLocalGenerationJob?.("audio", job);
       }
@@ -153,6 +162,58 @@ export function SimpleAudioStudio() {
       setSubmitting(false);
     }
   }
+
+  const optionContext = buildOptionContext({
+    operation: mode,
+    model: selectedModel ?? { type: "audio" },
+  });
+
+  const settingsBarItems = [
+    {
+      id: "audio.model",
+      skipPredicate: true,
+      binding: {
+        renderer: "sheetSelect",
+        onChange: setModel,
+        options: models.map((entry) => ({
+          value: entry.id,
+          label: entry.name ?? entry.id,
+          active: entry.id === model,
+        })),
+        value: selectedModel?.name ?? selectedModel?.id ?? "No audio model installed",
+      },
+    },
+    /* sc-17162 — see the note in `studioParts.jsx`. `ui.description` had one reader in the
+       whole app (the advanced Models card), so Simple identified a model by NAME ALONE. */
+    {
+      key: "audio-model-description",
+      render: () => <ModelDescription model={selectedModel} />,
+    },
+    {
+      id: "audio.voice",
+      visible: mode === "speech" && voices.length > 0,
+      binding: {
+        renderer: "sheetSelect",
+        onChange: setVoice,
+        options: voices.map((entry) => ({
+          value: voiceId(entry),
+          label: voiceLabel(entry),
+          active: voiceId(entry) === voice,
+        })),
+        value: voiceLabel(voices.find((entry) => voiceId(entry) === voice)) ?? "—",
+      },
+    },
+    {
+      id: "audio.targetDurationSecs",
+      visible: showDuration,
+      binding: {
+        renderer: "chips",
+        onChange: setDuration,
+        options: durations.map((value) => ({ value, label: `${value}s` })),
+        value: duration,
+      },
+    },
+  ];
 
   return (
     <div className="su-screen">
@@ -185,51 +246,25 @@ export function SimpleAudioStudio() {
         />
       </div>
 
-      <div className="su-settings-bar">
-        <SheetSelect
-          label="Model"
-          onSelect={setModel}
-          options={models.map((entry) => ({
-            value: entry.id,
-            label: entry.name ?? entry.id,
-            active: entry.id === model,
-          }))}
-          value={selectedModel?.name ?? selectedModel?.id ?? "No audio model installed"}
-        />
-        {/* sc-17162 — see the note in `studioParts.jsx`. `ui.description` had one reader in the
-            whole app (the advanced Models card), so Simple identified a model by NAME ALONE. */}
-        <ModelDescription model={selectedModel} />
-        {mode === "speech" && voices.length ? (
-          <SheetSelect
-            label="Voice"
-            onSelect={setVoice}
-            options={voices.map((entry) => ({
-              value: voiceId(entry),
-              label: voiceLabel(entry),
-              active: voiceId(entry) === voice,
-            }))}
-            value={voiceLabel(voices.find((entry) => voiceId(entry) === voice)) ?? "—"}
-          />
-        ) : null}
-        {showDuration ? (
-          <Chips
-            label="Duration"
-            onChange={setDuration}
-            options={durations.map((value) => ({ value, label: `${value}s` }))}
-            value={duration}
-          />
-        ) : null}
-      </div>
+      <GeneratedOptionPanel
+        className="su-settings-bar"
+        components={SIMPLE_AUDIO_COMPONENTS}
+        context={optionContext}
+        items={settingsBarItems}
+        registry={SIMPLE_AUDIO_OPTION_REGISTRY}
+      />
 
       <button
         className={busy ? "su-generate busy" : "su-generate"}
-        disabled={!canGenerate}
+        disabled={!canGenerate || portableFeedbackBlocks(portableFeedback)}
         onClick={generate}
         type="button"
       >
         {busy ? <span aria-hidden="true" className="su-spinner" /> : null}
         {busy ? "Generating…" : "Generate audio"}
       </button>
+      {portableRefusal ? <p className="su-error" role="alert">{portableRefusal.detail}</p> : null}
+      {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
 
       {/* Live run strip: progress + Cancel + the outcome, right under Generate. */}
       <StudioRunStatus job={latestJob} />

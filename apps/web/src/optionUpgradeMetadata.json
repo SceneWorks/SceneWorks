@@ -1,0 +1,140 @@
+{
+  "aliases": [
+    {
+      "aliases": [
+        "negative_prompt"
+      ],
+      "key": "negativePrompt",
+      "location": "advanced.nag",
+      "numeric": false
+    },
+    {
+      "aliases": [
+        "adaptive_scale"
+      ],
+      "key": "adaptiveScale",
+      "location": "advanced.pag",
+      "numeric": true
+    },
+    {
+      "aliases": [
+        "timestepShift"
+      ],
+      "key": "schedulerShift",
+      "location": "advanced",
+      "numeric": true
+    },
+    {
+      "aliases": [
+        "step_cache"
+      ],
+      "key": "stepCache",
+      "location": "advanced",
+      "numeric": false
+    },
+    {
+      "aliases": [
+        "first_steps_to_keep"
+      ],
+      "key": "firstStepsToKeep",
+      "location": "advanced.stepCache",
+      "numeric": true
+    },
+    {
+      "aliases": [
+        "last_steps_to_keep"
+      ],
+      "key": "lastStepsToKeep",
+      "location": "advanced.stepCache",
+      "numeric": true
+    },
+    {
+      "aliases": [
+        "max_consecutive_skips"
+      ],
+      "key": "maxConsecutiveSkips",
+      "location": "advanced.stepCache",
+      "numeric": true
+    },
+    {
+      "aliases": [
+        "moss_image_execution_report"
+      ],
+      "key": "mossImageExecutionReport",
+      "location": "advanced",
+      "numeric": false
+    },
+    {
+      "aliases": [
+        "moss_image_edit_execution_report"
+      ],
+      "key": "mossImageEditExecutionReport",
+      "location": "advanced",
+      "numeric": false
+    },
+    {
+      "aliases": [
+        "nag_execution_report"
+      ],
+      "key": "nagExecutionReport",
+      "location": "advanced",
+      "numeric": false
+    },
+    {
+      "aliases": [
+        "pag_execution_report"
+      ],
+      "key": "pagExecutionReport",
+      "location": "advanced",
+      "numeric": false
+    },
+    {
+      "aliases": [
+        "step_cache_execution_report"
+      ],
+      "key": "stepCacheExecutionReport",
+      "location": "advanced",
+      "numeric": false
+    },
+    {
+      "aliases": [
+        "repo"
+      ],
+      "key": "modelRepo",
+      "location": "advanced",
+      "numeric": false
+    },
+    {
+      "aliases": [
+        "ip_adapter_scale"
+      ],
+      "key": "ipAdapterScale",
+      "location": "image",
+      "numeric": false
+    },
+    {
+      "aliases": [
+        "qlora_quantized_base"
+      ],
+      "key": "qloraQuantizedBase",
+      "location": "training.config.advanced",
+      "numeric": false
+    },
+    {
+      "aliases": [
+        "optimizer_precision"
+      ],
+      "key": "optimizerPrecision",
+      "location": "training.config.advanced",
+      "numeric": false
+    }
+  ],
+  "interleaveIndependentAdvancedKeys": [
+    "schedulerShift"
+  ],
+  "optionsSchemaVersion": 1,
+  "recipeVersions": {
+    "chainedDenoisePasses": 1,
+    "lowResStart": 1
+  }
+}

@@ -49,10 +49,8 @@ pub const DEPTH_ANYTHING_V2_FILE: &str = "model.safetensors";
 // once (sc-8952). macOS uses the native-MLX `mlx_gen_depth` port (sc-8242); off-Mac + candle uses
 // the candle/CUDA `candle_gen_depth` sibling (sc-8413). Both expose the same
 // `DepthAnythingV2::from_dir` + `estimate_control_rgb8` surface, so only the crate differs.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::providers::depth as depth_backend;
-#[cfg(target_os = "macos")]
-use runtime_macos::providers::depth as depth_backend;
+#[cfg(native_lane)]
+use crate::inference_runtime::utilities::depth as depth_backend;
 
 /// Estimate a depth control image from an arbitrary RGB input, loading the Depth Anything V2
 /// estimator from `weights_dir` (a directory containing `model.safetensors`).
@@ -78,11 +76,11 @@ pub fn depth_control_image(
     // model, dominated by the diffusion cost around it, so it is left uncached; add a cache here
     // only if depth control becomes hot enough that the reload shows up in profiles.
     let model = depth_backend::DepthAnythingV2::from_dir(weights_dir)
-        .map_err(|error| WorkerError::Engine(format!("depth estimator load: {error}")))?;
+        .map_err(|error| crate::generation_error("depth estimator load", error))?;
     let (w, h) = (img.width(), img.height());
     let control = model
         .estimate_control_rgb8(img.as_raw(), w, h)
-        .map_err(|error| WorkerError::Engine(format!("depth estimate: {error}")))?;
+        .map_err(|error| crate::generation_error("depth estimate", error))?;
     image::RgbImage::from_raw(w, h, control).ok_or_else(|| {
         WorkerError::Engine("depth estimator returned a mis-sized control buffer".to_owned())
     })

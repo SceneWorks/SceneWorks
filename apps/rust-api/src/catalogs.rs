@@ -14,23 +14,29 @@ use axum::body::Body;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{header, Response, StatusCode};
 use axum::Json;
+use sceneworks_core::catalog_local_sources::{
+    canonical_source_directory, is_read_only_local_source, require_disjoint_catalog_paths,
+    CatalogDirectory, LOCAL_IMAGE_SOURCE_KIND, LOCAL_VIDEO_SOURCE_KIND,
+};
+use sceneworks_core::catalog_parquet_scanner::{
+    validate_catalog_parquet_scan_plan_with_cancel, AttachedCatalogParquetScanDriver,
+    CatalogParquetScanError, CatalogParquetScanOptions,
+};
 use sceneworks_core::catalog_store::{
-    AttachedCatalog, Catalog, CatalogAnalyzerConfig, CatalogAnalyzerSettings, CatalogContractState,
-    CatalogError, CatalogFacet, CatalogProcessingControl, CatalogProcessingDesiredState,
-    CatalogProcessingLease, CatalogProcessingProgress, CatalogProcessingState, CatalogRecord,
-    CatalogRecordFilter, CatalogRecordReview, CatalogRegistry, CatalogReviewDecision,
+    AttachedCatalog, Catalog, CatalogAnalyzerConfig, CatalogAnalyzerSettings,
+    CatalogBulkReviewResult, CatalogContractState, CatalogError, CatalogFacet,
+    CatalogProcessingControl, CatalogProcessingDesiredState, CatalogProcessingLease,
+    CatalogProcessingProgress, CatalogProcessingState, CatalogRecord, CatalogRecordFilter,
+    CatalogRecordReview, CatalogRegistry, CatalogReviewDecision, CatalogReviewTarget,
     CatalogSavedView, CatalogSearchRequest, CatalogSourceConfig, CatalogStorageAccounting,
 };
 use sceneworks_core::contracts::{JobSnapshot, JobType};
 use sceneworks_core::jobs_store::CreateJob;
+use sceneworks_core::project_store::{ProjectStore, ProjectStoreError, ProjectStoreResult};
 use sceneworks_core::training::{CaptionSource, TrainingDataset, TrainingDatasetStatus};
 use sceneworks_core::training_store::{
-    CaptionInput, ExternalTrainingDatasetItemInput, TrainingDatasetCreateInput,
-    TrainingDatasetItemInput,
-};
-use sceneworks_worker::catalog_parquet_scanner::{
-    validate_catalog_parquet_scan_plan_with_cancel, AttachedCatalogParquetScanDriver,
-    CatalogParquetScanError, CatalogParquetScanOptions,
+    protected_dataset_write_paths, CaptionInput, ExternalTrainingDatasetItemInput,
+    TrainingDatasetCreateInput, TrainingDatasetItemInput,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -40,6 +46,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::catalog_scan_supervisor::CatalogScanSpawn;
 use crate::{project_call, public_job_snapshot, ApiError, ApiJson, AppState};
+
+pub(crate) mod image_shortlist;
+mod local_images;
+pub(crate) mod local_videos;
+
+// Path overlap checks and registry mutations must observe one another. The
+// registry's existing disk lock still serializes its individual writes.
+static CATALOG_LOCATIONS: parking_lot::RwLock<()> = parking_lot::RwLock::new(());
 
 const CATALOG_API_CONTRACT_VERSION: u32 = 1;
 const DEFAULT_QUERY_LIMIT: u32 = 50;
@@ -125,6 +139,21 @@ pub(crate) struct CatalogRecordReviewRequest {
     decision: CatalogReviewDecision,
     #[serde(default)]
     rejection_reason: Option<String>,
+    #[serde(default)]
+    expected_content_hash: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CatalogBulkReviewRequest {
+    decision: CatalogReviewDecision,
+    records: Vec<CatalogReviewTarget>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CatalogUndoReviewRequest {
+    expected_token: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -254,6 +283,8 @@ pub(crate) struct CatalogCurationQueryResponse {
     contract_version: u32,
     items: Vec<CatalogRecord>,
     reviews: Vec<CatalogRecordReview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    undo_review_token: Option<String>,
     next_cursor: Option<String>,
     total_count: Option<u64>,
 }
@@ -275,9 +306,146 @@ pub(crate) struct CatalogLifecycleResponse {
 }
 
 #[derive(Clone)]
-struct CatalogScanPlan {
-    source: PathBuf,
-    options: CatalogParquetScanOptions,
+enum CatalogScanPlan {
+    Parquet {
+        source: PathBuf,
+        options: CatalogParquetScanOptions,
+    },
+    LocalImages(PathBuf),
+    LocalVideos(PathBuf),
+}
+
+fn local_source(source: &CatalogSourceConfig) -> Option<&FsPath> {
+    is_read_only_local_source(&source.kind)
+        .then(|| source.paths.first().map(PathBuf::as_path))
+        .flatten()
+}
+
+fn validate_catalog_source_roots(
+    registry: &CatalogRegistry,
+    destination: &FsPath,
+    selected_source: Option<&FsPath>,
+) -> Result<(), CatalogError> {
+    validate_catalog_source_roots_with(registry, destination, selected_source, |attachment| {
+        match registry.open_attached(&attachment.id) {
+            Ok(catalog) => Ok(catalog.contract_state()?.source_config),
+            Err(_) => Ok(None),
+        }
+    })
+}
+
+fn validate_catalog_source_roots_with(
+    registry: &CatalogRegistry,
+    destination: &FsPath,
+    selected_source: Option<&FsPath>,
+    read_source: impl Fn(&AttachedCatalog) -> Result<Option<CatalogSourceConfig>, CatalogError>,
+) -> Result<(), CatalogError> {
+    if let Some(source) = selected_source {
+        require_disjoint_catalog_paths(destination, source)?;
+        if let Some(config_root) = registry.registry_path().parent() {
+            require_disjoint_catalog_paths(config_root, source)?;
+        }
+    }
+    for attachment in registry.list()? {
+        if let Some(source) = selected_source {
+            require_disjoint_catalog_paths(&attachment.path, source)?;
+        }
+        if let Some(source) = read_source(&attachment)?.as_ref().and_then(local_source) {
+            require_disjoint_catalog_paths(destination, source)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_catalog_output_path(
+    registry: &CatalogRegistry,
+    path: &FsPath,
+) -> ProjectStoreResult<()> {
+    validate_catalog_source_roots_with(registry, path, None, |attachment| {
+        Catalog::read_attached_source_config(&attachment.path, &attachment.id).map_err(|error| {
+            tracing::warn!(catalog_id = %attachment.id, %error, "could not verify attached catalog source");
+            CatalogError::Conflict(format!(
+                "SceneWorks could not verify the source of catalog '{}'. Restore the catalog folder or detach it, then try again.",
+                attachment.name,
+            ))
+        })
+    })
+    .map_err(|error| match error {
+        CatalogError::SourceOverlap => ProjectStoreError::BadRequest(
+            "Choose a workspace whose training files and database are outside every read-only catalog source."
+                .to_owned(),
+        ),
+        CatalogError::Conflict(detail) => ProjectStoreError::Conflict(detail),
+        other => ProjectStoreError::Io(std::io::Error::other(other)),
+    })
+}
+
+async fn lookup_catalog_materialization(
+    state: AppState,
+    project_id: String,
+    idempotency_key: String,
+) -> Result<Option<TrainingDataset>, ApiError> {
+    let config = state.settings.config_dir.clone();
+    project_call(state, move |store| {
+        let _locations = CATALOG_LOCATIONS.read();
+        let registry = CatalogRegistry::new(&config);
+        let workspace = PathBuf::from(store.get_project(&project_id)?.path);
+        let [database, media] = protected_dataset_write_paths(&workspace);
+        // Looking up a previous materialization can open or migrate the database.
+        validate_catalog_output_path(&registry, &database)?;
+        let existing = store.get_catalog_materialization(&project_id, &idempotency_key)?;
+        if existing.is_none() {
+            validate_catalog_output_path(&registry, &media)?;
+            validate_catalog_output_path(&registry, &config)?;
+        }
+        Ok(existing)
+    })
+    .await
+}
+
+fn guard_catalog_dataset_output(
+    config: &FsPath,
+    store: &ProjectStore,
+    project_id: &str,
+) -> ProjectStoreResult<parking_lot::RwLockReadGuard<'static, ()>> {
+    let locations = CATALOG_LOCATIONS.read();
+    let registry = CatalogRegistry::new(config);
+    let workspace = PathBuf::from(store.get_project(project_id)?.path);
+    for path in protected_dataset_write_paths(&workspace) {
+        validate_catalog_output_path(&registry, &path)?;
+    }
+    // Keep registration serialized with the actual commit. Preparation and
+    // encoding finish before this guard is taken, and other copies may proceed.
+    Ok(locations)
+}
+
+pub(crate) fn update_catalog_video_dataset(
+    config: &FsPath,
+    store: &ProjectStore,
+    project_id: &str,
+    dataset_id: &str,
+    input: sceneworks_core::training_store::TrainingDatasetUpdateInput,
+) -> ProjectStoreResult<TrainingDataset> {
+    let _locations = CATALOG_LOCATIONS.read();
+    store.update_training_dataset_with_video_removal_check(
+        project_id,
+        dataset_id,
+        input,
+        |workspace| {
+            let registry = CatalogRegistry::new(config);
+            let [database, datasets] = protected_dataset_write_paths(workspace);
+            validate_catalog_output_path(&registry, &database)?;
+            validate_catalog_output_path(&registry, &datasets.join(dataset_id))
+        },
+    )
+}
+
+fn local_scan_pending() -> CatalogProcessingProgress {
+    CatalogProcessingProgress {
+        state: CatalogProcessingState::Running,
+        message: Some("Reading local images".to_owned()),
+        ..CatalogProcessingProgress::default()
+    }
 }
 
 pub(crate) async fn list_catalogs(
@@ -310,11 +478,27 @@ pub(crate) async fn create_catalog(
     let config_dir = state.settings.config_dir.clone();
     let scheduling_config_dir = config_dir.clone();
     let (response, scan_plan) = catalog_call(move || {
+        let _locations = CATALOG_LOCATIONS.write();
         let registry = CatalogRegistry::new(config_dir);
+        let source = request
+            .source_config
+            .as_ref()
+            .and_then(local_source)
+            .map(canonical_source_directory)
+            .transpose()
+            .map_err(|error| {
+                CatalogError::InvalidCatalog(format!("Cannot open local source folder: {error}"))
+            })?;
+        validate_catalog_source_roots(&registry, &request.path, source.as_deref())?;
         let catalog = registry.create_catalog(&request.path, request.name)?;
         let attached = registry.get(&catalog.descriptor().id)?;
         let contract_state = CatalogContractState {
             source_config: request.source_config,
+            processing: if source.is_some() {
+                local_scan_pending()
+            } else {
+                CatalogProcessingProgress::default()
+            },
             ..CatalogContractState::default()
         };
         if let Err(error) = catalog.set_contract_state(&contract_state) {
@@ -349,7 +533,15 @@ pub(crate) async fn attach_catalog(
     require_absolute_catalog_path(&request.path)?;
     let config_dir = state.settings.config_dir.clone();
     let response = catalog_call(move || {
+        let _locations = CATALOG_LOCATIONS.write();
         let registry = CatalogRegistry::new(config_dir);
+        validate_catalog_source_roots(&registry, &request.path, None)?;
+        let source = Catalog::probe_source_config(&request.path)?;
+        validate_catalog_source_roots(
+            &registry,
+            &request.path,
+            source.as_ref().and_then(local_source),
+        )?;
         let attached = registry.attach(request.path)?;
         let catalog = registry.open_attached(&attached.id)?;
         catalog_response(&attached, &catalog)
@@ -425,9 +617,21 @@ pub(crate) async fn curate_catalog(
             .iter()
             .map(|record| record.id.clone())
             .collect::<Vec<_>>();
+        let undo_review_token = if catalog
+            .contract_state()?
+            .source_config
+            .as_ref()
+            .and_then(local_source)
+            .is_some()
+        {
+            catalog.local_review_undo_token()?
+        } else {
+            None
+        };
         Ok(CatalogCurationQueryResponse {
             contract_version: CATALOG_API_CONTRACT_VERSION,
             reviews: catalog.record_reviews(&record_ids)?,
+            undo_review_token,
             items: page.records,
             next_cursor: page.next_cursor,
             total_count: page.total_count,
@@ -449,7 +653,7 @@ pub(crate) async fn materialize_catalog_results(
         _ => {
             return Err(ApiError::bad_request(
                 "deduplicationPolicy must be content_and_perceptual or none",
-            ))
+            ));
         }
     };
     request.query.cursor = None;
@@ -460,11 +664,11 @@ pub(crate) async fn materialize_catalog_results(
     canonicalize_search_query(&mut request.query);
     request.name = request.name.trim().to_owned();
     let request_fingerprint = materialization_request_fingerprint(&catalog_id, &request)?;
-    if let Some(existing) = project_call(state.clone(), {
-        let project_id = request.project_id.clone();
-        let idempotency_key = request.idempotency_key.clone();
-        move |store| store.get_catalog_materialization(&project_id, &idempotency_key)
-    })
+    if let Some(existing) = lookup_catalog_materialization(
+        state.clone(),
+        request.project_id.clone(),
+        request.idempotency_key.clone(),
+    )
     .await?
     {
         return Ok((
@@ -478,7 +682,7 @@ pub(crate) async fn materialize_catalog_results(
     }
 
     let config_dir = state.settings.config_dir.clone();
-    let registry = CatalogRegistry::new(config_dir);
+    let registry = CatalogRegistry::new(&config_dir);
     let catalog = registry
         .open_attached(&catalog_id)
         .map_err(ApiError::from)?;
@@ -500,9 +704,11 @@ pub(crate) async fn materialize_catalog_results(
         "contract": &contract,
         "analyzerConfig": &analyzer_config,
     }));
-    let staging = tempfile::tempdir().map_err(|error| {
-        ApiError::internal(format!("Could not create dataset staging: {error}"))
-    })?;
+    let staging = canonical_source_directory(&config_dir)
+        .and_then(tempfile::tempdir_in)
+        .map_err(|error| {
+            ApiError::internal(format!("Could not create dataset staging: {error}"))
+        })?;
     let candidate_limit = (request.requested_count as usize)
         .saturating_mul(20)
         .max(request.requested_count as usize)
@@ -690,6 +896,7 @@ pub(crate) async fn materialize_catalog_results(
     let (dataset, reused_existing) = project_call(state, move |store| {
         run_before_project_copy_test_hook();
         let _staging_guard = staging;
+        let _locations = guard_catalog_dataset_output(&config_dir, &store, &project_id)?;
         store.create_training_dataset_from_external(
             &project_id,
             create,
@@ -750,7 +957,7 @@ async fn acquire_materialization_source(
         .get("url")
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::conflict("Catalog record has no available image source"))?;
-    let verified = sceneworks_worker::catalog_image_fetch::fetch_verified_catalog_image(
+    let verified = sceneworks_core::catalog_image_fetch::fetch_verified_catalog_image(
         url,
         MAX_MATERIALIZED_IMAGE_BYTES,
     )
@@ -789,7 +996,7 @@ fn verified_cached_source(
     }
     let bytes = fs::read(&canonical)
         .map_err(|_| ApiError::conflict("Catalog cache image could not be read"))?;
-    let verified = sceneworks_worker::catalog_image_fetch::verify_catalog_image_bytes(
+    let verified = sceneworks_core::catalog_image_fetch::verify_catalog_image_bytes(
         bytes,
         MAX_MATERIALIZED_IMAGE_BYTES,
     )
@@ -1323,10 +1530,45 @@ pub(crate) async fn review_catalog_record(
     let review = catalog_call(move || {
         CatalogRegistry::new(config_dir)
             .open_attached(&catalog_id)?
-            .set_record_review(&record_id, request.decision, request.rejection_reason)
+            .set_record_review_checked(
+                &CatalogReviewTarget {
+                    record_id,
+                    expected_content_hash: request.expected_content_hash,
+                },
+                request.decision,
+                request.rejection_reason,
+            )
     })
     .await?;
     Ok(Json(review))
+}
+
+pub(crate) async fn bulk_review_catalog_records(
+    State(state): State<AppState>,
+    Path(catalog_id): Path<String>,
+    ApiJson(request): ApiJson<CatalogBulkReviewRequest>,
+) -> Result<Json<CatalogBulkReviewResult>, ApiError> {
+    let result = catalog_call(move || {
+        CatalogRegistry::new(state.settings.config_dir.clone())
+            .open_attached(&catalog_id)?
+            .bulk_local_review(&request.records, request.decision)
+    })
+    .await?;
+    Ok(Json(result))
+}
+
+pub(crate) async fn undo_catalog_record_reviews(
+    State(state): State<AppState>,
+    Path(catalog_id): Path<String>,
+    ApiJson(request): ApiJson<CatalogUndoReviewRequest>,
+) -> Result<Json<CatalogBulkReviewResult>, ApiError> {
+    let result = catalog_call(move || {
+        CatalogRegistry::new(state.settings.config_dir.clone())
+            .open_attached(&catalog_id)?
+            .undo_local_review(&request.expected_token)
+    })
+    .await?;
+    Ok(Json(result))
 }
 
 pub(crate) async fn list_catalog_saved_views(
@@ -1399,7 +1641,7 @@ pub(crate) async fn catalog_record_thumbnail(
 ) -> Result<Response<Body>, ApiError> {
     const MAX_THUMBNAIL_BYTES: u64 = 32 * 1024 * 1024;
     let config_dir = state.settings.config_dir.clone();
-    let (bytes, content_type) = catalog_call(move || {
+    let (bytes, content_type, is_local) = catalog_call(move || {
         let catalog = CatalogRegistry::new(config_dir).open_attached(&catalog_id)?;
         let record = catalog.record_by_id(&record_id)?;
         let relative = record
@@ -1412,6 +1654,40 @@ pub(crate) async fn catalog_record_thumbnail(
                     .and_then(Value::as_str)
             })
             .ok_or_else(|| CatalogError::NotFound("Catalog thumbnail was not found".to_owned()))?;
+        if record
+            .metadata
+            .pointer("/localSource/relativePath")
+            .is_some()
+        {
+            let directory_name = if catalog
+                .contract_state()?
+                .source_config
+                .is_some_and(|source| source.kind == LOCAL_VIDEO_SOURCE_KIND)
+            {
+                local_videos::THUMBNAIL_DIRECTORY
+            } else {
+                local_images::THUMBNAIL_DIRECTORY
+            };
+            let file = FsPath::new(relative)
+                .strip_prefix(directory_name)
+                .ok()
+                .and_then(FsPath::to_str)
+                .ok_or_else(|| {
+                    CatalogError::NotFound("Catalog thumbnail was not found".to_owned())
+                })?;
+            let directory = CatalogDirectory::open(catalog.root())?
+                .directory(FsPath::new(directory_name), false)?;
+            let bytes = directory
+                .read(file, local_images::THUMBNAIL_MAX_BYTES)
+                .map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::NotFound {
+                        CatalogError::NotFound("Catalog thumbnail was not found".to_owned())
+                    } else {
+                        error.into()
+                    }
+                })?;
+            return Ok((bytes, "image/jpeg", true));
+        }
         let path =
             Catalog::resolve_local_image_under(catalog.root(), relative).map_err(|error| {
                 if error.kind() == std::io::ErrorKind::NotFound {
@@ -1438,13 +1714,20 @@ pub(crate) async fn catalog_record_thumbnail(
             Some("gif") => "image/gif",
             _ => "application/octet-stream",
         };
-        Ok((std::fs::read(path)?, content_type))
+        Ok((std::fs::read(path)?, content_type, false))
     })
     .await?;
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type)
-        .header(header::CACHE_CONTROL, "private, max-age=300")
+        .header(
+            header::CACHE_CONTROL,
+            if is_local {
+                "private, no-cache"
+            } else {
+                "private, max-age=300"
+            },
+        )
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .body(Body::from(bytes))
         .map_err(|error| ApiError::internal(format!("Catalog thumbnail response failed: {error}")))
@@ -1508,8 +1791,11 @@ pub(crate) async fn detach_catalog(
     Path(catalog_id): Path<String>,
 ) -> Result<Json<CatalogLifecycleResponse>, ApiError> {
     let config_dir = state.settings.config_dir.clone();
-    let detached =
-        catalog_call(move || CatalogRegistry::new(config_dir).detach(&catalog_id)).await?;
+    let detached = catalog_call(move || {
+        let _locations = CATALOG_LOCATIONS.write();
+        CatalogRegistry::new(config_dir).detach(&catalog_id)
+    })
+    .await?;
     Ok(Json(CatalogLifecycleResponse {
         contract_version: CATALOG_API_CONTRACT_VERSION,
         id: detached.id,
@@ -1523,8 +1809,14 @@ pub(crate) async fn delete_catalog_on_disk(
     Path(catalog_id): Path<String>,
 ) -> Result<Json<CatalogLifecycleResponse>, ApiError> {
     let config_dir = state.settings.config_dir.clone();
-    let deleted =
-        catalog_call(move || CatalogRegistry::new(config_dir).delete_on_disk(&catalog_id)).await?;
+    let deleted = catalog_call(move || {
+        let _locations = CATALOG_LOCATIONS.write();
+        let registry = CatalogRegistry::new(config_dir);
+        let attached = registry.get(&catalog_id)?;
+        validate_catalog_source_roots(&registry, &attached.path, None)?;
+        registry.delete_on_disk(&catalog_id)
+    })
+    .await?;
     Ok(Json(CatalogLifecycleResponse {
         contract_version: CATALOG_API_CONTRACT_VERSION,
         id: deleted.id,
@@ -1586,6 +1878,15 @@ pub(crate) async fn run_catalog_analysis(
     let (catalog_name, analyzer_config) = catalog_call(move || {
         let registry = CatalogRegistry::new(config_dir);
         let catalog = registry.open_attached(&validation_id)?;
+        if catalog
+            .contract_state()?
+            .source_config
+            .is_some_and(|source| source.kind == LOCAL_VIDEO_SOURCE_KIND)
+        {
+            return Err(CatalogError::InvalidCatalog(
+                "Image catalog analysis is unavailable for local video shots".to_owned(),
+            ));
+        }
         let analyzer_config = catalog.analyzer_config()?;
         if analyzer_config.revision != expected_revision {
             return Err(CatalogError::Conflict(
@@ -1633,22 +1934,38 @@ pub(crate) async fn run_catalog_analysis(
         &mut payload,
     )
     .await?;
+    let portable_binding = crate::portable_admission::capture_portable_model_binding(
+        &state,
+        &JobType::CatalogAnalysis,
+        &payload,
+        &requested_gpu,
+    )
+    .await?
+    .map(serde_json::to_value)
+    .transpose()
+    .map_err(|error| ApiError::internal(format!("portable model binding serialize: {error}")))?;
     let job = crate::store_call(state.clone(), move |store, _timeout| {
-        store.create_job(CreateJob {
-            job_type: JobType::CatalogAnalysis,
-            project_id: None,
-            project_name: None,
-            payload,
-            requested_gpu,
-            source_job_id: None,
-            duplicate_of_job_id: None,
-            attempts: 1,
-            initial_status: None,
-        })
+        store.create_job_with_portable_binding(
+            CreateJob {
+                job_type: JobType::CatalogAnalysis,
+                project_id: None,
+                project_name: None,
+                payload,
+                requested_gpu,
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: None,
+            },
+            None,
+            None,
+            portable_binding.as_ref(),
+        )
     })
     .await?;
     crate::publish(&state, "job.updated", &job);
-    crate::publish_queue(&state).await?;
+    crate::request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
 }
 
@@ -1727,6 +2044,12 @@ async fn request_processing_state(
             }));
         }
         catalog.request_processing_control(expected_revision, desired_state)?;
+        if matches!(
+            response_scan_plan,
+            Some(CatalogScanPlan::LocalImages(_) | CatalogScanPlan::LocalVideos(_))
+        ) {
+            catalog.set_processing_progress(&local_scan_pending())?;
+        }
         Ok((catalog_response(&attached, &catalog)?, response_scan_plan))
     })
     .await?;
@@ -1798,6 +2121,17 @@ fn catalog_response(
     attached: &AttachedCatalog,
     catalog: &Catalog,
 ) -> Result<CatalogResponse, CatalogError> {
+    // A scheduled local scan can be waiting for a work slot. Status recovery
+    // uses the supervisor to restart interrupted work without clearing that intent.
+    if catalog
+        .contract_state()?
+        .source_config
+        .as_ref()
+        .and_then(local_source)
+        .is_some()
+    {
+        return catalog_response_unreconciled(attached, catalog, CatalogStorageMode::Exact);
+    }
     match CatalogProcessingLease::try_acquire(catalog) {
         Ok(lease) => {
             lease.reconcile_interrupted(catalog)?;
@@ -1940,7 +2274,7 @@ async fn validated_scan_plan(
         ));
     }
     let plan = scan_plan(source_config).map_err(actionable_scan_plan_error)?;
-    if let Some(validation_plan) = plan.clone() {
+    if let Some(CatalogScanPlan::Parquet { source, options }) = plan.clone() {
         #[cfg(test)]
         let admission_wait = test_duration_override(
             &state.test_hooks.catalog_scan_preflight_admission_timeout_ms,
@@ -2006,11 +2340,9 @@ async fn validated_scan_plan(
                     }
                 }
             }
-            validate_catalog_parquet_scan_plan_with_cancel(
-                &validation_plan.source,
-                &validation_plan.options,
-                || validation_cancellation.is_cancelled(),
-            )
+            validate_catalog_parquet_scan_plan_with_cancel(&source, &options, || {
+                validation_cancellation.is_cancelled()
+            })
         });
         let validation = match tokio::time::timeout(execution_timeout, &mut validation_task).await {
             Ok(joined) => joined.map_err(|error| {
@@ -2072,19 +2404,35 @@ fn scan_plan(
     let Some(source_config) = source_config else {
         return Ok(None);
     };
-    if source_config.kind != "parquet" {
-        return Err(CatalogError::InvalidCatalog(
-            "Automatic catalog processing currently supports Parquet sources only".to_owned(),
-        ));
-    }
     let [source] = source_config.paths.as_slice() else {
         return Err(CatalogError::InvalidCatalog(
-            "Parquet catalog processing requires exactly one source path".to_owned(),
+            "Catalog processing requires exactly one source path".to_owned(),
         ));
     };
     if !source.is_absolute() {
         return Err(CatalogError::InvalidCatalog(
-            "Parquet catalog source path must be absolute".to_owned(),
+            "Catalog source path must be absolute".to_owned(),
+        ));
+    }
+    if is_read_only_local_source(&source_config.kind) {
+        if !source_config
+            .options
+            .as_object()
+            .is_some_and(serde_json::Map::is_empty)
+        {
+            return Err(CatalogError::InvalidCatalog(
+                "Local folders do not accept scanner options".to_owned(),
+            ));
+        }
+        return Ok(Some(match source_config.kind.as_str() {
+            LOCAL_IMAGE_SOURCE_KIND => CatalogScanPlan::LocalImages(source.clone()),
+            LOCAL_VIDEO_SOURCE_KIND => CatalogScanPlan::LocalVideos(source.clone()),
+            _ => unreachable!("local source kind validated"),
+        }));
+    }
+    if source_config.kind != "parquet" {
+        return Err(CatalogError::InvalidCatalog(
+            "Catalog processing supports Parquet and local media folders".to_owned(),
         ));
     }
     let options =
@@ -2092,7 +2440,7 @@ fn scan_plan(
             .map_err(|_| {
                 CatalogError::InvalidCatalog("Parquet catalog scan options are invalid".to_owned())
             })?;
-    Ok(Some(CatalogScanPlan {
+    Ok(Some(CatalogScanPlan::Parquet {
         source: source.clone(),
         options,
     }))
@@ -2129,7 +2477,9 @@ fn prepare_catalog_scan(
     catalog_id: String,
     mut plan: CatalogScanPlan,
 ) -> PreparedCatalogScan {
-    plan.options.max_rows = Some(SCHEDULED_SCAN_PASS_ROWS);
+    if let CatalogScanPlan::Parquet { options, .. } = &mut plan {
+        options.max_rows = Some(SCHEDULED_SCAN_PASS_ROWS);
+    }
     PreparedCatalogScan {
         config_dir,
         catalog_id,
@@ -2174,14 +2524,25 @@ async fn run_catalog_scan(
     prepared: PreparedCatalogScan,
     cancellation: tokio_util::sync::CancellationToken,
 ) {
+    if matches!(prepared.plan, CatalogScanPlan::LocalVideos(_)) {
+        local_videos::run_local_video_scan(prepared, cancellation).await;
+        return;
+    }
+    if matches!(prepared.plan, CatalogScanPlan::LocalImages(_)) {
+        local_images::run_local_image_scan(prepared, cancellation).await;
+        return;
+    }
     let PreparedCatalogScan {
         config_dir,
         catalog_id,
-        plan,
+        plan: CatalogScanPlan::Parquet { source, options },
         work_slots,
         #[cfg(test)]
         test_hooks,
-    } = prepared;
+    } = prepared
+    else {
+        return;
+    };
     #[cfg(test)]
     let before_start = test_hooks.catalog_scan_before_driver_start_once.clone();
     #[cfg(test)]
@@ -2383,8 +2744,8 @@ async fn run_catalog_scan(
             }
         };
         loop {
-            let pass_source = plan.source.clone();
-            let pass_options = plan.options.clone();
+            let pass_source = source.clone();
+            let pass_options = options.clone();
             let pass_cancellation = cancellation.clone();
             #[cfg(test)]
             let pass_injected_sqlite_busy_failures = injected_sqlite_busy_failures.clone();

@@ -54,7 +54,7 @@ use serde_json::json;
 //
 // Two tasks: t2i (text→image, no conditioning) and i2i (`edit_image` — the source image, resolved
 // from `sourceAssetId`, is handed to the engine as a `Conditioning::Reference`; the planner ViT/VAE-
-// encodes it at its own native resolution, so the worker does NOT pre-fit it to the output W×H). The
+// encodes it after the shared caller-selected Crop/Pad framing). The
 // worker forces `frames:1` + `video_mode:"t2i"|"i2i"` so the engine returns `GenerationOutput::Images`
 // (a single still) rather than a clip. No LoRA (the descriptor reports `supports_lora:false`); steps +
 // guidance flow through the standard resolvers (the descriptor advertises `supports_guidance:true` +
@@ -95,13 +95,50 @@ pub(super) fn bernini_image_engine_task(mode: &str) -> &'static str {
     }
 }
 
+/// Shared by both native still lanes: frame the owned Edit source before planner encoding.
+pub(super) fn resolve_bernini_image_conditioning(
+    request: &ImageRequest,
+    settings: &Settings,
+    project_path: &Path,
+) -> WorkerResult<Vec<Conditioning>> {
+    if bernini_image_engine_task(&request.mode) != "i2i" {
+        return Ok(Vec::new());
+    }
+    let source_id = request
+        .source_asset_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload(
+                "bernini_image edit_image requires a source image (sourceAssetId).".to_owned(),
+            )
+        })?;
+    let image = load_reference_image(
+        &settings.data_dir,
+        &request.project_id,
+        source_id,
+        project_path,
+    )?;
+    let image = super::geometry::fit_reference_image(
+        image,
+        request.width,
+        request.height,
+        &request.fit_mode,
+    )?;
+    Ok(vec![Conditioning::Reference {
+        image,
+        strength: None,
+    }])
+}
+
 /// MLX quantization for a Bernini image load: Q4 default (the validated 64 GB-fitting tier, sc-4709
 /// ~44 GB peak), Q8 opt-in via the advanced `mlxQuantize:8` control, explicit `<= 0` ⇒ bf16 (power
 /// users with ample RAM). Mirrors the video path's [`crate::video_jobs::resolve_bernini_quant`] (Q4
 /// default, not the generic image `resolve_quant`'s Q8 default — the snapshot is ~93 GB at bf16).
 #[cfg(target_os = "macos")]
 pub(super) fn resolve_bernini_image_quant(request: &ImageRequest) -> (Option<Quant>, Option<i64>) {
-    match crate::payload::tier_for_bits(request.quant_bits(), "q4") {
+    match crate::payload::tier_for_bits(request.resolved_quant_bits(), "q4") {
         "bf16" => (None, None),
         "q4" => (Some(Quant::Q4), Some(4)),
         _ => (Some(Quant::Q8), Some(8)),
@@ -122,7 +159,7 @@ fn bernini_image_raw_settings(
     guidance: Option<f32>,
     task: &str,
 ) -> JsonObject {
-    let mut raw = request.advanced.clone();
+    let mut raw = request.effective_advanced_wire();
     raw.insert("realModelInference".to_owned(), Value::Bool(true));
     raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
     raw.insert("numInferenceSteps".to_owned(), json!(steps));
@@ -226,7 +263,7 @@ fn bernini_image_generate_one_with_memory(
         memory,
         // A single still: `frames == 1` makes the engine return `GenerationOutput::Images`.
         frames: Some(1),
-        video_mode: Some(task.to_owned()),
+        video_mode: Some(task.into()),
         preview,
         cancel: cancel.clone(),
         ..Default::default()
@@ -240,7 +277,7 @@ fn bernini_image_generate_one_with_memory(
         memory_strategy_context,
         on_progress,
     )
-    .map_err(|error| WorkerError::Engine(format!("Bernini image generation failed: {error}")))?;
+    .map_err(|error| crate::generation_error("Bernini image generation failed", error))?;
     match output {
         GenerationOutput::Images(mut images) => {
             let image = images
@@ -285,7 +322,7 @@ pub(super) async fn generate_bernini_image_stream(
     // Fetch the requested tier subdir (q8/bf16) if not the shipped q4 default, then descend into it: a
     // pre-packed tier loads with `quant = None` (config sidecars authoritative); a legacy flat snapshot
     // keeps load-time quant (`quant` above).
-    let tier_bits = request.quant_bits();
+    let tier_bits = request.resolved_quant_bits();
     crate::video_jobs::bernini::ensure_bernini_tier_present(api, settings, job, tier_bits).await?;
     // Image lane keeps the epic-10721 app-wide Q8 default on a no-explicit-pick (sc-10726); only the
     // video lane reverts to q4-first (sc-10859), so pass the image default order explicitly.
@@ -304,34 +341,11 @@ pub(super) async fn generate_bernini_image_stream(
     let task = bernini_image_engine_task(&request.mode);
 
     // i2i (`edit_image`): resolve the source image into the engine's `Conditioning::Reference`. The
-    // engine ViT/VAE-encodes it at native resolution (no worker-side fit), and ignores the reference
+    // shared resolver applies caller framing before ViT/VAE encoding. The engine ignores reference
     // strength (planner-guided structural re-render, not a denoise-strength img2img). t2i has no
     // conditioning. The routing gate (`bernini_image_mlx_eligible`) already requires a `sourceAssetId`
     // for `edit_image`, so this is defense in depth.
-    let conditioning: Vec<Conditioning> = if task == "i2i" {
-        let source_id = request
-            .source_asset_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "bernini_image edit_image requires a source image (sourceAssetId).".to_owned(),
-                )
-            })?;
-        let image = load_reference_image(
-            &settings.data_dir,
-            &request.project_id,
-            source_id,
-            project_path,
-        )?;
-        vec![Conditioning::Reference {
-            image,
-            strength: None,
-        }]
-    } else {
-        Vec::new()
-    };
+    let conditioning = resolve_bernini_image_conditioning(request, settings, project_path)?;
 
     let raw_settings =
         bernini_image_raw_settings(request, &repo, steps, quant_bits, guidance, task);
@@ -660,7 +674,7 @@ pub(super) async fn generate_candle_bernini_image_stream(
     // (`bf16/`|`q8/`|`q4/`) the candle lane loads and the matching load-time quant (sc-11003). No
     // explicit pick ⇒ bf16 dense (the off-Mac validated baseline); `mlxQuantize:4`|`:8` opt into the
     // packed tiers (validated clean on sm_120, sc-11003).
-    let tier_bits = request.quant_bits();
+    let tier_bits = request.resolved_quant_bits();
     let (weights_dir, quant) = resolve_candle_bernini_tier_dir_and_quant(settings, tier_bits)?;
     // sc-20799: the evidence/manifest axes the shared evaluator is keyed by. `tier_key` names the
     // tier the disk-probing resolver ACTUALLY landed on (via its load quant), not a manifest
@@ -676,47 +690,43 @@ pub(super) async fn generate_candle_bernini_image_stream(
     let reference_count = candle_bernini_still_reference_count(task);
     let adapters = resolve_adapters(request, settings)?;
     let adapter_resident_bytes = bernini_adapter_resident_bytes(&adapters, quant)?;
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier_key,
+        request.width,
+        request.height,
+        request.execution_batch(),
+        reference_count,
+        adapter_resident_bytes,
+        shared_admission_mode,
+        exact_replay_pin.is_some(),
+    );
     // Bernini still-image tiers have not been CUDA-calibrated. Keep the exact load-time weight and
     // independently resident packed-adapter floor live until the catalog gains measured tier rows.
-    admit_candle_base_floor_with_resident_overlay(
+    if let Some(warning) = admit_candle_base_floor_with_resident_overlay(
         &request.model,
         "Bernini still image",
         settings,
         &[weights_dir.as_path()],
         adapter_resident_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
     )
-    .await?;
+    .await?
+    {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     let offload_policy = gen_core::OffloadPolicy::Resident;
 
     // i2i (`edit_image`): resolve the source image into the engine's `Conditioning::Reference` (the
-    // engine ViT/VAE-encodes it at native resolution, no worker-side fit, and ignores the reference
-    // strength — a planner-guided structural re-render). t2i has no conditioning. The routing gate
+    // shared resolver applies caller framing before ViT/VAE encoding; reference strength is ignored
+    // for this planner-guided structural re-render). t2i has no conditioning. The routing gate
     // (`bernini_image_edit_candle_eligible`) already requires a `sourceAssetId` for `edit_image`, so
     // this is defense in depth. Mirrors the MLX path exactly.
-    let conditioning: Vec<Conditioning> = if task == "i2i" {
-        let source_id = request
-            .source_asset_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "bernini_image edit_image requires a source image (sourceAssetId).".to_owned(),
-                )
-            })?;
-        let image = load_reference_image(
-            &settings.data_dir,
-            &request.project_id,
-            source_id,
-            project_path,
-        )?;
-        vec![Conditioning::Reference {
-            image,
-            strength: None,
-        }]
-    } else {
-        Vec::new()
-    };
+    let conditioning = resolve_bernini_image_conditioning(request, settings, project_path)?;
 
     let raw_settings = bernini_image_raw_settings(request, &repo, steps, tier_bits, guidance, task);
     let count = request.count as usize;
@@ -755,9 +765,13 @@ pub(super) async fn generate_candle_bernini_image_stream(
         false,
     );
 
-    // Live device budget, mirroring base.rs: credit the reclaimable pool the imminent single-slot
-    // evict will produce, then cap it to the configured CUDA ceiling.
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    // Live device budget, mirroring base.rs: bypass the 1s `nvidia-smi` heartbeat cache (SW-7060)
+    // because `admit_candle_base_floor_with_resident_overlay` above may have evicted the resident
+    // generator and cleared `reclaimable_pool_gb` to `0`, then credit any still-resident pool and
+    // cap to the configured CUDA ceiling.
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget_fresh(&settings.gpu_id)
+        .await
+        .ok();
     let reclaimable_gb = crate::vram_gate::reclaimable_pool_gb(&settings.gpu_id);
     let budget =
         raw_budget.map(|budget| crate::vram_gate::with_reclaimable(budget, reclaimable_gb));
@@ -777,47 +791,53 @@ pub(super) async fn generate_candle_bernini_image_stream(
         tier_key,
         adapter_resident_bytes,
     );
-    let memory_evaluation = crate::candle_memory_strategy::evaluate_shared_image(
-        engine_id,
-        &request.model,
-        &strategy_spec,
-        candle_certified_load_spec(
+    let memory_evaluation =
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
             engine_id,
-            settings,
+            &request.model,
             &strategy_spec,
+            candle_certified_load_spec(
+                engine_id,
+                settings,
+                &strategy_spec,
+                &request.model_manifest_entry,
+                tier_key,
+            ),
             &request.model_manifest_entry,
             tier_key,
-        ),
-        &request.model_manifest_entry,
-        tier_key,
-        shared_admission_mode,
-        // The still route accepts an absent overlay or exactly "lora"; the declaration's two
-        // overlay-bearing rows are keyed on the same spelling.
-        (adapter_count > 0).then_some("lora"),
-        gen_core::MemoryGeometry {
-            width,
-            height,
-            // A Bernini still is one frame of one image; `route_ok` requires exactly this.
-            batch: 1,
-            frames: 1,
-            reference_count,
-        },
-        reference_count > 0,
-        // This lane has no PiD, no hires-fix second pass, and no phase plan — there is nothing to
-        // derive these from, so they are honest constants rather than invented values.
-        false,
-        false,
-        false,
-        budget,
-        raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
-        predicted_peak_gb,
-        adapter_resident_bytes,
-        if reclaimable_gb > 0.0 {
-            gen_core::MemoryCacheState::Warm
-        } else {
-            gen_core::MemoryCacheState::Cold
-        },
-    )?;
+            shared_admission_mode,
+            // The still route accepts an absent overlay or exactly "lora"; the declaration's two
+            // overlay-bearing rows are keyed on the same spelling.
+            (adapter_count > 0).then_some("lora"),
+            gen_core::MemoryGeometry {
+                width,
+                height,
+                // A Bernini still is one frame of one image; `route_ok` requires exactly this.
+                batch: 1,
+                frames: 1,
+                reference_count,
+            },
+            reference_count > 0,
+            // This lane has no PiD, no hires-fix second pass, and no phase plan — there is nothing to
+            // derive these from, so they are honest constants rather than invented values.
+            false,
+            false,
+            false,
+            budget,
+            raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
+            predicted_peak_gb,
+            adapter_resident_bytes,
+            if reclaimable_gb > 0.0 {
+                gen_core::MemoryCacheState::Warm
+            } else {
+                gen_core::MemoryCacheState::Cold
+            },
+            None,
+            None,
+            0,
+            None,
+            cell_minimum.as_ref(),
+        )?;
     if memory_evaluation.is_none() {
         tracing::info!(
             model = %request.model,

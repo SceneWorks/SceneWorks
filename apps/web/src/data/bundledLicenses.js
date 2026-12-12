@@ -6,6 +6,8 @@
 // JSON, and license text as emitted local assets rather than keeping a second copy
 // here. The Licenses screen loads a selected notice on demand, so the corpus cannot
 // drift from what ships and does not inflate the application JavaScript.
+import imageAnalysisNotice from "../../../desktop/licenses/image-ai-analysis/NOTICE.txt?url&no-inline";
+import mossTurbo4Declaration from "../../../desktop/licenses/moss-image-sft-4-steps/LICENSE-DECLARATION.txt?url&no-inline";
 import manifest from "../../../desktop/licenses/manifest.json";
 import ffmpegNotice from "../../../desktop/licenses/ffmpeg/NOTICE.txt?url&no-inline";
 import ffmpegGpl from "../../../desktop/licenses/ffmpeg/COPYING.GPLv3?url&no-inline";
@@ -85,18 +87,17 @@ import clapHtsatApache from "../../../desktop/licenses/clap-htsat-unfused/Apache
 // restrictions, or revenue-threshold community licenses) and are surfaced as such.
 import animaCircleStoneLabsNonCommercialLicense from "../../../desktop/licenses/anima/CircleStone-Labs-Non-Commercial-License.txt?url&no-inline";
 import berniniApache20 from "../../../desktop/licenses/bernini/Apache-2.0.txt?url&no-inline";
-import booguImageApache20 from "../../../desktop/licenses/boogu-image/Apache-2.0.txt?url&no-inline";
 import chroma1Apache20 from "../../../desktop/licenses/chroma1/Apache-2.0.txt?url&no-inline";
 import flux1DevFLUX1DevNonCommercialLicense from "../../../desktop/licenses/flux1-dev/FLUX.1-dev-Non-Commercial-License.txt?url&no-inline";
 import flux1SchnellApache20 from "../../../desktop/licenses/flux1-schnell/Apache-2.0.txt?url&no-inline";
 import flux2DevFLUX2DevNonCommercialLicense from "../../../desktop/licenses/flux2-dev/FLUX.2-dev-Non-Commercial-License.txt?url&no-inline";
 import flux2KleinFLUXNonCommercialLicense from "../../../desktop/licenses/flux2-klein/FLUX-Non-Commercial-License.txt?url&no-inline";
+import ideogram46Terms from "../../../desktop/licenses/ideogram-4-6-dev/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL.txt?url&no-inline";
 import ideogram4IdeogramNonCommercialModelAgreement from "../../../desktop/licenses/ideogram-4/Ideogram-Non-Commercial-Model-Agreement.txt?url&no-inline";
 import illustriousXlV1CreativeMLOpenRAILM from "../../../desktop/licenses/illustrious-xl-v1/CreativeML-Open-RAIL++-M.txt?url&no-inline";
 import illustriousXlV2CreativeMLOpenRAILM from "../../../desktop/licenses/illustrious-xl-v2/CreativeML-Open-RAIL-M.txt?url&no-inline";
 import kolorsKolorsModelLicense from "../../../desktop/licenses/kolors/Kolors-Model-License.txt?url&no-inline";
 import krea2NOTICE from "../../../desktop/licenses/krea-2/NOTICE.txt?url&no-inline";
-import lensMIT from "../../../desktop/licenses/lens/MIT.txt?url&no-inline";
 import qwenImageApache20 from "../../../desktop/licenses/qwen-image/Apache-2.0.txt?url&no-inline";
 import qwenImage21ResearchLicense from "../../../desktop/licenses/qwen-image-2-1/Qwen-RESEARCH-LICENSE-AGREEMENT.txt?url&no-inline";
 import realvisxlCreativeMLOpenRAILM from "../../../desktop/licenses/realvisxl/CreativeML-Open-RAIL++-M.txt?url&no-inline";
@@ -118,6 +119,18 @@ import kreaRealtimeApache20 from "../../../desktop/licenses/krea-realtime/Apache
 import minimaxH3Notice from "../../../desktop/licenses/minimax-h3/NOTICE.txt?url&no-inline";
 import minimaxH3CommunityLicense from "../../../desktop/licenses/minimax-h3/MiniMax-H3-Community-License.txt?url&no-inline";
 import minimaxH3QwenApache20 from "../../../desktop/licenses/minimax-h3/Apache-2.0.txt?url&no-inline";
+// MiniMax-H3-Image (SW-7100): its OWN community licence and §III.4 NOTICE, plus the Apache-2.0
+// text of the Qwen3-VL-32B text encoder it shares with MiniMax-H3.
+import minimaxH3ImageNotice from "../../../desktop/licenses/minimax-h3-image/NOTICE.txt?url&no-inline";
+import minimaxH3ImageCommunityLicense from "../../../desktop/licenses/minimax-h3-image/MiniMax-H3-Image-Community-License.txt?url&no-inline";
+import minimaxH3ImageQwenApache20 from "../../../desktop/licenses/minimax-h3-image/Apache-2.0.txt?url&no-inline";
+// MiniMax-H3-Image-PE (SW-7102): its own §III.4 NOTICE; the agreement is MiniMax-H3-Image's.
+import minimaxH3ImagePeNotice from "../../../desktop/licenses/minimax-h3-image-pe/NOTICE.txt?url&no-inline";
+// MiniMax-H3-Image training adapter (SW-F369): its own §III.4 NOTICE; the agreement is MiniMax-H3-Image's.
+import minimaxH3ImageTrainingAdapterNotice from "../../../desktop/licenses/minimax-h3-image-training-adapter/NOTICE.txt?url&no-inline";
+// ostris' MiniMax-H3-Image training adapter (SW-F369): its repo publishes no NOTICE, so this is the
+// §III.4 notice SceneWorks writes for it; the agreement is MiniMax-H3-Image's.
+import minimaxH3ImageOstrisTrainingAdapterNotice from "../../../desktop/licenses/minimax-h3-image-ostris-training-adapter/NOTICE.txt?url&no-inline";
 import wan21VaeApache20 from "../../../desktop/licenses/wan2_1_t2v_14b_diffusers/Apache-2.0.txt?url&no-inline";
 import scail2MIT from "../../../desktop/licenses/scail2/MIT.txt?url&no-inline";
 import svdStableVideoDiffusionCommunityLicense from "../../../desktop/licenses/svd/Stable-Video-Diffusion-Community-License.txt?url&no-inline";
@@ -130,6 +143,17 @@ import controlnetTileSdxlApache20 from "../../../desktop/licenses/controlnet-til
 import pidNVIDIALicense from "../../../desktop/licenses/pid/NVIDIA-License.txt?url&no-inline";
 import realEsrganBSD3Clause from "../../../desktop/licenses/real-esrgan/BSD-3-Clause.txt?url&no-inline";
 import qwen3VlCaptionApache20 from "../../../desktop/licenses/qwen3-vl-caption/Apache-2.0.txt?url&no-inline";
+import senseNovaLoopApache20 from "../../../desktop/licenses/sensenova-loop-9b/Apache-2.0.txt?url&no-inline";
+import qwen38DescriberApache20 from "../../../desktop/licenses/qwen3.8-27b-describer/Apache-2.0.txt?url&no-inline";
+import qwen38DspineApache20 from "../../../desktop/licenses/qwen3.8-27b-dspine-draft/Apache-2.0.txt?url&no-inline";
+import qwen38Dflash2Apache20 from "../../../desktop/licenses/qwen3.8-27b-dflash2-draft/Apache-2.0.txt?url&no-inline";
+import qwen38Dflash2DomainApache20 from "../../../desktop/licenses/qwen3.8-27b-dflash2-domain-draft/Apache-2.0.txt?url&no-inline";
+import qwen4DescriberApache20 from "../../../desktop/licenses/qwen4-35b-a3b-describer/Apache-2.0.txt?url&no-inline";
+import qwen4Dflash2Apache20 from "../../../desktop/licenses/qwen4-35b-a3b-dflash2-draft/Apache-2.0.txt?url&no-inline";
+import qwen4Dflash2DomainApache20 from "../../../desktop/licenses/qwen4-35b-a3b-dflash2-domain-draft/Apache-2.0.txt?url&no-inline";
+import gemma431bDescriberApache20 from "../../../desktop/licenses/gemma4-31b-describer/Apache-2.0.txt?url&no-inline";
+import gemma426bA4bDescriberApache20 from "../../../desktop/licenses/gemma4-26b-a4b-describer/Apache-2.0.txt?url&no-inline";
+import gemma431bAssistantDraftApache20 from "../../../desktop/licenses/gemma4-31b-assistant-draft/Apache-2.0.txt?url&no-inline";
 import seedvr2Apache20 from "../../../desktop/licenses/seedvr2/Apache-2.0.txt?url&no-inline";
 // DWPose (sc-17634): mmpose's OWN LICENSE file, not the stock Apache text — it carries the
 // "Copyright 2018-2020 Open-MMLab. All rights reserved." notice, which is the attribution that has
@@ -197,6 +221,7 @@ import mossImageDmdDeclaration from "../../../desktop/licenses/moss-image-sft-8-
 const DOCUMENT_URL = {
   "moss-image-base-apache": mossImageBaseApache,
   "moss-image-sft-apache": mossImageSftApache,
+  "moss-image-turbo4-declaration": mossTurbo4Declaration,
   "moss-image-provenance": mossImageProvenance,
   "moss-image-dmd-declaration": mossImageDmdDeclaration,
   "ffmpeg-notice": ffmpegNotice,
@@ -237,21 +262,21 @@ const DOCUMENT_URL = {
   "mmaudio-apple-amlr": mmaudioAppleAmlr,
   "mmaudio-bigvgan-mit": mmaudioBigvganMit,
   "whisper-base-apache": whisperBaseApache,
+  "image-ai-analysis-notice": imageAnalysisNotice,
   "clap-htsat-unfused-apache": clapHtsatApache,
   "anima-circlestone-labs-non-commercial-license": animaCircleStoneLabsNonCommercialLicense,
   "bernini-apache": berniniApache20,
-  "boogu-image-apache": booguImageApache20,
   "chroma1-apache": chroma1Apache20,
   "flux1-dev-flux-1-dev-non-commercial-license": flux1DevFLUX1DevNonCommercialLicense,
   "flux1-schnell-apache": flux1SchnellApache20,
   "flux2-dev-flux-2-dev-non-commercial-license": flux2DevFLUX2DevNonCommercialLicense,
   "flux2-klein-flux-non-commercial-license": flux2KleinFLUXNonCommercialLicense,
+  "ideogram-4-6-dev-non-commercial": ideogram46Terms,
   "ideogram-4-ideogram-non-commercial-model-agreement": ideogram4IdeogramNonCommercialModelAgreement,
   "illustrious-xl-v1-creativeml-open-rail-m": illustriousXlV1CreativeMLOpenRAILM,
   "illustrious-xl-v2-creativeml-open-rail-m": illustriousXlV2CreativeMLOpenRAILM,
   "kolors-kolors-model-license": kolorsKolorsModelLicense,
   "krea-2-notice": krea2NOTICE,
-  "lens-mit": lensMIT,
   "qwen-image-apache": qwenImageApache20,
   "qwen-image-2-1-research": qwenImage21ResearchLicense,
   "realvisxl-creativeml-open-rail-m": realvisxlCreativeMLOpenRAILM,
@@ -266,6 +291,12 @@ const DOCUMENT_URL = {
   "minimax-h3-notice": minimaxH3Notice,
   "minimax-h3-community-license": minimaxH3CommunityLicense,
   "minimax-h3-qwen-apache": minimaxH3QwenApache20,
+  "minimax-h3-image-notice": minimaxH3ImageNotice,
+  "minimax-h3-image-community-license": minimaxH3ImageCommunityLicense,
+  "minimax-h3-image-qwen-apache": minimaxH3ImageQwenApache20,
+  "minimax-h3-image-pe-notice": minimaxH3ImagePeNotice,
+  "minimax-h3-image-training-adapter-notice": minimaxH3ImageTrainingAdapterNotice,
+  "minimax-h3-image-ostris-training-adapter-notice": minimaxH3ImageOstrisTrainingAdapterNotice,
   "wan2.1-vae-alternate-apache": wan21VaeApache20,
   "scail2-mit": scail2MIT,
   "svd-stable-video-diffusion-community-license": svdStableVideoDiffusionCommunityLicense,
@@ -278,6 +309,17 @@ const DOCUMENT_URL = {
   "pid-nvidia-license": pidNVIDIALicense,
   "real-esrgan-bsd-3-clause": realEsrganBSD3Clause,
   "qwen3-vl-caption-apache": qwen3VlCaptionApache20,
+  "sensenova-loop-9b-apache": senseNovaLoopApache20,
+  "qwen3.8-27b-describer-apache": qwen38DescriberApache20,
+  "qwen3.8-27b-dspine-apache": qwen38DspineApache20,
+  "qwen3.8-27b-dflash2-apache": qwen38Dflash2Apache20,
+  "qwen3.8-27b-dflash2-domain-apache": qwen38Dflash2DomainApache20,
+  "qwen4-35b-a3b-describer-apache": qwen4DescriberApache20,
+  "qwen4-35b-a3b-dflash2-apache": qwen4Dflash2Apache20,
+  "qwen4-35b-a3b-dflash2-domain-apache": qwen4Dflash2DomainApache20,
+  "gemma4-31b-describer-apache": gemma431bDescriberApache20,
+  "gemma4-26b-a4b-describer-apache": gemma426bA4bDescriberApache20,
+  "gemma4-31b-assistant-draft-apache": gemma431bAssistantDraftApache20,
   "seedvr2-apache": seedvr2Apache20,
   "dwpose-apache": dwposeApache20,
   "insightface-model-notice": insightfaceModelNotice,

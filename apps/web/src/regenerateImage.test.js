@@ -62,16 +62,17 @@ describe("background image regeneration", () => {
 
   it("strips every receipt while preserving nested controls and the original recipes", () => {
     const original = { ...asset, generationSet: { recipe: { ...asset.recipe,
-      rawAdapterSettings: { steps: 14, mossImage: { acceleration: "off" }, promptBatch: ["cat", "dog"],
+      rawAdapterSettings: { steps: 14, pag: { scale: 1.5, layers: [2, 5] }, mossImage: { acceleration: "off" }, promptBatch: ["cat", "dog"],
+        pagExecutionReport: { scale: 1.5, adaptiveScale: 0, layers: [2, 5], start: 0.05, stop: 0.85, activeSteps: 10, totalSteps: 14 },
         checkpointWeightFacts: { receipt: true }, memoryStrategy: "resident",
         memoryEvidenceRevision: "revision", realModelInference: true } } } };
     const before = JSON.stringify(original);
     const request = imageRecipeRequest(original);
-    for (const key of ["promptBatch", "upscale", "hiresFix", "mossImageExecutionReport", "checkpointWeightFacts", "memoryStrategy", "memoryEvidenceRevision", "realModelInference", "promptEnhancement"]) {
+    for (const key of ["promptBatch", "upscale", "hiresFix", "mossImageExecutionReport", "pagExecutionReport", "checkpointWeightFacts", "memoryStrategy", "memoryEvidenceRevision", "realModelInference", "promptEnhancement"]) {
       expect(request.advanced).not.toHaveProperty(key);
     }
     expect(request).toMatchObject({ prompts: ["cat", "dog"], upscale: { enabled: true, factor: 2 },
-      hiresFix: { enabled: true, upscaleBy: 2 }, advanced: { steps: 28, mossImage: { acceleration: "off" } } });
+      hiresFix: { enabled: true, upscaleBy: 2 }, advanced: { steps: 28, pag: { scale: 1.5, layers: [2, 5] }, mossImage: { acceleration: "off" } } });
     expect(JSON.stringify(original)).toBe(before);
   });
 
@@ -116,7 +117,7 @@ describe("background image regeneration", () => {
   });
 });
 
-const mossModel = { id: "moss_image_base", conditionalPurposes: { moss_image_edit: { installState: "installed" } } };
+const mossModel = { id: "moss_image_base", family: "moss_image", type: "image", conditionalPurposes: { moss_image_edit: { installState: "installed" } } };
 const mossRefs = Array.from({ length: 4 }, (_, i) => ({ id: `ref-${i}`, type: "image", projectId: "project-1" }));
 const tensor = (id, dtype, shape) => ({ id, type: "tensor", projectId: "project-1", tensor: { dtype, shape, byteLength: shape.reduce((a, b) => a * b, dtype === "float32" ? 4 : 1), sha256: "a".repeat(64) } });
 const positive = tensor("positive", "float32", [2, 2, 4096]), mask = tensor("mask", "uint8", [2, 2]), noise = tensor("noise", "float32", [4, 128, 32, 32]);
@@ -133,6 +134,37 @@ function mossAsset(output = "images") {
 }
 
 describe("background MOSS edit regeneration", () => {
+  it.each(["catalog", "input"])("abandons replay if the project changes while loading its %s", async (stage) => {
+    apiFetch.mockReset();
+    let current = true;
+    const opts = options({ asset: mossAsset(), models: [], assets: [], isCurrentProject: () => current,
+      loadModels: async () => { if (stage === "catalog") current = false; return [mossModel]; },
+      loadAsset: async (id) => { current = false; return mossAssets.find((item) => item.id === id); } });
+    expect(await regenerateImage(opts)).toBeNull();
+    expect(opts.beforeCreate).not.toHaveBeenCalled();
+    expect(apiFetch).not.toHaveBeenCalled();
+  });
+  it.each([false, true])("loads evicted models and missing reference/tensor records only for replay (original: %s)", async (originalAvailable) => {
+    const source = mossAsset();
+    if (originalAvailable) source.lineage.jobId = "original";
+    apiFetch.mockReset();
+    if (originalAvailable) apiFetch.mockResolvedValueOnce({ id: "original", type: "image_generate", projectId: "project-1", payload: imageRecipeRequest(source) });
+    apiFetch.mockResolvedValueOnce({ id: "replayed" });
+    const loadModels = vi.fn(async () => [mossModel]);
+    const loadAsset = vi.fn(async (id) => mossAssets.find((item) => item.id === id));
+    const outputs = [source];
+    expect(await regenerateImage(options({ asset: source, models: [], assets: outputs, loadModels, loadAsset }))).toEqual({ id: "replayed" });
+    expect(loadModels).toHaveBeenCalledOnce();
+    expect(loadAsset.mock.calls.map(([id]) => id)).toEqual(["ref-0", "ref-1", "ref-3", "positive", "mask", "noise"]);
+    expect(outputs).toEqual([source]);
+  });
+  it("checks a finetune's bound MOSS component requirements before enqueue", async () => {
+    const source = { ...mossAsset(), recipe: { ...mossAsset().recipe, model: "serenity", mode: "text_to_image", prompt: "a pine forest", rawAdapterSettings: { mossImage: { acceleration: "unmerged_bf16" } } } };
+    apiFetch.mockReset();
+    const opts = options({ asset: source, models: [{ id: "serenity", policyModel: "moss_image_base", conditionalPurposes: {} }] });
+    await expect(regenerateImage(opts)).rejects.toThrow("exact selected MOSS component");
+    expect(apiFetch).not.toHaveBeenCalled();
+  });
   it.each(["images", "latents"])("preserves the complete B2/count2 %s recipe without generic mask fields or output receipts", async (output) => {
     apiFetch.mockReset().mockResolvedValueOnce({ id: "new-moss" });
     const source = mossAsset(output), before = JSON.stringify(source), request = imageRecipeRequest(source);
@@ -176,5 +208,82 @@ describe("background MOSS edit regeneration", () => {
       expect(apiFetch.mock.calls.filter((call) => call[2]?.method === "POST")).toHaveLength(0);
       expect(opts.onCreated).not.toHaveBeenCalled();
     }
+  });
+
+  it("retains fresh-seed behavior while preserving authored lowResStart and stripping machine-specific rung fields (SW-6943)", async () => {
+    const lowResAsset = {
+      id: "asset-lowres",
+      projectId: "project-1",
+      type: "image",
+      lineage: { jobId: "job-lowres" },
+      recipe: {
+        mode: "text_to_image",
+        model: "z_image_turbo",
+        prompt: "mountain sunrise",
+        negativePrompt: "",
+        seed: 777,
+        loras: [],
+        normalizedSettings: { width: 1024, height: 1024, count: 1 },
+        rawAdapterSettings: {
+          steps: 9,
+          sampler: "euler",
+          lowResStart: { version: 1, k: 3, scale: 0.5 },
+          memoryStrategy: { rung: "tiled_vae" },
+          memoryEvidenceRevision: 2,
+        },
+      },
+    };
+    const request = imageRecipeRequest(lowResAsset);
+    expect(request.seed).toBeNull();
+    expect(request.advanced.lowResStart).toEqual({ version: 1, k: 3, scale: 0.5 });
+    expect(request.advanced).not.toHaveProperty("memoryStrategy");
+    expect(request.advanced).not.toHaveProperty("memoryEvidenceRevision");
+
+    apiFetch
+      .mockReset()
+      .mockResolvedValueOnce({
+        id: "job-lowres",
+        type: "image_generate",
+        projectId: "project-1",
+        payload: {
+          ...request,
+          seed: 777,
+          advanced: {
+            ...request.advanced,
+            memoryStrategy: { rung: "tiled_vae" },
+          },
+        },
+      })
+      .mockResolvedValueOnce({ id: "job-lowres-regen" });
+    await regenerateImage(
+      options({
+        asset: lowResAsset,
+        models: [{ id: "z_image_turbo", features: { low_res_start: true } }],
+        assets: [],
+      }),
+    );
+    const duplicateBody = JSON.parse(apiFetch.mock.calls[1][2].body);
+    expect(duplicateBody.payloadChanges.seed).toEqual(expect.any(Number));
+    expect(duplicateBody.payloadChanges.seeds).toEqual([]);
+
+    // Fallback recipe replay (when original job is purged) sends the full stripped request with lowResStart preserved.
+    const orphanAsset = { ...lowResAsset, lineage: {} };
+    apiFetch.mockReset().mockResolvedValueOnce({ id: "job-lowres-fallback" });
+    await regenerateImage(
+      options({
+        asset: orphanAsset,
+        models: [{ id: "z_image_turbo", features: { low_res_start: true } }],
+        assets: [],
+      }),
+    );
+    const createBody = JSON.parse(apiFetch.mock.calls[0][2].body);
+    expect(createBody.seed).toBeNull();
+    expect(createBody.advanced.lowResStart).toEqual({
+      version: 1,
+      k: 3,
+      scale: 0.5,
+    });
+    expect(createBody.advanced).not.toHaveProperty("memoryStrategy");
+    expect(createBody.advanced).not.toHaveProperty("memoryEvidenceRevision");
   });
 });

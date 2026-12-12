@@ -5,8 +5,8 @@ use super::artifact_resolution::model_repo;
 use super::artifact_resolution::resolve_weights_dir;
 #[cfg(target_os = "macos")]
 use super::artifact_resolution::resolved_mlx_artifact_tier;
-use super::conditioning::pose_entries;
 use super::conditioning::resolve_text_style_gain;
+use super::conditioning::ResolvedImageExecution;
 use super::events::consume_gen_events;
 use super::krea_turbo_raw::request_carries_img2img_reference;
 use super::krea_turbo_raw::KREA_RAW_MODEL_ID;
@@ -27,9 +27,6 @@ use super::quantization::resolve_quant;
 use super::resolve_seed;
 use super::sampling::resolve_guidance;
 use super::stream::drive_gen_items;
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use super::stream::start_cached_gen_stream;
-#[cfg(target_os = "macos")]
 use super::stream::start_cached_gen_stream_with_request_state;
 use super::CancelFlag;
 #[cfg(not(target_os = "macos"))]
@@ -37,15 +34,14 @@ use super::CandleBaseEvidence;
 use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
+use super::ImageOutputTarget;
 use super::ImagePlan;
 use super::ImageRequest;
 use super::Progress;
 use super::Quant;
-use crate::advanced;
 use crate::ApiClient;
 use crate::JobSnapshot;
 use crate::JsonObject;
-use crate::Path;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
@@ -143,7 +139,12 @@ pub(super) struct PhaseLoraRef {
 /// so a malformed `phases` still routes HERE and fails loudly rather than being silently dropped by
 /// falling through to another lane.
 pub(super) fn request_has_multiphase(request: &ImageRequest) -> bool {
-    matches!(request.advanced.get("phases"), Some(value) if !value.is_null())
+    request
+        .resolved_advanced
+        .as_ref()
+        .expect("image options must be resolved")
+        .phases
+        .is_some()
 }
 
 /// True when this is a Krea 2 **Raw** job carrying an explicit `advanced.phases` list and its Raw
@@ -173,7 +174,8 @@ pub(super) fn krea_multiphase_available(request: &ImageRequest, settings: &Setti
 /// against silently dropping a Raw conditioning source. Any future Raw conditioning entry point
 /// (a new img2img/edit/mask/reference shape that reaches multi-phase) MUST add its reject here, or it
 /// will be dropped with no error.
-pub(super) fn ensure_multiphase_job_shape(request: &ImageRequest) -> WorkerResult<()> {
+pub(super) fn ensure_multiphase_job_shape(execution: &ResolvedImageExecution) -> WorkerResult<()> {
+    let request: &ImageRequest = execution;
     if request.mode == "edit_image" {
         return Err(WorkerError::InvalidPayload(
             "Krea multi-phase denoise renders from pure noise — edit mode (edit_image) is not \
@@ -181,7 +183,7 @@ pub(super) fn ensure_multiphase_job_shape(request: &ImageRequest) -> WorkerResul
                 .to_owned(),
         ));
     }
-    if !pose_entries(request).is_empty() {
+    if execution.pose_source_count() > 0 {
         return Err(WorkerError::InvalidPayload(
             "Krea multi-phase denoise renders from pure noise — strict-pose conditioning is not \
              supported (sc-13884)."
@@ -195,7 +197,7 @@ pub(super) fn ensure_multiphase_job_shape(request: &ImageRequest) -> WorkerResul
                 .to_owned(),
         ));
     }
-    if advanced::flag(&request.advanced, "usePid") {
+    if request.advanced_bool("usePid").unwrap_or(false) {
         return Err(WorkerError::InvalidPayload(
             "Krea multi-phase denoise does not support the PiD decoder yet (sc-13884 follow-on)."
                 .to_owned(),
@@ -214,14 +216,18 @@ pub(super) fn ensure_multiphase_job_shape(request: &ImageRequest) -> WorkerResul
 /// non-finite lora `weight`, or a total step budget over [`MAX_MULTIPHASE_TOTAL_STEPS`]. `steps` and
 /// numeric fields accept a JSON number or a numeric string (matching the rest of the `advanced` knobs).
 pub(super) fn parse_multiphase_specs(request: &ImageRequest) -> WorkerResult<Vec<MultiPhaseSpec>> {
-    let raw = request.advanced.get("phases").ok_or_else(|| {
-        WorkerError::InvalidPayload("Krea multi-phase job is missing 'advanced.phases'.".to_owned())
-    })?;
-    let list = raw.as_array().ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "'advanced.phases' must be an array of phase objects.".to_owned(),
-        )
-    })?;
+    let list = request
+        .resolved_advanced
+        .as_ref()
+        .expect("image options must be resolved")
+        .phases
+        .as_ref()
+        .map(|bound| &bound.value)
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload(
+                "Krea multi-phase job is missing 'advanced.phases'.".to_owned(),
+            )
+        })?;
     if list.is_empty() {
         return Err(WorkerError::InvalidPayload(
             "'advanced.phases' must contain at least one phase.".to_owned(),
@@ -395,7 +401,7 @@ fn krea_multiphase_raw_settings(
     quant_bits: Option<i64>,
     specs: &[MultiPhaseSpec],
 ) -> JsonObject {
-    let mut raw = request.advanced.clone();
+    let mut raw = request.effective_advanced_wire();
     raw.insert("realModelInference".to_owned(), Value::Bool(true));
     raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
     // The engine ignores the flat `steps` when phases are present; record the SUM it actually runs.
@@ -431,66 +437,332 @@ fn krea_multiphase_raw_settings(
     raw
 }
 
-/// Generate one multi-phase image (plain t2i, no reference/edit conditioning). The `phases` drive the
-/// engine's multi-phase driver: ONE global schedule for the total step budget, each phase a contiguous
-/// slice with its own guidance (CFG on/off) + its own active LoRA subset (indices into the loaded
-/// stack). The flat `steps` is left `None` (ignored under `phases`); `guidance` is the request-level
-/// default a `None`-guidance phase inherits.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn krea_multiphase_generate_one(
-    generator: &dyn Generator,
-    sampling_controls: &GenerationRequest,
-    prompt: &str,
-    negative_prompt: Option<String>,
-    width: u32,
-    height: u32,
-    seed: i64,
-    guidance: Option<f32>,
-    text_style_gain: Option<f32>,
-    phases: Vec<gen_core::GenerationPhase>,
-    memory: Option<gen_core::GenerationMemory>,
-    memory_strategy_context: Option<&gen_core::MemoryRunContext>,
-    preview: gen_core::PreviewSink,
-    cancel: &CancelFlag,
-    on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>)> {
-    let mut request = GenerationRequest {
-        prompt: prompt.to_owned(),
-        // Raw supports a negative prompt for the true-CFG phases; forwarded when the job carries one.
-        negative_prompt,
-        width,
-        height,
-        count: 1,
-        seed: Some(seed as u64),
-        // Ignored when `phases` is present — the engine sums the phases' steps for the ONE schedule.
-        steps: None,
-        // Request-level default guidance a phase with `guidance: None` inherits (per-phase guidance
-        // overrides it). Matches the single-phase Raw default (`resolve_guidance`).
-        guidance,
-        text_style_gain,
-        phases: Some(phases),
-        memory,
-        preview,
-        cancel: cancel.clone(),
-        ..sampling_controls.clone()
-    };
-    let output = crate::memory_strategy::generate_with_scope(
-        generator,
-        &mut request,
-        memory_strategy_context,
-        on_progress,
-    )
-    .map_err(|error| WorkerError::Engine(format!("Krea multi-phase generation failed: {error}")))?;
-    match output {
-        GenerationOutput::Images(mut images) => {
-            let image = images.pop().ok_or_else(|| {
-                WorkerError::Engine("Krea multi-phase generator produced no image".to_owned())
-            })?;
-            Ok((image.width, image.height, image.pixels))
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) async fn candle_phase_adapter_memory(
+    spec: &gen_core::LoadSpec,
+    phases: &[gen_core::GenerationPhase],
+) -> WorkerResult<crate::inference_runtime::cuda::converters::krea::PhaseAdapterMemory> {
+    let bound =
+        crate::inference_runtime::cuda::converters::krea::phase_adapter_memory(spec, phases)
+            .map_err(|error| super::render::preload_plan_error(KREA_RAW_MODEL_ID, error))?;
+    if bound.host_bytes > 0 {
+        check_candle_phase_host_memory_with_minimum(
+            bound.host_bytes,
+            crate::admission::budget::probe_host_available_bytes().await,
+            None,
+            None,
+        )?;
+    }
+    Ok(bound)
+}
+
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+#[cfg_attr(not(test), allow(dead_code))]
+fn check_candle_phase_host_memory(needed_bytes: u64, available: Option<u64>) -> WorkerResult<()> {
+    check_candle_phase_host_memory_with_minimum(needed_bytes, available, None, None).map(|_| ())
+}
+
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+fn check_candle_phase_host_memory_with_minimum(
+    needed_bytes: u64,
+    available: Option<u64>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
+    let resolved = crate::admission::image::admit_imported_phase_host_ram_with_minimum(
+        "krea_multiphase",
+        needed_bytes,
+        available,
+        minimum,
+        exact_replay,
+    );
+    let decision = crate::admission::with_refusal_message(resolved.decision, |refusal| {
+        format!(
+            "Krea multi-phase adapters need {needed_bytes} host bytes, but only {} are available",
+            refusal.available_bytes
+        )
+    });
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
         }
-        _ => Err(WorkerError::Engine(
-            "Krea multi-phase generator returned non-image output".to_owned(),
-        )),
+        _ => Ok(resolved.warning),
+    }
+}
+
+/// An imported generator may be a warm hit, where its resident factors are already paid for but
+/// its next request workspace has never been allocated. Check the incremental device bytes against
+/// current free VRAM without granting reclaim credit for the generator we are about to use.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) async fn admit_warm_candle_krea_workspace(
+    label: &str,
+    gpu_id: &str,
+    needed_bytes: u64,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
+    if needed_bytes == 0 {
+        return Ok(None);
+    }
+    let budget = crate::admission::budget::probe_candle_vram_budget(gpu_id)
+        .await
+        .ok();
+    check_warm_candle_krea_budget_with_minimum(
+        label,
+        gpu_id,
+        needed_bytes,
+        budget,
+        minimum,
+        exact_replay,
+    )
+}
+
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+#[cfg_attr(not(test), allow(dead_code))]
+fn check_warm_candle_krea_budget(
+    label: &str,
+    gpu_id: &str,
+    needed_bytes: u64,
+    budget: Option<crate::fit_gate::VramBudget>,
+) -> WorkerResult<()> {
+    check_warm_candle_krea_budget_with_minimum(label, gpu_id, needed_bytes, budget, None, None)
+        .map(|_| ())
+}
+
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+fn check_warm_candle_krea_budget_with_minimum(
+    label: &str,
+    gpu_id: &str,
+    needed_bytes: u64,
+    budget: Option<crate::fit_gate::VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
+    let live_budget_bytes = budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::candle_vram_reserve_bytes();
+        let res = minimum.map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
+    let resolved = crate::admission::image::admit_imported_warm_workspace_with_minimum(
+        label,
+        needed_bytes,
+        budget.map(|b| b.free_gb),
+        live_budget_bytes,
+        minimum,
+        exact_replay,
+    );
+    let decision = crate::admission::with_refusal_message(resolved.decision, |_| {
+        format!("{label} workspace needs {needed_bytes} additional device bytes on GPU {gpu_id}")
+    });
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            Err(crate::admission::refusal_to_worker_error(refusal))
+        }
+        _ => Ok(resolved.warning),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn phased_candle_host_and_warm_device_allowances_use_available_bytes() {
+    assert!(check_candle_phase_host_memory(1024, Some(1024)).is_ok());
+    assert!(matches!(
+        check_candle_phase_host_memory(1024, Some(1023)),
+        Err(WorkerError::AdmissionRefused(refusal)) if refusal.message.contains("host bytes")
+    ));
+    assert!(check_candle_phase_host_memory(1024, None).is_ok());
+
+    let budget = Some(crate::fit_gate::VramBudget {
+        total_gb: 16.0,
+        free_gb: 2.0,
+    });
+    let available = 2_u64 << 30;
+    assert!(check_warm_candle_krea_budget("Krea multi-phase", "gpu", available, budget).is_ok());
+    assert!(matches!(
+        check_warm_candle_krea_budget("Krea multi-phase", "gpu", available + 1, budget),
+        Err(WorkerError::AdmissionRefused(refusal)) if refusal.message.contains("device bytes")
+    ));
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn mlx_phase_adapter_workspace(
+    spec: &gen_core::LoadSpec,
+    request: &GenerationRequest,
+) -> WorkerResult<u64> {
+    crate::inference_runtime::mlx::converters::krea::multiphase::adapter_phase_additional_bytes(
+        spec, request,
+    )
+    .map_err(|error| super::render::preload_plan_error(KREA_RAW_MODEL_ID, error))
+}
+
+/// A single image's phased trajectory, compiled against the selected load specification before
+/// either native lane can materialize the generator.
+pub(super) struct PreparedKreaMultiphase {
+    request: GenerationRequest,
+    plan: gen_core::RenderPlan,
+    spec: std::sync::Arc<gen_core::LoadSpec>,
+}
+
+pub(super) fn prepare_multiphase_work(
+    engine_id: &str,
+    spec: &gen_core::LoadSpec,
+    template: GenerationRequest,
+    work: Vec<(i64, String)>,
+) -> WorkerResult<Vec<(i64, PreparedKreaMultiphase)>> {
+    let registry = crate::inference_runtime::media();
+    let spec = std::sync::Arc::new(spec.clone());
+    work.into_iter()
+        .map(|(seed, prompt)| {
+            let request = GenerationRequest {
+                prompt,
+                count: 1,
+                seed: Some(seed as u64),
+                ..template.clone()
+            };
+            let plan =
+                super::render::compile_required_render_plan(registry, engine_id, &spec, &request)?;
+            Ok((
+                seed,
+                PreparedKreaMultiphase {
+                    request,
+                    plan,
+                    spec: spec.clone(),
+                },
+            ))
+        })
+        .collect()
+}
+
+pub(super) fn multiphase_pag_workspace(
+    work: &[(i64, PreparedKreaMultiphase)],
+    capability: Option<&gen_core::PagCapability>,
+) -> u64 {
+    work.iter()
+        .map(|(_, item)| {
+            let (width, height) = item.plan.output_size();
+            crate::execution_planner::pag_workspace_bytes_for_prefix(
+                width,
+                height,
+                1,
+                item.plan.executed_steps() as u32,
+                (item.plan.sigmas().len() - 1) as u32,
+                capability,
+                item.request.features.pag.as_ref(),
+            )
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// Reflect the placement selected by the cold loader or observed on a warm hit. These fields
+/// change where the same model is held; the request and every source remain those compiled before
+/// loading. A proposed request policy cannot change the plan's load binding.
+pub(super) fn loaded_krea_spec(
+    spec: &gen_core::LoadSpec,
+    placement: crate::generator_cache::ExecutionPolicy,
+) -> Option<gen_core::LoadSpec> {
+    if crate::generator_cache::ExecutionPolicy::from_load_spec(spec) == placement {
+        return None;
+    }
+    let mut spec = spec.clone();
+    spec.offload_policy = placement.offload_policy;
+    spec.load_shape = placement.load_shape;
+    spec.load_shape_declaration_result = placement.load_shape_declaration_result;
+    Some(spec)
+}
+
+#[cfg(test)]
+#[test]
+fn multiphase_load_binding_preserves_sources_when_cache_placement_changes() {
+    use gen_core::render::RenderLoadBinding;
+    use gen_core::{AdapterKind, AdapterSpec, LoadShape, LoadShapeDeclarationResult, LoadSpec};
+    use gen_core::{OffloadPolicy, WeightsSource};
+
+    let requested = LoadSpec::new(WeightsSource::File("imported.safetensors".into()))
+        .with_component(
+            gen_core::BASE_SNAPSHOT_COMPONENT,
+            WeightsSource::Dir("base".into()),
+        )
+        .with_adapters(vec![AdapterSpec::new(
+            "adapter.safetensors".into(),
+            0.25,
+            AdapterKind::Lora,
+        )]);
+    let requested_placement = crate::generator_cache::ExecutionPolicy::from_load_spec(&requested);
+    assert!(loaded_krea_spec(&requested, requested_placement).is_none());
+
+    let loaded_placement = crate::generator_cache::ExecutionPolicy {
+        offload_policy: OffloadPolicy::Sequential,
+        load_shape: LoadShape::DeferredMaterialization,
+        load_shape_declaration_result: LoadShapeDeclarationResult::Eligible,
+    };
+    let actual = loaded_krea_spec(&requested, loaded_placement).unwrap();
+    assert_eq!(
+        crate::generator_cache::ExecutionPolicy::from_load_spec(&actual),
+        loaded_placement
+    );
+
+    let restored = loaded_krea_spec(&actual, requested_placement).unwrap();
+    assert_eq!(
+        RenderLoadBinding::from_spec(&restored),
+        RenderLoadBinding::from_spec(&requested)
+    );
+}
+
+impl PreparedKreaMultiphase {
+    pub(super) fn with_loaded_placement(
+        mut self,
+        placement: crate::generator_cache::ExecutionPolicy,
+    ) -> WorkerResult<Self> {
+        if let Some(spec) = loaded_krea_spec(&self.spec, placement) {
+            self.plan = self.plan.rebind_load_placement(&spec).map_err(|error| {
+                crate::generation_error(
+                    "Krea multi-phase load placement did not match the plan",
+                    error,
+                )
+            })?;
+        }
+        Ok(self)
+    }
+
+    pub(super) fn generate(
+        mut self,
+        generator: &dyn Generator,
+        memory: Option<gen_core::GenerationMemory>,
+        memory_strategy_context: Option<&gen_core::MemoryRunContext>,
+        preview: gen_core::PreviewSink,
+        cancel: &CancelFlag,
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> WorkerResult<super::render::GuidedPixels> {
+        self.request.memory = memory;
+        self.request.preview = preview;
+        self.request.cancel = cancel.clone();
+        let report = crate::memory_strategy::generate_with_scope_report_planned(
+            generator,
+            &mut self.request,
+            &self.plan,
+            memory_strategy_context,
+            on_progress,
+        )
+        .map_err(|error| crate::generation_error("Krea multi-phase generation failed", error))?;
+        let reports = super::render::GuidanceReports {
+            pag: report.pag,
+            nag: report.nag,
+        };
+        match report.output {
+            Some(GenerationOutput::Images(mut images)) => {
+                let image = images.pop().ok_or_else(|| {
+                    WorkerError::Engine("Krea multi-phase generator produced no image".to_owned())
+                })?;
+                Ok((image.width, image.height, image.pixels, reports))
+            }
+            _ => Err(WorkerError::Engine(
+                "Krea multi-phase generator returned non-image output".to_owned(),
+            )),
+        }
     }
 }
 
@@ -536,19 +808,30 @@ pub(super) async fn generate_krea_multiphase_stream(
     settings: &Settings,
     job: &JobSnapshot,
     plan: &ImagePlan,
-    project_path: &Path,
-    backend: &str,
+    execution: &ResolvedImageExecution,
+    target: ImageOutputTarget<'_>,
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
+    let ImageOutputTarget {
+        project_path,
+        backend,
+    } = target;
     let request = &plan.request;
-    let sampling_controls = super::sampling::explicit_sampling_request(request);
+    let _ = super::sampling::resolve_bespoke_pag(request)?;
 
     // Reject shapes the engine will reject (edit / pose / img2img reference / PiD), loudly, before any
     // heavy work — the router sends every `krea_2_raw` + `advanced.phases` job here, so this is the
     // single place a conflicting shape is caught rather than silently rendered from bare noise.
-    ensure_multiphase_job_shape(request)?;
+    ensure_multiphase_job_shape(execution)?;
     // Parse + validate the phase list against the job's own LoRA stack (indices bounds-checked here).
-    let specs = parse_multiphase_specs(request)?;
+    let specs = execution
+        .phases()
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload(
+                "Krea multi-phase job is missing 'advanced.phases'.".to_owned(),
+            )
+        })?
+        .to_vec();
 
     let raw_model = mlx_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an MLX-backed model".to_owned()))?;
@@ -564,32 +847,20 @@ pub(super) async fn generate_krea_multiphase_stream(
     // per `request.loras` entry, in order, so `LoadSpec::adapters[i]` is `request.loras[i]` and a
     // phase's lora `index` selects it directly.
     let adapters = resolve_adapters(request, settings)?;
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let adapter_resident_bytes = adapters.iter().fold(0_u64, |total, adapter| {
-        total.saturating_add(gen_core::safetensors_path_bytes(&adapter.path))
-    });
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let offload_policy = admit_candle_base(
-        request,
-        settings,
-        &weights_dir,
-        "Krea multi-phase",
-        CandleBaseEvidence::Catalog,
-        adapter_resident_bytes,
-        crate::mlx_fit_gate::engine_supports_sequential(engine_id),
-    )
-    .await?;
+    let phases = build_generation_phases(&specs);
+    let total_steps: u32 = specs.iter().map(|phase| phase.steps).sum();
     let repo = model_repo(request, &raw_model);
     let adapter_label = raw_model.adapter_label();
     let text_style_gain = resolve_text_style_gain(request);
     // Request-level default guidance for any phase that omits its own (the engine inherits
     // `req.guidance.unwrap_or(DEFAULT_RAW_GUIDANCE)`) — the same Raw default the single-phase path uses.
     let guidance = resolve_guidance(request, &raw_model);
+    let mut sampling_controls = super::sampling::explicit_sampling_request(request);
+    sampling_controls.features.nag = request
+        .resolved_nag_with_capability(raw_model.descriptor.capabilities.nag.as_ref(), guidance)
+        .map_err(WorkerError::InvalidPayload)?;
     let negative_prompt =
         (!request.negative_prompt.trim().is_empty()).then(|| request.negative_prompt.clone());
-
-    let phases = build_generation_phases(&specs);
-    let total_steps: u32 = specs.iter().map(|phase| phase.steps).sum();
 
     // Plain per-image work: `request.count` renders, each its own seed + the base prompt.
     let work: Vec<(i64, String)> = (0..request.count as usize)
@@ -613,7 +884,11 @@ pub(super) async fn generate_krea_multiphase_stream(
     let unattached_spec = spec;
     let attached_spec =
         attach_manifest_text_encoder(unattached_spec, engine_id, request, settings)?;
-    let spec = attached_spec.into_load_spec();
+    let mut spec = attached_spec.into_load_spec();
+    if !spec.adapters.is_empty() && !spec.prepared_file_pins().is_prepared() {
+        spec.prepare_file_sources()
+            .map_err(|error| super::render::preload_plan_error(engine_id, error))?;
+    }
     #[cfg(target_os = "macos")]
     let spec = {
         let resolved_tier = resolved_mlx_artifact_tier(&weights_dir, quant_bits);
@@ -644,56 +919,122 @@ pub(super) async fn generate_krea_multiphase_stream(
         shaped
     };
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let adapter_device_bytes = candle_phase_adapter_memory(&spec, &phases)
+        .await?
+        .device_bytes;
+
+    let mut phase_request = GenerationRequest {
+        negative_prompt,
+        width,
+        height,
+        guidance,
+        ..sampling_controls
+    };
+    if let Some(gain) = text_style_gain {
+        phase_request.extensions.krea_mut().text_style_gain = Some(gain);
+    }
+    phase_request.features.phases = Some(phases);
+    #[cfg(target_os = "macos")]
+    let phase_adapter_workspace = mlx_phase_adapter_workspace(&spec, &phase_request)?;
+    let work = prepare_multiphase_work(engine_id, &spec, phase_request, work)?;
+    let pag_workspace_bytes =
+        multiphase_pag_workspace(&work, raw_model.descriptor.capabilities.pag.as_ref())
+            .saturating_add(crate::execution_planner::request_nag_workspace_bytes(
+                request, width, height, 1,
+            ));
+
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    let (offload_policy, base_warning) = admit_candle_base(
+        request,
+        settings,
+        &weights_dir,
+        "Krea multi-phase",
+        CandleBaseEvidence::Catalog,
+        adapter_device_bytes.saturating_add(pag_workspace_bytes),
+        crate::mlx_fit_gate::engine_supports_sequential(engine_id),
+    )
+    .await?;
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    if let Some(warning) = base_warning {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let spec = spec.with_offload_policy(offload_policy);
 
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let (generation_memory, memory_strategy_context) = {
         let tier = candle_resolved_tier_key(request, &weights_dir, false);
-        let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+        // Fresh post-evict VRAM probe (SW-7060): `admit_candle_base` above may have evicted the
+        // resident generator and cleared `reclaimable_pool_gb` to `0`, so bypass the 1s
+        // `nvidia-smi` heartbeat cache to observe the actual reclaimed free VRAM.
+        let raw_budget = crate::admission::budget::probe_candle_vram_budget_fresh(&settings.gpu_id)
+            .await
+            .ok();
         let reclaimable_gb = crate::vram_gate::reclaimable_pool_gb(&settings.gpu_id);
         let budget =
             raw_budget.map(|budget| crate::vram_gate::with_reclaimable(budget, reclaimable_gb));
         let predicted_peak_gb = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
             &request.model_manifest_entry,
             tier,
-            adapter_resident_bytes,
+            adapter_device_bytes,
         );
-        let evaluation = crate::candle_memory_strategy::evaluate_shared_image(
-            engine_id,
+        let exact_replay_pin = request.exact_replay_memory_pin();
+        let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
             &request.model,
-            &spec,
-            candle_certified_load_spec(
+            &request.model_manifest_entry,
+            "candle",
+            tier,
+            width,
+            height,
+            1,
+            0,
+            adapter_device_bytes.saturating_add(pag_workspace_bytes),
+            "text_to_image",
+            exact_replay_pin.is_some(),
+        );
+        let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+        let evaluation =
+            crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
                 engine_id,
-                settings,
+                &request.model,
                 &spec,
+                candle_certified_load_spec(
+                    engine_id,
+                    settings,
+                    &spec,
+                    &request.model_manifest_entry,
+                    tier,
+                ),
                 &request.model_manifest_entry,
                 tier,
-            ),
-            &request.model_manifest_entry,
-            tier,
-            "text_to_image",
-            (adapter_count > 0).then_some("lora"),
-            gen_core::MemoryGeometry {
-                width,
-                height,
-                batch: 1,
-                frames: 1,
-                reference_count: 0,
-            },
-            false,
-            false,
-            false,
-            true,
-            budget,
-            raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
-            predicted_peak_gb,
-            adapter_resident_bytes,
-            if reclaimable_gb > 0.0 {
-                gen_core::MemoryCacheState::Warm
-            } else {
-                gen_core::MemoryCacheState::Cold
-            },
-        )?;
+                "text_to_image",
+                (adapter_count > 0).then_some("lora"),
+                gen_core::MemoryGeometry {
+                    width,
+                    height,
+                    batch: 1,
+                    frames: 1,
+                    reference_count: 0,
+                },
+                false,
+                false,
+                false,
+                true,
+                budget,
+                reserve_gb,
+                predicted_peak_gb,
+                adapter_device_bytes,
+                if reclaimable_gb > 0.0 {
+                    gen_core::MemoryCacheState::Warm
+                } else {
+                    gen_core::MemoryCacheState::Cold
+                },
+                None,
+                None,
+                pag_workspace_bytes,
+                None,
+                cell_minimum.as_ref(),
+            )?;
         (
             evaluation.as_ref().and_then(|evaluation| evaluation.memory),
             evaluation.and_then(|evaluation| {
@@ -709,6 +1050,7 @@ pub(super) async fn generate_krea_multiphase_stream(
         Some(&request.model_manifest_entry),
         None,
     )
+    .with_request_workspace(phase_adapter_workspace)
     .with_resolved_artifact_tier(resolved_mlx_artifact_tier(&weights_dir, quant_bits))?;
     #[cfg(target_os = "macos")]
     let memory_inputs = crate::mlx_fit_gate::MlxRequestInputs {
@@ -719,7 +1061,6 @@ pub(super) async fn generate_krea_multiphase_stream(
         count: request.count,
         mode: request.mode.clone(),
         overlay: (adapter_count > 0).then(|| format!("adapters:{adapter_count}")),
-        adapter_count,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
@@ -727,51 +1068,82 @@ pub(super) async fn generate_krea_multiphase_stream(
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes,
     };
 
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let (cancel, rx, blocking) = start_cached_gen_stream(
+    let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         engine_id,
         adapter_count,
         spec,
         format!("{engine_id} load failed"),
-        move |generator, tx, cancel| {
+        move |generator, _, loaded_policy, warm_policy, _, tx, cancel| {
+            warm_policy
+                .decline(crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory);
+            let facts_tx = tx.clone();
             drive_gen_items(
                 tx,
                 work,
-                move |_index, (seed, prompt), preview, on_progress| {
+                move |index, (seed, render), preview, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let (out_w, out_h, pixels) = krea_multiphase_generate_one(
-                        generator,
-                        &sampling_controls,
-                        &prompt,
-                        negative_prompt.clone(),
-                        width,
-                        height,
-                        seed,
-                        guidance,
-                        text_style_gain,
-                        phases.clone(),
-                        generation_memory,
-                        memory_strategy_context.as_ref(),
-                        preview,
-                        &cancel,
-                        on_progress,
-                    )?;
+                    let (out_w, out_h, pixels, reports) =
+                        render.with_loaded_placement(loaded_policy)?.generate(
+                            generator,
+                            generation_memory,
+                            memory_strategy_context.as_ref(),
+                            preview,
+                            &cancel,
+                            on_progress,
+                        )?;
+                    let mut facts = crate::JsonObject::new();
+                    reports.record(&mut facts);
+                    if !facts.is_empty() {
+                        let _ = facts_tx
+                            .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
+                    }
                     Ok(Some((seed, out_w, out_h, pixels)))
                 },
             )
         },
     );
     #[cfg(target_os = "macos")]
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    #[cfg(target_os = "macos")]
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    #[cfg(target_os = "macos")]
+    let tier_label = memory_plan.tier_label();
+    #[cfg(target_os = "macos")]
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        tier_label,
+        width,
+        height,
+        1,
+        0,
+        overlay_bytes,
+        "text_to_image",
+        exact_replay_pin.is_some(),
+    );
+    #[cfg(target_os = "macos")]
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    #[cfg(target_os = "macos")]
+    let run_warning_api = api.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_settings = settings.clone();
+    #[cfg(target_os = "macos")]
+    let run_warning_job_id = job.id.clone();
+    #[cfg(target_os = "macos")]
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         engine_id,
         adapter_count,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         format!("{engine_id} load failed"),
         move |generator,
               cache_state,
@@ -785,14 +1157,15 @@ pub(super) async fn generate_krea_multiphase_stream(
             // item. Hand the real proposal to the first evaluation and an inert one to the rest, so a
             // multi-image job settles exactly one decision and emits exactly one event.
             let mut warm_policy = crate::execution_planner::WarmPolicyOnce::new(warm_policy);
+            let facts_tx = tx.clone();
             drive_gen_items(
                 tx,
                 work,
-                move |_index, (seed, prompt), preview, on_progress| {
+                move |index, (seed, render), preview, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request(
+                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
                         generator,
                         &memory_plan,
                         &memory_inputs,
@@ -800,28 +1173,43 @@ pub(super) async fn generate_krea_multiphase_stream(
                         loaded_policy.offload_policy,
                         warm_policy.take(),
                         external_committed_bytes,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
                     )?;
+                    if let Some(warning) =
+                        crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                            &memory_evaluation,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
+                        )
+                    {
+                        crate::progress::spawn_report_memory_warning(
+                            &run_warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
                     request_cache_state = gen_core::MemoryCacheState::Warm;
                     let _request_memory_limit = memory_evaluation
                         .process_limit_bytes
                         .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
-                    let (out_w, out_h, pixels) = krea_multiphase_generate_one(
-                        generator,
-                        &sampling_controls,
-                        &prompt,
-                        negative_prompt.clone(),
-                        width,
-                        height,
-                        seed,
-                        guidance,
-                        text_style_gain,
-                        phases.clone(),
-                        Some(memory_evaluation.memory),
-                        Some(&memory_evaluation.context),
-                        preview,
-                        &cancel,
-                        on_progress,
-                    )?;
+                    let (out_w, out_h, pixels, reports) =
+                        render.with_loaded_placement(loaded_policy)?.generate(
+                            generator,
+                            Some(memory_evaluation.memory),
+                            Some(&memory_evaluation.context),
+                            preview,
+                            &cancel,
+                            on_progress,
+                        )?;
+                    let mut facts = crate::JsonObject::new();
+                    reports.record(&mut facts);
+                    if !facts.is_empty() {
+                        let _ = facts_tx
+                            .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
+                    }
                     Ok(Some((seed, out_w, out_h, pixels)))
                 },
             )

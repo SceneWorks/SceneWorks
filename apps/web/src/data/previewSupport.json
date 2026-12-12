@@ -24,18 +24,6 @@
       "candle": false,
       "mlx": false
     },
-    "boogu_image": {
-      "candle": true,
-      "mlx": false
-    },
-    "boogu_image_edit": {
-      "candle": true,
-      "mlx": false
-    },
-    "boogu_image_turbo": {
-      "candle": true,
-      "mlx": false
-    },
     "chatterbox_tts": {
       "candle": false
     },
@@ -87,6 +75,10 @@
       "candle": true,
       "mlx": true
     },
+    "ideogram_4_6_dev": {
+      "candle": true,
+      "mlx": false
+    },
     "ideogram_4_turbo": {
       "candle": true,
       "mlx": true
@@ -98,6 +90,10 @@
     "illustrious_xl_v2": {
       "candle": true,
       "mlx": true
+    },
+    "instantid_realvisxl": {
+      "candle": false,
+      "mlx": false
     },
     "iris_3b": {
       "candle": true,
@@ -118,35 +114,7 @@
       "candle": true,
       "mlx": true
     },
-    "lens": {
-      "candle": true,
-      "mlx": true
-    },
-    "lens_turbo": {
-      "candle": true,
-      "mlx": true
-    },
-    "mage_flow": {
-      "candle": false,
-      "mlx": false
-    },
-    "mage_flow_base": {
-      "candle": false,
-      "mlx": false
-    },
-    "mage_flow_edit": {
-      "candle": false,
-      "mlx": false
-    },
-    "mage_flow_edit_base": {
-      "candle": false,
-      "mlx": false
-    },
-    "mage_flow_edit_turbo": {
-      "candle": false,
-      "mlx": false
-    },
-    "mage_flow_turbo": {
+    "minimax_h3_image": {
       "candle": false,
       "mlx": false
     },
@@ -174,8 +142,8 @@
       "candle": false
     },
     "pulid_flux_dev": {
-      "mlx": true,
-      "candle": true
+      "candle": true,
+      "mlx": true
     },
     "qwen_image": {
       "candle": true,
@@ -190,18 +158,20 @@
       "mlx": false
     },
     "qwen_image_edit": {
+      "candle": true,
       "mlx": true
     },
     "qwen_image_edit_2509": {
+      "candle": true,
       "mlx": true
     },
     "qwen_image_edit_2511": {
-      "mlx": true,
-      "candle": true
+      "candle": true,
+      "mlx": true
     },
     "qwen_image_edit_2511_lightning": {
-      "mlx": true,
-      "candle": true
+      "candle": true,
+      "mlx": true
     },
     "realvisxl": {
       "candle": true,

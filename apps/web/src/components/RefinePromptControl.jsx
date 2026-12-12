@@ -1,8 +1,17 @@
+import { LOOP_UTILITY_NAME, loopPromptSource, loopTierInstalled, loopUtilityTier } from "../loopUtility.js";
+import { LoopUtilityTier } from "./LoopUtilityTier.jsx";
+import { PromptContentOptions } from "./PromptContentOptions.jsx";
+import { describerChoice, installedDescriberTiers, parseDescriberChoice, QWEN38_DESCRIBER } from "../tieredDescribers.js";
+import { useAppContextOptional } from "../context/AppContext.js";
+import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { formatDecimalGb } from "../formatting.js";
 import { fetchPromptGuide } from "../promptGuides.js";
 import { isModelMissing } from "../modelMissing.js";
 import React, { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icons.jsx";
+import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { ValidationSummary } from "../validation/Validation.jsx";
+import { issue } from "../validation/issues.js";
 
 
 // Detect the "refinement model isn't provisioned" failure (sc-5605) so we can offer a
@@ -29,27 +38,44 @@ export function RefinePromptControl({
   onApply,
   refineModel,
   onDownloadRefineModel,
-  // When true (the Image Studio prompt-tools tile), run the refine as soon as the control
-  // mounts and hide the standalone trigger button — the tile is the trigger, so the panel
-  // goes straight to the suggested rewrite. Default off keeps the inline button for callers
-  // that render this control persistently (e.g. Video Studio).
+  loopModel,
+  qwenModel: suppliedQwenModel,
+  onDownloadLoopModel,
+  // Optional immediate-run mode for callers that need no setup step. Image and Video Studio
+  // use the default button so users can choose content exclusions before starting.
   autoStart = false,
 }) {
-  // Start in "loading" when we'll auto-run on mount, so the trigger button never flashes before
-  // the effect fires (the effect below actually kicks off the refine).
-  const [status, setStatus] = useState(() =>
-    autoStart && (prompt ?? "").trim() && typeof refinePrompt === "function" ? "loading" : "idle",
-  ); // idle | loading | review | error
+  const app = useAppContextOptional();
+  const qwenModel = suppliedQwenModel ?? app?.models?.find((entry) => entry.id === QWEN38_DESCRIBER.id);
+  const installedQwenTiers = installedDescriberTiers(QWEN38_DESCRIBER, qwenModel);
+  const [sourceChoice, setSourceChoice] = useState("default");
+  const useLoop = sourceChoice === "loop";
+  // Of the tiered describers, only Qwen3.8 also refines prompts.
+  const qwenTier = parseDescriberChoice(sourceChoice, [QWEN38_DESCRIBER])?.tier ?? null;
+  const useQwen = Boolean(qwenTier);
+  const [promptExclusions, setPromptExclusions] = useState([]);
+  const exclusions = promptExclusions.length ? { promptExclusions } : {};
+  const [loopVariant, setLoopVariant] = useState(null);
+  const selectedTier = loopUtilityTier(loopModel, loopVariant);
+  const source = useQwen ? { model: QWEN38_DESCRIBER.repo, variant: qwenTier } : loopPromptSource(useLoop ? selectedTier : null);
+  const sourceReady = useQwen ? installedQwenTiers.some(([key]) => key === qwenTier) : !useLoop || loopTierInstalled(loopModel, selectedTier);
+
+  const [status, setStatus] = useState("idle"); // idle | loading | review | error
   const [refined, setRefined] = useState("");
   const [error, setError] = useState("");
   const [downloadRequested, setDownloadRequested] = useState(false);
   const refineControllerRef = useRef(null);
+  const autoStarted = useRef(false);
 
   const trimmed = (prompt ?? "").trim();
+  const portableFeedback = usePortableFeedback(
+    "promptRefine", { prompt: trimmed, modelId, workflow, ...source, ...exclusions }, null, Boolean(trimmed),
+  );
+  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
   const busy = status === "loading";
-  const disabled = busy || !trimmed || typeof refinePrompt !== "function";
+  const disabled = !sourceReady || busy || !trimmed || portableFeedbackBlocks(portableFeedback) || typeof refinePrompt !== "function";
 
-  const modelMissing = status === "error" && isModelMissing(refineModel, error);
+  const modelMissing = !useLoop && !useQwen && status === "error" && isModelMissing(refineModel, error);
   const installState = refineModel?.installState;
 
   // When the refinement model finishes downloading (a catalog refresh flips its
@@ -69,16 +95,16 @@ export function RefinePromptControl({
     [],
   );
 
-  // Auto-run once on mount when the control opens as a prompt-tool tile (autoStart). Guard on a
-  // non-empty prompt + a usable refine fn so an empty composer just shows the idle button instead.
+  // Start once after the current draft passes server validation.
   useEffect(() => {
-    if (autoStart && trimmed && typeof refinePrompt === "function") {
+    if (autoStart && !loopModel && !installedQwenTiers.length && !useLoop && !useQwen && !autoStarted.current && trimmed && typeof refinePrompt === "function" && !portableFeedbackBlocks(portableFeedback)) {
+      autoStarted.current = true;
       handleRefine();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  });
 
   async function handleRefine() {
+    if (disabled) return;
     refineControllerRef.current?.abort();
     const controller = new AbortController();
     refineControllerRef.current = controller;
@@ -99,7 +125,7 @@ export function RefinePromptControl({
           guide = "";
         }
       }
-      const result = await refinePrompt({ prompt: trimmed, modelId, workflow, guide, signal });
+      const result = await refinePrompt({ prompt: trimmed, modelId, workflow, guide, signal, ...source, ...exclusions });
       if (signal.aborted) {
         return;
       }
@@ -138,6 +164,32 @@ export function RefinePromptControl({
 
   return (
     <div className="refine-control">
+      <PromptContentOptions value={promptExclusions} disabled={busy} onChange={(value) => {
+        setPromptExclusions(value);
+        setStatus("idle");
+        setError("");
+      }} />
+      {loopModel || useLoop || installedQwenTiers.length || useQwen ? (
+        <label>
+          Refinement model
+          <select disabled={busy} value={sourceChoice} onChange={(event) => {
+            setSourceChoice(event.target.value);
+            setStatus("idle");
+            setError("");
+          }}>
+            <option value="default">{modelName}</option>
+            {loopModel || useLoop ? <option value="loop">{LOOP_UTILITY_NAME}</option> : null}
+            {useQwen && !sourceReady ? <option value={sourceChoice}>Qwen3.8-27B {qwenTier} — not installed</option> : null}
+            {installedQwenTiers.map(([tier, label]) => <option key={tier} value={describerChoice(QWEN38_DESCRIBER, tier)}>Qwen3.8-27B — {label}</option>)}
+          </select>
+        </label>
+      ) : null}
+      {useQwen && !sourceReady ? <p className="inline-warning" role="status">This Qwen3.8-27B tier is no longer installed. Choose an installed tier or install it in the Model Manager.</p> : null}
+      {useLoop ? (
+        <LoopUtilityTier model={loopModel} tier={selectedTier} disabled={busy}
+          onChange={(tier) => { setLoopVariant(tier); setStatus("idle"); setError(""); }}
+          onDownload={onDownloadLoopModel} />
+      ) : null}
       {/* With autoStart the tile is the trigger, so hide the button while refining/reviewing —
           it reappears (as a re-run) only once the user keeps the original or an error needs a retry. */}
       {autoStart && (status === "loading" || status === "review") ? null : (
@@ -178,6 +230,8 @@ export function RefinePromptControl({
           {error}
         </p>
       ) : null}
+      {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
+      <ValidationSummary issues={portableRefusal ? [issue.error(portableRefusal.field, portableRefusal.detail)] : []} label="Prompt refinement errors" />
 
       {status === "review" ? (
         <div className="refine-review">

@@ -533,6 +533,7 @@ fn modality_label(modality: &gen_core::Modality) -> &'static str {
         gen_core::Modality::Video => "video",
         gen_core::Modality::Both => "both",
         gen_core::Modality::Audio => "audio",
+        gen_core::Modality::Vector => "vector",
     }
 }
 
@@ -621,6 +622,10 @@ fn conditioning_label(kind: gen_core::ConditioningKind) -> &'static str {
         // sc-24111's alpha-carrying reference, spelled the same way gen-core serializes it
         // (`conditioning.reference_rgba.strength`).
         gen_core::ConditioningKind::ReferenceRgba => "reference_rgba",
+        // SW-6056's stored MiniMax-H3 RefMod latent (`conditioning.ref_mod_latent.strength`).
+        gen_core::ConditioningKind::RefModLatent => "ref_mod_latent",
+        // SW-6060's MiniMax-H3 guide clip (`conditioning.guide_clip`), spelled like its siblings.
+        gen_core::ConditioningKind::GuideClip => "guide_clip",
     }
 }
 
@@ -1017,18 +1022,12 @@ pub fn collect_engine_capability_facts() -> Result<Vec<EngineCapabilityFacts>, S
         .map_err(|error| error.to_string())?;
     let mut memory_contracts = memory_contract_facts_from_registry(&contract_registry)?;
     let route_witnesses = crate::memory_route_registry::deferred_route_witnesses();
-    let builtin_models = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
-        .iter()
-        .find(|(name, _)| *name == "builtin.models.jsonc")
-        .map(|(_, contents)| sceneworks_core::jsonc::strip_jsonc_comments(contents))
-        .ok_or_else(|| "builtin.models.jsonc is not embedded".to_owned())?;
-    let builtin_manifest: serde_json::Value = serde_json::from_str(&builtin_models)
-        .map_err(|error| format!("builtin.models.jsonc is malformed: {error}"))?;
+    let builtin_models = sceneworks_core::registry::builtin_model_specs()
+        .map(|spec| spec.project(None))
+        .collect::<Vec<_>>();
     let declared_request_strategy_witnesses =
         crate::memory_route_registry::declared_candle_request_strategy_route_witnesses(
-            builtin_manifest["models"]
-                .as_array()
-                .ok_or_else(|| "builtin.models.jsonc has no models array".to_owned())?,
+            &builtin_models,
         )?;
     for entry in &mut facts {
         entry.memory_contracts = memory_contracts.remove(&entry.backend).ok_or_else(|| {
@@ -1077,23 +1076,8 @@ pub fn collect_engine_capability_facts() -> Result<Vec<EngineCapabilityFacts>, S
                     ))
             });
             entry.memory_route_witnesses.dedup();
-            #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-            {
-                entry.bespoke_memory_route_waivers = runtime_cuda::BESPOKE_MEMORY_ROUTE_WAIVERS
-                    .iter()
-                    .map(|waiver| BespokeMemoryRouteWaiverFact {
-                        provider_id: waiver.provider_id.to_owned(),
-                        crate_name: waiver.crate_name.to_owned(),
-                        owner: waiver.owner.to_owned(),
-                        reason: waiver.reason.to_owned(),
-                        contract_path: waiver.contract_path.to_owned(),
-                        verification_path: waiver.verification_path.to_owned(),
-                    })
-                    .collect();
-                entry
-                    .bespoke_memory_route_waivers
-                    .sort_by(|left, right| left.provider_id.cmp(&right.provider_id));
-            }
+            entry.bespoke_memory_route_waivers =
+                crate::inference_runtime::bespoke_memory_route_waivers();
         }
         if entry.memory_route_witnesses.is_empty() {
             return Err(format!(
@@ -1178,27 +1162,11 @@ pub fn collect_runtime_descriptor_facts() -> Result<RuntimeDescriptorFacts, Stri
 
 #[cfg(native_lane)]
 fn collect_video_model_mappings(backend: &str) -> Result<Vec<VideoModelMapping>, String> {
-    let (_, source) = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
-        .iter()
-        .find(|(name, _)| *name == "builtin.models.jsonc")
-        .ok_or_else(|| "builtin.models.jsonc is not embedded".to_owned())?;
-    let manifest: serde_json::Value =
-        serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(source))
-            .map_err(|error| format!("parse embedded builtin.models.jsonc: {error}"))?;
-    let models = manifest
-        .get("models")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| "builtin.models.jsonc has no models array".to_owned())?;
     let mut mappings = Vec::new();
-    for model in models
-        .iter()
-        .filter(|model| model.get("type").and_then(serde_json::Value::as_str) == Some("video"))
+    for model in sceneworks_core::registry::builtin_model_specs()
+        .filter(|spec| spec.product.model_type == "video")
     {
-        let model_id = model
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .filter(|id| !id.trim().is_empty())
-            .ok_or_else(|| "shipped video manifest row has no id".to_owned())?;
+        let model_id = model.product.id.as_str();
         for mode in sceneworks_core::jobs_store::video_ui_modes() {
             if !sceneworks_core::jobs_store::video_backend_mode_supported(backend, model_id, mode)?
             {
@@ -1344,6 +1312,38 @@ pub fn runtime_descriptor_facts_from_snapshot(
                     "runtime capability snapshot {capabilities} contains a descriptor without complete conditioning, adapter, quant, preview, and prompt-enhancement axes"
                 ));
             }
+            if let Some(features) = descriptor.get("features") {
+                let valid = features.as_object().is_some_and(|map| {
+                    map.values().all(|detail| {
+                        detail
+                            .get("applicable")
+                            .is_some_and(serde_json::Value::is_boolean)
+                    })
+                });
+                if !valid {
+                    return Err(format!(
+                        "runtime capability snapshot {capabilities} contains a descriptor with malformed features applicability map"
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(top_features) = snapshot.get("features") {
+        let valid = top_features.as_object().is_some_and(|routes| {
+            routes.values().all(|features| {
+                features.as_object().is_some_and(|map| {
+                    map.values().all(|detail| {
+                        detail
+                            .get("applicable")
+                            .is_some_and(serde_json::Value::is_boolean)
+                    })
+                })
+            })
+        });
+        if !valid {
+            return Err(
+                "runtime capability snapshot top-level features map is malformed".to_owned(),
+            );
         }
     }
     if model_mappings.is_empty() {
@@ -1446,6 +1446,41 @@ pub fn runtime_descriptor_facts_from_snapshot(
     };
     facts.backend()?;
     Ok(facts)
+}
+
+/// Look up the computed Feature applicability detail for `(route_id, feature_id)` from a
+/// `RuntimeCatalogSnapshot` JSON document without any hardcoded model-ID lookup table (`HOOK-4`).
+pub fn runtime_route_feature_detail<'a>(
+    snapshot: &'a serde_json::Value,
+    route_id: &str,
+    feature_id: &str,
+) -> Option<&'a serde_json::Value> {
+    if let Some(detail) = snapshot
+        .get("features")
+        .and_then(|routes| routes.get(route_id))
+        .and_then(|features| features.get(feature_id))
+    {
+        return Some(detail);
+    }
+    snapshot
+        .get("generator_capabilities")
+        .and_then(serde_json::Value::as_array)?
+        .iter()
+        .find(|entry| entry.get("id").and_then(serde_json::Value::as_str) == Some(route_id))?
+        .get("features")?
+        .get(feature_id)
+}
+
+/// Whether `route_id` structurally supports `feature_id` in `snapshot` (`HOOK-4`, `REG-3`).
+pub fn runtime_route_supports_feature(
+    snapshot: &serde_json::Value,
+    route_id: &str,
+    feature_id: &str,
+) -> bool {
+    runtime_route_feature_detail(snapshot, route_id, feature_id)
+        .and_then(|detail| detail.get("applicable"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
 }
 
 /// Serialize one backend's facts as the exact bytes checked in (pretty JSON + trailing newline),
@@ -1556,6 +1591,87 @@ pub fn dump_runtime_descriptor_to(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(vec![path])
 }
 
+/// Typed refusal returned when the worker's linked inference runtime disagrees with the embedded
+/// canonical `sga.capabilities/2` export (`SW-6983`, `REG-3`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuntimeExportAuthorityError {
+    NoLinkedRuntime,
+    RuntimeAssembly(String),
+    UnknownEmbeddedExport {
+        feature_set: String,
+        backend: String,
+    },
+    Disagreement(sceneworks_core::sga_capabilities::ExportDisagreementError),
+}
+
+impl std::fmt::Display for RuntimeExportAuthorityError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoLinkedRuntime => write!(f, "no native inference runtime is linked in this build"),
+            Self::RuntimeAssembly(err) => {
+                write!(
+                    f,
+                    "failed to assemble live sga.capabilities/2 export from linked runtime: {err}"
+                )
+            }
+            Self::UnknownEmbeddedExport {
+                feature_set,
+                backend,
+            } => write!(
+                f,
+                "no embedded sga.capabilities/2 export found for linked feature_set `{feature_set}` (backend `{backend}`)"
+            ),
+            Self::Disagreement(err) => std::fmt::Display::fmt(err, f),
+        }
+    }
+}
+
+impl std::error::Error for RuntimeExportAuthorityError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Disagreement(err) => Some(err),
+            _ => None,
+        }
+    }
+}
+
+impl From<sceneworks_core::sga_capabilities::ExportDisagreementError>
+    for RuntimeExportAuthorityError
+{
+    fn from(err: sceneworks_core::sga_capabilities::ExportDisagreementError) -> Self {
+        Self::Disagreement(err)
+    }
+}
+
+/// Verify a live runtime `sga.capabilities/2` export against an expected embedded export (`REG-3`).
+///
+/// The linked engine is authoritative at runtime; any disagreement between the live registry and
+/// the embedded export fails closed with a typed [`ExportDisagreementError`].
+pub fn verify_runtime_export_against_expected(
+    runtime: &sceneworks_core::sga_capabilities::CapabilitiesExportV2,
+    expected: &sceneworks_core::sga_capabilities::CapabilitiesExportV2,
+) -> Result<(), sceneworks_core::sga_capabilities::ExportDisagreementError> {
+    sceneworks_core::sga_capabilities::verify_runtime_against_export(runtime, expected)
+}
+
+/// Verify this worker build's linked inference runtime against its matching embedded
+/// `sga.capabilities/2` export (`SW-6983`, `REG-3`).
+pub fn verify_linked_runtime_against_embedded_export() -> Result<
+    &'static sceneworks_core::sga_capabilities::CapabilitiesExportV2,
+    RuntimeExportAuthorityError,
+> {
+    let live = crate::inference_runtime::linked_capabilities_export()
+        .ok_or(RuntimeExportAuthorityError::NoLinkedRuntime)?
+        .map_err(RuntimeExportAuthorityError::RuntimeAssembly)?;
+    let embedded = sceneworks_core::sga_capabilities::for_feature_set(&live.feature_set)
+        .ok_or_else(|| RuntimeExportAuthorityError::UnknownEmbeddedExport {
+            feature_set: live.feature_set.clone(),
+            backend: live.backend.clone(),
+        })?;
+    verify_runtime_export_against_expected(&live, embedded)?;
+    Ok(embedded)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1584,6 +1700,80 @@ mod tests {
         Ok(contract)
     }
 
+    fn fixture_route_base() -> gen_core::RouteRecord {
+        const WINDOWS: &[u32] = &[1];
+        const COMPONENTS: &[gen_core::TransformerComponent] =
+            &[gen_core::TransformerComponent::Dit];
+        gen_core::RouteRecord {
+            route_id: "fixture_contract",
+            family: "fixture",
+            backend: "mlx",
+            modality: gen_core::Modality::Image,
+            mac_only: true,
+            structure: gen_core::RouteStructure {
+                denoiser: gen_core::ModelBinding::family_model(gen_core::FamilyModelSpec::new(
+                    "fixture_dit",
+                )),
+                weight_plan: gen_core::WeightPlanDeclaration {
+                    supported_quants: &[gen_core::Quant::Q4, gen_core::Quant::Q8],
+                    ..Default::default()
+                },
+                memory_contract: Some(gen_core::RouteMemoryContractSpec {
+                    resident_only: false,
+                    surface_universe: gen_core::RouteMemorySurfaceUniverse::StandardMlx,
+                    backend: gen_core::RouteMemoryBackendSpec::MLX_STANDARD,
+                    staged_residency: gen_core::RouteStagedResidencyMode::FromResidencySurface,
+                    synchronized_phase_release: gen_core::RouteSynchronizedPhaseRelease::Never,
+                    codec: gen_core::RouteCodecMemorySpec::Missing,
+                    pid_decode: None,
+                    attention: gen_core::RouteAttentionMemorySpec::Missing,
+                    block_stack: gen_core::RouteBlockStackMemorySpec::Streamable {
+                        window_sizes: WINDOWS,
+                        components: COMPONENTS,
+                        requires_deferred_materialization: false,
+                        requires_sequential_offload: gen_core::RouteWindowSequentialOffload::None,
+                        require_streamable_weight_plan: false,
+                        overlay_policy: gen_core::RouteWindowOverlayPolicy::AllowAny,
+                        withheld_reason: None,
+                        dense_only: false,
+                    },
+                    additional_prerequisites: &[],
+                    default_engagement_exclusions: &[],
+                    resident_request_memory: gen_core::ResidentRequestMemory::PreserveLoadDefaults,
+                    formula: gen_core::RouteMemoryFormulaSpec::default(),
+                    calibration: gen_core::RouteCalibrationSpec {
+                        weights_free: gen_core::RouteCalibrationSource::None,
+                        production_default: gen_core::RouteCalibrationSource::None,
+                        route_aliases: &[],
+                    },
+                    architecture: gen_core::RouteMemoryArchitectureSpec::Static(
+                        gen_core::RouteStaticArchitectureFacts {
+                            transformer_blocks: Some(10),
+                            ..Default::default()
+                        },
+                    ),
+                    phase_facts: None,
+                    load_rules: gen_core::RouteMemoryLoadRules::default(),
+                    pinned_load_shape: None,
+                    lifecycle_phases_override: None,
+                }),
+                ..Default::default()
+            },
+            limits: gen_core::ProductLimits {
+                min_size: 256,
+                max_size: 1024,
+                ..Default::default()
+            },
+            seed_and_batch: gen_core::SeedAndBatchSemantics::default(),
+            defaults: gen_core::RouteDefaults::default(),
+            bindings: gen_core::RouteBindings::default(),
+        }
+    }
+
+    fn fixture_descriptor() -> gen_core::ModelDescriptor {
+        fixture_route_base().compute_descriptor()
+    }
+
     const FIXTURE_MEMORY_REGISTRATION: gen_core::MemoryRegistration =
         gen_core::MemoryRegistration {
             provider_id: "fixture_contract",
@@ -1593,13 +1783,11 @@ mod tests {
 
     #[test]
     fn memory_contract_facts_are_exhaustive_sorted_and_digest_bound() {
+        let mut route = fixture_route_base();
+        route.bindings = gen_core::RouteBindings::feature_route(None, fixture_descriptor)
+            .with_composed_memory_registration(FIXTURE_MEMORY_REGISTRATION);
         let registry = gen_core::ProviderRegistryBuilder::new()
-            .register_composed_memory_strategy(FIXTURE_MEMORY_REGISTRATION)
-            .register_memory_contract_fixture(gen_core::MemoryContractFixtureRegistration {
-                provider_id: "fixture_contract",
-                contract: fixture_memory_contract,
-                surface_specs: gen_core::mlx_memory_contract_surface_specs,
-            })
+            .register_route(route)
             .build()
             .expect("fixture registry");
         let facts = memory_contract_facts_from_registry(&registry).expect("contract facts");
@@ -1911,19 +2099,19 @@ mod tests {
 
     #[test]
     fn imported_facts_match_exact_shape_and_apply_structural_adapter_refusal() {
-        let mut provider = descriptor("mage_flow_base", "mlx", true);
-        provider.family = "mage-flow";
+        let mut provider = descriptor("split_component_fixture", "mlx", true);
+        provider.family = "fixture-family";
         provider.capabilities.supports_lora = true;
         provider.capabilities.supports_lokr = true;
         provider.capabilities.supported_quants = &[gen_core::Quant::Q4];
         provider.capabilities.supports_kv_cache = true;
         provider.capabilities.conditioning = vec![gen_core::ConditioningKind::ReferenceVideo];
         let route = gen_core::ImportedModelRegistration {
-            family: "mage-flow",
+            family: "fixture-family",
             source: gen_core::ImportedModelSource::TransformerDirectory,
             operation: gen_core::ImportedModelOperation::Generate,
-            provider_id: "mage_flow_base",
-            required_components: Some(&["mage_text_encoder", "mage_vae"]),
+            provider_id: "split_component_fixture",
+            required_components: Some(&["fixture_text_encoder", "fixture_vae"]),
             inherit_adapters: false,
         };
 
@@ -1932,10 +2120,10 @@ mod tests {
         assert_eq!(facts.len(), 1);
         assert_eq!(facts[0].imports.len(), 1);
         let imported = &facts[0].imports[0];
-        assert_eq!(imported.family, "mage-flow");
+        assert_eq!(imported.family, "fixture-family");
         assert_eq!(imported.source, "transformer_directory");
         assert_eq!(imported.operation, "generate");
-        assert_eq!(imported.provider_id, "mage_flow_base");
+        assert_eq!(imported.provider_id, "split_component_fixture");
         assert_eq!(imported.conditioning, ["reference_video"]);
         assert!(!imported.supports_lora);
         assert!(!imported.supports_lokr);
@@ -2013,15 +2201,15 @@ mod tests {
             !imported.is_empty(),
             "the linked registry must publish its exact imported-source routes"
         );
-        if facts.iter().any(|entry| entry.backend == "mlx") {
-            assert!(imported.iter().any(|route| {
-                route.family == "mage-flow"
-                    && route.source == "transformer_directory"
-                    && route.operation == "generate"
-                    && !route.supports_lora
-                    && !route.supports_lokr
-            }));
-        }
+        assert!(
+            imported
+                .iter()
+                .all(
+                    |route| sceneworks_core::model_family::retired_image_family(&route.family)
+                        .is_none()
+                ),
+            "the linked registry must omit retired import families"
+        );
     }
 
     // sc-17593. The audio twin of `refuses_to_dump_an_empty_registry`, and the same trap: an audio
@@ -2292,5 +2480,156 @@ mod tests {
             "learnedPerChannel"
         );
         assert!(engine("unknown").get("denoiserOutputLatentSpace").is_none());
+    }
+
+    #[test]
+    fn hook4_removing_structural_precondition_flips_feature_availability_without_table_edits() {
+        fn flux_dev_descriptor() -> gen_core::ModelDescriptor {
+            gen_core::ModelDescriptor {
+                encoder_contract: None,
+                denoiser_output_latent_space: Some(&gen_core::FLUX1_LATENT_SPACE),
+                control_kinds: None,
+                required_components: &[],
+                id: "flux1_dev",
+                family: "flux",
+                backend: "mlx",
+                modality: gen_core::Modality::Image,
+                capabilities: gen_core::Capabilities {
+                    min_size: 256,
+                    max_size: 2048,
+                    max_count: 8,
+                    supports_guidance: true,
+                    supports_low_res_start: true,
+                    conditioning: vec![gen_core::ConditioningKind::Reference],
+                    samplers: vec!["euler"],
+                    schedulers: vec!["linear"],
+                    ..Default::default()
+                },
+            }
+        }
+
+        fn compile_flux_dev_probe(
+            _spec: &gen_core::LoadSpec,
+            req: &gen_core::GenerationRequest,
+        ) -> gen_core::Result<Option<gen_core::RenderPlan>> {
+            let sigmas: Vec<f32> = (0..=25).map(|i| 1.0 - (i as f32 / 25.0)).collect();
+            gen_core::RenderPlan::base_image(
+                &flux_dev_descriptor(),
+                req,
+                gen_core::render::PackedImagePass {
+                    pixel_stride: 16,
+                    token_width: 64,
+                    sampler: "euler",
+                    guidance: 3.5,
+                    sigmas,
+                    executed_steps: 25,
+                    capture_sigma: 0.0,
+                },
+            )
+            .map(Some)
+        }
+
+        let plan_reg = gen_core::RenderPlanRegistration {
+            provider_id: "flux1_dev",
+            compile: compile_flux_dev_probe,
+        };
+        let with_preconditions = gen_core::FeatureRouteStructure::from_descriptor_and_plan(
+            &flux_dev_descriptor(),
+            Some(&plan_reg),
+        );
+        let eval_with = gen_core::FeatureRegistry::standard().evaluate_route(&with_preconditions);
+        let low_res_with = eval_with["low_res_start"].to_json();
+        assert_eq!(low_res_with["applicable"], true);
+
+        let mut snapshot = runtime_snapshot();
+        snapshot["generator_ids"] = serde_json::json!(["flux1_dev"]);
+        snapshot["generator_capabilities"][0]["id"] = serde_json::json!("flux1_dev");
+        snapshot["generator_capabilities"][0]["features"] = serde_json::json!({
+            "low_res_start": low_res_with
+        });
+        assert!(runtime_route_supports_feature(
+            &snapshot,
+            "flux1_dev",
+            "low_res_start"
+        ));
+
+        // Remove the structural packed-latent precondition: availability flips to false with no table edit.
+        let mut without_latent = flux_dev_descriptor();
+        without_latent.denoiser_output_latent_space = None;
+        let without_precondition = gen_core::FeatureRouteStructure::from_descriptor_and_plan(
+            &without_latent,
+            Some(&plan_reg),
+        );
+        let eval_without =
+            gen_core::FeatureRegistry::standard().evaluate_route(&without_precondition);
+        let low_res_without = eval_without["low_res_start"].to_json();
+        assert_eq!(low_res_without["applicable"], false);
+        snapshot["generator_capabilities"][0]["features"] = serde_json::json!({
+            "low_res_start": low_res_without
+        });
+        assert!(!runtime_route_supports_feature(
+            &snapshot,
+            "flux1_dev",
+            "low_res_start"
+        ));
+    }
+
+    #[test]
+    fn reg3_verify_runtime_against_export_refuses_disagreement_with_typed_error() {
+        let baseline = sceneworks_core::sga_capabilities::macos_mlx();
+        verify_runtime_export_against_expected(baseline, baseline)
+            .expect("identical sga.capabilities/2 exports must agree");
+
+        let mut drifted = baseline.clone();
+        let (mutated_route_id, route) = drifted
+            .routes
+            .iter_mut()
+            .next()
+            .expect("macos-mlx export has routes");
+        let mutated_route_id = mutated_route_id.clone();
+        route.capabilities.supports_preview = !route.capabilities.supports_preview;
+
+        let err = verify_runtime_export_against_expected(baseline, &drifted)
+            .expect_err("capability drift between runtime and export must refuse with typed error");
+        assert!(
+            !err.disagreements.is_empty(),
+            "ExportDisagreementError must record structured disagreements"
+        );
+        assert!(
+            err.disagreements
+                .iter()
+                .any(|d| d.subject.contains(&mutated_route_id)),
+            "disagreement must name drifted route `{mutated_route_id}`, got: {err:?}"
+        );
+
+        let mut missing_route = baseline.clone();
+        missing_route.routes.remove(&mutated_route_id);
+        let missing_err = verify_runtime_export_against_expected(baseline, &missing_route)
+            .expect_err("missing route in export must refuse");
+        assert!(
+            missing_err
+                .disagreements
+                .iter()
+                .any(|d| d.subject == mutated_route_id),
+            "disagreement must identify missing route `{mutated_route_id}`, got: {missing_err:?}"
+        );
+    }
+
+    #[cfg(native_lane)]
+    #[test]
+    fn reg3_linked_runtime_matches_embedded_sga_export_and_refuses_tampered_export() {
+        let embedded = verify_linked_runtime_against_embedded_export()
+            .expect("linked runtime must match embedded sga.capabilities/2 export");
+        let live = crate::inference_runtime::linked_capabilities_export()
+            .expect("native lane links runtime")
+            .expect("live export assembles");
+        assert_eq!(live.feature_set, embedded.feature_set);
+
+        let mut tampered = embedded.clone();
+        tampered.backend = "tampered-backend".to_owned();
+        let err = verify_runtime_export_against_expected(&live, &tampered)
+            .expect_err("tampered embedded export must be refused by linked runtime");
+        assert!(err.disagreements.iter().any(|d| d.kind
+            == sceneworks_core::sga_capabilities::ExportDisagreementKind::BackendMismatch));
     }
 }

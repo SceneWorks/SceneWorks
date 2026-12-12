@@ -2,12 +2,37 @@ import { describe, expect, it } from "vitest";
 
 import { issue, summarize } from "./validation/issues.js";
 import {
-  batchPromptBudgetOverages,
-  batchResolutionMessage,
   imageBatchValidation,
   imageGenerateValidation,
+  imageDatasetBatchValidation,
 } from "./imageStudioValidation.js";
 import { composeStyledPrompt, PROMPT_MAX_CHARS } from "./styleComposer.js";
+
+it("dataset edits require one prompt, loaded images and the normal edit dependencies", () => {
+  const draft = {
+    generateDraft: { activeProject: { id: "p" }, mode: "edit_image", prompt: "Make it blue" },
+    datasetId: "photos", total: 3, loading: false, error: "",
+  };
+  expect(summarize(imageDatasetBatchValidation(draft)).ready).toBe(true);
+  expect(summarize(imageDatasetBatchValidation({ ...draft,
+    generateDraft: { ...draft.generateDraft, dimensionAdvice: "A stale manual width override is invalid" },
+  })).ready).toBe(true);
+  for (const patch of [
+    { generateDraft: { ...draft.generateDraft, prompt: "  " } },
+    { generateDraft: { ...draft.generateDraft, editLoraMissing: true } },
+    { datasetId: "" }, { total: 0 }, { loading: true }, { error: "Missing dataset" },
+  ]) expect(summarize(imageDatasetBatchValidation({ ...draft, ...patch })).ready).toBe(false);
+});
+
+it("dataset structured admission uses the visible instruction and requires the expander", () => {
+  const draft = { datasetId: "photos", total: 2, generateDraft: {
+    activeProject: { id: "p" }, mode: "edit_image", prompt: "Make it blue",
+    structuredActive: true, captionHasContent: false,
+  } };
+  expect(summarize(imageDatasetBatchValidation(draft)).ready).toBe(true);
+  expect(summarize(imageDatasetBatchValidation({ ...draft, batchStructuredExpandBlocked: true })).ready).toBe(false);
+  expect(summarize(imageDatasetBatchValidation({ ...draft, generateDraft: { ...draft.generateDraft, prompt: "" } })).ready).toBe(false);
+});
 
 // The two Image Studio CTA gates in the app-wide vocabulary (epic 10649). The kinds are the
 // contract: a requirement blocks in silence (the empty field shows it), an error blocks and
@@ -58,18 +83,6 @@ describe("imageGenerateValidation", () => {
     expect(rolled.surfaced.map((i) => i.message)).toContain(
       "Add at least one phase, or turn off multi-phase denoise.",
     );
-  });
-
-  it("surfaces a broken Width/Height override as an error and stays silent when valid (sc-14058)", () => {
-    // No dimension error (valid or a non-native model) → nothing added, draft still ready.
-    expect(summarize(imageGenerateValidation({ ...whole, dimensionError: null })).ready).toBe(true);
-    // A native-resolution stride/range violation blocks Generate AND surfaces the exact message —
-    // an error, not a silent requirement (the two number boxes hold a value the user actively broke).
-    const msg = "Width and height must be between 512 and 2048 and a multiple of 16.";
-    const withError = imageGenerateValidation({ ...whole, dimensionError: msg });
-    const rolled = summarize(withError);
-    expect(rolled.ready).toBe(false);
-    expect(rolled.surfaced.map((i) => i.message)).toContain(msg);
   });
 
   it("blocks a restored alternate decoder until engine capabilities are authoritative", () => {
@@ -197,6 +210,19 @@ describe("imageGenerateValidation", () => {
       expect(summary.surfaced[0].message).toContain("shorten your prompt or pick a shorter style");
     });
 
+    // A model that declares a long encoder window (MiniMax-H3-Image: 4,096 tokens) accepts a
+    // composed prompt past 4000; the guard measures against that model's ceiling.
+    it("measures the composed prompt against the selected model's ceiling", () => {
+      const issues = imageGenerateValidation({
+        ...whole,
+        prompt: rawPrompt,
+        styleActive: true,
+        composedPrompt: overComposed,
+        promptCharLimit: 16384,
+      });
+      expect(summarize(issues).ready).toBe(true);
+    });
+
     // sc-13224: structured-caption models now DO apply the Style axis (the style is merged into the
     // caption's aesthetics), so the composed caption can push past the cap and the guard must fire.
     it("fires the budget error on a structured model when the injected caption exceeds the cap", () => {
@@ -238,11 +264,6 @@ describe("imageBatchValidation", () => {
     batchTotal: 4,
     missingKeys: [],
     groupIssues: [],
-    resolutionIssues: [],
-    promptBudgetOverages: [],
-    // The global backend envelope — a non-native model (no declared stride). A native-resolution model
-    // (Mage-Flow) passes its own narrower { min: 512, max: 2048, step: 16 } here instead (sc-14058).
-    dimensionConstraints: { min: 256, max: 4096, step: 1 },
   };
 
   it("passes a whole batch draft", () => {
@@ -292,105 +313,20 @@ describe("imageBatchValidation", () => {
     expect(summary.surfaced[0].message).toBe("Fill in a value for {{color}}, {{size}} to run.");
   });
 
-  it("surfaces an out-of-range resolution with the offending size", () => {
-    const summary = summarize(imageBatchValidation({ ...whole, resolutionIssues: [{ width: 5000, height: 300 }] }));
-    expect(summary.surfaced[0].message).toBe("A prompt’s [5000×300] size is out of range — each side must be 256–4096.");
-  });
-
-  // sc-14058: a native-resolution model (Mage-Flow) passes its own { min, max, step } — the batch [WxH]
-  // directive must report THAT range + the required stride, never the global 256–4096 / no-stride text.
-  it("reports a native model's own range AND stride for an inline [WxH] batch directive", () => {
-    const summary = summarize(
-      imageBatchValidation({
-        ...whole,
-        resolutionIssues: [{ width: 1000, height: 1000 }],
-        dimensionConstraints: { min: 512, max: 2048, step: 16 },
-      }),
-    );
-    expect(summary.ready).toBe(false);
-    expect(summary.surfaced[0].kind).toBe("error");
-    expect(summary.surfaced[0].message).toBe(
-      "A prompt’s [1000×1000] size isn’t valid for this model — each side must be 512–2048 and a multiple of 16.",
-    );
-    // The tell that the fix is live: it never falls back to the global backend envelope.
-    expect(summary.surfaced[0].message).not.toContain("256");
-    expect(summary.surfaced[0].message).not.toContain("4096");
-  });
-
-  // batchResolutionMessage is the batch twin of dimensionConstraintMessage: a plain (no-stride) model
-  // keeps the historical "out of range — each side must be MIN–MAX" wording, so non-native models don't
-  // regress; a stride model gains the "multiple of N" clause.
-  it("batchResolutionMessage: no-stride keeps the legacy wording, a stride model adds the multiple clause", () => {
-    expect(batchResolutionMessage({ width: 5000, height: 300 }, { min: 256, max: 4096, step: 1 })).toBe(
-      "A prompt’s [5000×300] size is out of range — each side must be 256–4096.",
-    );
-    expect(batchResolutionMessage({ width: 600, height: 600 }, { min: 512, max: 2048, step: 16 })).toBe(
-      "A prompt’s [600×600] size isn’t valid for this model — each side must be 512–2048 and a multiple of 16.",
-    );
-  });
-
-  it("blocks at 4001 Unicode scalars, allows 4000, and identifies every offending resolved item", () => {
-    const composedPrompts = [
-      "😀".repeat(PROMPT_MAX_CHARS),
-      "a".repeat(PROMPT_MAX_CHARS + 1),
-      "ok",
-      "😀".repeat(PROMPT_MAX_CHARS + 2),
-    ];
-    const overages = batchPromptBudgetOverages(composedPrompts);
-    expect(overages).toEqual([
-      { item: 2, length: 4001, max: 4000, remaining: -1, over: true },
-      { item: 4, length: 4002, max: 4000, remaining: -2, over: true },
-    ]);
-
-    const summary = summarize(imageBatchValidation({ ...whole, promptBudgetOverages: overages }));
-    expect(summary.ready).toBe(false);
-    expect(summary.surfaced[0].message).toBe(
-      "Batch prompts 2 (4001/4000), 4 (4002/4000) exceed the character limit — shorten the prompt or pick a shorter style.",
-    );
-  });
-
-  it("stops a streaming budget preflight after the first actionable overage", () => {
-    function* prompts() {
-      yield "x".repeat(PROMPT_MAX_CHARS + 1);
-      throw new Error("the preflight must not retain or inspect later violations");
-    }
-
-    expect(batchPromptBudgetOverages(prompts(), 1)).toEqual([
-      { item: 1, length: 4001, max: 4000, remaining: -1, over: true },
-    ]);
-  });
-
-  it("catches a batch item whose short raw prompt only exceeds the cap after style composition", () => {
-    const rawPrompt = "a fox";
-    const composedPrompt = composeStyledPrompt({
-      styleText: "x".repeat(PROMPT_MAX_CHARS),
-      userPrompt: rawPrompt,
-    });
-    expect([...rawPrompt].length).toBeLessThan(PROMPT_MAX_CHARS);
-    expect([...composedPrompt].length).toBeGreaterThan(PROMPT_MAX_CHARS);
-
-    const overages = batchPromptBudgetOverages([composedPrompt]);
-    expect(overages).toHaveLength(1);
-    expect(overages[0]).toMatchObject({ item: 1, length: [...composedPrompt].length, max: PROMPT_MAX_CHARS });
-    expect(summarize(imageBatchValidation({ ...whole, promptBudgetOverages: overages })).ready).toBe(false);
-  });
-
   // The batch panel renders surfaced[0]; the rules must push in the same priority order the
   // old ?: chain used, or the wrong message wins.
-  it("orders the errors: expand-blocked, missing keys, group, resolution", () => {
+  it("orders the form errors: expand-blocked, missing keys, group", () => {
     const summary = summarize(
       imageBatchValidation({
         ...whole,
         batchStructuredExpandBlocked: true,
         missingKeys: ["k"],
         groupIssues: [{ label: "g" }],
-        resolutionIssues: [{ width: 9000, height: 9000 }],
       }),
     );
     expect(summary.surfaced[0].message).toContain("prompt-refiner model installed");
     expect(summary.surfaced[1].message).toContain("Fill in a value");
     expect(summary.surfaced[2].message).toContain("same number of options");
-    expect(summary.surfaced[3].message).toContain("out of range");
   });
 
   it("keeps the batch's problems out of a project requirement's way", () => {

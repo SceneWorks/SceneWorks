@@ -2,7 +2,25 @@ import React, { useEffect, useState } from "react";
 import { PoseLibraryPicker } from "./PoseLibraryPicker.jsx";
 import { ImageEditSourcePickerField } from "./AssetPicker.jsx";
 import { ControlOverlayPicker } from "./ControlOverlayPicker.jsx";
-import { AdvancedSection } from "./AdvancedSection.jsx";
+import {
+  GeneratedOptionControl,
+  GeneratedOptionDisclosure,
+} from "../optionPanels/GeneratedOptionControl.jsx";
+import { IMAGE_OPTION_REGISTRY } from "../optionPanels/imageSchema.js";
+import {
+  createPoseEditorRenderer,
+  createStructuredRendererRegistry,
+} from "../optionPanels/structuredRenderers.jsx";
+
+const CONTROL_PANEL_RENDERERS = /*#__PURE__*/ createStructuredRendererRegistry({
+  poseEditor: createPoseEditorRenderer(PoseLibraryPicker),
+});
+// UI-only carrier switch (chooses whether the uploaded asset populates `sourceAssetId`
+// or `advanced.controlImage`); has no OptionSpec in `crates/sceneworks-options`.
+const PASSTHROUGH_SPEC = {
+  id: "control.passthrough",
+  ui: { label: "Use this image as the control map directly (skip preprocessing)", renderer: "checkbox" },
+};
 
 // Strict-control panel for the text-to-image studios (epic 8236, sc-8245). One picker gated by the
 // selected backbone's supported control modes (`ui.controlModes`, mirrored from the manifest /
@@ -59,6 +77,9 @@ export function ControlPanel({
   controlScaleConfig,
   controlScale,
   onControlScaleChange,
+  // `embedded`: render the body only, without the collapsible disclosure — for a host that owns
+  // the reveal itself (Image Studio's "Structure" prompt tool). The reveal props are then unused.
+  embedded = false,
 }) {
   const modes = Array.isArray(supportedModes) ? supportedModes : [];
   // Collapsed by default (this is a large, optional section on an already-busy page); the user opts
@@ -80,14 +101,8 @@ export function ControlPanel({
   const activeMode = modes.includes(controlMode) ? controlMode : modes[0];
   const scaleCfg = controlScaleConfig ?? {};
 
-  return (
-    <AdvancedSection
-      className="control-panel"
-      hint="lock pose, edges, or depth to a reference"
-      label="Structure control"
-      onToggle={() => setOpen((prev) => !prev)}
-      open={open}
-    >
+  const body = (
+    <>
       <p className="control-panel-desc">
         Lock the output's pose, edges, or depth to a reference.
       </p>
@@ -126,14 +141,18 @@ export function ControlPanel({
                 selectedOverlayId={selectedOverlayId}
               />
             ) : null}
-            <PoseLibraryPicker
-              categoryFilter
-              extraPoses={extraPoses}
-              loadUserPoses={loadUserPoses}
-              onClear={onClearPoses}
-              onToggle={onTogglePose}
-              selectedIds={selectedPoseIds}
-              preferredCategory={preferredPoseCategory}
+            <GeneratedOptionControl
+              binding={{
+                categoryFilter: true,
+                extraPoses,
+                loadUserPoses,
+                onClear: onClearPoses,
+                onToggle: onTogglePose,
+                preferredCategory: preferredPoseCategory,
+                selectedIds: selectedPoseIds,
+              }}
+              customRenderers={CONTROL_PANEL_RENDERERS}
+              spec={IMAGE_OPTION_REGISTRY.require("advanced.poses")}
             />
             <p className="muted">
               Selecting poses generates one image per pose (overrides
@@ -157,16 +176,13 @@ export function ControlPanel({
             projectId={projectId}
             value={controlImageAssetId}
           />
-          <label className="checkline">
-            <input
-              checked={Boolean(controlImagePassthrough)}
-              onChange={(event) =>
-                onControlImagePassthroughChange?.(event.target.checked)
-              }
-              type="checkbox"
-            />
-            Use this image as the control map directly (skip preprocessing)
-          </label>
+          <GeneratedOptionControl
+            binding={{
+              value: Boolean(controlImagePassthrough),
+              onChange: (checked) => onControlImagePassthroughChange?.(checked),
+            }}
+            spec={PASSTHROUGH_SPEC}
+          />
           <p className="muted">
             {controlImagePassthrough
               ? `Your image is fed in verbatim as the ${activeMode} map — supply an already-prepared ${activeMode} map.`
@@ -175,20 +191,36 @@ export function ControlPanel({
         </div>
       )}
 
-      <label className="reference-strength control-scale">
-        {scaleCfg.label ?? "Control strength"}
-        <input
-          max={scaleCfg.max ?? 2}
-          min={scaleCfg.min ?? 0}
-          onChange={(event) =>
-            onControlScaleChange?.(Number(event.target.value))
-          }
-          step={scaleCfg.step ?? 0.05}
-          type="range"
-          value={controlScale}
-        />
-        <span>{Number(controlScale).toFixed(2)}</span>
-      </label>
-    </AdvancedSection>
+      <GeneratedOptionControl
+        binding={{
+          className: "reference-strength control-scale",
+          label: scaleCfg.label,
+          min: scaleCfg.min,
+          max: scaleCfg.max,
+          step: scaleCfg.step,
+          parse: Number,
+          value: controlScale,
+          onChange: (value) => onControlScaleChange?.(value),
+          valueDisplay: Number(controlScale).toFixed(2),
+        }}
+        spec={IMAGE_OPTION_REGISTRY.require("advanced.controlScale")}
+      />
+    </>
+  );
+
+  if (embedded) {
+    return <div className="control-panel control-panel-embedded">{body}</div>;
+  }
+  return (
+    <GeneratedOptionDisclosure
+      className="control-panel"
+      hint="lock pose, edges, or depth to a reference"
+      label="Structure control"
+      onToggle={() => setOpen((prev) => !prev)}
+      open={open}
+      variant="section"
+    >
+      {body}
+    </GeneratedOptionDisclosure>
   );
 }

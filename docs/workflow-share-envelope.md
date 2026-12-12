@@ -21,7 +21,7 @@ This document is the contract. It exists for two people:
 
 > ## Your prompt is in the file, as you wrote it
 >
-> These ten fields are recorded as authored, and are deliberately **exempt from the filesystem-path
+> These eleven fields are recorded as authored, and are deliberately **exempt from the filesystem-path
 > guard** that drops every other field that looks like a location. Silently mangling someone's
 > prompt because it mentions a directory would be worse than the leak it prevents — you wrote it,
 > and you can read it back before you share. The only things removed from them are control
@@ -36,6 +36,7 @@ This document is the contract. It exists for two people:
 > | --- | --- |
 > | `prompt` | The prompt. |
 > | `negativePrompt` | The negative prompt. |
+> | `advanced.nag.negativePrompt` | The separate negative prompt for Normalized Attention Guidance. |
 > | `advanced.appearancePromptBatch[]` | Each pre-appearance native batch prompt. |
 > | `advanced.promptBatch[]` | Each effective native batch prompt recorded by the worker. |
 > | `advanced.appearancePrompt` | The authored prompt before Camera, Film, Looks and Lighting were composed. |
@@ -71,7 +72,7 @@ A second, smaller block rides beside it in the A1111 convention, purely so third
 | `PARAMETERS_CHUNK_KEYWORD` | `parameters` | The PNG text keyword the A1111 trailer lives under. |
 | `WORKFLOW_SHARE_MARKER_KEY` | `sceneworksWorkflow` | The JSON key whose presence makes the blob ours. |
 | `WORKFLOW_KIND_IMAGE` | `image` | The marker's value for the image lane. |
-| `WORKFLOW_SHARE_SCHEMA_VERSION` | `1` | The contract version this build writes and reads. |
+| `WORKFLOW_SHARE_SCHEMA_VERSION` | `2` | The newest contract version this build reads and writes; v1-compatible content still writes v1. |
 | `PRODUCER_NAME` | `SceneWorks` | Names the software. Never the installation. |
 | `PRODUCER_URL` | `https://github.com/SceneWorks/SceneWorks` | So a file that reaches a stranger is self-identifying. |
 
@@ -82,9 +83,9 @@ the workspace version at compile time. It is deliberately not derived from git, 
 build host or the build path — `0.8.1-dirty-alice` would walk straight into every shared image — and
 a test asserts it is strict semver.
 
-### Two versions, and only one of them is parsed
+### Contract versions and producer version
 
-`schemaVersion` is the contract version and is **the only version the parser branches on**.
+`schemaVersion` is the outer contract version. Active v2 recipes also validate their nested recipe version.
 `producer.version` is recorded so a bug report is actionable and is never interpreted. (It is not
 the only *field* the parser branches on: the `sceneworksWorkflow` marker is checked too, and a blob
 whose marker names a kind this build has no reader for at all — `hologram`, say — is refused as an
@@ -136,7 +137,7 @@ rule exists for.
 | The file says | This build does |
 | --- | --- |
 | `schemaVersion` newer than this build's | Refuses the whole envelope and names both versions, so the user is told to update rather than shown a parse error. |
-| `schemaVersion` equal to or older than this build's | Reads it with today's field set. Fields this build does not know are dropped; fields it knows and the file lacks take their defaults. |
+| `schemaVersion` equal to or older than this build's | Reads supported v1/v2 content, checking active recipe identity before reduction. Unknown ordinary metadata is dropped; unknown active recipe versions refuse. |
 | `schemaVersion` absent or `null` | Refuses the envelope. A version-less blob is not readable safely. |
 | `schemaVersion` present but not a whole number | Refuses the envelope as malformed, naming the field. |
 
@@ -315,6 +316,11 @@ keys in either direction: a key this table does not name is dropped on write **a
 | `inputs[].kind` | The kind of input image the recipe needs. See [Input images](#input-images-travel-by-shape-not-by-id). |
 | `inputs[].count` | How many of that kind. |
 | `inputs[].controlMode` | For a control input, the conditioning it feeds (`canny`, `depth`, …). |
+| `refMods[].artifactSha256` | SHA-256 of the exact MiniMax-H3 RefMod file the run composed (SW-6059) — a recipient's RefMod catalog is matched by it first. The local RefMod id and its name never travel. |
+| `refMods[].latentSha256` | SHA-256 of that RefMod's latent, shape and values only (SW-7369). Exporting and importing rewrite the file's metadata but not its latent, so this is what matches on another install. Absent from files written before it was recorded. |
+| `refMods[].strength` | That RefMod's strength, `0..1`. |
+| `refMods[].options` | That RefMod's composition options — copies, signed A/B axis membership and reference-frame curve — re-serialized from the engine's `RefModEntryOptions`, so an unknown option is dropped and marked rather than carried. |
+| `refModComposition` | The run's RefMod composition — master retention, A/B axis values, scramble seed and denoising-step curve — re-serialized from the engine's `RefModComposition` (legacy retention preset names read as their values). |
 | `advanced` | The allow-listed subset of the request's advanced settings. See [Advanced settings](#advanced-settings). |
 | `omitted` | Which collections were declared but not recorded. See [The `omitted` marker](#the-omitted-marker). |
 
@@ -339,7 +345,7 @@ in that table is not in the file. Named explicitly because these are the ones pe
   the shape of a Hugging Face repo id (`acme/mira`), which `loras[].repo` carries for real, and a
   slash turns up in free-text labels people write by hand (`Ghibli / soft light`). So a
   `loras[].name` or a `styleId` reading `Clients/Acme` is not caught and reaches the file; three or
-  more segments (`Clients/Acme/brief`) is. **Three:** it does not apply at all to the ten prose
+  more segments (`Clients/Acme/brief`) is. **Three:** it does not apply at all to the eleven prose
   fields, which is the callout at the top of this document.
 - **Project, job and asset identity.** `projectId`, `projectName`, `jobId`, `assetId`,
   `generationSetId`, `characterId`, `characterLookId`.
@@ -389,6 +395,8 @@ smuggled under a scalar key.
 
 | Key | Shape | What it is |
 | --- | --- | --- |
+| `lowResStart` | `LowResStart` | Versioned `{version:1,k,scale}` recipe parameters. Active content requires outer schema v2; unavailable controls are disclosed on portable import. |
+| `chainedDenoisePasses` | `ChainedDenoisePasses` | Versioned `{version:1,passes:[...]}` chained denoise pass recipe (with decimal-string `u64` explicit seeds). Active content requires outer schema v2; unavailable controls are disclosed on portable import. |
 | `flux3_layout` | `Flux3Layout` | FLUX.3 caption-only soft spatial guidance: version, ordered labeled placement/source/target boxes, null removals, coordinate spaces and attachment-instance selection. Public row fields retain their original precision; unknown provenance fields are withheld. |
 | `flux3_reference_ids` | `StringList` | Up to ten unique attachment-instance identities in submitted reference order, including distinct slots for duplicate assets. Asset paths and identifiers remain separately withheld. |
 | `mossImage` | `MossImageOptions` | Requested MOSS mode, precision, context and author controls, validated through the native contract. |
@@ -405,10 +413,20 @@ smuggled under a scalar key.
 | `schedulerShift` | `Scalar` | Time-shift (mu) for the curated schedule. |
 | `cfgInterval` | `NumberPair` | Classifier-free-guidance interval `[start, end]` in model time (Iris-3B). Any other shape is dropped. |
 | `captionOverflow` | `Scalar` | Caption-overflow policy (`warn` / `error` / `silent`) for an over-long prompt (Iris-3B). |
+| `ideogram46` | `Ideogram46` | Ideogram 4.6 Dev Snapback and logit-normal sampler overrides. |
+| `h3ImageSampler` | `H3ImageSampler` | MiniMax-H3-Image's sampler: `{"sampler": "lcm", "sNoise", "sNoiseEnd", "noiseClipStd"}` (or `{"sampler": "euler"}`), validated as one closed object; a malformed or unknown member drops the block. New MiniMax-H3-Image jobs send LCM `1.1 / 0.9 / 0` explicitly (the default since 2026-11-12). A shared job recorded without the block ran Euler, so it applies as Euler. |
+| `pag` | `Pag` | Perturbed-Attention Guidance controls: `{"scale", "layers"?, "start"?, "stop"?, "adaptiveScale"?}`, validated as one closed object; malformed or unknown members drop the block. |
+| `pagExecutionReport` | `PagReport` | Completed provider Perturbed-Attention Guidance execution receipt (`{"scale", "adaptiveScale", "layers", "start", "stop", "activeSteps", "totalSteps"}`). Imported receipts are display provenance only; replay discards them and computes a new receipt. |
+| `stepCache` | `StepCache` | Explicit user opt-in diffusion step caching (`{"enabled"?, "strategy"?, "threshold"?, "firstStepsToKeep"?, "lastStepsToKeep"?, "maxConsecutiveSkips"?}`), validated as one closed object; malformed, inactive, or unknown members drop the block. |
+| `stepCacheExecutionReport` | `StepCacheReport` | Completed provider diffusion step-cache execution receipt (`{"strategy", "threshold", "skippedSteps", "evaluatedSteps"}`). Imported receipts are display provenance only; replay discards them and computes a new receipt. |
+| `nag` | `Nag` | Normalized Attention Guidance settings, including the separate negative prompt and the Phi, Tau, and Alpha values. |
+| `nagExecutionReport` | `NagReport` | Provider NAG receipt for the exported image. A replay computes its own receipt. |
 | `steps` | `Scalar` | Step-count override. |
 | `guidanceScale` | `Scalar` | Guidance override. |
 | `guidanceMethod` | `Scalar` | Guidance method (CFG / CFG++). |
 | `enhancePrompt` | `Scalar` | Caption-upsampling opt-in — it changes the prompt the model sees. |
+| `enhanceMaxTokens` | `Scalar` | Maximum output tokens for local Magic Prompt. |
+| `enhanceTemperature` | `Scalar` | Sampling temperature for local Magic Prompt. |
 | `transparentBackground` | `Scalar` | Transparency: the model decodes four channels and the render carries a real alpha channel instead of being composited onto white. A cut-out is the picture the author asked for, so replaying their recipe onto an opaque render would produce a different image. Only models that advertise alpha output emit it; a replay onto one that does not is refused by name rather than downgraded. |
 | `usePid` | `Scalar` | PiD decoder opt-in. Changes the produced image, and is its non-commercial marker. |
 | `decoder` | `Scalar` | Experimental alternate terminal decoder id. Native is omitted. |
@@ -434,9 +452,6 @@ smuggled under a scalar key.
 | `systemMessage` | `Scalar` | **Prose.** The interleave system prompt. Path-exempt — see the callout. |
 | `imageGuidanceScale` | `Scalar` | Reference-guidance strength for an interleaved document. |
 | `phases` | `Phases` | Multi-phase denoise schedule, reduced to `{ steps, guidance, loras: [{ index, weight }] }`. LoRA references are indices into this request's own list, not ids. |
-| `motion` | `Scalar` | **Video.** Camera-motion preset off a closed menu (`static`, `slow push-in`, `handheld`). It conditions the generation. |
-| `ltxPipeline` | `Scalar` | **Video.** LTX pipeline selector. It picks which denoise path runs, so two values give two different clips from one prompt. |
-| `distilledVariant` | `Scalar` | **Video.** LTX distilled-checkpoint variant. A different checkpoint is a different model for replay purposes. |
 | `transformerVariant` | `Scalar` | **Video.** LTX 2.5 transformer choice (`distilled` / `dev`). It changes the checkpoint, schedule, guidance and refinement recipe. |
 | `vaeDecoder` | `Scalar` | **Video.** LTX 2.5 Conv-versus-DiffVAE decoder choice. It changes the reconstruction path and rendered detail. |
 | `autoDuration` | `Scalar` | **Video.** LTX 2.5 duration-head opt-in. It decides whether the prompt or an explicit duration supplies the frame count. |
@@ -445,11 +460,10 @@ smuggled under a scalar key.
 | `temporalUpsampleRounds` | `Scalar` | **Video.** LTX 2.5 temporal-refinement count. Each round changes the output frame count and motion. |
 | `textEncoderModel` | `Scalar` | **Video.** The text-encoder pick — it changes what the model *sees* of the prompt. A catalog-global slug, not a local id. |
 | `lightning` | `Scalar` | **Video.** Wan2.2 A14B fast-4-step toggle. It swaps in a distilled recipe and overrides the step count. |
-| `videoCfgGuidanceScale` | `Scalar` | **Video.** LTX native CFG scale — the video lane's `guidanceScale`. |
-| `videoStgGuidanceScale` | `Scalar` | **Video.** LTX spatiotemporal-guidance scale. |
-| `videoRescaleScale` | `Scalar` | **Video.** LTX guidance-rescale factor. |
 | `videoConditioningStrength` | `Scalar` | **Video.** Source-clip conditioning strength for extend / bridge / v2v — the video lane's `strength`. |
 | `bridgeRightVideoConditioningStrength` | `Scalar` | **Video.** The right-clip strength for a bridge. Without it a shared bridge replays lopsided. |
+| `motionAnchorFrames` | `Scalar` | **Video.** MiniMax-H3 continuation guide length (SW-6060): how many of the source clip's last frames and their soundtrack guide the new clip. |
+| `trimOverlap` | `Scalar` | **Video.** Whether a MiniMax-H3 continuation drops its guided overlap (video and audio) from the output. |
 | `veda` | `H3VedaSettings` | **Video.** The complete MiniMax-H3 Veda control object, validated as one closed request shape so sparsity and full-attention settings replay together. |
 | `timelineAction` | `Scalar` | **Video.** Which timeline operation made the clip (`extend` / `replace` / `bridge`). A closed vocabulary with no id in it; its companion `timelineContext` is withheld. |
 
@@ -466,22 +480,44 @@ Classified and deliberately dropped. A key here is a decision someone wrote down
 | `mossOrdinarySettings` | Inactive ordinary studio choices retained locally for switching acceleration OFF; these did not generate the accelerated image. |
 | `keypointCollectionId` | A local Key Point Library collection id. Resolves to nothing on another install. |
 | `flashAttn` | A backend kernel toggle — what this install's attention path can do. |
+| `lossyAttention` | The lossy CUDA attention opt-in (INT8 QK / Sol-Attn, SW-6132) — a kernel choice for this install's GPU; a non-CUDA install refuses it. |
 | `mlxQuantize` | Quant tier: a memory accommodation for this machine. |
 | `mlxQuantizeExplicit` | Marks a deliberate tier pick on this install. |
 | `convRot` | The INT8-ConvRot tier selector. |
 | `quantTier` | Install-specific and fingerprinting. |
+| `imageReference` | Local reference diagnostics: image name, project and asset ids, and media path. The need for a reference image rides in `inputs` instead. |
 | `controlImage` | A local asset id. The *need* for a control image rides in `inputs` instead. |
 | `controlWeights` | A trained-overlay id plus the resolved weights path stamped onto it. |
 | `recipePresetId` | A local preset id stamped by the API. |
 | `presetMissingLoras` | Local LoRA ids the API could not resolve on this install. |
 | `durationHint` | **Video.** Model-catalog prose the studio echoes back ("Recommended: 5s or less."), not a knob anybody set. The receiving install renders its own. |
-| `precision` | **Video.** LTX weight precision (`fp8` / `bf16`): what this machine can afford to hold the weights in. |
-| `quantization` | **Video.** The torch lane's quant tier — `mlxQuantize` for a different backend. |
 | `selectedPersonTrack` | **Video, and the sharpest object in any payload.** The whole person-track record: a user-typed `name` that is routinely a real person's name, a `sourceDisplayName` that is the original imported filename, local asset ids, and a `frames[].mask` array of filesystem paths. Withheld on privacy first and shape second. |
 | `replacementModeLabel` | **Video.** The display label for a person-replacement mode ("Face Only"). Neither an id nor a path, and withheld anyway — see [Person replacement](#person-replacement-is-withheld-by-default). |
 | `timelineContext` | **Video.** Where in the *local* timeline to write the result: timeline / item / track / asset ids, plus the user's own typed timeline name. `timelineAction` carries the part that travels. |
 
 <!-- END PINNED: advanced-withheld -->
+
+### Retired
+
+Keys older builds wrote for Video Studio controls that SceneWorks removed in SW-7506 because no
+engine read them. They stay classified only because a schemaVersion 2 envelope refuses an
+`advanced` key it does not know, which would make a share from one of those builds unreadable.
+Each is withheld: dropped on read, never written, never applied.
+
+<!-- PINNED: advanced-retired -->
+
+| Key | Was |
+| --- | --- |
+| `motion` | The camera-motion preset. |
+| `ltxPipeline` | The legacy LTX-2.3 pipeline selector. |
+| `distilledVariant` | The legacy LTX-2.3 distilled-checkpoint choice. |
+| `videoCfgGuidanceScale` | The legacy LTX-2.3 CFG scale. |
+| `videoStgGuidanceScale` | The legacy LTX-2.3 spatiotemporal-guidance scale. |
+| `videoRescaleScale` | The legacy LTX-2.3 guidance-rescale factor. |
+| `precision` | The legacy LTX-2.3 weight precision. |
+| `quantization` | The torch quantization choice. |
+
+<!-- END PINNED: advanced-retired -->
 
 ## Person replacement is withheld by default
 
@@ -555,6 +591,7 @@ times larger.
 | `sourceClip` | **Video.** A clip the run continues, re-times or bridges from. Separate from `source` because "needs a still to start from" and "needs a clip to continue" are different asks of whoever replays it. |
 | `referenceClip` | **Video.** A reference clip the run conditions on — the moving counterpart of `reference`. |
 | `referenceAudio` | **Video.** A reference audio clip the run conditions on — the audible counterpart of `reference`. |
+| `refMod` | A saved MiniMax-H3 RefMod (a stored reference latent built from images) the run conditions on. A count; `refMods` carries each one's digests and settings. The resolution report lists them as RefMods this install has or lacks, never as images to supply. |
 
 <!-- END PINNED: input-kinds -->
 
@@ -579,8 +616,12 @@ of field names, sorted, with unknown entries stripped on read:
 | `loras` | The LoRA list. |
 | `inputs` | The input-image list. |
 | `advanced.poses` | The pose selection. |
+| `advanced.lowResStart` | Active low-res recipe parameters that could not be safely recorded. |
+| `advanced.chainedDenoisePasses` | Active chained denoise pass recipe parameters that could not be safely recorded or validated locally. |
 | `advanced.phases` | The multi-phase schedule. |
 | `advanced.phases[].loras` | A phase's own LoRA schedule. |
+| `refMods` | The RefMod list (an entry whose strength or options the engine refuses). |
+| `refModComposition` | The RefMod composition (the engine refuses it). |
 
 <!-- END PINNED: omitted-fields -->
 
@@ -612,8 +653,8 @@ measurement found a new way to spend what they left.
 | `WORKFLOW_SHARE_MAX_BYTES` | 163,840 | The whole serialized envelope, in bytes. | The **entire** envelope is refused — no chunk is written, and a file over it reads as an error rather than as a partial recipe. |
 | `PROSE_MAX_BYTES` | 16,384 | Each authored prose field, in bytes. | Truncated at a whole character. Prose still means what it said after its tail is cut. |
 | `LABEL_MAX_CHARS` | 200 | Each non-prose label (model slug, style id, LoRA name, producer block), in characters. | **Dropped**, not truncated — a slug's spelling is its identity. |
-| `MAX_SHARE_LORAS` | 5 | Entries in `loras`. | The list is dropped whole and `omitted` gains `loras`. |
-| `MAX_SHARE_INPUTS` | 7 | Entries in `inputs` — one per kind, and the kinds are closed. | The list is dropped whole and `omitted` gains `inputs`. |
+| `MAX_SHARE_LORAS` | 10 | Entries in `loras`. | The list is dropped whole and `omitted` gains `loras`. |
+| `MAX_SHARE_INPUTS` | 8 | Entries in `inputs` — one per kind, and the kinds are closed. | The list is dropped whole and `omitted` gains `inputs`. |
 | `MAX_SHARE_PHASES` | 8 | Entries in `advanced.phases`. | The key is dropped and `omitted` gains `advanced.phases`. |
 | `MAX_SHARE_POSES` | 64 | Entries in `advanced.poses`. | The key is dropped and `omitted` gains `advanced.poses`. |
 | `MAX_SHARE_POSE_SLOTS` | 6,144 | Coordinate slots across the whole `advanced.poses` array — a number, or a `null` standing in for one. | The key is dropped and `omitted` gains `advanced.poses`. |
@@ -623,7 +664,7 @@ measurement found a new way to spend what they left.
 <!-- END PINNED: ceilings -->
 
 No request this app accepted can exceed a per-collection cap, because each cap **is** the limit the
-generation path already enforces: five LoRAs is the hard per-job total, eight phases is the
+generation path already enforces: ten LoRAs is the hard per-job total, eight phases is the
 multi-phase validator's own number. A run that declared more could not have happened here. The pose
 cap is the exception — nothing upstream clamps how many poses a user may select, so this one can
 fire on our own write side, which is why `omitted` is emitted in that direction too.
@@ -718,6 +759,7 @@ key still emitted?" half runs per tag.
 | `allow_from(key, shape, source, reason)` | Whichever variant you pass | A key that travels, emitted by any other registered builder. |
 | `deny_from(key, source, reason)` | Whichever variant you pass | A key that is withheld, emitted by any other registered builder. |
 | `deny_server(key, reason)` | `Server` | A key the API stamps onto `advanced` after the request arrives. No web builder emits it, and the lint does not look for it in the JS. |
+| `retired(key)` | `Retired` | A key older builds sent for a control SceneWorks removed. Withheld, so an older schemaVersion 2 share still loads and the key is dropped on read. No web builder emits it, and the lint does not look for it in the JS. |
 
 <!-- END PINNED: rule-helpers -->
 
@@ -794,9 +836,9 @@ If the lint says a *builder* is unaccounted for, decide whether its lane embeds.
 | `apps/web/src/components/CharacterAdvancedOptions.jsx` | `buildAdvanced` | The character lane's shared tuning block. |
 | `apps/web/src/screens/characterPanels.jsx` | `useAngleController` | The Angle Set form's extras. |
 | `apps/web/src/screens/characterPanels.jsx` | `usePoseController` | The Pose Library form's extras. |
-| `apps/web/src/screens/DocumentStudio.jsx` | `submit` | The interleaved-document lane. |
+| `apps/web/src/screens/DocumentStudio.jsx` | `buildInterleaveAdvanced` | The interleaved-document lane. |
 | `apps/web/src/imageJobs.js` | `buildUpscaleJobBody` | The standalone upscale job. Registered as emitting **no** `advanced` map, so the day it grows a knob the lint demands a classification. |
-| `apps/web/src/screens/videoStudio/useVideoSubmission.js` | `submit` | The Video Studio's ~20-knob builder. |
+| `apps/web/src/screens/videoStudio/useVideoSubmission.js` | `buildRequest` | The Video Studio's ~20-knob builder. |
 | `apps/web/src/components/editor/useEditorGeneration.js` | `buildBasePayload` | The timeline editor's shared video payload. |
 | `apps/web/src/screens/EditorScreen.jsx` | `extendSelectedClip` | Timeline extend. |
 | `apps/web/src/screens/EditorScreen.jsx` | `replaceSelectedItem` | Timeline replace. |
@@ -848,6 +890,8 @@ of scope" different states:
 | File | Function | Why it is deferred |
 | --- | --- | --- |
 | `apps/web/src/training/trainingConfig.js` | `trainingConfigSnapshot` | Permanently exempt: trainer hyperparameters are a different namespace, and no training write seam embeds. |
+| `apps/web/src/pageJobState.js` | `shellPayload` | Permanently exempt: read-only in-memory UI shell summary trimming a received job snapshot to `{ advanced: { timelineAction } }`; never submits a job or feeds an embedding write seam. |
+| `apps/web/src/screens/imageStudio/useImageRefMods.js` | `useImageRefMods` | Permanently exempt: the draft Image Studio sends to the RefMod composition preview, `{ advanced: { scheduler } }`; the route queues nothing and feeds no embedding write seam. |
 
 <!-- END PINNED: deferred-builders -->
 
@@ -883,10 +927,11 @@ deferred.
 
 | File | Function | What it does about the chunk |
 | --- | --- | --- |
-| `crates/sceneworks-worker/src/image_jobs.rs` | `write_image_asset` | Embeds — the one funnel every generated image is written through, for both `/image/jobs` and `/image/interleave/jobs`. |
+| `crates/sceneworks-worker/src/image_jobs.rs` | `write_image_asset_staged` | Embeds — the one funnel every generated image is written through, for both `/image/jobs` and `/image/interleave/jobs`. |
 | `crates/sceneworks-worker/src/image_jobs/moss.rs` | `write_moss_tensor_companion` | Embeds — writes the bounded portable workflow companion for each MOSS sampled-latent output. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `upscaled_workflow_share` | Embeds — the inline-upscale sub-step's envelope: the generation payload with the applied pass overlaid. |
-| `crates/sceneworks-worker/src/image_jobs.rs` | `write_upscaled_asset` | Embeds — the inline-upscaled variant's own PNG. |
+| `crates/sceneworks-worker/src/image_jobs.rs` | `write_upscaled_asset_staged` | Embeds — the inline-upscaled variant's own PNG. |
+| `crates/sceneworks-worker/src/image_jobs.rs` | `attach_render_reports_to_share` | Inert — updates the existing envelope with sanitized PAG, NAG, and low-resolution start facts for this output. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `detail_workflow_share` | Embeds — the standalone detail pass's envelope. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `standalone_upscale_workflow_share` | Embeds — the standalone upscale job's envelope. |
 | `crates/sceneworks-worker/src/image_jobs.rs` | `standalone_restore_workflow_share` | Embeds — the standalone Iris restoration job's envelope (sc-25683). |
@@ -897,6 +942,7 @@ deferred.
 | `crates/sceneworks-worker/src/video_jobs/mod.rs` | `video_workflow_metadata` | Embeds — the funnel every *generated* clip is encoded through, whatever engine or studio produced it. |
 | `crates/sceneworks-worker/src/video_jobs/seedvr2.rs` | `seedvr2_workflow_metadata` | Embeds — the SeedVR2 video upscale's own clip. macOS + candle-gated; the scan is textual, so it is read on every platform. |
 | `crates/sceneworks-worker/src/segment_jobs.rs` | `run_image_segment_job` | Declines — a smart-select mask has no generation recipe to replay, and is grayscale. |
+| `crates/sceneworks-worker/src/dlss5_jobs.rs` | `run_image_dlss5_job_using` | Declines — an Image Editor DLSS 5 layer is a pass over whatever the document showed, so there is no generation recipe to replay. The editor records the edit and its settings on the image it saves. |
 
 <!-- END PINNED: write-seams -->
 
@@ -960,14 +1006,13 @@ what is left.
 
 The back-check that every `ADVANCED_BUILDERS` entry is named by some embedding seam means the two
 halves of a new lane cannot be split across two PRs: classifying the ~15 video keys on their own
-would leave `videoStudio/useVideoSubmission.js::submit` registered with no seam behind it, which fails. Move the
+would leave `videoStudio/useVideoSubmission.js::buildRequest` registered with no seam behind it, which fails. Move the
 builder up and add the `WORKFLOW_WRITE_SEAMS` entry in the same change.
 
-And `a_seam_that_embeds_for_a_deferred_builder_fails_the_build` hard-codes `videoStudio/useVideoSubmission.js::submit`
-as its deferred example, so promoting that builder turns that mutation proof into a "did not panic
-as expected" failure. Re-point it at whatever is still deferred; the proof is that *some* deferred
-builder is refused, not that one particular one is. Both surprises are loud rather than silent,
-which is why they are documented rather than designed away.
+The deferred-builder mutation proof now points at `training/trainingConfig.js::trainingConfigSnapshot`.
+If that builder is promoted, re-point the proof at a remaining deferred builder. The proof is that
+*some* deferred builder is refused, not that one particular one is. Both surprises are loud rather
+than silent, which is why they are documented rather than designed away.
 
 ## The setting
 
@@ -1100,6 +1145,7 @@ code does not have fails, and a thing the code has that is not a row here fails 
 | `identity` | The constants themselves. |
 | `envelope-fields` | The serialized field paths of a fully-populated envelope. |
 | `advanced-shared` / `advanced-withheld` | `ADVANCED_KEY_RULES`, key and disposition, plus the `Shape` column. |
+| `advanced-retired` | The `ADVANCED_KEY_RULES` entries tagged `Retired`, each of which must be withheld. |
 | `input-kinds` | `INPUT_KINDS`. |
 | `omitted-fields` | `OMITTED_FIELDS`. |
 | `ceilings` | Observed behaviour for the collection and string bounds — the largest input that survives, the smallest that does not, and whether the overflow **truncates** or **drops**, which is read out of the last column rather than assumed — and the constants for the envelope and PNG ceilings. |
@@ -1127,7 +1173,7 @@ Three claims outside a pinned block are checked too, because each had a way to d
   stopped having;
 - the pose **coordinate arrays** the callout-adjacent bullet and the `poses` row name are asserted
   to be exactly `POSE_FIELDS`;
-- the number of prose fields the callout says it lists ("These ten fields") is asserted against the
+- the number of prose fields the callout says it lists ("These eleven fields") is asserted against the
   row count of the table under it.
 
 What is **not** machine-checked is the prose in the right-hand "what it is" columns and the narrative
@@ -1142,3 +1188,38 @@ Advanced MOSS edit inputs use project-owned `tensor` assets imported through the
 `positive.values` and optional `positive.mask` carry [B,S,4096] FP32 and binary [B,S]. Negative embeddings follow the same shapes and match B; `negativePrompts` is mutually exclusive and has one string per row. Positive tensors replace both prompt carriers. Nonempty broadcast negative text cannot accompany supplied negative inputs; the native negative-batch request carries no broadcast value. `noise` is exact FP32 [B×count,128,H/16,W/16]; it yields nullable seed `null`, never a generated replacement seed. No separate input-latents or strength/dtype/quantization control is exposed. Context and positive training shift remain native scalar controls, distinct from schedule shift.
 
 Latent outputs are real FP32 NPY artifacts, one [1,128,H/16,W/16] file per ordered sample, without a preview. The full authored input batch/count remains in every recipe; the original sample ordinal and native batch shape are provenance. A bounded `.sceneworks-workflow.json` companion uses this same WorkflowShare envelope and inspect/resolution reducer. Asset metadata/API/MCP links bind the NPY and companion; it never appends a trailer to NPY. Same-library replay uses authorized original tensors. Portable replay retains identities and shape requirements, requires exact reacquisition, and never treats stale execution receipts as inputs.
+
+
+## Options carrier compatibility (SW-7037)
+
+The writer keeps outer `schemaVersion: 1` for content the released v1 reader can
+express. Active `advanced.lowResStart` uses outer version 2 and the frozen SGA
+params `{version:1,k,scale}` (positive integer k, scale 0.25–0.9). The reader
+accepts both outer versions, rejects unknown nested versions/fields and unrecognized
+v2 advanced settings, and refuses
+an active low-res recipe mislabeled v1. Route support and `k < executed steps`
+remain submission checks; portable import explicitly reports this build's
+missing low-res control. The pinned actual v1 reader test demonstrates its
+version refusal rather than assuming an old reader understands new content.
+
+ENG-16 (SW-7048) registers `advanced.chainedDenoisePasses` with frozen nested
+schema `{version:1,passes:[...]}` (decimal-string `u64` explicit seeds) and
+v2 share classification. Active `advanced.chainedDenoisePasses` emits outer
+`schemaVersion: 2`; absent recipes remain outer `schemaVersion: 1`. The reader
+rejects unknown nested versions/fields and active chained-pass recipes
+mislabeled v1; portable import revalidates route availability and records
+`advanced.chainedDenoisePasses` in `omitted` if unsupported locally.
+
+Local carriers use optional `optionsSchemaVersion` (current version 1), separate
+from existing film/training/share schema numbers. Absent means the historical
+unversioned shape. Upgrading copies values, retains original alias spellings, adds canonical aliases
+only when authored, never resolves defaults, and refuses
+conflicting aliases or future versions. Original files/rows remain intact.
+Telemetry, memoryStrategy and legacy source bindings retain their names and
+values. A new regeneration strips prior machine decisions and chooses fresh
+seeds; portable import still revalidates current availability and discloses
+omissions. Neither operation claims exact replay.
+
+SceneWorks-Art has no executable reader in its current repository; compatibility
+is demonstrated at the published envelope/recipe contract and pinned SceneWorks
+v1 reader, not by claiming an Art runtime test.

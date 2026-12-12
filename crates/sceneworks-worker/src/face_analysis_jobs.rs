@@ -30,9 +30,9 @@ const CANCEL_MESSAGE: &str = "Dataset face analysis canceled by user.";
 // through a registry — the `FaceEmbedder` contract has no gen-core registration).
 // Production loads go through `crate::image_jobs::read_weights`; the tests still load directly.
 #[cfg(all(target_os = "macos", test))]
-use runtime_macos::media::weights::Weights;
+use crate::inference_runtime::mlx::media::weights::Weights;
 #[cfg(target_os = "macos")]
-use runtime_macos::providers::face::FaceAnalysis;
+use crate::inference_runtime::mlx::utilities::face::FaceAnalysis;
 // candle face stack (off-Mac): `runtime_cuda::providers::face::load` builds an `impl FaceEmbedder`; importing the
 // trait brings `analyze` into scope.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -76,7 +76,8 @@ enum CatalogFaceBackend {
 /// Loaded SCRFD stack reused across every record in one catalog-analysis pass.
 #[cfg(native_lane)]
 pub(crate) struct CatalogFaceDetector {
-    backend: CatalogFaceBackend,
+    // Dropped through the device-cleanup gate: never freed against a poisoned device.
+    backend: crate::DeviceOwned<CatalogFaceBackend>,
 }
 
 #[cfg(native_lane)]
@@ -93,17 +94,17 @@ impl CatalogFaceDetector {
             )
             .map_err(|error| WorkerError::Engine(format!("ArcFace weights: {error}")))?;
             let analysis = FaceAnalysis::load(&scrfd, &arcface)
-                .map_err(|error| WorkerError::Engine(format!("face stack load: {error}")))?;
+                .map_err(|error| crate::generation_error("face stack load", error))?;
             Ok(Self {
-                backend: CatalogFaceBackend::Mlx(analysis),
+                backend: crate::DeviceOwned::new(CatalogFaceBackend::Mlx(analysis)),
             })
         }
         #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
         {
-            let analysis = runtime_cuda::providers::face::load(weights_dir)
-                .map_err(|error| WorkerError::Engine(format!("face stack load: {error}")))?;
+            let analysis = crate::inference_runtime::cuda::utilities::face::load(weights_dir)
+                .map_err(|error| crate::generation_error("face stack load", error))?;
             Ok(Self {
-                backend: CatalogFaceBackend::Candle(Box::new(analysis)),
+                backend: crate::DeviceOwned::new(CatalogFaceBackend::Candle(Box::new(analysis))),
             })
         }
     }
@@ -113,13 +114,13 @@ impl CatalogFaceDetector {
         image_path: &Path,
     ) -> WorkerResult<(u32, u32, Vec<CatalogFaceDetection>)> {
         let image = load_face_image(image_path)?;
-        let detections = match &self.backend {
+        let detections = match &*self.backend {
             #[cfg(target_os = "macos")]
             CatalogFaceBackend::Mlx(analysis) => {
                 let (height, width) = (image.height as usize, image.width as usize);
                 analysis
                     .detect(&image.pixels, height, width)
-                    .map_err(|error| WorkerError::Engine(format!("face detect: {error}")))?
+                    .map_err(|error| crate::generation_error("face detect", error))?
                     .into_iter()
                     .map(|face| CatalogFaceDetection {
                         bbox: face.bbox,
@@ -131,7 +132,7 @@ impl CatalogFaceDetector {
             #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
             CatalogFaceBackend::Candle(analysis) => analysis
                 .detect(&image)
-                .map_err(|error| WorkerError::Engine(format!("face detect: {error}")))?
+                .map_err(|error| crate::generation_error("face detect", error))?
                 .into_iter()
                 .map(|face| CatalogFaceDetection {
                     bbox: face.bbox,
@@ -183,14 +184,14 @@ fn largest_face_mlx(
     let (h, w) = (image.height as usize, image.width as usize);
     let dets = analysis
         .detect(&image.pixels, h, w)
-        .map_err(|error| WorkerError::Engine(format!("face detect: {error}")))?;
+        .map_err(|error| crate::generation_error("face detect", error))?;
     // `detect` returns largest-first; embed just `[0]`.
     let Some(det) = dets.first() else {
         return Ok(None);
     };
     let face = analysis
         .embed(&image.pixels, h, w, det)
-        .map_err(|error| WorkerError::Engine(format!("face embed: {error}")))?;
+        .map_err(|error| crate::generation_error("face embed", error))?;
     Ok(Some((face.bbox, face.embedding)))
 }
 
@@ -204,7 +205,7 @@ fn largest_face_candle(
 ) -> WorkerResult<Option<([f32; 4], Vec<f32>)>> {
     let faces = analysis
         .analyze(image)
-        .map_err(|error| WorkerError::Engine(format!("face analyze: {error}")))?;
+        .map_err(|error| crate::generation_error("face analyze", error))?;
     Ok(faces.into_iter().next().map(|f| (f.bbox, f.embedding)))
 }
 
@@ -225,7 +226,9 @@ fn analyze_faces(
     )
     .map_err(|error| WorkerError::Engine(format!("ArcFace weights: {error}")))?;
     let analysis = FaceAnalysis::load(&scrfd, &arcface)
-        .map_err(|error| WorkerError::Engine(format!("face stack load: {error}")))?;
+        .map_err(|error| crate::generation_error("face stack load", error))?;
+    // A typed fault classified mid-run must not let this destructor touch the device.
+    let analysis = crate::DeviceOwned::new(analysis);
     embed_largest_faces(
         &items,
         |image| largest_face_mlx(&analysis, image),
@@ -243,11 +246,13 @@ fn analyze_faces(
     cancel: CancelFlag,
     tx: tokio::sync::mpsc::Sender<usize>,
 ) -> WorkerResult<Vec<FaceAnalysisRecord>> {
-    let analysis = runtime_cuda::providers::face::load(&weights_dir)
-        .map_err(|error| WorkerError::Engine(format!("face stack load: {error}")))?;
+    let analysis = crate::inference_runtime::cuda::utilities::face::load(&weights_dir)
+        .map_err(|error| crate::generation_error("face stack load", error))?;
+    // A typed fault classified mid-run must not let this destructor touch the device.
+    let analysis = crate::DeviceOwned::new(analysis);
     embed_largest_faces(
         &items,
-        |image| largest_face_candle(&analysis, image),
+        |image| largest_face_candle(&*analysis, image),
         &cancel,
         &tx,
     )
@@ -290,6 +295,7 @@ pub(crate) async fn run_dataset_face_analysis_job(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<()> {
     let items = face_analysis_items(settings, &job.payload)?;
     if items.is_empty() {
@@ -318,7 +324,8 @@ pub(crate) async fn run_dataset_face_analysis_job(
 
     // Stage the SCRFD + ArcFace bundle (download-on-first-use; a prior InstantID / kps run leaves it
     // cached). The same dir the candle stack loads, and the dir the MLX path joins the two file names in.
-    let weights_dir = crate::image_jobs::ensure_face_stack_dir(api, settings, job).await?;
+    let weights_dir =
+        crate::image_jobs::ensure_face_stack_dir(api, settings, job, portable_aux).await?;
     update_job(
         api,
         &job.id,
@@ -466,6 +473,7 @@ pub(crate) async fn run_dataset_face_analysis_job(
     _api: &ApiClient,
     _settings: &Settings,
     _job: &JobSnapshot,
+    _portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<()> {
     Err(WorkerError::InvalidPayload(
         "Dataset face analysis (SCRFD + ArcFace) needs the macOS MLX backend or the candle backend \

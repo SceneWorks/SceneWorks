@@ -14,14 +14,36 @@ pub use acceptance_progress::{
     request_acceptance_api_cancel, AcceptanceProgressLedger, AcceptanceProgressObservation,
 };
 
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub use candle_gen_moss_image::test_support::{generation_request, Fixture};
 pub use gen_core;
+
+/// SW-6059: the MiniMax-H3 RefMod conditioning and composition the worker builds for a queued
+/// video job payload (its pinned RefMods read from `project_path`'s library or `data_dir`'s).
+pub fn minimax_h3_ref_mod_engine_parts(
+    data_dir: &std::path::Path,
+    project_path: Option<&std::path::Path>,
+    payload: &JsonObject,
+) -> WorkerResult<(
+    Vec<gen_core::Conditioning>,
+    Option<gen_core::refmod::RefModComposition>,
+)> {
+    let request = sceneworks_core::video_request::VideoRequest::from_payload(payload);
+    crate::video_jobs::minimax_h3_ref_mod_engine_parts(data_dir, project_path, &request)
+}
+/// SW-6062: the H3 video VAE root a claimed `ref_mod_create` / `ref_mod_batch_create` job opens
+/// after this worker's pre-loader source guard has judged its route of the job's portable binding —
+/// the guard `run_utility_job` runs before dispatch. Lets API tests prove that what admission froze
+/// for a RefMod creation is what the worker accepts and loads, with no model and no claim loop.
+pub fn ref_mod_guarded_vae_root(
+    settings: &Settings,
+    job: &JobSnapshot,
+    binding: &sceneworks_core::model_artifacts::portable_binding::PortableJobBinding,
+) -> WorkerResult<std::path::PathBuf> {
+    crate::refmod_jobs::guarded_ref_mod_vae_root(settings, job, binding)
+}
+pub use crate::inference_runtime::test_support::{generation_request, Fixture};
 pub use gen_core_moss_image;
 pub use gen_core_telemetry::host_process_rss_bytes;
 pub use gen_core_testkit::moss_training_probe::{EvaluationManifest, TrainingProbe};
-#[cfg(target_os = "macos")]
-pub use mlx_gen_moss_image::test_support::{generation_request, Fixture};
 
 /// Exact production adapter selection with its source tokens retained for the
 /// full fixture load/generate scope. No parallel path, kind or scale mapper.
@@ -38,9 +60,11 @@ impl PreparedAdapterSelection {
     pub fn ensure_unchanged(&self) -> WorkerResult<()> {
         for pin in &self.pins {
             pin.ensure_unchanged().map_err(|error| {
-                crate::WorkerError::InvalidPayload(format!(
-                    "Prepared adapter source changed: {error}"
-                ))
+                crate::provider_error(error, |error| {
+                    crate::WorkerError::InvalidPayload(format!(
+                        "Prepared adapter source changed: {error}"
+                    ))
+                })
             })?;
         }
         Ok(())
@@ -115,22 +139,122 @@ fn require_acceptance_loopback(settings: &Settings) -> WorkerResult<()> {
     Ok(())
 }
 
+/// The client the acceptance paths hand the dispatcher for downloads: the worker loop's own
+/// streaming client (connect and read timeouts, no total timeout). The API client's control-plane
+/// client caps a whole request, body included, at 30 s, which cuts any weight shard that takes
+/// longer.
+fn acceptance_download_client() -> reqwest::Client {
+    crate::downloads::streaming_download_client()
+}
+
 /// Full production utility dispatcher, including source guard, import/image
 /// routing, terminal reconciliation and metrics. Unit return is NOT success:
 /// callers must read and validate the actual API terminal job snapshot.
-pub async fn run_acceptance_utility_job(settings: &Settings, job: JobSnapshot) {
+pub fn run_acceptance_utility_job(
+    settings: &Settings,
+    job: JobSnapshot,
+    execution_claim_capability: Option<String>,
+) -> impl std::future::Future<Output = ()> + '_ {
+    run_acceptance_utility_job_with_attempt(settings, job, execution_claim_capability, None)
+}
+
+/// Same as [`run_acceptance_utility_job`], forwarding the server-minted
+/// `AttemptClaim` (`attemptId` + `attemptToken`) into the worker's `ACTIVE_ATTEMPT` scope.
+pub async fn run_acceptance_utility_job_with_attempt(
+    settings: &Settings,
+    job: JobSnapshot,
+    execution_claim_capability: Option<String>,
+    attempt: Option<sceneworks_core::attempt_staging::AttemptClaim>,
+) {
+    // Keep the production dispatcher and task-local scopes out of the enclosing
+    // acceptance future layouts. Directly await the same job; no task,
+    // controller or teardown is detached, and the production worker's
+    // dispatch/stack contract is unchanged.
+    Box::pin(async move {
+        let api = ApiClient::new(settings);
+        let downloads = acceptance_download_client();
+        let attempt_ctx = attempt.map(|claim| {
+            crate::generation_lane::staging::AttemptContext::from_claim(
+                Some(claim.attempt_id),
+                Some(claim.attempt_token),
+            )
+        });
+        crate::progress::with_active_attempt(
+            attempt_ctx,
+            crate::progress::with_execution_claim_capability(
+                execution_claim_capability,
+                crate::run_utility_job(
+                    &api,
+                    settings,
+                    &downloads,
+                    job,
+                    None,
+                    gen_core::CancelFlag::new(),
+                ),
+            ),
+        )
+        .await;
+    })
+    .await;
+}
+
+/// Claim one pre-submitted product job through the normal authenticated poll and verify its
+/// exact portable route before entering the same supervised dispatcher as the worker loop.
+pub async fn run_bound_acceptance_job(
+    settings: &Settings,
+    expected_job: &str,
+    verify: impl FnOnce(
+        Option<&sceneworks_core::model_artifacts::portable_binding::PortableRouteBinding>,
+    ) -> Result<(), String>,
+) -> WorkerResult<()> {
+    require_acceptance_loopback(settings)?;
     let api = ApiClient::new(settings);
-    // Keep the production dispatcher out of the enclosing acceptance future
-    // layouts. Directly await the same job; no task, controller or teardown is
-    // detached, and the production worker's dispatch/stack contract is unchanged.
-    Box::pin(crate::run_utility_job(
-        &api,
-        settings,
-        api.http_client(),
-        job,
-        gen_core::CancelFlag::new(),
+    let health = crate::cuda_startup_health(settings).await;
+    let mut heartbeat =
+        crate::IdleHeartbeat::new(std::time::Duration::from_secs(settings.heartbeat_seconds));
+    let claimed = crate::poll_once(&api, settings, &mut heartbeat, &health)
+        .await?
+        .filter(|claimed| claimed.job.id == expected_job)
+        .ok_or_else(|| {
+            crate::WorkerError::InvalidPayload(
+                "worker did not claim the submitted acceptance job".into(),
+            )
+        })?;
+    verify(claimed.portable_model_binding.as_ref()).map_err(crate::WorkerError::InvalidPayload)?;
+    let downloads = acceptance_download_client();
+    Box::pin(crate::run_job_with_shutdown(
+        &api, settings, &downloads, claimed,
     ))
     .await;
+    Ok(())
+}
+
+/// Match the production worker's private terminal-claim scope in direct acceptance runs.
+pub async fn with_acceptance_execution_claim<F: std::future::Future>(
+    capability: Option<String>,
+    future: F,
+) -> F::Output {
+    crate::progress::with_execution_claim_capability(capability, future).await
+}
+
+/// Match the production worker's private terminal-claim AND attempt-credential scopes in direct
+/// acceptance runs (`SW-7059`).
+pub async fn with_acceptance_execution_claim_and_attempt<F: std::future::Future>(
+    capability: Option<String>,
+    attempt: Option<sceneworks_core::attempt_staging::AttemptClaim>,
+    future: F,
+) -> F::Output {
+    let attempt_ctx = attempt.map(|claim| {
+        crate::generation_lane::staging::AttemptContext::from_claim(
+            Some(claim.attempt_id),
+            Some(claim.attempt_token),
+        )
+    });
+    crate::progress::with_active_attempt(
+        attempt_ctx,
+        crate::progress::with_execution_claim_capability(capability, future),
+    )
+    .await
 }
 
 /// Measure the actual unpolled dispatcher and acceptance-wrapper future layouts.
@@ -145,10 +269,12 @@ pub fn acceptance_utility_future_sizes() -> (usize, usize) {
             &'static Settings,
             &'static reqwest::Client,
             JobSnapshot,
-        )| crate::run_utility_job(api, settings, http, job, gen_core::CancelFlag::new()),
+        )| {
+            crate::run_utility_job(api, settings, http, job, None, gen_core::CancelFlag::new())
+        },
     );
     let wrapper = size(|(settings, job): (&'static Settings, JobSnapshot)| {
-        run_acceptance_utility_job(settings, job)
+        run_acceptance_utility_job(settings, job, None)
     });
     (dispatcher, wrapper)
 }
@@ -222,6 +348,7 @@ pub async fn run_training_execution_observing_request(
         settings,
         job,
         plan,
+        crate::admission::training::TrainingExecutionAdmission::default(),
         load_trainer,
         std::sync::Arc::new(crate::iris_dist::CurrentExeLauncher),
         observe_request,
@@ -244,7 +371,11 @@ pub fn moss_generation_acceptance_device(settings: &Settings) -> WorkerResult<se
     };
     moss_acceptance_device(bytes, fraction)
         .map(|(metadata, _device)| metadata)
-        .map_err(|error| crate::WorkerError::InvalidPayload(error.to_string()))
+        .map_err(|error| {
+            crate::provider_error(error, |error| {
+                crate::WorkerError::InvalidPayload(error.to_string())
+            })
+        })
 }
 
 #[cfg(target_os = "macos")]
@@ -259,19 +390,20 @@ fn moss_acceptance_device(
             "MLX acceptance requires Apple Silicon".into(),
         ));
     }
-    let device = mlx_rs::Device::try_default().map_err(|error| unsupported(&error))?;
+    let device = crate::inference_runtime::mlx::Device::try_default()
+        .map_err(|error| unsupported(&error))?;
     if !matches!(
         device.get_type().map_err(|error| unsupported(&error))?,
-        mlx_rs::DeviceType::Gpu
+        crate::inference_runtime::mlx::DeviceType::Gpu
     ) {
         return Err(gen_core::Error::Unsupported(
             "MLX acceptance refuses a CPU default device".into(),
         ));
     }
-    let stream = mlx_rs::Stream::task_local_or_default()
+    let stream = crate::inference_runtime::mlx::Stream::task_local_or_default()
         .get_index()
         .map_err(|error| unsupported(&error))?;
-    let gpu_stream = mlx_rs::Stream::gpu()
+    let gpu_stream = crate::inference_runtime::mlx::Stream::gpu()
         .get_index()
         .map_err(|error| unsupported(&error))?;
     if stream != gpu_stream {
@@ -313,10 +445,14 @@ fn moss_acceptance_device(
 fn moss_acceptance_device(
     memory_limit_bytes: Option<u64>,
     memory_limit_fraction: Option<f32>,
-) -> gen_core::Result<(serde_json::Value, candle_gen::candle_core::Device)> {
+) -> gen_core::Result<(
+    serde_json::Value,
+    crate::inference_runtime::cuda::media::candle_core::Device,
+)> {
     let unsupported =
         |error: &dyn std::fmt::Display| gen_core::Error::Unsupported(error.to_string());
-    let device = candle_gen::default_device().map_err(|error| unsupported(&error))?;
+    let device = crate::inference_runtime::cuda::media::default_device()
+        .map_err(|error| unsupported(&error))?;
     if !device.is_cuda() {
         return Err(gen_core::Error::Unsupported(
             "Candle acceptance refuses a CPU/non-CUDA allocator device".into(),
@@ -400,8 +536,9 @@ pub fn real_moss_trainer_with_probe(
             request.config.memory_limit_bytes,
             request.config.memory_limit_fraction,
         )?;
-        let mut trainer = mlx_gen_moss_image::training::MossImageTrainer::load(variant, spec)
-            .map_err(|error| unsupported(&error))?;
+        let mut trainer =
+            crate::inference_runtime::mlx::test_support::MossImageTrainer::load(variant, spec)
+                .map_err(|error| unsupported(&error))?;
         trainer.set_test_probe(Some(probe));
         let plan = trainer
             .test_memory_plan(request)
@@ -419,10 +556,11 @@ pub fn real_moss_trainer_with_probe(
             request.config.memory_limit_bytes,
             request.config.memory_limit_fraction,
         )?;
-        let mut trainer = candle_gen_moss_image::training::MossImageTrainer::load_on_device(
-            variant, spec, device,
-        )
-        .map_err(|error| unsupported(&error))?;
+        let mut trainer =
+            crate::inference_runtime::cuda::test_support::MossImageTrainer::load_on_device(
+                variant, spec, device,
+            )
+            .map_err(|error| unsupported(&error))?;
         trainer.set_test_probe(Some(probe));
         let plan = trainer
             .test_memory_plan(request)

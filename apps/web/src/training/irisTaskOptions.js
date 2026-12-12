@@ -31,12 +31,14 @@ export const IRIS_TASK_SPECS = Object.freeze({
     gradient_weight: atLeastZero("Gradient loss weight"),
     low_percentile: percentile("Low percentile"),
     high_percentile: percentile("High percentile"),
-    clip_target: { kind: "bool", label: "Clip the target to the percentiles" },
+    clip_target: { kind: "bool", engineDefault: false, label: "Clip the target to the percentiles" },
     loss_reduction: choice("Loss reduction", "valid_pixels", "per_image"),
     invalid_examples: choice("Invalid examples", "reject", "skip"),
     min_valid_pixels: { kind: "int", min: 2, label: "Minimum valid pixels" },
     reducer_init: choice("Depth head init", "torch_default", "channel_mean"),
     ...pick([...SHARED, "muon_momentum", "muon_nesterov", "muon_adjust_lr", "auto_lr", "base_batch_size", "override_lr_on_resume", "preview_weights", "export_weights"]),
+    // Depth trains without an EMA unless asked.
+    ema_enabled: { ...IRIS_OPTION_SPECS.ema_enabled, engineDefault: false },
     preview_items: { kind: "int", min: 0, label: "Preview items" },
   }),
   restoration: Object.freeze({
@@ -53,7 +55,12 @@ export const IRIS_TASK_SPECS = Object.freeze({
     init: choice("Start from", "export", "parent"),
     lora_init: choice("Adapter init", "gaussian", "kaiming"),
     ...pick([...SHARED, "preview_weights", "export_weights", "export_dtype"]),
-    degradation: { kind: "json", label: "Synthetic degradation overrides" },
+    degradation: {
+      kind: "json",
+      label: "Synthetic degradation overrides",
+      // The trainer always scales the degraded image back to the clean size (SW-7507).
+      refuse: (value) => (value.resize_back === false ? "Synthetic degradation overrides: resize_back must stay true" : null),
+    },
   }),
 });
 
@@ -68,6 +75,7 @@ function taskRun(objective, configDraft = {}) {
     emaOn: objective === "depth" ? bag.ema_enabled === true : bag.ema_enabled !== false,
     resuming: Boolean(asText(configDraft.resumeFromJobId).trim()),
     full: !["lora", "lokr"].includes(asText(configDraft.networkType).trim().toLowerCase()),
+    lora: asText(configDraft.networkType).trim().toLowerCase() === "lora",
     parent: asText(configDraft.depthInit).trim() === "parent",
     muon: asText(configDraft.optimizer).trim().toLowerCase() === "muon",
     autoLr: !["", "none"].includes(asText(bag.auto_lr).trim()),
@@ -81,7 +89,8 @@ export function irisTaskOptionInPlay(objective, key, configDraft) {
     case "reducer_init":
       return run.parent;
     case "lora_init":
-      return !run.full;
+      // Both trainers initialize only LoRA factors from it; a LoKr adapter ignores it.
+      return run.lora;
     case "ema_decay":
       return run.emaOn;
     case "muon_momentum":

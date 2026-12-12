@@ -1,0 +1,328 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SupraLabs/Supra2-IMG",
+        "resolvedRevision": "10dec6e4b4b5d1c44fd1d7d3fe5e50137333da5b",
+        "variant": "bf16"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "supra2-mlx-v1",
+      "capturedAt": "2026-12-09T08:10:05Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:supra2-img-resident",
+        "blockers": [
+          "the pinned Supra2-IMG MLX crate exposes no calibration fault-injection site and opens no memory-strategy request scope, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 1189937116
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 1557296684
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 1606893192
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 4276945936
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 9336651004
+          },
+          {
+            "name": "bundleConvertedInChildProcess",
+            "unit": "count",
+            "value": 0
+          },
+          {
+            "name": "bundleConvertWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 0
+          },
+          {
+            "name": "loadWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 5497
+          },
+          {
+            "name": "conditioningWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 41
+          },
+          {
+            "name": "denoiseWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 305
+          },
+          {
+            "name": "decodeWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 74
+          },
+          {
+            "name": "count1RenderWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 421
+          },
+          {
+            "name": "count1WarmRenderWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 384
+          },
+          {
+            "name": "productMaxCount",
+            "unit": "count",
+            "value": 8
+          },
+          {
+            "name": "productMaxCountActivePeak",
+            "unit": "bytes",
+            "value": 4283359248
+          },
+          {
+            "name": "productMaxCountAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 10693400828
+          },
+          {
+            "name": "productMaxCountRenderWallMilliseconds",
+            "unit": "milliseconds",
+            "value": 1770
+          },
+          {
+            "name": "productMaxCountFirstImageMaxErrorPer255",
+            "unit": "count",
+            "value": 1
+          },
+          {
+            "name": "productMaxCountFirstImageMeanErrorPer255",
+            "unit": "count",
+            "value": 0
+          },
+          {
+            "name": "productMaxCountFirstImageRmsErrorPer255",
+            "unit": "count",
+            "value": 0
+          },
+          {
+            "name": "lifecycleCleanWarmPeak",
+            "unit": "bytes",
+            "value": 4276945936
+          },
+          {
+            "name": "lifecycleCleanPostCleanupActive",
+            "unit": "bytes",
+            "value": 1189937116
+          },
+          {
+            "name": "lifecycleCleanPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "lifecycleCleanupTolerance",
+            "unit": "bytes",
+            "value": 85538918
+          },
+          {
+            "name": "lifecycleWarmRepeatPeak",
+            "unit": "bytes",
+            "value": 4276945936
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupActive",
+            "unit": "bytes",
+            "value": 1189937116
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 192
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 69
+          },
+          {
+            "name": "admittedGeometryWidth",
+            "unit": "count",
+            "value": 256
+          },
+          {
+            "name": "admittedGeometryHeight",
+            "unit": "count",
+            "value": 256
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "supra2-img-mlx-bf16-256-seed0-step50",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-f8e3f9c5666071a6afaf",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SupraLabs/Supra2-IMG@10dec6e4b4b5d1c44fd1d7d3fe5e50137333da5b:bf16",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-b36c9f40205e407dccda",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 1557296684,
+          "allocatorBytes": 2045567768,
+          "reclaimableBytes": 488271084
+        },
+        "decode": {
+          "activeBytes": 4276945936,
+          "allocatorBytes": 9336651004,
+          "reclaimableBytes": 5059705068
+        },
+        "denoise": {
+          "activeBytes": 1606893192,
+          "allocatorBytes": 2133619572,
+          "reclaimableBytes": 526726380
+        },
+        "overall": {
+          "activeBytes": 4276945936,
+          "allocatorBytes": 9336651004,
+          "reclaimableBytes": 5059705068
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 2214592512,
+        "decode": 9865003008,
+        "denoise": 2281701376,
+        "overall": 9865003008
+      },
+      "quality": {
+        "contract": "identical artifact, request, geometry, tier, and loaded model; cold measured run versus warm unscoped repeats",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "a11fa0d2c295e5e2c898d285e326aee8250ada71f18b3dcf49b80bd36c2dd797",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:c140d6c0475d576a6cd71875d42bccba5f34c72db0e0c4c1872d4e3818e6f43e",
+          "revision": "4caa0d9d06ea024374ad13d044e3599662321215"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 9865003008,
+          "name": "exact_fit",
+          "predictedBytes": 9865003008,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "the pinned Supra2-IMG MLX crate exposes no calibration fault-injection site and opens no memory-strategy request scope, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "the pinned Supra2-IMG MLX crate exposes no calibration fault-injection site and opens no memory-strategy request scope, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "the pinned Supra2-IMG MLX crate exposes no calibration fault-injection site and opens no memory-strategy request scope, so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the supra2_img resident path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 256,
+          "width": 256
+        },
+        "mode": "text_to_image",
+        "modelId": "supra2_img",
+        "overlay": "none",
+        "provider": "supra2_img",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

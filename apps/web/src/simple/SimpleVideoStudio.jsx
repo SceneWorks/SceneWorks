@@ -1,8 +1,20 @@
+import { SourcePrecisionField } from "../components/generationStudio.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icons.jsx";
 import { useAppContext } from "../context/AppContext.js";
-import { videoModelServesMode } from "../modelEligibility.js";
-import { WAN_MOE_PAIRED_LORA_MODEL_IDS } from "../constants.js";
+import { PromptBuilderButton } from "../screens/promptBuilder/PromptBuilderButton.jsx";
+import { applyBuiltPrompt } from "../screens/promptBuilder/returnPrompt.js";
+import {
+  promptBuilderSupportsModel,
+  usePromptBuilderLaunch,
+  usePromptBuilderReturn,
+  usePromptBuilderStudioLaunch,
+} from "../screens/promptBuilder/usePromptBuilderLaunch.js";
+import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { isPromptBatchResult, portableBatchRefusal, promptBatchLaunch, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
+import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
+import { videoModelServesMode, wanPairedLoraAvailable } from "../modelEligibility.js";
 import { buildSimpleVideoRequest } from "./simpleJobs.js";
 import { describeResolution, resolutionSummary } from "./aspect.js";
 import { preferredDuration, preferredVideoResolution } from "../studioDefaults.js";
@@ -26,6 +38,26 @@ import {
   jobIsRunning,
   newestLocalJob,
 } from "./studioParts.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { simpleVideoHelp } from "./simpleVideo.help.js";
+import { SIMPLE_VIDEO_OPTION_REGISTRY } from "../optionPanels/simpleSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
+
+// The open sheet's help report (SW-7500). A sheet mounts it while open, so the report lasts
+// exactly as long as the sheet.
+function SheetHelpReport({ sheet }) {
+  useHelpSubView(simpleVideoHelp, { sheet });
+  return null;
+}
+
+// The settings row's two sheets: Size & aspect carries a title, the model picker does not.
+function VideoSheetSelect(props) {
+  return <SheetSelect {...props} report={<SheetHelpReport sheet={props.title === "Size & aspect" ? "size" : "model"} />} />;
+}
+
+const SIMPLE_VIDEO_COMPONENTS = Object.freeze({ Chips, SheetSelect: VideoSheetSelect });
 
 // Simple Video Studio (design handoff): the Image pattern with Duration in place of
 // Variations, one full-width reference-image tile, and a single 16:9 result.
@@ -50,10 +82,15 @@ export function SimpleVideoStudio() {
     rememberLocalGenerationJob,
     videoLocalJobs = [],
     assets = [],
+    assetCatalogComplete = true,
     recentImageAssets = [],
     loras = [],
     jobs = [],
     activeProject,
+    backgroundVideoBatch,
+    openPromptBuilder,
+    releasePromptBuilder,
+    studioLaunch,
   } = useAppContext();
   const { openSheet, closeSheet, openGuide, toast } = useSimpleUi();
   const refine = useSimpleRefine("video");
@@ -69,6 +106,8 @@ export function SimpleVideoStudio() {
   const [lastFrameAssetId, setLastFrameAssetId] = useStudioState("video", "lastFrameAssetId", null);
   const [refineOpen, setRefineOpen] = useStudioState("video", "refineOpen", false);
   const [submitting, setSubmitting] = useState(false);
+  // The help icon opens the open Refine panel's section, else the mode tab's (SW-7500).
+  useHelpSubView(simpleVideoHelp, { panel: refineOpen ? "refine" : null, mode });
 
   const models = useMemo(
     () => videoModels.filter((entry) => videoModelServesMode(entry, mode, macCapabilities)),
@@ -84,6 +123,31 @@ export function SimpleVideoStudio() {
       setModel(models[0].id);
     }
   }, [models, model, setModel]);
+
+  // SW-7473: the full-window Prompt Builder writes into this prompt box — see the same block in
+  // SimpleImageStudio. Simple Video has no negative prompt box, so a result's negative phrases are
+  // not used here. SW-7479: a Batch Roulette list runs as a batch through the same background video
+  // batch as the Advanced studio (`promptBatch`, below); Generate saves no prompt batch.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
+  const applyPromptBuilderResult = (result) => {
+    if (isPromptBatchResult(result)) return promptBatch.queue(result);
+    const { prompt: built, format, mode: returnMode } = result;
+    setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
+  };
+  const onPromptBuilderReturn = usePromptBuilderReturn(applyPromptBuilderResult);
+  const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
+    ? () => launchPromptBuilder({
+      studio: "video",
+      studioLabel: "Video Studio",
+      model: selectedModel,
+      onReturn: onPromptBuilderReturn,
+      ...promptBatchLaunch(portableBatchRefusal(portableFeedback)),
+    })
+    : null;
+  usePromptBuilderStudioLaunch(studioLaunch, "video", ({ model: launchModel, result }) => {
+    if (launchModel) setModel(launchModel);
+    applyPromptBuilderResult(result);
+  });
 
   const resolutions = selectedModel?.limits?.resolutions?.length
     ? selectedModel.limits.resolutions
@@ -133,21 +197,24 @@ export function SimpleVideoStudio() {
   // stays submittable with a reference that no longer exists. Guarded on a LOADED catalog.
   const restoredSourceValidated = useRef(false);
   useEffect(() => {
-    if (restoredSourceValidated.current || !assets.length) {
+    // ...and on the WHOLE catalog: a Library slice still being widened would drop a restored
+    // Character Studio source as missing.
+    if (restoredSourceValidated.current || !assets.length || !assetCatalogComplete) {
       return;
     }
     restoredSourceValidated.current = true;
     setSourceAssetId((current) =>
       current && !assets.some((asset) => asset.id === current) ? null : current,
     );
-  }, [assets, setSourceAssetId]);
+  }, [assetCatalogComplete, assets, setSourceAssetId]);
 
   // User-picked LoRAs (epic 15404) — same hook, same eligibility and cap as the Image studio;
   // the video lane just has no auto-applied managed LoRA to exclude.
-  const lora = useSimpleLoras({ loras, selectedModel, jobs, scope: "video" });
+  const lora = useSimpleLoras({ loras, selectedModel, jobs, scope: "video", mode });
   const openLoraPicker = () =>
     openSheet({
       title: "Add LoRA",
+      report: <SheetHelpReport sheet="lora" />,
       body: (
         <SimpleLoraSheet
           atLimit={lora.atLimit}
@@ -157,20 +224,45 @@ export function SimpleVideoStudio() {
             closeSheet();
           }}
           onImportQueued={lora.noteImportJob}
-          selectedModel={selectedModel}
+          selectedModel={lora.loraModel}
         />
       ),
     });
 
   const latestJob = newestLocalJob(videoLocalJobs);
   const busy = submitting || jobIsRunning(latestJob);
+  const promptless = selectedModel?.promptless === true;
   const supportsLastFrame = selectedModel?.supportsLastOnlyImageToVideo === true && mode === "image_to_video";
   const needsSource = mode === "image_to_video" && !sourceAssetId && !(supportsLastFrame && lastFrameAssetId);
   const canGenerate =
-    Boolean(prompt.trim()) && Boolean(model) && Boolean(resolution) && !busy && !needsSource;
+    (promptless || Boolean(prompt.trim())) && Boolean(model) && Boolean(resolution) && !busy && !needsSource;
+  const portableDraft = buildSimpleVideoRequest({
+    prompt: prompt.trim(), mode, model, resolution, duration, styleId,
+    sourceAssetId, lastFrameAssetId, selectedModel, loras: lora.serializedLoras,
+  });
+  const portableFeedback = usePortableFeedback("video", portableDraft, selectedModel, Boolean(selectedModel && (promptless || prompt.trim())));
+  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  // SW-7479 (E18): one video job per Batch Roulette prompt, with this studio's model, size, duration,
+  // style, reference frames and LoRAs. The same gates as Generate, short of the prompt box.
+  const promptBatch = usePromptBatchRun({
+    controller: backgroundVideoBatch,
+    activeProject,
+    settledKey: model,
+    portable: portableFeedback,
+    prepare: ({ prompts }) => {
+      if (!model || !resolution) return { error: "choose a model and a size first." };
+      if (needsSource) return { error: "attach a start frame to render Image → Video clips." };
+      const requests = prompts.map((entry) => buildSimpleVideoRequest({
+        prompt: entry.prompt.trim(), mode, model, resolution, duration, styleId,
+        sourceAssetId, lastFrameAssetId, selectedModel, loras: lora.serializedLoras,
+      }));
+      if (requests.some((request) => !request)) return { error: "that resolution isn’t valid." };
+      return { requests, renders: requests.length, createJob: createVideoJob, fallbackError: "Could not enqueue video job.", kind: "video" };
+    },
+  });
 
   async function generate() {
-    if (!canGenerate) {
+    if (!canGenerate || portableFeedbackBlocks(portableFeedback)) {
       return;
     }
     if (!activeProject) {
@@ -179,18 +271,7 @@ export function SimpleVideoStudio() {
     }
     setSubmitting(true);
     try {
-      const request = buildSimpleVideoRequest({
-        prompt: prompt.trim(),
-        mode,
-        model,
-        resolution,
-        duration,
-        styleId,
-        sourceAssetId,
-        lastFrameAssetId,
-        selectedModel,
-        loras: lora.serializedLoras,
-      });
+      const request = portableDraft;
       if (!request) {
         toast("That resolution isn’t valid");
         return;
@@ -217,6 +298,121 @@ export function SimpleVideoStudio() {
   }
 
   const resolutionText = resolution ? resolutionSummary(resolution) : "—";
+  const optionContext = buildOptionContext({
+    operation: mode,
+    model: selectedModel ?? { type: "video" },
+  });
+
+  const settingsRowItems = [
+    {
+      id: "video.model",
+      skipPredicate: true,
+      binding: {
+        renderer: "sheetSelect",
+        onChange: setModel,
+        options: models.map((entry) => ({
+          value: entry.id,
+          label: entry.name ?? entry.id,
+          active: entry.id === model,
+        })),
+        value: selectedModel?.name ?? selectedModel?.id ?? "No video model installed",
+      },
+    },
+    {
+      key: "video-model-meta",
+      render: () => (
+        <>
+          {/* Licence-required attribution (sc-17227 §IV.2, sc-17161). Simple is an alternative
+              shell, not a subset view, so a licence obligation discharged only in Advanced would
+              be undischarged for every Simple user. */}
+          {models.length ? null : (
+            <HelpLink anchor="video-studio-needs-a-video-model" topic="video-studio">How to add a video model</HelpLink>
+          )}
+          <ModelAttribution model={selectedModel} />
+          {/* sc-17162 — the model's own `ui.description`, which until now rendered ONLY on the
+              advanced Models screen. For MiniMax-H3 that string is the withheld-component
+              disclosure (not the hosted Hailuo product, 2K unreachable, dense attention ⇒ a ~2
+              hour render at full canvas), so a Simple user picked the model on its name alone.
+              Below the attribution, which is a licence obligation and outranks it. */}
+          <ModelDescription model={selectedModel} />
+          <SourcePrecisionField model={selectedModel} className="su-field" labelClassName="su-field-label" />
+        </>
+      ),
+    },
+    {
+      id: "advanced.resolution",
+      skipPredicate: true,
+      binding: {
+        renderer: "sheetSelect",
+        kind: "grid",
+        title: "Size & aspect",
+        onChange: setResolution,
+        options: resolutions.map((option) => ({
+          value: option,
+          ...describeResolution(option),
+          active: option === resolution,
+        })),
+        value: resolutionText,
+      },
+    },
+  ];
+
+  const settingsBarItems = [
+    {
+      key: "settings-row",
+      render: () => (
+        <GeneratedOptionPanel
+          className="su-settings-row"
+          components={SIMPLE_VIDEO_COMPONENTS}
+          context={optionContext}
+          items={settingsRowItems}
+          registry={SIMPLE_VIDEO_OPTION_REGISTRY}
+        />
+      ),
+    },
+    /* Labels are rounded to 2dp; the VALUE stays the model's exact declared number, which
+       the enqueue gate matches against `limits.durations`. MiniMax-H3's rungs are frame
+       counts over 24 and render raw as "5.1667s" / "10.8333s" on a chip. */
+    {
+      id: "video.duration",
+      skipPredicate: true,
+      binding: {
+        renderer: "chips",
+        onChange: setDuration,
+        options: durations.map((value) => ({ value, label: `${formatDurationSeconds(value)}s` })),
+        value: duration,
+        /* sc-17162 — `ui.durationHint` had exactly ONE reader (`VideoStudio.jsx` helper copy), so
+           every Simple user got the duration chips with none of the copy explaining them. Simple is
+           an alternative shell, not a subset view: the same argument that put the licence
+           attribution here applies to a caveat a user needs BEFORE they pick a length. MiniMax-H3's
+           hint is where "15s is refused rather than shortened" and the canvas-dominated cost story
+           are told, and a Simple user who never opens Advanced would otherwise meet the refusal as
+           a failed submit. `Chips` exposes no hint slot, so this is a sibling paragraph rather than
+           a prop. Read off the selected model, so every model with a hint gets one. */
+        after: selectedModel?.ui?.durationHint ? (
+          <p className="su-duration-hint">{selectedModel.ui.durationHint}</p>
+        ) : null,
+      },
+    },
+    {
+      key: "simple-video-loras",
+      render: () => (
+        <SimpleLoraField
+          atLimit={lora.atLimit}
+          availableLoras={lora.availableLoras}
+          effectiveLoraWeight={lora.effectiveLoraWeight}
+          hint={wanPairedLoraAvailable(selectedModel) ? MOE_LORA_HINT : null}
+          onAddKeyword={(keyword) => setPrompt((current) => promptWithKeyword(current, keyword))}
+          onOpenPicker={openLoraPicker}
+          onRemove={lora.removeLora}
+          onWeightChange={lora.setLoraWeight}
+          pendingImports={lora.pendingImports}
+          selectedLoras={lora.selectedLoras}
+          selectedModel={selectedModel}
+        />
+      ),
+    },
+  ];
 
   return (
     <div className="su-screen">
@@ -249,6 +445,9 @@ export function SimpleVideoStudio() {
           {/* Video keeps ONE full-width Reference tile (design), so Refine rides here as a
               pill beside the guide rather than as a second tile. */}
           <span className="su-pill-row">
+            {onOpenPromptBuilder ? (
+              <PromptBuilderButton className="su-pill-btn" iconSize={13} onClick={onOpenPromptBuilder} />
+            ) : null}
             <button
               aria-expanded={refineOpen}
               className={refineOpen ? "su-pill-btn active" : "su-pill-btn"}
@@ -261,7 +460,7 @@ export function SimpleVideoStudio() {
               <Icon.Sparkle size={13} />
               Refine
             </button>
-            <button className="su-pill-btn" onClick={openGuide} type="button">
+            <button className="su-pill-btn" onClick={() => openGuide({ report: <SheetHelpReport sheet="guide" /> })} type="button">
               <Icon.Book size={13} />
               Prompt guide
             </button>
@@ -286,108 +485,58 @@ export function SimpleVideoStudio() {
         ) : null}
       </div>
 
-      <div className="su-tiles su-tiles--single">
-        <ReferenceTile
-          asset={sourceAsset}
-          assets={recentImageAssets}
-          hint={supportsLastFrame ? "Choose a first frame, a last frame, or both" : mode === "image_to_video" ? "Required for Image → Video" : "Optional start frame"}
-          label="Reference image"
-          onChange={setSourceAssetId}
-          required={mode === "image_to_video" && !supportsLastFrame}
-        />
-        {supportsLastFrame ? (
+      {/* Image → Video only (SW-7506): a Text → Video request carries no image, so the tab offers
+          no reference to attach. */}
+      {mode === "image_to_video" ? (
+        <div className="su-tiles su-tiles--single">
           <ReferenceTile
-            asset={assets.find((asset) => asset.id === lastFrameAssetId) ?? null}
+            asset={sourceAsset}
             assets={recentImageAssets}
-            hint="Choose a first frame, a last frame, or both"
-            label="Last frame"
-            onChange={setLastFrameAssetId}
+            hint={supportsLastFrame ? "Choose a first frame, a last frame, or both" : "Required for Image → Video"}
+            label="Reference image"
+            onChange={setSourceAssetId}
+            required={!supportsLastFrame}
           />
-        ) : null}
-      </div>
-
-      <div className="su-settings-bar">
-        <div className="su-settings-row">
-          <SheetSelect
-            label="Model"
-            onSelect={setModel}
-            options={models.map((entry) => ({
-              value: entry.id,
-              label: entry.name ?? entry.id,
-              active: entry.id === model,
-            }))}
-            value={selectedModel?.name ?? selectedModel?.id ?? "No video model installed"}
-          />
-          {/* Licence-required attribution (sc-17227 §IV.2, sc-17161). Simple is an alternative
-              shell, not a subset view, so a licence obligation discharged only in Advanced would
-              be undischarged for every Simple user. */}
-          <ModelAttribution model={selectedModel} />
-          {/* sc-17162 — the model's own `ui.description`, which until now rendered ONLY on the
-              advanced Models screen. For MiniMax-H3 that string is the withheld-component
-              disclosure (not the hosted Hailuo product, 2K unreachable, dense attention ⇒ a ~2
-              hour render at full canvas), so a Simple user picked the model on its name alone.
-              Below the attribution, which is a licence obligation and outranks it. */}
-          <ModelDescription model={selectedModel} />
-          <SheetSelect
-            kind="grid"
-            label="Resolution"
-            onSelect={setResolution}
-            options={resolutions.map((option) => ({
-              value: option,
-              ...describeResolution(option),
-              active: option === resolution,
-            }))}
-            title="Size & aspect"
-            value={resolutionText}
-          />
+          {supportsLastFrame ? (
+            <ReferenceTile
+              asset={assets.find((asset) => asset.id === lastFrameAssetId) ?? null}
+              assets={recentImageAssets}
+              hint="Choose a first frame, a last frame, or both"
+              label="Last frame"
+              onChange={setLastFrameAssetId}
+            />
+          ) : null}
         </div>
-        {/* Labels are rounded to 2dp; the VALUE stays the model's exact declared number, which
-            the enqueue gate matches against `limits.durations`. MiniMax-H3's rungs are frame
-            counts over 24 and render raw as "5.1667s" / "10.8333s" on a chip. */}
-        <Chips
-          label="Duration"
-          onChange={setDuration}
-          options={durations.map((value) => ({ value, label: `${formatDurationSeconds(value)}s` }))}
-          value={duration}
-        />
-        {/* sc-17162 — `ui.durationHint` had exactly ONE reader (`VideoStudio.jsx` helper copy), so
-            every Simple user got the duration chips with none of the copy explaining them. Simple is
-            an alternative shell, not a subset view: the same argument that put the licence
-            attribution here applies to a caveat a user needs BEFORE they pick a length. MiniMax-H3's
-            hint is where "15s is refused rather than shortened" and the canvas-dominated cost story
-            are told, and a Simple user who never opens Advanced would otherwise meet the refusal as
-            a failed submit. `Chips` exposes no hint slot, so this is a sibling paragraph rather than
-            a prop. Read off the selected model, so every model with a hint gets one. */}
-        {selectedModel?.ui?.durationHint ? (
-          <p className="su-duration-hint">{selectedModel.ui.durationHint}</p>
-        ) : null}
-        <SimpleLoraField
-          atLimit={lora.atLimit}
-          availableLoras={lora.availableLoras}
-          effectiveLoraWeight={lora.effectiveLoraWeight}
-          hint={WAN_MOE_PAIRED_LORA_MODEL_IDS.has(selectedModel?.id) ? MOE_LORA_HINT : null}
-          onAddKeyword={(keyword) => setPrompt((current) => promptWithKeyword(current, keyword))}
-          onOpenPicker={openLoraPicker}
-          onRemove={lora.removeLora}
-          onWeightChange={lora.setLoraWeight}
-          pendingImports={lora.pendingImports}
-          selectedLoras={lora.selectedLoras}
-          selectedModel={selectedModel}
-        />
-      </div>
+      ) : null}
+
+      <GeneratedOptionPanel
+        className="su-settings-bar"
+        components={SIMPLE_VIDEO_COMPONENTS}
+        context={optionContext}
+        items={settingsBarItems}
+        registry={SIMPLE_VIDEO_OPTION_REGISTRY}
+      />
 
       <StyleStrip onChange={setStyleId} value={styleId} />
 
       <button
         className={busy ? "su-generate busy" : "su-generate"}
-        disabled={!canGenerate}
+        disabled={!canGenerate || portableFeedbackBlocks(portableFeedback)}
         onClick={generate}
         type="button"
       >
         {busy ? <span aria-hidden="true" className="su-spinner" /> : null}
         {busy ? "Rendering…" : "Generate video"}
       </button>
-      {needsSource ? <p className="su-empty">Attach a start frame to render an Image → Video clip.</p> : null}
+      {portableRefusal ? <p className="su-error" role="alert">{portableRefusal.detail}</p> : null}
+      {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
+      {needsSource ? (
+        <p className="su-empty">
+          Attach a start frame to render an Image → Video clip.{" "}
+          <HelpLink anchor="simple-image--video" topic="video-studio" />
+        </p>
+      ) : null}
+      <PromptBatchStatus batch={promptBatch} noun="videos" />
 
       {/* Live run strip: progress + Cancel + the outcome, right under Generate. */}
       <StudioRunStatus job={latestJob} />

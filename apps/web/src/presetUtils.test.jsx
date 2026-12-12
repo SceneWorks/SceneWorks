@@ -18,6 +18,7 @@ import {
   loraIsInstalled,
   loraLooksLikeImageEditLora,
   loraMatchesModel,
+  loraModelForMode,
   loraWeight,
   normalizeLoraFamily,
   presetMatchesModel,
@@ -158,8 +159,7 @@ describe("loraMatchesModel", () => {
 
   it("fails CLOSED when the API withdrew the model's LoRA advertisement", () => {
     // The API emits this shape for an imported/fine-tuned model no backend lane on this deployment
-    // can serve adapters for — a Mage-Flow full fine-tune (whose native single-file loaders reject
-    // inference adapters), or a model whose active registered provider serves the base assembly but
+    // can serve adapters for — an imported model whose active registered provider serves the base assembly but
     // advertises no adapter format (ComfyUI Qwen-Image). Imported Krea routes adapters on both
     // native backends. Submitting the withdrawn shape 400s, so offering it is a dead-end selection.
     //
@@ -167,8 +167,8 @@ describe("loraMatchesModel", () => {
     // asserted above (`noFamilyModel`), which is why the explicit `supported: false` signal exists.
     // These two cases differ only by that flag, so a regression that drops it is caught here.
     const withdrawnFineTune = {
-      id: "user_mage_flow_finetune",
-      family: "mage-flow",
+      id: "user_unsupported_adapter_model",
+      family: "test-family",
       loraCompatibility: { families: [], supported: false },
     };
     const withdrawn = {
@@ -176,7 +176,7 @@ describe("loraMatchesModel", () => {
       family: "qwen-image",
       loraCompatibility: { families: [], supported: false },
     };
-    expect(loraMatchesModel({ id: "l", family: "mage-flow" }, withdrawnFineTune)).toBe(false);
+    expect(loraMatchesModel({ id: "l", family: "test-family" }, withdrawnFineTune)).toBe(false);
     expect(loraMatchesModel(familylessLora, withdrawnFineTune)).toBe(false);
     expect(loraMatchesModel({ id: "l", family: "qwen-image" }, withdrawn)).toBe(false);
     expect(loraMatchesModel(familylessLora, withdrawn)).toBe(false);
@@ -211,6 +211,42 @@ describe("loraMatchesModel", () => {
     // Multiple declared partitions, and the snake_case alias an inline spec may carry.
     expect(loraMatchesModel({ ...fl2v, modelIds: ["minimax_h3", "minimax_h3_ref"] }, h3Ref)).toBe(true);
     expect(loraMatchesModel({ id: "l", family: "minimax-h3", model_ids: ["minimax_h3_ref"] }, h3)).toBe(false);
+  });
+
+  it("offers an imported H3 finetune the adapters of the partition it declares", () => {
+    // A finetune keeps its own id, so the exact-id gate alone hid every turbo adapter on it. The API
+    // serves `adapterPartitionModels` — the partitions the finetune renders as — and the gate honours it.
+    const finetune = (adapterPartitionModels) => ({
+      id: "my_h3_finetune",
+      family: "minimax-h3",
+      loraCompatibility: { families: ["minimax-h3"] },
+      adapterPartitionModels,
+    });
+    const fl2v = { id: "minimax_h3_turbo_8step", family: "minimax-h3", modelIds: ["minimax_h3"] };
+    const ref2v = { id: "minimax_h3_ref2v_turbo_4step", family: "minimax-h3", modelIds: ["minimax_h3_ref"] };
+    expect(loraMatchesModel(fl2v, finetune(["minimax_h3"]))).toBe(true);
+    expect(loraMatchesModel(ref2v, finetune(["minimax_h3"]))).toBe(false);
+    expect(loraMatchesModel(ref2v, finetune(["minimax_h3_ref"]))).toBe(true);
+    expect(loraMatchesModel(fl2v, finetune(["minimax_h3_ref"]))).toBe(false);
+    expect(loraMatchesModel(fl2v, finetune(["minimax_h3", "minimax_h3_ref"]))).toBe(true);
+    expect(loraMatchesModel(ref2v, finetune(["minimax_h3", "minimax_h3_ref"]))).toBe(true);
+    // Without the served field the finetune keeps exact-id gating.
+    expect(loraMatchesModel(fl2v, finetune(undefined))).toBe(false);
+
+    // A hybrid narrows to the partition the MODE runs, as the API does for the request.
+    const hybrid = finetune(["minimax_h3", "minimax_h3_ref"]);
+    const inReference = loraModelForMode(hybrid, "reference_to_video");
+    const inFirstLast = loraModelForMode(hybrid, "first_last_frame");
+    expect(loraMatchesModel(ref2v, inReference)).toBe(true);
+    expect(loraMatchesModel(fl2v, inReference)).toBe(false);
+    expect(loraMatchesModel(fl2v, inFirstLast)).toBe(true);
+    expect(loraMatchesModel(ref2v, inFirstLast)).toBe(false);
+    // Single-partition rows, stock rows and an absent mode are returned as-is (same identity).
+    const single = finetune(["minimax_h3"]);
+    expect(loraModelForMode(single, "reference_to_video")).toBe(single);
+    expect(loraModelForMode(hybrid, undefined)).toBe(hybrid);
+    const stock = { id: "minimax_h3", family: "minimax-h3" };
+    expect(loraModelForMode(stock, "text_to_video")).toBe(stock);
   });
 
   it("partitions trained LTX-2.3 and LTX-2.5 outputs while preserving the 2.3 Eros sibling", () => {

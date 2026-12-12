@@ -1,0 +1,2490 @@
+{
+  "schemaVersion": 1,
+  "customRenderers": [
+    "phaseEditor",
+    "poseEditor",
+    "layoutEditor",
+    "structuredPrompt",
+    "h3Veda",
+    "mossImage",
+    "mossImageEdit",
+    "mossImageAdvanced",
+    "mossOrdinary",
+    "mossTensor",
+    "promptBatch",
+    "sampleIndex",
+    "numberPair",
+    "yue2Lab",
+    "ideogramCaption",
+    "characterBuilder",
+    "appearanceMenu",
+    "aspectResolution",
+    "chainedDenoisePasses",
+    "h3ImageSampler",
+    "irisRestore",
+    "lossyAttention",
+    "lowResStart",
+    "nag",
+    "pag",
+    "stepCache"
+  ],
+  "audio": [
+    {
+      "id": "audio.script[].text",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "modelField": "audio.supportsMultiSpeaker"
+      },
+      "ui": {
+        "label": "Text",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "audio.script[].speaker",
+      "shape": "text",
+      "appliesWhen": {
+        "modelField": "audio.supportsMultiSpeaker"
+      },
+      "ui": {
+        "label": "Speaker",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "audio.script[].style",
+      "shape": "text",
+      "appliesWhen": {
+        "modelField": "audio.supportsMultiSpeaker"
+      },
+      "ui": {
+        "label": "Style",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "audio.projectId",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "modality": "audio"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Project id",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "audio.projectName",
+      "shape": "text",
+      "appliesWhen": {
+        "modality": "audio"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Project name",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "audio.prompt",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "modality": "audio"
+      },
+      "ui": {
+        "label": "Prompt",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "audio.model",
+      "shape": "text",
+      "default": {
+        "literal": "\"kokoro_82m\""
+      },
+      "appliesWhen": {
+        "modality": "audio"
+      },
+      "ui": {
+        "label": "Model",
+        "renderer": "select",
+        "group": "simpleAudio"
+      }
+    },
+    {
+      "id": "audio.voice",
+      "shape": "text",
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modelField": "audio.voices"
+      },
+      "ui": {
+        "label": "Voice",
+        "renderer": "select",
+        "group": "simpleAudio"
+      }
+    },
+    {
+      "id": "audio.language",
+      "shape": "text",
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modelField": "audio.languages"
+      },
+      "effects": [
+        {
+          "when": "language supplied",
+          "action": "lowercase for generator",
+          "target": "AudioParams.language"
+        }
+      ],
+      "ui": {
+        "label": "Language",
+        "renderer": "select",
+        "group": "audio"
+      }
+    },
+    {
+      "id": "audio.targetDurationSecs",
+      "shape": "number",
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modelField": "audio.maxDurationSecs"
+      },
+      "ui": {
+        "label": "Duration",
+        "renderer": "number",
+        "group": "simpleAudio"
+      }
+    },
+    {
+      "id": "audio.script",
+      "shape": {
+        "list": "SpeechSegmentDto"
+      },
+      "appliesWhen": {
+        "modelField": "audio.supportsMultiSpeaker"
+      },
+      "ui": {
+        "label": "Script",
+        "renderer": "list"
+      }
+    },
+    {
+      "id": "audio.guidance",
+      "shape": "number",
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modelField": "audio.supportsGuidance"
+      },
+      "ui": {
+        "label": "Guidance (CFG)",
+        "renderer": "number",
+        "group": "audioAdvanced",
+        "step": "any",
+        "placeholder": "Model default"
+      }
+    },
+    {
+      "id": "audio.schedulerShift",
+      "shape": "number",
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modelField": "audio.supportsSchedulerShift"
+      },
+      "ui": {
+        "label": "Schedule shift",
+        "renderer": "number",
+        "group": "audioAdvanced",
+        "min": "0",
+        "step": "any"
+      }
+    },
+    {
+      "id": "audio.steps",
+      "shape": "integer",
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modality": "audio"
+      },
+      "ui": {
+        "label": "Steps",
+        "renderer": "number",
+        "group": "audioAdvanced",
+        "min": "1",
+        "step": "1",
+        "placeholder": "Model default"
+      }
+    },
+    {
+      "id": "audio.negativePrompt",
+      "shape": "text",
+      "appliesWhen": {
+        "modelField": "audio.supportsNegativePrompt"
+      },
+      "ui": {
+        "label": "Negative prompt",
+        "renderer": "textarea",
+        "group": "audioAdvanced",
+        "placeholder": "Traits to avoid"
+      }
+    },
+    {
+      "id": "audio.bpm",
+      "shape": "number",
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modality": "audio"
+      },
+      "ui": {
+        "label": "BPM",
+        "renderer": "number",
+        "group": "audio",
+        "min": "1",
+        "step": "1",
+        "placeholder": "Optional"
+      }
+    },
+    {
+      "id": "audio.musicalKey",
+      "shape": "text",
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modality": "audio"
+      },
+      "ui": {
+        "label": "Key",
+        "renderer": "text",
+        "group": "audio",
+        "placeholder": "e.g. C minor"
+      }
+    },
+    {
+      "id": "audio.lyrics",
+      "shape": "text",
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modality": "audio"
+      },
+      "ui": {
+        "label": "Lyrics",
+        "renderer": "textarea",
+        "group": "audio",
+        "placeholder": "Optional — [verse] / [chorus] tags supported; leave empty for instrumental"
+      }
+    },
+    {
+      "id": "audio.sourceAudioAssetId",
+      "shape": "text",
+      "appliesWhen": {
+        "modelField": "audio.editModes"
+      },
+      "ui": {
+        "label": "Source audio asset id",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "audio.editMode",
+      "shape": {
+        "oneOf": "inpaint | repaint | extend | cover"
+      },
+      "appliesWhen": {
+        "modelField": "audio.editModes"
+      },
+      "ui": {
+        "label": "Edit mode",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "audio.editRegionStartSecs",
+      "shape": "number",
+      "default": {
+        "provider": "source clip / edit mode default"
+      },
+      "appliesWhen": {
+        "modelField": "audio.editModes"
+      },
+      "ui": {
+        "label": "Region start (s)",
+        "renderer": "number",
+        "group": "audio",
+        "min": "0",
+        "step": "0.1"
+      }
+    },
+    {
+      "id": "audio.editRegionEndSecs",
+      "shape": "number",
+      "default": {
+        "provider": "source clip / edit mode default"
+      },
+      "appliesWhen": {
+        "modelField": "audio.editModes"
+      },
+      "ui": {
+        "label": "Region end (s)",
+        "renderer": "number",
+        "group": "audio",
+        "min": "0",
+        "step": "0.1",
+        "placeholder": "To clip end"
+      }
+    },
+    {
+      "id": "audio.editStrength",
+      "shape": "number",
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modelField": "audio.editModes"
+      },
+      "ui": {
+        "label": "Edit strength",
+        "renderer": "number",
+        "group": "audio",
+        "min": "0",
+        "max": "1",
+        "step": "0.05",
+        "placeholder": "Model default"
+      }
+    },
+    {
+      "id": "audio.referenceAudioAssetId",
+      "shape": "text",
+      "appliesWhen": {
+        "modality": "audio"
+      },
+      "effects": [
+        {
+          "when": "non-empty reference asset",
+          "action": "route through base TTS then voice conversion",
+          "target": "audio.baseModel"
+        }
+      ],
+      "ui": {
+        "label": "Reference audio asset id",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "audio.baseModel",
+      "shape": "text",
+      "default": {
+        "literal": "\"kokoro_82m\""
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modelContains": [
+                  "audio.conditioning",
+                  "ReferenceAudio"
+                ]
+              },
+              {
+                "modelContains": [
+                  "audio.conditioning",
+                  "VoiceEmbedding"
+                ]
+              }
+            ]
+          },
+          {
+            "not": {
+              "modelField": "audio.supportsSegmentedLyrics"
+            }
+          },
+          {
+            "not": {
+              "modelField": "audio.supportsSymbolicSong"
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "Base model",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "audio.matchStrength",
+      "shape": "number",
+      "default": {
+        "provider": "voice converter posterior temperature; OpenVoice V2 default 0.3"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "any": [
+              {
+                "modelContains": [
+                  "audio.conditioning",
+                  "ReferenceAudio"
+                ]
+              },
+              {
+                "modelContains": [
+                  "audio.conditioning",
+                  "VoiceEmbedding"
+                ]
+              }
+            ]
+          },
+          {
+            "not": {
+              "modelField": "audio.supportsSegmentedLyrics"
+            }
+          },
+          {
+            "not": {
+              "modelField": "audio.supportsSymbolicSong"
+            }
+          }
+        ]
+      },
+      "ui": {
+        "label": "Match strength",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "audio.segments",
+      "shape": "integer",
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modelField": "audio.supportsSegmentedLyrics"
+      },
+      "ui": {
+        "label": "Sections",
+        "renderer": "number",
+        "group": "audio",
+        "min": "1",
+        "max": "100",
+        "step": "1",
+        "placeholder": "2 (default)"
+      }
+    },
+    {
+      "id": "audio.maxNewTokensPerSegment",
+      "shape": "integer",
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modelField": "audio.supportsSegmentedLyrics"
+      },
+      "ui": {
+        "label": "Max tokens per section",
+        "renderer": "number",
+        "group": "audioAdvanced",
+        "min": "1",
+        "max": "16382",
+        "step": "100",
+        "placeholder": "3000 (default)"
+      }
+    },
+    {
+      "id": "audio.repetitionPenalty",
+      "shape": "number",
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modelField": "audio.supportsRepetitionPenalty"
+      },
+      "ui": {
+        "label": "Repetition penalty",
+        "renderer": "number",
+        "group": "audioAdvanced",
+        "min": "0.05",
+        "max": "10",
+        "step": "any",
+        "placeholder": "1.1 (default)"
+      }
+    },
+    {
+      "id": "audio.guidanceEnabled",
+      "shape": "bool",
+      "default": {
+        "inherit": "audio.guidance / provider schedule"
+      },
+      "appliesWhen": {
+        "modelField": "audio.supportsSegmentedLyrics"
+      },
+      "effects": [
+        {
+          "when": "false",
+          "action": "set guidance to 0.0; refuse simultaneous explicit guidance",
+          "target": "GenerationRequest.guidance"
+        }
+      ],
+      "ui": {
+        "label": "Guidance (CFG)",
+        "renderer": "checkbox",
+        "group": "audioAdvanced"
+      }
+    },
+    {
+      "id": "audio.iclMode",
+      "shape": {
+        "oneOf": "single | dual"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "modelField": "audio.supportsSegmentedLyrics"
+          },
+          {
+            "modelContains": [
+              "audio.conditioning",
+              "ReferenceAudio"
+            ]
+          }
+        ]
+      },
+      "effects": [
+        {
+          "when": "single",
+          "action": "require only iclReferenceAssetId",
+          "target": "audio.iclReferenceAssetId"
+        },
+        {
+          "when": "dual",
+          "action": "require vocal and instrumental ids, exclude mixed reference",
+          "target": "audio.iclVocalAssetId + audio.iclInstrumentalAssetId"
+        }
+      ],
+      "ui": {
+        "label": "Icl mode",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "audio.iclReferenceAssetId",
+      "shape": "text",
+      "appliesWhen": {
+        "modelContains": [
+          "audio.conditioning",
+          "ReferenceAudio"
+        ]
+      },
+      "ui": {
+        "label": "Icl reference asset id",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "audio.iclVocalAssetId",
+      "shape": "text",
+      "appliesWhen": {
+        "modelContains": [
+          "audio.conditioning",
+          "ReferenceAudio"
+        ]
+      },
+      "ui": {
+        "label": "Icl vocal asset id",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "audio.iclInstrumentalAssetId",
+      "shape": "text",
+      "appliesWhen": {
+        "modelContains": [
+          "audio.conditioning",
+          "ReferenceAudio"
+        ]
+      },
+      "ui": {
+        "label": "Icl instrumental asset id",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "audio.iclStartSecs",
+      "shape": "number",
+      "default": {
+        "provider": "reference window; absent start 0, absent end uses provider window/clip end"
+      },
+      "appliesWhen": {
+        "modelField": "audio.supportsReferenceRegion"
+      },
+      "ui": {
+        "label": "Icl start secs",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "audio.iclEndSecs",
+      "shape": "number",
+      "default": {
+        "provider": "reference window; absent start 0, absent end uses provider window/clip end"
+      },
+      "appliesWhen": {
+        "modelField": "audio.supportsReferenceRegion"
+      },
+      "ui": {
+        "label": "Icl end secs",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "audio.quantTier",
+      "shape": {
+        "oneOf": "bf16 | q8 | q4"
+      },
+      "default": {
+        "model": "default installed tier, otherwise first installed tier"
+      },
+      "appliesWhen": {
+        "modality": "audio"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Quant tier",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "audio.outputLimiter",
+      "shape": {
+        "oneOf": "clamp | rescale"
+      },
+      "default": {
+        "provider": "selected audio provider default; omission remains absent"
+      },
+      "appliesWhen": {
+        "modelField": "audio.supportsOutputLimiter"
+      },
+      "ui": {
+        "label": "Output limiter",
+        "renderer": "select",
+        "group": "audioAdvanced"
+      }
+    },
+    {
+      "id": "audio.seed",
+      "shape": "integer",
+      "appliesWhen": {
+        "modality": "audio"
+      },
+      "ui": {
+        "label": "Seed",
+        "renderer": "number",
+        "group": "audioAdvanced",
+        "placeholder": "Random"
+      }
+    },
+    {
+      "id": "audio.requestedGpu",
+      "shape": "text",
+      "default": {
+        "literal": "\"auto\""
+      },
+      "appliesWhen": {
+        "modality": "audio"
+      },
+      "effects": [
+        {
+          "when": "explicit device",
+          "action": "route to requested worker/device",
+          "target": "Job.requested_gpu"
+        }
+      ],
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Requested gpu",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "audio.advanced",
+      "shape": {
+        "object": "extension container; leaf options are declared separately"
+      },
+      "default": {
+        "literal": "{}"
+      },
+      "appliesWhen": {
+        "modality": "audio"
+      },
+      "ui": {
+        "label": "Advanced",
+        "renderer": "object"
+      }
+    },
+    {
+      "id": "yue2.kind",
+      "shape": {
+        "oneOf": "create | plan | fromPlan | cover | renderVersion | decode | transcribe"
+      },
+      "default": "required",
+      "appliesWhen": {
+        "family": "yue2"
+      },
+      "effects": [
+        {
+          "when": "plan",
+          "action": "publish score plan without synthesis",
+          "target": "SongParams.plan_only"
+        },
+        {
+          "when": "renderVersion",
+          "action": "regenerate entire recording from immutable score version request",
+          "target": "GenerationRequest"
+        },
+        {
+          "when": "decode",
+          "action": "decode cached latents without generating a new song",
+          "target": "SongParams.cached_latents"
+        },
+        {
+          "when": "transcribe",
+          "action": "transcribe a recording for reviewed score versions",
+          "target": "SheetSage2 review"
+        }
+      ],
+      "ui": {
+        "label": "Kind",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "yue2.style",
+      "shape": "text",
+      "default": {
+        "inherit": "saved plan style on fromPlan; otherwise empty string"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Style",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2.lyrics",
+      "shape": "text",
+      "default": {
+        "inherit": "saved plan lyrics on fromPlan; otherwise required for create/plan/cover"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Lyrics",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2.seed",
+      "shape": "integer",
+      "default": {
+        "provider": "fresh submit: random concrete 63-bit seed; each batch member uses (seed + index) modulo 2^63"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              },
+              {
+                "operation": "cover"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Seed",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.cfgScale",
+      "shape": "number",
+      "default": {
+        "provider": "YuE2 song guidance default; omitted remains absent"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              },
+              {
+                "operation": "cover"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Cfg scale",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.steps",
+      "shape": "integer",
+      "default": {
+        "provider": "YuE2 midpoint ODE step default"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Steps",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.planning",
+      "shape": {
+        "oneOf": "full | melody | off"
+      },
+      "default": {
+        "provider": "YuE2 SongParams planning default; UI default full"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Planning",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "yue2.score",
+      "shape": "text",
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Score",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2.scoreSampling",
+      "shape": {
+        "object": "TokenSampling"
+      },
+      "default": {
+        "provider": "phase token sampling defaults"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Score sampling",
+        "renderer": "object"
+      }
+    },
+    {
+      "id": "yue2.semanticSampling",
+      "shape": {
+        "object": "TokenSampling"
+      },
+      "default": {
+        "provider": "phase token sampling defaults"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Semantic sampling",
+        "renderer": "object"
+      }
+    },
+    {
+      "id": "yue2.decoder",
+      "shape": {
+        "oneOf": "standard | legacy"
+      },
+      "default": {
+        "literal": "\"standard\""
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              },
+              {
+                "operation": "decode"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Decoder",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "yue2.tier",
+      "shape": {
+        "oneOf": "bf16 | q8 | q4"
+      },
+      "default": {
+        "model": "primary download variant marked default; fallback bf16"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              },
+              {
+                "operation": "decode"
+              }
+            ]
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Tier",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "yue2.precision",
+      "shape": {
+        "oneOf": "default | fp32"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              },
+              {
+                "operation": "decode"
+              }
+            ]
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Precision",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "yue2.computePolicy",
+      "shape": {
+        "oneOf": "auto | bf16 | fp32"
+      },
+      "default": "required",
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              },
+              {
+                "operation": "decode"
+              }
+            ]
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Compute policy",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "yue2.arMode",
+      "shape": {
+        "oneOf": "native | experimentalFp8"
+      },
+      "default": {
+        "literal": "\"native\""
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Ar mode",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "yue2.offloadPolicy",
+      "shape": {
+        "oneOf": "resident | sequential"
+      },
+      "default": {
+        "literal": "\"resident\""
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "effects": [
+        {
+          "when": "sequential and memory.stageResidency unset",
+          "action": "stage AR weights between phases",
+          "target": "GenerationMemory.stage_residency"
+        }
+      ],
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Offload policy",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "yue2.memory",
+      "shape": {
+        "object": "MemoryControls"
+      },
+      "appliesWhen": {
+        "family": "yue2"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Memory",
+        "renderer": "object"
+      }
+    },
+    {
+      "id": "yue2.planJobId",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "fromPlan"
+              }
+            ]
+          }
+        ]
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Plan job id",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2.sourceJobId",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "decode"
+              }
+            ]
+          }
+        ]
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Source job id",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2.versionId",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Version id",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2.cover",
+      "shape": {
+        "object": "CoverSpec"
+      },
+      "default": "required",
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "cover"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Cover",
+        "renderer": "object"
+      }
+    },
+    {
+      "id": "yue2.sourceAudioAssetId",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "transcribe"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Source audio asset id",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2.transcription",
+      "shape": {
+        "object": "TranscriptionSettings"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "transcribe"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Transcription",
+        "renderer": "object"
+      }
+    },
+    {
+      "id": "yue2.projectName",
+      "shape": "text",
+      "default": {
+        "inherit": "project.name"
+      },
+      "appliesWhen": {
+        "family": "yue2"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Project name",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2.count",
+      "shape": "integer",
+      "default": {
+        "literal": "1"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              },
+              {
+                "operation": "cover"
+              }
+            ]
+          }
+        ]
+      },
+      "effects": [
+        {
+          "when": "count > 1",
+          "action": "queue serial independent jobs and increment concrete seed per member",
+          "target": "Yue2JobSpec.seed / server BatchMember"
+        }
+      ],
+      "ui": {
+        "label": "Count",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.commercialUse",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "family": "yue2"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Commercial use",
+        "renderer": "toggle"
+      }
+    },
+    {
+      "id": "yue2.licenseAcknowledged",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "family": "yue2"
+      },
+      "intent": "context",
+      "ui": {
+        "label": "License acknowledged",
+        "renderer": "toggle"
+      }
+    },
+    {
+      "id": "yue2.requestedGpu",
+      "shape": "text",
+      "default": {
+        "literal": "\"auto\""
+      },
+      "appliesWhen": {
+        "family": "yue2"
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Requested gpu",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2.scoreSampling.temperature",
+      "shape": "number",
+      "default": {
+        "provider": "YuE2 scoreSampling protocol default; omitted remains absent"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Temperature",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.scoreSampling.topP",
+      "shape": "number",
+      "default": {
+        "provider": "YuE2 scoreSampling protocol default; omitted remains absent"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Top p",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.scoreSampling.topK",
+      "shape": "integer",
+      "default": {
+        "provider": "YuE2 scoreSampling protocol default; omitted remains absent"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Top k",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.scoreSampling.repetitionPenalty",
+      "shape": "number",
+      "default": {
+        "provider": "YuE2 scoreSampling protocol default; omitted remains absent"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Repetition penalty",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.scoreSampling.penaltyWindow",
+      "shape": "integer",
+      "default": {
+        "provider": "YuE2 scoreSampling protocol default; omitted remains absent"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Penalty window",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.scoreSampling.minTokens",
+      "shape": "integer",
+      "default": {
+        "literal": "32"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Min tokens",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.scoreSampling.maxTokens",
+      "shape": "integer",
+      "default": {
+        "literal": "4096"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "plan"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Max tokens",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.semanticSampling.temperature",
+      "shape": "number",
+      "default": {
+        "provider": "YuE2 semanticSampling protocol default; omitted remains absent"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Temperature",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.semanticSampling.topP",
+      "shape": "number",
+      "default": {
+        "provider": "YuE2 semanticSampling protocol default; omitted remains absent"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Top p",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.semanticSampling.topK",
+      "shape": "integer",
+      "default": {
+        "provider": "YuE2 semanticSampling protocol default; omitted remains absent"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Top k",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.semanticSampling.repetitionPenalty",
+      "shape": "number",
+      "default": {
+        "provider": "YuE2 semanticSampling protocol default; omitted remains absent"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Repetition penalty",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.semanticSampling.penaltyWindow",
+      "shape": "integer",
+      "default": {
+        "provider": "YuE2 semanticSampling protocol default; omitted remains absent"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Penalty window",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.semanticSampling.minTokens",
+      "shape": "integer",
+      "default": {
+        "literal": "200"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Min tokens",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.semanticSampling.maxTokens",
+      "shape": "integer",
+      "default": {
+        "literal": "9000"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Max tokens",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.memory.stageResidency",
+      "shape": "bool",
+      "default": {
+        "inherit": "offloadPolicy == sequential when memory block present"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Stage residency",
+        "renderer": "toggle"
+      }
+    },
+    {
+      "id": "yue2.memory.chunkAttention",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Chunk attention",
+        "renderer": "toggle"
+      }
+    },
+    {
+      "id": "yue2.memory.attentionChunkSize",
+      "shape": "integer",
+      "default": {
+        "provider": "YuE2 attention chunk default"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              }
+            ]
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Attention chunk size",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.memory.tileVaeDecode",
+      "shape": "bool",
+      "default": {
+        "literal": "false"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              },
+              {
+                "operation": "decode"
+              }
+            ]
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Tile vae decode",
+        "renderer": "toggle"
+      }
+    },
+    {
+      "id": "yue2.memory.decodeTileEdge",
+      "shape": "integer",
+      "default": {
+        "provider": "YuE2 decode tile default"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "create"
+              },
+              {
+                "operation": "fromPlan"
+              },
+              {
+                "operation": "cover"
+              },
+              {
+                "operation": "renderVersion"
+              },
+              {
+                "operation": "decode"
+              }
+            ]
+          }
+        ]
+      },
+      "intent": "machineBudget",
+      "ui": {
+        "label": "Decode tile edge",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.cover.mode",
+      "shape": {
+        "oneOf": "melody | full"
+      },
+      "default": "required",
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "cover"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Mode",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "yue2.cover.score",
+      "shape": "text",
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "cover"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Score",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2.cover.versionId",
+      "shape": "text",
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "cover"
+              }
+            ]
+          }
+        ]
+      },
+      "intent": "context",
+      "ui": {
+        "label": "Version id",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2.cover.keep",
+      "shape": {
+        "oneOf": "both | vocal | instrumental"
+      },
+      "default": {
+        "provider": "YuE2 SongCover voice default"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "cover"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Keep",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "yue2.cover.translatedFrom",
+      "shape": "text",
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "cover"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Translated from",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2.cover.sourceAudioAssetId",
+      "shape": "text",
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "cover"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Source audio asset id",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2.transcription.maxSeconds",
+      "shape": "number",
+      "default": {
+        "provider": "uncropped recording; engine default preset"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "transcribe"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Max seconds",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.transcription.overlapSeconds",
+      "shape": "number",
+      "default": {
+        "literal": "200"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "transcribe"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Overlap seconds",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2.transcription.lookaheadSeconds",
+      "shape": "number",
+      "default": {
+        "literal": "100"
+      },
+      "appliesWhen": {
+        "all": [
+          {
+            "family": "yue2"
+          },
+          {
+            "any": [
+              {
+                "operation": "transcribe"
+              }
+            ]
+          }
+        ]
+      },
+      "ui": {
+        "label": "Lookahead seconds",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2Version.abc",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "family": "yue2"
+      },
+      "ui": {
+        "label": "Abc",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2Version.request",
+      "shape": {
+        "object": "SongRequest"
+      },
+      "default": "required",
+      "appliesWhen": {
+        "family": "yue2"
+      },
+      "ui": {
+        "label": "Request",
+        "renderer": "object"
+      }
+    },
+    {
+      "id": "yue2Version.request.style",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "family": "yue2"
+      },
+      "ui": {
+        "label": "Style",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2Version.request.lyrics",
+      "shape": "text",
+      "default": "required",
+      "appliesWhen": {
+        "family": "yue2"
+      },
+      "ui": {
+        "label": "Lyrics",
+        "renderer": "text"
+      }
+    },
+    {
+      "id": "yue2Version.request.cot",
+      "shape": {
+        "oneOf": "full | melody"
+      },
+      "default": "required",
+      "appliesWhen": {
+        "family": "yue2"
+      },
+      "ui": {
+        "label": "Cot",
+        "renderer": "select"
+      }
+    },
+    {
+      "id": "yue2Version.request.seed",
+      "shape": "integer",
+      "default": {
+        "literal": "831001"
+      },
+      "appliesWhen": {
+        "family": "yue2"
+      },
+      "ui": {
+        "label": "Seed",
+        "renderer": "number"
+      }
+    },
+    {
+      "id": "yue2Version.request.cfgScale",
+      "shape": "number",
+      "appliesWhen": {
+        "family": "yue2"
+      },
+      "ui": {
+        "label": "Cfg scale",
+        "renderer": "number"
+      }
+    }
+  ]
+}

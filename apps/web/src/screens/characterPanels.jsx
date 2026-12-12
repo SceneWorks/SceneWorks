@@ -1,13 +1,20 @@
+import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import React from "react";
 import { AssetBatchModal, AssetSelectionBar, useAssetBatch } from "../assetBatch.jsx";
+import { assetMatchesSearch } from "../assetSearch.js";
+import { assetMatchesCharacter, characterAssetIds } from "../characterMembership.js";
 import { AssetPickerField, CharacterImportDialog } from "../components/AssetPicker.jsx";
-import { AssetCard, emptyTrash } from "../components/assetPanels.jsx";
+import { AssetCard, EmptyTrashButton } from "../components/assetPanels.jsx";
 import { AssetMedia } from "../components/assetMedia.jsx";
 import { LikenessBadge } from "../components/LikenessBadge.jsx";
 import { WorkerProgressCard } from "../components/WorkerProgressCard.jsx";
+import { SourcePrecisionField } from "../components/generationStudio.jsx";
 import { terminalStatuses } from "../jobTypes.js";
 import { PoseLibraryPicker } from "../components/PoseLibraryPicker.jsx";
+import { ControlOverlayPicker } from "../components/ControlOverlayPicker.jsx";
+import { controlOverlayBaseModelFor } from "../modelEligibility.js";
 import { LoraPickerField, useLoraSelection } from "../components/LoraPickerField.jsx";
+import { LoraPickerList } from "../components/LoraPickerList.jsx";
 import { StudioUpdateBadge, StudioUpdateNotice, updateOptionLabel } from "../components/StudioUpdateNotice.jsx";
 import { CharacterAdvancedOptions, useCharacterAdvancedOptions } from "../components/CharacterAdvancedOptions.jsx";
 import { KeypointCollectionField } from "../components/KeypointCollectionField.jsx";
@@ -19,6 +26,37 @@ import {
   extractFamilies,
 } from "../presetUtils.js";
 import { resolveJobResultAssets } from "../jobResultAssets.js";
+import { datasetCoverAsset } from "../training/datasetPaths.js";
+import { ValidationSummary } from "../validation/Validation.jsx";
+import { PromptBuilderButton } from "./promptBuilder/PromptBuilderButton.jsx";
+import { applyBuiltPrompt, mergeNegativePhrases } from "./promptBuilder/returnPrompt.js";
+import { promptBuilderSupportsModel, usePromptBuilderReturn } from "./promptBuilder/usePromptBuilderLaunch.js";
+import { isPromptBatchResult, portableBatchRefusal, promptBatchLaunch, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
+import { issue } from "../validation/issues.js";
+import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { GeneratedOptionControl } from "../optionPanels/GeneratedOptionControl.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { CHARACTER_OPTION_REGISTRY } from "../optionPanels/characterSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { characterStudioHelp } from "./characterStudio.help.js";
+import {
+  createPoseEditorRenderer,
+  createStructuredRendererRegistry,
+} from "../optionPanels/structuredRenderers.jsx";
+
+const CHARACTER_PANEL_CUSTOM_RENDERERS = createStructuredRendererRegistry({
+  poseEditor: createPoseEditorRenderer(PoseLibraryPicker),
+});
+
+const CHARACTER_TEST_RESOLUTIONS = [
+  { value: "768x768", label: "768 x 768" },
+  { value: "1024x1024", label: "1024 x 1024" },
+  { value: "1280x720", label: "1280 x 720" },
+  { value: "720x1280", label: "720 x 1280" },
+];
 
 // Curated negative prompts seeded into the advanced panel for each Character
 // Studio flow (sc-3857). These are the baseline the editable Negative prompt
@@ -38,6 +76,37 @@ const POSE_LIBRARY_NEGATIVE_PROMPT =
 // warns off the SAME base the job actually renders — at the default 4K PiD tier this super-resolves
 // 4× to 4096², a multi-minute decode.
 const CHARACTER_PANEL_BASE_DIMENSION = 1024;
+
+// SW-7473: the Prompt Builder button under a Character Studio prompt box. The builder returns into
+// `setPrompt` (Replace or Append); models the builder cannot write for get no button. SW-7474: a
+// panel with a negative prompt box (Angles, Poses) passes `setNegativePrompt`, and the result's
+// negative phrases are added to what the box holds (its seeded default or the user's text) in Replace
+// and Append alike; the Test panel has none, so they are not used there.
+// SW-7479: every panel here also runs a Batch Roulette list (`promptBatch`, usePromptBatchRun) with
+// its own settings. Character Studio has no prompt-batch list, so Generate saves none; settings the
+// panel option check refuses turn Generate off with that reason (`batchReason`).
+function CharacterPromptBuilderAction({ launchPromptBuilder, model, setPrompt, setNegativePrompt = null, promptBatch, batchReason = "" }) {
+  // The panel's newest batch run and negative box answer the return (usePromptBuilderReturn).
+  const onReturn = usePromptBuilderReturn((result) => {
+    if (isPromptBatchResult(result)) return promptBatch?.queue(result);
+    const { prompt: built, negative, format, mode } = result;
+    setPrompt((current) => applyBuiltPrompt(current, built, mode, format));
+    if (negative && setNegativePrompt) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
+  });
+  if (typeof launchPromptBuilder !== "function" || !promptBuilderSupportsModel(model)) return null;
+  const open = () => launchPromptBuilder({
+    studio: "character",
+    studioLabel: "Character Studio",
+    model,
+    ...(promptBatch ? promptBatchLaunch(batchReason) : {}),
+    onReturn,
+  });
+  return (
+    <div className="detail-actions">
+      <PromptBuilderButton className="secondary-action" onClick={open} />
+    </div>
+  );
+}
 
 // Resolve a character generation job's produced images from the full asset
 // catalog. Using the catalog (not just latestAssets, which is the single most
@@ -164,7 +233,11 @@ export function CharacterReferences({
             </div>
           </article>
         ))}
-        {selectedCharacter.references?.length ? null : <div className="empty-panel compact-panel">No references</div>}
+        {selectedCharacter.references?.length ? null : (
+          <div className="empty-panel compact-panel">
+            No references. <HelpLink anchor="approved-set" topic="characters" />
+          </div>
+        )}
       </div>
     </section>
   );
@@ -250,7 +323,11 @@ export function CharacterLooks({
             </div>
           </article>
         ))}
-        {selectedCharacter.looks?.length ? null : <div className="empty-panel compact-panel">No looks</div>}
+        {selectedCharacter.looks?.length ? null : (
+          <div className="empty-panel compact-panel">
+            No looks. <HelpLink anchor="saved-presets" topic="characters" />
+          </div>
+        )}
       </div>
     </section>
   );
@@ -268,6 +345,7 @@ export function CharacterLoras({
   submitLora,
   createLoraDownloadJob,
 }) {
+  const [pickerOpen, setPickerOpen] = React.useState(false);
   const selectedCatalogLora = loras.find((item) => item.id === loraId) ?? null;
   return (
     <section className="character-section">
@@ -276,20 +354,28 @@ export function CharacterLoras({
         <h2>Character adapters</h2>
       </div>
       <form className="inline-create" onSubmit={submitLora}>
-        <select onChange={(event) => setLoraId(event.target.value)} value={loraId}>
-          <option value="">Attach imported LoRA</option>
-          {loras.map((lora) => (
-            <option key={lora.id} value={lora.id}>
-              {updateOptionLabel(lora)}
-            </option>
-          ))}
-        </select>
+        <button aria-expanded={pickerOpen} onClick={() => setPickerOpen((open) => !open)} type="button">
+          {selectedCatalogLora?.name ?? selectedCatalogLora?.id ?? "Attach imported LoRA"}
+        </button>
         <StudioUpdateBadge item={selectedCatalogLora} />
         <StudioUpdateNotice item={selectedCatalogLora} kind="LoRA" onUpdate={createLoraDownloadJob} />
         <button disabled={!loraId} type="submit">
           Attach
         </button>
       </form>
+      {pickerOpen ? (
+        <div className="lora-picker-panel">
+          <LoraPickerList
+            loras={loras}
+            onAdd={(lora) => {
+              setLoraId(lora.id);
+              setPickerOpen(false);
+            }}
+            actionLabel="Select"
+            emptyMessage="No imported LoRAs in the library."
+          />
+        </div>
+      ) : null}
       <div className="lora-editor-list">
         {(selectedCharacter.loras ?? []).map((link) => {
           const edit = loraEdits[link.id] ?? editableLora(link);
@@ -338,7 +424,11 @@ export function CharacterLoras({
             </article>
           );
         })}
-        {selectedCharacter.loras?.length ? null : <div className="empty-panel compact-panel">No linked LoRAs</div>}
+        {selectedCharacter.loras?.length ? null : (
+          <div className="empty-panel compact-panel">
+            No linked LoRAs. <HelpLink anchor="character-adapters" topic="characters" />
+          </div>
+        )}
       </div>
     </section>
   );
@@ -351,6 +441,7 @@ export function CharacterTest({
   latestAssets,
   onPreview,
   purgeAsset,
+  purgeAssets,
   selectedCharacter,
   setTestCount,
   setTestLookId,
@@ -363,8 +454,13 @@ export function CharacterTest({
   testModel,
   testPrompt,
   testResolution,
+  testRefusal,
+  testFeedback,
   updateAssetStatus,
   createModelDownloadJob,
+  launchPromptBuilder = null,
+  // SW-7479: the Test tab's Batch Roulette run (CharacterStudio).
+  promptBatch,
 }) {
   const [showOutputs, setShowOutputs] = React.useState(false);
   const [viewMode, setViewMode] = React.useState("active");
@@ -382,64 +478,96 @@ export function CharacterTest({
   const trashedAssets = scopedAssets.filter((asset) => asset.status?.trashed);
   const showingTrash = viewMode === "trashed";
   const characterAssets = showingTrash ? trashedAssets : activeAssets;
+  const selectedTestModel = imageModels.find((item) => item.id === testModel) ?? imageModels[0] ?? null;
+  const testOptionContext = buildOptionContext({
+    operation: "character_test",
+    model: selectedTestModel ?? { type: "image" },
+  });
+  const testGridItems = [
+    {
+      id: "characterTest.lookId",
+      skipPredicate: true,
+      binding: {
+        value: testLookId,
+        onChange: setTestLookId,
+        leadingOptions: <option value="">Character defaults</option>,
+        options: (selectedCharacter.looks ?? []).map((look) => ({
+          value: look.id,
+          label: look.name,
+        })),
+      },
+    },
+    {
+      id: "characterTest.model",
+      skipPredicate: true,
+      binding: {
+        labelNode: (
+          <>
+            Model
+            <StudioUpdateBadge item={selectedTestModel} />
+            <StudioUpdateNotice item={selectedTestModel} onUpdate={createModelDownloadJob} />
+          </>
+        ),
+        value: testModel,
+        onChange: setTestModel,
+        options: imageModels.map((model) => ({
+          value: model.id,
+          label: updateOptionLabel(model),
+        })),
+      },
+    },
+    {
+      id: "characterTest.count",
+      skipPredicate: true,
+      binding: {
+        parse: Number,
+        value: testCount,
+        onChange: setTestCount,
+      },
+    },
+    {
+      id: "characterTest.resolution",
+      skipPredicate: true,
+      binding: {
+        value: testResolution,
+        onChange: setTestResolution,
+        options: CHARACTER_TEST_RESOLUTIONS,
+      },
+    },
+  ];
   return (
     <section className="character-section test-character-panel">
       <div className="section-heading">
         <p className="eyebrow">Test Character</p>
         <h2>Sample outputs</h2>
       </div>
-      <form className="test-character-form" onSubmit={submitTest}>
-        <label className="prompt-field">
-          Prompt
-          <textarea onChange={(event) => setTestPrompt(event.target.value)} value={testPrompt} />
-        </label>
-        <div className="control-grid">
-          <label>
-            Look
-            <select onChange={(event) => setTestLookId(event.target.value)} value={testLookId}>
-              <option value="">Character defaults</option>
-              {(selectedCharacter.looks ?? []).map((look) => (
-                <option key={look.id} value={look.id}>
-                  {look.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Model
-            {(() => {
-              const selected = imageModels.find((item) => item.id === testModel) ?? imageModels[0] ?? null;
-              return <><StudioUpdateBadge item={selected} /><StudioUpdateNotice item={selected} onUpdate={createModelDownloadJob} /></>;
-            })()}
-            <select onChange={(event) => setTestModel(event.target.value)} value={testModel}>
-              {imageModels.map((model) => (
-                <option key={model.id} value={model.id}>
-                  {updateOptionLabel(model)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Count
-            <input min="1" max="8" onChange={(event) => setTestCount(Number(event.target.value))} type="number" value={testCount} />
-          </label>
-          <label>
-            Resolution
-            <select onChange={(event) => setTestResolution(event.target.value)} value={testResolution}>
-              <option value="768x768">768 x 768</option>
-              <option value="1024x1024">1024 x 1024</option>
-              <option value="1280x720">1280 x 720</option>
-              <option value="720x1280">720 x 1280</option>
-            </select>
-          </label>
-        </div>
+      <form className="test-character-form" onSubmit={(event) => { if (portableFeedbackBlocks(testFeedback)) event.preventDefault(); else submitTest(event); }}>
+        <GeneratedOptionControl
+          binding={{
+            className: "prompt-field",
+            value: testPrompt,
+            onChange: setTestPrompt,
+          }}
+          ctx={testOptionContext}
+          spec={CHARACTER_OPTION_REGISTRY.require("characterTest.prompt")}
+        />
+        <CharacterPromptBuilderAction batchReason={portableBatchRefusal(testFeedback)} launchPromptBuilder={launchPromptBuilder} model={selectedTestModel} promptBatch={promptBatch} setPrompt={setTestPrompt} />
+        <GeneratedOptionPanel
+          className="control-grid"
+          context={testOptionContext}
+          items={testGridItems}
+          registry={CHARACTER_OPTION_REGISTRY}
+        />
         <div className="guidance-strip">
           <strong>Preset-only test</strong>
-          <span>Outputs use the prompt and record this character in metadata; image-reference conditioning and LoRA loading are not active yet.</span>
+          <span>Outputs use the prompt and the character's attached LoRAs, and record this character in metadata; image-reference conditioning is not active yet.</span>
         </div>
-        <button className="primary-action" disabled={!testPrompt.trim()} type="submit">
+        {portableFeedbackStatus(testFeedback) ? <p role="status">{portableFeedbackStatus(testFeedback)}</p> : null}
+        <ValidationSummary issues={testRefusal ? [issue.error(testRefusal.field, testRefusal.detail)] : []} label="Character test errors" />
+        <button className="primary-action" disabled={!testPrompt.trim() || portableFeedbackBlocks(testFeedback)} type="submit">
           Test Character
         </button>
+        {promptBatch ? <PromptBatchStatus batch={promptBatch} noun="images" /> : null}
       </form>
       <div className="review-panel-head">
         <button className="advanced-toggle" onClick={() => setShowOutputs((value) => !value)} type="button">
@@ -456,14 +584,7 @@ export function CharacterTest({
           </div>
         ) : null}
         {showOutputs && showingTrash ? (
-          <button
-            className="danger-action empty-trash-button"
-            disabled={!trashedAssets.length}
-            onClick={() => emptyTrash(trashedAssets, purgeAsset)}
-            type="button"
-          >
-            Empty Trash ({trashedAssets.length})
-          </button>
+          <EmptyTrashButton assets={trashedAssets} purgeAsset={purgeAsset} purgeAssets={purgeAssets} />
         ) : null}
       </div>
       {showOutputs ? (
@@ -491,7 +612,8 @@ export function CharacterTest({
             <div className="empty-panel compact-panel">
               {showingTrash
                 ? "Trashcan is empty — discarded images for this character will appear here."
-                : "No images for this character yet — generate an angle set or a test above."}
+                : "No images for this character yet — generate an angle set or a test above."}{" "}
+              <HelpLink anchor="test" topic="characters" />
             </div>
           )}
         </div>
@@ -529,6 +651,10 @@ export function CharacterGenerationPanel({
   onRetry,
   createModelDownloadJob,
   createLoraDownloadJob,
+  launchPromptBuilder = null,
+  // SW-7479: the app's background Character Studio batch and the open project, for Batch Roulette.
+  batchController = null,
+  activeProject = null,
 }) {
   // sc-2003: multi-backbone picker. `models` is the full list of capable backbones
   // (manifest order); `model` is the resolved default (kept for back-compat with the
@@ -568,6 +694,40 @@ export function CharacterGenerationPanel({
   const characterId = selectedCharacter?.id;
   // Mode-specific controls (JSX) + advanced payload + readiness/labels.
   const controller = mode.useController({ activeModel, loraSelection, createLoraDownloadJob });
+  const imageRequest = activeModel && selectedCharacter ? {
+    mode: "character_image", model: activeModel.id, characterId,
+    referenceAssetId, prompt: prompt.trim(),
+    negativePrompt: advanced.supportsNegativePrompt ? advanced.negativePrompt : "",
+    count: 1, seed: advanced.seedValue,
+    width: CHARACTER_PANEL_BASE_DIMENSION, height: CHARACTER_PANEL_BASE_DIMENSION,
+    loras: loraSelection.serializedLoras,
+    advanced: advanced.buildAdvanced(controller.advancedExtras),
+  } : null;
+  const imageFeedback = usePortableFeedback("image", imageRequest, activeModel, Boolean(imageRequest && referenceAssetId));
+  const imageRefusal = imageFeedback?.state === "invalid" ? imageFeedback.refusal : null;
+  // SW-7479 (E18): Batch Roulette from this panel queues one angle-set or pose job per prompt with
+  // the panel's backbone, reference, LoRAs and advanced settings. Each job's negative prompt is the
+  // panel's box plus that entry's own phrases, where the backbone takes one. The render cap counts
+  // every view or pose the jobs make.
+  const promptBatch = usePromptBatchRun({
+    controller: batchController,
+    activeProject,
+    settledKey: activeModel?.id,
+    portable: imageFeedback,
+    origin: mode.batchOrigin,
+    prepare: ({ prompts }) => {
+      if (!imageRequest) return { error: "choose a character and a backbone first." };
+      if (!referenceAssetId) return { error: `choose the ${mode.referenceNoun} first.` };
+      if (!controller.isReady || !controller.canSubmit) return { error: controller.notReady ?? "finish this panel's settings first." };
+      const requests = prompts.map((entry) => ({
+        ...imageRequest,
+        prompt: entry.prompt.trim(),
+        negativePrompt: advanced.supportsNegativePrompt ? mergeNegativePhrases(advanced.negativePrompt, entry.negativePrompt) : "",
+      }));
+      const renders = requests.reduce((total, request) => total + controller.expectedThumbnailCount({ payload: request }), 0);
+      return { requests, renders, createJob: createImageJob, fallbackError: "Could not enqueue image job.", kind: "image" };
+    },
+  });
 
   // Keep the picked reference valid without clobbering the user's choice. A refetch
   // (e.g. the panel's own upload flow via addCharacterReference) hands a fresh
@@ -639,28 +799,13 @@ export function CharacterGenerationPanel({
   }
 
   async function generate() {
-    if (!referenceAssetId || !controller.canSubmit || submitting || !activeModel) {
+    if (!referenceAssetId || !controller.canSubmit || submitting || !activeModel || portableFeedbackBlocks(imageFeedback)) {
       return;
     }
     setSubmitting(true);
     setStatus("");
     try {
-      const job = await createImageJob({
-        mode: "character_image",
-        model: activeModel.id,
-        characterId,
-        referenceAssetId,
-        prompt: prompt.trim(),
-        negativePrompt: advanced.supportsNegativePrompt ? advanced.negativePrompt : "",
-        // angleSet/poses make the worker emit one image per angle/pose regardless of
-        // count; count must satisfy the API's 1-8 guard, so send 1 (worker overrides).
-        count: 1,
-        seed: advanced.seedValue,
-        width: CHARACTER_PANEL_BASE_DIMENSION,
-        height: CHARACTER_PANEL_BASE_DIMENSION,
-        loras: loraSelection.serializedLoras,
-        advanced: advanced.buildAdvanced(controller.advancedExtras),
-      });
+      const job = await createImageJob(imageRequest);
       if (job?.id) {
         rememberLocalGenerationJob?.("image", job);
         setStatus("");
@@ -696,6 +841,7 @@ export function CharacterGenerationPanel({
         </label>
       ) : null}
       {availableModels.length === 1 ? <StudioUpdateBadge item={activeModel} /> : null}
+      <SourcePrecisionField model={activeModel} className="settings-field" />
       <StudioUpdateNotice item={activeModel} onUpdate={createModelDownloadJob} />
       {approvedReferences.length ? (
         <div className="reference-thumb-row">
@@ -721,14 +867,29 @@ export function CharacterGenerationPanel({
           Upload reference
         </button>
         <input accept="image/*" hidden onChange={onUpload} ref={fileInputRef} type="file" />
-        <button disabled={!referenceAssetId || !controller.isReady || submitting} onClick={generate} type="button">
+        <button disabled={!referenceAssetId || !controller.isReady || submitting || portableFeedbackBlocks(imageFeedback)} onClick={generate} type="button">
           {submitting ? "Starting…" : controller.submitLabel}
         </button>
       </div>
-      <label>
-        Prompt
-        <textarea onChange={(event) => setPrompt(event.target.value)} rows={2} value={prompt} />
-      </label>
+      {portableFeedbackStatus(imageFeedback) ? <p role="status">{portableFeedbackStatus(imageFeedback)}</p> : null}
+      {batchController ? <PromptBatchStatus batch={promptBatch} noun="images" /> : null}
+      <ValidationSummary issues={imageRefusal ? [issue.error(imageRefusal.field, imageRefusal.detail)] : []} label="Character image errors" />
+      <GeneratedOptionControl
+        binding={{
+          value: prompt,
+          onChange: setPrompt,
+          inputProps: { rows: 2 },
+        }}
+        spec={CHARACTER_OPTION_REGISTRY.require("characterTest.prompt")}
+      />
+      <CharacterPromptBuilderAction
+        launchPromptBuilder={launchPromptBuilder}
+        model={activeModel}
+        batchReason={portableBatchRefusal(imageFeedback)}
+        promptBatch={batchController ? promptBatch : undefined}
+        setNegativePrompt={advanced.supportsNegativePrompt ? advanced.setNegativePrompt : null}
+        setPrompt={setPrompt}
+      />
       <CharacterAdvancedOptions
         state={advanced}
         baseWidth={CHARACTER_PANEL_BASE_DIMENSION}
@@ -829,6 +990,8 @@ function useAngleController({ activeModel, loraSelection, createLoraDownloadJob 
 // InstantID-style model (one that declares ui.viewAngles) is available.
 const ANGLE_MODE = {
   eyebrow: "Angle set",
+  // SW-7479: names this panel on a Batch Roulette run the Character Studio panels share.
+  batchOrigin: "Angles",
   title: (activeModel) => `${activeModel.name} turnaround`,
   // The set runs a softer landmark lock by default than single-image (sc-8354). Seed the
   // Identity-structure slider from the backbone's `identityStructure.angleSetDefault` so the
@@ -880,8 +1043,11 @@ export function CharacterAngleSet({ angleModel, angleModels, ...props }) {
 // shared worker scorer through `compareFaceLikeness` — no new scoring here. Non-fatal: a no-face /
 // non-frontal candidate is an honest N/A result (rendered by the badge), and a hard failure surfaces an
 // inline error, never crashing the panel.
-export function LikenessCompare({ candidateAsset, approvedReferences = [], projectId, compareFaceLikeness }) {
+export function LikenessCompare({ candidateAsset, approvedReferences = [], projectId, compareFaceLikeness, active = true }) {
   const [open, setOpen] = React.useState(false);
+  // The help icon opens the likeness section while a comparison is open on the visible Assets tab
+  // (SW-7501). Every tab panel stays mounted, so `active` says whether this one is showing.
+  useHelpSubView(characterStudioHelp, { likeness: active && open && approvedReferences.length ? "open" : null });
   // Default the source to the first approved reference (the primary identity face).
   const [sourceAssetId, setSourceAssetId] = React.useState(approvedReferences[0]?.assetId ?? "");
   // "idle" | "running" | "done" | "error"
@@ -993,6 +1159,7 @@ export function LikenessCompare({ candidateAsset, approvedReferences = [], proje
 }
 
 export function CharacterAssets({
+  active = true,
   selectedCharacter,
   assets = [],
   approvedReferences = [],
@@ -1003,14 +1170,17 @@ export function CharacterAssets({
   onPreview,
   deleteAsset,
   purgeAsset,
+  purgeAssets,
   updateAssetStatus,
 }) {
   const [viewMode, setViewMode] = React.useState("active");
   const [importOpen, setImportOpen] = React.useState(false);
   const [importStatus, setImportStatus] = React.useState("");
-  // Same multi-select + batch toolbar as the Assets page (Batch… / Discard / Move).
-  const batch = useAssetBatch();
+  const [searchQuery, setSearchQuery] = React.useState("");
   const characterId = selectedCharacter?.id;
+  // Same multi-select toolbar as the Assets page, including tagging and bulk actions.
+  const batch = useAssetBatch({ selectionScope: `${projectId}:${characterId}:${viewMode}` });
+  React.useEffect(() => { setSearchQuery(""); }, [projectId, characterId]);
   // sc-6042: attach project-selected or freshly-uploaded assets to this character.
   // addCharacterReference is the canonical asset↔character link (it writes both the
   // character's references[] and the asset's metadata.characterReferences), so the
@@ -1036,11 +1206,7 @@ export function CharacterAssets({
   if (!selectedCharacter) {
     return null;
   }
-  const referenceAssetIds = new Set(
-    (selectedCharacter.references ?? [])
-      .map((reference) => reference?.assetId ?? reference?.id)
-      .filter(Boolean),
-  );
+  const referenceAssetIds = characterAssetIds(selectedCharacter);
   const scopedAssets = (assets ?? [])
     .filter(
       (asset) =>
@@ -1048,9 +1214,7 @@ export function CharacterAssets({
         // character's asset library (sc-2296) — the Assets tab is the home for
         // every piece of media made for or referencing this character.
         (asset.type === "image" || asset.type === "frame" || asset.type === "video") &&
-        (referenceAssetIds.has(asset.id) ||
-          asset.recipe?.normalizedSettings?.characterId === characterId ||
-          (asset.metadata?.characterReferences ?? []).some((ref) => ref.characterId === characterId)),
+        assetMatchesCharacter(asset, characterId, selectedCharacter, referenceAssetIds),
     )
     .sort((left, right) => new Date(right.createdAt ?? 0) - new Date(left.createdAt ?? 0));
   // Discarded (status.trashed) images drop out of the main grid so they no
@@ -1059,7 +1223,9 @@ export function CharacterAssets({
   const activeAssets = scopedAssets.filter((asset) => !asset.status?.trashed);
   const trashedAssets = scopedAssets.filter((asset) => asset.status?.trashed);
   const showingTrash = viewMode === "trashed";
-  const visibleAssets = showingTrash ? trashedAssets : activeAssets;
+  const searchNeedle = searchQuery.trim().toLowerCase();
+  const visibleAssets = (showingTrash ? trashedAssets : activeAssets)
+    .filter((asset) => assetMatchesSearch(asset, searchNeedle));
   return (
     <section className="character-section">
       <div className="section-heading">
@@ -1089,15 +1255,24 @@ export function CharacterAssets({
           Import
         </button>
         {showingTrash ? (
-          <button
-            className="danger-action empty-trash-button"
-            disabled={!trashedAssets.length}
-            onClick={() => emptyTrash(trashedAssets, purgeAsset)}
-            type="button"
-          >
-            Empty Trash ({trashedAssets.length})
-          </button>
+          <EmptyTrashButton assets={trashedAssets} purgeAsset={purgeAsset} purgeAssets={purgeAssets} />
         ) : null}
+      </div>
+      <div className="toolbar character-asset-search">
+        <input
+          aria-label="Search character assets"
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="Search name, prompt, or tags…"
+          type="search"
+          value={searchQuery}
+        />
+        <button
+          disabled={!visibleAssets.length}
+          onClick={() => batch.selectAll(visibleAssets.map((asset) => asset.id))}
+          type="button"
+        >
+          Select all ({visibleAssets.length})
+        </button>
       </div>
       {importStatus ? <p role="status">{importStatus}</p> : null}
       {importOpen ? (
@@ -1141,6 +1316,11 @@ export function CharacterAssets({
                   <LikenessBadge asset={asset} />
                 </button>
                 <strong>{asset.displayName ?? asset.id}</strong>
+                {asset.tags?.length ? (
+                  <div className="asset-tile-tags">
+                    {asset.tags.map((tag) => <span className="asset-tag compact" key={tag}>{tag}</span>)}
+                  </div>
+                ) : null}
                 <div className="character-asset-card-actions">
                   {showingTrash ? (
                     <>
@@ -1161,6 +1341,7 @@ export function CharacterAssets({
                     identity face. Only meaningful for still images and outside the Trashcan view. */}
                 {!showingTrash && asset.type === "image" ? (
                   <LikenessCompare
+                    active={active}
                     approvedReferences={approvedReferences}
                     candidateAsset={asset}
                     compareFaceLikeness={compareFaceLikeness}
@@ -1173,9 +1354,12 @@ export function CharacterAssets({
         </div>
       ) : (
         <p className="muted">
-          {showingTrash
+          {searchNeedle
+            ? "No character assets match your search."
+            : showingTrash
             ? "Trashcan is empty — discarded media for this character will appear here."
-            : "No media yet. Angle sets, pose generations, character tests, and any character image or video render collect here automatically."}
+            : "No media yet. Angle sets, pose generations, character tests, and any character image or video render collect here automatically."}{" "}
+          {searchNeedle ? null : <HelpLink anchor="assets" topic="characters" />}
         </p>
       )}
       <AssetBatchModal batch={batch} />
@@ -1200,8 +1384,7 @@ export function CharacterDatasets({
   if (!selectedCharacter) {
     return null;
   }
-  const coverAsset = (dataset) =>
-    dataset?.coverPath ? { projectId, type: "image", file: { path: dataset.coverPath } } : null;
+  const coverAsset = (dataset) => datasetCoverAsset(dataset, projectId);
   return (
     <section className="character-section character-datasets">
       <div className="section-heading">
@@ -1234,7 +1417,10 @@ export function CharacterDatasets({
           })}
         </ul>
       ) : (
-        <p className="muted">No datasets yet for this character. Create one from its images to start a LoRA.</p>
+        <p className="muted">
+          No datasets yet for this character. Create one from its images to start a LoRA.{" "}
+          <HelpLink anchor="training-datasets" topic="characters" />
+        </p>
       )}
       <div className="detail-actions">
         <button
@@ -1262,11 +1448,17 @@ function usePoseController({ activeModel, loraSelection, createLoraDownloadJob }
   const { byId } = usePoseLibrary({ loadUserPoses });
   const [selectedPoseIds, setSelectedPoseIds] = React.useState([]);
   const [faceRestore, setFaceRestore] = React.useState(false);
-  // Strict ControlNet pose-lock strength (sc-2257). Only the strict tier
-  // (ui.poseControlScale) honours advanced.controlScale; default 0.9 matches the
-  // reference pipeline, 0.65–1.0 is the model-card range, >~1.2 degrades quality.
-  const [controlScale, setControlScale] = React.useState(0.9);
+  // Strict ControlNet strength follows the selected provider's range and default. Legacy
+  // pose models without a descriptor retain their existing 0.9 default.
+  const scaleConfig = activeModel?.ui?.controlScale;
+  const [controlScale, setControlScale] = React.useState(scaleConfig?.default ?? 0.9);
+  React.useEffect(() => {
+    setControlScale(scaleConfig?.default ?? 0.9);
+  }, [activeModel?.id, scaleConfig?.default]);
   const supportsControlScale = Boolean(activeModel?.ui?.poseControlScale);
+  const overlayBaseModel = controlOverlayBaseModelFor(activeModel);
+  const [overlayId, setOverlayId] = React.useState(null);
+  React.useEffect(() => { setOverlayId(null); }, [overlayBaseModel]);
 
   function togglePose(id) {
     setSelectedPoseIds((ids) => (ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id]));
@@ -1281,51 +1473,93 @@ function usePoseController({ activeModel, loraSelection, createLoraDownloadJob }
     ...(pose.face ? { face: pose.face } : {}),
   }));
 
+  const poseOptionContext = buildOptionContext({
+    operation: "character_image",
+    model: activeModel ?? { type: "image" },
+  });
+  const poseOptionItems = [
+    {
+      key: "control-overlay",
+      visible: Boolean(overlayBaseModel),
+      render: () => (
+        <ControlOverlayPicker
+          baseModel={overlayBaseModel}
+          onOverlayChange={setOverlayId}
+          selectedOverlayId={overlayId}
+        />
+      ),
+    },
+    {
+      id: "advanced.poses",
+      skipPredicate: true,
+      binding: {
+        categoryFilter: true,
+        loadUserPoses,
+        onClear: () => setSelectedPoseIds([]),
+        onToggle: togglePose,
+        selectedIds: selectedPoseIds,
+      },
+    },
+    {
+      id: "advanced.faceRestore",
+      skipPredicate: true,
+      binding: {
+        label: "Restore face (sharper identity; off keeps the raw render — fewer blend artifacts)",
+        value: faceRestore,
+        onChange: setFaceRestore,
+      },
+    },
+    {
+      id: "advanced.controlScale",
+      visible: supportsControlScale,
+      skipPredicate: true,
+      binding: {
+        renderer: "range",
+        layout: "field",
+        className: "control-scale-field",
+        rowClassName: "lora-weight-row",
+        valueClassName: "lora-weight-value",
+        labelNode: <span>Pose lock strength</span>,
+        ariaLabel: "Pose lock strength",
+        min: scaleConfig?.min ?? 0.5,
+        max: scaleConfig?.max ?? 1.5,
+        step: scaleConfig?.step ?? 0.05,
+        parse: Number,
+        value: controlScale,
+        onChange: setControlScale,
+        valueDisplay: controlScale.toFixed(2),
+        hint: (
+          <p className="field-hint">
+            How strongly the ControlNet locks the pose. Lower values allow more variation;
+            higher values follow the pose more closely.
+          </p>
+        ),
+      },
+    },
+    {
+      key: "lora-picker",
+      render: () => <LoraPickerField selection={loraSelection} onUpdateLora={createLoraDownloadJob} />,
+    },
+  ];
+
   return {
     controls: (
-      <>
-        <PoseLibraryPicker
-          categoryFilter
-          loadUserPoses={loadUserPoses}
-          onClear={() => setSelectedPoseIds([])}
-          onToggle={togglePose}
-          selectedIds={selectedPoseIds}
-        />
-        <label className="checkline">
-          <input checked={faceRestore} onChange={(event) => setFaceRestore(event.target.checked)} type="checkbox" />
-          Restore face (sharper identity; off keeps the raw render — fewer blend artifacts)
-        </label>
-        {supportsControlScale ? (
-          <div className="control-scale-field">
-            <div className="lora-weight-row">
-              <span>Pose lock strength</span>
-              <input
-                aria-label="Pose lock strength"
-                max="1.5"
-                min="0.5"
-                onChange={(event) => setControlScale(Number(event.target.value))}
-                step="0.05"
-                type="range"
-                value={controlScale}
-              />
-              <span className="lora-weight-value">{controlScale.toFixed(2)}</span>
-            </div>
-            <p className="field-hint">
-              How hard the ControlNet locks the pose. 0.9 (the reference default) is a clean lock; lower
-              (toward 0.65) loosens it for more natural variation, higher (&gt;1.2) over-constrains and can
-              degrade quality.
-            </p>
-          </div>
-        ) : null}
-        <LoraPickerField selection={loraSelection} onUpdateLora={createLoraDownloadJob} />
-      </>
+      <GeneratedOptionPanel
+        as={React.Fragment}
+        context={poseOptionContext}
+        customRenderers={CHARACTER_PANEL_CUSTOM_RENDERERS}
+        items={poseOptionItems}
+        registry={CHARACTER_OPTION_REGISTRY}
+      />
     ),
     advancedExtras: {
       poses,
       faceRestore,
       ...(supportsControlScale ? { controlScale } : {}),
+      ...(overlayBaseModel && overlayId ? { controlWeights: { overlayId } } : {}),
     },
     isReady: selectedPoseIds.length > 0,
+    notReady: "pick at least one pose first.",
     canSubmit: poses.length > 0,
     submitLabel: `Generate ${selectedPoseIds.length || ""} pose${selectedPoseIds.length === 1 ? "" : "s"}`.replace("  ", " "),
     expectedThumbnailCount: (job) =>
@@ -1336,6 +1570,7 @@ function usePoseController({ activeModel, loraSelection, createLoraDownloadJob }
 // Only rendered for a model that supports the pose library (ui.poseLibrary).
 const POSE_MODE = {
   eyebrow: "Pose library",
+  batchOrigin: "Poses",
   title: (activeModel, character) => `Generate ${character.name} in a pose`,
   defaultNegativePrompt: POSE_LIBRARY_NEGATIVE_PROMPT,
   referenceRole: "pose-set-reference",

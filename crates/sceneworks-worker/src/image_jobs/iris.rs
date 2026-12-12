@@ -406,58 +406,26 @@ mod tests {
         UnderAdmits,
     }
 
-    /// The request scope the stub engine opens: the Iris engines' own rule and nothing else. Both
-    /// `candle-gen-iris` and `mlx-gen-iris` bound a request's images (`prompts × count`) by the
-    /// admitted `MemoryGeometry::batch` in `configure_request`, because a prompt batch denoises its
-    /// rows together.
-    struct ProbeScope {
-        admitted_images: u32,
-    }
-
-    impl gen_core::MemoryRequestScope for ProbeScope {
-        fn configure_request(&mut self, request: &mut GenerationRequest) -> gen_core::Result<()> {
-            let images = request.prompt_batch.len().max(1) as u64 * u64::from(request.count);
-            if images > u64::from(self.admitted_images) {
-                return Err(gen_core::Error::Unsupported(format!(
-                    "iris_3b: the request renders {images} images but was admitted for {}",
-                    self.admitted_images
-                )));
+    fn probe_compatibility_contract(provider_id: &str) -> gen_core::MemoryProviderContract {
+        let mut contract = gen_core::MemoryProviderContract::compatibility_default(
+            provider_id,
+            gen_core::MemoryBackendRealization::CandleCuda {
+                device_residency: true,
+                host_backed_weights: false,
+                host_to_device_block_materialization: false,
+                block_materialization: gen_core::MemoryWindowMaterialization::DeviceFormatTransfer,
+            },
+        );
+        for cap in &mut contract.strategies {
+            if matches!(
+                cap.strategy,
+                gen_core::MemoryStrategy::StagedResidency
+                    | gen_core::MemoryStrategy::BoundedAttention
+            ) {
+                cap.support = gen_core::MemoryStrategySupport::Implemented;
             }
-            Ok(())
         }
-
-        fn enter_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn leave_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn configure_decode(
-            &mut self,
-            _edge: u32,
-            _overlap: u32,
-            _geometry: gen_core::MemoryGeometry,
-        ) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn configure_attention(&mut self, _chunk_size: u32) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn materialize_transformer_window(
-            &mut self,
-            _first_block: u32,
-            _block_count: u32,
-        ) -> gen_core::Result<()> {
-            Ok(())
-        }
-
-        fn finish(&mut self, _outcome: gen_core::MemoryRunOutcome) -> gen_core::Result<()> {
-            Ok(())
-        }
+        contract
     }
 
     /// What the engine was handed: every request field the Iris controls map onto.
@@ -489,8 +457,8 @@ mod tests {
                 seed: req.seed,
                 steps: req.steps,
                 guidance: req.guidance,
-                sampler: req.sampler.clone(),
-                scheduler: req.scheduler.clone(),
+                sampler: req.sampler.as_ref().map(|s| s.as_str().to_owned()),
+                scheduler: req.scheduler.as_ref().map(|s| s.as_str().to_owned()),
                 scheduler_shift: req.scheduler_shift,
                 cfg_interval: req.cfg_interval,
                 caption_overflow: req.caption_overflow,
@@ -514,11 +482,11 @@ mod tests {
         adapters: Vec<gen_core::AdapterSpec>,
         /// Every memory-strategy context the arm opened a request scope under, in order.
         contexts: Arc<Mutex<Vec<gen_core::MemoryRunContext>>>,
-        /// The contract the REAL engine publishes for the spec this probe was loaded with. The
-        /// MLX arm grades the loaded request against the generator's own contract, so a probe
-        /// without one would be graded on the resident baseline alone and never offered the
-        /// optimized rungs the pre-load gate priced.
-        #[cfg(target_os = "macos")]
+        /// The contract the REAL engine publishes for the spec this probe was loaded with. Both
+        /// MLX and Candle arms grade loaded requests against the generator's real contract, so a
+        /// probe without one falls back to `probe_compatibility_contract` and rejects engine-declared
+        /// parameters (such as Candle Iris-3B's `BoundedAttention` chunk size).
+        #[cfg(native_lane)]
         contract: Option<gen_core::MemoryProviderContract>,
     }
 
@@ -527,20 +495,7 @@ mod tests {
             &self.descriptor
         }
 
-        /// One report per loaded adapter, the way the Iris engine publishes its install outcome:
-        /// everything applied, one stem skipped.
-        fn adapter_apply_reports(&self) -> Vec<gen_core::AdapterApplyReport> {
-            self.adapters
-                .iter()
-                .map(|adapter| gen_core::AdapterApplyReport {
-                    adapter_path: adapter.path.clone(),
-                    applied: 24,
-                    skipped: vec!["pixel.blocks.0.attn".to_owned()],
-                })
-                .collect()
-        }
-
-        #[cfg(target_os = "macos")]
+        #[cfg(native_lane)]
         fn memory_strategy_contract(&self) -> Option<&gen_core::MemoryProviderContract> {
             self.contract.as_ref()
         }
@@ -552,16 +507,41 @@ mod tests {
             gen_core::MemorySafetyDecision::Accept
         }
 
-        fn begin_memory_strategy_request(
+        fn prepare_memory_execution(
             &self,
+            _request: &GenerationRequest,
             context: &gen_core::MemoryRunContext,
-        ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
+            _plan: Option<&gen_core::RenderPlan>,
+        ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
             self.contexts.lock().unwrap().push(context.clone());
             let admitted_images = match self.behavior {
                 ArmBehavior::UnderAdmits => context.geometry.batch.saturating_sub(1),
                 _ => context.geometry.batch,
             };
-            Ok(Some(Box::new(ProbeScope { admitted_images })))
+            #[cfg(native_lane)]
+            let contract = self
+                .contract
+                .clone()
+                .unwrap_or_else(|| probe_compatibility_contract(self.descriptor.id));
+            #[cfg(not(native_lane))]
+            let contract = probe_compatibility_contract(self.descriptor.id);
+            let execution = gen_core::PreparedMemoryExecution::from_contract(&contract, context)?;
+            let guard = gen_core::FnExecutionGuard::with_hooks(
+                self.descriptor.id,
+                move |_execution, request| {
+                    let images =
+                        request.prompt_batch.len().max(1) as u64 * u64::from(request.count);
+                    if images > u64::from(admitted_images) {
+                        return Err(gen_core::Error::Unsupported(format!(
+                            "iris_3b: the request renders {images} images but was admitted for \
+                             {admitted_images}"
+                        )));
+                    }
+                    Ok(())
+                },
+                |_outcome| Ok(()),
+            );
+            Ok(Some(gen_core::MemoryRunHandle::new(execution, guard)))
         }
 
         fn validate(&self, _req: &GenerationRequest) -> gen_core::Result<()> {
@@ -641,6 +621,15 @@ mod tests {
         ) -> gen_core::Result<gen_core::GenerationReport> {
             let mut report =
                 gen_core::GenerationReport::from_output(self.generate(req, on_progress)?);
+            report.adapter_apply_reports = self
+                .adapters
+                .iter()
+                .map(|adapter| gen_core::AdapterApplyReport {
+                    adapter_path: adapter.path.clone(),
+                    applied: 24,
+                    skipped: vec!["pixel.blocks.0.attn".to_owned()],
+                })
+                .collect();
             if self.behavior == ArmBehavior::Completes {
                 report.warnings.push(gen_core::GenerationWarning {
                     code: "caption_truncated".to_owned(),
@@ -931,9 +920,31 @@ mod tests {
                 for (key, value) in extra.as_object().cloned().unwrap_or_default() {
                     payload[key] = value;
                 }
-                let request = sceneworks_core::image_request::ImageRequest::from_payload(
-                    payload.as_object().unwrap(),
-                );
+                let authored = payload.as_object().unwrap();
+                let mut effective = authored.clone();
+                if let Some(advanced) = effective.get_mut("advanced").and_then(Value::as_object_mut)
+                {
+                    for (key, value) in advanced {
+                        if let Some(spec) = sceneworks_core::options::by_wire("advanced", key) {
+                            let lowered = match spec.shape {
+                                sceneworks_core::options::Shape::Integer => {
+                                    sceneworks_core::options::legacy_integer(value)
+                                }
+                                sceneworks_core::options::Shape::Number => {
+                                    sceneworks_core::options::legacy_number(value).map(Value::from)
+                                }
+                                _ => None,
+                            };
+                            if let Some(lowered) = lowered {
+                                *value = lowered;
+                            }
+                        }
+                    }
+                }
+                let request = sceneworks_core::image_request::ImageRequest::from_resolved(
+                    authored, &effective,
+                )
+                .unwrap();
                 // The generic routes' image count (`ImageRoute::Mlx` / `CandleTxt2Img`): `count`,
                 // or `prompts × count` for a native prompt batch.
                 let plan =
@@ -951,7 +962,7 @@ mod tests {
                 let loader_shape = Arc::clone(&loaded_shape);
                 let loader_quant = Arc::clone(&loaded_quant);
                 let loader = move |_engine: &str, spec: &LoadSpec| {
-                    #[cfg(target_os = "macos")]
+                    #[cfg(native_lane)]
                     let contract = crate::inference_runtime::media()
                         .memory_strategy_contract(_engine, spec)?;
                     *loader_loads.lock().unwrap() += 1;
@@ -967,7 +978,7 @@ mod tests {
                         stopped_on_cancel: loader_stopped,
                         contexts: Arc::clone(&loader_contexts),
                         adapters: spec.adapters.clone(),
-                        #[cfg(target_os = "macos")]
+                        #[cfg(native_lane)]
                         contract,
                     }) as Box<dyn Generator>)
                 };
@@ -1295,10 +1306,6 @@ mod tests {
                 "0 <= start",
             ),
             (
-                json!({ "advanced": { "cfgInterval": "early" } }),
-                "pair of numbers",
-            ),
-            (
                 json!({ "advanced": { "captionOverflow": "loud" } }),
                 "caption-overflow",
             ),
@@ -1319,6 +1326,11 @@ mod tests {
                 "{extra}"
             );
         }
+        let malformed = json!({"advanced": {"cfgInterval": "early"}});
+        let payload = malformed.as_object().unwrap();
+        assert!(
+            sceneworks_core::image_request::ImageRequest::from_resolved(payload, payload).is_err()
+        );
     }
 
     fn generation_adapter(
@@ -1478,6 +1490,26 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     const BATCH_ADMISSION_CAP_GB: &str = "28";
 
+    /// The pool an Iris render is admitted against on this lane.
+    #[cfg(target_os = "macos")]
+    const ADMISSION_DOMAIN: crate::admission::BudgetDomain =
+        crate::admission::BudgetDomain::UnifiedMemory;
+    #[cfg(not(target_os = "macos"))]
+    const ADMISSION_DOMAIN: crate::admission::BudgetDomain =
+        crate::admission::BudgetDomain::DeviceVram;
+
+    /// The outcome is a typed memory refusal on this lane's pool whose message names `iris_3b`.
+    fn assert_iris_memory_refusal(outcome: &WorkerResult<()>, what: &str) {
+        match outcome {
+            Err(crate::error::WorkerError::AdmissionRefused(refusal)) => {
+                assert!(refusal.message.contains("iris_3b"), "{}", refusal.message);
+                assert_eq!(refusal.reason_code, "insufficient_memory", "{what}");
+                assert_eq!(refusal.domain_kind(), ADMISSION_DOMAIN, "{what}");
+            }
+            other => panic!("{what} must be refused before load, got {other:?}"),
+        }
+    }
+
     fn batch_payload(prompts: &[&str], count: u32) -> Value {
         json!({
             "prompt": prompts[0],
@@ -1627,12 +1659,7 @@ mod tests {
             batch_payload(&["a", "b"], 4),
             cap,
         );
-        match &batch.outcome {
-            Err(crate::error::WorkerError::InvalidPayload(message)) => {
-                assert!(message.contains("iris_3b"), "{message}")
-            }
-            other => panic!("an 8-image batch must be refused before load, got {other:?}"),
-        }
+        assert_iris_memory_refusal(&batch.outcome, "an 8-image batch");
         assert_eq!(batch.load_calls, 0, "refused before the loader ran");
     }
 
@@ -1670,12 +1697,7 @@ mod tests {
             json!({ "width": 2048, "height": 2048 }),
             cap,
         );
-        match &large.outcome {
-            Err(crate::error::WorkerError::InvalidPayload(message)) => {
-                assert!(message.contains("iris_3b"), "{message}")
-            }
-            other => panic!("a 2048² render must be refused before load, got {other:?}"),
-        }
+        assert_iris_memory_refusal(&large.outcome, "a 2048² render");
         assert_eq!(large.load_calls, 0, "refused before the loader ran");
         assert!(large.asset_writes.is_empty());
         assert!(large.project_files.is_empty(), "{:?}", large.project_files);
@@ -1730,8 +1752,8 @@ mod tests {
             .find("crate::transform_cache::evict_resident_transform().await?")
             .expect("the candle arm evicts a resident transform");
         let probe = body
-            .find("crate::vram_gate::live_capped_budget(&settings.gpu_id).await")
-            .expect("the candle arm probes VRAM");
+            .find("crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)")
+            .expect("the candle arm probes VRAM via admission::budget");
         assert!(evict < probe, "evict before the probe");
     }
 
@@ -1790,19 +1812,31 @@ mod tests {
             Some(gen_core::OffloadPolicy::Sequential),
             "a 16 GB card loads staged"
         );
+        // SW-F398 measured Iris-3B bf16 staged peak at 9.23 GB on CUDA, so a 12 GB card
+        // (10 GiB effective after 2 GiB reserve) now fits via minimum-memory admission (`D4`),
+        // whereas 8 GB (6 GiB < 9.23 GB) and 2048x2048 on 16 GB must still be refused before load.
+        let fitted_12gb = run_iris_arm_with_memory_cap(
+            ArmBehavior::Fails,
+            false,
+            json!({ "width": 1024, "height": 1024 }),
+            "12",
+        );
+        assert_eq!(
+            fitted_12gb.load_calls, 1,
+            "1024x1024 on a 12 GB card fits the measured 9.23 GB minimum: {:?}",
+            fitted_12gb.outcome
+        );
         for (extra, cap) in [
             (json!({ "width": 2048, "height": 2048 }), "16"),
-            (json!({ "width": 1024, "height": 1024 }), "12"),
+            (json!({ "width": 1024, "height": 1024 }), "8"),
         ] {
             let run = run_iris_arm_with_memory_cap(ArmBehavior::Fails, false, extra.clone(), cap);
-            match &run.outcome {
-                Err(crate::error::WorkerError::InvalidPayload(message)) => assert!(
-                    message.contains("iris_3b") && message.contains("VRAM"),
-                    "{extra} on {cap} GB: the refusal names the model and its VRAM need: {message}"
-                ),
-                other => {
-                    panic!("{extra} on a {cap} GB card must be refused before load, got {other:?}")
-                }
+            assert_iris_memory_refusal(&run.outcome, &format!("{extra} on a {cap} GB card"));
+            if let Err(error) = &run.outcome {
+                assert!(
+                    error.to_string().contains("VRAM"),
+                    "{extra} on {cap} GB: the refusal names its VRAM need: {error}"
+                );
             }
             assert_eq!(
                 run.load_calls, 0,
@@ -1943,11 +1977,10 @@ mod tests {
             gen_core_iris::DEPTH_MODEL_ID,
             crate::iris_restore::IRIS_RESTORE_MODEL_ID,
         ] {
-            let fixture = registry
-                .memory_contract_fixture_registrations()
-                .find(|fixture| fixture.provider_id == id)
+            let contract = registry
+                .weights_free_memory_contract(id, &spec)
+                .expect("weights-free contract derivation")
                 .unwrap_or_else(|| panic!("{id} publishes a weights-free memory contract"));
-            let contract = (fixture.contract)(&spec).expect("weights-free contract");
             assert_eq!(contract.provider_id, id);
             assert_eq!(
                 contract.load_shape,
@@ -1980,40 +2013,65 @@ mod tests {
                     continue;
                 };
                 assert!(!memory.tile_vae_decode, "{id} {strategy:?}: {memory:?}");
-                assert!(
-                    !memory.stream_transformer_blocks,
+                assert_eq!(
+                    memory.stream_transformer_blocks,
+                    strategy == MemoryStrategy::BoundedTransformerResidency,
                     "{id} {strategy:?}: {memory:?}"
                 );
                 assert_eq!(memory.decode_tile_edge, None, "{id} {strategy:?}");
-                assert_eq!(memory.transformer_window_size, None, "{id} {strategy:?}");
+                if strategy == MemoryStrategy::BoundedTransformerResidency {
+                    let window = memory
+                        .transformer_window_size
+                        .expect("a bounded-residency request must name its window");
+                    assert!(window > 0, "{id}: the transformer window is nonzero");
+                    assert_eq!(Some(window), selection.parameters.transformer_window_size);
+                } else {
+                    assert_eq!(memory.transformer_window_size, None, "{id} {strategy:?}");
+                }
+                let expects_chunked_attention = matches!(
+                    strategy,
+                    MemoryStrategy::BoundedAttention | MemoryStrategy::BoundedTransformerResidency
+                );
                 assert_eq!(
                     memory.chunk_attention,
-                    strategy == MemoryStrategy::BoundedAttention,
-                    "{id} {strategy:?}: only the bounded-attention rung chunks attention"
+                    expects_chunked_attention,
+                    "{id} {strategy:?}: bounded-attention and bounded-residency rungs chunk attention"
                 );
-                if strategy == MemoryStrategy::BoundedAttention {
-                    assert_eq!(id, "iris_3b", "encoder-free tasks keep resident attention");
+                if expects_chunked_attention {
+                    if strategy == MemoryStrategy::BoundedAttention {
+                        assert!(
+                            matches!(
+                                id,
+                                "iris_3b"
+                                    | gen_core_iris::DEPTH_MODEL_ID
+                                    | crate::iris_restore::IRIS_RESTORE_MODEL_ID
+                            ),
+                            "unexpected bounded-attention task: {id}"
+                        );
+                    }
                     let budget = memory
                         .attention_chunk_size
                         .expect("a bounded-attention request must name its budget");
                     assert!(budget > 0, "{id}: the attention budget is nonzero");
                     assert_eq!(Some(budget), selection.parameters.attention_chunk_size);
-                    assert_eq!(
-                        contract
-                            .capability(MemoryStrategy::BoundedAttention)
-                            .unwrap()
-                            .parameters
-                            .attention_chunk_sizes,
-                        [budget],
-                        "{id}: the request carries the engine's one declared budget"
-                    );
-                    for invalid_budget in [None, Some(budget / 2)] {
-                        let mut invalid = selection;
-                        invalid.parameters.attention_chunk_size = invalid_budget;
-                        assert!(
-                            contract.validate_selection(&invalid).is_err(),
-                            "{id}: a missing or undeclared budget {invalid_budget:?} must be refused"
+                    if strategy == MemoryStrategy::BoundedAttention {
+                        assert_eq!(
+                            contract
+                                .capability(MemoryStrategy::BoundedAttention)
+                                .unwrap()
+                                .parameters
+                                .attention_chunk_sizes,
+                            [budget],
+                            "{id}: the request carries the engine's one declared budget"
                         );
+                        for invalid_budget in [None, Some(budget / 2)] {
+                            let mut invalid = selection;
+                            invalid.parameters.attention_chunk_size = invalid_budget;
+                            assert!(
+                                contract.validate_selection(&invalid).is_err(),
+                                "{id}: a missing or undeclared budget {invalid_budget:?} must be refused"
+                            );
+                        }
                     }
                 } else {
                     assert_eq!(memory.attention_chunk_size, None, "{id} {strategy:?}");
@@ -2027,7 +2085,7 @@ mod tests {
                 MemoryStrategy::StagedResidency,
                 MemoryStrategy::BoundedAttention,
             ],
-            "both native generation ladders retain all three implemented rungs"
+            "both native generation ladders retain all three eager-load implemented rungs"
         );
     }
 
@@ -2213,12 +2271,12 @@ mod tests {
         for cap in ["26", "16"] {
             let small = run(cap);
             assert_eq!(small.load_calls, 0, "{cap} GiB: refused before the loader");
-            match &small.outcome {
-                Err(crate::error::WorkerError::InvalidPayload(message)) => assert!(
-                    message.contains("iris_3b") && message.contains("GiB"),
-                    "{cap} GiB: the refusal names the model and its need: {message}"
-                ),
-                other => panic!("{cap} GiB must be refused before load, got {other:?}"),
+            assert_iris_memory_refusal(&small.outcome, &format!("{cap} GiB"));
+            if let Err(error) = &small.outcome {
+                assert!(
+                    error.to_string().contains("GiB"),
+                    "{cap} GiB: the refusal names its need: {error}"
+                );
             }
             assert!(small.asset_writes.is_empty(), "{:?}", small.asset_writes);
         }

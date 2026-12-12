@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use rusqlite::{params, Connection};
 use sceneworks_core::contracts::{
     GenerationMetrics, JobSnapshot, JobStatus, JobType, ProgressStage, WorkerCapability,
-    WorkerStatus, WorkerUtilizationSnapshot,
+    WorkerSnapshot, WorkerStatus, WorkerUtilizationSnapshot,
 };
 use sceneworks_core::jobs_store::{
     candle_supported, mac_capabilities, mac_rust_supported, model_mac_support, CreateJob,
     DuplicateJob, JobsStore, JobsStoreError, ProgressUpdate, RegisterWorker, RetryJob,
-    WorkerHeartbeat, MAC_NOT_AVAILABLE_LABEL, MAX_JOB_ATTEMPTS,
+    RouteDecision, WorkerHeartbeat, MAC_NOT_AVAILABLE_LABEL, MAX_JOB_ATTEMPTS,
 };
 use sceneworks_core::time::now_unix_seconds;
 use serde_json::{json, Map, Value};
@@ -81,6 +81,177 @@ impl Drop for TestStore {
     fn drop(&mut self) {}
 }
 
+/// The production admission/claim protocol for these routing fixtures (SW-7031 AC4).
+///
+/// Since the portable model registry, an unbound model-backed job is unclaimable for every claim
+/// protocol version: the API freezes a portable source binding at admission (or upgrades a
+/// historical carrier) before any worker can fetch or load it, and the shipped Rust worker always
+/// claims with `PORTABLE_MODEL_BINDING_VERSION` plus its backend and platform. These fixtures
+/// therefore admit, register and claim exactly that way instead of reaching a model job through a
+/// versionless legacy claim:
+///
+/// * Jobs are created as the legacy unbound carriers these fixtures have always used. Before every
+///   claim, `claim_portable_routed` runs the API's historical upgrade through the store's
+///   production seam (`unbound_queued_model_jobs` + `bind_historical_queued_job`) with a
+///   pinned-revision binding naming every portable route a fixture worker can speak. Model-free
+///   jobs are never offered to that batch and stay unbound, exactly as in production. The routing
+///   facts derived from the payload, not the binding, still decide which worker may run a job.
+/// * `register_portable_worker` records the platform the shipped worker reports for its backend.
+/// * `claim_portable` / `claim_portable_routed` claim with the production protocol version,
+///   backend and platform. A retired torch descriptor (`mps`, `gpu-N`, `cuda:N` without the
+///   `candle` capability) speaks no portable route, so it keeps the versionless claim and can only
+///   ever receive model-free work.
+trait PortableProtocolFixture {
+    fn upgrade_historical_carriers(&self) -> Result<(), JobsStoreError>;
+    /// Admission-time binding, as `create_image_job` stores it, for a test whose row must not
+    /// pass through the historical upgrade (which would recompute its routing facts).
+    fn create_admitted_job(&self, request: CreateJob) -> Result<JobSnapshot, JobsStoreError>;
+    fn register_portable_worker(
+        &self,
+        request: RegisterWorker,
+    ) -> Result<WorkerSnapshot, JobsStoreError>;
+    fn claim_portable(&self, worker_id: &str) -> Result<Option<JobSnapshot>, JobsStoreError>;
+    fn claim_portable_routed(
+        &self,
+        worker_id: &str,
+        mlx_required: bool,
+    ) -> Result<(Option<JobSnapshot>, Option<RouteDecision>), JobsStoreError>;
+}
+
+const FIXTURE_ROUTES: [(&str, &str); 3] = [("mlx", "macos"), ("candle", "linux"), ("cpu", "linux")];
+
+fn fixture_portable_route(
+    gpu_id: &str,
+    capabilities: &[WorkerCapability],
+) -> Option<(&'static str, &'static str)> {
+    if gpu_id.eq_ignore_ascii_case("mlx") {
+        Some(FIXTURE_ROUTES[0])
+    } else if capabilities
+        .iter()
+        .any(|capability| capability.as_str() == "candle")
+    {
+        Some(FIXTURE_ROUTES[1])
+    } else if gpu_id.eq_ignore_ascii_case("cpu") {
+        Some(FIXTURE_ROUTES[2])
+    } else {
+        None
+    }
+}
+
+fn fixture_portable_binding(job: &JobSnapshot) -> Value {
+    fixture_portable_binding_for(&job.payload)
+}
+
+fn fixture_portable_binding_for(payload: &Map<String, Value>) -> Value {
+    use sceneworks_core::model_artifacts::portable_binding::{
+        canonical_authored_options_sha256, PortableArtifactFile, PortableArtifactMember,
+        PortableJobBinding, PortableModelBinding, PortableRouteBinding, PortableSourceIdentity,
+    };
+    use sceneworks_core::model_artifacts::{ArtifactIdentity, ArtifactMemberRole};
+    let model_id = payload
+        .get("model")
+        .and_then(Value::as_str)
+        .filter(|model| !model.trim().is_empty())
+        .unwrap_or("fixture-model");
+    let authored = json!({ "model": model_id });
+    let authored_sha256 = canonical_authored_options_sha256(&authored).expect("authored digest");
+    let routes = FIXTURE_ROUTES
+        .iter()
+        .map(|(backend, platform)| {
+            let member = PortableArtifactMember {
+                role: ArtifactMemberRole::Primary,
+                component_id: None,
+                source: PortableSourceIdentity::Revision {
+                    identity: ArtifactIdentity::pinned("fixture/model", "1".repeat(40), "default")
+                        .expect("pinned fixture identity"),
+                },
+                tier: None,
+                files: vec![PortableArtifactFile {
+                    relative_path: "weights.safetensors".into(),
+                    size_bytes: 1,
+                    sha256: format!("sha256:{}", "a".repeat(64)),
+                }],
+            };
+            let model = PortableModelBinding::new(
+                "modelManifestEntry",
+                model_id,
+                *backend,
+                "default",
+                None,
+                authored_sha256.clone(),
+                vec![member],
+            )
+            .expect("fixture model binding");
+            let route =
+                PortableRouteBinding::new(*backend, *platform, vec![model]).expect("fixture route");
+            (route.key(), route)
+        })
+        .collect();
+    serde_json::to_value(PortableJobBinding::new(authored, routes).expect("fixture binding"))
+        .expect("fixture binding serializes")
+}
+
+impl PortableProtocolFixture for JobsStore {
+    fn create_admitted_job(&self, request: CreateJob) -> Result<JobSnapshot, JobsStoreError> {
+        let binding = fixture_portable_binding_for(&request.payload);
+        self.create_job_with_portable_binding(request, None, None, Some(&binding))
+    }
+
+    fn upgrade_historical_carriers(&self) -> Result<(), JobsStoreError> {
+        // The batch is bounded (8 rows); a row a concurrent claimer already bound or claimed is
+        // refused by the store and drops out of the next batch.
+        for _ in 0..1_000 {
+            let batch = self.unbound_queued_model_jobs(8)?;
+            if batch.is_empty() {
+                return Ok(());
+            }
+            for job in batch {
+                self.bind_historical_queued_job(
+                    &job,
+                    &job.payload,
+                    &fixture_portable_binding(&job),
+                )?;
+            }
+        }
+        panic!("historical fixture upgrade did not converge");
+    }
+
+    fn register_portable_worker(
+        &self,
+        request: RegisterWorker,
+    ) -> Result<WorkerSnapshot, JobsStoreError> {
+        let platform = fixture_portable_route(&request.gpu_id, &request.capabilities)
+            .map(|(_, platform)| platform);
+        self.register_worker_with_platform(request, platform)
+    }
+
+    fn claim_portable(&self, worker_id: &str) -> Result<Option<JobSnapshot>, JobsStoreError> {
+        Ok(self.claim_portable_routed(worker_id, false)?.0)
+    }
+
+    fn claim_portable_routed(
+        &self,
+        worker_id: &str,
+        mlx_required: bool,
+    ) -> Result<(Option<JobSnapshot>, Option<RouteDecision>), JobsStoreError> {
+        self.upgrade_historical_carriers()?;
+        let worker = self.get_worker(worker_id)?;
+        let Some((backend, platform)) =
+            fixture_portable_route(&worker.gpu_id, &worker.capabilities)
+        else {
+            return self.claim_next_job_routed(worker_id, mlx_required);
+        };
+        self.claim_next_job_routed_with_portable_binding(
+            worker_id,
+            mlx_required,
+            sceneworks_core::model_artifacts::portable_binding::PORTABLE_MODEL_BINDING_VERSION,
+            Some(backend),
+            Some(platform),
+        )
+        .map(|(job, decision, _)| (job, decision))
+    }
+}
+
 fn store(name: &str) -> TestStore {
     let db = temp_db(name);
     let store = JobsStore::new(db.path());
@@ -96,7 +267,16 @@ fn store_started_at(name: &str, unix_seconds: i64) -> TestStore {
     TestStore { store, _db: db }
 }
 
-fn image_job(payload: Map<String, Value>) -> CreateJob {
+/// The generic lifecycle fixture job. These tests are about queue/progress/heartbeat semantics,
+/// not model routing, so a job that names no model runs a shipped model the generic worker's
+/// production lane (the candle descriptor below) can serve. Before the portable registry the
+/// synthetic torch descriptor claimed model-less image jobs; no shipped worker does that now.
+const GENERIC_FIXTURE_MODEL: &str = "z_image_turbo";
+
+fn image_job(mut payload: Map<String, Value>) -> CreateJob {
+    payload
+        .entry("model")
+        .or_insert_with(|| Value::String(GENERIC_FIXTURE_MODEL.to_owned()));
     CreateJob {
         job_type: JobType::ImageGenerate,
         project_id: Some("project-1".to_owned()),
@@ -107,16 +287,22 @@ fn image_job(payload: Map<String, Value>) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
+/// The generic GPU worker: the shipped non-MLX GPU worker (the candle descriptor), which speaks
+/// the portable claim protocol. A retired torch descriptor can no longer run any model job.
 fn register_image_worker(store: &JobsStore) {
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-1".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: Some("GPU 0".to_owned()),
-            capabilities: vec![WorkerCapability::ImageGenerate],
+            capabilities: vec![
+                WorkerCapability::ImageGenerate,
+                WorkerCapability::Unknown("candle".to_owned()),
+            ],
             loaded_models: Vec::new(),
             utilization: None,
         })
@@ -247,6 +433,211 @@ fn store_helper_removes_its_directory_after_closing_the_connection() {
     // `remove_dir_all` succeeds against an open descriptor, so there this checks only that
     // cleanup happened at all — the ordering guarantee is Windows-verified.
     assert_removed(&directory);
+}
+
+#[test]
+fn completed_lora_history_survives_queue_clearing_and_retention() {
+    let db = temp_db("saved-lora-history");
+    let store = JobsStore::new(db.path());
+    store.initialize().unwrap();
+    let connection = Connection::open(db.path()).unwrap();
+    for (id, output_kind, dry_run) in [
+        ("saved", "lora", false),
+        ("saved-uncleared", "lora", false),
+        ("dry-run", "lora", true),
+        ("other-output", "base_checkpoint", false),
+    ] {
+        let payload = serde_json::json!({
+            "dryRun": dry_run, "plan": {"target": {"outputKind": output_kind}}
+        });
+        connection.execute(
+            "insert into jobs (
+                id,type,status,project_id,payload_json,result_json,requested_gpu,progress,stage,message,
+                attempts,cancel_requested,created_at,updated_at,completed_at
+             ) values (?1,'lora_train','completed','project',?2,'{}','auto',1,'completed','',1,0,
+                       '2020-01-01T00:00:00Z','2020-01-01T00:00:00Z','2020-01-01T00:00:00Z')",
+            params![id, payload.to_string()],
+        ).unwrap();
+    }
+    store.clear_job("saved").unwrap();
+    assert_eq!(
+        store
+            .purge_terminal_jobs_completed_before("2021-01-01T00:00:00Z")
+            .unwrap(),
+        2
+    );
+    assert!(store
+        .list_jobs(Some("project"), None, 100)
+        .unwrap()
+        .is_empty());
+    let history = store.list_saved_lora_runs("project", 0, 1).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].id, "saved-uncleared");
+    assert_eq!(
+        store.list_saved_lora_runs("project", 1, 1).unwrap()[0].id,
+        "saved"
+    );
+    assert!(store
+        .list_saved_lora_runs("project", 2, 1)
+        .unwrap()
+        .is_empty());
+    assert!(store
+        .list_saved_lora_runs("other-project", 0, 100)
+        .unwrap()
+        .is_empty());
+    assert_eq!(store.get_job("saved").unwrap().payload["dryRun"], false);
+}
+
+/// Canceled and interrupted LoRA runs are saved work too (resumed from their last checkpoint):
+/// listed and retained like completed runs until a retry supersedes them. Checkpointed failures
+/// are saved too; a failure without a checkpoint or a superseded run stays queue history.
+#[test]
+fn stopped_lora_runs_are_saved_until_a_retry_supersedes_them() {
+    let db = temp_db("stopped-lora-history");
+    let store = JobsStore::new(db.path());
+    store.initialize().unwrap();
+    let connection = Connection::open(db.path()).unwrap();
+    for (id, status, source, completed_at) in [
+        ("completed", "completed", None, "2020-01-01T00:00:04Z"),
+        ("canceled", "canceled", None, "2020-01-01T00:00:03Z"),
+        ("interrupted", "interrupted", None, "2020-01-01T00:00:02Z"),
+        ("failed", "failed", None, "2020-01-01T00:00:01Z"),
+        ("failed-checkpoint", "failed", None, "2020-01-01T00:00:01Z"),
+        ("failed-superseded", "failed", None, "2020-01-01T00:00:00Z"),
+        (
+            "failed-retry",
+            "running",
+            Some("failed-superseded"),
+            "2020-01-01T00:00:00Z",
+        ),
+        ("superseded", "canceled", None, "2020-01-01T00:00:00Z"),
+        (
+            "retry",
+            "running",
+            Some("superseded"),
+            "2020-01-01T00:00:00Z",
+        ),
+        // A completed run stays saved however many continuations link back to it.
+        (
+            "continued",
+            "queued",
+            Some("completed"),
+            "2020-01-01T00:00:00Z",
+        ),
+    ] {
+        let payload = serde_json::json!({
+            "dryRun": false, "plan": {"target": {"outputKind": "lora"}}
+        });
+        let completed_at = (!matches!(status, "running" | "queued")).then_some(completed_at);
+        connection.execute(
+            "insert into jobs (
+                id,type,status,project_id,payload_json,result_json,requested_gpu,progress,stage,message,
+                attempts,source_job_id,cancel_requested,created_at,updated_at,completed_at
+             ) values (?1,'lora_train',?2,'project',?3,'{}','auto',0,?2,'',1,?4,0,
+                       '2020-01-01T00:00:00Z','2020-01-01T00:00:00Z',?5)",
+            params![id, status, payload.to_string(), source, completed_at],
+        ).unwrap();
+    }
+    connection.execute(
+        "update jobs set result_json = '{\"resumeCheckpointStep\":500}' where id in ('failed-checkpoint', 'failed-superseded')",
+        [],
+    ).unwrap();
+    let ids = |store: &JobsStore| {
+        store
+            .list_saved_lora_runs("project", 0, 100)
+            .unwrap()
+            .into_iter()
+            .map(|job| job.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(&store),
+        ["completed", "canceled", "interrupted", "failed-checkpoint"]
+    );
+    // Retention keeps checkpointed failures; failed runs without checkpoints and superseded
+    // runs are purged as ordinary history.
+    assert_eq!(
+        store
+            .purge_terminal_jobs_completed_before("2021-01-01T00:00:00Z")
+            .unwrap(),
+        3
+    );
+    assert!(store.get_job("failed").is_err());
+    assert!(store.get_job("failed-superseded").is_err());
+    assert_eq!(
+        store.get_job("failed-checkpoint").unwrap().result["resumeCheckpointStep"],
+        500
+    );
+    assert!(store.get_job("superseded").is_err());
+    assert_eq!(
+        ids(&store),
+        ["completed", "canceled", "interrupted", "failed-checkpoint"]
+    );
+    let queue = store
+        .list_jobs(Some("project"), None, 100)
+        .unwrap()
+        .into_iter()
+        .map(|job| job.id)
+        .collect::<Vec<_>>();
+    assert!(!queue.contains(&"canceled".to_owned()), "{queue:?}");
+}
+
+/// Removing a saved LoRA run is permanent: it leaves the saved list and the queue, a second
+/// removal (or one from another project, or of a job that is not a saved run) is NotFound, and
+/// retention then purges the row as ordinary history.
+#[test]
+fn removed_saved_lora_runs_never_return_and_are_purged_by_retention() {
+    let db = temp_db("removed-lora-history");
+    let store = JobsStore::new(db.path());
+    store.initialize().unwrap();
+    let connection = Connection::open(db.path()).unwrap();
+    for (id, job_type, status) in [
+        ("kept", "lora_train", "completed"),
+        ("removed", "lora_train", "canceled"),
+        ("image", "image_generate", "completed"),
+    ] {
+        let payload = serde_json::json!({
+            "dryRun": false, "plan": {"target": {"outputKind": "lora"}}
+        });
+        connection
+            .execute(
+                "insert into jobs (
+                id,type,status,project_id,payload_json,result_json,requested_gpu,progress,stage,message,
+                attempts,cancel_requested,created_at,updated_at,completed_at
+             ) values (?1,?2,?3,'project',?4,'{}','auto',1,?3,'',1,0,
+                       '2020-01-01T00:00:00Z','2020-01-01T00:00:00Z','2020-01-01T00:00:00Z')",
+                params![id, job_type, status, payload.to_string()],
+            )
+            .unwrap();
+    }
+    let not_found = |result: sceneworks_core::jobs_store::JobsStoreResult<()>| {
+        matches!(
+            result,
+            Err(sceneworks_core::jobs_store::JobsStoreError::NotFound(_))
+        )
+    };
+    assert!(not_found(
+        store.remove_saved_lora_run("other-project", "removed")
+    ));
+    assert!(not_found(store.remove_saved_lora_run("project", "image")));
+    store.remove_saved_lora_run("project", "removed").unwrap();
+    assert!(not_found(store.remove_saved_lora_run("project", "removed")));
+    let saved = store.list_saved_lora_runs("project", 0, 100).unwrap();
+    assert_eq!(
+        saved.iter().map(|job| job.id.as_str()).collect::<Vec<_>>(),
+        ["kept"]
+    );
+    let queue = store.list_jobs(Some("project"), None, 100).unwrap();
+    assert!(queue.iter().all(|job| job.id != "removed"));
+    assert_eq!(
+        store
+            .purge_terminal_jobs_completed_before("2021-01-01T00:00:00Z")
+            .unwrap(),
+        2,
+        "the removed run and the image job are purged; the kept run is retained"
+    );
+    assert!(store.get_job("removed").is_err());
+    assert!(store.get_job("kept").is_ok());
 }
 
 #[test]
@@ -968,11 +1359,7 @@ fn generation_metrics_history_upgrade_case(label: &str, with_image_count: bool) 
     let statement = connection
         .prepare("select * from generation_metrics_history")
         .expect("history is queryable");
-    let columns: Vec<String> = statement
-        .column_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let columns: Vec<String> = statement.column_names().map(str::to_owned).collect();
     drop(statement);
     let index = |name: &str| {
         columns
@@ -1113,7 +1500,7 @@ fn job_lifecycle_create_claim_complete() {
         .create_job(image_job(object(json!({ "prompt": "mist over hills" }))))
         .expect("job creates");
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
 
@@ -1160,7 +1547,7 @@ fn clear_terminal_jobs_soft_hides_from_queue_but_keeps_stats() {
         .create_job(image_job(object(json!({ "prompt": "done" }))))
         .expect("job creates");
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim")
         .expect("claimed");
     assert_eq!(claimed.id, completed.id);
@@ -1419,7 +1806,7 @@ fn cancel_pending_jobs_cancels_only_not_yet_started_jobs() {
         .expect("creates");
     // Claim one job so it becomes worker-owned/active (Preparing).
     let active = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim runs")
         .expect("claimed");
     assert_eq!(active.status, JobStatus::Preparing);
@@ -1526,6 +1913,71 @@ fn cancel_pending_jobs_preserves_the_selected_newest_first_order() {
     assert_eq!(canceled_ids, vec![newest.id, middle.id, oldest.id]);
 }
 
+#[test]
+fn cancel_jobs_cancels_exactly_the_listed_jobs_in_one_pass() {
+    // Image Studio's batch cancel: an explicit id list, mixing pending and worker-owned
+    // jobs, cancels each one as `cancel_job` would and leaves every other job alone.
+    let store = store("cancel-jobs-listed");
+    register_image_worker(&store);
+    let running = store
+        .create_job(image_job(object(json!({ "prompt": "running" }))))
+        .expect("creates");
+    let claimed = store
+        .claim_portable("worker-1")
+        .expect("claim runs")
+        .expect("claimed");
+    assert_eq!(claimed.id, running.id);
+    let queued = store
+        .create_job(image_job(object(json!({ "prompt": "queued" }))))
+        .expect("creates");
+    let pending_caption = store
+        .create_job(pending_caption_job(
+            json!({ "prompt": "a fox", "model": "ideogram_4" }),
+        ))
+        .expect("creates");
+    let finished = store
+        .create_job(image_job(object(json!({ "prompt": "already" }))))
+        .expect("creates");
+    store.cancel_job(&finished.id).expect("cancels");
+    let untouched = store
+        .create_job(image_job(object(json!({ "prompt": "not in the batch" }))))
+        .expect("creates");
+
+    let listed = vec![
+        queued.id.clone(),
+        running.id.clone(),
+        "missing-job".to_owned(),
+        pending_caption.id.clone(),
+        queued.id.clone(),
+        finished.id.clone(),
+    ];
+    let jobs = store.cancel_jobs(&listed).expect("batch cancels");
+    let ids: Vec<&str> = jobs.iter().map(|job| job.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            queued.id.as_str(),
+            running.id.as_str(),
+            pending_caption.id.as_str(),
+            finished.id.as_str()
+        ],
+        "first-seen order, duplicates once, unknown ids skipped"
+    );
+    for job in [&jobs[0], &jobs[2]] {
+        assert_eq!(job.status, JobStatus::Canceled, "{}", job.id);
+        assert!(job.cancel_requested);
+    }
+    // The worker-owned job asks its worker to stop, exactly like the single route.
+    assert_eq!(jobs[1].status, JobStatus::Preparing);
+    assert!(jobs[1].cancel_requested);
+    assert_eq!(jobs[3].status, JobStatus::Canceled);
+
+    let untouched_after = store.get_job(&untouched.id).expect("reload");
+    assert_eq!(untouched_after.status, JobStatus::Queued);
+    assert!(!untouched_after.cancel_requested);
+    assert!(store.cancel_jobs(&[]).expect("empty batch").is_empty());
+}
+
 /// An Ideogram auto-caption image job (sc-9120). Created NON-claimable in `pending_caption`.
 fn pending_caption_job(payload: Value) -> CreateJob {
     CreateJob {
@@ -1550,6 +2002,7 @@ fn magic_prompt_job(prompt: &str, aspect_ratio: &str) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -1571,7 +2024,7 @@ fn pending_caption_job_is_not_claimable() {
     // A worker must not be able to claim it while it is pending.
     assert!(
         store
-            .claim_next_job("worker-1")
+            .claim_portable("worker-1")
             .expect("claim runs")
             .is_none(),
         "a pending_caption job must never be claimed"
@@ -1615,7 +2068,7 @@ fn promote_pending_caption_rewrites_prompt_and_queues() {
 
     // Now claimable.
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim runs")
         .expect("promoted job is claimable");
     assert_eq!(claimed.id, created.id);
@@ -1778,7 +2231,7 @@ fn progress_keeps_running_max_for_peak_gpu_meters() {
     let created = store
         .create_job(image_job(object(json!({ "prompt": "p" }))))
         .expect("job creates");
-    store.claim_next_job("worker-1").expect("claim ok");
+    store.claim_portable("worker-1").expect("claim ok");
 
     fn progress(memory: Option<f64>, load: Option<f64>) -> ProgressUpdate {
         ProgressUpdate {
@@ -1873,7 +2326,7 @@ fn progress_leaves_peaks_null_when_no_samples_arrive() {
     let created = store
         .create_job(image_job(object(json!({ "prompt": "p" }))))
         .expect("job creates");
-    store.claim_next_job("worker-1").expect("claim ok");
+    store.claim_portable("worker-1").expect("claim ok");
 
     let progress_no_peaks = ProgressUpdate {
         status: JobStatus::Running,
@@ -1918,6 +2371,7 @@ fn job_snapshot_title_is_derived_from_payload() {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .expect("job creates")
             .id
@@ -2027,6 +2481,7 @@ fn job_snapshot_title_truncates_long_prompts() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("job creates")
         .id;
@@ -2043,12 +2498,13 @@ fn job_snapshot_title_truncates_long_prompts() {
 fn non_gpu_jobs_can_claim_while_gpu_is_busy() {
     let store = store("non-gpu-claim");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-1".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: None,
             capabilities: vec![
                 WorkerCapability::ImageGenerate,
+                WorkerCapability::Unknown("candle".to_owned()),
                 WorkerCapability::ModelDownload,
             ],
             loaded_models: Vec::new(),
@@ -2070,19 +2526,20 @@ fn non_gpu_jobs_can_claim_while_gpu_is_busy() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("download job creates");
 
     assert_eq!(
         store
-            .claim_next_job("worker-1")
+            .claim_portable("worker-1")
             .expect("first claim succeeds")
             .expect("first job")
             .id,
         gpu_job.id
     );
     let second = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("second claim succeeds")
         .expect("second job");
     assert_eq!(second.id, download_job.id);
@@ -2097,12 +2554,13 @@ fn model_convert_can_claim_while_gpu_is_busy() {
     // It must claim on the CPU lane even while a GPU job is active on the worker.
     let store = store("model-convert-claim");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-1".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: None,
             capabilities: vec![
                 WorkerCapability::ImageGenerate,
+                WorkerCapability::Unknown("candle".to_owned()),
                 WorkerCapability::ModelConvert,
             ],
             loaded_models: Vec::new(),
@@ -2124,13 +2582,14 @@ fn model_convert_can_claim_while_gpu_is_busy() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("convert job creates");
 
     // First claim takes the GPU job; it is now active on gpu-0.
     assert_eq!(
         store
-            .claim_next_job("worker-1")
+            .claim_portable("worker-1")
             .expect("first claim succeeds")
             .expect("first job")
             .id,
@@ -2139,7 +2598,7 @@ fn model_convert_can_claim_while_gpu_is_busy() {
     // With a GPU job active only non-GPU work is claimable; model_convert must
     // still claim and land on the CPU lane.
     let second = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("second claim succeeds")
         .expect("second job");
     assert_eq!(second.id, convert_job.id);
@@ -2150,7 +2609,7 @@ fn model_convert_can_claim_while_gpu_is_busy() {
 fn claim_skips_jobs_not_supported_by_worker_capabilities() {
     let store = store("capabilities");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-1".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: None,
@@ -2173,12 +2632,13 @@ fn claim_skips_jobs_not_supported_by_worker_capabilities() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("download job creates");
 
     assert_eq!(
         store
-            .claim_next_job("worker-1")
+            .claim_portable("worker-1")
             .expect("claim succeeds")
             .expect("job claimed")
             .id,
@@ -2193,9 +2653,10 @@ fn claim_finds_compatible_job_behind_large_incompatible_prefix() {
     // specialized/utility worker sits idle behind a long incompatible prefix.
     let store = store("starvation");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "downloader".to_owned(),
-            gpu_id: "gpu-0".to_owned(),
+            // The shipped utility lane: a CPU worker on the portable protocol.
+            gpu_id: "cpu".to_owned(),
             gpu_name: None,
             capabilities: vec![WorkerCapability::ModelDownload],
             loaded_models: Vec::new(),
@@ -2222,11 +2683,12 @@ fn claim_finds_compatible_job_behind_large_incompatible_prefix() {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("download job creates");
 
     let claimed = store
-        .claim_next_job("downloader")
+        .claim_portable("downloader")
         .expect("claim succeeds")
         .expect("compatible job claimed despite the incompatible prefix");
     assert_eq!(claimed.id, download_job.id);
@@ -2284,7 +2746,7 @@ fn claim_hydrates_one_snapshot_behind_same_type_dynamic_incompatibilities() {
         .expect("compatible job creates");
 
     let claimed = store
-        .claim_next_job("worker-candle")
+        .claim_portable("worker-candle")
         .expect("claim succeeds")
         .expect("compatible tail claims");
     assert_eq!(claimed.id, compatible.id);
@@ -2303,12 +2765,15 @@ fn claim_hydrates_one_snapshot_behind_same_type_dynamic_incompatibilities() {
 fn same_rank_warm_model_selection_hydrates_only_the_winner() {
     let store = store("same-rank-warm-model-headers");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-1".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: None,
-            capabilities: vec![WorkerCapability::ImageGenerate],
-            loaded_models: vec!["warm-model".to_owned()],
+            capabilities: vec![
+                WorkerCapability::ImageGenerate,
+                WorkerCapability::Unknown("candle".to_owned()),
+            ],
+            loaded_models: vec!["z_image_turbo".to_owned()],
             utilization: None,
         })
         .expect("worker registers");
@@ -2323,13 +2788,13 @@ fn same_rank_warm_model_selection_hydrates_only_the_winner() {
     }
     let warm = store
         .create_job(image_job(object(json!({
-            "model": "warm-model",
+            "model": "z_image_turbo",
             "prompt": "warm compatible tail"
         }))))
         .expect("warm job creates");
 
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("warm job claims");
     assert_eq!(claimed.id, warm.id);
@@ -2344,7 +2809,7 @@ fn direct_payload_sql_fails_closed_until_initialize_backfills_facts() {
     let store = store("direct-payload-stales-claim-facts");
     register_candle_worker(&store, "worker-candle");
     let job = store
-        .create_job(image_job(object(json!({
+        .create_admitted_job(image_job(object(json!({
             "model": "z_image_turbo",
             "prompt": "original"
         }))))
@@ -2363,7 +2828,7 @@ fn direct_payload_sql_fails_closed_until_initialize_backfills_facts() {
     drop(connection);
 
     assert!(matches!(
-        store.claim_next_job("worker-candle"),
+        store.claim_portable("worker-candle"),
         Err(JobsStoreError::StaleClaimRoutingFacts { ref job_id, .. }) if job_id == &job.id
     ));
     assert_eq!(
@@ -2377,7 +2842,7 @@ fn direct_payload_sql_fails_closed_until_initialize_backfills_facts() {
         .expect("initialize backfills current facts");
     assert_eq!(
         store
-            .claim_next_job("worker-candle")
+            .claim_portable("worker-candle")
             .expect("claim succeeds after backfill")
             .expect("job claims")
             .id,
@@ -2390,7 +2855,7 @@ fn selected_snapshot_rejects_corrupt_current_version_projection() {
     let store = store("corrupt-current-claim-facts");
     register_candle_worker(&store, "worker-candle");
     let job = store
-        .create_job(image_job(object(json!({
+        .create_admitted_job(image_job(object(json!({
             "model": "pulid_flux_dev",
             "prompt": "not candle compatible"
         }))))
@@ -2406,7 +2871,7 @@ fn selected_snapshot_rejects_corrupt_current_version_projection() {
     drop(connection);
 
     assert!(matches!(
-        store.claim_next_job("worker-candle"),
+        store.claim_portable("worker-candle"),
         Err(JobsStoreError::ClaimRoutingFactsMismatch { ref job_id, .. }) if job_id == &job.id
     ));
     assert_eq!(store.last_claim_hydration().routing_snapshots_hydrated, 1);
@@ -2456,7 +2921,7 @@ fn pending_caption_payload_rewrite_refreshes_claim_facts_atomically() {
 
     assert_eq!(
         store
-            .claim_next_job("worker-candle")
+            .claim_portable("worker-candle")
             .expect("claim succeeds")
             .expect("rewritten job claims")
             .id,
@@ -2468,45 +2933,46 @@ fn pending_caption_payload_rewrite_refreshes_claim_facts_atomically() {
 fn real_lora_train_requires_execute_capability() {
     let store = store("lora-train-execute-routing");
     // A GPU worker that can validate dry-run plans but lacks the inference backend
-    // advertises lora_train but not lora_train_execute.
+    // advertises lora_train but not lora_train_execute. Both workers are the shipped candle
+    // lane, so the real (model-backed) run reaches the execute gate through the bound claim.
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "dry-only".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: None,
-            capabilities: vec![WorkerCapability::Gpu, WorkerCapability::LoraTrain],
+            capabilities: with_candle(vec![WorkerCapability::Gpu, WorkerCapability::LoraTrain]),
             loaded_models: Vec::new(),
             utilization: None,
         })
         .expect("worker registers");
     let real = store
-        .create_job(lora_train_job("auto", false))
+        .create_job(trainable_lora_train_job(false))
         .expect("real training job creates");
 
     // The dry-run-only worker must not claim the real job; it stays queued for a
     // backend-capable worker instead of being claimed and failed.
     assert!(store
-        .claim_next_job("dry-only")
+        .claim_portable("dry-only")
         .expect("claim succeeds")
         .is_none());
 
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "trainer".to_owned(),
             gpu_id: "gpu-1".to_owned(),
             gpu_name: None,
-            capabilities: vec![
+            capabilities: with_candle(vec![
                 WorkerCapability::Gpu,
                 WorkerCapability::LoraTrain,
                 WorkerCapability::LoraTrainExecute,
-            ],
+            ]),
             loaded_models: Vec::new(),
             utilization: None,
         })
         .expect("worker registers");
     assert_eq!(
         store
-            .claim_next_job("trainer")
+            .claim_portable("trainer")
             .expect("claim succeeds")
             .expect("job claimed")
             .id,
@@ -2518,7 +2984,7 @@ fn real_lora_train_requires_execute_capability() {
 fn dry_run_lora_train_does_not_require_execute_capability() {
     let store = store("lora-train-dry-routing");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "dry-only".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: None,
@@ -2533,7 +2999,7 @@ fn dry_run_lora_train_does_not_require_execute_capability() {
 
     assert_eq!(
         store
-            .claim_next_job("dry-only")
+            .claim_portable("dry-only")
             .expect("claim succeeds")
             .expect("job claimed")
             .id,
@@ -2544,13 +3010,13 @@ fn dry_run_lora_train_does_not_require_execute_capability() {
 #[test]
 fn training_progress_stages_persist_under_running_and_reject_unknown_status() {
     let store = store("training-progress-stages");
-    register_gpu_worker(&store, "trainer", "gpu-0", training_caps());
+    register_gpu_worker(&store, "trainer", "gpu-0", with_candle(training_caps()));
     let job = store
-        .create_job(lora_train_job("auto", false))
+        .create_job(trainable_lora_train_job(false))
         .expect("training job creates");
     assert_eq!(
         store
-            .claim_next_job("trainer")
+            .claim_portable("trainer")
             .expect("claim succeeds")
             .expect("training job is claimable")
             .id,
@@ -2612,13 +3078,13 @@ fn training_progress_stages_persist_under_running_and_reject_unknown_status() {
 #[test]
 fn training_progress_merges_latest_sample_batches_into_history() {
     let store = store("training-sample-history");
-    register_gpu_worker(&store, "trainer", "gpu-0", training_caps());
+    register_gpu_worker(&store, "trainer", "gpu-0", with_candle(training_caps()));
     let job = store
-        .create_job(lora_train_job("auto", false))
+        .create_job(trainable_lora_train_job(false))
         .expect("training job creates");
     assert_eq!(
         store
-            .claim_next_job("trainer")
+            .claim_portable("trainer")
             .expect("claim succeeds")
             .expect("training job is claimable")
             .id,
@@ -2690,7 +3156,7 @@ fn gpu_generation_jobs_reject_cpu_requested_gpu() {
 fn cpu_worker_cannot_claim_auto_gpu_generation_job_even_with_capability() {
     let store = store("cpu-cannot-claim-auto-gpu-job");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-cpu".to_owned(),
             gpu_id: "CPU".to_owned(),
             gpu_name: Some("CPU inference worker".to_owned()),
@@ -2704,7 +3170,7 @@ fn cpu_worker_cannot_claim_auto_gpu_generation_job_even_with_capability() {
         .expect("gpu job creates");
 
     assert!(store
-        .claim_next_job("worker-cpu")
+        .claim_portable("worker-cpu")
         .expect("claim succeeds")
         .is_none());
 }
@@ -2713,11 +3179,14 @@ fn cpu_worker_cannot_claim_auto_gpu_generation_job_even_with_capability() {
 fn auto_claim_prefers_job_matching_loaded_model() {
     let store = store("loaded-model-preference");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-1".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: None,
-            capabilities: vec![WorkerCapability::ImageGenerate],
+            capabilities: vec![
+                WorkerCapability::ImageGenerate,
+                WorkerCapability::Unknown("candle".to_owned()),
+            ],
             loaded_models: vec![
                 "z_image_turbo".to_owned(),
                 "Tongyi-MAI/Z-Image-Turbo".to_owned(),
@@ -2726,14 +3195,14 @@ fn auto_claim_prefers_job_matching_loaded_model() {
         })
         .expect("worker registers");
     let other_model_job = store
-        .create_job(image_job(object(json!({ "model": "qwen_image_edit" }))))
+        .create_job(image_job(object(json!({ "model": "chroma1_base" }))))
         .expect("other model job creates");
     let warm_model_job = store
         .create_job(image_job(object(json!({ "model": "z_image_turbo" }))))
         .expect("warm model job creates");
 
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
 
@@ -2751,13 +3220,14 @@ fn auto_claim_prefers_job_matching_loaded_model() {
 fn prompt_refinement_automatically_jumps_a_compatible_worker_queue() {
     let store = store("prompt-refine-priority");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-1".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: None,
             capabilities: vec![
                 WorkerCapability::Gpu,
                 WorkerCapability::ImageGenerate,
+                WorkerCapability::Unknown("candle".to_owned()),
                 WorkerCapability::PromptRefine,
             ],
             loaded_models: Vec::new(),
@@ -2777,7 +3247,7 @@ fn prompt_refinement_automatically_jumps_a_compatible_worker_queue() {
         "prompt refinement receives a durable priority rank at enqueue"
     );
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
     assert_eq!(claimed.id, refinement.id);
@@ -2791,35 +3261,147 @@ fn prompt_refinement_automatically_jumps_a_compatible_worker_queue() {
 }
 
 #[test]
-fn manual_priority_moves_only_pending_jobs_and_beats_gpu_affinity() {
-    let store = store("manual-queue-priority");
+fn automatic_queue_priority_puts_image_editor_and_language_model_jobs_first() {
+    let store = store("automatic-queue-priority");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-1".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: None,
-            capabilities: vec![WorkerCapability::Gpu, WorkerCapability::ImageGenerate],
-            loaded_models: vec!["warm-model".to_owned()],
+            capabilities: vec![
+                WorkerCapability::Gpu,
+                WorkerCapability::ImageGenerate,
+                WorkerCapability::Unknown("candle".to_owned()),
+            ],
+            loaded_models: vec!["z_image_turbo".to_owned()],
+            utilization: None,
+        })
+        .unwrap();
+    let active = store.create_job(image_job(Map::new())).unwrap();
+    assert_eq!(
+        store.claim_portable("worker-1").unwrap().unwrap().id,
+        active.id
+    );
+    let ordinary = store
+        .create_job(image_job(object(json!({ "model": "z_image_turbo" }))))
+        .unwrap();
+    let promoted = store
+        .prioritize_jobs(std::slice::from_ref(&ordinary.id))
+        .unwrap();
+    let mut last_rank = promoted[0].extra["queueRank"].as_i64().unwrap();
+
+    for (job_type, payload) in [
+        (JobType::PromptRefine, json!({})),
+        (JobType::ImageVqa, json!({})),
+        (JobType::ImageInterleave, json!({})),
+        (JobType::VectorGenerate, json!({})),
+        (
+            JobType::TrainingCaption,
+            json!({"captioner": "joy_caption"}),
+        ),
+        (JobType::DatasetBatchDescribe, json!({"condenseOnly": true})),
+        (
+            JobType::CatalogAnalysis,
+            json!({"structuredAnalysisEnabled": true, "visionAnalysisEnabled": true}),
+        ),
+    ] {
+        let job = store
+            .create_job(CreateJob {
+                job_type,
+                ..image_job(object(payload))
+            })
+            .unwrap();
+        let rank = job.extra["queueRank"].as_i64().unwrap();
+        assert!(
+            rank > last_rank,
+            "{} should go to the front",
+            job.job_type.as_str()
+        );
+        last_rank = rank;
+    }
+
+    for (job_type, payload) in [
+        (JobType::TrainingCaption, json!({"mode": "triggerOnly"})),
+        (JobType::DatasetBatchDescribe, json!({"measureOnly": true})),
+        (
+            JobType::CatalogAnalysis,
+            json!({"structuredAnalysisEnabled": true, "visionAnalysisEnabled": false, "semanticEmbeddingsEnabled": true}),
+        ),
+    ] {
+        let job = store
+            .create_job(CreateJob {
+                job_type,
+                ..image_job(object(payload))
+            })
+            .unwrap();
+        assert_eq!(
+            job.extra["queueRank"],
+            json!(0),
+            "{}",
+            job.job_type.as_str()
+        );
+    }
+    let editor = store
+        .create_job_with_portable_binding_once(
+            image_job(object(json!({ "model": "sdxl" }))),
+            None,
+            None,
+            None,
+            None,
+            true,
+        )
+        .unwrap();
+    assert!(editor.extra["queueRank"].as_i64().unwrap() > last_rank);
+    assert_eq!(
+        store.get_job(&active.id).unwrap().status,
+        JobStatus::Preparing
+    );
+
+    complete_job(&store, &active.id);
+    assert_eq!(
+        store.claim_portable("worker-1").unwrap().unwrap().id,
+        editor.id
+    );
+    assert_eq!(
+        store.get_job(&ordinary.id).unwrap().status,
+        JobStatus::Queued
+    );
+}
+
+#[test]
+fn manual_priority_moves_only_pending_jobs_and_beats_gpu_affinity() {
+    let store = store("manual-queue-priority");
+    store
+        .register_portable_worker(RegisterWorker {
+            worker_id: "worker-1".to_owned(),
+            gpu_id: "gpu-0".to_owned(),
+            gpu_name: None,
+            capabilities: vec![
+                WorkerCapability::Gpu,
+                WorkerCapability::ImageGenerate,
+                WorkerCapability::Unknown("candle".to_owned()),
+            ],
+            loaded_models: vec!["z_image_turbo".to_owned()],
             utilization: None,
         })
         .expect("worker registers");
 
     let active = store
-        .create_job(image_job(object(json!({ "model": "first-model" }))))
+        .create_job(image_job(object(json!({ "model": "sdxl" }))))
         .expect("active job creates");
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("first claim succeeds")
         .expect("first job claimed");
     assert_eq!(claimed.id, active.id);
 
     let selected = store
-        .create_job(image_job(object(json!({ "model": "cold-model" }))))
+        .create_job(image_job(object(json!({ "model": "chroma1_base" }))))
         .expect("selected job creates");
     let affinity_favorite = store
         .create_job(CreateJob {
             requested_gpu: "gpu-0".to_owned(),
-            ..image_job(object(json!({ "model": "warm-model" })))
+            ..image_job(object(json!({ "model": "z_image_turbo" })))
         })
         .expect("affinity-favored job creates");
 
@@ -2838,7 +3420,7 @@ fn manual_priority_moves_only_pending_jobs_and_beats_gpu_affinity() {
 
     complete_job(&store, &active.id);
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("next claim succeeds")
         .expect("next job claimed");
     assert_eq!(
@@ -2858,11 +3440,14 @@ fn manual_priority_moves_only_pending_jobs_and_beats_gpu_affinity() {
 fn loaded_model_preference_does_not_skip_explicit_gpu_job() {
     let store = store("loaded-model-explicit-gpu");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-1".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: None,
-            capabilities: vec![WorkerCapability::ImageGenerate],
+            capabilities: vec![
+                WorkerCapability::ImageGenerate,
+                WorkerCapability::Unknown("candle".to_owned()),
+            ],
             loaded_models: vec!["z_image_turbo".to_owned()],
             utilization: None,
         })
@@ -2870,7 +3455,7 @@ fn loaded_model_preference_does_not_skip_explicit_gpu_job() {
     let explicit_job = store
         .create_job(CreateJob {
             requested_gpu: "gpu-0".to_owned(),
-            ..image_job(object(json!({ "model": "qwen_image_edit" })))
+            ..image_job(object(json!({ "model": "chroma1_base" })))
         })
         .expect("explicit job creates");
     store
@@ -2879,7 +3464,7 @@ fn loaded_model_preference_does_not_skip_explicit_gpu_job() {
 
     assert_eq!(
         store
-            .claim_next_job("worker-1")
+            .claim_portable("worker-1")
             .expect("claim succeeds")
             .expect("job claimed")
             .id,
@@ -2891,30 +3476,33 @@ fn loaded_model_preference_does_not_skip_explicit_gpu_job() {
 fn explicit_gpu_job_beats_younger_warm_auto_match() {
     let store = store("explicit-gpu-before-warm-auto");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-1".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: None,
-            capabilities: vec![WorkerCapability::ImageGenerate],
-            loaded_models: vec!["model-x".to_owned()],
+            capabilities: vec![
+                WorkerCapability::ImageGenerate,
+                WorkerCapability::Unknown("candle".to_owned()),
+            ],
+            loaded_models: vec!["z_image_turbo".to_owned()],
             utilization: None,
         })
         .expect("worker registers");
     let auto_other = store
-        .create_job(image_job(object(json!({ "model": "model-y" }))))
+        .create_job(image_job(object(json!({ "model": "chroma1_base" }))))
         .expect("auto other job creates");
     let explicit_job = store
         .create_job(CreateJob {
             requested_gpu: "gpu-0".to_owned(),
-            ..image_job(object(json!({ "model": "model-y" })))
+            ..image_job(object(json!({ "model": "chroma1_base" })))
         })
         .expect("explicit job creates");
     let warm_auto = store
-        .create_job(image_job(object(json!({ "model": "model-x" }))))
+        .create_job(image_job(object(json!({ "model": "z_image_turbo" }))))
         .expect("warm auto job creates");
 
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
 
@@ -2939,11 +3527,14 @@ fn explicit_gpu_job_beats_younger_warm_auto_match() {
 fn auto_gpu_claim_defers_to_less_loaded_compatible_worker() {
     let store = store("auto-gpu-utilization-preference");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-loaded".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: Some("Loaded GPU".to_owned()),
-            capabilities: vec![WorkerCapability::ImageGenerate],
+            capabilities: vec![
+                WorkerCapability::ImageGenerate,
+                WorkerCapability::Unknown("candle".to_owned()),
+            ],
             loaded_models: Vec::new(),
             utilization: Some(WorkerUtilizationSnapshot {
                 memory_total_mb: Some(24_000),
@@ -2954,11 +3545,14 @@ fn auto_gpu_claim_defers_to_less_loaded_compatible_worker() {
         })
         .expect("loaded worker registers");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-idle".to_owned(),
             gpu_id: "gpu-1".to_owned(),
             gpu_name: Some("Idle GPU".to_owned()),
-            capabilities: vec![WorkerCapability::ImageGenerate],
+            capabilities: vec![
+                WorkerCapability::ImageGenerate,
+                WorkerCapability::Unknown("candle".to_owned()),
+            ],
             loaded_models: Vec::new(),
             utilization: Some(WorkerUtilizationSnapshot {
                 memory_total_mb: Some(24_000),
@@ -2973,11 +3567,11 @@ fn auto_gpu_claim_defers_to_less_loaded_compatible_worker() {
         .expect("job creates");
 
     assert!(store
-        .claim_next_job("worker-loaded")
+        .claim_portable("worker-loaded")
         .expect("loaded claim succeeds")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-idle")
+        .claim_portable("worker-idle")
         .expect("idle claim succeeds")
         .expect("idle worker claims");
 
@@ -2989,7 +3583,7 @@ fn auto_gpu_claim_defers_to_less_loaded_compatible_worker() {
 fn cpu_utility_worker_does_not_claim_gpu_generation_job() {
     let store = store("cpu-utility-no-gpu-jobs");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-cpu".to_owned(),
             gpu_id: "cpu".to_owned(),
             gpu_name: Some("CPU utility worker".to_owned()),
@@ -3009,7 +3603,7 @@ fn cpu_utility_worker_does_not_claim_gpu_generation_job() {
         .expect("gpu job creates");
 
     assert!(store
-        .claim_next_job("worker-cpu")
+        .claim_portable("worker-cpu")
         .expect("claim succeeds")
         .is_none());
 }
@@ -3022,7 +3616,7 @@ fn idle_heartbeat_interrupts_previous_heartbeated_job() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
 
@@ -3173,7 +3767,7 @@ fn startup_preserves_exact_worker_owner_until_same_id_worker_reports_idle() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
     store
@@ -3221,7 +3815,7 @@ fn startup_preserves_exact_worker_owner_until_same_id_worker_reports_idle() {
     // immediately-due idle heartbeat. Registration must not erase ownership before that heartbeat
     // tells us whether this is the same process.
     let registered = store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-1".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: Some("GPU 0".to_owned()),
@@ -3266,7 +3860,7 @@ fn startup_preserved_worker_job_is_bounded_by_the_stale_sweep() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
     store
@@ -3308,7 +3902,7 @@ fn startup_interrupts_an_active_job_with_inconsistent_worker_ownership() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
     Connection::open(store.db_path())
@@ -3345,13 +3939,13 @@ fn signal_death_fails_active_job_with_attributed_error() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
     assert_eq!(claimed.id, created.id);
 
     let failed = store
-        .fail_worker_job_terminated("worker-1", Some(9), None)
+        .fail_worker_job_terminated("worker-1", Some(9), None, None)
         .expect("signal death recorded")
         .expect("the worker's active job is failed");
 
@@ -3384,7 +3978,7 @@ fn signal_death_with_no_active_job_is_a_noop() {
     register_image_worker(&store);
 
     let failed = store
-        .fail_worker_job_terminated("worker-1", Some(11), None)
+        .fail_worker_job_terminated("worker-1", Some(11), None, None)
         .expect("signal death recorded");
 
     assert!(failed.is_none(), "an idle worker death fails no job");
@@ -3403,13 +3997,13 @@ fn non_signal_exit_fails_active_job_with_exit_code_error() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
     assert_eq!(claimed.id, created.id);
 
     let failed = store
-        .fail_worker_job_terminated("worker-1", None, Some(101))
+        .fail_worker_job_terminated("worker-1", None, Some(101), None)
         .expect("termination recorded")
         .expect("the worker's active job is failed");
 
@@ -3434,6 +4028,51 @@ fn non_signal_exit_fails_active_job_with_exit_code_error() {
 }
 
 #[test]
+fn generator_abort_receipt_persists_specific_terminal_failure_once() {
+    let store = store("generator-abort-receipt");
+    register_image_worker(&store);
+    let first = store.create_job(image_job(Map::new())).unwrap();
+    // A model-bearing job is claimable only through a portable-binding claim.
+    let claimed = store.claim_portable("worker-1").unwrap().unwrap();
+    assert_eq!(claimed.id, first.id);
+    // Claim routing admits one GPU job per worker. Inject an out-of-band stale
+    // active row to prove abnormal-exit cleanup cannot leave it stuck or attach
+    // the current job's panic cause to it.
+    let second = store.create_job(image_job(Map::new())).unwrap();
+    let connection = Connection::open(store._db.path()).unwrap();
+    connection
+        .execute(
+            "update jobs set status = 'preparing', worker_id = 'worker-1' where id = ?1",
+            params![second.id],
+        )
+        .unwrap();
+    drop(connection);
+    let failed = store
+        .fail_worker_jobs_terminated(
+            "worker-1",
+            Some(6),
+            None,
+            Some("driver fault\nGPU state poisoned"),
+        )
+        .unwrap();
+    assert_eq!(failed.len(), 2);
+    let current = failed.iter().find(|job| job.id == first.id).unwrap();
+    let old = failed.iter().find(|job| job.id == second.id).unwrap();
+    assert_eq!(old.status, JobStatus::Failed);
+    assert_eq!(current.status, JobStatus::Failed);
+    assert!(!old.error.as_deref().unwrap().contains("driver fault"));
+    assert!(current
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("driver faultGPU state poisoned"));
+    assert!(store
+        .fail_worker_job_terminated("worker-1", Some(6), None, Some("again"))
+        .unwrap()
+        .is_none());
+}
+
+#[test]
 fn idle_heartbeat_does_not_interrupt_just_claimed_job() {
     // A job claimed by one worker incarnation must survive an idle heartbeat
     // (currentJobId=null) that races the claim — e.g. from another process
@@ -3446,7 +4085,7 @@ fn idle_heartbeat_does_not_interrupt_just_claimed_job() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
 
@@ -3492,7 +4131,7 @@ fn heartbeat_only_refreshes_a_job_the_reporting_worker_owns() {
     register_image_worker(&store);
     // A second, distinct worker that does not own the claimed job.
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-2".to_owned(),
             gpu_id: "gpu-1".to_owned(),
             gpu_name: Some("GPU 1".to_owned()),
@@ -3506,7 +4145,7 @@ fn heartbeat_only_refreshes_a_job_the_reporting_worker_owns() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
     assert_eq!(claimed.id, created.id);
@@ -3733,7 +4372,7 @@ fn stale_sweep_marks_worker_offline_and_job_interrupted() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
 
@@ -3778,7 +4417,7 @@ fn claim_and_go_quiet_since_2000(store: &JobsStore) -> String {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
     let connection = Connection::open(store.db_path()).expect("db opens");
@@ -3843,14 +4482,17 @@ fn stale_sweep_keeps_lost_contact_wording_for_a_worker_seen_this_session() {
 fn json_columns_use_python_compatible_sorted_key_order() {
     let store = store("json-order");
     let job = store
-        .create_job(image_job(object(json!({
-            "z": 1,
-            "a": {
-                "b": 2,
-                "a": 1,
-                "items": [{ "z": 3, "a": 2 }]
-            }
-        }))))
+        .create_job(image_job_with(
+            json!({
+                "z": 1,
+                "a": {
+                    "b": 2,
+                    "a": 1,
+                    "items": [{ "z": 3, "a": 2 }]
+                }
+            }),
+            "auto",
+        ))
         .expect("job creates");
 
     let connection = Connection::open(store.db_path()).expect("db opens");
@@ -3934,7 +4576,24 @@ fn lora_train_job(requested_gpu: &str, dry_run: bool) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
+}
+
+/// A `lora_train` job whose resolved plan names a shipped native trainer (Z-Image LoRA), so the
+/// shipped candle worker can claim its real run through the bound claim. The plan-only
+/// [`lora_train_job`] names no kernel, which no native worker trains.
+fn trainable_lora_train_job(dry_run: bool) -> CreateJob {
+    let mut job = lora_train_job("auto", dry_run);
+    job.payload.insert(
+        "plan".to_owned(),
+        json!({
+            "planVersion": 1,
+            "target": { "kernel": "z_image_lora", "baseModel": "z_image_turbo" },
+            "config": { "advanced": { "networkType": "lora" } }
+        }),
+    );
+    job
 }
 
 #[test]
@@ -3953,7 +4612,7 @@ fn lora_train_rejects_cpu_requested_gpu() {
 fn cpu_worker_cannot_claim_lora_train_even_with_capability() {
     let store = store("cpu-cannot-claim-lora-train");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-cpu".to_owned(),
             gpu_id: "cpu".to_owned(),
             gpu_name: Some("CPU inference worker".to_owned()),
@@ -3967,7 +4626,7 @@ fn cpu_worker_cannot_claim_lora_train_even_with_capability() {
         .expect("lora_train job creates");
 
     assert!(store
-        .claim_next_job("worker-cpu")
+        .claim_portable("worker-cpu")
         .expect("claim succeeds")
         .is_none());
 }
@@ -3976,7 +4635,7 @@ fn cpu_worker_cannot_claim_lora_train_even_with_capability() {
 fn gpu_worker_with_capability_claims_lora_train() {
     let store = store("gpu-claims-lora-train");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-gpu".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: Some("GPU 0".to_owned()),
@@ -3990,7 +4649,7 @@ fn gpu_worker_with_capability_claims_lora_train() {
         .expect("lora_train job creates");
 
     let claimed = store
-        .claim_next_job("worker-gpu")
+        .claim_portable("worker-gpu")
         .expect("claim succeeds")
         .expect("job claimed");
 
@@ -4004,7 +4663,7 @@ fn gpu_worker_with_capability_claims_lora_train() {
 fn gpu_worker_without_training_capability_skips_lora_train() {
     let store = store("gpu-without-training-cap");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "worker-gpu".to_owned(),
             gpu_id: "gpu-0".to_owned(),
             gpu_name: Some("GPU 0".to_owned()),
@@ -4018,7 +4677,7 @@ fn gpu_worker_without_training_capability_skips_lora_train() {
         .expect("lora_train job creates");
 
     assert!(store
-        .claim_next_job("worker-gpu")
+        .claim_portable("worker-gpu")
         .expect("claim succeeds")
         .is_none());
 }
@@ -4053,7 +4712,7 @@ fn register_gpu_worker(
     capabilities: Vec<WorkerCapability>,
 ) {
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: worker_id.to_owned(),
             gpu_id: gpu_id.to_owned(),
             gpu_name: None,
@@ -4062,6 +4721,13 @@ fn register_gpu_worker(
             utilization: None,
         })
         .expect("worker registers");
+}
+
+/// The shipped Windows/Linux GPU lane: a fixture GPU descriptor that also advertises `candle`, so
+/// it speaks the portable claim protocol (the retired torch descriptor never can).
+fn with_candle(mut capabilities: Vec<WorkerCapability>) -> Vec<WorkerCapability> {
+    capabilities.push(WorkerCapability::Unknown("candle".to_owned()));
+    capabilities
 }
 
 fn image_caps() -> Vec<WorkerCapability> {
@@ -4079,6 +4745,7 @@ fn image_job_with(payload: Value, requested_gpu: &str) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -4106,6 +4773,7 @@ fn image_edit_job_with(payload: Value, requested_gpu: &str) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -4146,58 +4814,14 @@ fn mlx_eligible_image_job_defers_from_torch_worker_to_idle_mlx_worker() {
 
     // The synthetic generic descriptor refuses the MLX-eligible job; the idle mlx worker claims it.
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     // The mlx worker claims it and runs it in-process.
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the job");
-    assert_eq!(claimed.id, job.id);
-    assert_eq!(claimed.assigned_gpu.as_deref(), Some("mlx"));
-}
-
-/// sc-15328 (epic 14034 F6) — a Mage-Flow render carrying a trained `mage-flow` LoRA must be
-/// CLAIMED, end to end through the real store, by the mlx worker.
-///
-/// This is the defect's own reproduction, at the layer the user feels it. Before the fix,
-/// `mage_flow_mlx_eligible` refused any payload with a non-empty `loras`, and every Mage
-/// `ModelCaps` row is `candle_lora: false` — so BOTH claims below returned `None` and the job
-/// stayed `queued` / "Waiting for an available worker." forever, with no error and an idle worker.
-/// The `None` from the generic torch worker is asserted first precisely so that a green here means
-/// "mlx claimed it", never "everyone claims everything".
-#[test]
-fn mage_flow_image_job_with_a_lora_is_claimed_by_the_mlx_worker() {
-    let store = store("mlx-routing-mage-lora");
-    register_gpu_worker(&store, "worker-torch", "mps", image_caps());
-    register_gpu_worker(&store, "worker-mlx", "mlx", image_caps());
-
-    let job = store
-        .create_job(image_job_with(
-            json!({
-                "model": "mage_flow_base",
-                "prompt": "a photograph of a golden retriever sitting on grass",
-                "loras": [{ "id": "lora_tqrstmark", "weight": 0.8 }]
-            }),
-            "auto",
-        ))
-        .expect("job creates");
-
-    assert!(
-        store
-            .claim_next_job("worker-torch")
-            .expect("torch claim ok")
-            .is_none(),
-        "Mage-Flow uses native backends; the generic torch descriptor must not claim it"
-    );
-    let claimed = store
-        .claim_next_job("worker-mlx")
-        .expect("mlx claim ok")
-        .expect(
-            "the mlx worker must claim a Mage render carrying a LoRA — otherwise NO backend does \
-             and the job queues forever (sc-15328)",
-        );
     assert_eq!(claimed.id, job.id);
     assert_eq!(claimed.assigned_gpu.as_deref(), Some("mlx"));
 }
@@ -4223,11 +4847,11 @@ fn qwen_edit_image_job_defers_to_mlx_worker() {
 
     // The synthetic generic descriptor refuses it; the idle mlx worker claims it.
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the job");
     assert_eq!(claimed.id, job.id);
@@ -4272,19 +4896,20 @@ fn sensenova_understanding_jobs_defer_to_mlx_worker() {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .expect("job creates");
 
         // The synthetic generic descriptor refuses it; the idle mlx worker claims it in-process.
         assert!(
             store
-                .claim_next_job("worker-torch")
+                .claim_portable("worker-torch")
                 .expect("torch claim ok")
                 .is_none(),
             "{label}: torch worker should defer to the idle mlx worker"
         );
         let claimed = store
-            .claim_next_job("worker-mlx")
+            .claim_portable("worker-mlx")
             .expect("mlx claim ok")
             .expect("mlx claims the job");
         assert_eq!(claimed.id, job.id, "{label}");
@@ -4313,11 +4938,11 @@ fn qwen_edit_lightning_image_job_defers_to_mlx_worker() {
         .expect("job creates");
 
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the job");
     assert_eq!(claimed.id, job.id);
@@ -4325,7 +4950,7 @@ fn qwen_edit_lightning_image_job_defers_to_mlx_worker() {
 }
 
 #[test]
-fn mlx_worker_excluded_from_torch_only_image_job() {
+fn mlx_worker_excluded_from_unsupported_image_job() {
     let store = store("mlx-routing-exclude");
     register_gpu_worker(&store, "worker-mlx", "mlx", image_caps());
 
@@ -4343,25 +4968,28 @@ fn mlx_worker_excluded_from_torch_only_image_job() {
 
     // The mlx worker must not claim an unsupported image job.
     assert!(store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .is_none());
 
-    // The generic descriptor below is a synthetic compatibility check, not a deployed fallback.
-    register_gpu_worker(&store, "worker-torch", "mps", image_caps());
-    let claimed = store
-        .claim_next_job("worker-torch")
-        .expect("torch claim ok")
-        .expect("torch claims the job");
-    assert_eq!(claimed.id, job.id);
-    assert_eq!(claimed.assigned_gpu.as_deref(), Some("mps"));
+    // No native lane serves the source-less edit: the shipped candle worker declines it too, and
+    // the job remains queued instead of reaching a claimant that would drop the edit.
+    register_gpu_worker(&store, "worker-candle", "0", with_candle(image_caps()));
+    assert!(store
+        .claim_portable("worker-candle")
+        .expect("candle claim ok")
+        .is_none());
+    assert_eq!(
+        store.get_job(&job.id).expect("job loads").status,
+        JobStatus::Queued
+    );
 }
 
 #[test]
 fn mlx_eligible_image_job_falls_back_to_torch_when_no_mlx_worker() {
     let store = store("mlx-routing-fallback");
     // No mlx worker registered (Windows/Linux, or the mlx worker is down).
-    register_gpu_worker(&store, "worker-torch", "cuda:0", image_caps());
+    register_gpu_worker(&store, "worker-torch", "cuda:0", with_candle(image_caps()));
 
     let job = store
         .create_job(image_job_with(
@@ -4373,7 +5001,7 @@ fn mlx_eligible_image_job_falls_back_to_torch_when_no_mlx_worker() {
     // Legacy warn-mode fixture: the synthetic generic descriptor can claim when no mlx worker is idle.
     // Production has no fallback; unsupported work remains queued.
     let claimed = store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .expect("torch claims the job");
     assert_eq!(claimed.id, job.id);
@@ -4448,10 +5076,25 @@ fn queue_summary_counts_and_active_jobs_ignore_500_row_cap() {
 #[test]
 fn mlx_required_defers_eligible_job_even_with_no_idle_mlx_worker() {
     let store = store("mlx-required-defer");
-    // Only an MPS worker is registered — no idle `mlx` worker to take the job. With the
-    // flag OFF this exercises the legacy generic-worker branch; with it ON the MPS worker yields
-    // unconditionally ("never MPS" on Mac). Production has no Python fallback.
-    register_gpu_worker(&store, "worker-mps", "mps", image_caps());
+    // The only `mlx` worker is busy with another job — no idle `mlx` worker to take this one, so
+    // the flag-OFF soft deferral (idle mlx worker only) would let the non-mlx worker claim it.
+    // With the flag ON the non-mlx worker yields unconditionally ("never off-MLX" on Mac).
+    register_gpu_worker(&store, "worker-mlx", "mlx", image_caps());
+    let busy = store
+        .create_job(image_job_with(
+            json!({ "model": "z_image_turbo", "prompt": "the mlx worker's current job" }),
+            "auto",
+        ))
+        .expect("busy job creates");
+    assert_eq!(
+        store
+            .claim_portable("worker-mlx")
+            .expect("mlx claim ok")
+            .expect("mlx claims its current job")
+            .id,
+        busy.id
+    );
+    register_gpu_worker(&store, "worker-candle", "0", with_candle(image_caps()));
     store
         .create_job(image_job_with(
             json!({ "model": "z_image_turbo", "prompt": "a misty fjord" }),
@@ -4460,11 +5103,11 @@ fn mlx_required_defers_eligible_job_even_with_no_idle_mlx_worker() {
         .expect("job creates");
 
     let (claimed, decision) = store
-        .claim_next_job_routed("worker-mps", true)
+        .claim_portable_routed("worker-candle", true)
         .expect("claim ok");
     assert!(
         claimed.is_none(),
-        "MPS worker must not claim the MLX-eligible job when mlx is required"
+        "a non-mlx worker must not claim the MLX-eligible job when mlx is required"
     );
     let decision = decision.expect("a routing decision is reported");
     assert_eq!(decision.decision, "deferred_to_mlx");
@@ -4546,26 +5189,30 @@ fn fail_stranded_mlx_jobs_is_noop_when_not_required() {
 }
 
 #[test]
-fn mlx_required_still_lets_mps_claim_a_non_eligible_model() {
-    // 3483 only gates MLX-*eligible* jobs. An unsupported model is not eligible, so this synthetic
-    // MPS descriptor can still claim it — surfacing it as a loud
-    // `mlx_unsupported` failure is sc-3484's job, not this slice's.
+fn mlx_required_still_lets_a_non_mlx_worker_claim_a_non_eligible_job() {
+    // 3483 only gates MLX-*eligible* jobs. A 14B Wan MoE `extend_clip` has no MLX keyframe path
+    // (not eligible) but is served by the candle Wan-VACE lane, so the candle worker can still
+    // claim it with mlx required — surfacing MLX-unsupported work as a loud `mlx_unsupported`
+    // failure is sc-3484's job, not this slice's. A live mlx worker is registered so the claim
+    // has an MLX home it could have deferred to.
     let store = store("mlx-required-noneligible");
-    register_gpu_worker(&store, "worker-mps", "mps", image_caps());
+    register_gpu_worker(&store, "worker-mlx", "mlx", video_caps());
+    register_gpu_worker(&store, "worker-candle", "0", with_candle(video_caps()));
     let job = store
-        .create_job(image_job_with(
-            json!({ "model": "pulid_flux_dev", "prompt": "p" }),
+        .create_job(video_job_typed(
+            JobType::VideoExtend,
+            json!({ "model": "wan_2_2_t2v_14b", "mode": "extend_clip", "sourceClipAssetId": "left" }),
             "auto",
         ))
         .expect("job creates");
 
     let claimed = store
-        .claim_next_job_routed("worker-mps", true)
+        .claim_portable_routed("worker-candle", true)
         .expect("claim ok")
         .0
-        .expect("MPS claims the non-eligible job");
+        .expect("candle claims the non-eligible job");
     assert_eq!(claimed.id, job.id);
-    assert_eq!(claimed.assigned_gpu.as_deref(), Some("mps"));
+    assert_eq!(claimed.assigned_gpu.as_deref(), Some("0"));
 }
 
 // epic 5483 / sc-5502 — the off-Mac candle twin of the MLX sweeps: the `candle_supported` oracle
@@ -4677,6 +5324,41 @@ fn mac_rust_supported_classifies_every_sensenova_id_as_the_same_strict_pose_gap(
             reason.feature, "strict pose (ControlNet)",
             "{model} should hit the strict-pose gap, not a generic model gap"
         );
+    }
+}
+
+#[test]
+fn a_lossy_attention_job_is_a_typed_mac_gap_and_candle_supported() {
+    // SW-6132: the INT8 QK / Sol-Attn kernels exist only in the candle runtime. An image or video
+    // job that opts in is never MLX-claimed and is a named Mac gap for every model (including one
+    // MLX otherwise serves), while the candle oracle still serves it.
+    for (job_type, model) in [
+        (JobType::ImageGenerate, "krea_2_turbo"),
+        (JobType::ImageGenerate, "flux_dev"),
+        (JobType::VideoGenerate, "wan_2_2"),
+    ] {
+        let store = store(&format!("lossy-attention-{model}"));
+        let lossy = job_of(
+            &store,
+            job_type.clone(),
+            json!({
+                "model": model,
+                "prompt": "p",
+                "advanced": { "lossyAttention": { "int8": {} } }
+            }),
+        );
+        let reason = mac_rust_supported(&lossy).expect_err("lossy attention is CUDA-only");
+        assert_eq!(reason.model.as_deref(), Some(model));
+        assert_eq!(reason.feature, "lossy attention (advanced.lossyAttention)");
+        // The same job without the opt-in is not this gap.
+        let plain = job_of(
+            &store,
+            job_type,
+            json!({ "model": model, "prompt": "p", "advanced": {} }),
+        );
+        if let Err(reason) = mac_rust_supported(&plain) {
+            assert_ne!(reason.feature, "lossy attention (advanced.lossyAttention)");
+        }
     }
 }
 
@@ -4935,7 +5617,7 @@ fn an_unhealthy_candle_worker_keeps_stranded_jobs_queued() {
     // And the worker still claims nothing, so "queued" does not quietly become "claimed and failed".
     assert!(
         store
-            .claim_next_job("worker-candle")
+            .claim_portable("worker-candle")
             .expect("claim query succeeds")
             .is_none(),
         "the unhealthy worker must not claim the job it is keeping queued"
@@ -5261,6 +5943,7 @@ fn job_of(store: &JobsStore, job_type: JobType, payload: Value) -> JobSnapshot {
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .expect("job creates")
 }
@@ -5939,11 +6622,6 @@ fn model_mac_support_hides_torch_only_models_keeps_mlx_models() {
     // Lens / Lens-Turbo (epic 3164 / sc-5105) are MLX-routed now — pure T2I, so both are supported
     // and in the picker with no gap reason. The edit-mode gating (Lens has no edit path) is asserted
     // in `model_mac_support_feature_flags_mirror_routing_without_over_gating`.
-    for id in ["lens", "lens_turbo"] {
-        let lens = model_mac_support(id, "image", None);
-        assert!(lens.supported, "{id} should be MLX-supported");
-        assert!(lens.reason.is_none(), "{id} should carry no gap reason");
-    }
     // PuLID-FLUX (sc-3344) is MLX-routed now — it stays in the picker as a supported face-ID
     // backbone (character_image reference), no longer a torch-only port-epic gap.
     let pulid = model_mac_support("pulid_flux_dev", "image", None);
@@ -6033,12 +6711,6 @@ fn model_mac_support_feature_flags_mirror_routing_without_over_gating() {
     // Lens / Lens-Turbo (epic 3164 / sc-5105) are pure T2I — no edit path on any platform, so
     // `edit_image` is gated off (mirrors Chroma / FLUX.1); a lens edit job never silently degrades to
     // T2I against a dropped source image.
-    for id in ["lens", "lens_turbo"] {
-        assert!(
-            !model_mac_support(id, "image", None).features.edit,
-            "{id} has no edit path → edit must be gated off"
-        );
-    }
     // Bernini still-image companion (epic 4699 / sc-5424): the image-typed `bernini_image` id
     // serves t2i + i2i (`edit_image`) on MLX → supported with edit enabled. (Like lens/chroma it
     // gates only `edit_image`, so the "available in some MLX config" `reference`/`pose` probes come
@@ -6316,32 +6988,23 @@ fn routing_decision_reports_claimed_by_gpu_for_uncategorized_worker() {
     // Defensive catch-all: a GPU worker that is neither `mlx` nor candle (no `candle` marker)
     // claims an MLX-eligible auto job. With the Python torch worker retired from every surface
     // this should not happen in practice, so the decision is named generically
-    // (`claimed_by_gpu`) rather than after a backend that no longer exists.
-    register_gpu_worker(&store, "worker-gpu", "cuda:0", image_caps());
+    // (`claimed_by_gpu`) rather than after a backend that no longer exists. Such a worker speaks
+    // no portable route, so it can only ever reach model-free work: a dry-run plan validation of
+    // an MLX-native training family is the MLX-eligible job it can still claim.
+    register_gpu_worker(&store, "worker-gpu", "cuda:0", training_caps());
     let job = store
-        .create_job(image_job_with(
-            json!({
-                "model": "qwen_image_edit_2511_lightning",
-                "mode": "edit_image",
-                "sourceAssetId": "asset_1",
-                "prompt": "p"
-            }),
-            "auto",
-        ))
+        .create_job(trainable_lora_train_job(true))
         .expect("job creates");
 
     let (claimed, decision) = store
-        .claim_next_job_routed("worker-gpu", false)
+        .claim_portable_routed("worker-gpu", false)
         .expect("gpu claim ok");
     assert_eq!(claimed.expect("gpu worker claims it").id, job.id);
     let decision = decision.expect("routing decision present");
     assert_eq!(decision.decision, "claimed_by_gpu");
     assert_eq!(decision.reason, "gpu_worker");
     assert_eq!(decision.gpu_id, "cuda:0");
-    assert_eq!(
-        decision.model.as_deref(),
-        Some("qwen_image_edit_2511_lightning")
-    );
+    assert_eq!(decision.job_type, "lora_train");
 }
 
 #[test]
@@ -6359,7 +7022,7 @@ fn routing_decision_reports_claimed_by_candle() {
         .expect("job creates");
 
     let (claimed, decision) = store
-        .claim_next_job_routed("worker-candle", false)
+        .claim_portable_routed("worker-candle", false)
         .expect("candle claim ok");
     assert_eq!(claimed.expect("candle claims it").id, job.id);
     let decision = decision.expect("routing decision present");
@@ -6369,9 +7032,9 @@ fn routing_decision_reports_claimed_by_candle() {
 }
 
 #[test]
-fn routing_decision_reports_deferred_to_mlx_for_torch_worker() {
+fn routing_decision_reports_deferred_to_mlx_for_candle_worker() {
     let store = store("route-decision-defer");
-    register_gpu_worker(&store, "worker-torch", "mps", image_caps());
+    register_gpu_worker(&store, "worker-candle", "0", with_candle(image_caps()));
     register_gpu_worker(&store, "worker-mlx", "mlx", image_caps());
     store
         .create_job(image_job_with(
@@ -6381,12 +7044,14 @@ fn routing_decision_reports_deferred_to_mlx_for_torch_worker() {
         .expect("job creates");
 
     let (claimed, decision) = store
-        .claim_next_job_routed("worker-torch", false)
-        .expect("torch claim ok");
-    assert!(claimed.is_none(), "torch defers to the idle mlx worker");
+        .claim_portable_routed("worker-candle", false)
+        .expect("candle claim ok");
+    assert!(claimed.is_none(), "candle defers to the idle mlx worker");
     let decision = decision.expect("routing decision present");
     assert_eq!(decision.decision, "deferred_to_mlx");
     assert_eq!(decision.reason, "idle_mlx_available");
+    assert_eq!(decision.gpu_id, "0");
+    assert_eq!(decision.model.as_deref(), Some("z_image_turbo"));
 }
 
 #[test]
@@ -6401,7 +7066,7 @@ fn routing_decision_reports_claimed_by_mlx() {
         .expect("job creates");
 
     let (claimed, decision) = store
-        .claim_next_job_routed("worker-mlx", false)
+        .claim_portable_routed("worker-mlx", false)
         .expect("mlx claim ok");
     assert_eq!(claimed.expect("mlx claims it").id, job.id);
     let decision = decision.expect("routing decision present");
@@ -6411,20 +7076,22 @@ fn routing_decision_reports_claimed_by_mlx() {
 }
 
 #[test]
-fn routing_decision_is_none_for_non_mlx_model() {
+fn routing_decision_is_none_for_non_mlx_job() {
     let store = store("route-decision-none");
-    register_gpu_worker(&store, "worker-torch", "mps", image_caps());
+    // A 14B Wan MoE `extend_clip` has no MLX keyframe path; the candle Wan-VACE lane serves it.
+    register_gpu_worker(&store, "worker-candle", "0", with_candle(video_caps()));
     store
-        .create_job(image_job_with(
-            json!({ "model": "some_torch_only_model", "prompt": "p" }),
+        .create_job(video_job_typed(
+            JobType::VideoExtend,
+            json!({ "model": "wan_2_2_t2v_14b", "mode": "extend_clip", "sourceClipAssetId": "left" }),
             "auto",
         ))
         .expect("job creates");
 
     let (claimed, decision) = store
-        .claim_next_job_routed("worker-torch", false)
-        .expect("torch claim ok");
-    assert!(claimed.is_some(), "torch claims the torch-only job");
+        .claim_portable_routed("worker-candle", false)
+        .expect("candle claim ok");
+    assert!(claimed.is_some(), "candle claims the non-MLX job");
     assert!(
         decision.is_none(),
         "a non-MLX-eligible claim is routing-neutral (no event)"
@@ -6460,11 +7127,11 @@ fn qwen_image_edit_job_type_defers_to_mlx_worker() {
 
     // The synthetic generic descriptor refuses the MLX-eligible edit; the idle mlx worker claims it.
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the job");
     assert_eq!(claimed.id, job.id);
@@ -6494,11 +7161,11 @@ fn sdxl_masked_image_edit_job_type_defers_to_mlx_worker() {
         .expect("job creates");
 
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the job");
     assert_eq!(claimed.id, job.id);
@@ -6506,12 +7173,13 @@ fn sdxl_masked_image_edit_job_type_defers_to_mlx_worker() {
 }
 
 #[test]
-fn active_mlx_image_edit_blocks_mps_image_edit_claim() {
-    let store = store("mlx-mps-shared-gpu-active-mlx");
-    register_gpu_worker(&store, "worker-mps", "mps", image_edit_caps());
+fn active_mlx_image_edit_blocks_a_second_apple_gpu_image_edit_claim() {
+    // The Apple unified GPU runs one GPU job at a time: while an image edit is active on it, a
+    // second image edit waits instead of being claimed onto the same GPU.
+    let store = store("mlx-shared-gpu-active-mlx");
     register_gpu_worker(&store, "worker-mlx", "mlx", image_edit_caps());
 
-    let mlx_job = store
+    let first = store
         .create_job(image_edit_job_with(
             json!({
                 "model": "qwen_image_edit_2511_lightning",
@@ -6521,96 +7189,97 @@ fn active_mlx_image_edit_blocks_mps_image_edit_claim() {
             }),
             "auto",
         ))
-        .expect("mlx job creates");
-    let claimed_mlx = store
-        .claim_next_job("worker-mlx")
+        .expect("first job creates");
+    let claimed_first = store
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the first job");
-    assert_eq!(claimed_mlx.id, mlx_job.id);
-    assert_eq!(claimed_mlx.assigned_gpu.as_deref(), Some("mlx"));
+    assert_eq!(claimed_first.id, first.id);
+    assert_eq!(claimed_first.assigned_gpu.as_deref(), Some("mlx"));
 
-    // An unported image model is assigned to the synthetic generic descriptor in this compatibility
-    // test: it is not in MLX_ROUTED_MODELS, so it is not soft-deferred to the mlx worker. Production
-    // has no such fallback worker, so an unsupported model remains queued. (Every real built-in image
-    // family is MLX-routed after Lens landed in epic 3164 / sc-5105.)
-    let mps_job = store
-        .create_job(image_job_with(
-            json!({
-                "model": "unported_image_model",
-                "prompt": "p"
-            }),
-            "auto",
-        ))
-        .expect("mps job creates");
-
-    assert!(
-        store
-            .claim_next_job("worker-mps")
-            .expect("mps claim ok")
-            .is_none(),
-        "MPS must wait while the MLX worker is using the shared Apple GPU"
-    );
-
-    complete_job(&store, &claimed_mlx.id);
-    let claimed_mps = store
-        .claim_next_job("worker-mps")
-        .expect("mps claim ok")
-        .expect("mps claims once mlx completes");
-    assert_eq!(claimed_mps.id, mps_job.id);
-    assert_eq!(claimed_mps.assigned_gpu.as_deref(), Some("mps"));
-}
-
-#[test]
-fn active_mps_image_edit_blocks_mlx_image_edit_claim() {
-    let store = store("mlx-mps-shared-gpu-active-mps");
-    register_gpu_worker(&store, "worker-mps", "mps", image_edit_caps());
-    register_gpu_worker(&store, "worker-mlx", "mlx", image_edit_caps());
-
-    // A synthetic unported image model exercises the MPS compatibility descriptor (not in
-    // MLX_ROUTED_MODELS, so it is not soft-deferred to mlx). Production has no MPS fallback.
-    let mps_job = store
-        .create_job(image_job_with(
-            json!({
-                "model": "unported_image_model",
-                "prompt": "p"
-            }),
-            "auto",
-        ))
-        .expect("mps job creates");
-    let claimed_mps = store
-        .claim_next_job("worker-mps")
-        .expect("mps claim ok")
-        .expect("mps claims the first job");
-    assert_eq!(claimed_mps.id, mps_job.id);
-    assert_eq!(claimed_mps.assigned_gpu.as_deref(), Some("mps"));
-
-    let mlx_job = store
+    let second = store
         .create_job(image_edit_job_with(
             json!({
                 "model": "qwen_image_edit_2511_lightning",
                 "mode": "edit_image",
                 "sourceAssetId": "asset_2",
+                "prompt": "make it a charcoal sketch"
+            }),
+            "auto",
+        ))
+        .expect("second job creates");
+
+    assert!(
+        store
+            .claim_portable("worker-mlx")
+            .expect("mlx claim ok")
+            .is_none(),
+        "a second edit must wait while the first is using the shared Apple GPU"
+    );
+
+    complete_job(&store, &claimed_first.id);
+    let claimed_second = store
+        .claim_portable("worker-mlx")
+        .expect("mlx claim ok")
+        .expect("mlx claims once the first edit completes");
+    assert_eq!(claimed_second.id, second.id);
+    assert_eq!(claimed_second.assigned_gpu.as_deref(), Some("mlx"));
+}
+
+#[test]
+fn active_candle_image_edit_blocks_another_workers_claim_on_the_same_gpu() {
+    // Two worker registrations on one CUDA index (for example a restarted worker whose
+    // predecessor's job is still active) share that GPU: while one holds an active image edit,
+    // the other waits instead of claiming a second GPU job onto the same device.
+    let store = store("candle-shared-gpu-active-edit");
+    register_gpu_worker(&store, "worker-a", "0", with_candle(image_edit_caps()));
+    register_gpu_worker(&store, "worker-b", "0", with_candle(image_edit_caps()));
+
+    let first = store
+        .create_job(image_edit_job_with(
+            json!({
+                "model": "qwen_image_edit_2511_lightning",
+                "mode": "edit_image",
+                "sourceAssetId": "asset_1",
                 "prompt": "make it a watercolor painting"
             }),
             "auto",
         ))
-        .expect("mlx job creates");
+        .expect("first job creates");
+    let claimed_first = store
+        .claim_portable("worker-a")
+        .expect("worker-a claim ok")
+        .expect("worker-a claims the first job");
+    assert_eq!(claimed_first.id, first.id);
+    assert_eq!(claimed_first.assigned_gpu.as_deref(), Some("0"));
+
+    let second = store
+        .create_job(image_edit_job_with(
+            json!({
+                "model": "qwen_image_edit_2511_lightning",
+                "mode": "edit_image",
+                "sourceAssetId": "asset_2",
+                "prompt": "make it a charcoal sketch"
+            }),
+            "auto",
+        ))
+        .expect("second job creates");
 
     assert!(
         store
-            .claim_next_job("worker-mlx")
-            .expect("mlx claim ok")
+            .claim_portable("worker-b")
+            .expect("worker-b claim ok")
             .is_none(),
-        "MLX must wait while the MPS worker is using the shared Apple GPU"
+        "worker-b must wait while worker-a is using the shared GPU"
     );
 
-    complete_job(&store, &claimed_mps.id);
-    let claimed_mlx = store
-        .claim_next_job("worker-mlx")
-        .expect("mlx claim ok")
-        .expect("mlx claims once mps completes");
-    assert_eq!(claimed_mlx.id, mlx_job.id);
-    assert_eq!(claimed_mlx.assigned_gpu.as_deref(), Some("mlx"));
+    complete_job(&store, &claimed_first.id);
+    let claimed_second = store
+        .claim_portable("worker-b")
+        .expect("worker-b claim ok")
+        .expect("worker-b claims once the first edit completes");
+    assert_eq!(claimed_second.id, second.id);
+    assert_eq!(claimed_second.assigned_gpu.as_deref(), Some("0"));
 }
 
 #[test]
@@ -6631,7 +7300,7 @@ fn routing_decision_reports_claimed_by_mlx_for_image_edit() {
 
     // The fix makes the claim non-routing-neutral: a gpu_route_decision is now emitted.
     let (claimed, decision) = store
-        .claim_next_job_routed("worker-mlx", false)
+        .claim_portable_routed("worker-mlx", false)
         .expect("mlx claim ok");
     assert_eq!(claimed.expect("mlx claims it").id, job.id);
     let decision = decision.expect("routing decision present");
@@ -6641,14 +7310,14 @@ fn routing_decision_reports_claimed_by_mlx_for_image_edit() {
 }
 
 #[test]
-fn torch_only_image_model_stays_on_torch() {
-    let store = store("mlx-routing-image-torch-only");
+fn unported_image_model_stays_queued_off_every_native_lane() {
+    let store = store("mlx-routing-image-unported");
     register_gpu_worker(&store, "worker-mlx", "mlx", image_edit_caps());
 
     // An unported image model (not in MLX_ROUTED_MODELS) is refused by the mlx worker and remains
     // queued in production. Every ported image family — incl. Kolors' full surface (epic 3090),
     // PuLID-FLUX (sc-3344), and Lens (epic 3164 / sc-5105, the last one) — is MLX now, so this
-    // synthetic compatibility example must use an unported model id.
+    // example must use an unported model id.
     let job = store
         .create_job(image_job_with(
             json!({
@@ -6660,22 +7329,24 @@ fn torch_only_image_model_stays_on_torch() {
         .expect("job creates");
 
     assert!(store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .is_none());
 
-    // This legacy fixture exercises a synthetic generic claim, which is routing-neutral (no event).
-    // Production has no fallback; unsupported shapes remain queued.
-    register_gpu_worker(&store, "worker-torch", "mps", image_edit_caps());
+    // The shipped candle lane has no route for it either: the refusal is routing-neutral (no
+    // gpu_route_decision) and the job remains queued.
+    register_gpu_worker(&store, "worker-candle", "0", with_candle(image_edit_caps()));
     let (claimed, decision) = store
-        .claim_next_job_routed("worker-torch", false)
-        .expect("torch claim ok");
-    let claimed = claimed.expect("torch claims it");
-    assert_eq!(claimed.id, job.id);
-    assert_eq!(claimed.assigned_gpu.as_deref(), Some("mps"));
+        .claim_portable_routed("worker-candle", false)
+        .expect("candle claim ok");
+    assert!(claimed.is_none(), "candle declines the unported model");
     assert!(
         decision.is_none(),
-        "a torch-only image model is routing-neutral (no gpu_route_decision)"
+        "an unported image model is routing-neutral (no gpu_route_decision)"
+    );
+    assert_eq!(
+        store.get_job(&job.id).expect("job loads").status,
+        JobStatus::Queued
     );
 }
 
@@ -6699,7 +7370,7 @@ fn z_image_edit_routes_to_mlx() {
             .expect("job creates");
 
         let (claimed, decision) = store
-            .claim_next_job_routed("worker-mlx", false)
+            .claim_portable_routed("worker-mlx", false)
             .expect("mlx claim ok");
         assert_eq!(claimed.expect("mlx claims it").id, job.id, "{model}");
         let decision = decision.expect("routing decision present");
@@ -6711,23 +7382,23 @@ fn z_image_edit_routes_to_mlx() {
 #[test]
 fn explicit_gpu_image_job_is_not_deferred_to_mlx_worker() {
     let store = store("mlx-routing-explicit-gpu");
-    register_gpu_worker(&store, "worker-torch", "mps", image_caps());
+    register_gpu_worker(&store, "worker-candle", "0", with_candle(image_caps()));
     register_gpu_worker(&store, "worker-mlx", "mlx", image_caps());
 
-    // This legacy fixture pins the MLX-eligible job to a synthetic generic GPU descriptor.
+    // The user pins the MLX-eligible job to the candle GPU; the idle mlx worker does not take it.
     let job = store
         .create_job(image_job_with(
             json!({ "model": "z_image_turbo", "prompt": "p" }),
-            "mps",
+            "0",
         ))
         .expect("job creates");
 
     let claimed = store
-        .claim_next_job("worker-torch")
-        .expect("torch claim ok")
-        .expect("torch claims the explicit-gpu job");
+        .claim_portable("worker-candle")
+        .expect("candle claim ok")
+        .expect("candle claims the explicit-gpu job");
     assert_eq!(claimed.id, job.id);
-    assert_eq!(claimed.assigned_gpu.as_deref(), Some("mps"));
+    assert_eq!(claimed.assigned_gpu.as_deref(), Some("0"));
 }
 
 // --- Training routing (epic 3039, sc-3043/3049) ---
@@ -6764,6 +7435,7 @@ fn mlx_training_job(
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -6794,6 +7466,7 @@ fn joy_caption_job(requested_gpu: &str) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -6808,11 +7481,11 @@ fn joy_caption_routes_to_idle_mlx_worker() {
         .expect("caption job creates");
 
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims joy caption");
     assert_eq!(claimed.id, job.id);
@@ -6822,14 +7495,19 @@ fn joy_caption_routes_to_idle_mlx_worker() {
 #[test]
 fn joy_caption_falls_back_to_torch_when_no_mlx_worker() {
     let store = store("mlx-caption-fallback");
-    register_gpu_worker(&store, "worker-torch", "cuda:0", caption_caps());
+    register_gpu_worker(
+        &store,
+        "worker-torch",
+        "cuda:0",
+        with_candle(caption_caps()),
+    );
 
     let job = store
         .create_job(joy_caption_job("auto"))
         .expect("caption job creates");
 
     let claimed = store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .expect("torch claims caption job");
     assert_eq!(claimed.id, job.id);
@@ -6839,19 +7517,19 @@ fn joy_caption_falls_back_to_torch_when_no_mlx_worker() {
 #[test]
 fn explicit_gpu_joy_caption_is_not_deferred_to_mlx_worker() {
     let store = store("mlx-caption-explicit-gpu");
-    register_gpu_worker(&store, "worker-torch", "mps", caption_caps());
+    register_gpu_worker(&store, "worker-candle", "0", with_candle(caption_caps()));
     register_gpu_worker(&store, "worker-mlx", "mlx", caption_caps());
 
     let job = store
-        .create_job(joy_caption_job("mps"))
+        .create_job(joy_caption_job("0"))
         .expect("caption job creates");
 
     let claimed = store
-        .claim_next_job("worker-torch")
-        .expect("torch claim ok")
-        .expect("torch claims explicit caption job");
+        .claim_portable("worker-candle")
+        .expect("candle claim ok")
+        .expect("candle claims explicit caption job");
     assert_eq!(claimed.id, job.id);
-    assert_eq!(claimed.assigned_gpu.as_deref(), Some("mps"));
+    assert_eq!(claimed.assigned_gpu.as_deref(), Some("0"));
 }
 
 #[test]
@@ -6872,12 +7550,12 @@ fn mlx_eligible_training_job_defers_from_torch_worker_to_idle_mlx_worker() {
 
     // The synthetic generic descriptor refuses the MLX-native job; the idle mlx worker claims it.
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     // The mlx worker claims it and trains in-process via mlx-gen.
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the training job");
     assert_eq!(claimed.id, job.id);
@@ -6904,12 +7582,12 @@ fn mlx_eligible_kolors_training_job_defers_from_torch_worker_to_idle_mlx_worker(
 
     // The synthetic generic descriptor refuses the MLX-native job; the idle mlx worker claims it.
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     // The mlx worker claims it and trains in-process via mlx-gen's KolorsTrainer.
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the kolors training job");
     assert_eq!(claimed.id, job.id);
@@ -6936,11 +7614,11 @@ fn kolors_lokr_training_job_also_routes_to_the_mlx_worker() {
         .expect("job creates");
 
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the kolors lokr training job");
     assert_eq!(claimed.id, job.id);
@@ -6964,16 +7642,18 @@ fn mlx_worker_excluded_from_lokr_wan_training_job() {
         .expect("job creates");
 
     assert!(store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .is_none());
 
-    register_gpu_worker(&store, "worker-torch", "cuda:0", training_caps());
+    // The candle Wan MoE trainer serves LoKr, so the shipped candle worker claims it.
+    register_gpu_worker(&store, "worker-candle", "0", with_candle(training_caps()));
     let claimed = store
-        .claim_next_job("worker-torch")
-        .expect("torch claim ok")
-        .expect("torch claims the LoKr-on-Wan job");
+        .claim_portable("worker-candle")
+        .expect("candle claim ok")
+        .expect("candle claims the LoKr-on-Wan job");
     assert_eq!(claimed.id, job.id);
+    assert_eq!(claimed.assigned_gpu.as_deref(), Some("0"));
 }
 
 #[test]
@@ -6994,11 +7674,11 @@ fn lokr_z_image_training_stays_mlx_eligible() {
         .expect("job creates");
 
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the LoKr Z-Image job");
     assert_eq!(claimed.id, job.id);
@@ -7010,14 +7690,19 @@ fn mlx_eligible_training_falls_back_to_torch_when_no_mlx_worker() {
     let store = store("mlx-training-fallback");
     // Legacy compatibility fixture with no mlx worker. Production has no fallback; unsupported
     // work remains queued for a compatible native worker.
-    register_gpu_worker(&store, "worker-torch", "cuda:0", training_caps());
+    register_gpu_worker(
+        &store,
+        "worker-torch",
+        "cuda:0",
+        with_candle(training_caps()),
+    );
 
     let job = store
         .create_job(mlx_training_job("sdxl_lora", "sdxl", "lora", false, "auto"))
         .expect("job creates");
 
     let claimed = store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .expect("torch claims the training job");
     assert_eq!(claimed.id, job.id);
@@ -7044,7 +7729,6 @@ fn candle_worker_claims_candle_native_training_kernels() {
     let cases: &[(&str, &str, &str)] = &[
         ("sdxl_lora", "sdxl", "lora"),
         ("z_image_lora", "z_image_turbo", "lokr"),
-        ("lens_lora", "lens", "lora"),
         ("krea_lora", "krea_2_raw", "lokr"),
         ("ltx_mlx_lora", "ltx_2_3", "lora"),
         ("kolors_lora", "kolors", "lokr"),
@@ -7055,9 +7739,6 @@ fn candle_worker_claims_candle_native_training_kernels() {
         ("wan_moe_lora", "wan_2_2_t2v_14b", "lokr"),
         ("wan_moe_lora", "wan_2_2_i2v_14b", "lora"),
         ("anima_lora", "anima_base", "lokr"),
-        ("mage_flow_lora", "mage_flow_base", "lora"),
-        ("mage_flow_lora", "mage_flow_base", "lokr"),
-        ("mage_flow_lora", "mage_flow_base", "full"),
         // sc-24160: the Qwen Image 2.1 Candle trainer, both adapter kinds.
         ("qwen_image_2_1_lora", "qwen_image_2_1", "lora"),
         ("qwen_image_2_1_lora", "qwen_image_2_1", "lokr"),
@@ -7077,7 +7758,7 @@ fn candle_worker_claims_candle_native_training_kernels() {
             ))
             .expect("job creates");
         let claimed = store
-            .claim_next_job("worker-candle")
+            .claim_portable("worker-candle")
             .unwrap_or_else(|error| panic!("candle claim ok ({kernel}): {error:?}"))
             .unwrap_or_else(|| panic!("candle should claim {kernel}/{base_model}"));
         assert_eq!(claimed.id, job.id, "kernel={kernel} base={base_model}");
@@ -7094,8 +7775,6 @@ fn candle_worker_rejects_invalid_training_base_and_network_cross_product() {
         ("wan_moe_lora", "wan_2_2_i2v_14b", "lokr"),
         ("wan_moe_lora", "wan_2_2_unknown", "lora"),
         ("anima_lora", "anima_turbo", "lora"),
-        ("mage_flow_lora", "mage_flow_edit_base", "lora"),
-        ("mage_flow_lora", "mage_flow_base", "mystery"),
         // sc-24160: the 2.1 trainer never takes the distinct 2512 bases nor a non-adapter run.
         ("qwen_image_2_1_lora", "qwen_image", "lora"),
         ("qwen_image_2_1_lora", "qwen_image_edit", "lokr"),
@@ -7117,73 +7796,11 @@ fn candle_worker_rejects_invalid_training_base_and_network_cross_product() {
             .expect("job creates");
         assert!(
             store
-                .claim_next_job("worker-candle")
+                .claim_portable("worker-candle")
                 .unwrap_or_else(|error| panic!("candle claim ok ({kernel}): {error:?}"))
                 .is_none(),
             "candle must refuse unsupported {kernel}/{base_model}/{network_type}"
         );
-    }
-}
-
-/// sc-14056 — THE CUTOVER PROOF. Before this change `mage_flow_lora` sat in
-/// `MLX_ONLY_TRAINING_KERNELS` (so every generic/candle worker refused it) but in NO routed set (so
-/// the mlx worker refused it too). The net effect was that a Mage training job — LoRA *or* full base
-/// fine-tune — was claimable by nobody and queued forever, which also stranded the already-merged
-/// sc-14055 LoRA trainer.
-///
-/// This drives the real store: create the job, then claim it, for BOTH network types. It fails if the
-/// kernel is dropped from `MLX_ROUTED_TRAINING_KERNELS` (mlx stops claiming) and it fails if the
-/// kernel is dropped from `MLX_ONLY_TRAINING_KERNELS` (a generic worker starts claiming a job it has
-/// no trainer for and would fail terminally). Both halves are asserted per network type.
-///
-/// sc-15277 — READ THIS BEFORE TRUSTING IT. This test is correct and it PASSED while Mage training
-/// was completely broken from the app, because **claiming is not executing**: the worker claimed the
-/// job and `engine_trainer_id` then had no `mage_flow_lora` arm, so every run died ~2s later with
-/// "No native trainer for kernel 'mage_flow_lora'". The claim→execute hop is guarded in the worker
-/// crate by `every_mlx_routed_training_kernel_resolves_to_a_trainer_for_every_offered_network_type`
-/// (crates/sceneworks-worker/src/training_jobs.rs). The `mage_flow_edit_base` rows are gone with the
-/// target itself — routing is per-KERNEL, so they never added coverage here, and the edit checkpoint
-/// has no trainer at all (sc-15320).
-#[test]
-fn mage_flow_training_is_claimable_by_the_mlx_worker_for_lora_and_full() {
-    for (base_model, network_type) in [("mage_flow_base", "lora"), ("mage_flow_base", "full")] {
-        let store = store(&format!("mage-training-{base_model}-{network_type}"));
-
-        // A generic (non-Rust) training descriptor must still defer: there is no torch Mage trainer,
-        // so claiming would fail the job terminally instead of leaving it for the mlx worker.
-        register_gpu_worker(&store, "worker-torch", "cuda:0", training_caps());
-
-        let job = store
-            .create_job(mlx_training_job(
-                "mage_flow_lora",
-                base_model,
-                network_type,
-                false,
-                "auto",
-            ))
-            .expect("job creates");
-
-        assert!(
-            store
-                .claim_next_job("worker-torch")
-                .expect("torch claim ok")
-                .is_none(),
-            "a generic worker must defer mage_flow_lora ({base_model}/{network_type}) — it has no \
-             Mage trainer"
-        );
-        // …and the mlx worker DOES claim it. This is the half that was broken: without
-        // `mage_flow_lora` in `MLX_ROUTED_TRAINING_KERNELS` the job queues forever.
-        register_gpu_worker(&store, "worker-mlx", "mlx", training_caps());
-        let claimed = store
-            .claim_next_job("worker-mlx")
-            .expect("mlx claim ok")
-            .unwrap_or_else(|| {
-                panic!(
-                    "the mlx worker must claim mage_flow_lora ({base_model}/{network_type}) — a \
-                     kernel that is MLX-only but not MLX-routed is claimable by nobody"
-                )
-            });
-        assert_eq!(claimed.id, job.id, "{base_model}/{network_type}");
     }
 }
 
@@ -7207,7 +7824,7 @@ fn qwen_image_2_1_training_is_claimable_by_the_native_mlx_and_candle_workers() {
                 .expect("job creates");
             assert!(
                 store
-                    .claim_next_job("worker-torch")
+                    .claim_portable("worker-torch")
                     .expect("torch claim ok")
                     .is_none(),
                 "a generic worker must refuse qwen_image_2_1_lora/{network_type} — no 2.1 trainer"
@@ -7219,7 +7836,7 @@ fn qwen_image_2_1_training_is_claimable_by_the_native_mlx_and_candle_workers() {
             };
             register_gpu_worker(&store, native_worker, gpu_id, caps);
             let claimed = store
-                .claim_next_job(native_worker)
+                .claim_portable(native_worker)
                 .unwrap_or_else(|error| panic!("{native_worker} claim ok: {error:?}"))
                 .unwrap_or_else(|| {
                     panic!("{native_worker} must claim qwen_image_2_1_lora/{network_type}")
@@ -7252,7 +7869,7 @@ fn qwen_image_2_1_edit_training_is_claimable_by_the_native_mlx_and_candle_worker
                 .expect("job creates");
             assert!(
                 store
-                    .claim_next_job("worker-torch")
+                    .claim_portable("worker-torch")
                     .expect("torch claim ok")
                     .is_none(),
                 "a generic worker must refuse qwen_image_2_1_edit_lora/{network_type}"
@@ -7264,7 +7881,7 @@ fn qwen_image_2_1_edit_training_is_claimable_by_the_native_mlx_and_candle_worker
             };
             register_gpu_worker(&store, native_worker, gpu_id, caps);
             let claimed = store
-                .claim_next_job(native_worker)
+                .claim_portable(native_worker)
                 .unwrap_or_else(|error| panic!("{native_worker} claim ok: {error:?}"))
                 .unwrap_or_else(|| {
                     panic!("{native_worker} must claim qwen_image_2_1_edit_lora/{network_type}")
@@ -7285,7 +7902,7 @@ fn qwen_image_2_1_edit_training_is_claimable_by_the_native_mlx_and_candle_worker
         ))
         .expect("job creates");
     assert!(store
-        .claim_next_job("worker-candle")
+        .claim_portable("worker-candle")
         .expect("candle claim ok")
         .is_none());
 }
@@ -7308,13 +7925,13 @@ fn ltx_training_runs_on_candle_with_no_torch_fallback() {
         .expect("job creates");
     assert!(
         store
-            .claim_next_job("worker-torch")
+            .claim_portable("worker-torch")
             .expect("torch claim ok")
             .is_none(),
         "torch must refuse ltx_mlx_lora (native-only, no torch trainer)"
     );
     let claimed = store
-        .claim_next_job("worker-candle")
+        .claim_portable("worker-candle")
         .expect("candle claim ok")
         .expect("candle claims LTX training");
     assert_eq!(claimed.id, job.id);
@@ -7337,14 +7954,14 @@ fn ltx_training_remains_claimable_by_the_mlx_worker() {
         .expect("job creates");
 
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
 
     // MLX routing remains intact on Mac.
     register_gpu_worker(&store, "worker-mlx", "mlx", training_caps());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the LTX training job");
     assert_eq!(claimed.id, job.id);
@@ -7370,14 +7987,14 @@ fn krea_training_has_no_torch_fallback_but_runs_on_either_rust_backend() {
 
     // The synthetic generic descriptor refuses Krea because it has no matching native trainer.
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
 
     // The candle worker claims it off-Mac (sc-8614), so Krea is native on both Rust backends.
     register_gpu_worker(&store, "worker-candle", "0", candle_training_caps());
     let claimed = store
-        .claim_next_job("worker-candle")
+        .claim_portable("worker-candle")
         .expect("candle claim ok")
         .expect("candle claims the Krea training job");
     assert_eq!(claimed.id, job.id);
@@ -7404,6 +8021,7 @@ fn control_training_job(requested_gpu: &str) -> CreateJob {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -7421,19 +8039,19 @@ fn control_training_routes_to_candle_only() {
 
     // The synthetic generic descriptor refuses because it has no native control trainer.
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     // MLX refuses (no MLX control trainer yet).
     assert!(store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .is_none());
 
     // The candle worker is the only home for it.
     register_gpu_worker(&store, "worker-candle", "0", candle_training_caps());
     let claimed = store
-        .claim_next_job("worker-candle")
+        .claim_portable("worker-candle")
         .expect("candle claim ok")
         .expect("candle claims the control training job");
     assert_eq!(claimed.id, job.id);
@@ -7455,13 +8073,13 @@ fn krea_training_runs_on_the_mlx_worker() {
         .expect("job creates");
 
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
 
     register_gpu_worker(&store, "worker-mlx", "mlx", training_caps());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the Krea training job");
     assert_eq!(claimed.id, job.id);
@@ -7487,11 +8105,11 @@ fn lokr_krea_training_stays_mlx_eligible() {
 
     // The synthetic generic descriptor refuses Krea; the mlx worker claims the LoKr job.
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the Krea LoKr training job");
     assert_eq!(claimed.id, job.id);
@@ -7526,6 +8144,7 @@ fn video_job_typed(job_type: JobType, payload: Value, requested_gpu: &str) -> Cr
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     }
 }
 
@@ -7553,7 +8172,7 @@ fn claiming_an_unstamped_h3_job_stamps_the_resize_mode_it_renders() {
         .is_none());
 
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("claim ok")
         .expect("the mlx worker claims the H3 job");
     assert_eq!(claimed.id, legacy.id);
@@ -7588,11 +8207,11 @@ fn mlx_eligible_video_job_defers_from_torch_worker_to_idle_mlx_worker() {
 
     // The synthetic generic descriptor refuses the MLX-eligible job; the idle mlx worker claims it.
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the job");
     assert_eq!(claimed.id, job.id);
@@ -7615,17 +8234,19 @@ fn mlx_worker_excluded_from_advanced_mode_video_job() {
         .expect("job creates");
 
     assert!(store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .is_none());
 
-    register_gpu_worker(&store, "worker-torch", "mps", video_caps());
-    let claimed = store
-        .claim_next_job("worker-torch")
-        .expect("torch claim ok")
-        .expect("torch claims the job");
-    assert_eq!(claimed.id, job.id);
-    assert_eq!(claimed.assigned_gpu.as_deref(), Some("mps"));
+    register_gpu_worker(&store, "worker-candle", "0", with_candle(video_caps()));
+    assert!(store
+        .claim_portable("worker-candle")
+        .expect("candle claim ok")
+        .is_none());
+    assert_eq!(
+        store.get_job(&job.id).expect("job loads").status,
+        JobStatus::Queued
+    );
 }
 
 #[test]
@@ -7648,11 +8269,11 @@ fn replace_person_job_defers_from_torch_worker_to_idle_mlx_worker() {
         .expect("job creates");
 
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the replace_person job");
     assert_eq!(claimed.id, job.id);
@@ -7680,13 +8301,13 @@ fn flf_video_job_defers_from_torch_worker_to_idle_mlx_worker() {
 
         assert!(
             store
-                .claim_next_job("worker-torch")
+                .claim_portable("worker-torch")
                 .expect("torch claim ok")
                 .is_none(),
             "{model}: torch defers FLF to the idle mlx worker"
         );
         let claimed = store
-            .claim_next_job("worker-mlx")
+            .claim_portable("worker-mlx")
             .expect("mlx claim ok")
             .expect("mlx claims the FLF job");
         assert_eq!(claimed.id, job.id);
@@ -7695,7 +8316,7 @@ fn flf_video_job_defers_from_torch_worker_to_idle_mlx_worker() {
 }
 
 #[test]
-fn flf_video_job_stays_on_torch_for_non_flf_capable_wan_moe() {
+fn flf_video_job_stays_queued_for_non_flf_capable_wan_moe() {
     // FLF on the 14B Wan MoE engines has no native engine Keyframe path and remains queued.
     let store = store("mlx-video-routing-flf-moe");
     register_gpu_worker(&store, "worker-mlx", "mlx", video_caps());
@@ -7708,17 +8329,19 @@ fn flf_video_job_stays_on_torch_for_non_flf_capable_wan_moe() {
         .expect("job creates");
 
     assert!(store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .is_none());
 
-    register_gpu_worker(&store, "worker-torch", "mps", video_caps());
-    let claimed = store
-        .claim_next_job("worker-torch")
-        .expect("torch claim ok")
-        .expect("torch claims the job");
-    assert_eq!(claimed.id, job.id);
-    assert_eq!(claimed.assigned_gpu.as_deref(), Some("mps"));
+    register_gpu_worker(&store, "worker-candle", "0", with_candle(video_caps()));
+    assert!(store
+        .claim_portable("worker-candle")
+        .expect("candle claim ok")
+        .is_none());
+    assert_eq!(
+        store.get_job(&job.id).expect("job loads").status,
+        JobStatus::Queued
+    );
 }
 
 #[test]
@@ -7752,13 +8375,13 @@ fn clip_conditioning_video_job_defers_from_torch_worker_to_idle_mlx_worker() {
 
             assert!(
                 store
-                    .claim_next_job("worker-torch")
+                    .claim_portable("worker-torch")
                     .expect("torch claim ok")
                     .is_none(),
                 "{model}/{mode}: torch defers the clip job to the idle mlx worker"
             );
             let claimed = store
-                .claim_next_job("worker-mlx")
+                .claim_portable("worker-mlx")
                 .expect("mlx claim ok")
                 .expect("mlx claims the clip job");
             assert_eq!(claimed.id, job.id);
@@ -7768,10 +8391,11 @@ fn clip_conditioning_video_job_defers_from_torch_worker_to_idle_mlx_worker() {
 }
 
 #[test]
-fn clip_conditioning_video_job_stays_on_torch_for_wan_moe_engines() {
-    // extend_clip / video_bridge have no `Keyframe` path on the 14B Wan MoE engines, so they remain
-    // queued even though the mlx worker advertises VideoExtend/VideoBridge. (Wan TI2V-5B
-    // `wan_2_2` IS MLX-eligible — sc-3357 — and is covered by the defer test above.)
+fn clip_conditioning_video_job_stays_off_mlx_for_wan_moe_engines() {
+    // extend_clip / video_bridge have no MLX `Keyframe` path on the 14B Wan MoE engines, so the
+    // mlx worker refuses them even though it advertises VideoExtend/VideoBridge. (Wan TI2V-5B
+    // `wan_2_2` IS MLX-eligible — sc-3357 — and is covered by the defer test above.) The candle
+    // Wan-VACE lane serves both modes for the MoE model (sc-5494), so the candle worker claims them.
     for (job_type, mode) in [
         (JobType::VideoExtend, "extend_clip"),
         (JobType::VideoBridge, "video_bridge"),
@@ -7782,33 +8406,36 @@ fn clip_conditioning_video_job_stays_on_torch_for_wan_moe_engines() {
         let job = store
             .create_job(video_job_typed(
                 job_type.clone(),
-                json!({ "model": "wan_2_2_t2v_14b", "mode": mode, "sourceClipAssetId": "left" }),
+                json!({
+                    "model": "wan_2_2_t2v_14b", "mode": mode,
+                    "sourceClipAssetId": "left", "bridgeRightClipAssetId": "right",
+                }),
                 "auto",
             ))
             .expect("job creates");
 
         assert!(
             store
-                .claim_next_job("worker-mlx")
+                .claim_portable("worker-mlx")
                 .expect("mlx claim ok")
                 .is_none(),
             "{mode}: mlx worker must not claim a 14B Wan MoE clip job"
         );
 
-        register_gpu_worker(&store, "worker-torch", "mps", video_caps());
+        register_gpu_worker(&store, "worker-candle", "0", with_candle(video_caps()));
         let claimed = store
-            .claim_next_job("worker-torch")
-            .expect("torch claim ok")
-            .expect("torch claims the Wan clip job");
+            .claim_portable("worker-candle")
+            .expect("candle claim ok")
+            .expect("candle claims the Wan clip job");
         assert_eq!(claimed.id, job.id);
-        assert_eq!(claimed.assigned_gpu.as_deref(), Some("mps"));
+        assert_eq!(claimed.assigned_gpu.as_deref(), Some("0"));
     }
 }
 
 #[test]
 fn mlx_eligible_video_job_falls_back_to_torch_when_no_mlx_worker() {
     let store = store("mlx-video-routing-fallback");
-    register_gpu_worker(&store, "worker-torch", "cuda:0", video_caps());
+    register_gpu_worker(&store, "worker-torch", "cuda:0", with_candle(video_caps()));
 
     let job = store
         .create_job(video_job_with(
@@ -7818,7 +8445,7 @@ fn mlx_eligible_video_job_falls_back_to_torch_when_no_mlx_worker() {
         .expect("job creates");
 
     let claimed = store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .expect("torch claims the job");
     assert_eq!(claimed.id, job.id);
@@ -7828,22 +8455,22 @@ fn mlx_eligible_video_job_falls_back_to_torch_when_no_mlx_worker() {
 #[test]
 fn explicit_gpu_video_job_is_not_deferred_to_mlx_worker() {
     let store = store("mlx-video-routing-explicit-gpu");
-    register_gpu_worker(&store, "worker-torch", "mps", video_caps());
+    register_gpu_worker(&store, "worker-candle", "0", with_candle(video_caps()));
     register_gpu_worker(&store, "worker-mlx", "mlx", video_caps());
 
     let job = store
         .create_job(video_job_with(
             json!({ "model": "wan_2_2", "mode": "text_to_video", "prompt": "p" }),
-            "mps",
+            "0",
         ))
         .expect("job creates");
 
     let claimed = store
-        .claim_next_job("worker-torch")
-        .expect("torch claim ok")
-        .expect("torch claims the explicit-gpu job");
+        .claim_portable("worker-candle")
+        .expect("candle claim ok")
+        .expect("candle claims the explicit-gpu job");
     assert_eq!(claimed.id, job.id);
-    assert_eq!(claimed.assigned_gpu.as_deref(), Some("mps"));
+    assert_eq!(claimed.assigned_gpu.as_deref(), Some("0"));
 }
 
 #[test]
@@ -7866,7 +8493,7 @@ fn lokr_on_wan_video_routes_to_mlx() {
         .expect("job creates");
 
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the LoKr-on-Wan video job");
     assert_eq!(claimed.id, job.id);
@@ -7891,11 +8518,11 @@ fn lokr_on_ltx_video_routes_to_mlx_worker() {
         .expect("job creates");
 
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims the LoKr-on-LTX job");
     assert_eq!(claimed.id, job.id);
@@ -7916,11 +8543,11 @@ fn flux_schnell_txt2img_routes_to_mlx_worker() {
         ))
         .expect("job creates");
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims flux txt2img");
     assert_eq!(claimed.id, job.id);
@@ -7941,11 +8568,11 @@ fn kolors_txt2img_routes_to_mlx_worker() {
         ))
         .expect("job creates");
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims kolors txt2img");
     assert_eq!(claimed.id, job.id);
@@ -7989,11 +8616,11 @@ fn kolors_advanced_modes_route_to_mlx() {
             .create_job(image_edit_job_with(payload, "auto"))
             .expect("job creates");
         assert!(store
-            .claim_next_job("worker-torch")
+            .claim_portable("worker-torch")
             .expect("torch claim ok")
             .is_none());
         let claimed = store
-            .claim_next_job("worker-mlx")
+            .claim_portable("worker-mlx")
             .expect("mlx claim ok")
             .expect("mlx claims kolors advanced job");
         assert_eq!(claimed.id, job.id);
@@ -8016,11 +8643,11 @@ fn flux_reference_job_routes_to_mlx() {
         ))
         .expect("job creates");
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims flux reference job");
     assert_eq!(claimed.id, job.id);
@@ -8041,11 +8668,11 @@ fn qwen_txt2img_and_strict_pose_route_to_mlx() {
         ))
         .expect("txt2img job creates");
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims qwen txt2img");
     assert_eq!(claimed.id, txt2img.id);
@@ -8081,7 +8708,7 @@ fn qwen_txt2img_and_strict_pose_route_to_mlx() {
         ))
         .expect("pose job creates");
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims qwen pose job");
     assert_eq!(claimed.id, pose.id);
@@ -8110,13 +8737,13 @@ fn flux2_klein_variants_route_to_mlx_worker() {
             .unwrap_or_else(|_| panic!("{model} job creates"));
         assert!(
             store
-                .claim_next_job("worker-torch")
+                .claim_portable("worker-torch")
                 .expect("torch claim ok")
                 .is_none(),
             "{model} should defer off the torch worker"
         );
         let claimed = store
-            .claim_next_job("worker-mlx")
+            .claim_portable("worker-mlx")
             .expect("mlx claim ok")
             .unwrap_or_else(|| panic!("mlx claims {model}"));
         assert_eq!(claimed.id, job.id);
@@ -8164,11 +8791,11 @@ fn flux2_edit_reference_job_routes_to_mlx_worker() {
         ))
         .expect("job creates");
     assert!(store
-        .claim_next_job("worker-torch")
+        .claim_portable("worker-torch")
         .expect("torch claim ok")
         .is_none());
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims flux2 edit job");
     assert_eq!(claimed.id, job.id);
@@ -8192,13 +8819,13 @@ fn sdxl_and_realvisxl_route_to_mlx_worker() {
             .unwrap_or_else(|_| panic!("{model} job creates"));
         assert!(
             store
-                .claim_next_job("worker-torch")
+                .claim_portable("worker-torch")
                 .expect("torch claim ok")
                 .is_none(),
             "{model} should defer off the torch worker"
         );
         let claimed = store
-            .claim_next_job("worker-mlx")
+            .claim_portable("worker-mlx")
             .expect("mlx claim ok")
             .unwrap_or_else(|| panic!("mlx claims {model}"));
         assert_eq!(claimed.id, job.id);
@@ -8236,13 +8863,13 @@ fn sdxl_and_realvisxl_route_to_mlx_worker() {
             .expect("advanced job creates");
         assert!(
             store
-                .claim_next_job("worker-torch")
+                .claim_portable("worker-torch")
                 .expect("torch claim ok")
                 .is_none(),
             "sdxl advanced should defer off the torch worker"
         );
         let claimed = store
-            .claim_next_job("worker-mlx")
+            .claim_portable("worker-mlx")
             .expect("mlx claim ok")
             .expect("mlx claims sdxl advanced job");
         assert_eq!(claimed.id, job.id);
@@ -8275,7 +8902,7 @@ fn sdxl_and_realvisxl_route_to_mlx_worker() {
         ))
         .expect("lycoris job creates");
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims sdxl lycoris job");
     assert_eq!(claimed.id, lycoris.id);
@@ -8283,51 +8910,47 @@ fn sdxl_and_realvisxl_route_to_mlx_worker() {
 }
 
 #[test]
-fn realvisxl_lightning_reference_falls_back_off_mlx() {
+fn realvisxl_lightning_conditioning_stays_off_mlx() {
     // sc-6075: RealVisXL Lightning is txt2img-only — the engine's few-step `lightning` sampler
     // rejects reference/img2img conditioning. A reference or edit_image job is therefore NOT
-    // MLX-eligible (`realvisxl_lightning_mlx_eligible`). This legacy fixture exercises the generic
-    // descriptor branch; production has no fallback and leaves the shape queued.
-    let store = store("mlx-routing-realvisxl-lightning");
-    register_gpu_worker(&store, "worker-torch", "mps", image_caps());
-    register_gpu_worker(&store, "worker-mlx", "mlx", image_caps());
-
-    for payload in [
-        json!({ "model": "realvisxl_lightning", "prompt": "p", "referenceAssetId": "asset_1" }),
-        json!({ "model": "realvisxl_lightning", "prompt": "p", "mode": "edit_image",
-                "sourceAssetId": "src_1" }),
+    // MLX-eligible (`realvisxl_lightning_mlx_eligible`). No native lane serves the shape, so the
+    // shipped candle worker declines it too and production leaves it queued.
+    for (label, payload) in [
+        (
+            "reference",
+            json!({ "model": "realvisxl_lightning", "prompt": "p", "referenceAssetId": "asset_1" }),
+        ),
+        (
+            "edit",
+            json!({ "model": "realvisxl_lightning", "prompt": "p", "mode": "edit_image",
+                    "sourceAssetId": "src_1" }),
+        ),
     ] {
+        let store = store(&format!("mlx-routing-realvisxl-lightning-{label}"));
+        register_gpu_worker(&store, "worker-candle", "0", with_candle(image_caps()));
+        register_gpu_worker(&store, "worker-mlx", "mlx", image_caps());
         let job = store
             .create_job(image_job_with(payload, "auto"))
             .expect("lightning conditioned job creates");
-        let claimed = store
-            .claim_next_job("worker-torch")
-            .expect("torch claim ok")
-            .expect("torch claims the txt2img-only-gated lightning job");
-        assert_eq!(claimed.id, job.id);
-        assert_ne!(
-            claimed.assigned_gpu.as_deref(),
-            Some("mlx"),
-            "txt2img-only lightning conditioning must not route to the mlx worker"
+        assert!(
+            store
+                .claim_portable("worker-mlx")
+                .expect("mlx claim ok")
+                .is_none(),
+            "{label}: txt2img-only lightning conditioning must not route to the mlx worker"
         );
-        store
-            .update_job_progress(
-                &claimed.id,
-                ProgressUpdate {
-                    status: JobStatus::Completed,
-                    stage: ProgressStage::Completed,
-                    progress: 1.0,
-                    message: "done".to_owned(),
-                    error: None,
-                    result: None,
-                    eta_seconds: None,
-                    peak_gpu_memory_pct: None,
-                    peak_gpu_load_pct: None,
-                    backend: None,
-                    worker_id: Some("worker-torch".to_owned()),
-                },
-            )
-            .expect("complete job");
+        assert!(
+            store
+                .claim_portable("worker-candle")
+                .expect("candle claim ok")
+                .is_none(),
+            "{label}: no native lane serves lightning conditioning"
+        );
+        assert_eq!(
+            store.get_job(&job.id).expect("job loads").status,
+            JobStatus::Queued,
+            "{label}"
+        );
     }
 }
 
@@ -8355,6 +8978,7 @@ fn image_detail_routes_to_mlx_worker() {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     };
 
     for model in [
@@ -8370,13 +8994,13 @@ fn image_detail_routes_to_mlx_worker() {
             .unwrap_or_else(|_| panic!("{model} detail job creates"));
         assert!(
             store
-                .claim_next_job("worker-torch")
+                .claim_portable("worker-torch")
                 .expect("torch claim ok")
                 .is_none(),
             "{model} detail should defer off the torch worker"
         );
         let claimed = store
-            .claim_next_job("worker-mlx")
+            .claim_portable("worker-mlx")
             .expect("mlx claim ok")
             .unwrap_or_else(|| panic!("mlx claims {model} detail"));
         assert_eq!(claimed.id, job.id);
@@ -8410,11 +9034,60 @@ fn image_detail_routes_to_mlx_worker() {
         })))
         .expect("lycoris detail job creates");
     let claimed = store
-        .claim_next_job("worker-mlx")
+        .claim_portable("worker-mlx")
         .expect("mlx claim ok")
         .expect("mlx claims lycoris detail job");
     assert_eq!(claimed.id, lycoris.id);
     assert_eq!(claimed.assigned_gpu.as_deref(), Some("mlx"));
+}
+
+/// DLSS 5 needs a set-up card, so only a worker that advertises it may claim the job, however many
+/// other candle GPUs are idle.
+#[test]
+fn only_a_worker_set_up_for_dlss5_claims_the_job() {
+    let store = store("dlss5-routing");
+    let candle = WorkerCapability::Unknown("candle".to_owned());
+    register_gpu_worker(
+        &store,
+        "worker-plain",
+        "0",
+        vec![
+            WorkerCapability::Gpu,
+            WorkerCapability::ImageDepth,
+            candle.clone(),
+        ],
+    );
+    let job = store
+        .create_job(CreateJob {
+            job_type: JobType::ImageDlss5,
+            project_id: Some("project-1".to_owned()),
+            project_name: Some("Project 1".to_owned()),
+            payload: object(json!({ "projectId": "project-1", "sourceAssetId": "asset_src" })),
+            requested_gpu: "auto".to_owned(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+            memory_warning: None,
+        })
+        .expect("DLSS 5 job creates");
+    assert!(store
+        .claim_portable("worker-plain")
+        .expect("claim ok")
+        .is_none());
+
+    register_gpu_worker(
+        &store,
+        "worker-dlss5",
+        "1",
+        vec![WorkerCapability::Gpu, WorkerCapability::ImageDlss5, candle],
+    );
+    let claimed = store
+        .claim_portable("worker-dlss5")
+        .expect("claim ok")
+        .expect("the set-up worker claims it");
+    assert_eq!(claimed.id, job.id);
+    assert_eq!(claimed.assigned_gpu.as_deref(), Some("1"));
 }
 
 #[test]
@@ -8444,6 +9117,7 @@ fn native_candle_utility_capabilities_dispatch_supported_shapes_only() {
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     };
 
     for (label, job_type, payload) in [
@@ -8472,7 +9146,7 @@ fn native_candle_utility_capabilities_dispatch_supported_shapes_only() {
             .create_job(utility_job(job_type, payload))
             .unwrap_or_else(|_| panic!("{label} job creates"));
         let claimed = store
-            .claim_next_job("worker-candle")
+            .claim_portable("worker-candle")
             .expect("candle claim succeeds")
             .unwrap_or_else(|| panic!("candle claims {label}"));
         assert_eq!(claimed.id, job.id);
@@ -8505,7 +9179,7 @@ fn native_candle_utility_capabilities_dispatch_supported_shapes_only() {
         .expect("unsupported detail job creates");
     assert!(
         store
-            .claim_next_job("worker-candle")
+            .claim_portable("worker-candle")
             .expect("candle decline succeeds")
             .is_none(),
         "a coarse image_detail advertisement must not claim a non-SDXL request"
@@ -8519,12 +9193,12 @@ fn native_candle_utility_capabilities_dispatch_supported_shapes_only() {
 #[test]
 fn non_mlx_model_image_job_is_not_routed_to_mlx_worker() {
     let store = store("mlx-routing-non-mlx-model");
-    register_gpu_worker(&store, "worker-torch", "mps", image_caps());
+    register_gpu_worker(&store, "worker-candle", "0", with_candle(image_caps()));
     register_gpu_worker(&store, "worker-mlx", "mlx", image_caps());
 
-    // A synthetic unsupported image model shape with no mlx-gen engine (`pulid_flux_dev` plain
-    // txt2img) exercises the generic-descriptor branch while the mlx worker refuses it. Production
-    // has no Python fallback; the shape remains queued.
+    // An unsupported image model shape with no mlx-gen engine (`pulid_flux_dev` plain txt2img) is
+    // refused by the mlx worker. Production has no Python fallback and the candle lane has no
+    // route for it either; the shape remains queued.
     let job = store
         .create_job(image_job_with(
             json!({ "model": "pulid_flux_dev", "prompt": "p" }),
@@ -8532,12 +9206,21 @@ fn non_mlx_model_image_job_is_not_routed_to_mlx_worker() {
         ))
         .expect("job creates");
 
-    let claimed = store
-        .claim_next_job("worker-torch")
-        .expect("torch claim ok")
-        .expect("torch claims the non-MLX-model job");
-    assert_eq!(claimed.id, job.id);
-    assert_eq!(claimed.assigned_gpu.as_deref(), Some("mps"));
+    assert!(
+        store
+            .claim_portable("worker-mlx")
+            .expect("mlx claim ok")
+            .is_none(),
+        "the mlx worker must not claim the non-MLX-model job"
+    );
+    assert!(store
+        .claim_portable("worker-candle")
+        .expect("candle claim ok")
+        .is_none());
+    assert_eq!(
+        store.get_job(&job.id).expect("job loads").status,
+        JobStatus::Queued
+    );
 }
 
 #[test]
@@ -8553,7 +9236,7 @@ fn mlx_worker_claims_eligible_job_with_idle_mps_worker_present() {
     // mlx worker -> the job sat on "Waiting for an available worker" forever.
     let store = store("mlx-claims-with-mps-present");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "mlx-worker".to_owned(),
             gpu_id: "mlx".to_owned(),
             gpu_name: Some("Apple Silicon (MLX)".to_owned()),
@@ -8570,7 +9253,7 @@ fn mlx_worker_claims_eligible_job_with_idle_mps_worker_present() {
         })
         .expect("mlx worker registers");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "mps-worker".to_owned(),
             gpu_id: "mps".to_owned(),
             gpu_name: Some("Apple GPU (unified)".to_owned()),
@@ -8604,7 +9287,7 @@ fn mlx_worker_claims_eligible_job_with_idle_mps_worker_present() {
     // The synthetic MPS descriptor must defer because an idle mlx worker can run it.
     assert!(
         store
-            .claim_next_job("mps-worker")
+            .claim_portable("mps-worker")
             .expect("mps claim ok")
             .is_none(),
         "mps worker should defer the flux2 job to the mlx worker"
@@ -8612,7 +9295,7 @@ fn mlx_worker_claims_eligible_job_with_idle_mps_worker_present() {
 
     // The mlx worker must claim it.
     let claimed = store
-        .claim_next_job("mlx-worker")
+        .claim_portable("mlx-worker")
         .expect("mlx claim ok")
         .expect("mlx worker should claim the flux2 t2i job");
     assert_eq!(claimed.id, job.id);
@@ -8628,6 +9311,15 @@ fn mlx_worker_claims_eligible_job_with_idle_mps_worker_present() {
 /// IMMEDIATE makes each claimer read the queued set only after holding the write lock,
 /// so two claimers can't both see one job as `queued` (the old DEFERRED path raced the
 /// read→write upgrade, which SQLite fails immediately as `database is locked`).
+///
+/// SW-7283: the racing stores wait up to 60 s for the write lock instead of the
+/// production 5 s. SQLite's busy handler polls instead of queueing, so on an
+/// oversubscribed host four back-to-back writers can keep one waiter off the lock
+/// for the whole 5 s. Reproduced with ~4x CPU oversubscription: the failing claims
+/// had waited 5.9-6.1 s, and successful ones up to 5.7 s. A host-speed timeout is
+/// not the regression this test guards. A DEFERRED claim still fails at once,
+/// because SQLite returns BUSY on a read->write upgrade without calling the busy
+/// handler, so the longer wait does not weaken that guard.
 #[test]
 fn concurrent_claims_never_lock_and_stay_exactly_once() {
     use std::collections::HashSet;
@@ -8646,11 +9338,14 @@ fn concurrent_claims_never_lock_and_stay_exactly_once() {
 
     for w in 0..WORKERS {
         primary
-            .register_worker(RegisterWorker {
+            .register_portable_worker(RegisterWorker {
                 worker_id: format!("worker-{w}"),
                 gpu_id: format!("gpu-{w}"),
                 gpu_name: Some(format!("GPU {w}")),
-                capabilities: vec![WorkerCapability::ImageGenerate],
+                capabilities: vec![
+                    WorkerCapability::ImageGenerate,
+                    WorkerCapability::Unknown("candle".to_owned()),
+                ],
                 loaded_models: Vec::new(),
                 utilization: None,
             })
@@ -8661,6 +9356,11 @@ fn concurrent_claims_never_lock_and_stay_exactly_once() {
             .create_job(image_job(object(json!({ "prompt": format!("p{j}") }))))
             .expect("job creates");
     }
+    // Bind every carrier before the race. Otherwise all four claimers race to bind
+    // the same 60 rows first, and the contention under test stops being claims.
+    primary
+        .upgrade_historical_carriers()
+        .expect("carriers bind before the race");
 
     let claimed: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
     let errors: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
@@ -8675,14 +9375,14 @@ fn concurrent_claims_never_lock_and_stay_exactly_once() {
         let remaining = Arc::clone(&remaining);
         let first_claim_start = Arc::clone(&first_claim_start);
         handles.push(thread::spawn(move || {
-            let store = JobsStore::new(path);
+            let store = JobsStore::new(path).with_busy_timeout(Duration::from_secs(60));
             let worker_id = format!("worker-{w}");
             // Make the first claim a real SQLite race. Without this rendezvous a
             // fast first thread can drain enough rows that the test only exercises
             // sequential claims and falsely appears to prove contention safety.
             first_claim_start.wait();
             while remaining.load(Ordering::SeqCst) > 0 {
-                match store.claim_next_job(&worker_id) {
+                match store.claim_portable(&worker_id) {
                     Ok(Some(job)) => {
                         claimed.lock().unwrap().push(job.id.clone());
                         remaining.fetch_sub(1, Ordering::SeqCst);
@@ -8883,7 +9583,7 @@ fn progress_cannot_resurrect_terminal_jobs() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
 
@@ -8969,7 +9669,7 @@ fn progress_from_non_owner_worker_is_rejected() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
 
@@ -9036,7 +9736,7 @@ fn terminal_side_effect_handoff_is_resumable_only_by_the_original_owner() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
     let completion = |worker_id: &str| ProgressUpdate {
@@ -9111,7 +9811,7 @@ fn terminal_side_effect_retry_backoff_doubles_and_survives_restart() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
     store
@@ -9200,7 +9900,7 @@ fn cleared_terminal_same_status_retry_still_requires_the_stored_owner() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
     let completion = |worker_id: Option<&str>| ProgressUpdate {
@@ -9249,7 +9949,7 @@ fn post_progress_result_cas_never_overwrites_a_competing_update() {
         .create_job(image_job(Map::new()))
         .expect("job creates");
     store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("job claimed");
     let progress = |result: Value| ProgressUpdate {
@@ -9308,7 +10008,7 @@ fn mlx_worker_claims_anima_text_to_image_jobs() {
         // `current_job_id`, so it cannot claim a second job in the same store.
         let store = store(&format!("anima-claim-{model}"));
         store
-            .register_worker(RegisterWorker {
+            .register_portable_worker(RegisterWorker {
                 worker_id: "mlx-worker".to_owned(),
                 gpu_id: "mlx".to_owned(),
                 gpu_name: Some("Apple Silicon (MLX)".to_owned()),
@@ -9328,7 +10028,7 @@ fn mlx_worker_claims_anima_text_to_image_jobs() {
         let job = store.create_job(image_job(payload)).expect("job created");
 
         let claimed = store
-            .claim_next_job("mlx-worker")
+            .claim_portable("mlx-worker")
             .expect("claim ok")
             .unwrap_or_else(|| {
                 panic!(
@@ -9352,7 +10052,7 @@ fn mlx_worker_claims_anima_text_to_image_jobs() {
 fn mlx_worker_refuses_anima_edit_image_jobs() {
     let store = store("anima-refuses-edit");
     store
-        .register_worker(RegisterWorker {
+        .register_portable_worker(RegisterWorker {
             worker_id: "mlx-worker".to_owned(),
             gpu_id: "mlx".to_owned(),
             gpu_name: Some("Apple Silicon (MLX)".to_owned()),
@@ -9373,7 +10073,7 @@ fn mlx_worker_refuses_anima_edit_image_jobs() {
 
     assert!(
         store
-            .claim_next_job("mlx-worker")
+            .claim_portable("mlx-worker")
             .expect("claim ok")
             .is_none(),
         "an Anima edit_image job must not be claimed by the mlx worker"
@@ -9402,7 +10102,7 @@ fn long_lived_connection_survives_many_sequential_ops() {
             .expect("job creates");
 
         let claimed = store
-            .claim_next_job("worker-1")
+            .claim_portable("worker-1")
             .expect("claim ok")
             .expect("worker claims the queued job");
         assert_eq!(
@@ -9531,7 +10231,7 @@ fn an_unhealthy_heartbeat_persists_its_reason_stops_claims_and_clears_on_recover
 
     assert!(
         store
-            .claim_next_job("worker-1")
+            .claim_portable("worker-1")
             .expect("claim query succeeds")
             .is_none(),
         "an unhealthy worker must not be handed a job it is certain to fail"
@@ -9560,7 +10260,7 @@ fn an_unhealthy_heartbeat_persists_its_reason_stops_claims_and_clears_on_recover
         "a recovered worker must not keep telling operators to fix an already-fixed host"
     );
     let claimed = store
-        .claim_next_job("worker-1")
+        .claim_portable("worker-1")
         .expect("claim succeeds")
         .expect("the recovered worker claims the still-queued job");
     assert_eq!(claimed.id, created.id);
@@ -9604,7 +10304,7 @@ fn resume_checkpoint_step_survives_later_results_and_an_interrupt() {
     let created = store
         .create_job(image_job(object(json!({ "prompt": "p" }))))
         .expect("job creates");
-    store.claim_next_job("worker-1").expect("claim ok");
+    store.claim_portable("worker-1").expect("claim ok");
     let report = |result: serde_json::Value| ProgressUpdate {
         status: JobStatus::Running,
         stage: ProgressStage::Running,
@@ -9662,7 +10362,7 @@ fn slim_step_progress_results_keep_the_accumulated_fact_sets() {
     let created = store
         .create_job(image_job(object(json!({ "prompt": "p" }))))
         .expect("job creates");
-    store.claim_next_job("worker-1").expect("claim ok");
+    store.claim_portable("worker-1").expect("claim ok");
     let report = |result: serde_json::Value| ProgressUpdate {
         status: JobStatus::Running,
         stage: ProgressStage::Running,
@@ -9803,10 +10503,131 @@ fn qwen_image_2_1_turbo_image_jobs_are_claimed_by_the_mlx_and_the_candle_worker(
                 register_candle_worker(&store, &worker);
             }
             let claimed = store
-                .claim_next_job(&worker)
+                .claim_portable(&worker)
                 .unwrap_or_else(|error| panic!("{worker} claim ok: {error:?}"))
                 .unwrap_or_else(|| panic!("{worker} must claim Turbo job {index}"));
             assert_eq!(claimed.id, job.id, "{worker}/{index}");
         }
     }
+}
+
+/// SW-7426 (AC3 / D13): when the desktop app terminates ONLY the MLX worker process after
+/// critical memory pressure persists past the grace period, `fail_worker_jobs_terminated_with_oom`
+/// fails the active job with the exact same typed `OutOfMemoryFailure` error text and structured
+/// `result.outOfMemory` payload as an in-process cooperative stop, and releases the worker slot so
+/// the restarted worker can claim the next job.
+#[test]
+fn sw7426_fail_worker_jobs_terminated_with_oom_persists_same_typed_error_and_releases_worker() {
+    use sceneworks_core::memory_guard::{OutOfMemoryFailure, OUT_OF_MEMORY_RESULT_KEY};
+
+    let gib = 1_u64 << 30;
+    let store = store("sw7426-oom-terminated");
+    register_gpu_worker(&store, "mlx-worker-local", "mlx", image_caps());
+    let job1 = store
+        .create_job(image_job(object(json!({ "prompt": "oom run" }))))
+        .expect("job1 creates");
+    let claimed1 = store
+        .claim_portable("mlx-worker-local")
+        .expect("claim ok")
+        .expect("claims job1");
+    assert_eq!(claimed1.id, job1.id);
+
+    let oom = OutOfMemoryFailure::new("mlx", 92 * gib, Some(80 * gib), Some(64 * gib))
+        .with_worker_restarted(true);
+    let failed = store
+        .fail_worker_jobs_terminated_with_oom("mlx-worker-local", Some(9), None, None, Some(&oom))
+        .expect("termination persists");
+    assert_eq!(failed.len(), 1);
+    let failed_job = &failed[0];
+    assert_eq!(failed_job.id, job1.id);
+    assert_eq!(failed_job.status, JobStatus::Failed);
+    assert_eq!(failed_job.message, oom.summary_message());
+    assert_eq!(failed_job.error.as_deref(), Some(oom.to_string().as_str()));
+    let stored_oom: OutOfMemoryFailure = serde_json::from_value(
+        failed_job
+            .result
+            .get(OUT_OF_MEMORY_RESULT_KEY)
+            .cloned()
+            .expect("result.outOfMemory populated"),
+    )
+    .expect("valid OutOfMemoryFailure");
+    assert_eq!(stored_oom, oom);
+
+    // Restarted worker re-registers and claims the next queued job cleanly.
+    register_gpu_worker(&store, "mlx-worker-local", "mlx", image_caps());
+    let job2 = store
+        .create_job(image_job(object(json!({ "prompt": "after restart" }))))
+        .expect("job2 creates");
+    let claimed2 = store
+        .claim_portable("mlx-worker-local")
+        .expect("claim2 ok")
+        .expect("restarted worker claims job2");
+    assert_eq!(claimed2.id, job2.id);
+}
+
+/// SW-7505: a failure that records a typed refusal (`admissionRefusal`, `validationRefusal`) adds
+/// it to the stored result; every key the worker reported during the run stays. A failure that
+/// posts any other result still replaces it.
+#[test]
+fn a_refusal_failure_adds_its_refusal_to_the_stored_result() {
+    let store = store("refusal-failure-merges-result");
+    register_image_worker(&store);
+    let update = |failed: bool, result: serde_json::Value| ProgressUpdate {
+        status: if failed {
+            JobStatus::Failed
+        } else {
+            JobStatus::Running
+        },
+        stage: if failed {
+            ProgressStage::Failed
+        } else {
+            ProgressStage::Running
+        },
+        progress: if failed { 1.0 } else { 0.5 },
+        message: "update".to_owned(),
+        error: failed.then(|| "refused".to_owned()),
+        result: Some(object(result)),
+        eta_seconds: None,
+        peak_gpu_memory_pct: None,
+        peak_gpu_load_pct: None,
+        backend: None,
+        worker_id: Some("worker-1".to_owned()),
+    };
+    let refusal = json!({ "reasonCode": "insufficient_memory", "domain": "device_vram",
+        "neededBytes": 9, "availableBytes": 4 });
+    for key in ["admissionRefusal", "validationRefusal"] {
+        let created = store
+            .create_job(image_job(object(json!({ "prompt": "p" }))))
+            .expect("job creates");
+        store.claim_portable("worker-1").expect("claim ok");
+        store
+            .update_job_progress(
+                &created.id,
+                update(false, json!({ "seed": 7, "phase": "denoise" })),
+            )
+            .expect("mid-run progress");
+        store
+            .update_job_progress(&created.id, update(true, json!({ key: refusal.clone() })))
+            .expect("refusal failure");
+        let job = store.get_job(&created.id).expect("job loads");
+        assert_eq!(job.status, JobStatus::Failed, "{key}");
+        assert_eq!(job.result.get(key), Some(&refusal), "{key}");
+        assert_eq!(job.result.get("seed"), Some(&json!(7)), "{key}");
+        assert_eq!(job.result.get("phase"), Some(&json!("denoise")), "{key}");
+    }
+
+    // Any other failure result keeps replacing the stored one.
+    let created = store
+        .create_job(image_job(object(json!({ "prompt": "p" }))))
+        .expect("job creates");
+    store.claim_portable("worker-1").expect("claim ok");
+    store
+        .update_job_progress(&created.id, update(false, json!({ "seed": 7 })))
+        .expect("mid-run progress");
+    store
+        .update_job_progress(&created.id, update(true, json!({ "partial": true })))
+        .expect("plain failure");
+    let job = store.get_job(&created.id).expect("job loads");
+    assert_eq!(job.result.get("seed"), None);
+    assert_eq!(job.result.get("partial"), Some(&json!(true)));
 }

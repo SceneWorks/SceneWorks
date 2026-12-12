@@ -39,17 +39,15 @@ use sceneworks_core::image_request::ImageRequest;
 // VQA/interleave path. Each lane keeps its own engine-typed imports; the document-assembly +
 // request-parsing helpers below are backend-neutral and shared.
 #[cfg(target_os = "macos")]
-use mlx_rs::ops::divide;
-#[cfg(target_os = "macos")]
-use mlx_rs::Array;
-#[cfg(target_os = "macos")]
-use runtime_macos::media::image::{decoded_to_image, resize_bicubic_u8};
+use crate::inference_runtime::mlx::media::image::{decoded_to_image, resize_bicubic_u8};
 #[cfg(all(target_os = "macos", test))]
-use runtime_macos::media::tokenizer::TextTokenizer;
+use crate::inference_runtime::mlx::media::tokenizer::TextTokenizer;
 #[cfg(target_os = "macos")]
-use runtime_macos::media::Image;
+use crate::inference_runtime::mlx::media::Image;
 #[cfg(target_os = "macos")]
-use runtime_macos::providers::sensenova::{
+use crate::inference_runtime::mlx::tensor_ops::divide;
+#[cfg(target_os = "macos")]
+use crate::inference_runtime::mlx::utilities::sensenova::{
     load_runtime, smart_resize, Sampler, T2iOptions, INTERLEAVE_RESOLUTIONS,
     INTERLEAVE_SYSTEM_MESSAGE,
 };
@@ -57,20 +55,24 @@ use runtime_macos::providers::sensenova::{
 // drive directly (they assert loader/tier behavior, not admission). Production now goes through the
 // provider-owned `load_runtime`, so these are test-only.
 #[cfg(all(target_os = "macos", test))]
-use runtime_macos::providers::sensenova::{load_raw, load_tokenizer, NeoChatConfig, T2iModel};
+use crate::inference_runtime::mlx::utilities::sensenova::{
+    load_raw, load_tokenizer, NeoChatConfig, T2iModel,
+};
+#[cfg(target_os = "macos")]
+use crate::inference_runtime::mlx::Array;
 
 // Candle (Windows/CUDA) understanding path (sc-5501). `Image` is the neutral `gen_core::Image`
 // (`load_reference_image`'s return); the source-image preprocessing + tensor construction live in
-// `image_to_chw01_candle` (the `image` crate's resampler + `runtime_cuda::media::candle_core`).
+// `image_to_chw01_candle` (the `image` crate's resampler + Candle `candle_core`).
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use gen_core::Image;
+use crate::inference_runtime::cuda::media::candle_core::{DType, Device, Tensor};
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::media::candle_core::{DType, Device, Tensor};
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda::providers::sensenova::{
+use crate::inference_runtime::cuda::utilities::sensenova::{
     load_understanding_with_spec, smart_resize, tensor_to_image, Sampler, T2iOptions,
     INTERLEAVE_RESOLUTIONS, INTERLEAVE_SYSTEM_MESSAGE,
 };
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+use gen_core::Image;
 
 // ---------------------------------------------------------------------------
 // Worker-owned direct memory admission (SC-20799 gap 3).
@@ -180,29 +182,79 @@ fn sensenova_mlx_tier_key(request: &ImageRequest, weights_dir: &Path) -> &'stati
 /// The lookup is still performed — mirroring `instantid_manifest_peak_gb` — so a declaration added
 /// later is honored (and hard-refused pre-load, exactly like the candle sibling) without another
 /// code change.
+#[cfg(native_lane)]
+struct SenseNovaDirectAdmissionOutcome {
+    admission: Option<SenseNovaDirectAdmission>,
+    plan: Option<crate::admission::AdmittedPlan>,
+    warning: Option<sceneworks_core::admission::MemoryWarning>,
+}
+
 #[cfg(target_os = "macos")]
 async fn sensenova_direct_admission(
+    job_type: &JobType,
+    payload: &JsonObject,
     request: &ImageRequest,
     _settings: &Settings,
     weights_dir: &Path,
-) -> WorkerResult<Option<SenseNovaDirectAdmission>> {
+) -> WorkerResult<SenseNovaDirectAdmissionOutcome> {
     let tier = sensenova_mlx_tier_key(request, weights_dir);
     let predicted_peak_gb = sensenova_manifest_peak_gb(&request.model_manifest_entry, "mlx", tier);
-    let total_gb = crate::gpu::total_unified_memory_gb().await;
-    if let (Some(predicted_peak_gb), Some(total_gb)) = (predicted_peak_gb, total_gb) {
-        if predicted_peak_gb > total_gb {
-            return Err(WorkerError::InvalidPayload(format!(
-                "SenseNova-U1 {tier} needs {predicted_peak_gb:.1} GB of unified memory including headroom, but this Mac has {total_gb:.1} GB"
-            )));
+    let total_gb = crate::admission::budget::probe_mlx_total_unified_gib().ok();
+    let legacy_refusal = match crate::admission::with_refusal_message(
+        crate::admission::utility::admit_sensenova_direct("mlx", tier, predicted_peak_gb, total_gb),
+        |_| {
+            format!(
+                "SenseNova-U1 {tier} needs {:.1} GB of unified memory including headroom, but this Mac has {:.1} GB",
+                predicted_peak_gb.unwrap_or(0.0),
+                total_gb.unwrap_or(0.0)
+            )
+        },
+    ) {
+        crate::admission::AdmissionDecision::Refuse(refusal) => Some(refusal),
+        _ => None,
+    };
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let registry = crate::admission::MinimumRegistry::default_providers();
+    let ctx = crate::admission::MinimumLookupContext::new(job_type, payload, "mlx", store);
+    let minimum = registry.compute(&ctx).resolved().cloned();
+    let live_budget_bytes = match (minimum.as_ref(), total_gb) {
+        (Some(min), Some(total)) => {
+            let total_bytes = crate::admission::budget::gib_to_bytes_rounded(total);
+            let default_reserve = crate::admission::budget::mlx_unified_reserve_bytes(total);
+            let reserve = min.reserve_rule.resolve_reserve_bytes(default_reserve);
+            Some(total_bytes.saturating_sub(reserve))
         }
-    }
-    Ok(Some(SenseNovaDirectAdmission {
-        model_id: sensenova_model_id(request),
-        tier,
-        total_gb,
-        free_gb: total_gb,
-        predicted_peak_gb,
-    }))
+        (None, Some(total)) => Some(crate::admission::budget::gib_to_bytes_rounded(total)),
+        _ => None,
+    };
+    let admitted = crate::admission::utility::select_llm_vlm_admission(
+        crate::admission::utility::LlmVlmAdmissionInputs {
+            route_id: "sensenova_u1",
+            stage_id: "sensenova_direct",
+            backend: "mlx",
+            tier,
+            minimum: minimum.as_ref(),
+            resident_peak_bytes: None,
+            live_budget_bytes,
+            implements_optimization: false,
+            default_kv_compression: gen_core::core_llm::KvCompressionPolicy::Off,
+            explicit_kv_off: true,
+            legacy_refusal,
+            warning_phase: crate::admission::MemoryWarningPhase::Run,
+        },
+    )
+    .map_err(crate::admission::refusal_to_worker_error)?;
+    Ok(SenseNovaDirectAdmissionOutcome {
+        admission: Some(SenseNovaDirectAdmission {
+            model_id: sensenova_model_id(request),
+            tier,
+            total_gb,
+            free_gb: total_gb,
+            predicted_peak_gb,
+        }),
+        plan: Some(admitted.plan),
+        warning: admitted.warning,
+    })
 }
 
 /// The manifest's declared resident peak (GB) for one backend block + tier, mirroring
@@ -234,35 +286,98 @@ fn sensenova_model_id(request: &ImageRequest) -> String {
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 async fn sensenova_direct_admission(
+    job_type: &JobType,
+    payload: &JsonObject,
     request: &ImageRequest,
     settings: &Settings,
     weights_dir: &Path,
-) -> WorkerResult<Option<SenseNovaDirectAdmission>> {
+) -> WorkerResult<SenseNovaDirectAdmissionOutcome> {
     let tier = candle_resolved_tier_key(request, weights_dir, false);
     let predicted_peak_gb =
-        crate::vram_gate::predicted_peak_gb(&request.model_manifest_entry, tier).ok_or_else(
-            || {
-                WorkerError::InvalidPayload(format!(
-                    "SenseNova-U1 has no Candle memory declaration for its resolved {tier} tier"
-                ))
-            },
-        )?;
-    let budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
-    let (total_gb, free_gb) = budget
-        .map(|budget| (budget.total_gb, budget.free_gb))
-        .unwrap_or((predicted_peak_gb, predicted_peak_gb));
-    if predicted_peak_gb > free_gb {
-        return Err(WorkerError::InvalidPayload(format!(
-            "SenseNova-U1 {tier} needs {predicted_peak_gb:.1} GB of free VRAM including headroom, but only {free_gb:.1} GB is available"
-        )));
-    }
-    Ok(Some(SenseNovaDirectAdmission {
-        model_id: sensenova_model_id(request),
-        tier,
-        total_gb: Some(total_gb),
-        free_gb: Some(free_gb),
-        predicted_peak_gb: Some(predicted_peak_gb),
-    }))
+        crate::vram_gate::predicted_peak_gb(&request.model_manifest_entry, tier);
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let registry = crate::admission::MinimumRegistry::default_providers();
+    let ctx = crate::admission::MinimumLookupContext::new(job_type, payload, "candle", store);
+    let minimum = registry.compute(&ctx).resolved().cloned();
+    let budget = if predicted_peak_gb.is_some() || minimum.is_some() {
+        crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+            .await
+            .ok()
+    } else {
+        None
+    };
+    let legacy_refusal = match crate::admission::with_refusal_message(
+        crate::admission::utility::admit_sensenova_direct(
+            "candle",
+            tier,
+            predicted_peak_gb,
+            budget.map(|b| b.free_gb),
+        ),
+        |_| {
+            match predicted_peak_gb {
+            None => format!(
+                "SenseNova-U1 has no Candle memory declaration for its resolved {tier} tier"
+            ),
+            Some(peak) => format!(
+                "SenseNova-U1 {tier} needs {peak:.1} GB of free VRAM including headroom, but only {:.1} GB is available",
+                budget.map_or(peak, |b| b.free_gb)
+            ),
+        }
+        },
+    ) {
+        crate::admission::AdmissionDecision::Refuse(refusal) => Some(refusal),
+        _ => None,
+    };
+    let live_budget_bytes = match (minimum.as_ref(), budget) {
+        (Some(min), Some(b)) => {
+            let free_bytes = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+            let reserve = min
+                .reserve_rule
+                .resolve_reserve_bytes(crate::admission::budget::candle_vram_reserve_bytes());
+            Some(free_bytes.saturating_sub(reserve))
+        }
+        (None, Some(b)) => Some(crate::admission::budget::gib_to_bytes_rounded(b.free_gb)),
+        _ => None,
+    };
+    let admitted = crate::admission::utility::select_llm_vlm_admission(
+        crate::admission::utility::LlmVlmAdmissionInputs {
+            route_id: "sensenova_u1",
+            stage_id: "sensenova_direct",
+            backend: "candle",
+            tier,
+            minimum: minimum.as_ref(),
+            resident_peak_bytes: None,
+            live_budget_bytes,
+            implements_optimization: false,
+            default_kv_compression: gen_core::core_llm::KvCompressionPolicy::Off,
+            explicit_kv_off: true,
+            legacy_refusal,
+            warning_phase: crate::admission::MemoryWarningPhase::Run,
+        },
+    )
+    .map_err(crate::admission::refusal_to_worker_error)?;
+    let effective_peak_gb = predicted_peak_gb.or_else(|| {
+        admitted
+            .plan
+            .minimum_bytes
+            .map(crate::admission::budget::bytes_to_gib)
+    });
+    let (total_gb, free_gb) = match (budget, effective_peak_gb) {
+        (Some(b), _) => (Some(b.total_gb), Some(b.free_gb)),
+        (None, Some(peak)) => (Some(peak), Some(peak)),
+        (None, None) => (None, None),
+    };
+    Ok(SenseNovaDirectAdmissionOutcome {
+        admission: Some(SenseNovaDirectAdmission {
+            model_id: sensenova_model_id(request),
+            tier,
+            total_gb,
+            free_gb,
+            predicted_peak_gb: effective_peak_gb,
+        }),
+        plan: Some(admitted.plan),
+        warning: admitted.warning,
+    })
 }
 
 /// The `LoadSpec` both lanes hand their provider.
@@ -274,6 +389,9 @@ async fn sensenova_direct_admission(
 /// because `resolve_weights_dir` resolves through `engines::default_repo_for`, whose `default_repo`
 /// for every SenseNova route is exactly `SceneWorks/<route-with-dashes>-mlx` — see
 /// `worker_resolves_every_public_route_under_its_rehost_repository` below, which pins the coupling.
+/// Off-Mac a packed q4/q8 tier instead resolves (SW-7285) under the catalog's Candle twin
+/// `SceneWorks/<route-with-dashes>-candle`, which `candle-gen-sensenova` admits by its exact
+/// repository + revision (its `CANDLE_TWINS`) rather than by the `-mlx` component.
 #[cfg(native_lane)]
 fn sensenova_direct_spec(
     weights_dir: &Path,
@@ -449,6 +567,7 @@ fn sensenova_memory_context(
         predicted_peak_bytes,
         cache_state: gen_core::MemoryCacheState::Cold,
         evidence_revision: "worker-direct-ladder-v1".to_owned(),
+        low_res_start: None,
     }
 }
 
@@ -498,16 +617,27 @@ fn sensenova_admitted_context(
             }
         }
     }
-    Err(WorkerError::InvalidPayload(format!(
-        "SenseNova-U1 {} admission refused every memory strategy for {} at {}x{} batch {} with {} reference(s): {}",
-        admission.tier,
-        shape.mode_key,
-        shape.width,
-        shape.height,
-        shape.batch,
-        shape.reference_count,
-        refusals.join("; ")
-    )))
+    let domain = if cfg!(target_os = "macos") {
+        crate::admission::BudgetDomain::UnifiedMemory
+    } else {
+        crate::admission::BudgetDomain::DeviceVram
+    };
+    Err(crate::admission::memory_refusal(
+        domain,
+        "sensenova_memory_strategy",
+        predicted_peak_bytes,
+        admission.free_gb.map_or(0, sensenova_gib_bytes),
+        format!(
+            "SenseNova-U1 {} admission refused every memory strategy for {} at {}x{} batch {} with {} reference(s): {}",
+            admission.tier,
+            shape.mode_key,
+            shape.width,
+            shape.height,
+            shape.batch,
+            shape.reference_count,
+            refusals.join("; ")
+        ),
+    ))
 }
 
 /// The adapter id recorded on the generated assets + the interleaved document, matching the
@@ -528,6 +658,122 @@ const VQA_CANCEL_MESSAGE: &str = "Visual question answering canceled by user.";
 #[cfg(native_lane)]
 const INTERLEAVE_CANCEL_MESSAGE: &str = "Interleaved generation canceled by user.";
 
+/// Shared `OutputSink` for SenseNova VQA & Interleave streams driven by `consume_stream_events`
+/// (`SW-7062` / `LANE-4` / `B2`). Forwards non-terminal progress (including B2 outer progress bar
+/// ticks and early-finish terminal bar fill) and commits terminal `Canceled` through
+/// `update_job_terminal_with_redelivery`.
+#[cfg(native_lane)]
+struct SenseNovaStreamSink<'a> {
+    api: &'a ApiClient,
+    job_id: &'a str,
+    backend: &'a str,
+    stager: Option<crate::generation_lane::staging::SharedAttemptStager>,
+}
+
+#[cfg(native_lane)]
+impl crate::generation_lane::OutputSink for SenseNovaStreamSink<'_> {
+    fn on_progress(
+        &mut self,
+        update: crate::generation_lane::ProgressUpdate,
+    ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+        Box::pin(async move {
+            update_job(
+                self.api,
+                self.job_id,
+                image_progress(
+                    update.status,
+                    update.stage,
+                    update.progress,
+                    &update.message,
+                    None,
+                    self.backend,
+                ),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn stage_output(
+        &mut self,
+        _input: crate::generation_lane::StagedOutputInput,
+    ) -> crate::generation_lane::BoxFuture<
+        '_,
+        WorkerResult<crate::generation_lane::StagedOutputArtifact>,
+    > {
+        Box::pin(async {
+            Err(WorkerError::InvalidPayload(
+                "SenseNova stream sink stages outputs after rollout completion".to_owned(),
+            ))
+        })
+    }
+
+    fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn on_canceled(
+        &mut self,
+        message: &str,
+    ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+        let message = message.to_owned();
+        Box::pin(async move {
+            if let Some(stager) = &self.stager {
+                let _ = stager
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .cleanup();
+            }
+            crate::progress::update_job_terminal_with_redelivery(
+                self.api,
+                self.job_id,
+                image_progress(
+                    JobStatus::Canceled,
+                    ProgressStage::Canceled,
+                    1.0,
+                    &message,
+                    None,
+                    self.backend,
+                ),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn asset_writes(&self) -> &[Value] {
+        &[]
+    }
+}
+
+/// Forward a SenseNova `gen_core::Progress` callback into `StreamEvent` on the shared
+/// `StreamSupervisor`-backed consumer (`SW-7062` / `B2` / `PLAN §6.10`).
+#[cfg(native_lane)]
+fn map_sensenova_progress_event(
+    progress: gen_core::Progress,
+) -> Option<crate::generation_lane::consumer::StreamEvent> {
+    match progress {
+        gen_core::Progress::Step { current, total } => {
+            Some(crate::generation_lane::consumer::StreamEvent::Step {
+                index: 0,
+                current,
+                total,
+            })
+        }
+        gen_core::Progress::Decoding => {
+            Some(crate::generation_lane::consumer::StreamEvent::Decoding { index: 0 })
+        }
+        gen_core::Progress::Loading(phase) => {
+            Some(crate::generation_lane::consumer::StreamEvent::Loading { index: 0, phase })
+        }
+        gen_core::Progress::PromptEncodingComplete
+        | gen_core::Progress::PromptUpsamplingComplete
+        | gen_core::Progress::ConditioningComplete
+        | gen_core::Progress::PostProcessing
+        | gen_core::Progress::Upsampling { .. } => None,
+    }
+}
+
 /// Lift a SenseNova engine error into the worker's error space, preserving the TYPED cancellation:
 /// the engine's per-token/per-step cancel check surfaces `Error::Canceled` when the keepalive trips
 /// the threaded `CancelFlag` (sc-9123), and it must map to [`WorkerError::Canceled`] — not a
@@ -535,28 +781,30 @@ const INTERLEAVE_CANCEL_MESSAGE: &str = "Interleaved generation canceled by user
 /// instead of failing the job. Everything else keeps the old `Engine(context: error)` shape.
 #[cfg(target_os = "macos")]
 fn map_sensenova_engine_error(
-    error: runtime_macos::media::Error,
+    error: crate::inference_runtime::mlx::media::Error,
     context: &str,
     cancel_message: &str,
 ) -> WorkerError {
     match error {
-        runtime_macos::media::Error::Canceled => WorkerError::Canceled(cancel_message.to_owned()),
-        other => WorkerError::Engine(format!("{context}: {other}")),
+        crate::inference_runtime::mlx::media::Error::Canceled => {
+            WorkerError::Canceled(cancel_message.to_owned())
+        }
+        other => crate::generation_error(context, other),
     }
 }
 
 /// Candle sibling of the macOS mapping above (same typed-cancel contract, `CandleError::Canceled`).
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 fn map_sensenova_engine_error(
-    error: runtime_cuda::media::CandleError,
+    error: crate::inference_runtime::cuda::media::CandleError,
     context: &str,
     cancel_message: &str,
 ) -> WorkerError {
     match error {
-        runtime_cuda::media::CandleError::Canceled => {
+        crate::inference_runtime::cuda::media::CandleError::Canceled => {
             WorkerError::Canceled(cancel_message.to_owned())
         }
-        other => WorkerError::Engine(format!("{context}: {other}")),
+        other => crate::generation_error(context, other),
     }
 }
 
@@ -580,7 +828,16 @@ pub(crate) async fn run_vqa_job(
     settings: &Settings,
     job: &JobSnapshot,
 ) -> WorkerResult<()> {
-    let request = ImageRequest::from_payload(&job.payload);
+    let facts = sceneworks_core::request_validation::facts_for_job(&job.job_type, &job.payload);
+    let resolved =
+        sceneworks_core::request_validation::resolve_request("vqa", &job.payload, &facts)
+            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    let request = ImageRequest::from_resolved(&job.payload, resolved.as_payload())
+        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    // SW-7276: this typed handler bypasses the image generate seam, so it sets the shared candle
+    // FlashAttention-2 toggle itself (`advanced.flashAttn`, default on).
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    crate::attention_path::apply_image_request(&request);
     if request.project_id.trim().is_empty() {
         return Err(WorkerError::InvalidPayload(
             "Missing payload.projectId".to_owned(),
@@ -613,12 +870,38 @@ pub(crate) async fn run_vqa_job(
 
     let weights_dir = resolve_weights_dir(&request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("SenseNova-U1 weights not found".to_owned()))?;
-    let direct_admission = sensenova_direct_admission(&request, settings, &weights_dir).await?;
+    let outcome = sensenova_direct_admission(
+        &job.job_type,
+        &job.payload,
+        &request,
+        settings,
+        &weights_dir,
+    )
+    .await?;
+    if let Some(warning) = outcome.warning.as_ref() {
+        crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+    }
+    let (direct_admission, admitted_plan) = (outcome.admission, outcome.plan);
 
     let project =
         ProjectStore::new(settings.data_dir.clone(), "worker").get_project(&request.project_id)?;
     let project_path = PathBuf::from(project.path);
     let backend = backend_label(&settings.gpu_id).to_owned();
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        &model_id,
+        &crate::generation_lane::modality_resolvers::SenseNovaRouteResolutionInput {
+            model_id: model_id.clone(),
+            backend: backend.clone(),
+            kind: crate::generation_lane::modality_resolvers::SenseNovaRouteKind::Vqa,
+            max_images: 0,
+            adapter_label: SENSENOVA_ADAPTER.to_owned(),
+        },
+        &crate::generation_lane::modality_resolvers::DataDrivenSenseNovaRouteResolver::for_runtime(
+        ),
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    )?;
 
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     update_job(
@@ -659,74 +942,110 @@ pub(crate) async fn run_vqa_job(
 
     let job_id = job.id.clone();
     let question_for_vqa = question.clone();
-    let ready_api = api.clone();
-    let ready_backend = backend.clone();
-    let runtime_handle = tokio::runtime::Handle::current();
-    // Keep the worker heartbeat alive across the blocking VLM load + generation (a cold
-    // SenseNova-U1 8B load + long answer easily exceeds the API's 90s stale-sweep) so the in-flight
-    // job is never falsely marked `interrupted` (sc-8390). The engine checks the threaded
-    // `CancelFlag` before each decoded token (mlx-gen #634 / its candle sibling), so the keepalive's
-    // cancel poll actually STOPS a multi-minute answer mid-rollout instead of only waiting for it
-    // (sc-9123, the sc-8804 F-003 residual).
     let cancel = gen_core::CancelFlag::new();
     let task_cancel = cancel.clone();
-    let answer = run_blocking_with_heartbeat(
-        api,
-        settings,
-        &job.id,
-        Some(cancel),
+    let (tx, rx) = tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(32);
+    let output_slot: std::sync::Arc<
+        std::sync::Mutex<Option<(String, gen_core::core_llm::ExecutionIdentity)>>,
+    > = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot_for_task = output_slot.clone();
+    let producer = crate::load_progress::spawn_blocking(move || -> WorkerResult<()> {
+        let tx_loaded = tx.clone();
+        let output = vqa_generate(
+            &weights_dir,
+            &source,
+            &question_for_vqa,
+            max_new_tokens,
+            max_image_pixels,
+            &job_id,
+            &task_cancel,
+            direct_admission,
+            || {
+                if task_cancel.is_cancelled() {
+                    return Err(WorkerError::Canceled(VQA_CANCEL_MESSAGE.to_owned()));
+                }
+                if tx_loaded
+                    .blocking_send(
+                        crate::generation_lane::consumer::StreamEvent::StageProgress {
+                            index: 0,
+                            status: JobStatus::Running,
+                            stage: ProgressStage::Generating,
+                            progress: 0.6,
+                            message: "Analyzing image.".to_owned(),
+                        },
+                    )
+                    .is_err()
+                {
+                    task_cancel.cancel();
+                    return Err(WorkerError::Canceled(VQA_CANCEL_MESSAGE.to_owned()));
+                }
+                Ok(())
+            },
+        )?;
+        *slot_for_task
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(output);
+        Ok(())
+    });
+    let consumer_config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
+        1,
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
         VQA_CANCEL_MESSAGE,
-        "VQA task join",
-        crate::no_cancel_ack(),
-        crate::load_progress::spawn_blocking(move || -> WorkerResult<String> {
-            vqa_generate(
-                &weights_dir,
-                &source,
-                &question_for_vqa,
-                max_new_tokens,
-                max_image_pixels,
-                &job_id,
-                &task_cancel,
-                direct_admission,
-                || {
-                    if task_cancel.is_cancelled() {
-                        return Err(WorkerError::Canceled(VQA_CANCEL_MESSAGE.to_owned()));
-                    }
-                    runtime_handle.block_on(async {
-                        update_job(
-                            &ready_api,
-                            &job_id,
-                            image_progress(
-                                JobStatus::Running,
-                                ProgressStage::Generating,
-                                0.6,
-                                "Analyzing image.",
-                                None,
-                                &ready_backend,
-                            ),
-                        )
-                        .await
-                        .map(|_| ())
-                    })
-                },
-            )
-        }),
+    );
+    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, &job.id);
+    let mut sink = SenseNovaStreamSink {
+        api,
+        job_id: &job.id,
+        backend: &backend,
+        stager: None,
+    };
+    let (answer, execution) = match crate::generation_lane::consumer::consume_stream_events(
+        consumer_config,
+        rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        crate::mlx_worker_recovery::global(),
     )
-    .await?;
+    .await?
+    {
+        crate::generation_lane::consumer::StreamConsumeOutcome::Canceled { message, .. } => {
+            return Err(WorkerError::Canceled(message));
+        }
+        crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_) => output_slot
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+            .ok_or_else(|| WorkerError::Engine("SenseNova VQA produced no answer".to_owned()))?,
+    };
 
-    let result = vqa_result_json(&answer, &question, &source_asset_id, &model_id);
+    let mut result = vqa_result_json(&answer, &question, &source_asset_id, &model_id);
+    result.insert(
+        "workerExecutionReport".into(),
+        serde_json::to_value(execution).map_err(WorkerError::Json)?,
+    );
+    if let Some(plan) = admitted_plan.as_ref() {
+        sceneworks_core::admission::stamp_memory_decision(&mut result, plan);
+    }
 
-    update_job(
+    let mut publisher = crate::generation_lane::video_adapter::StagedAssetAttemptPublisher::new(
         api,
         &job.id,
-        image_progress(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Answer ready.",
-            Some(result),
-            &backend,
-        ),
+        Some(&backend),
+        VQA_CANCEL_MESSAGE,
+        Some(result),
+        None,
+    );
+    crate::generation_lane::video_adapter::commit_staged_generation_outcome(
+        lane_plan,
+        "Answer ready.".to_owned(),
+        Vec::new(),
+        vec![crate::generation_lane::TypedGenerationOutput::Interleaved {
+            text_segments: 1,
+            image_count: 0,
+        }],
+        &mut publisher,
     )
     .await?;
     Ok(())
@@ -748,7 +1067,7 @@ fn vqa_generate(
     cancel: &gen_core::CancelFlag,
     direct_admission: Option<SenseNovaDirectAdmission>,
     on_loaded: impl FnOnce() -> WorkerResult<()>,
-) -> WorkerResult<String> {
+) -> WorkerResult<(String, gen_core::core_llm::ExecutionIdentity)> {
     let direct_admission = direct_admission.ok_or_else(|| {
         WorkerError::InvalidPayload("SenseNova-U1 MLX admission was not prepared".to_owned())
     })?;
@@ -757,8 +1076,8 @@ fn vqa_generate(
     // The provider-owned typed runtime, NOT a second bespoke `T2iModel` assembled here: it keeps the
     // registry loader's artifact pin, quantization, provider contract, and cache identity, and it is
     // what owns the request scope `run_vqa` opens below.
-    let runtime = load_runtime(&spec)
-        .map_err(|error| WorkerError::Engine(format!("SenseNova-U1 load: {error}")))?;
+    let runtime =
+        load_runtime(&spec).map_err(|error| crate::generation_error("SenseNova-U1 load", error))?;
     emit_load_event("image_pipeline_load_complete", job_id, "sensenova_u1_8b", 0);
     on_loaded()?;
     // ImageNet-normalized inside `vqa`; pass [3,H,W] in [0,1], 32-aligned, within the understanding
@@ -793,8 +1112,8 @@ fn vqa_generate(
         }],
         ..Default::default()
     };
-    let answer = runtime
-        .run_vqa_with_progress(
+    let (answer, execution) = runtime
+        .run_vqa_with_execution_report(
             &context,
             request,
             question,
@@ -808,7 +1127,7 @@ fn vqa_generate(
         .map_err(|error| {
             map_sensenova_engine_error(error, "SenseNova VQA failed", VQA_CANCEL_MESSAGE)
         })?;
-    Ok(strip_reasoning(&answer))
+    Ok((strip_reasoning(&answer), execution))
 }
 
 /// Candle (Windows/CUDA) VQA seam — the off-Mac sibling of [`vqa_generate`] (sc-5501). Builds the
@@ -827,14 +1146,14 @@ fn vqa_generate(
     cancel: &gen_core::CancelFlag,
     direct_admission: Option<SenseNovaDirectAdmission>,
     on_loaded: impl FnOnce() -> WorkerResult<()>,
-) -> WorkerResult<String> {
+) -> WorkerResult<(String, gen_core::core_llm::ExecutionIdentity)> {
     let direct_admission = direct_admission.ok_or_else(|| {
         WorkerError::InvalidPayload("SenseNova-U1 Candle admission was not prepared".to_owned())
     })?;
     let spec = sensenova_direct_spec(weights_dir, &direct_admission)?;
     emit_load_event("image_pipeline_load_start", job_id, "sensenova_u1_8b", 0);
     let runtime = load_understanding_with_spec(&spec)
-        .map_err(|error| WorkerError::Engine(format!("SenseNova-U1 load: {error}")))?;
+        .map_err(|error| crate::generation_error("SenseNova-U1 load", error))?;
     emit_load_event("image_pipeline_load_complete", job_id, "sensenova_u1_8b", 0);
     on_loaded()?;
     // ImageNet-normalized inside `vqa`; pass [3,H,W] in [0,1], 32-aligned, within the understanding
@@ -869,8 +1188,8 @@ fn vqa_generate(
         }],
         ..Default::default()
     };
-    let answer = runtime
-        .run_vqa_with_progress(
+    let (answer, execution) = runtime
+        .run_vqa_with_execution_report(
             &context,
             request,
             question,
@@ -884,7 +1203,7 @@ fn vqa_generate(
         .map_err(|error| {
             map_sensenova_engine_error(error, "SenseNova VQA failed", VQA_CANCEL_MESSAGE)
         })?;
-    Ok(strip_reasoning(&answer))
+    Ok((strip_reasoning(&answer), execution))
 }
 
 /// Off macOS without the candle backend the in-process engine is unavailable; the capability is not
@@ -936,7 +1255,6 @@ struct InterleaveParams {
 /// values and it can be unit-tested without weights or a device (sc-8839).
 #[cfg(native_lane)]
 fn resolve_interleave_params(request: &ImageRequest, payload: &JsonObject) -> InterleaveParams {
-    let advanced = &request.advanced;
     // Snap the requested W×H to the nearest interleave bucket by aspect ratio (log-space), mirroring
     // the Python `interleave_resolution_for`. Defaults 2048×1152 (16:9), clamped 256..4096.
     let req_width = payload_int(payload, "width", 2048, 256, 4096);
@@ -946,18 +1264,25 @@ fn resolve_interleave_params(request: &ImageRequest, payload: &JsonObject) -> In
         width,
         height,
         // Upstream interleave defaults (examples/interleave/inference.py @238d6cf).
-        steps: advanced_int(advanced, "numInferenceSteps", 50, 1, 100) as usize,
-        cfg_scale: advanced_float(advanced, "guidanceScale", 4.0),
-        img_cfg_scale: advanced_float(advanced, "imageGuidanceScale", 1.0),
-        timestep_shift: advanced_float(advanced, "timestepShift", 3.0),
-        max_new_tokens: advanced_int(advanced, "maxNewTokens", 2048, 64, 8192) as usize,
-        max_images: advanced_int(advanced, "maxImages", 6, 1, 10) as usize,
+        steps: advanced_int(request, "numInferenceSteps", 50, 1, 100) as usize,
+        cfg_scale: advanced_float(request, "guidanceScale", 4.0),
+        img_cfg_scale: advanced_float(request, "imageGuidanceScale", 1.0),
+        timestep_shift: request
+            .resolved_advanced
+            .as_ref()
+            .expect("interleave options must be resolved")
+            .interleave_timestep_shift
+            .as_ref()
+            .map(|bound| bound.value as f32)
+            .unwrap_or(3.0),
+        max_new_tokens: advanced_int(request, "maxNewTokens", 2048, 64, 8192) as usize,
+        max_images: advanced_int(request, "maxImages", 6, 1, 10) as usize,
         // Non-Think by default: the document is the deliverable, so skip the chain-of-thought.
-        think_mode: advanced
-            .get("thinkMode")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        system_message: crate::payload::trimmed_string(advanced.get("systemMessage"))
+        think_mode: request.advanced_bool("thinkMode").unwrap_or(false),
+        system_message: request
+            .advanced_text("systemMessage")
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| INTERLEAVE_SYSTEM_MESSAGE.to_owned()),
         seed: resolve_seed(request, 0),
@@ -980,7 +1305,16 @@ pub(crate) async fn run_interleave_job(
     settings: &Settings,
     job: &JobSnapshot,
 ) -> WorkerResult<()> {
-    let request = ImageRequest::from_payload(&job.payload);
+    let facts = sceneworks_core::request_validation::facts_for_job(&job.job_type, &job.payload);
+    let resolved =
+        sceneworks_core::request_validation::resolve_request("interleave", &job.payload, &facts)
+            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    let request = ImageRequest::from_resolved(&job.payload, resolved.as_payload())
+        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+    // SW-7276: this typed handler bypasses the image generate seam, so it sets the shared candle
+    // FlashAttention-2 toggle itself (`advanced.flashAttn`, default on).
+    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+    crate::attention_path::apply_image_request(&request);
     if request.project_id.trim().is_empty() {
         return Err(WorkerError::InvalidPayload(
             "Missing payload.projectId".to_owned(),
@@ -1014,14 +1348,45 @@ pub(crate) async fn run_interleave_job(
 
     let weights_dir = resolve_weights_dir(&request, settings)?
         .ok_or_else(|| WorkerError::InvalidPayload("SenseNova-U1 weights not found".to_owned()))?;
-    let direct_admission = sensenova_direct_admission(&request, settings, &weights_dir).await?;
+    let outcome = sensenova_direct_admission(
+        &job.job_type,
+        &job.payload,
+        &request,
+        settings,
+        &weights_dir,
+    )
+    .await?;
+    if let Some(warning) = outcome.warning.as_ref() {
+        crate::progress::report_memory_warning(api, settings, &job.id, warning).await;
+    }
+    let (direct_admission, admitted_plan) = (outcome.admission, outcome.plan);
 
     let project =
         ProjectStore::new(settings.data_dir.clone(), "worker").get_project(&request.project_id)?;
     let project_path = PathBuf::from(project.path);
-    tokio::fs::create_dir_all(project_path.join("assets").join("documents")).await?;
-    tokio::fs::create_dir_all(project_path.join("assets").join("images")).await?;
     let backend = backend_label(&settings.gpu_id).to_owned();
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        &model_id,
+        &crate::generation_lane::modality_resolvers::SenseNovaRouteResolutionInput {
+            model_id: model_id.clone(),
+            backend: backend.clone(),
+            kind: crate::generation_lane::modality_resolvers::SenseNovaRouteKind::Interleave,
+            max_images: params.max_images as u32,
+            adapter_label: SENSENOVA_ADAPTER.to_owned(),
+        },
+        &crate::generation_lane::modality_resolvers::DataDrivenSenseNovaRouteResolver::for_runtime(
+        ),
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
+    )?;
+    let attempt_stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
 
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
     update_job(
@@ -1073,16 +1438,12 @@ pub(crate) async fn run_interleave_job(
     .await?;
     heartbeat(api, settings, WorkerStatus::Busy, Some(&job.id)).await?;
 
-    // The engine's `interleave_gen` is a single synchronous rollout with no per-segment callback,
-    // so (like the Python adapter's single `interleave_gen` call) the document streams as one final
-    // result rather than incrementally. The whole rollout runs on a blocking thread; the decoded
-    // images come back as Send `Image`s for asset writing on the async side. The only per-backend
-    // piece — load → preprocess → `interleave_gen` → decode — is the `interleave_generate` seam.
+    // Drive the conditional rollout (`gen_core::render::conditional::run_conditional`, B2 / §6.10)
+    // through the shared `StreamSupervisor`-backed consumer so outer progress bar ticks (including
+    // early-finish terminal bar fill) stream live, zero-image runs emit no step ticks, and mid-run
+    // cancellation stops subsequent feedback/output while cleaning attempt-private staging.
     let job_id = job.id.clone();
     let prompt_for_gen = prompt.clone();
-    // The document-write hand-off below needs these resolved scalars after `params` moves into the
-    // rollout closure; snapshot the `Copy` fields now (`system_message` is rollout-only, so `params`
-    // itself still moves whole into the seam closure).
     let (
         width,
         height,
@@ -1108,33 +1469,72 @@ pub(crate) async fn run_interleave_job(
     );
     let cancel = gen_core::CancelFlag::new();
     let task_cancel = cancel.clone();
-    let interleave_task =
-        crate::load_progress::spawn_blocking(move || -> WorkerResult<(String, Vec<Image>)> {
-            interleave_generate(
-                &weights_dir,
-                &input_images,
-                &prompt_for_gen,
-                &params,
-                &job_id,
-                &task_cancel,
-                direct_admission,
-            )
-        });
-    // Keep the worker heartbeat alive across the blocking VLM load + interleave rollout (cold 8B
-    // load + multi-image generation easily exceeds the API's 90s stale-sweep) so the in-flight job
-    // is never falsely marked `interrupted` (sc-8390). Cancelable mid-rollout via the threaded
-    // flag (sc-9123).
-    let (generated_text, images) = run_blocking_with_heartbeat(
-        api,
-        settings,
-        &job.id,
-        Some(cancel),
+    let (tx, rx) = tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(64);
+    type InterleaveOutput = (String, Vec<Image>, gen_core::core_llm::ExecutionIdentity);
+    let output_slot: std::sync::Arc<std::sync::Mutex<Option<InterleaveOutput>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot_for_task = output_slot.clone();
+    let producer = crate::load_progress::spawn_blocking(move || -> WorkerResult<()> {
+        let mut forward_progress = |progress: gen_core::Progress| {
+            if let Some(event) = map_sensenova_progress_event(progress) {
+                if tx.blocking_send(event).is_err() {
+                    task_cancel.cancel();
+                }
+            }
+        };
+        let output = interleave_generate(
+            &weights_dir,
+            &input_images,
+            &prompt_for_gen,
+            &params,
+            &job_id,
+            &task_cancel,
+            direct_admission,
+            &mut forward_progress,
+        )?;
+        *slot_for_task
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(output);
+        Ok(())
+    });
+    let consumer_config = crate::generation_lane::consumer::StreamConsumerConfig::for_interleave(
+        crate::generation_lane::WatchdogPolicy::for_settings(settings),
         INTERLEAVE_CANCEL_MESSAGE,
-        "interleave task join",
-        crate::no_cancel_ack(),
-        interleave_task,
-    )
-    .await?;
+    );
+    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, &job.id);
+    let mut sink = SenseNovaStreamSink {
+        api,
+        job_id: &job.id,
+        backend: &backend,
+        stager: Some(attempt_stager.clone()),
+    };
+    let (generated_text, images, execution) =
+        match crate::generation_lane::consumer::consume_stream_events(
+            consumer_config,
+            rx,
+            cancel,
+            producer,
+            &mut control,
+            &mut sink,
+            crate::mlx_worker_recovery::global(),
+        )
+        .await?
+        {
+            crate::generation_lane::consumer::StreamConsumeOutcome::Canceled {
+                message, ..
+            } => {
+                return Err(WorkerError::Canceled(message));
+            }
+            crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_) => output_slot
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .take()
+                .ok_or_else(|| {
+                    WorkerError::Engine(
+                        "SenseNova interleave produced no document output".to_owned(),
+                    )
+                })?,
+        };
 
     update_job(
         api,
@@ -1150,16 +1550,10 @@ pub(crate) async fn run_interleave_job(
     )
     .await?;
 
-    // The document assembly synchronously PNG-encodes up to `max_images` multi-megapixel images
-    // (`write_image_asset`) and does the document `fs::write`/`rename` — multi-second work that must
-    // not run on the async runtime thread. Move it onto the blocking pool under the heartbeat wrapper
-    // so the in-flight job keeps beating across the encode + IO and is never falsely swept as
-    // `interrupted` during those seconds (sc-8838, sc-8390). Ownership is moved into the closure.
-    // Cancel flag stays `None` (sc-9123 decision): this is bounded CPU encode + filesystem IO with
-    // no loop worth interrupting, and aborting a half-written document asset mid-rename is worse
-    // than letting the seconds-long write finish.
     let job_owned = job.clone();
     let workflow_source = crate::image_jobs::workflow_source(settings, &job.payload);
+    let image_count = images.len();
+    let stager_for_write = attempt_stager.clone();
     let write_task = crate::load_progress::spawn_blocking(move || {
         write_interleaved_document(
             request,
@@ -1180,31 +1574,62 @@ pub(crate) async fn run_interleave_job(
             think_mode,
             &generated_text,
             images,
+            Some(&stager_for_write),
         )
     });
-    let result = run_blocking_with_heartbeat(
-        api,
-        settings,
-        &job.id,
-        None,
-        "",
-        "interleave document write join",
-        crate::no_cancel_ack(),
+    let (_canceled, write_joined) = crate::stream_supervision::StreamSupervisor::new(
+        gen_core::CancelFlag::new(),
         write_task,
+        crate::progress_report_interval(settings),
+        None,
     )
+    .wait(api, settings, &job.id)
     .await?;
-
-    update_job(
+    let mut result = write_joined
+        .map_err(|error| task_join_error("interleave document write join", error))??;
+    let report = serde_json::to_value(execution).map_err(WorkerError::Json)?;
+    if let Some(writes) = result.get_mut("assetWrites").and_then(Value::as_array_mut) {
+        for write in writes {
+            if let Some(fact) = write.as_object_mut() {
+                fact.insert("workerExecutionReport".into(), report.clone());
+            }
+        }
+    }
+    let text_segments = result
+        .get("segments")
+        .and_then(Value::as_array)
+        .map(|segments| {
+            segments
+                .iter()
+                .filter(|seg| seg.get("type").and_then(Value::as_str) == Some("text"))
+                .count()
+        })
+        .unwrap_or(0);
+    let asset_writes = result
+        .get("assetWrites")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(plan) = admitted_plan.as_ref() {
+        sceneworks_core::admission::stamp_memory_decision(&mut result, plan);
+    }
+    let mut publisher = crate::generation_lane::video_adapter::StagedAssetAttemptPublisher::new(
         api,
         &job.id,
-        image_progress(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Interleaved document ready.",
-            Some(result),
-            &backend,
-        ),
+        Some(&backend),
+        INTERLEAVE_CANCEL_MESSAGE,
+        Some(result),
+        Some(attempt_stager),
+    );
+    crate::generation_lane::video_adapter::commit_staged_generation_outcome(
+        lane_plan,
+        "Interleaved document ready.".to_owned(),
+        asset_writes,
+        vec![crate::generation_lane::TypedGenerationOutput::Interleaved {
+            text_segments,
+            image_count,
+        }],
+        &mut publisher,
     )
     .await?;
     Ok(())
@@ -1217,6 +1642,7 @@ pub(crate) async fn run_interleave_job(
 /// `init_noises: None`, and a no-op `on_progress` sink — arg shapes intrinsic to the MLX API, not
 /// shared with the candle sibling (sc-8839).
 #[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
 fn interleave_generate(
     weights_dir: &Path,
     input_images: &[Image],
@@ -1225,14 +1651,15 @@ fn interleave_generate(
     job_id: &str,
     cancel: &gen_core::CancelFlag,
     direct_admission: Option<SenseNovaDirectAdmission>,
-) -> WorkerResult<(String, Vec<Image>)> {
+    on_progress: &mut dyn FnMut(gen_core::Progress),
+) -> WorkerResult<(String, Vec<Image>, gen_core::core_llm::ExecutionIdentity)> {
     let direct_admission = direct_admission.ok_or_else(|| {
         WorkerError::InvalidPayload("SenseNova-U1 MLX admission was not prepared".to_owned())
     })?;
     let spec = sensenova_direct_spec(weights_dir, &direct_admission)?;
     emit_load_event("image_pipeline_load_start", job_id, "sensenova_u1_8b", 0);
-    let runtime = load_runtime(&spec)
-        .map_err(|error| WorkerError::Engine(format!("SenseNova-U1 load: {error}")))?;
+    let runtime =
+        load_runtime(&spec).map_err(|error| crate::generation_error("SenseNova-U1 load", error))?;
     emit_load_event("image_pipeline_load_complete", job_id, "sensenova_u1_8b", 0);
 
     // Source images: [3,H,W] in [0,1], 32-aligned. Bounds mirror the torch `interleave_gen`
@@ -1287,8 +1714,8 @@ fn interleave_generate(
             .collect(),
         ..Default::default()
     };
-    let out = runtime
-        .run_interleave(
+    let (out, execution) = runtime
+        .run_interleave_with_execution_report(
             &context,
             request,
             prompt,
@@ -1301,7 +1728,10 @@ fn interleave_generate(
             params.max_images,
             None,
             cancel,
-            &mut |progress| crate::load_progress::generator_progress(&progress),
+            &mut |progress| {
+                crate::load_progress::generator_progress(&progress);
+                on_progress(progress);
+            },
         )
         .map_err(|error| {
             map_sensenova_engine_error(
@@ -1315,10 +1745,12 @@ fn interleave_generate(
     let mut decoded = Vec::with_capacity(out.images.len());
     for image in &out.images {
         decoded.push(decoded_to_image(image).map_err(|error| {
-            WorkerError::InvalidPayload(format!("SenseNova interleave decode: {error}"))
+            crate::provider_error(error, |error| {
+                WorkerError::InvalidPayload(format!("SenseNova interleave decode: {error}"))
+            })
         })?);
     }
-    Ok((out.text, decoded))
+    Ok((out.text, decoded, execution))
 }
 
 /// Candle (Windows/CUDA) interleave seam — the off-Mac sibling of [`interleave_generate`] (sc-5501).
@@ -1326,6 +1758,7 @@ fn interleave_generate(
 /// each model-space tensor with `tensor_to_image` and retiring the Python torch `image_interleave`
 /// path off-Mac.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[allow(clippy::too_many_arguments)]
 fn interleave_generate(
     weights_dir: &Path,
     input_images: &[Image],
@@ -1334,14 +1767,15 @@ fn interleave_generate(
     job_id: &str,
     cancel: &gen_core::CancelFlag,
     direct_admission: Option<SenseNovaDirectAdmission>,
-) -> WorkerResult<(String, Vec<Image>)> {
+    on_progress: &mut dyn FnMut(gen_core::Progress),
+) -> WorkerResult<(String, Vec<Image>, gen_core::core_llm::ExecutionIdentity)> {
     let direct_admission = direct_admission.ok_or_else(|| {
         WorkerError::InvalidPayload("SenseNova-U1 Candle admission was not prepared".to_owned())
     })?;
     let spec = sensenova_direct_spec(weights_dir, &direct_admission)?;
     emit_load_event("image_pipeline_load_start", job_id, "sensenova_u1_8b", 0);
     let runtime = load_understanding_with_spec(&spec)
-        .map_err(|error| WorkerError::Engine(format!("SenseNova-U1 load: {error}")))?;
+        .map_err(|error| crate::generation_error("SenseNova-U1 load", error))?;
     emit_load_event("image_pipeline_load_complete", job_id, "sensenova_u1_8b", 0);
 
     // Source images: [3,H,W] in [0,1], 32-aligned. Bounds mirror the torch `interleave_gen`
@@ -1394,8 +1828,8 @@ fn interleave_generate(
             .collect(),
         ..Default::default()
     };
-    let out = runtime
-        .run_interleave_with_progress(
+    let (out, execution) = runtime
+        .run_interleave_with_execution_report(
             &context,
             request,
             prompt,
@@ -1407,7 +1841,10 @@ fn interleave_generate(
             params.max_new_tokens,
             params.max_images,
             cancel,
-            &mut |progress| crate::load_progress::generator_progress(&progress),
+            &mut |progress| {
+                crate::load_progress::generator_progress(&progress);
+                on_progress(progress);
+            },
         )
         .map_err(|error| {
             map_sensenova_engine_error(
@@ -1423,7 +1860,7 @@ fn interleave_generate(
             WorkerError::InvalidPayload(format!("SenseNova interleave decode: {error}"))
         })?);
     }
-    Ok((out.text, decoded))
+    Ok((out.text, decoded, execution))
 }
 
 /// Off macOS without the candle backend the in-process engine is unavailable; the capability is not
@@ -1473,6 +1910,7 @@ fn write_interleaved_document(
     think_mode: bool,
     generated_text: &str,
     images: Vec<Image>,
+    stager: Option<&crate::generation_lane::staging::SharedAttemptStager>,
 ) -> WorkerResult<JsonObject> {
     let resolution = format!("{width}x{height}");
     // Flat telemetry mirroring the Python `raw_settings` (advanced overlay + resolved knobs).
@@ -1497,7 +1935,7 @@ fn write_interleaved_document(
     image_raw_settings.insert("interleaved".to_owned(), Value::Bool(true));
     let mut image_writes: Vec<Value> = Vec::with_capacity(images.len());
     for (index, image) in images.into_iter().enumerate() {
-        let fact = write_image_asset(
+        let fact = crate::image_jobs::write_image_asset_staged(
             &plan,
             index,
             seed,
@@ -1507,6 +1945,7 @@ fn write_interleaved_document(
             SENSENOVA_ADAPTER,
             image_raw_settings.clone(),
             &project_path,
+            stager,
         )?;
         image_writes.push(Value::Object(fact));
     }
@@ -1531,12 +1970,20 @@ fn write_interleaved_document(
         "createdAt": created_at,
         "segments": segments,
     });
-    let media_path = project_path.join(&media_rel);
-    sceneworks_core::fsutil::write_atomic(
-        &media_path,
-        &serde_json::to_vec_pretty(&document_body)
-            .map_err(|error| WorkerError::InvalidPayload(format!("serialize document: {error}")))?,
-    )?;
+    let document_bytes = serde_json::to_vec_pretty(&document_body)
+        .map_err(|error| WorkerError::InvalidPayload(format!("serialize document: {error}")))?;
+    let staged_doc_rel = if let Some(stager) = stager {
+        let (staged_rel, staged_abs) = stager
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .prepare_staged_target(&media_rel)?;
+        sceneworks_core::fsutil::write_atomic(&staged_abs, &document_bytes)?;
+        Some(staged_rel)
+    } else {
+        let media_path = project_path.join(&media_rel);
+        sceneworks_core::fsutil::write_atomic(&media_path, &document_bytes)?;
+        None
+    };
 
     let display_name: String = {
         let trimmed: String = prompt.chars().take(56).collect();
@@ -1547,7 +1994,7 @@ fn write_interleaved_document(
         }
     };
     let asset_id = fresh_asset_id();
-    let document_write = json!({
+    let mut document_write = json!({
         "type": "document",
         "assetId": asset_id,
         "mediaPath": media_rel,
@@ -1567,6 +2014,14 @@ fn write_interleaved_document(
         "imageCount": image_asset_ids.len(),
         "parents": image_asset_ids,
     });
+    if let Some(staged_rel) = staged_doc_rel {
+        if let Some(object) = document_write.as_object_mut() {
+            object.insert(
+                sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+                Value::String(staged_rel),
+            );
+        }
+    }
 
     let mut asset_writes = image_writes;
     asset_writes.push(document_write);
@@ -1643,15 +2098,26 @@ fn vqa_result_json(
 /// the torch adapter's `_load_model(distill_lora=None)`, keeping the VQA decode bit-identical.
 #[cfg(all(target_os = "macos", test))]
 fn load_sensenova_model(weights_dir: &Path) -> WorkerResult<(T2iModel, TextTokenizer)> {
-    let cfg = NeoChatConfig::from_dir(weights_dir)
-        .map_err(|error| WorkerError::InvalidPayload(format!("SenseNova-U1 config: {error}")))?;
-    let weights = load_raw(weights_dir)
-        .map_err(|error| WorkerError::InvalidPayload(format!("SenseNova-U1 weights: {error}")))?;
-    let model = T2iModel::from_weights(&weights, &cfg).map_err(|error| {
-        WorkerError::InvalidPayload(format!("SenseNova-U1 model build: {error}"))
+    let cfg = NeoChatConfig::from_dir(weights_dir).map_err(|error| {
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!("SenseNova-U1 config: {error}"))
+        })
     })?;
-    let tokenizer = load_tokenizer(weights_dir)
-        .map_err(|error| WorkerError::InvalidPayload(format!("SenseNova-U1 tokenizer: {error}")))?;
+    let weights = load_raw(weights_dir).map_err(|error| {
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!("SenseNova-U1 weights: {error}"))
+        })
+    })?;
+    let model = T2iModel::from_weights(&weights, &cfg).map_err(|error| {
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!("SenseNova-U1 model build: {error}"))
+        })
+    })?;
+    let tokenizer = load_tokenizer(weights_dir).map_err(|error| {
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!("SenseNova-U1 tokenizer: {error}"))
+        })
+    })?;
     Ok((model, tokenizer))
 }
 
@@ -1671,7 +2137,11 @@ fn image_to_chw01(img: &Image, min_pixels: i64, max_pixels: i64) -> WorkerResult
         out_h as usize,
         out_w as usize,
     )
-    .map_err(|error| WorkerError::InvalidPayload(format!("image resize: {error}")))?;
+    .map_err(|error| {
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!("image resize: {error}"))
+        })
+    })?;
     let hwc = Array::from_slice(&hwc, &[out_h, out_w, 3]);
     let chw = hwc
         .transpose_axes(&[2, 0, 1])
@@ -1768,20 +2238,15 @@ fn payload_int(payload: &JsonObject, key: &str, default: i64, lo: i64, hi: i64) 
 
 /// `safe_int` over an `advanced` field (same parse/clamp as [`payload_int`]).
 #[cfg(native_lane)]
-fn advanced_int(advanced: &JsonObject, key: &str, default: i64, lo: i64, hi: i64) -> i64 {
-    payload_int(advanced, key, default, lo, hi)
+fn advanced_int(request: &ImageRequest, key: &'static str, default: i64, lo: i64, hi: i64) -> i64 {
+    request.advanced_i64(key).unwrap_or(default).clamp(lo, hi)
 }
 
 /// `_advanced_float`: parse an `advanced` field as f32 else `default`.
 #[cfg(native_lane)]
-fn advanced_float(advanced: &JsonObject, key: &str, default: f32) -> f32 {
-    advanced
-        .get(key)
-        .and_then(|value| {
-            value
-                .as_f64()
-                .or_else(|| value.as_str()?.trim().parse().ok())
-        })
+fn advanced_float(request: &ImageRequest, key: &'static str, default: f32) -> f32 {
+    request
+        .advanced_f64(key)
         .map(|value| value as f32)
         .unwrap_or(default)
 }
@@ -1806,7 +2271,7 @@ mod tests {
     #[test]
     fn engine_cancel_maps_to_worker_canceled_with_terminal_message() {
         let mapped = map_sensenova_engine_error(
-            runtime_macos::media::Error::Canceled,
+            crate::inference_runtime::mlx::media::Error::Canceled,
             "SenseNova VQA failed",
             VQA_CANCEL_MESSAGE,
         );
@@ -1820,7 +2285,7 @@ mod tests {
     #[test]
     fn engine_failure_keeps_the_engine_error_shape() {
         let mapped = map_sensenova_engine_error(
-            runtime_macos::media::Error::Msg("boom".to_owned()),
+            crate::inference_runtime::mlx::media::Error::Msg("boom".to_owned()),
             "SenseNova interleave failed",
             INTERLEAVE_CANCEL_MESSAGE,
         );
@@ -1835,7 +2300,7 @@ mod tests {
     #[test]
     fn engine_cancel_maps_to_worker_canceled_with_terminal_message_candle() {
         let mapped = map_sensenova_engine_error(
-            runtime_cuda::media::CandleError::Canceled,
+            crate::inference_runtime::cuda::media::CandleError::Canceled,
             "SenseNova VQA failed",
             VQA_CANCEL_MESSAGE,
         );
@@ -1844,7 +2309,7 @@ mod tests {
             "typed engine Canceled must map to WorkerError::Canceled, got {mapped:?}"
         );
         let failed = map_sensenova_engine_error(
-            runtime_cuda::media::CandleError::Msg("boom".to_owned()),
+            crate::inference_runtime::cuda::media::CandleError::Msg("boom".to_owned()),
             "SenseNova interleave failed",
             INTERLEAVE_CANCEL_MESSAGE,
         );
@@ -1961,7 +2426,7 @@ mod tests {
         .as_object()
         .cloned()
         .unwrap();
-        let request = ImageRequest::from_payload(&payload);
+        let request = ImageRequest::from_resolved(&payload, &payload).unwrap();
         let params = resolve_interleave_params(&request, &payload);
         assert_eq!(
             params,
@@ -1992,7 +2457,7 @@ mod tests {
             .as_object()
             .cloned()
             .unwrap();
-        let request = ImageRequest::from_payload(&payload);
+        let request = ImageRequest::from_resolved(&payload, &payload).unwrap();
         let params = resolve_interleave_params(&request, &payload);
         assert_eq!(
             params,
@@ -2585,7 +3050,7 @@ mod tests {
     /// rather than copied, so a pin bump that moves them moves these tests too.
     #[cfg(target_os = "macos")]
     fn test_contract(streamable: bool) -> gen_core::MemoryProviderContract {
-        use runtime_macos::providers::sensenova::memory_strategy::{
+        use crate::inference_runtime::mlx::memory_helpers::sensenova::memory_strategy::{
             ATTENTION_CHUNK_SIZE, TRANSFORMER_WINDOW_SIZE,
         };
         let mut contract = gen_core::MemoryProviderContract::compatibility_default(
@@ -2716,7 +3181,9 @@ mod tests {
             );
             assert_eq!(
                 context.selection.parameters.attention_chunk_size,
-                Some(runtime_macos::providers::sensenova::memory_strategy::ATTENTION_CHUNK_SIZE),
+                Some(
+                    crate::inference_runtime::mlx::memory_helpers::sensenova::memory_strategy::ATTENTION_CHUNK_SIZE,
+                ),
             );
             assert_eq!(context.selection.parameters.transformer_window_size, None);
             assert_eq!(
@@ -2756,7 +3223,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_deferred_contract_admits_bounded_transformer_residency_for_interleave() {
-        use runtime_macos::providers::sensenova::memory_strategy::{
+        use crate::inference_runtime::mlx::memory_helpers::sensenova::memory_strategy::{
             ATTENTION_CHUNK_SIZE, TRANSFORMER_WINDOW_SIZE,
         };
         let contract = test_contract(true);
@@ -2834,9 +3301,10 @@ mod tests {
         };
         let error = sensenova_admitted_context(&contract, &admission, interleave_shape())
             .expect_err("a 24 GB request must not be admitted into an 8 GB budget");
-        let WorkerError::InvalidPayload(message) = error else {
-            panic!("admission refusal must be a typed InvalidPayload, got {error:?}");
+        let WorkerError::AdmissionRefused(refusal) = error else {
+            panic!("admission refusal must be a typed AdmissionRefused, got {error:?}");
         };
+        let message = refusal.message;
         assert!(
             message.contains("refused every memory strategy"),
             "{message}"
@@ -2943,7 +3411,9 @@ mod tests {
             "prompt": "a fox",
             "advanced": { "prefixKvCache": { "path": "cached" }, "sampler": "euler" },
         });
-        let request = ImageRequest::from_payload(payload.as_object().expect("payload object"));
+        let authored = payload.as_object().expect("payload object");
+        let request =
+            ImageRequest::from_resolved(authored, authored).expect("resolved image request");
         let job: JobSnapshot =
             serde_json::from_value(crate::tests::job_snapshot_json("job-1", false))
                 .expect("job snapshot deserializes");
@@ -2970,6 +3440,7 @@ mod tests {
                 height: 4,
                 pixels: vec![0; 4 * 4 * 3],
             }],
+            None,
         )
         .expect("the document writes");
         for write in result["assetWrites"].as_array().expect("asset writes") {

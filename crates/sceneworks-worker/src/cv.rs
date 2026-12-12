@@ -1,9 +1,6 @@
 //! CV application boundary. Engines belong to the pinned runtime; file loading
 //! remains here to preserve validated ONNX external data and load-progress events.
-#[cfg(not(target_os = "macos"))]
-pub(crate) use runtime_cuda::cv::*;
-#[cfg(target_os = "macos")]
-pub(crate) use runtime_macos::cv::*;
+pub(crate) use crate::inference_runtime::cv::*;
 
 pub(crate) struct ModelIoLoader;
 
@@ -29,7 +26,12 @@ impl session::SessionLoader for ModelIoLoader {
         } else {
             builder
         };
-        crate::model_io::ort_session(builder, path).map_err(|error| Error::Load(Box::new(error)))
+        crate::model_io::ort_session(
+            builder,
+            path,
+            crate::model_io::OnnxStorage::ExternalDataAllowed,
+        )
+        .map_err(|error| Error::Load(Box::new(error)))
     }
 }
 

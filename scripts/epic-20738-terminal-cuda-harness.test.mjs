@@ -56,6 +56,7 @@ import {
   verifyArtifactUnchanged,
 } from "./epic-20738-terminal-cuda-harness.mjs";
 import { hashArtifactInventory } from "./hash-artifact-inventory.mjs";
+import { projectBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
 import { stripJsoncComments } from "./lib/jsonc.mjs";
 
 const profile = () => structuredClone(loadProfile());
@@ -164,9 +165,10 @@ test("checked-in terminal profile is the exact serialized 19-cell campaign", asy
     ],
   );
 
-  const manifest = JSON.parse(stripJsoncComments(await readFile(
-    "config/manifests/builtin.models.jsonc", "utf8",
-  )));
+  const manifest = projectBuiltinMemoryEvidence(
+    JSON.parse(stripJsoncComments(await readFile("config/manifests/builtin.models.jsonc", "utf8"))),
+    JSON.parse(await readFile("config/manifests/registry/evidence.json", "utf8")),
+  );
   assert.doesNotThrow(() => validateManifestAuthorities(checked, manifest));
   for (const [modelId, currentRevision, legacyRevision, exactSizes] of [
     [
@@ -248,12 +250,24 @@ test("current and legacy Illustrious download selectors fail closed independentl
   // sc-26234's whole-repo FLUX 3 entry adds no selective row; main's honest evidence re-record
   // and digest are retained. The Illustrious
   // re-host (sc-25909: 145 keys), plus sc-26325's two frozen official MOSS listings (147 keys), plus sc-24213's three pinned
-  // Supra2-IMG components (150 keys). The Illustrious
+  // Supra2-IMG components (150 keys), plus SW-7119's Qwen3.8 27B describer upstream, MLX and Candle re-host listings (153 keys), plus sw7104's MiniMax-H3-Image tiers (157 keys) , SW-F369's MiniMax-H3-Image training adapter (158 keys), the MiniMax-H3-Image-PE bf16 tier (159 keys) and the retired Qwen3.6-27B film planner listing removed (158 keys). The Illustrious
   // file censuses below are
   // the real subject of this test and did NOT move — which is the point of asserting them beside the
-  // digest.
+  // digest. SW-F373 adds only the three SenseNova-Loop-9B listings, and the retired Qwen3.6-27B film planner listing is removed (161 keys).
+  // SW-F369 adds ostris' MiniMax-H3-Image training adapter listing (162 keys).
+  // SW-7203 adds the two Qwen3.8-27B block-draft listings and SW-7202 re-pins three tier listings (164 keys).
+  // MiniMax-H3's Candle-native GGML tiers add the SceneWorks/minimax-h3-candle listing (166 keys).
+  // SW-7285 adds the twelve Candle-native GGML twins of the packed MLX re-hosts (178 keys).
+  // SW-7285 wave 2 re-pins those twins, adds five more and moves Wan to its -candle-ggml repos (183 keys).
+  // SW-7285 wave 3 adds the klein 9B, three Chroma1 and six SenseNova-U1 twins (193 keys).
+  // SW-F384 removes eleven retired listings, leaving 182.
+  // SW-F385 adds the two CPU detector listings, bringing the census to 184.
+  // SW-F394 adds the Qwen4-35B-A3B listings (187 keys).
+  // SW-F397 adds the Gemma 4 31B, Gemma 4 26B-A4B, and Gemma 4 31B assistant listings (192 keys).
+  // SW-F392 replaces SceneWorks/qwen3.8-27b-dflash2 with SceneWorks/qwen3.8-27b-dflash2-domain (192 keys).
+  // Qwen4 DFlash2 follow-up replaces RadixArk/Qwen4-35B-A3B-Dflash2 with SceneWorks/qwen4-35b-a3b-dflash2-domain (192 keys).
   assert.equal(current.downloadEvidenceSha256,
-    "95cde218e352097d3e314d0f9bb5891a219f9c01b84965c6af4abc56ac591d82");
+    "c087274d9758e0ea7f9b987f494eb27cfe3cad76bd6dea38a946f746377c638d");
   assert.equal(current.artifactExpectedFiles["illustrious-v1-q4"].length, 19);
   assert.equal(current.artifactExpectedFiles["illustrious-v2-q4"].length, 19);
 
@@ -490,9 +504,10 @@ test("sparse execution lifetimes cover only 14, 18, and 19 while retaining share
 });
 
 test("profile validator rejects count, order, every semantic tuple mutation, blocked, and authority drift", async () => {
-  const manifest = JSON.parse(stripJsoncComments(await readFile(
-    "config/manifests/builtin.models.jsonc", "utf8",
-  )));
+  const manifest = projectBuiltinMemoryEvidence(
+    JSON.parse(stripJsoncComments(await readFile("config/manifests/builtin.models.jsonc", "utf8"))),
+    JSON.parse(await readFile("config/manifests/registry/evidence.json", "utf8")),
+  );
   const missing = profile();
   missing.cells.pop();
   assert.throws(() => validateProfile(missing), /exactly 19/);

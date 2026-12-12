@@ -1,5 +1,4 @@
 export { isMossImage, isMossEdit } from "./mossImageIdentity.js";
-export { mossSeededRecipeReplay } from "./mossImageReplay.js";
 import { mossAdvancedWire } from "./mossImageAdvanced.js";
 // Product wire spelling follows gen-core::moss_image::MossImageOptions.
 export const mossDefaults = () => ({ acceleration: "off", max_sequence_length: 4096 });
@@ -7,9 +6,20 @@ export const mossEditDefaults = () => ({ reference_max_edge: 512, use_kv_cache: 
 export const mossEditGenerationDefaults = () => ({ width: 512, height: 512, steps: 30, guidanceScale: 4, schedulerShift: 5 });
 
 
+export const mossLegacyDmd = (options) => ["unmerged_bf16", "full_fp32"].includes(options?.acceleration);
+export const mossEightStepFlow = (options) => ["turbo8_bf16", "turbo8_fp32"].includes(options?.acceleration);
+export const mossFourStep = (options) => ["turbo4_bf16", "turbo4_fp32"].includes(options?.acceleration);
+export const mossFlowSampling = (options) => mossFourStep(options) || mossEightStepFlow(options);
+export const mossEightStep = (options) => mossLegacyDmd(options) || mossEightStepFlow(options);
+export function mossEightStepAcceleration(options, flow) {
+  const full = ["full_fp32", "turbo8_fp32"].includes(options?.acceleration);
+  return flow ? full ? "turbo8_fp32" : "turbo8_bf16" : full ? "full_fp32" : "unmerged_bf16";
+}
 export const mossAccelerated = (options) => Boolean(options?.acceleration && options.acceleration !== "off");
 export function mossWireOptions(options) {
   const value = { ...mossDefaults(), ...options };
+  // Shared Studio PAG controls govern outgoing PAG via top-level `advanced.pag`.
+  delete value.pag;
   if (mossAccelerated(value)) {
     delete value.training_shift;
     delete value.uncond_skip_layers;
@@ -22,14 +32,28 @@ export function mossWireOptions(options) {
 export function mossPresetWithOrdinarySettings(preset) {
   const ordinary = preset?.defaults?.mossOrdinarySettings;
   if (!ordinary) return preset;
-  const { options, ...controls } = ordinary;
-  return { ...preset, defaults: { ...preset.defaults, ...controls,
+  // `sampling` is restored on switching Off; the preset's own sampler stays the active one.
+  const { options, sampling, ...controls } = ordinary;
+  return { ...preset, defaults: { ...preset.defaults, ...controls, mossOrdinarySampling: sampling ?? null,
     mossImage: { ...options, acceleration: preset.defaults.mossImage?.acceleration ?? "off" },
   } };
 }
 export function mossComponentPurpose(options, mode) {
   if (mode === "edit_image") return "moss_image_edit";
+  if (mossFlowSampling(options)) return `moss_${options.acceleration}`;
   return mossAccelerated(options) ? `moss_dmd_${options.acceleration}` : null;
+}
+// What the studio's 8-step and 4-step options select. 8-step starts with flow sampling: the original
+// data-space sampler (`unmerged_bf16` / `full_fp32`) duplicates subjects above about 2 megapixels, so
+// it runs only when a saved recipe names it or the user picks it in the Sampler menu.
+export const mossAccelerationMode = "turbo8_bf16";
+export const mossFourStepMode = "turbo4_bf16";
+// Whether the checkpoint declares the optional 8-step package the acceleration control selects: the
+// catalog's `conditionalPurposes` (projected from the manifest's `conditionalComponents[].requiredFor`)
+// carries that purpose. Only MOSS-Image SFT ships it; Base declares none, so the control is absent.
+export function mossAccelerationAvailable(model, mode) {
+  const purpose = mossComponentPurpose({ acceleration: mossAccelerationMode }, mode);
+  return Boolean(purpose && model?.conditionalPurposes?.[purpose]);
 }
 export function mossComponentState(model, options, mode) {
   const purpose = mossComponentPurpose(options, mode);

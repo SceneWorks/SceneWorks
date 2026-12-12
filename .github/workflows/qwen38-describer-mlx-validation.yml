@@ -1,0 +1,200 @@
+name: Qwen3.8 27B describer MLX validation
+
+# Real model inference is opt-in, never ordinary PR/main CI (SW-7202). The MLX twin of
+# qwen38-describer-validation.yml: describes one synthetic scene with the worker's Qwen3.8 27B
+# describer on the catalog's pinned MLX tier, on the Mac that carries label `cv-validation`, and records the process's exact peak footprint under the
+# external phys_footprint guard. That peak is the MLX floor's measured anchor
+# (floor = ceil(peak GiB / 0.9)). Fetches the tier into the task-owned hub when it is not resident.
+#
+# `job: expander` runs the MiniMax-H3-Image prompt expander smoke instead (SW-7202): one production
+# prompt_refine expand job on the selected MLX tier (q4-full/ or q8-full/ of
+# SceneWorks/minimax-h3-image-pe), with the upstream prompt/ files of MiniMaxAI/MiniMax-H3-Image-PE,
+# both fetched at their catalog revisions; only the selected tier is fetched. q4 and q8 only.
+# `fresh_hub: true` (expander only) fetches them into a new run-scoped hub, removed afterwards, so
+# the evidence records tier_isolated=true. `expander_model: abliterated` (SW-7208) runs the expansion
+# with the abliterated describer's own MLX tier folder and the same MiniMax prompt files instead.
+#
+# GitHub dispatches only workflows that exist on the default branch, so until this file is on main
+# dispatch it through qwen38-describer-validation.yml (`-f backend=mlx`), which calls this file as a
+# reusable workflow from the ref it was dispatched on. Direct `workflow_dispatch` works once on main.
+#
+# The job runs on label `cv-validation`, which only `nax-macos-2` carries (never Michael's dev Mac,
+# `nax-macos`); it asserts nothing about the runner's name. `mac_runner` accepts `cv-validation` (the
+# default) and the legacy `nax-macos-2`, which means the same. nax-macos-2's drive was replaced on
+# 2026-11-19 and its hub starts empty: run.sh downloads the pinned tier, the prompt files (expander job only) and the selected block drafts into the
+# hub when they are missing (it refuses a download that would leave under 25 GB free).
+#
+# `block_draft` (SW-7204) picks what the run checks about the Qwen3.8-27B block drafter. Every
+# request sends `speculative: auto`, checked linearly; both jobs load an installed draft (DFlash2 /
+# DSpine) only where core-llm's measured decision prefers it (MLX q4/q8, SW-7200) and otherwise
+# record why auto keeps MTP. `record` (the default) records the decode blocks (proposer, draft,
+# precision, verify, target passes, rows checked and accepted tokens per pass; the describer's
+# describe and condense separately) and asserts nothing about them; `on` requires linear checking
+# and, where auto prefers the draft, the draft to run at the tier's draft precision with more than
+# one accepted token per target pass and no fallback (elsewhere the draft must not run and the
+# record must say why); `no_fit` caps the engine's load budget
+# so the draft cannot fit beside the target and requires the job to complete without it, its
+# record naming why. Only `on` / `no_fit` fetch the drafts (run.sh).
+#
+# `job: compare` (SW-F394 AT2, AT3) describes the 20 repository images of
+# tests/fixtures/describer-compare/images.json with Qwen4-35B-A3B and then Qwen3.8-27B at the
+# selected MLX tier and keeps comparison.md (both replies side by side) and comparison.json (per
+# reply JSON validity, decode tok/s and proposer; per model valid-JSON share and mean decode speed;
+# the AT2 and AT3 verdicts) in result/. run.sh downloads whatever of both tiers and both entries'
+# block drafts is missing into the hub. `dry_run: true` (compare only) lists both snapshots and
+# resolves the 20 images, downloading nothing and loading no model.
+# `job: compare_gemma4` (SW-F397 AT2) describes the same 20 repository images with Gemma 4 31B
+# (huihui), Gemma 4 26B-A4B (huihui), Google's original Gemma 4 31B (at bf16 only), Qwen4-35B-A3B,
+# and Qwen3.8-27B at the selected MLX tier, plus a 5-image soft-token budget subset ([70, 140,
+# 280, 560, 1120]) on both huihui Gemma 4 models, keeping comparison.md and comparison.json in
+# result/. run.sh provisions via describer_compare_provision.py --suite gemma4.
+on:
+  workflow_call:
+    inputs:
+      job:
+        description: describer, expander, compare or compare_gemma4
+        required: false
+        type: string
+        default: describer
+      dry_run:
+        description: compare / compare_gemma4 only - list pinned snapshots and resolve the 20 images; no download, no model
+        required: false
+        type: boolean
+        default: false
+      fresh_hub:
+        description: expander only - a fresh run-scoped hub holding only the selected tier
+        required: false
+        type: boolean
+        default: false
+      expander_model:
+        description: expander only - minimax or abliterated
+        required: false
+        type: string
+        default: minimax
+      block_draft:
+        description: record, on or no_fit
+        required: false
+        type: string
+        default: record
+      tier:
+        description: MLX tier to describe with (q4, q8 or bf16)
+        required: true
+        type: string
+      image_side:
+        description: Synthetic scene size ("1536" or "default")
+        required: false
+        type: string
+        default: "1536"
+      mac_runner:
+        description: cv-validation (default; the label only the nax-macos-2 Mac carries) or the legacy nax-macos-2, which means the same. The job routes by label, never by runner name; Michael's dev Mac is not selectable
+        required: false
+        type: string
+        default: cv-validation
+  workflow_dispatch:
+    inputs:
+      job:
+        description: describer (Qwen3.8 27B describer smoke), expander (MiniMax-H3-Image prompt expander smoke, q4/q8 only), compare (Qwen4 vs Qwen3.8 on 20 images, SW-F394 AT2/AT3) or compare_gemma4 (Gemma 4 31B/26B-A4B vs Qwen4 & Qwen3.8 + 5-image budget subset, SW-F397 AT2)
+        required: true
+        type: choice
+        options: [describer, expander, compare, compare_gemma4]
+        default: describer
+      dry_run:
+        description: compare / compare_gemma4 only - list pinned snapshots and resolve the 20 images; download nothing, load no model
+        required: false
+        type: boolean
+        default: false
+      fresh_hub:
+        description: expander only - run against a fresh run-scoped hub holding only the selected tier (proves tier isolation; downloads the tier)
+        required: false
+        type: boolean
+        default: false
+      expander_model:
+        description: expander only - minimax (MiniMax-H3-Image-PE) or abliterated (the describer's Qwen3.8-27B with MiniMax's prompt files)
+        required: false
+        type: choice
+        options: [minimax, abliterated]
+        default: minimax
+      block_draft:
+        description: record (record the decode block only), on (where auto prefers the block draft, MLX q4/q8, require it to run; elsewhere require MTP and the recorded reason), or no_fit (cap the load budget so the draft cannot fit; require the job to complete without it)
+        required: false
+        type: choice
+        options: [record, "on", no_fit]
+        default: record
+      tier:
+        description: MLX tier to describe with (q4/q8 pre-quantised, bf16 full precision)
+        required: true
+        type: choice
+        options: [q4, q8, bf16]
+        default: q4
+      image_side:
+        description: Synthetic scene size (1536x1536 by default, the floor's sizing image, or 512x384)
+        required: true
+        type: choice
+        options: ["1536", default]
+        default: "1536"
+      mac_runner:
+        description: cv-validation (default; the label only the nax-macos-2 Mac carries) or the legacy nax-macos-2, which means the same. Michael's dev Mac is not selectable
+        required: true
+        type: choice
+        options: [cv-validation, nax-macos-2]
+        default: cv-validation
+
+permissions:
+  contents: read
+
+jobs:
+  qwen38-describer-mlx:
+    # Routed by label only: cv-validation is carried by nax-macos-2 alone, never by Michael's dev Mac.
+    # `mac_runner` (cv-validation, or the legacy nax-macos-2) is checked by run.sh before any work.
+    runs-on: [self-hosted, macOS, ARM64, real-weights, cv-validation]
+    # compare_gemma4: up to 5 models x 20 images + 5-image budget subset; compare: 2 models x 20 images.
+    timeout-minutes: ${{ inputs.job == 'compare_gemma4' && 420 || inputs.job == 'compare' && 360 || 120 }}
+    concurrency:
+      group: qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    env:
+      QWEN38_JOB: ${{ inputs.job }}
+      QWEN38_FRESH_HUB: ${{ inputs.fresh_hub }}
+      QWEN38_DRY_RUN: ${{ inputs.dry_run }}
+      QWEN38_EXPANDER_MODEL: ${{ inputs.expander_model || 'minimax' }}
+      QWEN38_BLOCK_DRAFT: ${{ inputs.block_draft || 'record' }}
+      QWEN38_TIER: ${{ inputs.tier }}
+      QWEN38_IMAGE_SIDE: ${{ inputs.image_side }}
+      QWEN38_MAC_RUNNER: ${{ inputs.mac_runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
+        with:
+          toolchain: "1.98.0"
+      - name: Fetch Release libmlx or use its source build
+        run: |
+          set +e
+          scripts/fetch-prebuilt-mlx.sh --build-type Release --github-env
+          rc=$?
+          set -e
+          if [ "$rc" = 1 ]; then
+            echo "PMETAL_MLX_PREBUILT_DIR=" >> "$GITHUB_ENV"
+            echo "PMETAL_METALLIB_PATH=" >> "$GITHUB_ENV"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
+      - name: Guarded describer run
+        env:
+          QWEN38_EVIDENCE_DIR: ${{ runner.temp }}/qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bash scripts/ci/qwen38-describer-mlx/run.sh
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.job == 'compare_gemma4' && format('gemma4-describer-compare-mlx-{0}{1}', inputs.tier, inputs.dry_run && '-dry-run' || '') || inputs.job == 'compare' && format('describer-compare-mlx-{0}{1}', inputs.tier, inputs.dry_run && '-dry-run' || '') || inputs.job == 'expander' && (inputs.expander_model == 'abliterated' && format('h3-expander-abliterated-mlx-{0}', inputs.tier) || format('h3-expander-mlx-{0}', inputs.tier)) || format('qwen38-describer-mlx-{0}-{1}', inputs.tier, inputs.image_side) }}-draft-${{ inputs.block_draft || 'record' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}/*.txt
+            ${{ runner.temp }}/qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}/*.log
+            ${{ runner.temp }}/qwen38-describer-mlx-${{ github.run_id }}-${{ github.run_attempt }}/result/
+          if-no-files-found: warn
+          retention-days: 30

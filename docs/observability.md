@@ -14,6 +14,20 @@ to a per-process file under the platform log dir (`apps/desktop/src/setup.rs::lo
 | `api.log` | `sceneworks-api` | API events incl. `gpu_route_decision`, plus axum/startup output |
 | `worker.log` | Python torch worker | `emit_worker_event` JSON (load/lora/inference + `backend`) |
 | `mlx-worker.log` | Rust MLX GPU worker | `claim_lock_contention`, `image_inference_*`, supervisor events |
+| `candle-worker.log` | Rust candle GPU worker (Windows/Linux) | supervisor + per-GPU worker events |
+| `desktop.log` | desktop shell | the shell's own `tracing` output |
+
+Every file is size-rotated by the desktop (`sceneworks_core::log_rotation`): at 50 MiB the live
+file moves to `<name>.1.log` (older generations shift to `.2`/`.3`; the 4th is deleted), so each
+log uses at most ~200 MiB. A file already over budget when the app starts (written before
+rotation existed) is rotated out on first write, keeping only its most recent 50 MiB. On Windows,
+if another program holds the live file open without delete sharing, the recent tail is copied
+into `<name>.1.log` and the live file is truncated in place instead of renamed.
+
+`api.log` carries one `api_request_duration` line per API request, except for high-frequency
+worker background routes (`jobs/claim`, `workers/:worker_id/portable-source-challenges`,
+`jobs/:job_id/progress`): those log only when the request fails (non-2xx) or takes ≥ 1 s, at
+`warn`. A successful worker `heartbeat` is never logged; a failed one is.
 
 - **macOS:** `~/Library/Logs/SceneWorks/`
 - **Windows:** `%LOCALAPPDATA%\SceneWorks\logs\`
@@ -155,6 +169,21 @@ shared code) when it drops its resident generator after the idle timeout: `engin
 `SCENEWORKS_GENERATOR_CACHE_IDLE_SECONDS` seconds (default 300) and is logged at info
 level. It correlates with the worker releasing cached GPU allocations (Metal/MLX or
 CUDA) before the next generation cold-loads weights again.
+
+### Generator cache reuse — `generator_cache_hit`, `generator_cache_adapters_reconfigured` and `generator_cache_sources_reconfigured`
+
+`generator_cache_hit` records a warm request with `engine` and `adapter_count`; it does not
+imply that prompt encoding or request workspace preparation was skipped.
+`generator_cache_adapters_reconfigured` records that an adapter change retained the base
+model through the shared provider interface. `generator_cache_sources_reconfigured` records a
+switch to another load of the same engine (for example another MOSS-Image acceleration mode or
+an imported MOSS-Image transformer) that kept the components both loads read from identical
+sealed files: `changed` is the same field list a miss logs, and `retainedBytes` is what stayed on
+the device. The kept weights are still the one cache entry, so the idle timeout, another model's
+load and memory admission treat them as before. A `generator_cache_hit` follows either event,
+which run on the serialized cache owner. An engine without this support, a different execution
+policy or an unsupported/nonfitting composition still follows the ordinary miss/admission path. File seals are checked on reuse without rehashing unchanged
+model payloads.
 
 ### Generator cache miss — `generator_cache_miss` (Rust worker, sc-27985)
 

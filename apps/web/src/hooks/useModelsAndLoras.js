@@ -1,11 +1,9 @@
 import { useAppDomainValue } from "../context/useAppDomainValue.js";
-import { isAbortError } from "../api.js";
-import { refreshFailure, refreshSuccess } from "../refreshResult.js";
 import { useConsentRequestOwner } from "./useConsentRequestOwner.js";
 import { useProjectScopedList } from "./useProjectScopedList.js";
 import { modelsApi } from "../api/modelsResources.js";
 import { lorasApi } from "../api/lorasResources.js";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { appConfirm } from "../appConfirm.jsx";
 import {
   borrowedLicenseAcknowledgmentBlocked,
@@ -37,6 +35,8 @@ function confirmPermanentDelete() {
 // Optional refresh overrides retain the hook test/embedding contract. App uses
 // these owned callbacks directly, so it needs no cyclic forwarding refs.
 export function useModelsAndLoras({
+  resident = true,
+  lorasResident = resident,
   token,
   activeProject,
   activeProjectRef,
@@ -47,9 +47,14 @@ export function useModelsAndLoras({
   refreshData: refreshModelsOverride,
   refreshDataWithLoraOverlay: refreshWithLorasOverride,
 }) {
+  // The model catalog is a GLOBAL domain and LoRAs are keyed by the active project (the shell
+  // clears them on a project switch), so both stay resident across page navigation instead of
+  // being evicted with the page. A return visit renders the last catalog at once with its "ready"
+  // status while the route ledger revalidates it in the background (onStart keeps "ready"), rather
+  // than showing Image Studio as initializing until a full `/models` round trip lands. `resident`
+  // still gates request admission: an inactive page starts no catalog request and aborts its own.
   const [models, setModels] = useState([]);
   const [modelCatalogStatus, setModelCatalogStatus] = useState("idle");
-  const modelCatalogRequestRef = useRef(0);
 
   const [loras, setLoras] = useState([]);
   const captureConsentOwner = useConsentRequestOwner(token, models, loras, activeProject?.id);
@@ -57,40 +62,31 @@ export function useModelsAndLoras({
   // sc-4194: actions wrapped in useCallback so their identity is stable across App's
   // SSE-driven re-renders, letting appContextValue memoize.
   const refreshLoras = useProjectScopedList({
-    token, activeProject, activeProjectRef,
+    token, activeProject, activeProjectRef, resident: lorasResident,
     load: (projectId, token, options) => lorasApi.list(projectId ? `?projectId=${encodeURIComponent(projectId)}` : "", token, options),
     setItems: setLoras,
     setError: setLoraError,
     optionalProject: true,
   });
 
-  const refreshModels = useCallback(async ({ signal } = {}) => {
-    const requestId = ++modelCatalogRequestRef.current;
-    // Do not blank an already-authoritative catalog during an SSE/manual refresh. This state is
-    // specifically the cold-start boundary where no availability answer exists yet.
-    setModelCatalogStatus((current) => (current === "ready" ? current : "loading"));
-    try {
-      const items = await modelsApi.list(token, { signal });
-      if (requestId !== modelCatalogRequestRef.current) {
-        return refreshFailure("stale");
-      }
-      setModels(items);
+  const refreshModelCatalog = useProjectScopedList({
+    token, activeProject, activeProjectRef, resident, optionalProject: true,
+    load: (_projectId, token, options) => modelsApi.list(token, options),
+    setItems: setModels,
+    setError,
+    onStart: () => setModelCatalogStatus((current) => current === "ready" ? current : "loading"),
+    onSuccess: (items) => {
       setModelCatalogStatus("ready");
-      setError("");
-      return refreshSuccess(items);
-    } catch (err) {
-      if (requestId !== modelCatalogRequestRef.current) {
-        return refreshFailure("stale", err);
-      }
-      if (isAbortError(err)) {
-        setModelCatalogStatus((current) => (current === "loading" ? "idle" : current));
-        return refreshFailure("aborted", err);
-      }
-      setModelCatalogStatus((current) => (current === "loading" ? "error" : current));
-      setError(err.message);
-      return refreshFailure("error", err);
-    }
-  }, [token, setError]);
+      void import("../portableModelFacts.js")
+        .then(({ rememberModelCatalog }) => rememberModelCatalog(items))
+        .catch(() => {});
+    },
+    onError: () => setModelCatalogStatus((current) => current === "loading" ? "error" : current),
+    onSettled: ({ ownsRequest, aborted }) => {
+      if (ownsRequest && aborted) setModelCatalogStatus((current) => current === "loading" ? "idle" : current);
+    },
+  });
+  const refreshModels = useCallback((options) => refreshModelCatalog(null, options), [refreshModelCatalog]);
 
   const refreshModelAndLoras = useCallback(async (projectId = activeProjectRef.current?.id) => {
     await Promise.all([
@@ -120,7 +116,7 @@ export function useModelsAndLoras({
       await refreshData();
       return result;
     },
-    [token, setError, refreshData],
+    [token, setError, refreshData, setModels],
   );
 
   // Delete ONE installed quant tier of a model and reclaim its disk (sc-12024). Counterpart to
@@ -167,11 +163,24 @@ export function useModelsAndLoras({
     await refreshDataWithLoraOverlay(activeProject?.id);
     return result;
     },
-    [token, activeProject, setLoraError, refreshDataWithLoraOverlay],
+    [token, activeProject, setLoraError, refreshDataWithLoraOverlay, setLoras],
   );
 
   // Edit a catalog LoRA's trigger keywords / notes after import (epic 10328). Only
   // the fields present are sent; the backend leaves the rest untouched.
+  const promoteLora = useCallback(
+    async (lora) => {
+      const projectId = activeProject?.id;
+      if (lora.scope !== "project" || !projectId) throw new Error("Select a project LoRA first.");
+      const query = `?${new URLSearchParams({ projectId, scope: "project" })}`;
+      const promoted = await lorasApi.promote(lora.id, query, token, { method: "POST" });
+      setLoraError("");
+      await refreshDataWithLoraOverlay(projectId);
+      return promoted;
+    },
+    [token, activeProject, setLoraError, refreshDataWithLoraOverlay],
+  );
+
   const updateLora = useCallback(
     async (lora, updates) => {
       const params = new URLSearchParams();
@@ -436,6 +445,7 @@ export function useModelsAndLoras({
     deleteModel,
     deleteModelVariant,
     deleteLora,
+    promoteLora,
     updateLora,
     fetchLoraEmbeddedTags,
     createModelImportJob,

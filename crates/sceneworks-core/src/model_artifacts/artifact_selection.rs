@@ -174,9 +174,180 @@ fn memoized_file_sha256(path: &Path, len: u64) -> std::io::Result<String> {
     Ok(digest)
 }
 
-/// Judge the derived snapshot at `dir` against `derivation`'s pinned weights identity. Only the
-/// weights file is checked here; the engine re-verifies the whole snapshot (every copied file and
-/// its conversion manifest) when it loads it.
+/// Resolve the immutable receipt and all the files the selected Ideogram 4.6 catalog row names.
+/// A derived row consumes the original snapshot, whose receipt records its source variant.
+pub fn ideogram46_snapshot_dir(data_dir: &Path, row: &Value) -> Result<PathBuf, String> {
+    let tier = row
+        .pointer("/localDerivation/fromVariant")
+        .or_else(|| row.get("variant"))
+        .and_then(Value::as_str)
+        .ok_or("Ideogram 4.6 download is missing its variant")?;
+    let repo = row.get("repo").and_then(Value::as_str).unwrap_or("");
+    let revision = row.get("revision").and_then(Value::as_str).unwrap_or("");
+    let dir = crate::produced_artifacts::huggingface_receipt_weights_dir_at_revision(
+        data_dir,
+        repo,
+        revision,
+        Some(crate::image_request::ideogram46::ID),
+        Some(tier),
+    )
+    .ok_or_else(|| {
+        format!("Install Ideogram 4.6 Dev {tier} from pinned {repo}@{revision} in Model Manager")
+    })?;
+    // The catalog uses exact files for these releases. A partial receipt cannot silently re-use
+    // another precision or cause the provider to discover a newer Hub revision.
+    for file in row
+        .get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let name = file
+            .as_str()
+            .ok_or_else(|| "Invalid model member".to_owned())?;
+        let path = dir.join(name);
+        if !path.is_file() {
+            return Err(format!("Reinstall Ideogram 4.6 Dev {tier}; missing {name}"));
+        }
+        crate::produced_artifacts::flux3_snapshot_member(&dir, &path, false)?;
+    }
+    Ok(dir)
+}
+
+/// The pinned affine manifest names every runtime, agreement and notice file. Recheck its
+/// content when any member changes and reuse a successful verification while their stamps match.
+/// The production catalog pin for one locally converted Ideogram 4.6 tier.
+pub fn ideogram46_catalog_pack(
+    tier: crate::image_request::ideogram46_artifacts::AffineTier,
+) -> Option<LocalDerivation> {
+    use crate::image_request::{ideogram46, ideogram46_artifacts as artifacts};
+    crate::registry::builtin_model_spec(ideogram46::ID)?
+        .product
+        .fields
+        .get("downloads")?
+        .as_array()?
+        .iter()
+        .filter(|row| {
+            row["variant"] == tier.label()
+                && row["repo"] == artifacts::BF16_SOURCE_REPO
+                && row["revision"] == artifacts::BF16_SOURCE_REVISION
+                && row["coRequisite"] != true
+        })
+        .filter_map(local_derivation)
+        .find(|derivation| {
+            derivation.from_variant == "bf16"
+                && derivation.conversion == tier.conversion_id()
+                && derivation.weights_file == artifacts::PACK_MANIFEST
+        })
+}
+
+/// Convert the gated BF16 source on CPU, then publish both verified components together.
+/// The caller owns the destination parent and its cleanup.
+pub fn prepare_ideogram46_affine_pack(
+    source: &Path,
+    destination: &Path,
+    tier: crate::image_request::ideogram46_artifacts::AffineTier,
+) -> Result<(), String> {
+    use crate::image_request::ideogram46_artifacts::pack_dev_snapshot;
+    let derivation = ideogram46_catalog_pack(tier).ok_or_else(|| {
+        format!(
+            "Ideogram 4.6 {} requires a qualified conversion manifest",
+            tier.label()
+        )
+    })?;
+    let parent = destination
+        .parent()
+        .ok_or("Ideogram affine package has no destination parent")?;
+    let staging = tempfile::Builder::new()
+        .prefix(".ideogram-pack-")
+        .tempdir_in(parent)
+        .map_err(|error| error.to_string())?;
+    let pack = staging.path().join("pack");
+    pack_dev_snapshot(source, &pack, tier).map_err(|error| error.to_string())?;
+    match derived_snapshot_state(&pack, &derivation) {
+        DerivedSnapshotState::Verified => (),
+        DerivedSnapshotState::Absent => {
+            return Err("Ideogram affine converter produced no package".to_owned())
+        }
+        DerivedSnapshotState::Invalid(reason) => {
+            return Err(format!(
+                "Ideogram 4.6 {} pack does not match the catalog: {reason}",
+                tier.label()
+            ));
+        }
+    }
+    if std::fs::symlink_metadata(destination).is_ok() {
+        return Err("Ideogram affine package destination already exists".to_owned());
+    }
+    std::fs::rename(&pack, destination).map_err(|error| error.to_string())
+}
+
+fn verified_ideogram46_pack(
+    dir: &Path,
+    derivation: &LocalDerivation,
+    tier: crate::image_request::ideogram46_artifacts::AffineTier,
+) -> Result<(), String> {
+    use crate::image_request::ideogram46_artifacts::{verify_dev_pack, PACK_MANIFEST};
+    if derivation.weights_file != PACK_MANIFEST {
+        return Err("Ideogram affine conversion requires its pinned pack manifest".to_owned());
+    }
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(dir.join(PACK_MANIFEST)).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    let files = manifest
+        .get("files")
+        .and_then(Value::as_object)
+        .ok_or("Ideogram affine pack is missing its file inventory")?;
+    // Include each directory so adding a foreign member invalidates the native inventory check.
+    let mut names = std::collections::BTreeSet::from([PACK_MANIFEST]);
+    for name in files.keys() {
+        crate::safe_path::resolve_local_file(dir, name).map_err(|error| error.to_string())?;
+        names.insert(name.as_str());
+        let mut parent = Path::new(name).parent();
+        while let Some(folder) = parent
+            .and_then(Path::to_str)
+            .filter(|path| !path.is_empty())
+        {
+            names.insert(folder);
+            parent = Path::new(folder).parent();
+        }
+    }
+    let names: Vec<_> = names.into_iter().collect();
+    let root_modified = || {
+        std::fs::metadata(dir)
+            .and_then(|md| md.modified())
+            .map_err(|e| e.to_string())
+    };
+    let root_stamp = root_modified()?;
+    let stamp = crate::download_receipt::resolved_files_tree_stamp(dir, &names)
+        .map_err(|e| e.to_string())?;
+    type PackStamp = (String, String, std::time::SystemTime);
+    static VERIFIED: std::sync::OnceLock<std::sync::Mutex<BTreeMap<PathBuf, PackStamp>>> =
+        std::sync::OnceLock::new();
+    let cache = VERIFIED.get_or_init(Default::default);
+    let identity = (derivation.weights_sha256.clone(), stamp, root_stamp);
+    if cache
+        .lock()
+        .ok()
+        .is_some_and(|cache| cache.get(dir) == Some(&identity))
+    {
+        return Ok(());
+    }
+    verify_dev_pack(dir, tier).map_err(|e| e.to_string())?;
+    if crate::download_receipt::resolved_files_tree_stamp(dir, &names).map_err(|e| e.to_string())?
+        != identity.1
+        || root_modified()? != root_stamp
+    {
+        return Err("Ideogram affine package changed during verification".to_owned());
+    }
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(dir.to_owned(), identity);
+    }
+    Ok(())
+}
+
+/// Verify the catalog-pinned artifact. For an Ideogram affine pack the artifact is a manifest
+/// covering both native components and their license files.
 pub fn derived_snapshot_state(dir: &Path, derivation: &LocalDerivation) -> DerivedSnapshotState {
     let Some(file_name) = safe_path_segment(&derivation.weights_file) else {
         return DerivedSnapshotState::Invalid(format!(
@@ -199,7 +370,15 @@ pub fn derived_snapshot_state(dir: &Path, derivation: &LocalDerivation) -> Deriv
         ));
     }
     match memoized_file_sha256(&weights, metadata.len()) {
-        Ok(digest) if digest == derivation.weights_sha256 => DerivedSnapshotState::Verified,
+        Ok(digest) if digest == derivation.weights_sha256 => {
+            match crate::image_request::ideogram46_affine_conversion(&derivation.conversion) {
+                Some(tier) => verified_ideogram46_pack(dir, derivation, tier)
+                    .map_or_else(DerivedSnapshotState::Invalid, |()| {
+                        DerivedSnapshotState::Verified
+                    }),
+                None => DerivedSnapshotState::Verified,
+            }
+        }
         Ok(digest) => DerivedSnapshotState::Invalid(format!(
             "{file_name} hashes to {digest}, the pinned derivation is {}",
             derivation.weights_sha256
@@ -236,12 +415,55 @@ pub fn retain_downloads_for_os(model: &mut Value, os: &str) {
     {
         return;
     }
-    downloads.retain(
-        |entry| match entry.get("platforms").and_then(Value::as_array) {
-            Some(platforms) => platforms.iter().any(|p| p.as_str() == Some(os)),
-            None => true,
-        },
-    );
+    downloads.retain(|entry| download_matches_os(entry, os));
+}
+
+pub(crate) fn download_matches_os(download: &Value, os: &str) -> bool {
+    download
+        .get("platforms")
+        .and_then(Value::as_array)
+        .is_none_or(|platforms| {
+            platforms
+                .iter()
+                .any(|platform| platform.as_str() == Some(os))
+        })
+}
+
+/// Whether this entry declares a required download for the worker's OS. Optional components do
+/// not replace the resident base of a local checkpoint.
+pub fn has_required_model_downloads_for_os(entry: &Value, os: &str) -> bool {
+    entry
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|download| {
+            is_supported_model_download(download)
+                && !is_pending_artifact_download(download)
+                && download_matches_os(download, os)
+                && download.get("required").and_then(Value::as_str) != Some("soft")
+        })
+}
+
+/// The declared size of one download row: the row's own `estimatedSizeBytes` /
+/// `downloadSizeBytes` / `sizeBytes` (in that order), then the same keys on the model as legacy
+/// fallback. The catalog's per-variant `downloadSizeBytes` and memory guidance both read this.
+pub fn manifest_download_size_bytes(model: &Value, download: &Value) -> Option<u64> {
+    const SIZE_FIELDS: [&str; 3] = ["estimatedSizeBytes", "downloadSizeBytes", "sizeBytes"];
+    SIZE_FIELDS
+        .iter()
+        .find_map(|field| {
+            download
+                .get(*field)
+                .and_then(crate::payload_util::json_size_to_u64)
+        })
+        .or_else(|| {
+            SIZE_FIELDS.iter().find_map(|field| {
+                model
+                    .get(*field)
+                    .and_then(crate::payload_util::json_size_to_u64)
+            })
+        })
 }
 
 /// The model's canonical (default-or-first) primary download entry.
@@ -618,28 +840,24 @@ pub fn allow_pattern_matches(path: &str, patterns: &[String]) -> bool {
 /// `variant`, an advanced `quantTier`, or the advanced `mlxQuantize` bit width. This is
 /// request-shape vocabulary, never a model-name mapping.
 pub fn requested_runtime_variant(payload: &Map<String, Value>) -> Option<String> {
-    if let Some(variant) = payload
-        .get("variant")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
+    crate::resolved_options::RouteOptionFacts::from_payload_syntax(payload)
+        .requested_runtime_variant(payload.get("variant").and_then(Value::as_str))
+}
+
+/// Select from already-bound request fields. Numeric-string compatibility and defaults must be
+/// resolved by the portable option owner before this pure artifact choice is called.
+pub fn requested_runtime_variant_typed(
+    variant: Option<&str>,
+    quant_tier: Option<&str>,
+    mlx_quantize: Option<i64>,
+) -> Option<String> {
+    if let Some(variant) = variant.map(str::trim).filter(|value| !value.is_empty()) {
         return Some(variant.to_ascii_lowercase());
     }
-    let advanced = payload.get("advanced").and_then(Value::as_object)?;
-    if let Some(tier) = advanced
-        .get("quantTier")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
+    if let Some(tier) = quant_tier.map(str::trim).filter(|value| !value.is_empty()) {
         return Some(tier.to_ascii_lowercase());
     }
-    let bits = advanced.get("mlxQuantize").and_then(|value| {
-        value
-            .as_i64()
-            .or_else(|| value.as_str()?.trim().parse::<i64>().ok())
-    })?;
+    let bits = mlx_quantize?;
     Some(
         match bits {
             1..=4 => "q4",
@@ -648,6 +866,82 @@ pub fn requested_runtime_variant(payload: &Map<String, Value>) -> Option<String>
         }
         .to_owned(),
     )
+}
+
+/// The tier a job's model carrier `slot` (holding catalog model `model_id`) was admitted with, read
+/// from the job's own payload. The API's portable admission freezes its source binding from this,
+/// and the worker's portable guard re-derives the closure it verifies from the SAME function, so
+/// the two can never select different tiers:
+///
+/// * a training job's base model: the plan's base tier (an explicitly opted-in QLoRA target trains
+///   its frozen `advanced.baseTier`, defaulting to `q4` on LTX and `bf16` elsewhere; LTX-2.5 / the
+///   MLX LTX kernel train the packed `q4`; MiniMax-H3-Image trains its plan's `advanced.baseTier`,
+///   `bf16` when absent; every other base trains `bf16`);
+/// * a MiniMax-H3-Image prompt expansion's expander (`modelManifestEntry`): its frozen `peTier`;
+/// * anything else: the request's explicit tier ([`requested_runtime_variant`]).
+///
+/// `Ok(None)` leaves the caller's implicit rule (the catalog default, or the installed standard
+/// tier the binding froze). `Err` names a malformed training plan.
+pub fn admitted_runtime_variant(
+    job_type: &crate::contracts::JobType,
+    payload: &Map<String, Value>,
+    slot: &str,
+    model_id: &str,
+) -> Result<Option<String>, String> {
+    use crate::contracts::JobType;
+    if matches!(job_type, JobType::LoraTrain | JobType::ControlTraining) {
+        let target = payload
+            .get("plan")
+            .and_then(|plan| plan.get("target"))
+            .and_then(Value::as_object)
+            .ok_or("training plan has no canonical target")?;
+        let base = target
+            .get("baseModel")
+            .and_then(Value::as_str)
+            .ok_or("training plan has no base model")?;
+        if base == model_id {
+            let kernel = target
+                .get("kernel")
+                .and_then(Value::as_str)
+                .ok_or("training plan has no native kernel")?;
+            let advanced = payload
+                .get("plan")
+                .and_then(|plan| plan.pointer("/config/advanced"))
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let tier = if crate::training::supports_qlora_quantized_base(kernel, base)
+                && crate::training::qlora_quantized_base_opt_in(&advanced)
+                    .map_err(|error| error.detail)?
+            {
+                let default_tier = if base == "ltx_2_5" || kernel == "ltx_mlx_lora" {
+                    "q4"
+                } else {
+                    "bf16"
+                };
+                crate::training::qlora_base_tier(&advanced)?.unwrap_or(default_tier)
+            } else if base == "ltx_2_5" || kernel == "ltx_mlx_lora" {
+                "q4"
+            } else if crate::training::is_minimax_h3_image_training_kernel(kernel) {
+                crate::training::minimax_h3_image_base_tier(&advanced)?.unwrap_or("bf16")
+            } else {
+                "bf16"
+            };
+            return Ok(Some(tier.to_owned()));
+        }
+        return Ok(requested_runtime_variant(payload));
+    }
+    if *job_type == JobType::PromptRefine && slot == "modelManifestEntry" {
+        if let Some(tier) = payload
+            .get(crate::contracts::MINIMAX_H3_IMAGE_PE_TIER_KEY)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|tier| !tier.is_empty())
+        {
+            return Ok(Some(tier.to_ascii_lowercase()));
+        }
+    }
+    Ok(requested_runtime_variant(payload))
 }
 
 /// Reduce a manifest entry to the exact primary tier and hard co-requisites a worker on
@@ -659,7 +953,7 @@ pub fn selected_model_artifact_closure(
     platform: &str,
     requested_variant: Option<&str>,
 ) -> Value {
-    select_model_artifact_closure(model, platform, requested_variant, None)
+    select_model_artifact_closure(model, platform, requested_variant, None, false)
 }
 
 /// [`selected_model_artifact_closure`] with each co-requisite choice group narrowed to the
@@ -671,7 +965,437 @@ pub fn selected_model_artifact_closure_with_choices(
     requested_variant: Option<&str>,
     choices: &BTreeMap<String, String>,
 ) -> Value {
-    select_model_artifact_closure(model, platform, requested_variant, Some(choices))
+    select_model_artifact_closure(model, platform, requested_variant, Some(choices), false)
+}
+
+/// Select the exact sources a queued job will open, including request-selected companion sources.
+pub fn selected_portable_model_artifact_closure(
+    model: &Value,
+    backend: &str,
+    platform: &str,
+    requested_variant: Option<&str>,
+    payload: &Map<String, Value>,
+) -> Result<Value, String> {
+    let model_id = model.get("id").and_then(Value::as_str);
+    let route = crate::resolved_options::RouteOptionFacts::from_payload_syntax(payload);
+    let options = PortableArtifactOptions {
+        conv_rot: route.conv_rot_selected(),
+        yue2_decoder: if model_id == Some("yue2") {
+            payload
+                .get("yue2")
+                .filter(|block| !block.is_null())
+                .map(|block| {
+                    block
+                        .as_object()
+                        .ok_or("YuE2 request block is not an object")?
+                        .get("decoder")
+                        .filter(|decoder| !decoder.is_null())
+                        .map(|decoder| {
+                            decoder
+                                .as_str()
+                                .map(str::to_owned)
+                                .ok_or("YuE2 decoder choice is not a string")
+                        })
+                        .transpose()
+                })
+                .transpose()?
+                .flatten()
+        } else {
+            None
+        },
+        component: None,
+        training: false,
+    };
+    selected_portable_model_artifact_closure_resolved(
+        model,
+        backend,
+        platform,
+        requested_variant,
+        payload,
+        &options,
+    )
+}
+
+/// Companion artifact choices derived once from the shared resolved request. The route/device
+/// check remains with the source selector; YuE2's decoder choice is a typed option.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PortableArtifactOptions {
+    pub conv_rot: bool,
+    pub yue2_decoder: Option<String>,
+    /// The one catalog component (`componentId`) the job opens from this carrier, set by
+    /// [`Self::for_job`]. `None` selects the carrier's runtime tier closure.
+    pub component: Option<String>,
+    /// Whether this job selects a training base, set by [`Self::for_job`].
+    pub training: bool,
+}
+
+impl PortableArtifactOptions {
+    /// Apply the job's model source policy. Admission and the worker both call this before
+    /// selecting a closure, so they freeze and verify the same files.
+    pub fn for_job(mut self, job_type: &crate::contracts::JobType, model_id: Option<&str>) -> Self {
+        use crate::contracts::JobType;
+        self.training = matches!(job_type, JobType::LoraTrain | JobType::ControlTraining);
+        self.component = model_id
+            .and_then(|model_id| job_component_scope(job_type, model_id))
+            .map(str::to_owned);
+        self
+    }
+}
+
+/// The one catalog component a job opens from its model carrier, when that is not the carrier's
+/// runtime tier. RefMod creation (single or batch) encodes with the MiniMax-H3 VAE encoder alone: it
+/// loads neither the DiT nor the text encoder (SW-6062 E2), so it binds only the component that
+/// holds it, from whichever model supplies it (SW-7370).
+pub fn job_component_scope(
+    job_type: &crate::contracts::JobType,
+    model_id: &str,
+) -> Option<&'static str> {
+    use crate::contracts::JobType;
+    matches!(job_type, JobType::RefModCreate | JobType::RefModBatchCreate)
+        .then(|| crate::refmod::refmod_encoder_source(model_id))
+        .flatten()
+        .map(|source| source.component_id)
+}
+
+/// The closure of a job that opens one component of a carrier ([`job_component_scope`]): that
+/// component's row for `platform`, alone and as the closure's primary. Its pinned repository,
+/// revision and file selectors are the catalog's own; only its role changes, because it is the
+/// only source the job loads.
+fn component_artifact_closure(
+    model: &Value,
+    platform: &str,
+    component: &str,
+) -> Result<Value, String> {
+    let mut selected = model.clone();
+    retain_downloads_for_os(&mut selected, platform);
+    let mut rows = selected
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("componentId").and_then(Value::as_str) == Some(component))
+        .filter(|row| is_supported_model_download(row))
+        .cloned();
+    let (Some(mut row), None) = (rows.next(), rows.next()) else {
+        return Err(format!(
+            "the catalog declares no single {component} component for {platform}"
+        ));
+    };
+    if let Some(fields) = row.as_object_mut() {
+        fields.remove("coRequisite");
+    }
+    if let Some(object) = selected.as_object_mut() {
+        object.insert("downloads".to_owned(), Value::Array(vec![row]));
+    }
+    Ok(selected)
+}
+
+/// A Krea 2 Turbo transformer-only tier (INT8-ConvRot, W4A8) together with the pinned dense
+/// `SceneWorks/krea-2-turbo-mlx` `bf16/` base it loads its tokenizer, text encoder, VAE and config
+/// from, marked as a co-requisite under `component_id`.
+fn krea_tier_with_dense_base(
+    model: &Value,
+    platform: &str,
+    variant: &str,
+    repo: &str,
+    component_id: &str,
+    label: &str,
+) -> Result<Value, String> {
+    let mut available = model.clone();
+    retain_downloads_for_os(&mut available, platform);
+    let base = available
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|row| {
+            row.get("repo").and_then(Value::as_str) == Some("SceneWorks/krea-2-turbo-mlx")
+                && row.get("variant").and_then(Value::as_str) == Some("bf16")
+                && row.get("revision").and_then(Value::as_str).is_some()
+                && row.get("files").and_then(Value::as_array).is_some()
+        })
+        .ok_or_else(|| format!("{label} has no pinned bf16 base declaration"))?;
+    let mut base = base.clone();
+    let fields = base
+        .as_object_mut()
+        .ok_or_else(|| format!("{label} base declaration is invalid"))?;
+    fields.insert("coRequisite".to_owned(), Value::Bool(true));
+    fields.insert(
+        "componentId".to_owned(),
+        Value::String(component_id.to_owned()),
+    );
+    let mut selected = selected_model_artifact_closure(model, platform, Some(variant));
+    let downloads = selected
+        .get_mut("downloads")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| format!("{label} has no selected downloads"))?;
+    if !downloads.iter().any(|row| {
+        row.get("repo").and_then(Value::as_str) == Some(repo)
+            && row.get("variant").and_then(Value::as_str) == Some(variant)
+            && !is_co_requisite_download(row)
+    }) {
+        return Err(format!("{label} checkpoint is unavailable on this route"));
+    }
+    downloads.push(base);
+    Ok(selected)
+}
+
+pub fn selected_portable_model_artifact_closure_resolved(
+    model: &Value,
+    backend: &str,
+    platform: &str,
+    requested_variant: Option<&str>,
+    payload: &Map<String, Value>,
+    options: &PortableArtifactOptions,
+) -> Result<Value, String> {
+    if let Some(component) = options.component.as_deref() {
+        return component_artifact_closure(model, platform, component);
+    }
+    let model_id = model.get("id").and_then(Value::as_str);
+    if model_id == payload.get("model").and_then(Value::as_str)
+        && crate::portable_sources::krea_convrot_requested_resolved(
+            model_id.unwrap_or_default(),
+            backend,
+            platform,
+            options.conv_rot,
+        )
+    {
+        return krea_tier_with_dense_base(
+            model,
+            platform,
+            crate::portable_sources::KREA_CONVROT_VARIANT,
+            "SceneWorks/krea-2-turbo-int8-convrot",
+            "krea_convrot_base",
+            "Krea ConvRot",
+        );
+    }
+    // SW-6135: the W4A8 tier is the same shape as ConvRot — a transformer-only checkpoint whose
+    // tokenizer / Qwen3-VL text encoder / VAE / config come from the pinned dense bf16 base — so it
+    // freezes its checkpoint together with that base as a co-requisite.
+    if model_id == payload.get("model").and_then(Value::as_str)
+        && crate::portable_sources::krea_w4a8_requested_resolved(
+            model_id.unwrap_or_default(),
+            backend,
+            platform,
+            requested_variant,
+        )
+    {
+        return krea_tier_with_dense_base(
+            model,
+            platform,
+            crate::portable_sources::KREA_W4A8_VARIANT,
+            crate::portable_sources::KREA_W4A8_REPO,
+            "krea_w4a8_base",
+            "Krea W4A8",
+        );
+    }
+    if model_id != Some("yue2") {
+        // Native LTX training opens the selected base tier. Generation companions belong to
+        // the generation closure. Catalog clip preparation binds its own encoder separately.
+        let primary_only = options.training
+            && model_id.is_some_and(|id| {
+                id.starts_with("ltx")
+                    && payload
+                        .get("plan")
+                        .and_then(|plan| plan.pointer("/target/baseModel"))
+                        .and_then(Value::as_str)
+                        == Some(id)
+            });
+        return Ok(select_model_artifact_closure(
+            model,
+            platform,
+            requested_variant,
+            None,
+            primary_only,
+        ));
+    }
+    let mut requested = BTreeMap::new();
+    if let Some(decoder) = options.yue2_decoder.as_deref() {
+        requested.insert("decoder".to_owned(), decoder.to_owned());
+    }
+    let choices = resolve_co_requisite_choices(model, requested_variant, &requested)
+        .map_err(|error| error.to_string())?;
+    Ok(selected_model_artifact_closure_with_choices(
+        model,
+        platform,
+        requested_variant,
+        &choices,
+    ))
+}
+
+pub fn selected_portable_requirements_for_model(
+    model: &Value,
+    backend: &str,
+    platform: &str,
+    requested_variant: Option<&str>,
+    payload: &Map<String, Value>,
+    data_dir: &Path,
+) -> Result<SelectedRequirements, String> {
+    let selected = selected_portable_model_artifact_closure(
+        model,
+        backend,
+        platform,
+        requested_variant,
+        payload,
+    )?;
+    Ok(selected_requirements_for_closure(&selected, data_dir))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn selected_portable_requirements_for_model_resolved(
+    model: &Value,
+    backend: &str,
+    platform: &str,
+    requested_variant: Option<&str>,
+    payload: &Map<String, Value>,
+    options: &PortableArtifactOptions,
+    data_dir: &Path,
+    binding: Option<&super::portable_binding::PortableModelBinding>,
+) -> Result<SelectedRequirements, String> {
+    let selected = selected_portable_model_artifact_closure_resolved(
+        model,
+        backend,
+        platform,
+        requested_variant,
+        payload,
+        options,
+    )?;
+    Ok(selected_requirements_for_closure(&selected, data_dir)
+        .with_admitted_primary(binding, &selected))
+}
+
+/// Installed base components opened alongside an imported checkpoint. The imported checkpoint
+/// remains the job's primary source; this closure supplies the separate resident-base plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResidentBaseShape {
+    FullTier,
+    KreaImportedCompanions,
+    ComponentsOnly,
+}
+
+pub struct PlanBackedResidentBase {
+    pub family: &'static str,
+    pub base_model_id: &'static str,
+    pub tier: &'static str,
+    pub shape: ResidentBaseShape,
+}
+
+pub const PLAN_BACKED_RESIDENT_BASE_MODELS: &[PlanBackedResidentBase] = &[PlanBackedResidentBase {
+    family: "krea_2",
+    base_model_id: "krea_2_turbo",
+    tier: "bf16",
+    shape: ResidentBaseShape::KreaImportedCompanions,
+}];
+
+pub fn selected_resident_base_closure_for_row(
+    base_entry: &Value,
+    tier: &str,
+    shape: ResidentBaseShape,
+    platform: &str,
+) -> Option<Value> {
+    match shape {
+        ResidentBaseShape::FullTier => Some(selected_model_artifact_closure(
+            base_entry,
+            platform,
+            Some(tier),
+        )),
+        ResidentBaseShape::KreaImportedCompanions => {
+            let mut closure = selected_model_artifact_closure(base_entry, platform, Some(tier));
+            let transformer = format!("{tier}/transformer/*");
+            // The imported checkpoint owns the transformer weights. Only its architecture
+            // config belongs to the resident companion snapshot.
+            for download in closure.get_mut("downloads")?.as_array_mut()? {
+                for selector in download.get_mut("files")?.as_array_mut()? {
+                    if selector.as_str() == Some(transformer.as_str()) {
+                        *selector = Value::String(format!("{tier}/transformer/config.json"));
+                    }
+                }
+            }
+            Some(closure)
+        }
+        ResidentBaseShape::ComponentsOnly => {
+            let mut platform_entry = base_entry.clone();
+            retain_downloads_for_os(&mut platform_entry, platform);
+            let mut rows: Vec<Value> = Vec::new();
+            for download in model_co_requisite_downloads_for_variant(&platform_entry, Some(tier))
+                .into_iter()
+                .filter(|download| download.get("required").and_then(Value::as_str) != Some("soft"))
+            {
+                let repository = download.get("repo").and_then(Value::as_str)?;
+                let files = download.get("files").and_then(Value::as_array)?;
+                match rows
+                    .iter_mut()
+                    .find(|held| held.get("repo").and_then(Value::as_str) == Some(repository))
+                {
+                    Some(held) => held
+                        .get_mut("files")?
+                        .as_array_mut()?
+                        .extend(files.iter().cloned()),
+                    None => rows.push(download),
+                }
+            }
+            // Requirements need one primary, but this is a component of the imported job. Do
+            // not put the base model id on the synthetic entry: component receipts can be written
+            // by any sibling Mage card.
+            rows.first_mut()?.as_object_mut()?.remove("coRequisite");
+            Some(serde_json::json!({ "downloads": rows }))
+        }
+    }
+}
+
+pub fn selected_resident_base_closure(entry: &Value, platform: &str) -> Option<Value> {
+    let family = entry.get("family")?.as_str()?.trim();
+    let row = PLAN_BACKED_RESIDENT_BASE_MODELS
+        .iter()
+        .find(|row| row.family == family)?;
+    let base =
+        Value::Object(crate::builtin_manifests::builtin_model_entry(row.base_model_id)?.clone());
+    selected_resident_base_closure_for_row(&base, row.tier, row.shape, platform)
+}
+
+/// The installed closure for an imported route. A full-tier Krea install receipt can also list
+/// the turnkey transformer, which the imported route never opens.
+pub fn selected_resident_base_requirements(
+    closure: &Value,
+    shape: ResidentBaseShape,
+    data_dir: &Path,
+) -> SelectedRequirements {
+    let mut selected = selected_requirements_for_closure(closure, data_dir);
+    if shape == ResidentBaseShape::KreaImportedCompanions {
+        if let Some(download) = model_download(closure) {
+            let selectors = string_array_field(&download, "files");
+            if let Some(primary) = selected.requirements.iter_mut().find(|row| row.is_primary) {
+                primary.files.retain(|file| {
+                    file.to_str()
+                        .is_some_and(|file| allow_pattern_matches(file, &selectors))
+                });
+                if primary.files.is_empty() {
+                    selected.requirements.clear();
+                    selected.receipt_backed = false;
+                }
+            }
+        }
+    }
+    selected
+}
+
+/// The same selected rows, represented as supplemental members of the imported model binding.
+pub fn resident_base_component_downloads(closure: &Value) -> Vec<Value> {
+    closure
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| is_supported_model_download(row))
+        .filter(|row| row.get("required").and_then(Value::as_str) != Some("soft"))
+        .cloned()
+        .map(|mut row| {
+            row.as_object_mut()
+                .expect("selected download is an object")
+                .insert("coRequisite".to_owned(), Value::Bool(true));
+            row
+        })
+        .collect()
 }
 
 fn select_model_artifact_closure(
@@ -679,6 +1403,7 @@ fn select_model_artifact_closure(
     platform: &str,
     requested_variant: Option<&str>,
     choices: Option<&BTreeMap<String, String>>,
+    primary_only: bool,
 ) -> Value {
     let mut selected = model.clone();
     retain_downloads_for_os(&mut selected, platform);
@@ -690,20 +1415,24 @@ fn select_model_artifact_closure(
         .and_then(|download| download.get("variant"))
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let co_requisites = match choices {
-        None => model_co_requisite_downloads_for_variant(&selected, selected_variant.as_deref()),
-        Some(choices) => model_co_requisite_downloads_for_selection(
-            &selected,
-            selected_variant.as_deref(),
-            choices,
-        ),
-    };
     let mut downloads = primary.into_iter().collect::<Vec<_>>();
-    downloads.extend(
-        co_requisites
-            .into_iter()
-            .filter(|download| download.get("required").and_then(Value::as_str) != Some("soft")),
-    );
+    if !primary_only {
+        let co_requisites = match choices {
+            None => {
+                model_co_requisite_downloads_for_variant(&selected, selected_variant.as_deref())
+            }
+            Some(choices) => model_co_requisite_downloads_for_selection(
+                &selected,
+                selected_variant.as_deref(),
+                choices,
+            ),
+        };
+        downloads.extend(
+            co_requisites.into_iter().filter(|download| {
+                download.get("required").and_then(Value::as_str) != Some("soft")
+            }),
+        );
+    }
     if let Some(object) = selected.as_object_mut() {
         object.insert("downloads".to_owned(), Value::Array(downloads));
     }
@@ -755,6 +1484,7 @@ fn receipt_file_sets(
                 .as_array()?
                 .iter()
                 .filter_map(Value::as_str)
+                .filter(|file| !crate::download_receipt::is_candle_device_format_cache_path(file))
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
             let revision = entry
@@ -956,6 +1686,128 @@ pub struct SelectedRequirements {
     pub requirements: Vec<ExternalArtifactRequirement>,
     /// True when at least one requirement came from a durable download receipt.
     pub receipt_backed: bool,
+}
+
+impl SelectedRequirements {
+    /// A portable job has already frozen its primary revision and concrete file ledger. An
+    /// older install receipt for the same repository and tier remains install evidence, but
+    /// cannot select a different snapshot or file layout for that job. The worker still verifies
+    /// this admitted member against the selected manifest and the local bytes before loading it.
+    /// Unbound jobs and local (digest-backed) primaries keep the ordinary receipt policy.
+    fn with_admitted_primary(
+        mut self,
+        binding: Option<&super::portable_binding::PortableModelBinding>,
+        selected_manifest: &Value,
+    ) -> Self {
+        use super::portable_binding::PortableSourceIdentity;
+        use super::ArtifactMemberRole;
+
+        let Some((member, identity)) = binding.and_then(|binding| {
+            binding.members.iter().find_map(|member| {
+                if member.role != ArtifactMemberRole::Primary {
+                    return None;
+                }
+                let row = selected_manifest_download_for_member(member, selected_manifest, false)?;
+                // The receipt may be old, but it must never be replaced with an incomplete
+                // binding. Every selected selector still needs a concrete admitted file.
+                if !row.get("files")?.as_array()?.iter().all(|selector| {
+                    selector.as_str().is_some_and(|selector| {
+                        glob::Pattern::new(selector).is_ok_and(|pattern| {
+                            member
+                                .files
+                                .iter()
+                                .any(|file| pattern.matches(&file.relative_path.to_string_lossy()))
+                        })
+                    })
+                }) {
+                    return None;
+                }
+                match &member.source {
+                    PortableSourceIdentity::Revision { identity } => Some((member, identity)),
+                    _ => None,
+                }
+            })
+        }) else {
+            return self;
+        };
+        for requirement in self.requirements.iter_mut().filter(|requirement| {
+            requirement.is_primary
+                && requirement.repository == identity.repository
+                && requirement.variant == identity.variant
+        }) {
+            requirement.revision = Some(identity.revision.clone());
+            requirement.files = member
+                .files
+                .iter()
+                .map(|file| file.relative_path.clone())
+                .collect();
+        }
+        self
+    }
+}
+
+/// Whether a frozen revision member belongs to a selected manifest download row. Shared by
+/// receipt reconciliation and worker verification so a binding cannot authorize itself merely
+/// by replacing an older receipt. Raw conversions may privately pin an unversioned source row.
+pub fn selected_manifest_row_covers_member(
+    member: &super::portable_binding::PortableArtifactMember,
+    selected: &Value,
+    raw_conversion_primary: bool,
+) -> bool {
+    selected_manifest_download_for_member(member, selected, raw_conversion_primary).is_some()
+}
+
+fn selected_manifest_download_for_member<'a>(
+    member: &super::portable_binding::PortableArtifactMember,
+    selected: &'a Value,
+    raw_conversion_primary: bool,
+) -> Option<&'a Value> {
+    use super::portable_binding::PortableSourceIdentity;
+    use super::ArtifactMemberRole;
+
+    let PortableSourceIdentity::Revision { identity } = &member.source else {
+        return None;
+    };
+    selected
+        .get("downloads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("required").and_then(Value::as_str) != Some("soft"))
+        .find(|row| {
+            let raw_primary = raw_conversion_primary
+                && member.role == ArtifactMemberRole::Primary
+                && row.get("revision").is_none()
+                && row.get("files").is_none();
+            if row.get("repo").and_then(Value::as_str) != Some(identity.repository.as_str())
+                || !raw_primary
+                    && row.get("revision").and_then(Value::as_str)
+                        != Some(identity.revision.as_str())
+                || !raw_primary
+                    && row
+                        .get("variant")
+                        .and_then(Value::as_str)
+                        .unwrap_or("default")
+                        != identity.variant
+                || (member.role == ArtifactMemberRole::Primary) != !is_co_requisite_download(row)
+            {
+                return false;
+            }
+            if raw_primary {
+                return true;
+            }
+            let Some(selectors) = row.get("files").and_then(Value::as_array) else {
+                return false;
+            };
+            selectors.is_empty()
+                || member.files.iter().all(|file| {
+                    selectors.iter().filter_map(Value::as_str).any(|selector| {
+                        glob::Pattern::new(selector).is_ok_and(|pattern| {
+                            pattern.matches(&file.relative_path.to_string_lossy())
+                        })
+                    })
+                })
+        })
 }
 
 /// The exact selected requirement closure for one (already tier/platform-selected) manifest
@@ -1179,6 +2031,591 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn admitted_primary_replaces_only_compatible_complete_receipt_requirements() {
+        use crate::model_artifacts::portable_binding::{
+            canonical_authored_options_sha256, PortableArtifactFile, PortableArtifactMember,
+            PortableModelBinding, PortableSourceIdentity,
+        };
+        use crate::model_artifacts::{ArtifactIdentity, ArtifactMemberRole};
+
+        let old_revision = "a".repeat(40);
+        let new_revision = "b".repeat(40);
+        let selected = json!({"downloads": [{
+            "provider": "huggingface", "repo": "guardfx/updated", "variant": "q4",
+            "revision": new_revision, "files": ["q4-full/config.json", "q4-full/model-*.safetensors"],
+        }]});
+        let old = SelectedRequirements {
+            requirements: vec![
+                ExternalArtifactRequirement {
+                    repository: "guardfx/updated".to_owned(),
+                    revision: Some(old_revision.clone()),
+                    variant: "q4".to_owned(),
+                    files: vec!["q4/model.safetensors".into()],
+                    is_primary: true,
+                },
+                ExternalArtifactRequirement {
+                    repository: "guardfx/decoder".to_owned(),
+                    revision: Some(old_revision.clone()),
+                    variant: "default".to_owned(),
+                    files: vec!["decoder.safetensors".into()],
+                    is_primary: false,
+                },
+            ],
+            receipt_backed: true,
+        };
+        let binding = PortableModelBinding::new(
+            "modelManifestEntries/0",
+            "m",
+            "cpu",
+            "q4",
+            Some("q4".to_owned()),
+            canonical_authored_options_sha256(&json!({})).unwrap(),
+            vec![PortableArtifactMember {
+                role: ArtifactMemberRole::Primary,
+                component_id: None,
+                source: PortableSourceIdentity::Revision {
+                    identity: ArtifactIdentity::pinned("guardfx/updated", &new_revision, "q4")
+                        .unwrap(),
+                },
+                tier: Some("q4".to_owned()),
+                files: ["q4-full/config.json", "q4-full/model-00001.safetensors"]
+                    .into_iter()
+                    .map(|path| PortableArtifactFile {
+                        relative_path: path.into(),
+                        size_bytes: 7,
+                        sha256: format!("sha256:{}", "c".repeat(64)),
+                    })
+                    .collect(),
+            }],
+        )
+        .unwrap();
+        let updated = old.clone().with_admitted_primary(Some(&binding), &selected);
+        assert_eq!(
+            updated.requirements[0].revision.as_deref(),
+            Some(new_revision.as_str())
+        );
+        assert_eq!(
+            updated.requirements[0].files,
+            binding.members[0]
+                .files
+                .iter()
+                .map(|file| file.relative_path.clone())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            updated.requirements[1], old.requirements[1],
+            "co-requisites are not replaced"
+        );
+        assert!(updated.receipt_backed);
+        assert_eq!(old.clone().with_admitted_primary(None, &selected), old);
+
+        let mut incomplete = binding.clone();
+        incomplete.members[0].files.pop();
+        assert_eq!(
+            old.clone()
+                .with_admitted_primary(Some(&incomplete), &selected),
+            old
+        );
+        for (field, value) in [
+            ("revision", json!(old_revision)),
+            ("repo", json!("guardfx/another")),
+            ("variant", json!("q8")),
+            ("files", json!(["q4-full/config.json"])),
+            ("coRequisite", json!(true)),
+        ] {
+            let mut different = selected.clone();
+            different["downloads"][0][field] = value;
+            assert_eq!(
+                old.clone()
+                    .with_admitted_primary(Some(&binding), &different),
+                old,
+                "{field}"
+            );
+        }
+    }
+
+    /// SW-7202 AC3 ("a user who picks either tier downloads only that tier"): installing q4 or q8
+    /// of the MiniMax-H3-Image prompt expander or of the Qwen3.8 27B describer plans, on every OS,
+    /// exactly that tier's own row in the OS's layout plus the entry's tier-agnostic co-requisites
+    /// (the expander's upstream `prompt/` files and both models' block drafts) — never another
+    /// tier's row. These are the calls `POST /api/v1/models/:id/download` makes after narrowing
+    /// the catalog to its host: `model_download_for_variant`, then
+    /// `resolve_co_requisite_choices` and `model_co_requisite_downloads_for_selection`.
+    #[test]
+    fn installing_a_qwen38_tier_plans_only_that_tier_and_its_co_requisites_on_every_os() {
+        let folder = |row: &Value| -> String {
+            let files: Vec<&str> = row["files"]
+                .as_array()
+                .expect("the row names files")
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            let folders: std::collections::BTreeSet<&str> = files
+                .iter()
+                .map(|file| file.split_once('/').map_or("", |(dir, _)| dir))
+                .collect();
+            assert_eq!(folders.len(), 1, "one folder per tier row: {row}");
+            folders.into_iter().next().unwrap().to_owned()
+        };
+        for (os, layout) in [("macos", "mlx"), ("windows", "candle"), ("linux", "candle")] {
+            for (id, tier_repo) in [
+                ("minimax_h3_image_pe", "SceneWorks/minimax-h3-image-pe"),
+                (
+                    "vision_describe_qwen3_8_27b",
+                    if layout == "mlx" {
+                        "SceneWorks/qwen3.8-27b-abliterated-mlx"
+                    } else {
+                        "SceneWorks/qwen3.8-27b-abliterated-candle"
+                    },
+                ),
+            ] {
+                let mut model = Value::Object(
+                    crate::builtin_manifests::builtin_model_entry(id)
+                        .unwrap_or_else(|| panic!("{id} ships"))
+                        .clone(),
+                );
+                retain_downloads_for_os(&mut model, os);
+                let all_co_requisites = model_co_requisite_downloads(&model);
+                assert!(
+                    !all_co_requisites.is_empty(),
+                    "{id}: co-requisites declared"
+                );
+                if id == "minimax_h3_image_pe" {
+                    assert!(
+                        all_co_requisites
+                            .iter()
+                            .any(|row| row["componentId"] == "prompt"),
+                        "{id}: the prompt files are a co-requisite"
+                    );
+                }
+                for tier in ["q4", "q8"] {
+                    let other = if tier == "q4" { "q8" } else { "q4" };
+                    let expected_folder = match (id, layout) {
+                        ("minimax_h3_image_pe", "candle") => format!("candle-{tier}-full"),
+                        _ => format!("{tier}-full"),
+                    };
+                    let primary = model_download_for_variant(&model, tier)
+                        .unwrap_or_else(|| panic!("{os} {id}: a {tier} row"));
+                    assert!(!is_pending_artifact_download(&primary), "{os} {id} {tier}");
+                    assert_eq!(primary["repo"], tier_repo, "{os} {id} {tier}");
+                    assert_eq!(folder(&primary), expected_folder, "{os} {id} {tier}");
+                    let choices =
+                        resolve_co_requisite_choices(&model, Some(tier), &BTreeMap::new())
+                            .expect("no choice groups to resolve");
+                    let co_requisites =
+                        model_co_requisite_downloads_for_selection(&model, Some(tier), &choices);
+                    assert_eq!(
+                        co_requisites, all_co_requisites,
+                        "{os} {id} {tier}: every tier-agnostic co-requisite, nothing else"
+                    );
+                    let other_folder = folder(
+                        &model_download_for_variant(&model, other)
+                            .unwrap_or_else(|| panic!("{os} {id}: a {other} row")),
+                    );
+                    for row in std::iter::once(&primary).chain(co_requisites.iter()) {
+                        assert!(
+                            row.get("variant").is_none_or(|variant| variant == tier),
+                            "{os} {id} {tier}: plans a {other} row: {row}"
+                        );
+                        assert!(
+                            !row["files"]
+                                .to_string()
+                                .contains(&format!("\"{other_folder}/")),
+                            "{os} {id} {tier}: plans files of {other_folder}/: {row}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Installing one Qwen4 tier plans, on every OS, that tier's own row and the DFlash2 draft, which
+    /// is optional: never another tier's row.
+    #[test]
+    fn installing_a_qwen4_tier_plans_only_that_tier_and_the_optional_draft_on_every_os() {
+        let describer = crate::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER;
+        for (os, repo) in [
+            ("macos", "SceneWorks/qwen4-35b-a3b-heretic-mlx"),
+            ("windows", "SceneWorks/qwen4-35b-a3b-heretic-candle"),
+            ("linux", "SceneWorks/qwen4-35b-a3b-heretic-candle"),
+        ] {
+            let mut model = Value::Object(
+                crate::builtin_manifests::builtin_model_entry(describer.model_id)
+                    .expect("Qwen4 ships")
+                    .clone(),
+            );
+            retain_downloads_for_os(&mut model, os);
+            let default = model_download(&model).expect("a default row");
+            assert_eq!(default["variant"], describer.default_tier, "{os}");
+            assert_eq!(default["default"], true, "{os}");
+            for tier in describer.tiers {
+                let primary = model_download_for_variant(&model, tier)
+                    .unwrap_or_else(|| panic!("{os}: a {tier} row"));
+                assert_eq!(primary["repo"], repo, "{os} {tier}");
+                assert_eq!(primary["variant"], *tier, "{os}");
+                assert!(!is_pending_artifact_download(&primary), "{os} {tier}");
+                let files = primary["files"].as_array().expect("the row names files");
+                let folder = format!("{tier}/");
+                assert!(
+                    files
+                        .iter()
+                        .all(|file| file.as_str().is_some_and(|file| file.starts_with(&folder))),
+                    "{os} {tier}: {files:?}"
+                );
+                let choices = resolve_co_requisite_choices(&model, Some(tier), &BTreeMap::new())
+                    .expect("no choice groups to resolve");
+                let co_requisites =
+                    model_co_requisite_downloads_for_selection(&model, Some(tier), &choices);
+                assert_eq!(co_requisites.len(), 1, "{os} {tier}");
+                assert_eq!(co_requisites[0]["repo"], describer.block_draft_repos[0]);
+                assert_eq!(
+                    co_requisites[0]["required"], "soft",
+                    "the draft is optional"
+                );
+            }
+        }
+    }
+
+    /// SW-F397 (E13): installing one tier of Gemma 4 31B plans only that tier and the optional
+    /// assistant draft on every OS (never sibling tiers or 26B-A4B); installing one tier of Gemma 4
+    /// 26B-A4B plans only that tier with no co-requisite draft.
+    #[test]
+    fn installing_a_gemma4_tier_plans_only_that_tier_and_expected_draft_on_every_os() {
+        let cases = [
+            (
+                crate::dataset_batch_describe::GEMMA4_31B_DESCRIBER,
+                "SceneWorks/gemma-4-31b-it-abliterated-v2-mlx",
+                "SceneWorks/gemma-4-31b-it-abliterated-v2-candle",
+                1usize,
+            ),
+            (
+                crate::dataset_batch_describe::GEMMA4_26B_A4B_DESCRIBER,
+                "SceneWorks/gemma-4-26b-a4b-it-abliterated-mlx",
+                "SceneWorks/gemma-4-26b-a4b-it-abliterated-candle",
+                0usize,
+            ),
+        ];
+        for (describer, mlx_repo, candle_repo, expected_co_reqs) in cases {
+            for (os, repo) in [
+                ("macos", mlx_repo),
+                ("windows", candle_repo),
+                ("linux", candle_repo),
+            ] {
+                let mut model = Value::Object(
+                    crate::builtin_manifests::builtin_model_entry(describer.model_id)
+                        .unwrap_or_else(|| panic!("{} ships", describer.model_id))
+                        .clone(),
+                );
+                retain_downloads_for_os(&mut model, os);
+                let default = model_download(&model).expect("a default row");
+                assert_eq!(
+                    default["variant"], describer.default_tier,
+                    "{} {os}",
+                    describer.model_id
+                );
+                assert_eq!(default["default"], true, "{} {os}", describer.model_id);
+                for tier in describer.tiers {
+                    let primary = model_download_for_variant(&model, tier)
+                        .unwrap_or_else(|| panic!("{} {os}: a {tier} row", describer.model_id));
+                    assert_eq!(primary["repo"], repo, "{} {os} {tier}", describer.model_id);
+                    assert_eq!(primary["variant"], *tier, "{} {os}", describer.model_id);
+                    assert!(
+                        !is_pending_artifact_download(&primary),
+                        "{} {os} {tier}",
+                        describer.model_id
+                    );
+                    let files = primary["files"].as_array().expect("the row names files");
+                    let folder = format!("{tier}/");
+                    assert!(
+                        files.iter().all(|file| file
+                            .as_str()
+                            .is_some_and(|file| file.starts_with(&folder))),
+                        "{} {os} {tier}: {files:?}",
+                        describer.model_id
+                    );
+                    let choices =
+                        resolve_co_requisite_choices(&model, Some(tier), &BTreeMap::new())
+                            .expect("no choice groups to resolve");
+                    let co_requisites =
+                        model_co_requisite_downloads_for_selection(&model, Some(tier), &choices);
+                    assert_eq!(
+                        co_requisites.len(),
+                        expected_co_reqs,
+                        "{} {os} {tier}",
+                        describer.model_id
+                    );
+                    if expected_co_reqs == 1 {
+                        assert_eq!(co_requisites[0]["repo"], describer.block_draft_repos[0]);
+                        assert_eq!(
+                            co_requisites[0]["required"], "soft",
+                            "the assistant draft is optional"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// SW-F363 audit: for MiniMax-H3-Image (render and training) and its prompt expander, the tier
+    /// a job is admitted with ([`admitted_runtime_variant`], read by BOTH the API's portable
+    /// admission and the worker's portable guard) rebuilds an artifact closure whose primary row
+    /// is that tier in the executing platform's own layout — every tier, every OS.
+    #[test]
+    fn minimax_h3_image_admitted_tiers_select_their_own_rows_on_every_os() {
+        use crate::contracts::JobType;
+        let entry = |id: &str| {
+            Value::Object(
+                crate::builtin_manifests::builtin_model_entry(id)
+                    .unwrap_or_else(|| panic!("{id} ships"))
+                    .clone(),
+            )
+        };
+        let image = entry("minimax_h3_image");
+        let expander = entry("minimax_h3_image_pe");
+        let bits = |tier: &str| match tier {
+            "q4" => 4,
+            "q8" => 8,
+            _ => 0,
+        };
+        for (os, backend) in [("macos", "mlx"), ("windows", "candle"), ("linux", "candle")] {
+            let primary = |entry: &Value, tier: &str, payload: &Map<String, Value>| {
+                let closure = selected_portable_model_artifact_closure(
+                    entry,
+                    backend,
+                    os,
+                    Some(tier),
+                    payload,
+                )
+                .unwrap_or_else(|error| panic!("{os} {tier}: {error}"));
+                closure["downloads"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| !is_co_requisite_download(row))
+                    .cloned()
+                    .unwrap_or_else(|| panic!("{os} {tier}: a primary row"))
+            };
+            for tier in ["bf16", "q8", "q4"] {
+                // A render that names (or had frozen) its tier as `advanced.mlxQuantize`.
+                let render =
+                    json!({"model": "minimax_h3_image", "advanced": {"mlxQuantize": bits(tier)}});
+                let render = render.as_object().unwrap();
+                for job_type in [JobType::ImageGenerate, JobType::ImageEdit] {
+                    assert_eq!(
+                        admitted_runtime_variant(
+                            &job_type,
+                            render,
+                            "modelManifestEntry",
+                            "minimax_h3_image"
+                        )
+                        .unwrap()
+                        .as_deref(),
+                        Some(tier)
+                    );
+                }
+                let row = primary(&image, tier, render);
+                assert_eq!(row["variant"], tier, "{os} render {tier}");
+                // A training run over the plan's frozen base tier.
+                let training = json!({"plan": {
+                    "target": {"baseModel": "minimax_h3_image", "kernel": "minimax_h3_image_lora"},
+                    "config": {"advanced": {"baseTier": tier}},
+                }});
+                let training = training.as_object().unwrap();
+                assert_eq!(
+                    admitted_runtime_variant(&JobType::LoraTrain, training, "", "minimax_h3_image")
+                        .unwrap()
+                        .as_deref(),
+                    Some(tier)
+                );
+                assert_eq!(
+                    primary(&image, tier, training)["variant"],
+                    tier,
+                    "{os} training {tier}"
+                );
+            }
+            // A plan without a base tier trains the upstream bf16 checkpoint.
+            let auto = json!({"plan": {"target": {"baseModel": "minimax_h3_image", "kernel": "minimax_h3_image_lora"}}});
+            assert_eq!(
+                admitted_runtime_variant(
+                    &JobType::LoraTrain,
+                    auto.as_object().unwrap(),
+                    "",
+                    "minimax_h3_image"
+                )
+                .unwrap()
+                .as_deref(),
+                Some("bf16")
+            );
+            // The expander: its frozen `peTier`, in this OS's layout (`q4-full/` on macOS, `candle-q4-full/`
+            // on Windows/Linux); NVFP4 exists only on the CUDA hosts.
+            let mut expander_tiers = vec!["q8", "q4"];
+            if backend == "candle" {
+                expander_tiers.push("nvfp4");
+            }
+            for tier in expander_tiers {
+                let payload = json!({"task": "minimax_h3_image_expand", "peTier": tier});
+                let payload = payload.as_object().unwrap();
+                assert_eq!(
+                    admitted_runtime_variant(
+                        &JobType::PromptRefine,
+                        payload,
+                        "modelManifestEntry",
+                        "minimax_h3_image_pe"
+                    )
+                    .unwrap()
+                    .as_deref(),
+                    Some(tier)
+                );
+                let row = primary(&expander, tier, payload);
+                assert_eq!(row["variant"], tier, "{os} expander {tier}");
+                let first_file = row["files"][0].as_str().unwrap_or_default();
+                // SW-7202: the converted tiers are the fully quantized `-full` folders.
+                let expected_prefix = match (tier, backend) {
+                    ("nvfp4", _) => String::new(),
+                    (_, "mlx") => format!("{tier}-full"),
+                    _ => format!("candle-{tier}-full"),
+                };
+                if !expected_prefix.is_empty() {
+                    assert!(
+                        first_file.starts_with(&format!("{expected_prefix}/")),
+                        "{os} expander {tier}: {first_file}"
+                    );
+                }
+            }
+            // `peTier` belongs to the expander's own carrier only.
+            let payload = json!({"peTier": "q4"});
+            assert_eq!(
+                admitted_runtime_variant(
+                    &JobType::PromptRefine,
+                    payload.as_object().unwrap(),
+                    "modelManifestEntries/0",
+                    "x"
+                )
+                .unwrap(),
+                None
+            );
+        }
+    }
+
+    /// SW-7436 (OPT-9): an explicitly opted-in QLoRA training plan selects its frozen `baseTier`
+    /// (`q4`/`q8`/`bf16`) in `admitted_runtime_variant`, matching the exact OS-specific row in the
+    /// portable artifact closure. Without `qloraQuantizedBase = true`, every non-LTX target stays
+    /// on `bf16` and LTX stays on `q4`.
+    #[test]
+    fn sw7436_qlora_admitted_runtime_variant_matches_frozen_tier_only_on_explicit_opt_in() {
+        use crate::contracts::JobType;
+        let entry = |id: &str| {
+            Value::Object(
+                crate::builtin_manifests::builtin_model_entry(id)
+                    .unwrap_or_else(|| panic!("{id} ships"))
+                    .clone(),
+            )
+        };
+        for (kernel, base_model, default_tier) in [
+            ("qwen_image_2_1_lora", "qwen_image_2_1", "bf16"),
+            ("krea_lora", "krea_2_raw", "bf16"),
+            ("wan_lora", "wan_2_2", "bf16"),
+            ("ltx_mlx_lora", "ltx_2_3", "q4"),
+            ("flux3_klein_lora", "flux3_klein_base", "bf16"),
+        ] {
+            let model_entry = entry(base_model);
+            // Default (qloraQuantizedBase absent/false): ignores baseTier and keeps default tier.
+            let default_payload = json!({
+                "plan": {
+                    "target": { "baseModel": base_model, "kernel": kernel },
+                    "config": { "advanced": { "baseTier": "q4" } }
+                }
+            });
+            assert_eq!(
+                admitted_runtime_variant(
+                    &JobType::LoraTrain,
+                    default_payload.as_object().unwrap(),
+                    "",
+                    base_model,
+                )
+                .unwrap()
+                .as_deref(),
+                Some(default_tier),
+                "{base_model} default"
+            );
+
+            // Explicit opt-in: honors frozen q4 / q8 / bf16 and builds matching OS closure rows.
+            for tier in ["q4", "q8", "bf16"] {
+                let opt_in = json!({
+                    "plan": {
+                        "target": { "baseModel": base_model, "kernel": kernel },
+                        "config": { "advanced": { "qloraQuantizedBase": true, "baseTier": tier } }
+                    }
+                });
+                let opt_in_obj = opt_in.as_object().unwrap();
+                assert_eq!(
+                    admitted_runtime_variant(&JobType::LoraTrain, opt_in_obj, "", base_model)
+                        .unwrap()
+                        .as_deref(),
+                    Some(tier),
+                    "{base_model} opt-in {tier}"
+                );
+                // LTX-2.3 only ships bf16 on macOS; packed q4/q8 exist on all three OSes.
+                for (os, backend) in [("macos", "mlx"), ("windows", "candle"), ("linux", "candle")]
+                {
+                    if base_model == "ltx_2_3" && tier == "bf16" && os != "macos" {
+                        continue;
+                    }
+                    let closure = selected_portable_model_artifact_closure(
+                        &model_entry,
+                        backend,
+                        os,
+                        Some(tier),
+                        opt_in_obj,
+                    )
+                    .unwrap_or_else(|error| panic!("{base_model} {os} {tier}: {error}"));
+                    let primary = closure["downloads"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|row| !is_co_requisite_download(row))
+                        .unwrap_or_else(|| panic!("{base_model} {os} {tier}: primary row"));
+                    assert_eq!(primary["variant"], tier, "{base_model} {os} {tier}");
+                }
+            }
+
+            // Explicit opt-in with `auto` / absent `baseTier` falls back to the target's default tier.
+            let auto_opt_in = json!({
+                "plan": {
+                    "target": { "baseModel": base_model, "kernel": kernel },
+                    "config": { "advanced": { "qloraQuantizedBase": true, "baseTier": "auto" } }
+                }
+            });
+            assert_eq!(
+                admitted_runtime_variant(
+                    &JobType::LoraTrain,
+                    auto_opt_in.as_object().unwrap(),
+                    "",
+                    base_model,
+                )
+                .unwrap()
+                .as_deref(),
+                Some(default_tier),
+                "{base_model} opt-in auto"
+            );
+        }
+
+        // Unsupported target (SDXL): always stays on bf16 even if raw payload sets qloraQuantizedBase.
+        let sdxl = json!({
+            "plan": {
+                "target": { "baseModel": "sdxl", "kernel": "sdxl_lora" },
+                "config": { "advanced": { "qloraQuantizedBase": true, "baseTier": "q4" } }
+            }
+        });
+        assert_eq!(
+            admitted_runtime_variant(&JobType::LoraTrain, sdxl.as_object().unwrap(), "", "sdxl")
+                .unwrap()
+                .as_deref(),
+            Some("bf16")
+        );
+    }
+
     const REV_A: &str = "0123456789abcdef0123456789abcdef01234567";
     const REV_B: &str = "89abcdef0123456789abcdef0123456789abcdef";
 
@@ -1364,6 +2801,18 @@ mod tests {
     #[test]
     fn requested_runtime_variant_reads_request_data_only() {
         let payload = |value: Value| value.as_object().unwrap().clone();
+        assert_eq!(
+            requested_runtime_variant_typed(Some(" Q8 "), Some("bf16"), Some(4)),
+            Some("q8".to_owned())
+        );
+        assert_eq!(
+            requested_runtime_variant_typed(None, Some("nvfp4"), Some(8)),
+            Some("nvfp4".to_owned())
+        );
+        assert_eq!(
+            requested_runtime_variant_typed(None, None, Some(4)),
+            Some("q4".to_owned())
+        );
         assert_eq!(
             requested_runtime_variant(&payload(json!({"variant": "Q8"}))),
             Some("q8".to_owned())
@@ -1593,6 +3042,355 @@ mod tests {
             repos(closure["downloads"].as_array().unwrap()),
             ["m-a-p/YuE2-3B", "m-a-p/YuE2-Vae-legacy"]
         );
+    }
+
+    #[test]
+    fn portable_yue2_choice_matches_the_queued_decoder() {
+        let yue2 = builtin_yue2();
+        let selected = |decoder: Value| {
+            let payload = json!({"model":"yue2","yue2":{"decoder":decoder}});
+            selected_portable_model_artifact_closure(
+                &yue2,
+                "cpu",
+                "macos",
+                Some("bf16"),
+                payload.as_object().unwrap(),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            repos(selected(json!("legacy"))["downloads"].as_array().unwrap()),
+            ["m-a-p/YuE2-3B", "m-a-p/YuE2-Vae-legacy"]
+        );
+        assert_eq!(
+            repos(selected(json!("standard"))["downloads"].as_array().unwrap()),
+            ["m-a-p/YuE2-3B", "m-a-p/YuE2-Vae"]
+        );
+        let invalid = json!({"model":"yue2","yue2":{"decoder":"unknown"}});
+        assert!(selected_portable_model_artifact_closure(
+            &yue2,
+            "cpu",
+            "macos",
+            Some("bf16"),
+            invalid.as_object().unwrap(),
+        )
+        .is_err());
+    }
+
+    /// SW-6062, SW-7370: RefMod creation (single and batch) opens the H3 VAE encoder alone, so on
+    /// every platform its closure is the one catalog row of the model that supplies it — the H3
+    /// video VAE or the H3-Image VAE — as the primary; other jobs keep the tier.
+    #[test]
+    fn ref_mod_creation_selects_the_h3_vae_alone() {
+        use crate::contracts::JobType;
+        let manifest = crate::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+        for (source, files) in crate::refmod::REFMOD_ENCODER_SOURCES
+            .iter()
+            .zip(["vae/*", "vae_diffusers/*"])
+        {
+            let model_id = source.model_id;
+            let entry = manifest["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|model| model["id"] == model_id)
+                .unwrap();
+            let vae = crate::refmod::refmod_component_identity(entry, source.component_id).unwrap();
+            let payload = json!({"model": model_id});
+            let select = |job_type: &JobType, backend: &str, platform: &str| {
+                let options = PortableArtifactOptions::default().for_job(job_type, Some(model_id));
+                selected_portable_model_artifact_closure_resolved(
+                    entry,
+                    backend,
+                    platform,
+                    Some("q4"),
+                    payload.as_object().unwrap(),
+                    &options,
+                )
+                .unwrap()["downloads"]
+                    .as_array()
+                    .unwrap()
+                    .clone()
+            };
+            for job_type in [JobType::RefModCreate, JobType::RefModBatchCreate] {
+                for (backend, platform) in
+                    [("mlx", "macos"), ("candle", "linux"), ("candle", "windows")]
+                {
+                    let at = format!("{model_id} {platform}");
+                    let rows = select(&job_type, backend, platform);
+                    assert_eq!(rows.len(), 1, "{at}: {rows:?}");
+                    assert_eq!(rows[0]["componentId"], source.component_id, "{at}");
+                    assert_eq!(rows[0]["repo"], vae.repo.as_str(), "{at}");
+                    assert_eq!(rows[0]["revision"], vae.revision.as_str(), "{at}");
+                    assert_eq!(rows[0]["files"], json!([files]), "{at}");
+                    assert!(!is_co_requisite_download(&rows[0]), "{at}: the primary");
+                }
+            }
+            // Another job on the same entry keeps its runtime tier closure.
+            let generate = if source.component_id == "image_vae" {
+                JobType::ImageGenerate
+            } else {
+                JobType::VideoGenerate
+            };
+            assert_eq!(job_component_scope(&generate, model_id), None);
+            assert!(select(&generate, "candle", "linux").len() > 1, "{model_id}");
+        }
+        // No other model supplies the encoder.
+        assert_eq!(
+            job_component_scope(&JobType::RefModCreate, "krea_2_turbo"),
+            None
+        );
+    }
+
+    #[test]
+    fn ltx25_training_selects_the_packed_base_without_generation_companions() {
+        use crate::contracts::JobType;
+        let model_id = "ltx_2_5";
+        let manifest = crate::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+        let model = manifest["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == model_id)
+            .unwrap();
+        let select = |job_type: &JobType, base_model: &str, backend: &str, platform: &str| {
+            let payload =
+                json!({"plan":{"target":{"baseModel":base_model,"kernel":"ltx_mlx_lora"}}});
+            let options = PortableArtifactOptions::default().for_job(job_type, Some(model_id));
+            selected_portable_model_artifact_closure_resolved(
+                model,
+                backend,
+                platform,
+                Some("q4"),
+                payload.as_object().unwrap(),
+                &options,
+            )
+            .unwrap()["downloads"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        for (backend, platform, repo) in [
+            ("mlx", "macos", "SceneWorks/ltx-2.5-mlx"),
+            ("candle", "windows", "SceneWorks/ltx-2.5-candle"),
+            ("candle", "linux", "SceneWorks/ltx-2.5-candle"),
+        ] {
+            let rows = select(&JobType::LoraTrain, model_id, backend, platform);
+            assert_eq!(rows.len(), 1, "{platform}: {rows:?}");
+            assert_eq!(rows[0]["repo"], repo);
+            assert_eq!(rows[0]["files"], json!(["distilled/q4/*", "dev/q4/*"]));
+            assert!(!is_co_requisite_download(&rows[0]));
+        }
+        let generation = select(&JobType::VideoGenerate, model_id, "mlx", "macos");
+        assert!(generation
+            .iter()
+            .any(|row| row["files"] == json!(["enhancer/*"])));
+        assert_eq!(
+            select(&JobType::LoraTrain, "other_base", "mlx", "macos"),
+            generation,
+        );
+    }
+
+    #[test]
+    fn resolved_artifact_choices_do_not_reparse_authored_request_options() {
+        let yue2 = builtin_yue2();
+        let authored = json!({"model":"yue2","yue2":{"decoder":"standard"}});
+        let selected = selected_portable_model_artifact_closure_resolved(
+            &yue2,
+            "cpu",
+            "macos",
+            Some("bf16"),
+            authored.as_object().unwrap(),
+            &PortableArtifactOptions {
+                yue2_decoder: Some("legacy".to_owned()),
+                ..PortableArtifactOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            repos(selected["downloads"].as_array().unwrap()),
+            ["m-a-p/YuE2-3B", "m-a-p/YuE2-Vae-legacy"]
+        );
+
+        let manifest = crate::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+        let krea = manifest["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["id"] == "krea_2_turbo")
+            .unwrap();
+        let authored = json!({"model":"krea_2_turbo","advanced":{"convRot":false}});
+        let selected = selected_portable_model_artifact_closure_resolved(
+            krea,
+            "candle",
+            "linux",
+            None,
+            authored.as_object().unwrap(),
+            &PortableArtifactOptions {
+                conv_rot: true,
+                ..PortableArtifactOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(selected["downloads"][0]["variant"], "int8-convrot");
+    }
+
+    #[test]
+    fn portable_candle_krea_convrot_freezes_checkpoint_and_dense_base() {
+        let manifest = crate::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+        let model = manifest["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["id"] == "krea_2_turbo")
+            .unwrap();
+        let request = json!({"model":"krea_2_turbo","advanced":{"convRot":true}});
+        assert_eq!(
+            requested_runtime_variant(request.as_object().unwrap()),
+            None
+        );
+        let selected = selected_portable_model_artifact_closure(
+            model,
+            "candle",
+            "linux",
+            None,
+            request.as_object().unwrap(),
+        )
+        .unwrap();
+        let rows = selected["downloads"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["repo"], "SceneWorks/krea-2-turbo-int8-convrot");
+        assert_eq!(rows[0]["variant"], "int8-convrot");
+        assert!(!is_co_requisite_download(&rows[0]));
+        assert_eq!(rows[1]["repo"], "SceneWorks/krea-2-turbo-mlx");
+        assert_eq!(rows[1]["variant"], "bf16");
+        assert!(is_co_requisite_download(&rows[1]));
+        assert!(rows[1]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|file| file.as_str().unwrap().starts_with("bf16/")));
+
+        // SW-7184: a named top-level variant ranks first, so `q4` turns a `convRot: true` off.
+        let mut explicit_q4 = request.as_object().unwrap().clone();
+        explicit_q4.insert("variant".to_owned(), json!("q4"));
+        let selected = selected_portable_model_artifact_closure(
+            model,
+            "candle",
+            "windows",
+            Some("q4"),
+            &explicit_q4,
+        )
+        .unwrap();
+        assert_eq!(selected["downloads"][0]["variant"], "q4");
+        assert_eq!(selected["downloads"].as_array().unwrap().len(), 1);
+
+        // SW-7184: the variant `int8-convrot` alone selects ConvRot, priced with its bf16 base.
+        for convrot in [
+            json!({"model":"krea_2_turbo","variant":"int8-convrot"}),
+            json!({"model":"krea_2_turbo","variant":" INT8-ConvRot ","advanced":{"convRot":false}}),
+        ] {
+            let selected = selected_portable_model_artifact_closure(
+                model,
+                "candle",
+                "linux",
+                requested_runtime_variant(convrot.as_object().unwrap()).as_deref(),
+                convrot.as_object().unwrap(),
+            )
+            .unwrap();
+            let rows = selected["downloads"].as_array().unwrap();
+            assert_eq!(rows.len(), 2, "{convrot}");
+            assert_eq!(rows[0]["variant"], "int8-convrot", "{convrot}");
+            assert_eq!(rows[1]["repo"], "SceneWorks/krea-2-turbo-mlx", "{convrot}");
+            assert_eq!(rows[1]["variant"], "bf16", "{convrot}");
+            assert!(is_co_requisite_download(&rows[1]), "{convrot}");
+        }
+
+        let ordinary = json!({"model":"krea_2_turbo","advanced":{"convRot":false}});
+        let selected = selected_portable_model_artifact_closure(
+            model,
+            "candle",
+            "linux",
+            None,
+            ordinary.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(selected["downloads"][0]["variant"], "q8");
+        assert!(!selected["downloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["componentId"] == "krea_convrot_base"));
+
+        let selected = selected_portable_model_artifact_closure(
+            model,
+            "mlx",
+            "macos",
+            None,
+            request.as_object().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(selected["downloads"][0]["variant"], "q8");
+        assert!(!selected["downloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["componentId"] == "krea_convrot_base"));
+    }
+
+    #[test]
+    fn portable_candle_krea_w4a8_freezes_checkpoint_and_dense_base() {
+        let manifest = crate::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+        let model = manifest["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["id"] == "krea_2_turbo")
+            .unwrap();
+        for request in [
+            json!({"model":"krea_2_turbo","variant":"w4a8"}),
+            json!({"model":"krea_2_turbo","advanced":{"quantTier":" W4A8 "}}),
+        ] {
+            let requested = requested_runtime_variant(request.as_object().unwrap());
+            assert_eq!(requested.as_deref(), Some("w4a8"), "{request}");
+            for platform in ["windows", "linux"] {
+                let selected = selected_portable_model_artifact_closure(
+                    model,
+                    "candle",
+                    platform,
+                    requested.as_deref(),
+                    request.as_object().unwrap(),
+                )
+                .unwrap();
+                let rows = selected["downloads"].as_array().unwrap();
+                assert_eq!(rows.len(), 2, "{request} {platform}");
+                assert_eq!(rows[0]["repo"], "SceneWorks/krea-2-turbo-w4a8");
+                assert_eq!(rows[0]["variant"], "w4a8");
+                // `files: []` downloads the whole published repo (the transformer + its card).
+                assert_eq!(rows[0]["files"], json!([]));
+                assert!(!is_co_requisite_download(&rows[0]));
+                assert_eq!(rows[1]["repo"], "SceneWorks/krea-2-turbo-mlx");
+                assert_eq!(rows[1]["variant"], "bf16");
+                assert_eq!(rows[1]["componentId"], "krea_w4a8_base");
+                assert!(is_co_requisite_download(&rows[1]));
+            }
+        }
+        // macOS / MLX never selects the CUDA-only tier, so it never freezes its base either.
+        let request = json!({"model":"krea_2_turbo","variant":"w4a8"});
+        let selected = selected_portable_model_artifact_closure(
+            model,
+            "mlx",
+            "macos",
+            Some("w4a8"),
+            request.as_object().unwrap(),
+        )
+        .unwrap();
+        assert!(!selected["downloads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["componentId"] == "krea_w4a8_base"
+                || row["repo"] == "SceneWorks/krea-2-turbo-w4a8"));
     }
 
     #[test]

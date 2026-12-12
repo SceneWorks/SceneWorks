@@ -45,7 +45,8 @@ pub(crate) use crate::fit_gate::{resolve_offload, FitDecision};
 /// fit-gate treat this GPU as a 10 GB card, so a too-big model is rejected (and, once Phase 1 lands,
 /// offloaded) exactly as it would be on real small hardware. Unset / non-positive ⇒ use the real
 /// live free VRAM.
-pub(crate) const CUDA_VRAM_CAP_ENV: &str = "SCENEWORKS_CUDA_VRAM_CAP_GB";
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const CUDA_VRAM_CAP_ENV: &str = crate::admission::budget::CUDA_VRAM_CAP_ENV;
 
 /// Fixed transient/runtime headroom (GB) added on top of a per-tier MEASURED peak (`candle.vramGbByTier`)
 /// to cover allocator slack + activation spikes not captured by the steady peak. Not added on top of
@@ -169,6 +170,9 @@ pub(crate) enum KreaTurboFit {
         /// budget (`ladder_reserve_gb`, sc-22667) — what the lane quotes as its need.
         needed_gb: f64,
         selection: gen_core::MemorySelection,
+        /// What priced the resident rung: the measured manifest row inside the curve envelope, or
+        /// the cell's measured resident regime anchor scaled through the image law outside it.
+        basis: crate::memory_strategy::CandidateBasis,
         /// The selector's own admission figures (sc-22667, E7 telemetry).
         admitted: crate::candle_memory_strategy::AdmittedBudget,
     },

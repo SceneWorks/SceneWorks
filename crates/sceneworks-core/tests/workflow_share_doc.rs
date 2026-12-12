@@ -38,11 +38,12 @@ use sceneworks_core::workflow_png::{
     MAX_METADATA_BYTES, MAX_WORKFLOW_TEXT_BYTES, WORKFLOW_CHUNK_KEYWORD,
 };
 use sceneworks_core::workflow_share::{
-    build_workflow_share, is_path_shaped, parse_workflow_share, AdvancedDisposition, AdvancedShape,
-    WorkflowInput, WorkflowLora, WorkflowProducer, WorkflowShare, WorkflowUpscale,
-    ADVANCED_KEY_RULES, INPUT_KINDS, INPUT_KIND_SOURCE, OMITTED_FIELDS, OMITTED_LORAS, POSE_FIELDS,
-    PRODUCER_NAME, PRODUCER_URL, WORKFLOW_KINDS, WORKFLOW_KIND_IMAGE, WORKFLOW_SHARE_MARKER_KEY,
-    WORKFLOW_SHARE_MAX_BYTES, WORKFLOW_SHARE_SCHEMA_VERSION,
+    build_workflow_share, is_path_shaped, parse_workflow_share, AdvancedDisposition,
+    AdvancedKeySource, AdvancedShape, WorkflowInput, WorkflowLora, WorkflowProducer,
+    WorkflowRefMod, WorkflowShare, WorkflowUpscale, ADVANCED_KEY_RULES, INPUT_KINDS,
+    INPUT_KIND_SOURCE, OMITTED_FIELDS, OMITTED_LORAS, POSE_FIELDS, PRODUCER_NAME, PRODUCER_URL,
+    WORKFLOW_KINDS, WORKFLOW_KIND_IMAGE, WORKFLOW_SHARE_MARKER_KEY, WORKFLOW_SHARE_MAX_BYTES,
+    WORKFLOW_SHARE_SCHEMA_VERSION,
 };
 #[path = "common/workflow_registry.rs"]
 mod workflow_registry;
@@ -178,7 +179,7 @@ fn backticked(text: &str) -> BTreeSet<String> {
 /// The document counts things in prose ("These six fields"), and a count written by hand is a
 /// count that goes stale the first time the list under it changes.
 const NUMBER_WORDS: &[&str] = &[
-    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
 ];
 
 fn number_word(count: usize) -> &'static str {
@@ -371,6 +372,14 @@ fn fully_populated_envelope() -> WorkflowShare {
         // widest thing too. They carry the three keys the sc-15957 `parameters` trailer reads —
         // `steps`, `sampler` and `guidanceScale` — so the tests that render this fixture measure a
         // full settings line rather than a partial one.
+        // SW-6059: the video lane's RefMods, by content identity.
+        ref_mods: vec![WorkflowRefMod {
+            artifact_sha256: Some("ab".repeat(32)),
+            latent_sha256: Some("cd".repeat(32)),
+            strength: 0.5,
+            options: Some(json!({ "copies": 2 })),
+        }],
+        ref_mod_composition: Some(json!({ "retention": 0.7 })),
         advanced: json!({ "steps": 8, "sampler": "euler", "guidanceScale": 3.5 })
             .as_object()
             .cloned()
@@ -390,7 +399,12 @@ fn field_paths(value: &Value, prefix: &str, out: &mut BTreeSet<String>) {
                 } else {
                     format!("{prefix}.{key}")
                 };
-                if path == "advanced" || path == "omitted" {
+                // The RefMod options and composition are the engine's own types, documented as
+                // one field each (SW-6059), like `advanced`.
+                if matches!(
+                    path.as_str(),
+                    "advanced" | "omitted" | "refMods[].options" | "refModComposition"
+                ) {
                     out.insert(path);
                     continue;
                 }
@@ -542,12 +556,37 @@ fn the_doc_quotes_the_contract_constants() {
 // The allow-list
 // ---------------------------------------------------------------------------
 
+/// The live keys with this disposition. Retired keys (`AdvancedKeySource::Retired`) are listed
+/// in their own `advanced-retired` block, not as shared or withheld settings.
 fn rule_keys(disposition: AdvancedDisposition) -> BTreeSet<String> {
     ADVANCED_KEY_RULES
         .iter()
-        .filter(|rule| rule.disposition == disposition)
+        .filter(|rule| rule.disposition == disposition && rule.source != AdvancedKeySource::Retired)
         .map(|rule| rule.key.to_owned())
         .collect()
+}
+
+#[test]
+fn the_doc_lists_exactly_the_retired_advanced_keys() {
+    let retired: BTreeSet<String> = ADVANCED_KEY_RULES
+        .iter()
+        .filter(|rule| rule.source == AdvancedKeySource::Retired)
+        .inspect(|rule| {
+            assert_eq!(
+                rule.disposition,
+                AdvancedDisposition::Deny,
+                "retired key `{}` must be dropped on read, never shared",
+                rule.key
+            );
+        })
+        .map(|rule| rule.key.to_owned())
+        .collect();
+    assert_same_set(
+        &pinned_set(&doc(), "advanced-retired", 0),
+        &retired,
+        "advanced-retired",
+        "`ADVANCED_KEY_RULES` (retired)",
+    );
 }
 
 #[test]
@@ -974,6 +1013,8 @@ fn envelope_with_paths_everywhere() -> (WorkflowShare, BTreeMap<String, String>)
         advanced.insert(key.to_owned(), json!([value]));
     }
     advanced.insert("structuredPrompt".to_owned(), Value::Object(structured));
+    let nag_prompt = seed(&mut seeded, &mut slot, "advanced.nag.negativePrompt");
+    advanced.insert("nag".to_owned(), json!({"negativePrompt": nag_prompt}));
     // A control input, so `inputs[].controlMode` is a real slot rather than an absent one.
     advanced.insert("controlImage".to_owned(), json!("asset_control"));
     payload.insert("advanced".to_owned(), Value::Object(advanced));
@@ -1366,7 +1407,7 @@ fn the_settings_copy_does_not_overclaim_about_person_replacement() {
         "personTrackId": "track_9f3c1b2a",
         "replacementMode": "full_person_keep_outfit",
         "advanced": {
-            "motion": "static",
+            "transformerVariant": "distilled",
             "replacementModeLabel": "Full Person, Keep Outfit",
             "selectedPersonTrack": {
                 "name": "Sarah Whitfield",

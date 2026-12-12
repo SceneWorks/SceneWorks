@@ -36,12 +36,13 @@ const ACTION_KEYS = {
   ],
   useTraining: [
     "refreshTrainingDatasets", "loadTrainingDataset", "loadTrainingDatasetReadiness",
+    "loadTrainingDatasetReadinessProgress",
     "setTrainingDatasetItemQualityAck", "createTrainingDataset", "uploadTrainingDatasetItem",
     "updateTrainingDataset", "batchRenameTrainingDataset", "writeTrainingDatasetCaptionSidecars",
     "createTrainingDatasetCaptionJob", "createTrainingDatasetParquetImportJob", "createTrainingDatasetUpscaleJob",
     "createTrainingDatasetAnalysisJob", "createTrainingDatasetFaceAnalysisJob",
     "createTrainingDatasetSubjectMaskJob", "loadTrainingDatasetSubjectMasks",
-    "uploadTrainingDatasetSubjectMask",
+    "uploadTrainingDatasetSubjectMask", "removeTrainingDatasetSubjectMask", "removeLtxPreparedBundle",
     "smartCropTrainingDataset", "stripExifTrainingDataset", "createTrainingJob",
   ],
   // sc-11231 (F-037): enqueueTimelineGenerationApply is fed to useJobEvents, whose SSE

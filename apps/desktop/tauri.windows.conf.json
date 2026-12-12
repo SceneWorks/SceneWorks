@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "resources": {
+      "onnxruntime": "onnxruntime",
+      "ffmpeg": "ffmpeg",
+      "mlx": "mlx",
+      "binaries/msvc-runtime/*.dll": "./"
+    }
+  }
+}

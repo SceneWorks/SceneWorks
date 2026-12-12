@@ -6,6 +6,7 @@ import { irisFloorSummary, irisMemoryFloors, irisObjective, irisPreviousRuns } f
 import {
   irisCheckSummary,
   irisFloorSize,
+  irisTaskOptionInPlay,
   irisTrainingResourceIds,
   itemSidecarState,
   matchSidecarFiles,
@@ -109,10 +110,10 @@ describe("depth snapshot", () => {
     );
   });
 
-  it("needs no trigger word and validates micro-steps against the accumulation", () => {
+  it("needs no trigger word and passes micro-steps to portable Rust", () => {
     const all = configValidation(draftFor(irisDepthTarget()), { activeDataset: DATASET, selectedTarget: irisDepthTarget() });
     expect(all.map((entry) => entry.field)).not.toContain("triggerWord");
-    expect(errors(irisDepthTarget(), { steps: "320016" }).map((e) => e.field)).toContain("steps");
+    expect(errors(irisDepthTarget(), { steps: "320016" }).map((e) => e.field)).not.toContain("steps");
   });
 });
 
@@ -138,19 +139,34 @@ describe("restoration snapshot", () => {
     expect(lora.resumeFromJobId).toBe("job_0");
   });
 
+  // SW-7507. Mutation that reds this: `lora_init` back in play for every adapter (`!run.full`).
+  it("never sends lora_init with a LoKr adapter, which ignores it", () => {
+    const sent = snapshot(irisRestoreTarget(), { networkType: "lokr", irisTask: { lora_init: "kaiming" } });
+    expect(sent.config.advanced.iris_restore).not.toHaveProperty("lora_init");
+    expect(irisTaskOptionInPlay("restoration", "lora_init", { networkType: "lokr" })).toBe(false);
+    expect(irisTaskOptionInPlay("restoration", "lora_init", { networkType: "lora" })).toBe(true);
+  });
+
+  // SW-7507. Mutation that reds this: dropping the degradation spec's `refuse`.
+  it("refuses resize_back false, which the trainer refuses", () => {
+    expect(errors(irisRestoreTarget(), { irisTask: { degradation: '{"resize_back": false}' } }).map((e) => e.field)).toEqual([
+      "irisTask.degradation",
+    ]);
+    expect(errors(irisRestoreTarget(), { irisTask: { degradation: '{"resize_back": true}' } })).toEqual([]);
+  });
+
   it("drops ema_decay and refuses EMA weights once the EMA is off", () => {
     const patch = { irisTask: { ema_enabled: false, preview_weights: "ema" } };
     expect(snapshot(irisRestoreTarget(), patch).config.advanced.iris_restore).not.toHaveProperty("ema_decay");
     expect(errors(irisRestoreTarget(), patch).map((e) => e.field)).toContain("irisTask.preview_weights");
   });
 
-  it("requires step fields to be multiples of 2 × gradient accumulation", () => {
+  it("passes restoration step alignment to portable Rust", () => {
     expect(errors(irisRestoreTarget())).toEqual([]);
     const odd = errors(irisRestoreTarget(), { steps: "10001" });
-    expect(odd.map((e) => e.field)).toEqual(["steps"]);
-    expect(odd[0].message).toMatch(/2 × the gradient accumulation \(2\)/);
-    // accumulation 2 → multiples of 4: 10002 fails, 10000 passes.
-    expect(errors(irisRestoreTarget(), { gradientAccumulation: "2", steps: "10002" }).map((e) => e.field)).toEqual(["steps"]);
+    expect(odd.map((e) => e.field)).toEqual([]);
+    expect(snapshot(irisRestoreTarget(), { steps: "10001" }).config.steps).toBe(10001);
+    expect(errors(irisRestoreTarget(), { gradientAccumulation: "2", steps: "10002" }).map((e) => e.field)).toEqual([]);
     expect(errors(irisRestoreTarget(), { gradientAccumulation: "2" })).toEqual([]);
   });
 

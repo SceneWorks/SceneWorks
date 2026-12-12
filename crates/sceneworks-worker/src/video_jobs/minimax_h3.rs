@@ -1,13 +1,11 @@
 #[allow(unused_imports)]
 use super::prelude::*;
 #[cfg(native_lane)]
-use super::wan::{advanced_opt_f32, advanced_opt_u32, generate_video_using, VideoGenInput};
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use runtime_cuda as platform_runtime;
-#[cfg(target_os = "macos")]
-use runtime_macos as platform_runtime;
+use super::wan::{generate_video_using, resolved_video_f32, resolved_video_u32, VideoGenInput};
 #[cfg(native_lane)]
-use sceneworks_core::video_request::{classify_reference_set, ReferenceSetVerdict};
+pub(crate) use crate::ref_mod_conditioning::{
+    load_minimax_h3_ref_mods, minimax_h3_ref_mod_composition,
+};
 
 /// Catalog-only optional component staging shared by both native H3 routes. Never fetches.
 #[cfg(native_lane)]
@@ -29,34 +27,7 @@ pub(super) fn resolve_veda_predictor_offline(settings: &Settings) -> Option<Weig
 /// Opt-in validation observes the allocator's continuous high-water counters, including errors.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn record_cuda_proof_pool(job_id: &str, stage: &str) -> WorkerResult<()> {
-    let snapshot = runtime_cuda::media::candle_core::cuda_backend::proof_pool::snapshot(0)
-        .map_err(|error| WorkerError::Engine(format!("H3 CUDA proof pool: {error}")))?;
-    if let Some(pool) = snapshot {
-        let (free, total) =
-            runtime_cuda::media::candle_core::cuda::cudarc::driver::result::mem_get_info()
-                .map_err(|error| {
-                    WorkerError::Engine(format!("H3 CUDA device memory observation: {error}"))
-                })?;
-        let device_used_bytes = total.checked_sub(free).ok_or_else(|| {
-            WorkerError::Engine(
-                "H3 CUDA device memory observation returned free above total".into(),
-            )
-        })? as u64;
-        tracing::info!(
-            event = "h3_cuda_proof_pool_snapshot",
-            jobId = job_id,
-            stage,
-            logical_ordinal = pool.logical_ordinal,
-            cap_bytes = pool.cap_bytes,
-            device_used_bytes,
-            used_bytes = pool.used_bytes,
-            used_high_bytes = pool.used_high_bytes,
-            reserved_bytes = pool.reserved_bytes,
-            reserved_high_bytes = pool.reserved_high_bytes,
-            "observed the bounded CUDA allocator"
-        );
-    }
-    Ok(())
+    crate::inference_runtime::cuda::record_h3_proof_pool(job_id, stage)
 }
 
 // ---------------------------------------------------------------------------
@@ -70,19 +41,21 @@ pub(super) fn record_cuda_proof_pool(job_id: &str, stage: &str) -> WorkerResult<
 //
 //  1. **ONE engine id, TWO catalog entries.** `mlx-gen-minimax-h3` registers a single
 //     `MODEL_ID = "minimax_h3"`. `minimax_h3` and `minimax_h3_ref` are not two providers — they are
-//     two DiT *partition directories* of one provider (`MINIMAX_H3_PARTITIONS`, sc-19078), and the
-//     provider picks between them from the CONDITIONING, not from a request flag. sc-19508's own
-//     description said "the `transformer_ref` provider"; there is no such provider, and writing a
-//     second engine id would have produced an unknown-model load error.
+//     two DiT *partition directories* of one provider (`MINIMAX_H3_PARTITIONS`, sc-19078).
+//     sc-19508's own description said "the `transformer_ref` provider"; there is no such provider,
+//     and writing a second engine id would have produced an unknown-model load error.
 //
-//  2. **The partition is derived, so the SHAPE is the safety property.** Upstream's
-//     `MiniMaxH3Task::resolve(has_keyframes, has_references)` maps (false,false) ⇒ t2va
-//     (`transformer/`), (true,false) ⇒ fl2va (`transformer/`), (false,true) ⇒ ref2va
-//     (`transformer_ref/`), and refuses (true,true). The two checkpoints ship the SAME
-//     `config.json` and the SAME 638 tensor names — only the values differ — so a request routed at
-//     the wrong one RUNS, produces plausible video, and is wrong. That is why
-//     [`minimax_h3_validate_partition`] exists: it is the only thing standing between a catalog id
-//     and a silently-wrong checkpoint.
+//  2. **The checkpoint is STATED, never derived (SW-6060).** The two checkpoints ship the SAME
+//     `config.json` and the SAME 638 tensor names — only the values differ — so a request rendered
+//     on the wrong one RUNS, produces plausible video, and is wrong. SceneWorks therefore always
+//     sends `H3Extension::checkpoint` from the catalog entry ([`minimax_h3_catalog_checkpoint`]:
+//     `minimax_h3` → `Base`, `minimax_h3_ref` → `Reference`), and the engine's shared resolver
+//     (`gen_core_h3::h3_task::resolve_task`) honours it or refuses — never replaces it. Keyframes,
+//     guide clips (continuation), native references and RefMods compose in one packed sequence on
+//     either checkpoint; only native references on `Base` are refused. Which compositions each
+//     entry admits is the shared rule `sceneworks_core::options::h3_composition`, checked by
+//     [`minimax_h3_validate_partition`] before any media is decoded, and the recorded task is
+//     resolved by [`minimax_h3_task`] through the engine's own resolver.
 //
 //  3. **The load probes BOTH partitions**, so each entry DOWNLOADS both (sc-19573).
 //     `mlx-gen-minimax-h3::load` requires `{dit}/config.json` AND its sibling
@@ -106,6 +79,7 @@ pub(super) fn record_cuda_proof_pool(job_id: &str, stage: &str) -> WorkerResult<
 // components, and they live in a DIFFERENT repo from the rest of the shared floor:
 //
 //     <tier root>/{q4,q8}/{transformer,transformer_ref,text_encoder}/ <- SceneWorks/minimax-h3-mlx
+//                                       (off-Mac: SceneWorks/minimax-h3-candle, GGML blocks)
 //     <tier root>/bf16/{transformer,transformer_ref}/                 <- SceneWorks/minimax-h3-mlx
 //     <base root>/{tokenizer,vae,audio_vae,FL2VA/audio_vae}/          <- MiniMaxAI/MiniMax-H3 (coReq)
 //     <base root>/text_encoder/                                       <- MiniMaxAI (bf16 tier ONLY)
@@ -130,8 +104,16 @@ pub(super) const CANDLE_MINIMAX_H3_ADAPTER: &str = "candle_minimax_h3";
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 const CANDLE_MINIMAX_H3_REPO: &str = "MiniMaxAI/MiniMax-H3";
+/// The Candle-native q4/q8 tiers: the same `{q4,q8}/{transformer,transformer_ref,text_encoder}`
+/// layout as the MLX rehost, with every packed projection stored as GGML blocks (Q4_1 / Q8_0) so the
+/// load uses them as-is. Reading the MLX tiers here instead made the first render repack every
+/// projection (~130 GB) into the saved-quantization cache.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-const CANDLE_MINIMAX_H3_TIER_REPO: &str = "SceneWorks/minimax-h3-mlx";
+pub(super) const CANDLE_MINIMAX_H3_TIER_REPO: &str = "SceneWorks/minimax-h3-candle";
+/// The MLX rehost still serves the off-Mac **bf16** `transformer_ref` (`minimax_h3_ref`'s dense
+/// Ref2VA partition); there is no packed form to convert, and upstream ships no such directory.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+const CANDLE_MINIMAX_H3_BF16_TIER_REPO: &str = "SceneWorks/minimax-h3-mlx";
 
 /// The ONE registry id both catalog entries load. See fact 1 above — the partition split is a
 /// directory, not a provider.
@@ -169,11 +151,24 @@ pub(super) const MINIMAX_H3_TIER_DIR_ENV: &str = "SCENEWORKS_MLX_MINIMAX_H3_TIER
 #[cfg(target_os = "macos")]
 pub(super) const MINIMAX_H3_BASE_DIR_ENV: &str = "SCENEWORKS_MLX_MINIMAX_H3_BASE_DIR";
 
+/// The explicit engine checkpoint for a catalog MiniMax-H3 entry (SW-6060): `minimax_h3` is the
+/// base `transformer/`, `minimax_h3_ref` the reference `transformer_ref/`. The arms call it with
+/// the request's SEMANTIC model, which for an imported checkpoint is its declared partition's
+/// catalog id (`imported_minimax_h3_partition_request`), so an imported Ref2VA request is stated
+/// `Reference` too. Any other id stays `None`.
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_catalog_checkpoint(model: &str) -> Option<gen_core::H3Checkpoint> {
+    match model {
+        "minimax_h3" => Some(gen_core::H3Checkpoint::Base),
+        "minimax_h3_ref" => Some(gen_core::H3Checkpoint::Reference),
+        _ => None,
+    }
+}
+
 /// SceneWorks MiniMax-H3 model id → the gen-core registry id, or `None` outside the family.
 ///
-/// BOTH catalog ids resolve to the SAME engine id on purpose (fact 1). The partition they own is
-/// carried by the conditioning shape, validated by [`minimax_h3_validate_partition`], not by a
-/// second registry id.
+/// BOTH catalog ids resolve to the SAME engine id on purpose (fact 1). The checkpoint each owns is
+/// stated on the request ([`minimax_h3_catalog_checkpoint`]), not carried by a second registry id.
 ///
 /// Keyed off `sceneworks_core::video_request::is_minimax_h3_model` rather than a retyped id list so
 /// this cannot drift from the predicate every other MiniMax-H3 gate in the app already uses.
@@ -418,103 +413,50 @@ pub(super) fn resolve_minimax_h3_load(
 // bf16) rather than only for the packed one. That is the strictly larger check: the dense encoder
 // was previously never probed beyond `is_dir()`.
 
-/// Refuse a request whose CONDITIONING SHAPE does not match the catalog entry it was submitted
-/// against — the guard that keeps a job off the wrong checkpoint.
+/// Refuse a request whose COMPOSITION the entry's checkpoint cannot render — before any media is
+/// decoded or weight read.
 ///
-/// This is the sc-19508 acceptance criterion "a test that would FAIL if the wrong partition's
-/// provider id were resolved", expressed against the mechanism that actually exists. There is no
-/// second provider id to resolve wrongly (fact 1); the partition is chosen by
-/// `MiniMaxH3Task::resolve(has_keyframes, has_references)` inside the engine. So the way to land on
-/// the wrong 18.78 GB DiT is to send a shape that resolves to the other task — and because the two
-/// checkpoints are structurally identical, that produces a render rather than an error.
-///
-/// The rules, each mirroring an engine-side one:
-/// * `minimax_h3` (base, `transformer/`) takes keyframes and NO references. A reference of any kind
-///   would resolve ref2va and denoise on `transformer_ref/`.
-/// * `minimax_h3_ref` (`transformer_ref/`) takes references and NO keyframes.
-/// * Keyframes AND references together are refused upstream by `MiniMaxH3Task::resolve`; refused
-///   here too, so the user gets a SceneWorks-worded reason before anything loads.
-/// * An audio-only reference set is refused: an audio reference never reaches the reference
-///   conditioner (upstream `before_encoder.py` raises on `set(kinds) == {"audio"}`), so it would
-///   leave the visual stream unconditioned. sc-19574 lifted that rule into
-///   [`classify_reference_set`] so the API and the MCP tool refuse the identical shape — this is no
-///   longer the only layer holding the opinion, it is the last one.
+/// The rule is the shared `sceneworks_core::options::h3_composition::minimax_h3_composition_error` — the
+/// one the API's portable validator, both scheduler claim predicates and the MCP tool run — judged
+/// on this request at the frame count it renders. It mirrors the engine's own resolver
+/// (`gen_core_h3::h3_task::resolve_task` with the entry's explicit checkpoint): keyframes, guide
+/// clips, native references and RefMods compose on either checkpoint, native references are
+/// refused on `minimax_h3` (`Base`), an audio-only native set is refused (a RefMod does not stand
+/// in for the visual reference), and a continuation guide must be a length the engine keeps whole
+/// and leave frames to generate. A text-only or zero-strength-RefMod-only `minimax_h3_ref` request
+/// is a plain render on the reference checkpoint (zero-strength comparisons, SW-6060).
 ///
 /// Not a duplicate of the API's `reference_limit_error` (sc-17160): that bounds HOW MANY references
-/// each entry accepts (the base entry declares 0/0/0). This bounds the SHAPE, and it is the layer a
-/// job replayed from an older row or produced by any future non-HTTP path passes through.
+/// each entry accepts. This bounds the COMPOSITION, and it is the layer a job replayed from an older
+/// row or produced by any future non-HTTP path passes through. Imported checkpoints arrive here
+/// with their declared partition's catalog id (`imported_minimax_h3_partition_request`), and their
+/// claim keeps the audited shapes, so the same rule judges them.
 #[cfg(native_lane)]
 pub(super) fn minimax_h3_validate_partition(request: &VideoRequest) -> WorkerResult<()> {
-    let has_keyframes = request.source_asset_id.is_some() || request.last_frame_asset_id.is_some();
-    let image_refs = request.reference_asset_ids.len();
-    let clip_refs = request.source_clip_asset_ids.len();
-    let audio_refs = request.reference_audio_asset_ids.len();
-    let has_references = image_refs + clip_refs + audio_refs > 0;
+    match sceneworks_core::options::h3_composition::minimax_h3_composition_error(
+        &request.minimax_h3_composition(),
+    ) {
+        Some(message) => Err(WorkerError::InvalidPayload(message)),
+        None => Ok(()),
+    }
+}
 
-    if has_keyframes && has_references {
-        return Err(WorkerError::InvalidPayload(format!(
-            "{}: a request carries both keyframes and references, which are different MiniMax-H3 \
-             tasks on different checkpoints — first/last-frame conditioning pins a literal frame \
-             of the generated clip, references condition on unpositioned media. Send one or the \
-             other.",
-            request.model
-        )));
+/// An IMPORTED checkpoint's request (its declared partition's catalog id in `semantics`) is held
+/// to the audited shapes of that partition — the same rule its scheduler claim runs
+/// (`sceneworks_options::h3_composition::minimax_h3_imported_composition_error`). In particular a
+/// reference partition needs a CONTRIBUTING reference, so a zero-strength-only RefMod set is
+/// refused before any load instead of rendering a text-only request on the imported weights.
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_validate_imported_partition(semantics: &VideoRequest) -> WorkerResult<()> {
+    match sceneworks_core::options::h3_composition::minimax_h3_imported_composition_error(
+        &semantics.minimax_h3_composition(),
+    ) {
+        Some(message) => Err(WorkerError::InvalidPayload(format!(
+            "[checkpoint-plan:unsupported-operation] {}: {message}",
+            semantics.model
+        ))),
+        None => Ok(()),
     }
-    let is_reference_partition = request.model == "minimax_h3_ref";
-    if is_reference_partition {
-        // sc-19574: both refusals now come off the SHARED verdict
-        // (`sceneworks_core::video_request::classify_reference_set`) that the API's
-        // `validate_video_job` and the MCP tool's `reference` arm also read, so the three layers
-        // cannot drift back into disagreeing about which sets are legal. Only the wording is the
-        // worker's — an engine-side reason names the checkpoint, which a user-facing 400 should not.
-        match classify_reference_set(image_refs, clip_refs, audio_refs) {
-            ReferenceSetVerdict::Conditionable => {}
-            ReferenceSetVerdict::Empty => {
-                return Err(WorkerError::InvalidPayload(format!(
-                    "{}: reference-to-video requires at least one reference (referenceAssetIds, \
-                     sourceClipAssetIds or referenceAudioAssetIds). A request with none would \
-                     denoise on the base MiniMax-H3 checkpoint, which is not the one this model \
-                     loads.",
-                    request.model
-                )));
-            }
-            ReferenceSetVerdict::AudioOnly => {
-                return Err(WorkerError::InvalidPayload(format!(
-                    "{}: an audio-only reference set leaves the visual stream unconditioned — an \
-                     audio reference never reaches the reference conditioner, so at least one image \
-                     or video reference must accompany the audio.",
-                    request.model
-                )));
-            }
-        }
-        // 🔴 THE BLANKET VIDEO-REFERENCE REFUSAL IS GONE (sc-18650). It said "video references are
-        // not renderable in this build", and both of its successive premises are now discharged:
-        // sc-19721's pin bump made `Conditioning::ReferenceVideo { frames, fps, audio }` real and
-        // MiniMax-H3's descriptor advertise `ConditioningKind::ReferenceVideo`, and this story
-        // built the missing SceneWorks half — [`resolve_minimax_h3_clip_conditioning`] decodes a
-        // source clip into the frames, the rate they carry and the clip's own soundtrack.
-        //
-        // Nothing about the SHAPE of a clip-bearing set is refusable here: the caps are the API's
-        // (`reference_limit_error`) and the engine's (`Ref2VaReferences::new`), the audio-only and
-        // empty shapes are already decided by the shared verdict above, and everything else a clip
-        // can get wrong — too few frames to fill one conditioner group, an out-of-range aspect, an
-        // undecodable file — is knowable only from the ASSET. Those refusals therefore live in the
-        // decode, which runs before any weight is read; putting a placeholder for them here would
-        // be a second opinion with no evidence behind it.
-        //
-        // Still `ReferenceVideo` BY NAME and never downgraded to `Conditioning::VideoClip`: the
-        // engine deliberately does NOT advertise `VideoClip` (it has no in-context clip mechanism),
-        // so that substitution would be refused as `Unsupported` after the load — or, worse,
-        // silently accepted by some future provider as a completely different mechanism.
-    } else if has_references {
-        return Err(WorkerError::InvalidPayload(format!(
-            "{}: this MiniMax-H3 entry loads the base checkpoint, which has no reference \
-             conditioning. Submit reference-to-video against minimax_h3_ref, which loads the \
-             reference DiT partition.",
-            request.model
-        )));
-    }
-    Ok(())
 }
 
 /// Whether the linked MiniMax-H3 engine can serve this request NOW: a MiniMax-H3 id, an engine
@@ -601,12 +543,10 @@ pub(super) fn requested_h3_veda(
     steps: Option<u32>,
 ) -> WorkerResult<Option<gen_core::VedaRequest>> {
     use sceneworks_core::video_request::H3VedaBudget;
-    let parsed = sceneworks_core::video_request::requested_h3_veda(
-        &request.model,
-        &request.advanced,
-        steps.unwrap_or(50),
-    )
-    .map_err(WorkerError::InvalidPayload)?;
+    let parsed = request
+        .options()
+        .h3_veda_settings(&request.model, steps.unwrap_or(50))
+        .map_err(WorkerError::InvalidPayload)?;
     let budget = |value| match value {
         H3VedaBudget::Percent(p) => gen_core::VedaBudget::SparsityPercent(p),
         H3VedaBudget::KeyTiles(n) => gen_core::VedaBudget::KeyTiles(n),
@@ -664,14 +604,36 @@ pub(super) fn minimax_h3_sampling(
         // own DEFAULT_STEPS (50) and VIDEO_SIGMA_SHIFT (12.0), with the pre-existing `advanced`
         // overrides still honored.
         return Ok((
-            advanced_opt_u32(request, "steps"),
-            advanced_opt_f32(request, "schedulerShift"),
+            resolved_video_u32(request, "steps"),
+            resolved_video_f32(request, "schedulerShift"),
             None,
         ));
     };
     Ok((
-        advanced_opt_u32(request, "steps").or(Some(recipe.steps)),
-        advanced_opt_f32(request, "schedulerShift").or(Some(recipe.video_shift)),
+        request
+            .options()
+            .steps
+            .as_ref()
+            .filter(|bound| {
+                matches!(
+                    bound.origin,
+                    sceneworks_core::resolved_options::Origin::Authored { .. }
+                )
+            })
+            .and_then(|bound| u32::try_from(bound.value).ok())
+            .or(Some(recipe.steps)),
+        request
+            .options()
+            .scheduler_shift
+            .as_ref()
+            .filter(|bound| {
+                matches!(
+                    bound.origin,
+                    sceneworks_core::resolved_options::Origin::Authored { .. }
+                )
+            })
+            .map(|bound| bound.value as f32)
+            .or(Some(recipe.video_shift)),
         Some(recipe),
     ))
 }
@@ -731,11 +693,10 @@ pub(super) fn minimax_h3_raw_settings(
     // keeps an asset made today distinguishable from a pre-sc-26691 one (which has no key and was
     // rendered under the forced short edge, i.e. `diffusers`). The arms refused a malformed value
     // before this point, so the fallback below is never the recorded answer to a bad request.
-    let resize_mode = sceneworks_core::video_request::effective_reference_image_resize_mode(
-        sceneworks_core::video_request::requested_reference_image_resize_mode(&request.advanced)
-            .ok()
-            .flatten(),
-    );
+    let resize_mode = request
+        .options()
+        .reference_image_resize_mode()
+        .unwrap_or(sceneworks_core::video_request::ReferenceImageResizeMode::Match);
     raw.insert(
         sceneworks_core::video_request::REFERENCE_IMAGE_RESIZE_MODE_KEY.to_owned(),
         Value::String(resize_mode.as_str().to_owned()),
@@ -775,17 +736,86 @@ pub(super) fn minimax_h3_raw_settings(
     Value::Object(raw)
 }
 
+/// Record what the engine composed (SW-6060): the checkpoint it denoised on (`base` /
+/// `reference`) and whether the request stated it, the prompt presentation, the effective RefMod
+/// and guide counts, and a continuation's source clip, guide length, soundtrack and the frames the
+/// engine trimmed from the output — so history, sidecars and replay say which checkpoint ran and
+/// why the clip is shorter than the requested duration.
+#[cfg(native_lane)]
+pub(super) fn record_minimax_h3_composition(
+    raw: &mut Value,
+    resolution: &gen_core_h3::h3_task::H3TaskResolution,
+    continuation: Option<&MinimaxH3ContinuationRecord>,
+) {
+    let Value::Object(raw) = raw else {
+        return;
+    };
+    raw.insert(
+        "minimaxH3Checkpoint".to_owned(),
+        Value::String(minimax_h3_checkpoint_name(resolution.checkpoint).to_owned()),
+    );
+    raw.insert(
+        "minimaxH3CheckpointExplicit".to_owned(),
+        Value::Bool(resolution.explicit),
+    );
+    raw.insert(
+        "minimaxH3Presentation".to_owned(),
+        Value::String(
+            match resolution.presentation {
+                gen_core_h3::h3_task::H3Presentation::Text => "text",
+                gen_core_h3::h3_task::H3Presentation::GroundedKeyframes => "keyframes",
+                gen_core_h3::h3_task::H3Presentation::References => "references",
+            }
+            .to_owned(),
+        ),
+    );
+    raw.insert(
+        "minimaxH3EffectiveRefMods".to_owned(),
+        json!(resolution.shape.refmods),
+    );
+    raw.insert(
+        "minimaxH3GuideClips".to_owned(),
+        json!(resolution.shape.guides),
+    );
+    if let Some(record) = continuation {
+        raw.insert(
+            "minimaxH3Continuation".to_owned(),
+            json!({
+                "sourceClipAssetId": record.source_clip_asset_id,
+                "guideFrames": record.guide_frames,
+                "soundtrack": record.soundtrack,
+                "trimOverlap": record.trim_overlap,
+                "trimmedHeadFrames": record.trimmed_head_frames,
+                "trimmedTailFrames": record.trimmed_tail_frames,
+            }),
+        );
+    }
+}
+
 /// `advanced.referenceImageResizeMode` mapped onto the engine's own enum (sc-26691), or `None` when
 /// the request named none (gen-core then resolves `match`). Parsed and REFUSED here, like the short
 /// edge beside it, so a typo costs a payload parse rather than a 53 GB text-encoder load.
 #[cfg(native_lane)]
 pub(super) fn minimax_h3_reference_image_resize_mode(
-    advanced: &sceneworks_core::contracts::JsonObject,
+    options: &sceneworks_core::video_request::VideoOptions,
 ) -> WorkerResult<Option<gen_core::ReferenceImageResizeMode>> {
     use sceneworks_core::video_request::ReferenceImageResizeMode as Requested;
-    let requested = sceneworks_core::video_request::requested_reference_image_resize_mode(advanced)
+    if !options
+        .reference_image_resize_mode
+        .as_ref()
+        .is_some_and(|mode| {
+            matches!(
+                mode.origin,
+                sceneworks_core::resolved_options::Origin::Authored { .. }
+            )
+        })
+    {
+        return Ok(None);
+    }
+    let requested = options
+        .reference_image_resize_mode()
         .map_err(WorkerError::InvalidPayload)?;
-    Ok(requested.map(|mode| match mode {
+    Ok(Some(match requested {
         Requested::Match => gen_core::ReferenceImageResizeMode::Match,
         Requested::Max => gen_core::ReferenceImageResizeMode::Max,
         Requested::Diffusers => gen_core::ReferenceImageResizeMode::Diffusers,
@@ -1258,35 +1288,388 @@ pub(super) async fn minimax_h3_load_reference_frames(
     .map_err(|error| task_join_error("reference clip frame decode task", error))?
 }
 
-/// The engine task a resolved conditioning list denoises as — the SceneWorks-side mirror of
-/// `MiniMaxH3Task::resolve`, derived from the SAME input the engine derives it from (the
-/// conditioning itself, not the mode string or the model id).
+/// The engine task a resolved conditioning list denoises as on `checkpoint` — resolved by the
+/// engine's OWN resolver (`gen_core_h3::h3_task::conditioning_task`, which both engines'
+/// `generate` call), from the SAME input the engine resolves it from: the conditioning itself and
+/// the explicit catalog checkpoint (`None` only for an imported checkpoint, which the engine
+/// derives). A zero-strength RefMod injects nothing and so does not count.
 ///
-/// Reading the conditioning rather than the request is what makes this honest: if the assembly
-/// below ever drops a reference or a keyframe, the recorded task changes with it instead of
-/// continuing to claim what the payload asked for.
+/// Reading the conditioning rather than the request is what makes the record honest: if the
+/// assembly ever dropped a reference, keyframe or guide, the recorded task and checkpoint would
+/// change with it instead of continuing to claim what the payload asked for. A composition the
+/// engine would refuse (native references on `Base`) is refused here, before any weight is read.
 #[cfg(native_lane)]
-pub(super) fn minimax_h3_task(conditioning: &[Conditioning]) -> &'static str {
-    let has_keyframes = conditioning
-        .iter()
-        .any(|c| matches!(c, Conditioning::Keyframe { .. }));
-    // 🔴 `ReferenceVideo` belongs in this list and was missing from it while the variant could not
-    // be built (sc-18650). A clip-only Ref2VA request would otherwise have recorded `t2va` in
-    // `rawSettings` for a render that denoised on `transformer_ref/` — the one number in the record
-    // whose whole job is to say which checkpoint ran.
-    let has_references = conditioning.iter().any(|c| {
-        matches!(
-            c,
-            Conditioning::Reference { .. }
-                | Conditioning::ReferenceVideo { .. }
-                | Conditioning::ReferenceAudio { .. }
-        )
-    });
-    match (has_keyframes, has_references) {
-        (true, _) => "fl2va",
-        (false, true) => "ref2va",
-        (false, false) => "t2va",
+pub(super) fn minimax_h3_task(
+    conditioning: &[Conditioning],
+    composition: Option<&gen_core::refmod::RefModComposition>,
+    checkpoint: Option<gen_core::H3Checkpoint>,
+) -> WorkerResult<gen_core_h3::h3_task::H3TaskResolution> {
+    gen_core_h3::h3_task::conditioning_task(conditioning, composition, checkpoint)
+        .map_err(|error| WorkerError::InvalidPayload(error.to_string()))
+}
+
+/// The recorded name of a resolved task (`t2va` / `fl2va` / `ref2va`).
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_task_name(task: gen_core_h3::h3_task::H3Task) -> &'static str {
+    match task {
+        gen_core_h3::h3_task::H3Task::T2va => "t2va",
+        gen_core_h3::h3_task::H3Task::Fl2va => "fl2va",
+        gen_core_h3::h3_task::H3Task::Ref2va => "ref2va",
     }
+}
+
+/// The recorded name of a checkpoint (`base` / `reference`) — the same spelling
+/// `sceneworks_core::options::h3_composition::minimax_h3_catalog_checkpoint_name` uses.
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_checkpoint_name(checkpoint: gen_core::H3Checkpoint) -> &'static str {
+    match checkpoint {
+        gen_core::H3Checkpoint::Base => "base",
+        gen_core::H3Checkpoint::Reference => "reference",
+    }
+}
+
+/// What a clip continuation (SW-6060) resolved to, for the record: the source clip, how many of its
+/// frames guide the render, whether its soundtrack rode along, and the frames trimmed from the
+/// output's head (video and audio together, by the engine).
+#[cfg(native_lane)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct MinimaxH3ContinuationRecord {
+    pub(super) source_clip_asset_id: String,
+    pub(super) guide_frames: usize,
+    pub(super) soundtrack: bool,
+    pub(super) trim_overlap: bool,
+    pub(super) trimmed_head_frames: usize,
+    pub(super) trimmed_tail_frames: usize,
+}
+
+/// Check every guide clip in `conditioning` against the engine's own guide arithmetic
+/// (`gen_core_h3::h3_task::plan_guides` + `output_trim`, which both engines run) at the render's
+/// frame count, so a guide the engine would refuse — out of range, longer than the clip, a trim
+/// that leaves nothing, an audio-only guide asked to trim, a soundtrack at the wrong rate — is a
+/// typed payload error before any weight is read. Returns the resolved output trim.
+#[cfg(native_lane)]
+pub(super) fn validate_minimax_h3_guides(
+    conditioning: &[Conditioning],
+    frames: u32,
+) -> Result<gen_core_h3::h3_task::OutputTrim, String> {
+    let num_frames = usize::try_from(frames).unwrap_or(usize::MAX);
+    let guides = gen_core_h3::h3_task::request_guides(conditioning);
+    let plans = gen_core_h3::h3_task::plan_guides(&guides, num_frames)
+        .map_err(|error| format!("MiniMax-H3 continuation: {error}"))?;
+    gen_core_h3::h3_task::output_trim(&plans, num_frames)
+        .map_err(|error| format!("MiniMax-H3 continuation: {error}"))
+}
+
+/// The guide clip a continuation conditions on (SW-6060): the source clip's last `anchor_frames`
+/// frames (resampled to H3's 24 fps and bounded like a reference clip) and the soundtrack over
+/// the same span (32 kHz stereo, the audio VAE's own rate — the engine has no resampler), anchored
+/// at frame 0 — upstream `MiniMaxH3AddGuide`, the shape the engine documents for "continuing a
+/// clip". `trim_overlap` asks the engine to drop those guided frames and their audio from the
+/// output, so the asset is the continuation alone and follows the source without a repeat.
+///
+/// Pure (decoded media in, conditioning out) so the anchor and frame selection are testable
+/// without ffmpeg. Fewer frames than requested is REFUSED, never cropped: the engine would keep a
+/// shorter `17k + 5` prefix and silently weaken the motion context the caller chose.
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_guide_clip(
+    model: &str,
+    source_clip_asset_id: &str,
+    mut frames: Vec<Image>,
+    audio: Option<gen_core::AudioTrack>,
+    continuation: sceneworks_core::options::h3_composition::MinimaxH3Continuation,
+) -> WorkerResult<Conditioning> {
+    let anchor = usize::try_from(continuation.anchor_frames).unwrap_or(usize::MAX);
+    if frames.len() < anchor {
+        return Err(WorkerError::InvalidPayload(format!(
+            "{model}: source clip {source_clip_asset_id} has {} frames at 24 fps, fewer than the \
+             {anchor} the continuation guide keeps. Lower advanced.motionAnchorFrames or continue a \
+             longer clip.",
+            frames.len()
+        )));
+    }
+    let tail = frames.split_off(frames.len() - anchor);
+    Ok(Conditioning::GuideClip {
+        frames: tail,
+        audio: audio.filter(|track| !track.samples.is_empty()),
+        frame_idx: 0,
+        trim_overlap: continuation.trim_overlap,
+    })
+}
+
+/// Decode `request.source_clip_asset_id`'s tail into the continuation guide clip, or `None` when
+/// the request is not a continuation. See [`minimax_h3_decode_guide_clip`] for the passes; all of
+/// them go through the shared lifecycle-owning ffmpeg runners (heartbeat, cancellation, deadline)
+/// and one scratch directory that is removed on every exit, refusals included.
+#[cfg(native_lane)]
+pub(super) async fn resolve_minimax_h3_continuation(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &VideoRequest,
+    project_path: &Path,
+) -> WorkerResult<Option<Conditioning>> {
+    if request.mode != "extend_clip" {
+        return Ok(None);
+    }
+    let continuation = request
+        .minimax_h3_continuation()
+        .map_err(|error| WorkerError::InvalidPayload(format!("{}: {error}", request.model)))?;
+    let asset_id = request.source_clip_asset_id.as_deref().ok_or_else(|| {
+        WorkerError::InvalidPayload(format!(
+            "{}: extend_clip needs sourceClipAssetId (the clip to continue).",
+            request.model
+        ))
+    })?;
+    let asset_id = minimax_h3_clip_asset_id(&request.model, asset_id)?;
+    let clip_path =
+        super::ltx::resolve_clip_media_path(settings, &request.project_id, asset_id, project_path)?;
+    let work_dir = std::env::temp_dir().join(format!(
+        "sw-minimax-h3-guide-{}",
+        safe_download_dir(&job.id)
+    ));
+    let _ = tokio::fs::remove_dir_all(&work_dir).await;
+    tokio::fs::create_dir_all(&work_dir).await?;
+    let decoded = minimax_h3_decode_guide_clip(
+        api,
+        settings,
+        job,
+        &request.model,
+        asset_id,
+        &clip_path,
+        &work_dir,
+        continuation,
+    )
+    .await;
+    let _ = tokio::fs::remove_dir_all(&work_dir).await;
+    let guide = decoded?;
+    // SW-6060 review: the engine cover-crops a guide onto the canvas, so a source whose aspect
+    // differs from the render would silently reframe at the seam. Refused here, from the decoded
+    // frames, before any weight is read.
+    if let Conditioning::GuideClip { frames, .. } = &guide {
+        if let Some(first) = frames.first() {
+            if let Some(message) =
+                sceneworks_core::options::h3_composition::minimax_h3_guide_aspect_error(
+                    &request.model,
+                    first.width,
+                    first.height,
+                    request.width,
+                    request.height,
+                )
+            {
+                return Err(WorkerError::InvalidPayload(message));
+            }
+        }
+    }
+    Ok(Some(guide))
+}
+
+/// The end of a clip's VIDEO stream, in seconds on the input's own timeline (the one `-ss` seeks
+/// on), from a stream-copied `framecrc` listing of its packets: `max(pts + duration)` across
+/// packets, in the listing's `#tb` time base. A packet with no duration is given the median
+/// spacing of the packet timestamps. `None` when no packet carries a usable timestamp.
+///
+/// Read from the video stream itself, never from the container's duration: a container written
+/// without one (a streamed Matroska/WebM) has none to seek from, and one whose AUDIO outlasts its
+/// video reports the audio's end, which would put the guide in a stretch with no picture.
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_video_end_seconds(framecrc: &str) -> Option<f64> {
+    let mut time_base: Option<(f64, f64)> = None;
+    let mut packets: Vec<(i64, i64)> = Vec::new();
+    for line in framecrc.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("#tb ") {
+            // `#tb 0: 1/12800`
+            let fraction = rest.split(':').nth(1)?.trim();
+            let (num, den) = fraction.split_once('/')?;
+            time_base = Some((num.trim().parse().ok()?, den.trim().parse().ok()?));
+            continue;
+        }
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split(',').map(str::trim).collect();
+        if fields.len() < 4 {
+            continue;
+        }
+        let (Ok(pts), Ok(duration)) = (fields[2].parse::<i64>(), fields[3].parse::<i64>()) else {
+            continue;
+        };
+        if pts == i64::MIN {
+            continue;
+        }
+        packets.push((pts, duration));
+    }
+    let (num, den) = time_base?;
+    if den == 0.0 || packets.is_empty() {
+        return None;
+    }
+    let mut stamps: Vec<i64> = packets.iter().map(|(pts, _)| *pts).collect();
+    stamps.sort_unstable();
+    stamps.dedup();
+    let mut gaps: Vec<i64> = stamps
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .filter(|g| *g > 0)
+        .collect();
+    gaps.sort_unstable();
+    let median_gap = gaps.get(gaps.len() / 2).copied();
+    let end = packets
+        .iter()
+        .filter_map(|(pts, duration)| {
+            let duration = if *duration > 0 {
+                Some(*duration)
+            } else {
+                median_gap
+            }?;
+            pts.checked_add(duration)
+        })
+        .max()?;
+    let seconds = end as f64 * num / den;
+    (seconds.is_finite() && seconds > 0.0).then_some(seconds)
+}
+
+/// Decode a continuation's guide: the last `anchor_frames` frames of the source clip at H3's 24 fps
+/// and the soundtrack over EXACTLY the time those frames cover.
+///
+/// 1. **Where the picture ends** — a stream-copy `framecrc` pass over the video packets (no
+///    decode, so a long clip costs only its packet listing): [`minimax_h3_video_end_seconds`].
+///    Refused with an actionable error when no video timestamp can be read.
+/// 2. **The picture tail** — an input seek to one second before the guide span, then the
+///    reference-clip filter (`fps=24`, the canvas-bounded scale). Only that stretch is decoded and
+///    written; the last `anchor_frames` frames are kept, so the guide ends on the clip's last frame
+///    whatever the source rate (CFR, NTSC 30000/1001, VFR).
+/// 3. **The soundtrack**, only when the source has an audio stream — the SAME time range the guide
+///    frames cover, `[video_end - anchor/24, video_end)`, seeked on the input timeline, resampled
+///    to the audio VAE's 32 kHz stereo, padded at the start (`first_pts=0`, an audio stream that
+///    begins late) and at the end (`apad`, audio that stops early) and cut to the span, so every
+///    guide has exactly `anchor/24 · 32000` samples per channel aligned to its pictures. Audio
+///    that outlasts the video is never reached.
+#[cfg(native_lane)]
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn minimax_h3_decode_guide_clip(
+    api: &ApiClient,
+    settings: &Settings,
+    job: &JobSnapshot,
+    model: &str,
+    asset_id: &str,
+    clip_path: &Path,
+    work_dir: &Path,
+    continuation: sceneworks_core::options::h3_composition::MinimaxH3Continuation,
+) -> WorkerResult<Conditioning> {
+    let fps = f64::from(MINIMAX_H3_REFERENCE_CLIP_FPS);
+    let span_seconds = f64::from(continuation.anchor_frames) / fps;
+    let clip = clip_path.display().to_string();
+
+    let packets = work_dir.join("video_packets.crc");
+    let ctx = FfmpegContext::new(api, settings, &job.id, CANCEL_MESSAGE);
+    run_ffmpeg(
+        vec![
+            "ffmpeg".to_owned(),
+            "-nostdin".to_owned(),
+            "-y".to_owned(),
+            "-i".to_owned(),
+            clip.clone(),
+            "-map".to_owned(),
+            "0:v:0".to_owned(),
+            "-c".to_owned(),
+            "copy".to_owned(),
+            "-f".to_owned(),
+            "framecrc".to_owned(),
+            packets.display().to_string(),
+        ],
+        Some(ctx),
+    )
+    .await?;
+    let listing = tokio::fs::read_to_string(&packets).await?;
+    let video_end = minimax_h3_video_end_seconds(&listing).ok_or_else(|| {
+        WorkerError::InvalidPayload(format!(
+            "{model}: cannot tell where the picture of source clip {asset_id} ends (its video \
+             stream carries no readable timestamps), so its last frames cannot be found. Re-export \
+             or remux the clip (for example to MP4) and continue that."
+        ))
+    })?;
+
+    let pattern = work_dir.join("guide_%05d.png");
+    let seek = (video_end - span_seconds - 1.0).max(0.0);
+    let ctx = FfmpegContext::new(api, settings, &job.id, CANCEL_MESSAGE);
+    let capture = crate::media_jobs::run_ffmpeg_with_stderr(
+        vec![
+            "ffmpeg".to_owned(),
+            "-nostdin".to_owned(),
+            "-y".to_owned(),
+            "-ss".to_owned(),
+            format!("{seek:.6}"),
+            "-i".to_owned(),
+            clip.clone(),
+            "-map".to_owned(),
+            "0:v:0".to_owned(),
+            "-vf".to_owned(),
+            minimax_h3_reference_clip_filter(
+                MINIMAX_H3_REFERENCE_CLIP_FPS,
+                MINIMAX_H3_CANVAS_SHORT_EDGE,
+                MINIMAX_H3_CANVAS_MAX_PIXELS,
+            ),
+            "-start_number".to_owned(),
+            "0".to_owned(),
+            pattern.display().to_string(),
+        ],
+        Some(ctx),
+        |pipe| {
+            sceneworks_core::media_process::read_stderr_lines(
+                pipe,
+                MinimaxH3InputStreams::default(),
+                MinimaxH3InputStreams::read_line,
+            )
+        },
+    )
+    .await?;
+    let frames = minimax_h3_load_reference_frames(work_dir.to_path_buf()).await?;
+
+    let audio = if capture.data.audio {
+        let wav = work_dir.join("guide_audio.wav");
+        let audio_start = (video_end - span_seconds).max(0.0);
+        let ctx = FfmpegContext::new(api, settings, &job.id, CANCEL_MESSAGE);
+        run_ffmpeg(
+            vec![
+                "ffmpeg".to_owned(),
+                "-nostdin".to_owned(),
+                "-y".to_owned(),
+                "-ss".to_owned(),
+                format!("{audio_start:.6}"),
+                "-i".to_owned(),
+                clip,
+                "-map".to_owned(),
+                "0:a:0".to_owned(),
+                "-vn".to_owned(),
+                "-af".to_owned(),
+                format!(
+                    "aresample={MINIMAX_H3_AUDIO_SAMPLE_RATE}:first_pts=0,apad,\
+                     atrim=end_sample={}",
+                    minimax_h3_guide_audio_samples(continuation.anchor_frames)
+                ),
+                "-ac".to_owned(),
+                MINIMAX_H3_REFERENCE_AUDIO_CHANNELS.to_string(),
+                "-c:a".to_owned(),
+                "pcm_s16le".to_owned(),
+                wav.display().to_string(),
+            ],
+            Some(ctx),
+        )
+        .await?;
+        Some(crate::audio_jobs::read_wav_pcm16(&wav)?)
+    } else {
+        None
+    };
+    minimax_h3_guide_clip(model, asset_id, frames, audio, continuation)
+}
+
+/// The samples per channel a guide's soundtrack carries: exactly the time its frames cover at the
+/// audio VAE's rate (`anchor / 24 · 32000`, rounded).
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_guide_audio_samples(anchor_frames: u32) -> u64 {
+    (u64::from(anchor_frames) * u64::from(MINIMAX_H3_AUDIO_SAMPLE_RATE)
+        + u64::from(MINIMAX_H3_REFERENCE_CLIP_FPS) / 2)
+        / u64::from(MINIMAX_H3_REFERENCE_CLIP_FPS)
 }
 
 /// Build the MiniMax-H3 conditioning from the (already loaded) media — the PURE shape decision.
@@ -1417,16 +1800,31 @@ pub(super) async fn resolve_minimax_h3_conditioning(
             project_path,
         )
     };
-    let first_frame = request.source_asset_id.as_deref().map(load).transpose()?;
+    let load_frame = |asset_id: &str| {
+        crate::image_jobs::fit_engine_image(
+            load(asset_id)?,
+            request.width,
+            request.height,
+            &request.fit_mode,
+        )
+    };
+    let first_frame = request
+        .source_asset_id
+        .as_deref()
+        .map(load_frame)
+        .transpose()?;
     let last_frame = request
         .last_frame_asset_id
         .as_deref()
-        .map(load)
+        .map(load_frame)
         .transpose()?;
     let mut reference_images = Vec::with_capacity(request.reference_asset_ids.len());
     for asset_id in &request.reference_asset_ids {
         reference_images.push(load(asset_id)?);
     }
+    // SW-6056: saved RefMods are local reads and validation only, so a missing or corrupt one is
+    // refused before any clip or soundtrack is decoded.
+    let ref_mods = load_minimax_h3_ref_mods(&settings.data_dir, Some(project_path), request)?;
     // The still references are cheap, local reads and the audio references are one short ffmpeg
     // transcode each; a clip is a whole PNG sequence. So the clips are resolved LAST — a payload
     // that names a missing reference image or an undecodable soundtrack is refused before a single
@@ -1437,7 +1835,9 @@ pub(super) async fn resolve_minimax_h3_conditioning(
     let reference_clips =
         resolve_minimax_h3_clip_conditioning(api, settings, job, request, project_path, frames)
             .await?;
-    let conditioning = minimax_h3_conditioning(
+    // SW-6060: a continuation's guide clip (the source clip's tail and soundtrack).
+    let guide = resolve_minimax_h3_continuation(api, settings, job, request, project_path).await?;
+    let mut conditioning = minimax_h3_conditioning(
         frames,
         first_frame,
         last_frame,
@@ -1445,8 +1845,62 @@ pub(super) async fn resolve_minimax_h3_conditioning(
         reference_clips,
         reference_audio,
     );
+    compose_minimax_h3_conditioning(&mut conditioning, guide, ref_mods);
     validate_minimax_h3_keyframes(&conditioning, frames).map_err(WorkerError::InvalidPayload)?;
+    validate_minimax_h3_guides(&conditioning, frames).map_err(WorkerError::InvalidPayload)?;
     Ok(conditioning)
+}
+
+/// Place a continuation guide and the RefMods in the packed order the engine composes them in
+/// (upstream `PackedLayout`): `keyframe/guide condition rows | native references | RefMods`. The
+/// guide goes right after the keyframes; saved RefMods follow every native reference (SW-6056).
+#[cfg(native_lane)]
+pub(super) fn compose_minimax_h3_conditioning(
+    conditioning: &mut Vec<Conditioning>,
+    guide: Option<Conditioning>,
+    ref_mods: Vec<Conditioning>,
+) {
+    if let Some(guide) = guide {
+        let after_keyframes = conditioning
+            .iter()
+            .take_while(|c| matches!(c, Conditioning::Keyframe { .. }))
+            .count();
+        conditioning.insert(after_keyframes, guide);
+    }
+    conditioning.extend(ref_mods);
+}
+
+/// The continuation record for a request's resolved conditioning, or `None` when it carries no
+/// guide clip.
+#[cfg(native_lane)]
+pub(super) fn minimax_h3_continuation_record(
+    request: &VideoRequest,
+    conditioning: &[Conditioning],
+    frames: u32,
+) -> WorkerResult<Option<MinimaxH3ContinuationRecord>> {
+    let Some((guide_frames, soundtrack, trim_overlap)) =
+        conditioning.iter().find_map(|c| match c {
+            Conditioning::GuideClip {
+                frames,
+                audio,
+                trim_overlap,
+                ..
+            } => Some((frames.len(), audio.is_some(), *trim_overlap)),
+            _ => None,
+        })
+    else {
+        return Ok(None);
+    };
+    let trim =
+        validate_minimax_h3_guides(conditioning, frames).map_err(WorkerError::InvalidPayload)?;
+    Ok(Some(MinimaxH3ContinuationRecord {
+        source_clip_asset_id: request.source_clip_asset_id.clone().unwrap_or_default(),
+        guide_frames,
+        soundtrack,
+        trim_overlap,
+        trimmed_head_frames: trim.head,
+        trimmed_tail_frames: trim.tail,
+    }))
 }
 
 /// Real MLX MiniMax-H3 generation (epic 17137 / sc-19508): build the [`VideoGenInput`] and run the
@@ -1525,6 +1979,9 @@ pub(super) async fn generate_minimax_h3_using(
     // Shape before media: a request aimed at the wrong DiT partition must be refused before it
     // costs an asset decode, and long before it costs a 53 GB text-encoder load.
     minimax_h3_validate_partition(semantics)?;
+    if imported.is_some() {
+        minimax_h3_validate_imported_partition(semantics)?;
+    }
     let (steps, scheduler_shift, turbo) = minimax_h3_sampling(semantics)?;
     let veda = requested_h3_veda(semantics, steps)?;
     // Resolved ONCE and passed to both the conditioning resolve and the engine input: a reference
@@ -1543,16 +2000,28 @@ pub(super) async fn generate_minimax_h3_using(
             (load, tier)
         }
     };
-    let task = minimax_h3_task(&conditioning);
+    // SW-6060: the task and checkpoint the engine will resolve, from the conditioning and the
+    // entry's explicit checkpoint — refused here, before any weight is read, if the engine would.
+    // SW-6059: the request-level RefMod composition, parsed from this job's payload and handed to
+    // the engine unchanged; the task resolver counts RefMod blocks under it.
+    let ref_mod_composition = minimax_h3_ref_mod_composition(semantics)?;
+    let resolution = minimax_h3_task(
+        &conditioning,
+        ref_mod_composition.as_ref(),
+        minimax_h3_catalog_checkpoint(&semantics.model),
+    )?;
+    let task = minimax_h3_task_name(resolution.task);
+    let continuation = minimax_h3_continuation_record(semantics, &conditioning, frames)?;
     // The turbo recipe (sc-18726) is resolved BEFORE the adapters so a contradictory pair of
     // accelerators is refused by name rather than after a LoRA file has been opened and classified.
     // sc-23402. Parsed (and RANGE-REFUSED) here rather than left to the engine's own `validate` so a
     // typo costs a payload parse instead of a 53 GB text-encoder load. The engine still refuses it
     // independently — this is the earlier of two gates, not a replacement for it.
-    let reference_image_short_edge =
-        sceneworks_core::video_request::requested_reference_image_short_edge(&request.advanced)
-            .map_err(WorkerError::InvalidPayload)?;
-    let reference_image_resize_mode = minimax_h3_reference_image_resize_mode(&request.advanced)?;
+    let reference_image_short_edge = request
+        .options()
+        .requested_reference_image_short_edge()
+        .map_err(WorkerError::InvalidPayload)?;
+    let reference_image_resize_mode = minimax_h3_reference_image_resize_mode(request.options())?;
     let adapters = resolve_minimax_h3_adapters(settings, semantics)?;
     let mut raw_settings = minimax_h3_raw_settings(
         request,
@@ -1566,6 +2035,7 @@ pub(super) async fn generate_minimax_h3_using(
     if let Some(dit) = imported.as_ref() {
         record_imported_minimax_h3_identity(&mut raw_settings, dit, shared_tier);
     }
+    record_minimax_h3_composition(&mut raw_settings, &resolution, continuation.as_ref());
     let input = VideoGenInput {
         imported_h3_identity: imported.as_ref().map(imported_h3_load_identity),
         imported_h3_authority: imported.as_ref().map(|dit| dit.load_authority.clone()),
@@ -1615,6 +2085,8 @@ pub(super) async fn generate_minimax_h3_using(
         seed: resolve_video_seed(request) as u64,
         reference_image_short_edge,
         reference_image_resize_mode,
+        h3_checkpoint: minimax_h3_catalog_checkpoint(&semantics.model),
+        h3_ref_mod_composition: ref_mod_composition,
         ..VideoGenInput::default()
     };
     let decoded = generate_video_using(
@@ -1622,7 +2094,7 @@ pub(super) async fn generate_minimax_h3_using(
         settings,
         job,
         backend,
-        &request.advanced,
+        (request.options(), &request.portable_aux),
         input,
         load_generator,
     )
@@ -1634,7 +2106,7 @@ pub(super) async fn generate_minimax_h3_using(
 /// manifest default is q4; non-positive values explicitly select the dense upstream bf16 route.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn candle_minimax_h3_tier(request: &VideoRequest) -> (&'static str, Option<Quant>) {
-    match crate::payload::tier_for_bits(request.quant_bits(), "q4") {
+    match crate::payload::tier_for_bits(request.resolved_quant_bits(), "q4") {
         "bf16" => ("bf16", None),
         "q4" => ("q4", Some(Quant::Q4)),
         _ => ("q8", Some(Quant::Q8)),
@@ -1685,8 +2157,13 @@ pub(super) fn resolve_candle_minimax_h3_load(
     let (tier, quant) = candle_minimax_h3_tier(request);
     let root = candle_minimax_h3_snapshot_dir(settings, CANDLE_MINIMAX_H3_REPO)?;
     let is_reference = request.model == "minimax_h3_ref";
+    let tier_repo = if quant.is_some() {
+        CANDLE_MINIMAX_H3_TIER_REPO
+    } else {
+        CANDLE_MINIMAX_H3_BF16_TIER_REPO
+    };
     let tier_root = (quant.is_some() || is_reference)
-        .then(|| candle_minimax_h3_snapshot_dir(settings, CANDLE_MINIMAX_H3_TIER_REPO))
+        .then(|| candle_minimax_h3_snapshot_dir(settings, tier_repo))
         .transpose()?
         .map(|root| root.join(tier));
     let dit_dir = match (tier_root.as_deref(), is_reference, quant.is_some()) {
@@ -1774,6 +2251,9 @@ pub(super) async fn generate_candle_minimax_h3_using(
         .transpose()?;
     let semantics = partition.as_ref().unwrap_or(request);
     minimax_h3_validate_partition(semantics)?;
+    if imported.is_some() {
+        minimax_h3_validate_imported_partition(semantics)?;
+    }
     let (steps, scheduler_shift, turbo) = minimax_h3_sampling(semantics)?;
     let veda = requested_h3_veda(semantics, steps)?;
     let frames = video_frame_count(&semantics.model, semantics.raw_frame_count());
@@ -1783,10 +2263,11 @@ pub(super) async fn generate_candle_minimax_h3_using(
     // sc-23402. Parsed (and RANGE-REFUSED) here rather than left to the engine's own `validate` so a
     // typo costs a payload parse instead of a 53 GB text-encoder load. The engine still refuses it
     // independently — this is the earlier of two gates, not a replacement for it.
-    let reference_image_short_edge =
-        sceneworks_core::video_request::requested_reference_image_short_edge(&request.advanced)
-            .map_err(WorkerError::InvalidPayload)?;
-    let reference_image_resize_mode = minimax_h3_reference_image_resize_mode(&request.advanced)?;
+    let reference_image_short_edge = request
+        .options()
+        .requested_reference_image_short_edge()
+        .map_err(WorkerError::InvalidPayload)?;
+    let reference_image_resize_mode = minimax_h3_reference_image_resize_mode(request.options())?;
     let adapters = resolve_minimax_h3_adapters(settings, semantics)?;
     let (load, shared_tier) = match imported.as_ref() {
         Some(dit) => resolve_candle_imported_minimax_h3_load(settings, request, dit)?,
@@ -1799,7 +2280,18 @@ pub(super) async fn generate_candle_minimax_h3_using(
     // Both stock and imported H3 provider handles contain only source metadata and a device
     // context. The shared request selector runs before conditioning/DiT/VAE tensors materialize.
     // The historical 124-frame catalog peak cannot price a different request or streamed plan.
-    let task = minimax_h3_task(&conditioning);
+    // SW-6060: the task and checkpoint the engine will resolve, from the conditioning and the
+    // entry's explicit checkpoint — refused here, before any weight is read, if the engine would.
+    // SW-6059: the request-level RefMod composition, parsed from this job's payload and handed to
+    // the engine unchanged; the task resolver counts RefMod blocks under it.
+    let ref_mod_composition = minimax_h3_ref_mod_composition(semantics)?;
+    let resolution = minimax_h3_task(
+        &conditioning,
+        ref_mod_composition.as_ref(),
+        minimax_h3_catalog_checkpoint(&semantics.model),
+    )?;
+    let task = minimax_h3_task_name(resolution.task);
+    let continuation = minimax_h3_continuation_record(semantics, &conditioning, frames)?;
     let mut raw_settings = minimax_h3_raw_settings(
         request,
         load.tier,
@@ -1818,6 +2310,7 @@ pub(super) async fn generate_candle_minimax_h3_using(
     if let Some(dit) = imported.as_ref() {
         record_imported_minimax_h3_identity(&mut raw_settings, dit, shared_tier);
     }
+    record_minimax_h3_composition(&mut raw_settings, &resolution, continuation.as_ref());
     let input = VideoGenInput {
         imported_h3_identity: imported.as_ref().map(imported_h3_load_identity),
         imported_h3_authority: imported.as_ref().map(|dit| dit.load_authority.clone()),
@@ -1846,6 +2339,8 @@ pub(super) async fn generate_candle_minimax_h3_using(
         seed: resolve_video_seed(request) as u64,
         reference_image_short_edge,
         reference_image_resize_mode,
+        h3_checkpoint: minimax_h3_catalog_checkpoint(&semantics.model),
+        h3_ref_mod_composition: ref_mod_composition,
         offload_policy: OffloadPolicy::Sequential,
         ..VideoGenInput::default()
     };
@@ -1854,7 +2349,7 @@ pub(super) async fn generate_candle_minimax_h3_using(
         settings,
         job,
         backend,
-        &request.advanced,
+        (request.options(), &request.portable_aux),
         input,
         load_generator,
     )
@@ -1920,7 +2415,7 @@ fn imported_h3_load_identity(dit: &ImportedMiniMaxH3Dit) -> Value {
         "assembly": dit.assembly,
         "sourceFiles": dit._pins.iter().map(|pin| json!({
             "path": pin.loader_path(),
-            "sha256": sceneworks_core::hashing::hex(pin.content_sha256()),
+            "sha256": sceneworks_core::hashing::hex(&pin.content_or_identity_digest()),
         })).collect::<Vec<_>>(),
     })
 }
@@ -1959,43 +2454,118 @@ pub(super) fn h3_preparation_checkpoint(cancel: &gen_core::CancelFlag) -> std::i
 
 /// CPU preparation is cooperative, not an abortable GPU operation. The blocking closure owns
 /// every source/derivative lease; even an abandoned async owner cannot release a reader's leases.
+/// Supervised via the shared [`crate::stream_supervision::StreamSupervisor`] (`SW-7062` / `LANE-4`)
+/// with bounded teardown (`CANCEL_JOIN_GRACE` + `abort()` + `CANCEL_JOIN_ABANDON`) when cancel or
+/// shutdown arrives while preparation is blocked in filesystem I/O.
 #[cfg(native_lane)]
 pub(super) async fn supervise_h3_preparation<R, P, F>(
     cancel: gen_core::CancelFlag,
     task: tokio::task::JoinHandle<WorkerResult<R>>,
     poll_period: Duration,
-    mut poll: P,
+    poll: P,
 ) -> WorkerResult<R>
 where
     R: Send + 'static,
-    P: FnMut() -> F,
-    F: std::future::Future<Output = WorkerResult<bool>>,
+    P: FnMut() -> F + Send,
+    F: std::future::Future<Output = WorkerResult<bool>> + Send,
 {
-    let mut guard = CancelJoinGuard::new(cancel.clone(), task);
-    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + poll_period, poll_period);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        tokio::select! {
-            result = &mut *guard.handle_mut() => {
-                guard.disarm();
-                return result.map_err(|error| task_join_error("H3 checkpoint preparation", error))?;
-            }
-            _ = tick.tick() => {
-                match poll().await {
-                    Ok(false) => {}
-                    Ok(true) => {
-                        cancel.cancel();
-                        guard.cancel_and_join().await;
-                        return Err(WorkerError::Canceled(H3_PREPARATION_CANCELED.into()));
-                    }
-                    Err(error) => {
-                        guard.cancel_and_join().await;
-                        return Err(error);
-                    }
+    supervise_h3_preparation_with_deadlines(
+        cancel,
+        task,
+        poll_period,
+        crate::progress::CANCEL_JOIN_GRACE,
+        crate::progress::CANCEL_JOIN_ABANDON,
+        poll,
+    )
+    .await
+}
+
+#[cfg(native_lane)]
+pub(super) async fn supervise_h3_preparation_with_deadlines<R, P, F>(
+    cancel: gen_core::CancelFlag,
+    task: tokio::task::JoinHandle<WorkerResult<R>>,
+    poll_period: Duration,
+    join_grace: Duration,
+    join_abandon: Duration,
+    poll: P,
+) -> WorkerResult<R>
+where
+    R: Send + 'static,
+    P: FnMut() -> F + Send,
+    F: std::future::Future<Output = WorkerResult<bool>> + Send,
+{
+    struct H3PrepControl<P> {
+        poll: P,
+        first_tick: bool,
+        canceled_by_poll: bool,
+    }
+
+    impl<P, F> crate::stream_supervision::StreamControl for H3PrepControl<P>
+    where
+        P: FnMut() -> F + Send,
+        F: std::future::Future<Output = WorkerResult<bool>> + Send,
+    {
+        fn heartbeat(
+            &mut self,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = WorkerResult<()>> + Send + '_>>
+        {
+            Box::pin(async move {
+                if self.first_tick {
+                    self.first_tick = false;
+                    return Ok(());
                 }
-            }
+                if (self.poll)().await? {
+                    self.canceled_by_poll = true;
+                }
+                Ok(())
+            })
+        }
+
+        fn cancel_requested(
+            &mut self,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + '_>> {
+            let requested = self.canceled_by_poll;
+            Box::pin(async move { requested })
         }
     }
+
+    let mut supervisor =
+        crate::stream_supervision::StreamSupervisor::new(cancel, task, poll_period, None)
+            .with_error_join_deadlines(join_grace, join_abandon);
+    let mut control = H3PrepControl {
+        poll,
+        first_tick: true,
+        canceled_by_poll: false,
+    };
+    let handling: WorkerResult<()> = async {
+        loop {
+            match supervisor
+                .next_with_control::<(), _>(None, &mut control)
+                .await?
+            {
+                crate::stream_supervision::StreamSignal::Finished => break,
+                crate::stream_supervision::StreamSignal::CancelRequested => {
+                    return Err(WorkerError::Canceled(H3_PREPARATION_CANCELED.into()));
+                }
+                crate::stream_supervision::StreamSignal::ProgressTick
+                | crate::stream_supervision::StreamSignal::Event(()) => {}
+            }
+        }
+        Ok(())
+    }
+    .await;
+    let crate::stream_supervision::StreamFinishOutcome {
+        joined, handling, ..
+    } = supervisor.finish_with_output(handling).await;
+    if let Err(error) = handling {
+        if let Some(Ok(Err(fatal @ WorkerError::ProcessPoisoned(_)))) = joined {
+            return Err(fatal);
+        }
+        return Err(error);
+    }
+    joined
+        .expect("happy path awaits H3 checkpoint preparation task to completion")
+        .map_err(|error| task_join_error("H3 checkpoint preparation", error))?
 }
 
 #[cfg(native_lane)]
@@ -2143,16 +2713,45 @@ fn resolve_imported_minimax_h3_dit_with_check(
         ));
     }
     let entry = &request.model_manifest_entry;
-    let store =
-        sceneworks_core::checkpoint_plan_store::CheckpointPlanStore::open(&settings.data_dir);
-    let source_lease = store
-        .lease_source(&checkpoint_id)
-        .map_err(|e| refuse("source-in-use", e.to_string()))?;
-    let resolved = store
-        .resolve_with_check(&checkpoint_id, check)
-        .map_err(|e| WorkerError::InvalidPayload(e.to_string()))?;
-    let assembly = sceneworks_core::minimax_h3_import::verify_entry_assembly(entry, &resolved.plan)
-        .map_err(|reason| refuse("ambiguous-component", reason))?;
+    // A portable binding carries the API's trusted semantic plan and exact layer bytes in a
+    // private attempt lease. Its original checkpoint id may embed a root id from another host,
+    // so resolving it against this worker's plan store would reject identical registered bytes.
+    // Unbound jobs retain the local store lease and its existing source-drift checks.
+    let (resolved, source_lease, plan_store) = if let Some(verified) =
+        &settings.verified_plan_layers
+    {
+        (
+            verified
+                .resolve_checkpoint(&checkpoint_id, check)
+                .map_err(|e| WorkerError::InvalidPayload(e.to_string()))?,
+            None,
+            None,
+        )
+    } else {
+        let store =
+            sceneworks_core::checkpoint_plan_store::CheckpointPlanStore::open(&settings.data_dir);
+        let source_lease = store
+            .lease_source(&checkpoint_id)
+            .map_err(|e| refuse("source-in-use", e.to_string()))?;
+        let resolved = store
+            .resolve_with_check(&checkpoint_id, check)
+            .map_err(|e| WorkerError::InvalidPayload(e.to_string()))?;
+        (resolved, Some(source_lease), Some(store))
+    };
+    // The stamped plan id belongs to the API host's physical import. The portable guard already
+    // bound this server-owned entry to the semantic plan and exact layer bytes, and the worker's
+    // reconstructed plan deliberately has a local synthetic id. Omit only that physical id from
+    // the existing H3 verifier; it still checks the semantic digest, immutable declaration,
+    // assembly/partition, and pruning against the verified plan and source inventory.
+    let mut portable_entry = entry.clone();
+    if settings.verified_plan_layers.is_some() {
+        if let Some(Value::Object(import_plan)) = portable_entry.get_mut("importPlan") {
+            import_plan.remove("planId");
+        }
+    }
+    let assembly =
+        sceneworks_core::minimax_h3_import::verify_entry_assembly(&portable_entry, &resolved.plan)
+            .map_err(|reason| refuse("ambiguous-component", reason))?;
     let pins = resolved
         .layers
         .iter()
@@ -2160,19 +2759,34 @@ fn resolve_imported_minimax_h3_dit_with_check(
             // Native-main late consumer delta: the plan layer pins through the typed checked
             // pin, so a cancelled acquisition stops inside a bounded read and the native layer's
             // actual acquisition work reaches the active preparation span verbatim.
-            let pin = gen_core::PinnedWeightsFile::pin_with_progress(
-                &layer.path,
-                || match check() {
-                    Ok(()) => Ok(()),
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                        Err(gen_core::Error::Canceled)
-                    }
-                    Err(error) => Err(gen_core::Error::Io(error)),
-                },
-                |progress| {
-                    sceneworks_core::minimax_h3_load::observe_artifact_seal_progress(progress)
-                },
-            )
+            let checked = || match check() {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                    Err(gen_core::Error::Canceled)
+                }
+                Err(error) => Err(gen_core::Error::Io(error)),
+            };
+            let observe = |progress: &gen_core::runtime::ArtifactSealProgress| {
+                sceneworks_core::minimax_h3_load::observe_artifact_seal_progress(progress)
+            };
+            // The import already hashed this layer and the store still trusts its stamp: carry
+            // that proof into the seal rather than reading the whole source a second time. The
+            // attestation is redeemed only while the file is still the entry it was bound to;
+            // otherwise this is the ordinary reading pin.
+            let attestation = plan_store
+                .as_ref()
+                .and_then(|store| store.attest_resolved_layer(&resolved, layer));
+            let pin = match &attestation {
+                Some(attestation) => gen_core::PinnedWeightsFile::pin_attested_with_progress(
+                    &layer.path,
+                    attestation,
+                    checked,
+                    observe,
+                ),
+                None => {
+                    gen_core::PinnedWeightsFile::pin_with_progress(&layer.path, checked, observe)
+                }
+            }
             .map_err(|e| match e {
                 gen_core::Error::Canceled => {
                     refuse("source-acquisition", H3_PREPARATION_CANCELED.to_owned())
@@ -2184,10 +2798,12 @@ fn resolve_imported_minimax_h3_dit_with_check(
                 .source
                 .content_digest()
                 .map_err(|e| refuse("source-drift", e.to_string()))?;
+            let pin_sha = pin
+                .require_content_sha256()
+                .map_err(|e| refuse("source-drift", e.to_string()))?;
             if expected.len() != 64
                 || !(0..32).all(|i| {
-                    u8::from_str_radix(&expected[2 * i..2 * i + 2], 16).ok()
-                        == Some(pin.content_sha256()[i])
+                    u8::from_str_radix(&expected[2 * i..2 * i + 2], 16).ok() == Some(pin_sha[i])
                 })
             {
                 return Err(refuse(
@@ -2361,7 +2977,8 @@ fn resolve_imported_minimax_h3_dit_with_check(
                 })?;
                 let actual = format!(
                     "sha256:{}",
-                    sceneworks_core::hashing::hex(pin.content_sha256())
+                    pin.require_content_sha256_hex()
+                        .map_err(|e| refuse("source-drift", e.to_string()))?
                 );
                 if file.sha256.as_deref() != Some(actual.as_str()) {
                     return Err(refuse(
@@ -2381,14 +2998,33 @@ fn resolve_imported_minimax_h3_dit_with_check(
         directory.clone(),
         planned,
     )
-    .map_err(|e| refuse("source-drift", e))?
-    .with_leases(source_lease, derivative);
+    .map_err(|e| refuse("source-drift", e))?;
+    let load_authority = if let Some(verified) = &settings.verified_plan_layers {
+        load_authority.with_portable_lease(verified.lease(), derivative)
+    } else {
+        load_authority.with_leases(
+            source_lease.expect("unbound H3 import holds its local source lease"),
+            derivative,
+        )
+    };
     check().map_err(|error| refuse("source-acquisition", error.to_string()))?;
     Ok(ImportedMiniMaxH3Dit {
         load_authority,
         normalization_cache_outcome,
         semantic_digest: resolved.plan.semantic_digest().ok(),
-        plan_id: resolved.plan.plan_id.clone(),
+        // Report the server-owned import id, not the synthetic worker reconstruction id. The
+        // semantic digest remains the cross-host byte/plan identity used for admission.
+        plan_id: if settings.verified_plan_layers.is_some() {
+            entry
+                .get("importPlan")
+                .and_then(Value::as_object)
+                .and_then(|plan| plan.get("planId"))
+                .and_then(Value::as_str)
+                .unwrap_or(&resolved.plan.plan_id)
+                .to_owned()
+        } else {
+            resolved.plan.plan_id.clone()
+        },
         checkpoint_id,
         transformer_dir: directory,
         partition: assembly.partition,
@@ -2455,7 +3091,9 @@ fn verify_imported_h3_pruning_directory_with_check(
 /// frame lattice, sampling defaults, resident tier order). The imported request itself is what
 /// every identity-bearing record is written from.
 #[cfg(native_lane)]
-fn imported_minimax_h3_partition_request(request: &VideoRequest) -> WorkerResult<VideoRequest> {
+pub(super) fn imported_minimax_h3_partition_request(
+    request: &VideoRequest,
+) -> WorkerResult<VideoRequest> {
     let mut partition = request.clone();
     partition.model = sceneworks_core::minimax_h3_import::entry_partition_model(
         &request.model_manifest_entry,
@@ -2517,7 +3155,7 @@ const IMPORTED_MINIMAX_H3_TIER: &str = "imported";
 /// Validate shared components with the pinned provider's parsers before provider loading.
 #[cfg(native_lane)]
 fn validate_imported_minimax_h3_shared(root: &Path, encoder: &Path) -> WorkerResult<()> {
-    use platform_runtime::providers::minimax_h3 as engine;
+    use crate::inference_runtime::memory_helpers::minimax_h3 as engine;
     let refuse = |reason: String| {
         WorkerError::InvalidPayload(format!("[checkpoint-plan:incompatible-component] {reason}"))
     };
@@ -2673,10 +3311,18 @@ fn resolve_imported_h3_components(
     let dit_config: Value =
         serde_json::from_slice(&std::fs::read(dit.transformer_dir.join("config.json"))?)
             .map_err(|error| refuse(format!("bound transformer config: {error}")))?;
-    if let Some(value) = request.advanced.get("mlxQuantize") {
-        let bits = crate::payload::quant_int(value).ok_or_else(|| {
-            refuse("explicit mlxQuantize must name the bound shared component precision".into())
-        })?;
+    if let Some(bits) = request
+        .options()
+        .mlx_quantize
+        .as_ref()
+        .filter(|bound| {
+            matches!(
+                bound.origin,
+                sceneworks_core::resolved_options::Origin::Authored { .. }
+            )
+        })
+        .and_then(|bound| bound.value)
+    {
         let explicit = crate::payload::tier_for_bits(Some(bits), "q4");
         if explicit != tier {
             return Err(refuse(format!("explicit {explicit} shared precision differs from the imported checkpoint's bound {tier} closure; no component substitution is permitted")));

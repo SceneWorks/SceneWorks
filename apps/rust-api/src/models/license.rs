@@ -189,11 +189,20 @@ pub(super) fn license_acknowledgment_index_for_selected(
         if !model_requires_license_acknowledgment(model) {
             continue;
         }
+        // A download row that declares its own `license` is a component under different terms
+        // (SW-7203: the Apache-2.0 block drafts shipped with the gated MiniMax prompt expander), so
+        // this entry's acknowledgment does not govern its repo. Conditional components are not
+        // exempt: they carry a `license` of their own and stay gated.
         let downloads = model
             .get("downloads")
             .and_then(Value::as_array)
             .into_iter()
-            .flatten();
+            .flatten()
+            .filter(|row| {
+                !row.get("license")
+                    .and_then(Value::as_str)
+                    .is_some_and(|license| !license.trim().is_empty())
+            });
         for row in downloads.chain(conditional) {
             let Some(key) = row
                 .get("repo")
@@ -206,6 +215,133 @@ pub(super) fn license_acknowledgment_index_for_selected(
         }
     }
     index
+}
+
+#[cfg(test)]
+mod license_index_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// SW-7203: a download row that declares its own `license` is outside the entry's acknowledgment.
+    /// The Apache-2.0 block drafts ride along with the MiniMax prompt expander, and a repo-keyed
+    /// request for one must not demand MiniMax's terms; a row without its own `license` stays gated.
+    #[test]
+    fn a_row_with_its_own_license_is_not_governed_by_the_entry_acknowledgment() {
+        let models = vec![json!({
+            "id": "gated_entry",
+            "requiresLicenseAcknowledgment": true,
+            "downloads": [
+                {"provider": "huggingface", "repo": "Vendor/Gated", "files": ["a"]},
+                {"provider": "huggingface", "repo": "SceneWorks/draft", "coRequisite": true,
+                 "required": "soft", "license": "Apache-2.0", "files": ["b"]}
+            ],
+            "conditionalComponents": [
+                {"componentId": "cover", "repo": "Vendor/Cover", "license": "CC-BY-NC-4.0"}
+            ]
+        })];
+        let index = license_acknowledgment_index_for(&models);
+        assert!(index.contains_key("vendor/gated"));
+        assert!(index.contains_key("vendor/cover"));
+        assert!(!index.contains_key("sceneworks/draft"));
+    }
+}
+
+/// SW-7100 (E23): MiniMax-H3-Image is gated at RUN as well as at install. Its weights are fetched
+/// only through the acknowledgment gate, but a cache populated by another route (a shared HF cache,
+/// a copied data directory) would otherwise render with no acceptance on record, and the
+/// MiniMax-H3-Image agreement binds whoever uses the model (§I.9). Scoped to that family so no
+/// other model's existing run behaviour changes; the acceptance is the same terms-bound server
+/// record the download gate writes.
+pub(crate) async fn ensure_run_license_acknowledged(
+    state: &AppState,
+    entry: &JsonObject,
+) -> Result<(), ApiError> {
+    // SW-7102: the prompt expander is under the same agreement and is gated the same way.
+    if !matches!(
+        entry.get("family").and_then(Value::as_str),
+        Some(
+            sceneworks_core::model_family::MINIMAX_H3_IMAGE
+                | sceneworks_core::model_family::MINIMAX_H3_IMAGE_PE
+        )
+    ) {
+        return Ok(());
+    }
+    let entry = Value::Object(entry.clone());
+    if !model_requires_license_acknowledgment(&entry)
+        || crate::yue2_jobs::current_license_acknowledgment(state, &entry)
+            .await?
+            .is_some()
+    {
+        return Ok(());
+    }
+    let model_id = entry.get("id").and_then(Value::as_str).unwrap_or_default();
+    Err(ApiError {
+        status: StatusCode::FORBIDDEN,
+        detail: format!(
+            "'{model_id}' requires accepting its license before it can be used. Accept the license \
+             on the Models screen, then retry."
+        ),
+        code: Some(LICENSE_ACKNOWLEDGMENT_REQUIRED_CODE),
+        context: None,
+    })
+}
+
+/// [`ensure_run_license_acknowledged`] for every model carrier a job payload holds
+/// (`modelManifestEntry`, `baseModelManifestEntry`, `modelManifestEntries[]`). Portable admission
+/// runs it on every fresh admission and every replay, so retry, duplicate (including one whose
+/// `payloadChanges` switch the model) and every other creation route reach the same run gate as
+/// the typed image and prompt-expansion routes. Training jobs keep their own gate: the typed
+/// training route and its raw/replay twin (`raw_training_payload_license_error`) require the
+/// user's `licenseAcknowledged` assertion on the run itself.
+pub(crate) async fn ensure_payload_run_licenses_acknowledged(
+    state: &AppState,
+    job_type: &JobType,
+    payload: &JsonObject,
+) -> Result<(), ApiError> {
+    if matches!(job_type, JobType::LoraTrain | JobType::ControlTraining) {
+        return Ok(());
+    }
+    let carriers = [
+        payload.get("modelManifestEntry"),
+        payload.get("baseModelManifestEntry"),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(
+        payload
+            .get("modelManifestEntries")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten(),
+    );
+    for entry in carriers.filter_map(Value::as_object) {
+        ensure_run_license_acknowledged(state, entry).await?;
+    }
+    // SW-7208: a MiniMax-H3-Image expansion reads MiniMax's licensed prompt files whichever model
+    // runs it, and with the abliterated describer the carried entry is the describer's, which has
+    // no licence of its own. So every admission and replay of an expansion re-checks the expander
+    // entry's CURRENT terms from the catalog.
+    if *job_type == JobType::PromptRefine
+        && payload.get("task").and_then(Value::as_str)
+            == Some(sceneworks_core::contracts::MINIMAX_H3_IMAGE_EXPAND_TASK)
+    {
+        let expander = super::resolve_model_manifest_entry(
+            state,
+            sceneworks_core::contracts::MINIMAX_H3_IMAGE_PE_MODEL_ID,
+        )
+        .await?;
+        let expander = expander
+            .as_object()
+            .filter(|object| !object.is_empty())
+            .ok_or_else(|| {
+                ApiError::internal(format!(
+                    "the {} catalog entry is missing",
+                    sceneworks_core::contracts::MINIMAX_H3_IMAGE_PE_MODEL_ID
+                ))
+            })?;
+        ensure_run_license_acknowledged(state, expander).await?;
+    }
+    Ok(())
 }
 
 /// A conditional component a catalog entry declares as `blocked` (sc-22998).

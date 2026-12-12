@@ -1,5 +1,6 @@
 import React from "react";
 import { formatBytes } from "../formatting.js";
+import { HelpLink } from "../help/HelpLink.jsx";
 
 // Which prompt path a Qwen-Image 2.1 render ran (sc-25908, epic 25899 E6).
 //
@@ -65,7 +66,8 @@ export function PrefixKvCacheDetail({ job }) {
               <p className="worker-progress-card__prefix-cache-overflow" role="note">
                 The engine shed the prompt cache: the prompt and reference images needed{" "}
                 {formatBytes(record.overflow.actualBytes)}, more than the{" "}
-                {formatBytes(record.overflow.pricedBytes)} the memory admission priced, so this
+                {formatBytes(record.overflow.pricedBytes)} the{" "}
+                <HelpLink anchor="how-the-check-works-today" topic="memory-admission">memory admission</HelpLink> priced, so this
                 image ran the prefill path, without a cached prompt prefix.
               </p>
             ) : null}

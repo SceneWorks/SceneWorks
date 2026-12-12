@@ -39,9 +39,11 @@ test('Windows Python selection fails closed on unsupported, broken and malicious
 });
 test('Windows Python provisioning never invokes the privileged installer and retains an early receipt',async()=>{
   const workflow=await readFile(new URL('../.github/workflows/cv-provider-validation.yml',import.meta.url),'utf8');
-  assert.match(workflow,/scripts\/select-cv-python\.mjs/);
-  assert.doesNotMatch(workflow,/actions\/setup-python|steps\.python\.outputs/);
-  assert.match(workflow,/cv-python-selection-\$\{\{ github\.run_id \}\}/);
+  const nativeGpu=workflow.match(/^  validate:\n([\s\S]*?)(?=^  [a-z0-9-]+:\s*$)/m)?.[1];
+  assert.ok(nativeGpu);
+  assert.match(nativeGpu,/scripts\/select-cv-python\.mjs/);
+  assert.doesNotMatch(nativeGpu,/actions\/setup-python|steps\.python\.outputs/);
+  assert.match(nativeGpu,/cv-python-selection-\$\{\{ github\.run_id \}\}/);
 });
 test('selected provider proofs cover both factors and preserve physical admission',()=>{
   assert.equal(admission(mac,'darwin').length,6);
@@ -71,6 +73,42 @@ test('workflow has only manual triggers and preserves native execution guards',a
   assert.match(controller,/metalChildOptions/);
   assert.match(controller,/--no-run/);
   assert.match(controller,/ignoredTestRegistration/);
+});
+
+test('branch-controlled CV Mac jobs and the reusable oracle select the non-signing runner', async () => {
+  const readWorkflow = (file) => readFile(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8');
+  const [workflow, oracle] = await Promise.all([
+    readWorkflow('cv-provider-validation.yml'), readWorkflow('cv-oracle-provision.yml'),
+  ]);
+  const jobs = (text) => Object.fromEntries(
+    [...text.matchAll(/^  ([a-z0-9-]+):\n([\s\S]*?)(?=^  [a-z0-9-]+:\s*$|(?![\s\S]))/gm)].map(
+      ([, name, body]) => [name, body],
+    ),
+  );
+  const providerJobs = jobs(workflow.slice(workflow.indexOf('\njobs:')));
+  const oracleJobs = jobs(oracle.slice(oracle.indexOf('\njobs:')));
+  const labels = (job) => {
+    const scheduler = job.slice(0, job.indexOf('    steps:'));
+    const selectors = [...scheduler.matchAll(/\["self-hosted","macOS","ARM64"[^\]\n]*\]/g)].map(([text]) => JSON.parse(text));
+    assert.equal(selectors.length, 1);
+    assert.ok(selectors[0].includes('cv-validation'));
+    assert.ok(!selectors[0].includes('signing'));
+    return selectors[0];
+  };
+  for (const name of ['validate', 'image-analysis-artic', 'image-analysis-precision', 'macos-package', 'macos-installed']) {
+    labels(providerJobs[name]);
+  }
+  for (const job of [providerJobs.validate, oracleJobs.produce]) {
+    assert.ok(labels(job).includes('rw-starvector'));
+    assert.ok(labels(job).includes('real-weights'));
+  }
+  assert.match(providerJobs.oracle, /uses: \.\/\.github\/workflows\/cv-oracle-provision.yml/);
+  assert.doesNotMatch(workflow, /SCENEWORKS_MACOS_PACKAGE_RUNNER_LABEL|"signing"/);
+  assert.match(providerJobs['image-analysis-artic'], /--artic-cache "\$cache"/);
+  assert.match(providerJobs['image-analysis-precision'], /"host":"validation"/);
+  assert.doesNotMatch(providerJobs['image-analysis-precision'], /Apple M5 Max|"host":"primary"/);
+  assert.match(providerJobs['macos-installed'], /seal\.py verify "\$INSTALLED_ROOT"/);
+  assert.doesNotMatch(providerJobs['macos-installed'], /seal\.py sign|APPLE_API_KEY/);
 });
 
 test('provisioning requires pinned fixtures, runtime extraction and independent oracle provenance',async()=>{
@@ -185,7 +223,8 @@ test('assembled native proof plan binds every registered body, fixture and recei
   assert.match(controller,/delete childEnv.SCENEWORKS_TEST_UPSCALE_IMAGE/);
   assert.match(controller,/SCENEWORKS_TEST_UPSCALE_FACTOR:String\(selected.factor\)/);
   const workflow=await readFile(new URL('../.github/workflows/cv-provider-validation.yml',import.meta.url),'utf8');
-  assert.match(workflow,/--actor cv-provider-validation --admission-policy strict-idle --budget-minutes 170 --cuda-ordinals 0 --probe-visible 1/);
+  assert.match(workflow,/--actor cv-provider-validation --budget-minutes 170 --cuda-ordinals 0 --probe-visible 1 --require-physical-index 1/);
+  assert.doesNotMatch(workflow,/--admission-policy|strict-idle/);
   assert.doesNotMatch(workflow,/functional-coexistence/);
   assert.match(controller,/CV_BUILD_ONLY==='true'\|\|!\(await enterMacMetalExecution\(3600\)\)/);
   assert.match(controller,/metalChildOptions\(/);

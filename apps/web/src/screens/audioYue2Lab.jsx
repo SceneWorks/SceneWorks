@@ -21,11 +21,17 @@ import { WorkPanel } from "../components/WorkPanel.jsx";
 import { PromptGuideModal } from "../components/PromptGuideModal.jsx";
 import { useAppContext } from "../context/AppContext.js";
 import { durableTextFits } from "../hooks/useStudioSettings.js";
+import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { buildYue2JobRequest } from "../yue2Lab.js";
+import { issue, summarize } from "../validation/issues.js";
 
 import { terminalStatuses } from "../jobTypes.js";
 import { YUE2_MODEL_ID, isCoverComponentDownload, composeKind, yue2ModelIdentity, yue2ModelInstalled, yue2PlanRequest, yue2FieldDisabledReason, yue2RequestProblems, yue2RunView, yue2TierRows } from "../yue2Lab.js";
 
 import { ErrorNotice, PolicyChips, Yue2CompareWorkbench, Yue2ScoreWorkbench } from "./audioYue2Parts.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { audioStudioHelp } from "./audioStudio/audioStudio.help.js";
 
 // ---- lab ------------------------------------------------------------------------------------
 
@@ -93,6 +99,13 @@ export function Yue2SongLab({ header }) {
   });
 
   const [guideOpen, setGuideOpen] = useState(false);
+  // The help icon opens the section for the lab's tab, or for the licence screen while it shows
+  // (SW-7501). Nothing is reported while the acknowledgment loads or the model is missing.
+  const gateShowing = Boolean(model) && !enabled && ack.status !== "loading";
+  useHelpSubView(audioStudioHelp, {
+    labGate: gateShowing ? "license" : null,
+    labTab: model && enabled ? settings.tab : null,
+  });
 
   // The version a cover follows: a transcribed one must be covered in its own mode (sc-23002).
   const coverVersion = versions.find((version) => version.id === settings.coverVersionId) ?? null;
@@ -144,12 +157,28 @@ export function Yue2SongLab({ header }) {
   setSettings
   });
 
+  const kind = composeKind(settings);
+  const composeDraft = buildYue2JobRequest(kind, settings, kind === "fromPlan" ? {
+    plan: yue2PlanRequest(runs.map(yue2RunView).find((view) => view.id === settings.restorePlanJobId)),
+  } : {}, requestedGpu);
+  const composeFeedback = usePortableFeedback("yue2", composeDraft, null, enabled && settings.tab === "compose");
+  const composeRefusal = composeFeedback?.state === "invalid" ? composeFeedback.refusal : null;
+  const coverFeedback = usePortableFeedback(
+    "yue2", buildYue2JobRequest("cover", settings, {}, requestedGpu), null,
+    enabled && settings.tab === "cover",
+  );
+  const coverRefusal = coverFeedback?.state === "invalid" ? coverFeedback.refusal : null;
+  const activeRefusal = settings.tab === "cover" ? coverRefusal : composeRefusal;
+  const panelValidationSummary = activeRefusal
+    ? summarize([issue.error(activeRefusal.field, activeRefusal.detail)])
+    : null;
+
   if (!model) {
     return (
       <WorkPanel className="studio-work-panel yue2-lab">
         {header}
         <p className="yue2-muted" data-testid="yue2-missing">
-          YuE2 is not in this model catalog.
+          YuE2 is not in this model catalog. <HelpLink anchor="song-lab" topic="audio-studio" />
         </p>
       </WorkPanel>
     );
@@ -166,7 +195,6 @@ export function Yue2SongLab({ header }) {
       !terminalStatuses.has(job.status) &&
       !isCoverComponentDownload(job, model),
   );
-  const kind = composeKind(settings);
   const hasProject = problemContext;
   const composeProblems = yue2RequestProblems(kind, settings, {}, hasProject);
   const coverProblems = yue2RequestProblems("cover", settings, {}, hasProject);
@@ -262,6 +290,7 @@ export function Yue2SongLab({ header }) {
             tierRows={tierRows}
             createModelDownloadJob={createModelDownloadJob}
             model={model}
+            validationSummary={panelValidationSummary}
           />
 
             <Yue2PresetPanel
@@ -308,6 +337,8 @@ export function Yue2SongLab({ header }) {
             restorable={restorable}
             submitting={submitting}
             composeProblems={composeProblems}
+            portableRefusal={composeRefusal}
+            portableFeedback={composeFeedback}
             readyToRun={readyToRun}
             submit={submit}
             kind={kind}
@@ -344,6 +375,8 @@ export function Yue2SongLab({ header }) {
             reviewedTranscriptionVersionId={reviewedTranscriptionVersionId}
             setReviewedTranscriptionVersionId={setReviewedTranscriptionVersionId}
             coverProblems={coverProblems}
+            portableRefusal={coverRefusal}
+            portableFeedback={coverFeedback}
             readyToRun={readyToRun}
             tierProblem={tierProblem}
           />
@@ -383,6 +416,7 @@ export function Yue2SongLab({ header }) {
                       ? "Submitting…"
                       : renderProblems.join(" ")
                 }
+                requestedGpu={requestedGpu}
                 seedSettings={settings}
                 setDraft={(next) =>
                   setSettings((current) => ({
@@ -424,6 +458,7 @@ export function Yue2SongLab({ header }) {
             update={update}
             settings={settings}
             why={why}
+            validationSummary={panelValidationSummary}
           />
           </>
         )}
@@ -440,6 +475,8 @@ export function Yue2SongLab({ header }) {
             submit={submit}
             fetchVersionAbc={fetchVersionAbc}
             update={update}
+            seedSettings={settings}
+            requestedGpu={requestedGpu}
           />
       ) : null}
 

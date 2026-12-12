@@ -21,6 +21,15 @@ import {
   promptTokenLimitHint,
 } from "./samplerOptions.js";
 import { fallbackModels } from "./testSupport/builtinModels.js";
+import candidateCatalog from "./testUtils/catalogBaseline/candidate-catalog.json";
+
+it.each(["candle", "mlx"])("projects MOSS SFT sampling menus and author defaults for %s", backend => {
+  const model = candidateCatalog.models.find(model => model.id === "moss_image_sft");
+  expect(samplerOptionsFromModel(model, backend)).toEqual(expect.arrayContaining(["euler", "er_sde"]));
+  expect(schedulerOptionsFromModel(model, backend).sort()).toEqual(["beta", "moss_training_grid", "normal", "sgm_uniform", "simple"]);
+  expect(samplerDefaultFromModel(model)).toBe("euler");
+  expect(schedulerDefaultFromModel(model)).toBe("moss_training_grid");
+});
 
 describe("samplerOptions", () => {
   it("falls back to default-only when limits are missing", () => {
@@ -63,13 +72,13 @@ describe("samplerOptions", () => {
     expect(samplerOptionsFromModel(model, "candle")).toEqual(["default", "ddim"]);
     // No / unknown backend falls back to the base menu.
     expect(samplerOptionsFromModel(model)).toEqual(["default", "euler", "dpmpp_2m"]);
-    // Lens-shaped asymmetry: default-only on MLX (base), curated on candle.
-    const lens = {
+    // Backend-asymmetric sampler menus: default-only on MLX (base), curated on candle.
+    const asymmetric = {
       limits: { samplers: ["default"] },
       candle: { limits: { samplers: ["default", "euler", "heun"] } },
     };
-    expect(samplerOptionsFromModel(lens, "mlx")).toEqual(["default"]);
-    expect(samplerOptionsFromModel(lens, "candle")).toEqual(["default", "euler", "heun"]);
+    expect(samplerOptionsFromModel(asymmetric, "mlx")).toEqual(["default"]);
+    expect(samplerOptionsFromModel(asymmetric, "candle")).toEqual(["default", "euler", "heun"]);
   });
 
   it("default helpers read defaults block with sensible fallbacks", () => {
@@ -293,6 +302,16 @@ describe("Supra2-IMG interface hints (sc-24215)", () => {
     );
     expect(promptTokenLimitHint({ name: "P", image: {} })).toBeNull();
     expect(promptTokenLimitHint({ name: "P", image: { maxPromptTokens: 0 } })).toBeNull();
+  });
+
+  it("says a refusing engine refuses a longer prompt instead of truncating it (SW-7163)", () => {
+    expect(promptTokenLimitHint({ name: "Krea 2 Turbo", image: { maxPromptTokens: 1024, promptOverflow: "refuse" } })).toBe(
+      "Krea 2 Turbo reads up to 1,024 prompt tokens; a longer prompt is refused.",
+    );
+    // The declared limit is the text-to-image one; edit encodes with its own, larger limit.
+    expect(
+      promptTokenLimitHint({ name: "Krea 2 Turbo", image: { maxPromptTokens: 1024, promptOverflow: "refuse" } }, "edit_image"),
+    ).toBeNull();
   });
 });
 

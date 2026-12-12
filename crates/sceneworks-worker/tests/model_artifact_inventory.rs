@@ -53,6 +53,25 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
             entrypoint: TypedResolverEntrypoint::ManagedModelPath,
         },
     },
+    // SW-6056: RefMod creation resolves the H3 video VAE co-requisite at its pinned revision.
+    ModelConsumerInventoryEntry {
+        source_files: &["crates/sceneworks-worker/src/refmod_jobs.rs"],
+        categories: &[Category::Video, Category::CoRequisite],
+        resolution: Resolution::SharedContract {
+            entrypoint: TypedResolverEntrypoint::PinnedComponent,
+        },
+    },
+    ModelConsumerInventoryEntry {
+        source_files: &["crates/sceneworks-worker/src/portable_aux_sources.rs"],
+        categories: &[
+            Category::Image,
+            Category::OptionalComponent,
+            Category::CoRequisite,
+        ],
+        resolution: Resolution::SharedContract {
+            entrypoint: TypedResolverEntrypoint::PinnedComponent,
+        },
+    },
     ModelConsumerInventoryEntry {
         source_files: &[
             "crates/sceneworks-worker/src/image_jobs.rs",
@@ -60,6 +79,7 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
             "crates/sceneworks-worker/src/image_jobs/load_spec.rs",
             "crates/sceneworks-worker/src/image_jobs/memory.rs",
             "crates/sceneworks-worker/src/image_jobs/bernini.rs",
+            "crates/sceneworks-worker/src/image_jobs/checkpoint_plan.rs",
             "crates/sceneworks-worker/src/image_jobs/detail.rs",
             "crates/sceneworks-worker/src/image_jobs/flux1_control.rs",
             "crates/sceneworks-worker/src/image_jobs/flux1_control_candle.rs",
@@ -67,6 +87,7 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
             "crates/sceneworks-worker/src/image_jobs/flux2_comfyui_candle.rs",
             "crates/sceneworks-worker/src/image_jobs/flux2_control_candle.rs",
             "crates/sceneworks-worker/src/image_jobs/flux_ipadapter.rs",
+            "crates/sceneworks-worker/src/image_jobs/ideogram46.rs",
             "crates/sceneworks-worker/src/image_jobs/instantid.rs",
             "crates/sceneworks-worker/src/image_jobs/kolors.rs",
             "crates/sceneworks-worker/src/image_jobs/kolors_control.rs",
@@ -74,7 +95,7 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
             "crates/sceneworks-worker/src/image_jobs/krea_control.rs",
             "crates/sceneworks-worker/src/image_jobs/krea_control_candle.rs",
             "crates/sceneworks-worker/src/image_jobs/krea_imported.rs",
-            "crates/sceneworks-worker/src/image_jobs/mage_finetuned.rs",
+            "crates/sceneworks-worker/src/image_jobs/minimax_h3_image.rs",
             "crates/sceneworks-worker/src/image_jobs/moss.rs",
             "crates/sceneworks-worker/src/image_jobs/pid.rs",
             "crates/sceneworks-worker/src/image_jobs/pulid.rs",
@@ -154,10 +175,34 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
         source_files: &[
             "crates/sceneworks-worker/src/prompt_refine_jobs.rs",
             "crates/sceneworks-worker/src/prompt_refine_parse.rs",
+            // SW-7082/SW-7083: the dataset batch describer (Vision Captioner or JoyCaption).
+            "crates/sceneworks-worker/src/batch_describe_jobs.rs",
         ],
         categories: &[Category::CaptioningUtility, Category::Primary],
         resolution: Resolution::SharedContract {
             entrypoint: TypedResolverEntrypoint::ManagedModelPath,
+        },
+    },
+    ModelConsumerInventoryEntry {
+        source_files: &[
+            "crates/sceneworks-worker/src/loop_utility.rs",
+            "crates/sceneworks-worker/src/minimax_h3_image_prompt_expand.rs",
+            // SW-7204: the block draft a tiered describer or the expander loads beside the tier,
+            // resolved at its catalog-pinned revision.
+            "crates/sceneworks-worker/src/block_draft.rs",
+        ],
+        categories: &[Category::CaptioningUtility, Category::Primary],
+        resolution: Resolution::SharedContract {
+            entrypoint: TypedResolverEntrypoint::WorkerSnapshot,
+        },
+    },
+    ModelConsumerInventoryEntry {
+        // SW-7163: the describe job's "Fit to" step reads only the target image model's installed
+        // tokenizer (its pinned primary snapshot) to count a condensed prompt exactly.
+        source_files: &["crates/sceneworks-worker/src/batch_describe_condense.rs"],
+        categories: &[Category::Image, Category::Primary],
+        resolution: Resolution::SharedContract {
+            entrypoint: TypedResolverEntrypoint::WorkerSnapshot,
         },
     },
     ModelConsumerInventoryEntry {
@@ -297,7 +342,12 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
         },
     },
     ModelConsumerInventoryEntry {
-        source_files: &["apps/rust-api/src/loras.rs"],
+        source_files: &[
+            "apps/rust-api/src/loras.rs",
+            // Ownership transfer uses the catalog's source selection and the
+            // typed closure's canonical source-file validation before copying.
+            "apps/rust-api/src/scope_transfers.rs",
+        ],
         categories: &[Category::LoraControl],
         resolution: Resolution::SharedContract {
             entrypoint: TypedResolverEntrypoint::SourceLibrary,
@@ -314,7 +364,11 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
     // job's carriers (all categories) against the typed source-library availability contract and
     // is deliberately the ONLY worker surface holding external-library availability policy.
     ModelConsumerInventoryEntry {
-        source_files: &["crates/sceneworks-worker/src/external_library_runtime.rs"],
+        source_files: &[
+            "crates/sceneworks-worker/src/external_library_runtime.rs",
+            "crates/sceneworks-worker/src/portable_source_claims.rs",
+            "crates/sceneworks-worker/src/utility_dispatch.rs",
+        ],
         categories: &[
             Category::Image,
             Category::Video,
@@ -359,7 +413,10 @@ pub const PRODUCTION_MODEL_CONSUMERS: &[ModelConsumerInventoryEntry] = &[
     // sc-19708: the API's single model-source seam (carrier attachment + submission preflight);
     // same shared source-library contract, mirrored on the API side of the boundary.
     ModelConsumerInventoryEntry {
-        source_files: &["apps/rust-api/src/model_sources.rs"],
+        source_files: &[
+            "apps/rust-api/src/model_sources.rs",
+            "apps/rust-api/src/portable_admission.rs",
+        ],
         categories: &[
             Category::Image,
             Category::Video,
@@ -563,6 +620,10 @@ mod tests {
         "crates/sceneworks-worker/src/smoke_support.rs",
         // sc-26243: off-Mac sibling compiled only under cfg(all(test, not(macos), backend-candle)).
         "crates/sceneworks-worker/src/flux3_candle_footprint.rs",
+        // SW-7202: the MiniMax-H3-Image prompt expander's q4/q8 validation, an #[ignore]d test
+        // module compiled only under cfg(all(test, native_lane)) and run only by its dispatched
+        // workflow (qwen38-describer-validation.yml, job=expander).
+        "crates/sceneworks-worker/src/h3_prompt_expander_gpu_smoke.rs",
         // sc-27092: the imported ComfyUI-quantized (scalar fp8 / MXFP8) worker smoke — an
         // #[ignore]d test module, the same shape as the NVFP4 smoke below.
         "crates/sceneworks-worker/src/imported_comfy_quant_gpu_smoke.rs",
@@ -571,8 +632,10 @@ mod tests {
         "crates/sceneworks-worker/src/iris_training_gpu_smoke.rs",
         "crates/sceneworks-worker/src/krea_imported_bare_keys_mlx_smoke.rs",
         "crates/sceneworks-worker/src/ladder_e2e_sc18101.rs",
-        "crates/sceneworks-worker/src/mage_flow_q8_mlx_smoke.rs",
         "crates/sceneworks-worker/src/pid_tier_mlx_smoke.rs",
+        // SW-7120: the Qwen3.8 27B describer CUDA validation, an #[ignore]d test module compiled only
+        // under cfg(all(test, not(macos), backend-candle)) and run only by its dispatched workflow.
+        "crates/sceneworks-worker/src/qwen38_describer_gpu_smoke.rs",
         "crates/sceneworks-worker/src/resolution_sweep.rs",
         "crates/sceneworks-worker/src/sana_mlx_smoke.rs",
         "crates/sceneworks-worker/src/sd3_5_mlx_smoke.rs",
@@ -914,7 +977,7 @@ mod tests {
         let implementations = [
             (
                 TypedResolverEntrypoint::WorkerSnapshot,
-                "crates/sceneworks-worker/src/model_jobs/hf_snapshot.rs",
+                "crates/sceneworks-core/src/hf_snapshot.rs",
                 &["ModelArtifactResolver::new(", "discover_source_snapshot("][..],
             ),
             (

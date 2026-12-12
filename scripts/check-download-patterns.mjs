@@ -96,8 +96,8 @@
 // `SceneWorks/ltx-2.3-ic-loras` rehost, then repointing both manifest entries. The gate now proves
 // those replacements are ungated instead of carrying either historical waiver.
 //
-// So `gated` is now RECORDED per key and `evidence-gated` is a HARD FAILURE by default, waivable
-// through `KNOWN_REPO_CONDITIONS` on the same terms as a zero-match.
+// The evidence records gating per repo and revision. A gated source needs a catalog entry
+// that explicitly requires the Hugging Face credential and agreement acknowledgment.
 //
 // The same body also carries `id` — the repo HF ACTUALLY served. `fetch` follows the 307 a renamed
 // repo issues, so an entry naming a dead repo resolves silently; `evidence-repo-id-mismatch`
@@ -153,7 +153,7 @@ const FROZEN_LEGACY_EVIDENCE_KEYS = new Set(FROZEN_LEGACY_EVIDENCE_AUTHORITIES.m
   ({ repo, legacyRevision }) => claimKey(repo, legacyRevision),
 ));
 
-const STORY_REF_PATTERN = /^sc-\d+$/;
+const STORY_REF_PATTERN = /^(?:sc|SW)-\d+$/;
 
 // Known, TRACKED zero-matches. Not a licence — a debt with an owner.
 //
@@ -206,6 +206,8 @@ export const KNOWN_ZERO_MATCHES = [];
 // redirected catalog sources hard-fail unless a new live owner and explicit rationale are added
 // here. Whole-repo downloads (files: []) make no selective pattern claim: FLUX 3 keeps its real
 // gated/credential declaration, but needs no pattern-evidence row or orphan selective waiver.
+// The November 2026 listing refresh also confirmed SenseNova-Loop-9B is now ungated,
+// so its former SW-7187 exception has expired.
 export const KNOWN_REPO_CONDITIONS = [];
 
 const REPO_CONDITION_KINDS = new Set(["evidence-gated", "evidence-repo-id-mismatch"]);
@@ -341,7 +343,7 @@ function indexWaivers({ waivers, keyOf, describe, malformedKind, duplicateKind, 
     if (!STORY_REF_PATTERN.test(waiver?.story ?? "")) {
       fail(
         malformedKind,
-        `${where}  waiver story must look like sc-NNNN, got ${JSON.stringify(waiver?.story ?? null)}`,
+        `${where}  waiver story must look like sc-NNNN or SW-NNNN, got ${JSON.stringify(waiver?.story ?? null)}`,
       );
       continue;
     }
@@ -383,6 +385,11 @@ function indexWaivers({ waivers, keyOf, describe, malformedKind, duplicateKind, 
 export function collectClaims({ models, loras }) {
   const claims = [];
   for (const model of models.models ?? []) {
+    const handlesGatedDownload = model.gated === true &&
+      model.credentialHost === "huggingface.co" &&
+      model.requiresLicenseAcknowledgment === true &&
+      typeof model.licenseNotice === "string" &&
+      model.licenseNotice.trim().length > 0;
     for (const download of model.downloads ?? []) {
       if (download.provider !== "huggingface") continue;
       if (download.pendingArtifact === true) continue;
@@ -394,6 +401,7 @@ export function collectClaims({ models, loras }) {
         repo: download.repo,
         revision: download.revision ?? null,
         declared,
+        handlesGatedDownload,
       });
     }
   }
@@ -548,7 +556,7 @@ export function gradeRecordedEvidence({ claims, evidence, waivers, repoCondition
     // field is the whole correction described in this file's header. `gated:"auto"` is not open
     // access — terms are auto-approved ON ACCEPTANCE, so it still needs a token whose account has
     // accepted the licence, and the worker's token is optional.
-    if (entry.gated) {
+    if (entry.gated && !claim.handlesGatedDownload) {
       noteRepoCondition({
         kind: "evidence-gated",
         claim,
@@ -1311,6 +1319,32 @@ export function runSelfTest({ log = console.log } = {}) {
     );
   } else {
     log("  ok  a well-formed repo waiver absorbs its gated condition");
+  }
+
+  const declaredGate = selfTestBaseline();
+  declaredGate.evidence.repos[0].gated = "auto";
+  const model = {
+    id: declaredGate.claims[0].id,
+    gated: true,
+    credentialHost: "huggingface.co",
+    requiresLicenseAcknowledgment: true,
+    licenseNotice: "Review the checkpoint's agreement before downloading.",
+    downloads: [{
+      provider: "huggingface",
+      variant: "bf16",
+      repo: declaredGate.claims[0].repo,
+      revision: declaredGate.claims[0].revision,
+      files: declaredGate.claims[0].declared,
+    }],
+  };
+  [declaredGate.claims[0]] = collectClaims({ models: { models: [model] }, loras: {} });
+  if (gradeRecordedEvidence(declaredGate).problems.length !== 0) {
+    failures.push("a disclosed publisher gate must retain the pattern checks");
+  }
+  model.requiresLicenseAcknowledgment = false;
+  [declaredGate.claims[0]] = collectClaims({ models: { models: [model] }, loras: {} });
+  if (!gradeRecordedEvidence(declaredGate).problems.some(({ kind }) => kind === "evidence-gated")) {
+    failures.push("missing license acknowledgment must fail a gated claim");
   }
 
   for (const testCase of SELF_TEST_CASES) {

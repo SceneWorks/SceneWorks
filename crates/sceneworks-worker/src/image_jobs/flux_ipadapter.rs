@@ -1,4 +1,5 @@
 use super::admit_conditioning_paths;
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::conditioning::load_reference_image;
 use super::conditioning::non_empty;
 use super::conditioning::resolve_character_image_likeness_source;
@@ -9,31 +10,30 @@ use super::load_spec::candle_artifact_path_matches;
 use super::load_spec::candle_certified_artifact_path;
 use super::load_spec::candle_pinned_hf_artifact_path;
 use super::resolve_seed;
-use super::sampling::resolve_advanced_or_manifest_f32_with;
-use super::sampling::resolve_advanced_or_manifest_u32_with;
-use super::standard_tier_subdir;
+use super::sampling::resolved_option_or_manifest_f32_with;
+use super::sampling::resolved_option_or_manifest_u32_with;
 use super::stream::drive_gen_items_scored;
-use super::stream::start_gen_stream;
+use super::stream::start_gen_stream_with_cancel;
+use super::GenerationOutput;
 use super::Image;
 use super::ImagePlan;
 use super::ImageRequest;
 use super::IpAdapterFlux;
 use super::IpAdapterFluxPaths;
 use super::IpAdapterFluxRequest;
-use crate::advanced;
 use crate::ensure_hf_cached_file;
 use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
 use crate::ApiClient;
 use crate::DownloadContext;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
+#[cfg(test)]
 use serde_json::json;
 
 // Candle (Windows/CUDA) FLUX XLabs IP-Adapter reference route (sc-5872, epic 5480) — reference-image
@@ -124,10 +124,15 @@ fn resolve_flux_ipadapter_base(
     settings: &Settings,
 ) -> WorkerResult<Option<PathBuf>> {
     if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
+        .advanced_text("modelPath")
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .or_else(|| {
+            request
+                .model_manifest_entry
+                .get("modelPath")
+                .and_then(crate::payload::trimmed_value_str)
+        })
         .map(str::to_owned)
     {
         return resolve_app_managed_model_dir(settings, &path, "FLUX IP-Adapter modelPath")
@@ -135,8 +140,12 @@ fn resolve_flux_ipadapter_base(
     }
     let repo = crate::payload::trimmed_string(request.model_manifest_entry.get("repo"))
         .unwrap_or_else(|| flux_ipadapter_default_repo(&request.model));
-    Ok(huggingface_snapshot_dir(&settings.data_dir, repo)
-        .map(|root| standard_tier_subdir(&root, request)))
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
+        repo,
+        huggingface_snapshot_dir(&settings.data_dir, repo),
+    ))
 }
 
 /// True when this is a candle-eligible FLUX IP-Adapter job: a `flux_dev`/`flux_schnell` model with a
@@ -153,7 +162,7 @@ pub(super) fn flux_ipadapter_available(request: &ImageRequest, settings: &Settin
 
 /// Resolve denoise steps: `advanced.steps` (clamped 1..=100) → manifest `steps` → variant default.
 fn flux_ipadapter_steps(request: &ImageRequest) -> u32 {
-    resolve_advanced_or_manifest_u32_with(
+    resolved_option_or_manifest_u32_with(
         request,
         "steps",
         || flux_ipadapter_default_steps(&request.model),
@@ -163,7 +172,7 @@ fn flux_ipadapter_steps(request: &ImageRequest) -> u32 {
 
 /// Resolve guidance: `advanced.guidanceScale` → manifest `guidanceScale` → variant default, clamped.
 fn flux_ipadapter_guidance(request: &ImageRequest) -> f32 {
-    resolve_advanced_or_manifest_f32_with(
+    resolved_option_or_manifest_f32_with(
         request,
         "guidanceScale",
         || flux_ipadapter_default_guidance(&request.model),
@@ -181,7 +190,25 @@ async fn ensure_flux_ipadapter_weights(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
 ) -> WorkerResult<(PathBuf, PathBuf)> {
+    if portable_aux.has_paths() {
+        let adapter = portable_aux
+            .path("flux_ip_adapter")
+            .map(Path::to_path_buf)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "portable FLUX IP-Adapter source is not bound".to_owned(),
+                )
+            })?;
+        let encoder = portable_aux
+            .path("flux_ip_encoder")
+            .map(Path::to_path_buf)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload("portable FLUX image encoder is not bound".to_owned())
+            })?;
+        return Ok((adapter, encoder));
+    }
     // Env override: a staged dir laid out like the validation harness.
     if let Ok(root) = std::env::var("SCENEWORKS_IPADAPTER_FLUX") {
         let root = PathBuf::from(root);
@@ -245,26 +272,67 @@ async fn ensure_flux_ipadapter_weights(
     Ok((adapter, encoder))
 }
 
-/// Flat telemetry recorded on candle FLUX IP-Adapter assets (parity with the SDXL/Kolors recipe-key
-/// shape).
-fn flux_ipadapter_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
+/// The per-output request numerics of one FLUX IP-Adapter job. The pre-load planner and the render
+/// build each output's request from this one source, so the plan is compiled from the request it runs.
+struct FluxIpRequests {
+    width: u32,
+    height: u32,
     steps: u32,
+    sampling: gen_core::GenerationRequest,
     guidance: f32,
     ip_scale: f32,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("guidanceScale".to_owned(), json!(guidance));
-    raw.insert("ipAdapterScale".to_owned(), json!(ip_scale));
-    raw.insert(
-        "ipAdapterEngine".to_owned(),
-        Value::String(FLUX_IPADAPTER_ENGINE.to_owned()),
-    );
-    raw
+    memory: gen_core::GenerationMemory,
+}
+
+impl FluxIpRequests {
+    fn request(
+        &self,
+        seed: i64,
+        prompt: String,
+        preview: &gen_core::PreviewSink,
+        cancel: &gen_core::CancelFlag,
+    ) -> IpAdapterFluxRequest {
+        IpAdapterFluxRequest {
+            prompt,
+            width: self.width,
+            height: self.height,
+            steps: self.steps as usize,
+            sampler: self.sampling.sampler.as_deref().map(str::to_owned),
+            scheduler: self.sampling.scheduler.as_deref().map(str::to_owned),
+            scheduler_shift: self.sampling.scheduler_shift,
+            guidance: self.guidance,
+            ip_adapter_scale: self.ip_scale,
+            pag: self.sampling.features.pag.clone(),
+            seed: seed as u64,
+            memory: self.memory,
+            preview: preview.clone(),
+            cancel: cancel.clone(),
+        }
+    }
+}
+
+/// Compile every output's render plan before any weights open (SW-6936): each plan binds the
+/// reference, the request and the resolved load contract, so a request the provider refuses (a
+/// load contract without the overlay it needs, a mixed overlay, an unsupported request) fails the job
+/// here with a payload error instead of after the load.
+fn plan_flux_ip_outputs(
+    paths: &IpAdapterFluxPaths,
+    spec: &gen_core::LoadSpec,
+    requests: &FluxIpRequests,
+    work: Vec<(i64, String)>,
+    reference: &Image,
+    cancel: &gen_core::CancelFlag,
+) -> WorkerResult<Vec<gen_core::RenderPlan>> {
+    work.into_iter()
+        .map(|(seed, prompt)| {
+            // Preview never shapes the trajectory; the live sink is bound at generation time.
+            let req = requests.request(seed, prompt, &gen_core::PreviewSink::default(), cancel);
+            crate::inference_runtime::cuda::calibration::flux::ip_provider::compile_ip_plan(
+                paths, spec, &req, reference,
+            )
+            .map_err(|error| super::render::preload_plan_error("FLUX IP-Adapter", error))
+        })
+        .collect()
 }
 
 /// Real candle FLUX IP-Adapter generation: resolve the reference + weights on the async side, then load
@@ -282,6 +350,13 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
+    request
+        .reject_low_res_start("FLUX.1 XLabs IP-Adapter")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_chained_denoise_passes("FLUX.1 XLabs IP-Adapter")
+        .map_err(WorkerError::InvalidPayload)?;
+    let _ = super::sampling::resolve_bespoke_pag(request)?;
     let flux_base = resolve_flux_ipadapter_base(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload("FLUX IP-Adapter base (FLUX.1 snapshot) not found".to_owned())
     })?;
@@ -299,7 +374,8 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
         reference_id,
         project_path,
     )?;
-    let (adapter_file, encoder_dir) = ensure_flux_ipadapter_weights(api, settings, job).await?;
+    let (adapter_file, encoder_dir) =
+        ensure_flux_ipadapter_weights(api, settings, job, &request.portable_aux).await?;
 
     // Identity-likeness scoring (epic 4406, sc-4411 plain With-Character): the candle FLUX XLabs
     // IP-Adapter lane is the With-Character route for a FLUX.1 model — score every output against the
@@ -317,6 +393,7 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
         api,
         settings,
         job,
+        &request.portable_aux,
         score_likeness,
         "character_image face-stack staging failed; likeness scores omitted",
     )
@@ -327,8 +404,8 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
     let sampling = super::sampling::explicit_sampling_request(request);
     let steps = flux_ipadapter_steps(request);
     let guidance = flux_ipadapter_guidance(request);
-    let ip_scale = advanced::f32_clamped(
-        &request.advanced,
+    let ip_scale = super::sampling::resolved_f32_clamped(
+        request,
         "ipAdapterScale",
         FLUX_IPADAPTER_IP_SCALE,
         0.0..=1.0,
@@ -336,7 +413,14 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
     let repo = crate::payload::trimmed_string(request.model_manifest_entry.get("repo"))
         .unwrap_or_else(|| flux_ipadapter_default_repo(&request.model))
         .to_owned();
-    let mut raw_settings = flux_ipadapter_raw_settings(request, &repo, steps, guidance, ip_scale);
+    let mut raw_settings = super::sampling::ipadapter_raw_settings(
+        request,
+        &repo,
+        steps,
+        guidance,
+        ip_scale,
+        FLUX_IPADAPTER_ENGINE,
+    );
 
     // Per-image work items: (seed, prompt) — `request.count` images at the reference identity.
     let (width, height) = (request.width, request.height);
@@ -367,7 +451,9 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
             )
             .with_offload_policy(gen_core::OffloadPolicy::Sequential),
     );
-    let raw_budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let raw_budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let predicted_peak = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
         &request.model_manifest_entry,
         tier,
@@ -385,50 +471,98 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
         FLUX_IPADAPTER_ENCODER_REVISION,
         Path::new(""),
     );
-    let artifact_is_certified =
-        candle_certified_artifact_path(engine_id, settings, &flux_base, tier)
-            && flux_ipadapter_overlay_paths_are_certified(
-                &adapter_file,
-                &encoder_dir,
-                expected_adapter,
-                expected_encoder,
-            );
-    let memory_evaluation = crate::candle_memory_strategy::evaluate_shared_image(
+    let artifact_is_certified = candle_certified_artifact_path(
         engine_id,
-        &request.model,
-        &strategy_spec,
-        artifact_is_certified,
-        &request.model_manifest_entry,
+        settings,
+        &flux_base,
         tier,
+        &request.model_manifest_entry,
+    ) && flux_ipadapter_overlay_paths_are_certified(
+        &adapter_file,
+        &encoder_dir,
+        expected_adapter,
+        expected_encoder,
+    );
+    let pag_workspace_bytes = crate::execution_planner::request_pag_workspace_bytes(
+        request, width, height, 1, steps, None,
+    );
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        tier,
+        width,
+        height,
+        1,
+        1,
+        runtime_overlay_bytes.saturating_add(pag_workspace_bytes),
         &request.mode,
-        Some(FLUX_IPADAPTER_MEMORY_OVERLAY),
-        gen_core::MemoryGeometry {
-            width,
-            height,
-            batch: 1,
-            frames: 1,
-            reference_count: 1,
-        },
-        true,
-        false,
-        false,
-        false,
-        raw_budget,
-        raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
-        predicted_peak,
-        runtime_overlay_bytes,
-        gen_core::MemoryCacheState::Cold,
-    )?;
+        exact_replay_pin.is_some(),
+    );
+    let reserve_gb = raw_budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+    let live_budget_bytes = raw_budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
+    let memory_evaluation =
+        crate::candle_memory_strategy::evaluate_shared_image_priced_with_resources_and_pag_and_minimum(
+            engine_id,
+            &request.model,
+            &strategy_spec,
+            artifact_is_certified,
+            &request.model_manifest_entry,
+            tier,
+            &request.mode,
+            Some(FLUX_IPADAPTER_MEMORY_OVERLAY),
+            gen_core::MemoryGeometry {
+                width,
+                height,
+                batch: 1,
+                frames: 1,
+                reference_count: 1,
+            },
+            true,
+            false,
+            false,
+            false,
+            raw_budget,
+            reserve_gb,
+            predicted_peak,
+            runtime_overlay_bytes,
+            gen_core::MemoryCacheState::Cold,
+            None,
+            None,
+            pag_workspace_bytes,
+            None,
+            cell_minimum.as_ref(),
+        )?;
+    if let Some(warning) = crate::admission::image::below_minimum_warning_for_candle_budget(
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+        sceneworks_core::admission::MemoryWarningPhase::Claim,
+    ) {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+    }
     let generation_memory = memory_evaluation
         .as_ref()
         .and_then(|evaluation| evaluation.memory)
         .unwrap_or_default();
     if let Some(evaluation) = &memory_evaluation {
-        raw_settings.insert(
-            "memoryStrategy".to_owned(),
-            Value::String(format!("{:?}", evaluation.context.selection.strategy)),
+        sceneworks_core::admission::stamp_memory_strategy_rung(
+            &mut raw_settings,
+            evaluation.context.selection.strategy,
+            "candle",
+            None,
+            Some(evaluation.context.predicted_peak_bytes),
         );
     }
+    let memory_context = memory_evaluation.map(|evaluation| evaluation.context);
 
     // Conditioning-overlay VRAM admission (sc-16069, epic 15448) — the FLUX.1 base held co-resident with
     // the XLabs IP-Adapter and its CLIP image encoder. This lane loads through the UNcached
@@ -436,21 +570,41 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
     // `generate_candle_stream` `vram_gate` nor the `generator_cache` `apply_residency_policy`; before this
     // it allocated unchecked.
     if generation_memory == gen_core::GenerationMemory::default() {
-        admit_conditioning_paths(
+        if let Some(warning) = admit_conditioning_paths(
             settings,
             "FLUX.1",
             "IP-Adapter",
             &flux_base,
             &[adapter_file.as_path(), encoder_dir.as_path()],
+            cell_minimum.as_ref(),
+            exact_replay_pin.as_ref(),
         )
-        .await?;
+        .await?
+        {
+            crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
+        }
     }
 
-    let (cancel, rx, blocking) = start_gen_stream(
+    let requests = FluxIpRequests {
+        width,
+        height,
+        steps,
+        sampling,
+        guidance,
+        ip_scale,
+        memory: generation_memory,
+    };
+    let planning_work = work.clone();
+
+    // Admitted `LaneHooks` compatibility bridge (`SW-7058`): pending `inference` adding
+    // `memory_strategy_contract()` / admitted `load_with_memory_context` to
+    // `FluxIpAdapterGenerator`, execute through `IpAdapterFlux::load_with_memory_context_spec` +
+    // `generate_with_memory_context_with_execution_report`.
+    let (cancel, rx, blocking) = start_gen_stream_with_cancel(
         job.id.clone(),
         "flux_ipadapter",
         0,
-        move || {
+        move |planning_cancel| {
             let paths = IpAdapterFluxPaths {
                 flux_base,
                 ip_adapter: adapter_file,
@@ -459,68 +613,132 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
                 // performed.
                 adapters: Vec::new(),
             };
-            let model =
-                IpAdapterFlux::load_with_memory(&paths, generation_memory).map_err(|error| {
-                    WorkerError::Engine(format!("FLUX IP-Adapter load failed: {error}"))
-                })?;
+            let plans = plan_flux_ip_outputs(
+                &paths,
+                &strategy_spec,
+                &requests,
+                planning_work,
+                &reference,
+                planning_cancel,
+            )?;
+            if planning_cancel.is_cancelled() {
+                return Err(WorkerError::Canceled(
+                    "FLUX IP-Adapter generation canceled before load".into(),
+                ));
+            }
+            let loaded = match memory_context.as_ref() {
+                Some(context) => IpAdapterFlux::load_with_memory_context_spec(
+                    &paths,
+                    context.clone(),
+                    &strategy_spec,
+                ),
+                None => {
+                    IpAdapterFlux::load_with_memory_spec(&paths, generation_memory, &strategy_spec)
+                }
+            };
+            let model = loaded
+                .map_err(|error| crate::generation_error("FLUX IP-Adapter load failed", error))?;
+            // Guard the loaded model BEFORE anything below can exit with `?` (a poisoned scorer build
+            // included): a classified fault then forgets it instead of running its destructor.
+            let model = crate::DeviceOwned::new(model);
             // Per-job identity-likeness scorer built ONCE here (`!Send` face stack on the blocking
             // thread); source embedded once, reused across every output (sc-4411). `None` ⇒ non-fatal
             // staging / construction failure ⇒ scores omitted.
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some(source)) => {
-                    crate::face_likeness::build_face_likeness_scorer(dir, source)
+                    crate::face_likeness::build_face_likeness_scorer(dir, source)?
                 }
                 _ => None,
             };
-            Ok((model, reference, scorer))
+            Ok((model, reference, plans, scorer, memory_context, requests))
         },
-        move |(model, reference, scorer), tx, cancel| {
-            // `IpAdapterFlux::generate` takes `&self` (the IP tokens live in a per-call injector, not on
+        move |(model, reference, plans, scorer, memory_context, requests), tx, cancel| {
+            // `IpAdapterFlux` renders through `&self` (the IP tokens live in a per-call injector, not on
             // the DiT), so — unlike the SDXL/Kolors lanes — the per-item closure needs no `mut model`.
             drive_gen_items_scored(
-                tx,
+                tx.clone(),
                 work,
-                move |_index, (seed, prompt), preview, on_progress| {
+                move |index, (seed, prompt), preview, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
-                    let req = IpAdapterFluxRequest {
-                        prompt,
-                        width,
-                        height,
-                        steps: steps as usize,
-                        sampler: sampling.sampler.clone(),
-                        scheduler: sampling.scheduler.clone(),
-                        scheduler_shift: sampling.scheduler_shift,
-                        guidance,
-                        ip_adapter_scale: ip_scale,
-                        seed: seed as u64,
-                        memory: generation_memory,
-                        preview: preview.clone(),
-                        cancel: cancel.clone(),
+                    let req = requests.request(seed, prompt, &preview, &cancel);
+                    let render_plan = plans.get(index).ok_or_else(|| {
+                        WorkerError::Engine(format!(
+                            "FLUX IP-Adapter: no pre-load render plan for output {index}"
+                        ))
+                    })?;
+                    // Both report entries render the pre-load plan and complete with observations
+                    // from this same attempt; the admitted one is the entry this lane loads for.
+                    let generated = match memory_context.as_ref() {
+                        Some(context) => model.generate_with_memory_context_with_execution_report(
+                            context,
+                            &req,
+                            &reference,
+                            render_plan,
+                            &mut *on_progress,
+                        ),
+                        None => model.generate_with_execution_report(
+                            &req,
+                            &reference,
+                            render_plan,
+                            &mut *on_progress,
+                        ),
                     };
-                    let out = match model.generate(&req, &reference, &mut *on_progress) {
-                        Ok(out) => out,
+                    let completed = match generated {
+                        Ok(completed) => completed,
+                        // A poisoned process keeps its fatal class even when cancellation raced it.
+                        Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
+                            return Err(super::render::generation_error(
+                                "FLUX IP-Adapter generation failed",
+                                error,
+                            ));
+                        }
                         Err(_) if cancel.is_cancelled() => return Ok(None),
                         Err(error) => {
-                            return Err(WorkerError::Engine(format!(
-                                "FLUX IP-Adapter generation failed: {error}"
-                            )));
+                            return Err(super::render::generation_error(
+                                "FLUX IP-Adapter generation failed",
+                                error,
+                            ));
                         }
                     };
+                    let out = match completed.generation.output {
+                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
+                            images.remove(0)
+                        }
+                        _ => {
+                            return Err(WorkerError::Engine(
+                                "FLUX IP-Adapter returned an incomplete image".into(),
+                            ))
+                        }
+                    };
+                    let mut facts = crate::JsonObject::new();
+                    facts.insert(
+                        "workerExecutionReport".into(),
+                        serde_json::to_value(completed.execution).map_err(WorkerError::Json)?,
+                    );
+                    super::lane_controls::record_pag_execution_report(
+                        &mut facts,
+                        completed.generation.pag.as_ref(),
+                    );
+                    let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
                     // Score this finished image against the cached source embedding (sc-4411). Clone paid
                     // ONLY when a scorer exists; non-frontal → honest detected:false N/A; `None` ⇒ omitted.
-                    let face_likeness = scorer.as_ref().and_then(|scorer| {
-                        crate::face_likeness::score_generated_image(
-                            Some(scorer),
-                            &Image {
-                                width: out.width,
-                                height: out.height,
-                                pixels: out.pixels.clone(),
-                            },
-                            Some(likeness_source_ref.as_str()),
-                        )
-                    });
+                    let face_likeness = scorer
+                        .as_ref()
+                        .map(|scorer| {
+                            crate::face_likeness::score_generated_image(
+                                Some(scorer),
+                                &Image {
+                                    width: out.width,
+                                    height: out.height,
+                                    pixels: out.pixels.clone(),
+                                },
+                                Some(likeness_source_ref.as_str()),
+                            )
+                        })
+                        .transpose()?
+                        .flatten();
                     Ok(Some((
                         seed,
                         out.width,
@@ -554,6 +772,84 @@ pub(super) async fn generate_candle_flux_ipadapter_stream(
 #[cfg(test)]
 mod memory_artifact_tests {
     use super::*;
+
+    #[test]
+    fn conditional_base_prefers_external_model_path_then_the_selected_tier() {
+        for (model, repo) in [
+            ("flux_dev", "SceneWorks/flux1-dev-mlx"),
+            ("flux_schnell", "SceneWorks/flux1-schnell-mlx"),
+        ] {
+            super::super::render::flux1_conditional_route_tests::assert_conditional_base_resolution(
+                &format!("FLUX.1 XLabs IP-Adapter (Candle, {model})"),
+                json!({
+                    "projectId": "p", "model": model, "prompt": "a portrait", "count": 1,
+                    "mode": "character_image", "referenceAssetId": "asset_1"
+                }),
+                repo,
+                resolve_flux_ipadapter_base,
+            );
+        }
+    }
+
+    /// SW-6936: a load contract the provider refuses fails while compiling the pre-load plans, as a
+    /// payload error the job reports, before any weights open.
+    #[test]
+    fn preload_plan_refusals_are_payload_errors_before_load() {
+        let root = tempfile::tempdir().expect("ip fixture");
+        let base = root.path().join("base");
+        let adapter = root.path().join("ip_adapter.safetensors");
+        let encoder = root.path().join("encoder");
+        let paths = IpAdapterFluxPaths {
+            flux_base: base.clone(),
+            ip_adapter: adapter.clone(),
+            image_encoder: encoder.clone(),
+            adapters: Vec::new(),
+        };
+        let requests = FluxIpRequests {
+            width: 512,
+            height: 512,
+            steps: 4,
+            sampling: gen_core::GenerationRequest::default(),
+            guidance: 3.5,
+            ip_scale: 0.7,
+            memory: gen_core::GenerationMemory::default(),
+        };
+        let reference = Image {
+            width: 64,
+            height: 64,
+            pixels: vec![0; 64 * 64 * 3],
+        };
+        let base_spec = gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(base.clone()));
+        for (case, spec) in [
+            ("missing IP-Adapter overlay", base_spec.clone()),
+            (
+                "mixed IP-Adapter + control",
+                base_spec
+                    .clone()
+                    .with_ip_adapter(gen_core::WeightsSource::File(adapter.clone()))
+                    .with_component(
+                        "flux_ip_image_encoder",
+                        gen_core::WeightsSource::Dir(encoder.clone()),
+                    )
+                    .with_control(gen_core::WeightsSource::File(adapter.clone())),
+            ),
+        ] {
+            match plan_flux_ip_outputs(
+                &paths,
+                &spec,
+                &requests,
+                vec![(7, "a portrait".to_owned())],
+                &reference,
+                &gen_core::CancelFlag::new(),
+            ) {
+                Err(WorkerError::InvalidPayload(message)) => assert!(
+                    message.contains("cannot compile render plan before load"),
+                    "{case}: {message}"
+                ),
+                other => panic!("{case}: expected a pre-load payload refusal, got {other:?}"),
+            }
+        }
+    }
 
     #[test]
     fn optimized_ip_evidence_requires_both_exact_overlay_artifacts() {

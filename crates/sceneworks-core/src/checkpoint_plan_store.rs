@@ -54,7 +54,10 @@ pub const BINDINGS_DIR: &str = "bindings";
 /// time and therefore cannot be dated against [`SOURCE_STAMP_GRANULARITY_NANOS`]; v2 adds
 /// `observedNanos`. Bindings at any other version are read but never trusted — every stamp in them
 /// is re-hashed once and rewritten at the current version.
-pub const SOURCE_BINDINGS_SCHEMA_VERSION: u32 = 2;
+///
+/// Windows is at v3: its stamps gained the NTFS change time, volume serial number and file index,
+/// so a v2 Windows document is re-hashed once. Unix stamps did not change and stay at v2.
+pub const SOURCE_BINDINGS_SCHEMA_VERSION: u32 = if cfg!(windows) { 3 } else { 2 };
 /// The coarsest timestamp granularity this store may be asked to reason about, in nanoseconds.
 ///
 /// Windows FILETIME as observed through `last_write_time` advances on the ~15.625 ms system clock
@@ -256,6 +259,14 @@ impl StoreClockV1 {
 
 /// Filesystem stamp of one layer's source entry, captured at compile time. Cheap to re-take; any
 /// difference forces a full re-hash before the source may be used.
+///
+/// Where it holds: a same-size replacement that restores the modified time is detected on
+/// filesystems with real inode numbers and a change time the caller cannot set — APFS, ext4 and
+/// other native Unix filesystems (`ctime`), and NTFS (`ChangeTime`, non-zero). On filesystems that
+/// synthesize inode numbers or `ctime` (exFAT and FAT, some SMB mounts) such a replacement is NOT
+/// detected by the stamp. On Windows a zero change time marks such a volume and the stamp reports
+/// itself weak ([`Self::is_weak`]), so callers hash instead of trusting it; on Unix there is no
+/// equivalent signal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SourceStampV1 {
@@ -277,6 +288,79 @@ pub struct SourceStampV1 {
     pub creation_time: u64,
     #[cfg(windows)]
     pub last_write_time: u64,
+    /// NTFS change time (`FILE_BASIC_INFO::ChangeTime`). Unlike the last-write time, no ordinary
+    /// timestamp API lets a caller restore it, so a same-length rewrite that puts the old
+    /// last-write time back still moves it. Absent (zero) on a stamp written before this field
+    /// existed, which therefore never matches a live stamp.
+    #[cfg(windows)]
+    #[serde(default)]
+    pub change_time: i64,
+    #[cfg(windows)]
+    #[serde(default)]
+    pub volume_serial_number: u64,
+    #[cfg(windows)]
+    #[serde(default)]
+    pub file_index: u64,
+}
+
+/// An attribute-only handle on `path` (links followed). Backup semantics so a directory (a
+/// linked component directory in a produced tree) opens too. Every field of a Windows stamp is
+/// read from this one handle, so a swap of the path between reads cannot mix two files.
+#[cfg(windows)]
+fn open_for_identity(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE,
+    };
+    fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+}
+
+/// The NTFS change time of the open `file`. The one place this crate allows `unsafe`: std does
+/// not expose it on the pinned toolchain (`MetadataExt::change_time` is unstable).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn windows_change_time(file: &fs::File) -> std::io::Result<i64> {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO,
+    };
+    let mut basic = FILE_BASIC_INFO {
+        CreationTime: 0,
+        LastAccessTime: 0,
+        LastWriteTime: 0,
+        ChangeTime: 0,
+        FileAttributes: 0,
+    };
+    let size =
+        u32::try_from(std::mem::size_of::<FILE_BASIC_INFO>()).expect("FILE_BASIC_INFO fits in u32");
+    // SAFETY: `file` is borrowed for the whole call, so its handle is open and valid; `basic` is a
+    // live, properly aligned `FILE_BASIC_INFO` and `size` is exactly its size, which is what the
+    // `FileBasicInfo` class writes; the BOOL result is checked before `basic` is read.
+    let succeeded = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            std::ptr::from_mut(&mut basic).cast(),
+            size,
+        )
+    };
+    if succeeded == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(basic.ChangeTime)
+}
+
+/// Stable per-volume file identity (`(device, inode)` on Unix; `(volume_serial_number, file_index)`
+/// on Windows). Absent when the filesystem reports no stable identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SourceFileIdentity {
+    pub volume: u64,
+    pub file_id: u64,
 }
 
 impl SourceStampV1 {
@@ -288,7 +372,19 @@ impl SourceStampV1 {
         // Read the clock BEFORE the metadata: an observation must never be later than the state it
         // claims to describe, or a write racing this call could look older than it is.
         let observed_nanos = clock.now_nanos();
+        #[cfg(not(windows))]
         let metadata = fs::metadata(path)?;
+        #[cfg(windows)]
+        let (metadata, change_time, volume_serial_number, file_index) = {
+            let file = open_for_identity(path)?;
+            let information = winapi_util::file::information(&file)?;
+            (
+                file.metadata()?,
+                windows_change_time(&file)?,
+                information.volume_serial_number(),
+                information.file_index(),
+            )
+        };
         Ok(Self {
             observed_nanos,
             size_bytes: metadata.len(),
@@ -311,6 +407,12 @@ impl SourceStampV1 {
             creation_time: metadata.creation_time(),
             #[cfg(windows)]
             last_write_time: metadata.last_write_time(),
+            #[cfg(windows)]
+            change_time,
+            #[cfg(windows)]
+            volume_serial_number,
+            #[cfg(windows)]
+            file_index,
         })
     }
 
@@ -320,6 +422,97 @@ impl SourceStampV1 {
         let mut compared = self.clone();
         compared.observed_nanos = other.observed_nanos;
         compared == *other
+    }
+
+    /// Whether `other` is the same file with the same size and modified time, whatever its change
+    /// time. Adding or removing a hard link moves the change time without touching a byte, but so
+    /// does a same-size rewrite that restores the modified time: this only says that reading the
+    /// file again is worthwhile, never that its bytes are the ones already read.
+    fn may_hold_same_bytes(&self, other: &Self) -> bool {
+        let mut compared = self.clone();
+        #[cfg(unix)]
+        {
+            compared.changed_nanos = other.changed_nanos;
+        }
+        #[cfg(windows)]
+        {
+            compared.change_time = other.change_time;
+        }
+        compared.identifies_same_entry(other)
+    }
+
+    /// Whether this stamp cannot detect a same-size rewrite that restores the modified time, so it
+    /// must never stand in for a hash: on Windows, a zero change time (FAT/exFAT and some network
+    /// volumes report none). Unix offers no such signal (see the type's documentation).
+    #[allow(dead_code)]
+    pub(crate) fn is_weak(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.change_time == 0
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    /// Whether the file's modified time is later than this observation (a clock-skewed or
+    /// future-dated file), which keeps the stamp racy forever.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn is_future_dated(&self) -> bool {
+        matches!((self.observed_nanos, self.modified_nanos), (Some(observed), Some(modified)) if modified > observed)
+    }
+
+    /// Stable file identity on the host volume, or `None` when the filesystem reports none
+    /// (zero device/inode on Unix; zero volume serial or file index on Windows).
+    pub(crate) fn file_identity(&self) -> Option<SourceFileIdentity> {
+        #[cfg(unix)]
+        let (volume, file_id) = (self.device, self.inode);
+        #[cfg(windows)]
+        let (volume, file_id) = (self.volume_serial_number, self.file_index);
+        #[cfg(not(any(unix, windows)))]
+        let (volume, file_id) = (0, 0);
+        (volume != 0 && file_id != 0).then_some(SourceFileIdentity { volume, file_id })
+    }
+
+    /// Whether `other` describes the same file with the same size and modification time, ignoring
+    /// `observed_nanos` and change time (`ctime` on Unix, NTFS `ChangeTime` on Windows).
+    ///
+    /// Used ONLY by [`crate::verified_source_cache::VerifiedSourceCache`] (D6/D7); other
+    /// `SourceStampV1` users keep [`Self::identifies_same_entry`].
+    pub(crate) fn matches_without_change_time(&self, other: &Self) -> bool {
+        self.may_hold_same_bytes(other)
+    }
+
+    /// Copy of this stamp with `observed_nanos` and change time cleared, for tree-level stamp
+    /// hashing inside [`crate::verified_source_cache::VerifiedSourceCache`] (D7).
+    pub(crate) fn without_observation_or_change_time(&self) -> Self {
+        let mut normalized = self.clone();
+        normalized.observed_nanos = None;
+        #[cfg(unix)]
+        {
+            normalized.changed_nanos = 0;
+        }
+        #[cfg(windows)]
+        {
+            normalized.change_time = 0;
+        }
+        normalized
+    }
+
+    /// Whether this stamp falls inside one timestamp tick of the file's modification time (a racy
+    /// write window), while permitting future-dated modification times beyond one tick (E8).
+    ///
+    /// Used ONLY by [`crate::verified_source_cache::VerifiedSourceCache`]; other `SourceStampV1`
+    /// users keep [`Self::is_racy`].
+    pub(crate) fn is_racy_for_verified_cache(&self) -> bool {
+        match (self.observed_nanos, self.modified_nanos) {
+            (Some(observed), Some(modified)) => {
+                observed.abs_diff(modified)
+                    < u64::try_from(SOURCE_STAMP_GRANULARITY_NANOS).expect("positive granularity")
+            }
+            _ => true,
+        }
     }
 
     /// Git's racy-index rule. A stamp may stand in for a hash only when the file it names was last
@@ -1158,15 +1351,92 @@ fn verify_source_and_capture_stamp(
     })
 }
 
-/// One bounded source-content pass, returning lowercase SHA-256 without a prefix.
+/// How many times [`hash_stationary_source`] reads a file whose change time keeps moving.
+const STATIONARY_HASH_ATTEMPTS: usize = 3;
+
+/// The lowercase SHA-256 of `path`, without a prefix, read while the file stood still.
 /// Cancellation never returns or persists a partial digest.
 pub fn source_file_sha256_with_check(
     path: &Path,
     check: &dyn Fn() -> std::io::Result<()>,
 ) -> std::io::Result<String> {
     check()?;
-    let target = fs::canonicalize(path)?;
-    let before = SourceStampV1::of(path, StoreClockV1::SYSTEM)?;
+    let stamp = || SourceStampV1::of(path, StoreClockV1::SYSTEM);
+    hash_stationary_source(path, stamp()?, &stamp, check).map(|(digest, _)| digest)
+}
+
+/// Hash `path`, returning the digest and the stamp that held from before the first byte of that
+/// read until after its last. `before` is the caller's stamp of `path`, and `stamp` takes another.
+///
+/// Another worker process may hard-link the file while it is read here: on Windows, the first job
+/// to use a snapshot downloaded as symlinks relinks its entries to their blobs. That moves the
+/// change time of a file nobody wrote to, so a file that moved in nothing else is read again from
+/// the start, a bounded number of times. Only a read during which the whole stamp held yields a
+/// digest, so a same-size rewrite that restores the modified time is hashed as its new bytes. Any
+/// other change is an error at once.
+pub(crate) fn hash_stationary_source(
+    path: &Path,
+    before: SourceStampV1,
+    stamp: &dyn Fn() -> std::io::Result<SourceStampV1>,
+    check: &dyn Fn() -> std::io::Result<()>,
+) -> std::io::Result<(String, SourceStampV1)> {
+    hash_stationary_source_inner(path, before, stamp, check, true)
+}
+
+/// [`hash_stationary_source`] for [`crate::verified_source_cache::VerifiedSourceCache`], dropping
+/// change time from the before/after comparison per D7 so a concurrent chmod or hard link does not
+/// force a second read.
+pub(crate) fn hash_stationary_source_without_change_time(
+    path: &Path,
+    before: SourceStampV1,
+    stamp: &dyn Fn() -> std::io::Result<SourceStampV1>,
+    check: &dyn Fn() -> std::io::Result<()>,
+) -> std::io::Result<(String, SourceStampV1)> {
+    hash_stationary_source_inner(path, before, stamp, check, false)
+}
+
+fn hash_stationary_source_inner(
+    path: &Path,
+    mut before: SourceStampV1,
+    stamp: &dyn Fn() -> std::io::Result<SourceStampV1>,
+    check: &dyn Fn() -> std::io::Result<()>,
+    require_change_time: bool,
+) -> std::io::Result<(String, SourceStampV1)> {
+    for attempt in 1.. {
+        let target = fs::canonicalize(path)?;
+        let digest = hash_source_once(path, &before, check)?;
+        let after = stamp()?;
+        let same = if require_change_time {
+            before.identifies_same_entry(&after)
+        } else {
+            before.matches_without_change_time(&after)
+        };
+        if same && fs::canonicalize(path)? == target {
+            check()?;
+            tracing::info!(event = "source_file_hash_progress", path = %path.display(),
+                acquisition = "ColdContentRead", state = "Acquired", hashed_bytes = before.size_bytes,
+                source_bytes = before.size_bytes, "Complete source digest acquired after source identity verification");
+            return Ok((digest, before));
+        }
+        if attempt == STATIONARY_HASH_ATTEMPTS || !before.may_hold_same_bytes(&after) {
+            break;
+        }
+        tracing::info!(event = "source_file_hash_retry", path = %path.display(), attempt,
+            "Source metadata moved while it was hashed (for example a new hard link); reading it again");
+        before = after;
+    }
+    Err(std::io::Error::other(format!(
+        "source changed while hashing {}",
+        path.display()
+    )))
+}
+
+/// One bounded source-content pass. The caller proves the file stood still around it.
+fn hash_source_once(
+    path: &Path,
+    before: &SourceStampV1,
+    check: &dyn Fn() -> std::io::Result<()>,
+) -> std::io::Result<String> {
     let mut file = fs::File::open(path)?;
     let progress = gen_core::LoadActivityContext::capture().file(
         gen_core::LoadActivityPhase::Verifying,
@@ -1206,18 +1476,7 @@ pub fn source_file_sha256_with_check(
         },
     )?;
     checkpoint(hashed_bytes)?;
-    let after = SourceStampV1::of(path, StoreClockV1::SYSTEM)?;
-    if !before.identifies_same_entry(&after) || fs::canonicalize(path)? != target {
-        return Err(std::io::Error::other(format!(
-            "source changed while hashing {}",
-            path.display()
-        )));
-    }
-    checkpoint(hashed_bytes)?;
     progress.finish();
-    tracing::info!(event = "source_file_hash_progress", path = %path.display(),
-        acquisition = "ColdContentRead", state = "Acquired", hashed_bytes,
-        source_bytes = before.size_bytes, "Complete source digest acquired after source identity verification");
     Ok(digest)
 }
 
@@ -1225,6 +1484,7 @@ pub fn source_file_sha256_with_check(
 #[derive(Clone, Debug)]
 pub struct CheckpointPlanStore {
     root: PathBuf,
+    verified_sources: crate::verified_source_cache::VerifiedSourceCache,
     /// Both derived from the data dir in [`Self::open`], never supplied by a caller: the tree
     /// `remove_managed` may delete from cannot be steered by any argument.
     installs_root: PathBuf,
@@ -1237,6 +1497,9 @@ impl CheckpointPlanStore {
     pub fn open(data_dir: &Path) -> Self {
         Self {
             root: data_dir.join(CHECKPOINTS_DIR),
+            verified_sources: crate::verified_source_cache::VerifiedSourceCache::for_data_dir(
+                data_dir,
+            ),
             installs_root: data_dir.join(MANAGED_INSTALLS_RELATIVE_DIR),
             staging_root: data_dir.join(MANAGED_STAGING_RELATIVE_DIR),
             clock: StoreClockV1::SYSTEM,
@@ -2107,7 +2370,7 @@ impl CheckpointPlanStore {
                 },
             });
         }
-        let record = inspection
+        let mut record = inspection
             .inventory
             .records
             .iter()
@@ -2166,6 +2429,12 @@ impl CheckpointPlanStore {
                 &|| Ok(()),
             )?;
             stamps.insert(layer.layer_id.clone(), stamp);
+        }
+        let total_size_bytes: u64 = stamps
+            .values()
+            .fold(0u64, |acc, stamp| acc.saturating_add(stamp.size_bytes));
+        if total_size_bytes > 0 {
+            record.summary.size_bytes = Some(total_size_bytes);
         }
         let bindings = SourceBindingsV1 {
             schema_version: SOURCE_BINDINGS_SCHEMA_VERSION,
@@ -2395,6 +2664,36 @@ impl CheckpointPlanStore {
         self.resolve_with_check_and_verification(checkpoint_id, &|| Ok(()), observe)
     }
 
+    /// [`Self::resolve`] that reads a layer's bytes only when `may_hash(path)` allows it.
+    ///
+    /// A layer whose persisted stamp is trusted resolves without being read, exactly as in
+    /// [`Self::resolve`]. A layer that would have to be hashed and that `may_hash` refuses ends the
+    /// resolve with an `Interrupted` I/O error before a single byte is read, refreshing nothing.
+    /// A source inventory uses this to advertise only what is already verified (`|_| false`), or
+    /// to verify only the files an on-demand source proof names.
+    pub fn resolve_hashing_only(
+        &self,
+        checkpoint_id: &str,
+        may_hash: &dyn Fn(&Path) -> bool,
+    ) -> Result<ResolvedCheckpointV1, CheckpointPlanError> {
+        let refused = std::cell::Cell::new(false);
+        self.resolve_with_check_and_verification(
+            checkpoint_id,
+            &|| {
+                if refused.get() {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "hashing this checkpoint layer is not permitted",
+                    ))
+                } else {
+                    Ok(())
+                }
+            },
+            // `Some(path)` brackets the start of a hash, `None` its end.
+            |path| refused.set(path.is_some_and(|path| !may_hash(path))),
+        )
+    }
+
     /// Both: the cooperative `check` between bounded hash reads, and the `observe` brackets
     /// around each actual content verification.
     pub fn resolve_with_check_and_verification(
@@ -2526,6 +2825,17 @@ impl CheckpointPlanStore {
                     .insert(layer.layer_id.clone(), verified_stamp);
                 refreshed = true;
             }
+            // API admission and worker claims use this same digest under a canonical path.
+            // Reuse the verification this plan just resolved instead of hashing its layers again.
+            if let (Some(stamp), Ok(digest)) = (
+                bindings.stamps.get(&layer.layer_id),
+                layer.source.content_digest(),
+            ) {
+                let digest = format!("sha256:{}", digest.trim_start_matches("sha256:"));
+                let _ = self
+                    .verified_sources
+                    .record_verified_stamp(&path, &digest, stamp);
+            }
             checking.checked(index + 1, Some(plan.layers.len()));
             layers.push(ResolvedLayerV1 {
                 layer: layer.clone(),
@@ -2544,6 +2854,88 @@ impl CheckpointPlanStore {
             plan,
             layers,
         })
+    }
+
+    /// Publish the source digests and stamps that a compiled checkpoint just verified into the
+    /// host's [`crate::verified_source_cache::VerifiedSourceCache`], so the first job using the
+    /// imported checkpoint does not hash its files again. Best-effort; never fails an import.
+    pub fn record_compiled_verified_sources(&self, compiled: &CompiledCheckpointV1) {
+        let Ok(bindings_path) = self.bindings_path(&compiled.plan.plan_id) else {
+            return;
+        };
+        let Ok(Some(bindings)) =
+            self.read_json::<SourceBindingsV1>(&bindings_path, "source bindings")
+        else {
+            return;
+        };
+        if bindings.plan_id != compiled.plan.plan_id
+            || bindings.schema_version != SOURCE_BINDINGS_SCHEMA_VERSION
+        {
+            return;
+        }
+        for layer in &compiled.plan.layers {
+            let Ok(digest) = layer.source.content_digest() else {
+                continue;
+            };
+            let Some(stamp) = bindings.stamps.get(&layer.layer_id) else {
+                continue;
+            };
+            let path = match &layer.source {
+                SourceLocatorV1::Linked {
+                    root_id,
+                    relative_path,
+                    ..
+                } => self.resolve_root(root_id).and_then(|root| {
+                    confined_root_join(&compiled.checkpoint_id, &root, relative_path)
+                }),
+                SourceLocatorV1::Managed {
+                    install_id,
+                    relative_path,
+                    ..
+                } => self.resolve_install(install_id).and_then(|root| {
+                    confined_root_join(&compiled.checkpoint_id, &root, relative_path)
+                }),
+            };
+            if let Ok(path) = path {
+                let digest = format!("sha256:{}", digest.trim_start_matches("sha256:"));
+                let _ = self
+                    .verified_sources
+                    .record_verified_stamp(&path, &digest, stamp);
+            }
+        }
+    }
+
+    /// Bind the digest this store already proved for one resolved layer to the layer file's load
+    /// identity, so a native load seal can redeem it instead of reading the whole source again.
+    ///
+    /// The import hashed every layer and persisted a stamp beside the digest; resolve trusts that
+    /// stamp only while it names the same entry and is not racy. This applies the SAME predicate,
+    /// but AFTER capturing the seal identity: a change landing before the capture fails the stamp
+    /// comparison here, and one landing after it fails the seal's own identity comparison when the
+    /// attestation is redeemed, so the digest can never be carried onto bytes it does not describe.
+    /// `None` whenever anything cannot be shown unchanged; the caller then pins by reading.
+    pub fn attest_resolved_layer(
+        &self,
+        resolved: &ResolvedCheckpointV1,
+        layer: &ResolvedLayerV1,
+    ) -> Option<gen_core::ArtifactDigestAttestation> {
+        let digest =
+            crate::hashing::sha256_digest_from_hex(layer.layer.source.content_digest().ok()?)?;
+        let attestation = gen_core::ArtifactDigestAttestation::capture(&layer.path, digest).ok()?;
+        let bindings = self
+            .read_json::<SourceBindingsV1>(
+                &self.bindings_path(&resolved.plan.plan_id).ok()?,
+                "source bindings",
+            )
+            .ok()??;
+        if bindings.schema_version != SOURCE_BINDINGS_SCHEMA_VERSION
+            || bindings.plan_id != resolved.plan.plan_id
+        {
+            return None;
+        }
+        let stamp = bindings.stamps.get(&layer.layer.layer_id)?;
+        let current = SourceStampV1::of(&layer.path, self.clock).ok()?;
+        (stamp.identifies_same_entry(&current) && !stamp.is_racy()).then_some(attestation)
     }
 }
 
@@ -2597,6 +2989,96 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+    }
+
+    /// Hash `path`, running `change` before the stamp that closes each of the first `times` reads:
+    /// the latest a change can land and still fall inside that read. Returns the reads it took.
+    fn hash_while(
+        path: &Path,
+        times: usize,
+        change: impl Fn(usize),
+    ) -> (std::io::Result<String>, usize) {
+        let reads = std::cell::Cell::new(0);
+        let before = SourceStampV1::of(path, StoreClockV1::SYSTEM).unwrap();
+        let stamp = || {
+            reads.set(reads.get() + 1);
+            if reads.get() <= times {
+                // Past one timestamp tick, so the change is certain to move the change time.
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                change(reads.get());
+            }
+            SourceStampV1::of(path, StoreClockV1::SYSTEM)
+        };
+        let result = hash_stationary_source(path, before, &stamp, &|| Ok(()));
+        (result.map(|(digest, _)| digest), reads.get())
+    }
+
+    /// Another worker hard-linking the blob (the Windows snapshot repair) moves its change time
+    /// and nothing else: the hash is taken again instead of failing the job.
+    #[test]
+    fn a_hard_link_added_while_hashing_reads_the_source_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("blob");
+        let bytes = vec![23u8; HASH_BUFFER_BYTES * 3 + 19];
+        fs::write(&path, &bytes).unwrap();
+        let link = |read: usize| {
+            fs::hard_link(&path, temp.path().join(format!("entry-{read}"))).unwrap();
+        };
+        let (digest, reads) = hash_while(&path, 1, link);
+        assert_eq!(digest.unwrap(), format!("{:x}", Sha256::digest(&bytes)));
+        assert_eq!(reads, 2);
+    }
+
+    /// The reads are bounded: a file whose metadata never settles is still refused.
+    #[test]
+    fn a_source_whose_metadata_never_settles_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("blob");
+        fs::write(&path, vec![23u8; HASH_BUFFER_BYTES * 3]).unwrap();
+        let (digest, reads) = hash_while(&path, usize::MAX, |read| {
+            fs::hard_link(&path, temp.path().join(format!("entry-{read}"))).unwrap();
+        });
+        assert!(digest
+            .unwrap_err()
+            .to_string()
+            .contains("source changed while hashing"));
+        assert_eq!(reads, STATIONARY_HASH_ATTEMPTS);
+    }
+
+    /// A same-size rewrite that restores the modified time looks like a new hard link to every
+    /// other stamp field. The digest must be the new bytes', never a mix or the old ones'.
+    #[test]
+    fn a_rewrite_that_restores_the_modified_time_is_hashed_as_its_new_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("blob");
+        fs::write(&path, vec![23u8; HASH_BUFFER_BYTES * 3]).unwrap();
+        let replacement = vec![42u8; HASH_BUFFER_BYTES * 3];
+        let (digest, reads) = hash_while(&path, 1, |_| {
+            let modified = fs::metadata(&path).unwrap().modified().unwrap();
+            fs::write(&path, &replacement).unwrap();
+            let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_modified(modified).unwrap();
+        });
+        assert_eq!(
+            digest.unwrap(),
+            format!("{:x}", Sha256::digest(&replacement))
+        );
+        assert_eq!(reads, 2);
+    }
+
+    /// Any change beyond the change time is a different source: refused without another read.
+    #[test]
+    fn a_source_rewritten_while_hashing_is_refused_at_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("blob");
+        fs::write(&path, vec![23u8; HASH_BUFFER_BYTES * 3]).unwrap();
+        let (digest, reads) = hash_while(&path, 1, |_| {
+            let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+                .unwrap();
+        });
+        assert!(digest.is_err());
+        assert_eq!(reads, 1);
     }
 
     #[test]

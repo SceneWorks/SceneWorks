@@ -14,6 +14,13 @@ import { TrainingDataSetsLibrary } from "./TrainingStudio.jsx";
 let root, container;
 afterEach(() => { act(() => root?.unmount()); container?.remove(); vi.resetAllMocks(); });
 
+// SW-7468: the bulk attach lives in the Training extras tab's "Depth maps…" dialog.
+async function openDepthBulkAttach() {
+  await act(async () => [...container.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Training extras").click());
+  await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Depth maps…").click());
+  return document.body.querySelector('input[aria-label="Attach depth maps by filename"]');
+}
+
 it.each([
   ["unchanged owner", "same", true],
   ["dataset rejection", "dataset", false],
@@ -28,7 +35,10 @@ it.each([
   root = createRoot(container);
   let resolveFirst, rejectFirst;
   sidecar.mockImplementationOnce(() => new Promise((resolve, reject) => { resolveFirst = resolve; rejectFirst = reject; }));
-  const items = [{ id: "item_0000", displayName: "one.png" }, { id: "item_0001", displayName: "two.png" }];
+  const items = [
+    { id: "item_0000", displayName: "one.png", path: "images/item_0000.png" },
+    { id: "item_0001", displayName: "two.png", path: "images/item_0001.png" },
+  ];
   const a = { id: "a", name: "Dataset A", items };
   const b = { id: "b", name: "Dataset B", items };
   sidecar.mockResolvedValue(a);
@@ -43,10 +53,7 @@ it.each([
     <AppContext.Provider value={value}><TrainingDataSetsLibrary /></AppContext.Provider>,
   ));
   await render(context);
-  const details = container.querySelector("details.training-iris-options");
-  details.open = true;
-  await act(async () => details.dispatchEvent(new Event("toggle")));
-  const input = container.querySelector('input[aria-label="Attach depth maps by filename"]');
+  const input = await openDepthBulkAttach();
   Object.defineProperty(input, "files", { configurable: true, value: [new File(["a"], "one.npy"), new File(["b"], "two.npy")] });
   await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
   expect(sidecar).toHaveBeenCalledTimes(1);
@@ -78,7 +85,9 @@ it("finishes an accepted batch across same-owner asset refreshes using committed
   root = createRoot(container);
   const pending = [];
   sidecar.mockImplementation(() => new Promise((resolve) => pending.push(resolve)));
-  const items = ["one", "two", "three"].map((name, index) => ({ id: `item_000${index}`, displayName: `${name}.png`, assetId: `asset-${name}` }));
+  const items = ["one", "two", "three"].map((name, index) => ({
+    id: `item_000${index}`, displayName: `${name}.png`, assetId: `asset-${name}`, path: `images/item_000${index}.png`,
+  }));
   const dataset = { id: "a", name: "Dataset A", items };
   const context = {
     activeProject: { id: "p1" }, token: "token-a", authenticated: true, assets: [], characters: [], jobs: [],
@@ -91,10 +100,7 @@ it("finishes an accepted batch across same-owner asset refreshes using committed
     <AppContext.Provider value={value}><TrainingDataSetsLibrary /></AppContext.Provider>,
   ));
   await render(context);
-  const details = container.querySelector("details.training-iris-options");
-  details.open = true;
-  await act(async () => details.dispatchEvent(new Event("toggle")));
-  const input = container.querySelector('input[aria-label="Attach depth maps by filename"]');
+  const input = await openDepthBulkAttach();
   Object.defineProperty(input, "files", { configurable: true, value: items.map((item) => new File(["x"], item.displayName.replace(".png", ".npy"))) });
   await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
   expect(sidecar).toHaveBeenCalledTimes(1);
@@ -110,5 +116,5 @@ it("finishes an accepted batch across same-owner asset refreshes using committed
   expect(sidecar.mock.calls.map(([args, options]) => [args.projectId, args.datasetId, args.itemId, options.token])).toEqual(
     items.map((item) => ["p1", "a", item.id, "token-a"]),
   );
-  expect(container.textContent).toContain("3 sidecar changes applied.");
+  expect(document.body.querySelector('[role="dialog"]').textContent).toContain("3 sidecar changes applied.");
 });

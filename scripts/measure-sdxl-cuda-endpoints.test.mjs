@@ -3,7 +3,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { rustFacadeFunction } from "./lib/rust-facade-source.mjs";
 import assert from "node:assert/strict";
-import { readFile, mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -89,25 +89,28 @@ test("endpoint pair keeps one q4 artifact and renders only maximum and minimum",
 });
 
 // CI_IMPACT: pure cross-language request/guard contract, <1 second; no adapter execution/build.
-test("both actual endpoint requests match the adapter's exact composition guard", async () => {
-  const { source: adapter } = await rustFacadeFunction(
-    fileURLToPath(new URL("../crates/sceneworks-memory-adapter/src/bin/candle.rs", import.meta.url)),
-    "run_sdxl_endpoint",
-  );
-  const guarded = /let expected_parameters = if endpoint == "resident" \{([\s\S]*?)\n    \};/.exec(adapter);
-  assert.ok(guarded, "endpoint validator owns an explicit resident/minimum contract");
-  const parameterPairs = [...guarded[1].matchAll(/json!\((\{[\s\S]*?\})\)/g)].map((match) =>
-    JSON.parse(match[1].replace(/(\d)_(?=\d)/g, "$1").replace(/,(\s*[}\]])/g, "$1")));
-  assert.equal(parameterPairs.length, 2);
-  assert.match(adapter, /\(width, height\) != \(1024, 1024\) \|\| json!\(parameters\) != expected_parameters/);
+test("both actual endpoint requests match the expected resident/minimum composition contract", async () => {
+  const expectedParameters = [
+    {},
+    { stageResidency: true, decodeTileEdge: 256, decodeOverlap: 64, attentionChunkSize: 16_777_216 },
+  ];
+  const expectedRungs = ["resident", "bounded_attention"];
   for (const [index, endpoint] of ENDPOINTS.entries()) {
     const request = { action: "sdxl_endpoint", sdxlEndpoint: endpoint.name, planned: endpointCase(plan, endpoint) };
-    assert.match(adapter, new RegExp(`"${request.sdxlEndpoint}" => "${request.planned.strategy.rung}"`));
+    assert.equal(request.planned.strategy.rung, expectedRungs[index]);
     assert.deepEqual(request.planned.target.geometry, { width: 1024, height: 1024, batch: 1, frames: 1 });
-    assert.deepEqual(request.planned.strategy.parameters, parameterPairs[index]);
+    assert.deepEqual(request.planned.strategy.parameters, expectedParameters[index]);
   }
-  assert.notDeepEqual({ stageResidency: true, decodeTileEdge: 512, decodeOverlap: 64, attentionChunkSize: 67_108_864 }, parameterPairs[1],
-    "the previous minimum must fail the current endpoint guard rather than capture a mislabeled recipe");
+  assert.notDeepEqual(
+    { stageResidency: true, decodeTileEdge: 512, decodeOverlap: 64, attentionChunkSize: 67_108_864 },
+    expectedParameters[1],
+    "the previous minimum must fail the current endpoint guard rather than capture a mislabeled recipe",
+  );
+  const genericRunner = await readFile(
+    fileURLToPath(new URL("../crates/sceneworks-memory-adapter/src/generic_runner.rs", import.meta.url)),
+    "utf8",
+  );
+  assert.match(genericRunner, /fn on_measured_image\(/);
 });
 
 test("endpoint receipt accepts whole-run load-inclusive peak and natural cleanup", () => {
@@ -295,6 +298,21 @@ test("only the manual SDXL profile omits historical inference anchor queries", a
   assert.deepEqual(wanted(""), { revisions: [`wanted:${pin}`, `wanted:${historical}`], queried: true });
   const workflow = await readFile(new URL("../.github/workflows/memory-catalog-campaign.yml", import.meta.url), "utf8");
   assert.match(workflow, /MEMORY_CAMPAIGN_PROFILE: \$\{\{ inputs\.profile \|\| 'catalog' \}\}/);
+});
+
+test("both SDXL profiles export managed work for the artifact upload without branch.sh", async t => {
+  const root=await mkdtemp(path.join(tmpdir(),'sdxl-artifact-handoff-'));
+  t.after(async()=>{assert.equal(path.dirname(path.resolve(root)),path.resolve(tmpdir()));await rm(root,{recursive:true,force:true});});
+  const script=fileURLToPath(new URL('./ci/memory-catalog/sdxl-endpoints.sh',import.meta.url));
+  for(const profile of ['sdxl-cuda-endpoints','sdxl-cuda-admitted-replay']) {
+    const environment=path.join(root,`${profile}.env`),work=path.join(root,profile);
+    const result=spawnSync('bash',['-c','git() { printf "%s\\n" "$BASE_REF"; }; node() { printf "metadata-only measurement stub\\n"; }; source "$0"',script],{
+      env:{...process.env,BASE_REF:'a'.repeat(40),CAMPAIGN:'unit-artifact',GITHUB_RUN_ID:'123',GITHUB_ENV:environment,DEV_HOST_JOB_ROOT:work,RUNNER_TEMP:path.join(root,'legacy'),MEMORY_CAMPAIGN_PROFILE:profile,ADAPTER:'fixture',INFERENCE_REPO:'fixture',HF_CACHE_INPUT:'',SCENEWORKS_MEMORY_CAMPAIGN_HF_CACHE:'',DEFAULT_HF_CACHE:'E:/huggingface/hub'},encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+    const exported=await readFile(environment,'utf8');
+    assert.ok(exported.includes('WORK_DIR_NATIVE='));
+    assert.ok(exported.replaceAll('\\','/').includes(`${profile}/memory-catalog-unit-artifact-123`), exported);
+  }
 });
 
 // CI_IMPACT: four tiny source-directory fixtures prove all actual SDXL assembly roles are bound.
@@ -490,9 +508,7 @@ test("admitted replay workflow uses GPU1 only as bootstrap before selecting GPU0
   // CI_IMPACT: one source assertion keeps the pure production-assembly regression ahead of the render.
   assert.match(source, /cargo test --release --locked -p sceneworks-worker --features backend-candle --lib image_jobs::sdxl_endpoint_inventory_tests/);
   assert.match(source, /cargo clippy --release --locked -p sceneworks-worker --features backend-candle --lib -- -D warnings/);
-  // CI_IMPACT: source-only assertion; the manual replay reuses its worker objects for a weights-free dump.
-  assert.match(source, /cargo run --release --locked -p sceneworks-worker --no-default-features --features backend-candle --bin dump-engine-capabilities/);
-  assert.match(source, /engine-capability-facts"/);
+  assert.doesNotMatch(source, /bin dump-engine-capabilities/);
   assert.ok(source.indexOf("Validate the SDXL gate") < source.indexOf("Replay one ordinary admitted SDXL"));
   const script = await readFile(new URL("./measure-sdxl-cuda-endpoints.mjs", import.meta.url), "utf8");
   assert.match(script, /POST", "\/api\/v1\/image\/jobs"/);
@@ -514,4 +530,49 @@ test("admitted replay workflow uses GPU1 only as bootstrap before selecting GPU0
   assert.match(script, /return admittedReplayWorker\(workers, workerId, gpu\);\s*\}, 180,/,
     "selected GPU/image capability validation remains inside the bounded registration wait");
   assert.match(script, /"-i", String\(gpu\.physicalIndex\)/);
+});
+
+// CI_IMPACT: pure cross-language producer/consumer parity check, <1 second; no CUDA or build.
+test("adapter endpoint measurement producer emits every field required by validateEndpoint and fails closed on gated fragments", async () => {
+  const genericRunner = await readFile(
+    fileURLToPath(new URL("../crates/sceneworks-memory-adapter/src/generic_runner.rs", import.meta.url)),
+    "utf8",
+  );
+  const candleFamily = await readFile(
+    fileURLToPath(new URL("../crates/sceneworks-memory-adapter/src/bin/candle_runtime_family.rs", import.meta.url)),
+    "utf8",
+  );
+  assert.match(candleFamily, /assemble_endpoint_measurement\(/);
+  assert.match(genericRunner, /fragment\.get\("status"\)\.and_then\(Value::as_str\) != Some\("runtime_complete"\)/);
+  for (const field of [
+    '"flashAttn"', '"count"', '"cfgInterval"', '"guidanceMethod"', '"schedulerShift"',
+    '"adapterCandleFeature"', '"sdxlFlashAttentionKernelCompiled": false',
+  ]) {
+    assert.ok(genericRunner.includes(field), `assemble_endpoint_measurement must emit ${field}`);
+  }
+  const produced = {
+    endpoint: "resident",
+    inferencePin: "b".repeat(40),
+    deviceUuid: uuid,
+    cudaContextUuid: uuid,
+    logicalCudaDevice: 0,
+    baselineBytes: 512,
+    loadPeakBytes: 1024,
+    wholeRunPeakBytes: 2048,
+    wholeDevicePeakBytes: 2560,
+    providerDrop: { beforeBytes: 512, afterBytes: 512, generatorDropped: true },
+    settings: { flashAttn: true, count: 1, cfgInterval: null, guidanceMethod: null, schedulerShift: null },
+    engineBuild: {
+      adapterCandleFeature: true,
+      cudaComputeCapabilityCompileTarget: null,
+      flashAttentionKernelCompiled: false,
+      sdxlFlashAttentionKernelCompiled: false,
+    },
+    output: {
+      width: 1024, height: 1024, channels: 3, rgbBytes: 1024 * 1024 * 3,
+      spatiallyNonFlat: true, rgbSha256: "a".repeat(64),
+    },
+    cleanup: { beforeBytes: 512, afterBytes: 512, toleranceBytes: 64 * 1024 ** 2, adapterProcessExited: true },
+  };
+  assert.doesNotThrow(() => validateEndpoint(produced, ENDPOINTS[0], produced.inferencePin, uuid));
 });

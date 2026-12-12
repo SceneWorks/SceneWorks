@@ -23,11 +23,11 @@ use axum::{Json, Router};
 use futures_util::{future::join_all, stream};
 use parking_lot::Mutex;
 use sceneworks_core::contracts::{
-    CancelPendingJobsRequest, CancelPendingJobsResponse, ClaimRequest, ClaimResponse,
-    ClearJobsRequest, ClearJobsResponse, ContractNumber, DuplicateJobRequest, GenerationMetrics,
-    GenerationMetricsRow, HiresFixRequest, ImageUpscaleRequest, JobCreateRequest, JobSnapshot,
-    JobStatus, JobType, JsonObject, PrioritizeJobsRequest, PrioritizeJobsResponse, ProgressRequest,
-    QueueSummary, RetryJobRequest, WorkerCapability, WorkerHeartbeatRequest, WorkerRegisterRequest,
+    CancelJobsRequest, CancelJobsResponse, CancelPendingJobsRequest, CancelPendingJobsResponse,
+    ClaimRequest, ClaimResponse, ClearJobsRequest, ClearJobsResponse, DuplicateJobRequest,
+    GenerationMetrics, GenerationMetricsRow, JobCreateRequest, JobSnapshot, JobStatus, JobType,
+    JsonObject, PrioritizeJobsRequest, PrioritizeJobsResponse, ProgressRequest, QueueSummary,
+    RetryJobRequest, WorkerCapability, WorkerHeartbeatRequest, WorkerRegisterRequest,
     WorkerSnapshot, WorkerStatus, WorkerTerminationRequest,
 };
 #[cfg(test)]
@@ -39,9 +39,9 @@ use sceneworks_core::image_request::{
 use sceneworks_core::jobs_store::{
     candle_supported, mac_capabilities, mac_rust_supported, model_candle_support,
     model_mac_support, video_job_type_for_mode, video_request_is_claimable_by_any_lane, CreateJob,
-    DuplicateJob, JobsStore, JobsStoreError, MacCapabilities, ProgressUpdate, RegisterWorker,
-    RetryJob, RouteDecision, StaleSweep, UnsupportedReason, WorkerHeartbeat, JOB_STATUSES,
-    MAX_LISTED_JOBS,
+    DuplicateJob, DuplicatePortableBinding, JobResultItemWrite, JobResultItemsPage, JobsStore,
+    JobsStoreError, MacCapabilities, ProgressUpdate, RegisterWorker, RetryJob, RouteDecision,
+    StaleSweep, UnsupportedReason, WorkerHeartbeat, JOB_STATUSES, MAX_LISTED_JOBS,
 };
 use sceneworks_core::limits::{requested_steps, steps_limit_error};
 use sceneworks_core::lora_family::{
@@ -66,14 +66,14 @@ use sceneworks_core::training::{
     TrainingTargetRegistry,
 };
 use sceneworks_core::training_store::{
-    DatasetItemRepoint, TrainingCaptionSidecarsResult, TrainingDatasetBatchRenameInput,
+    DatasetItemRepoint, TrainingCaptionSidecarsResult, TrainingDatasetAppendItemsInput,
+    TrainingDatasetAppendItemsResult, TrainingDatasetBatchRenameInput,
     TrainingDatasetCaptionSidecarsInput, TrainingDatasetCreateInput, TrainingDatasetMutationResult,
     TrainingDatasetSummary, TrainingDatasetUpdateInput,
 };
 use sceneworks_core::video_request::{
-    classify_reference_set, default_resolution, duration_limit_error, fps_limit_error,
-    reference_limit_error, requested_auto_duration, requested_ltx25_vae_decoder,
-    requested_temporal_upsample_rounds, resolve_duration, resolve_fps, ReferenceSetVerdict,
+    default_resolution, duration_limit_error, fps_limit_error, reference_limit_error,
+    resolve_duration, resolve_fps,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -96,6 +96,8 @@ use uuid::Uuid;
 mod auth;
 mod file_serving;
 mod job_redaction;
+mod options_preview;
+mod portable_routes;
 mod project_files;
 mod router;
 mod uploads;
@@ -106,6 +108,12 @@ use job_redaction::*;
 use project_files::*;
 use validators::*;
 mod catalog_scan_supervisor;
+mod queue_publisher;
+#[cfg(test)]
+pub(crate) use queue_publisher::flush_queue_publishes;
+pub(crate) use queue_publisher::{request_queue_publish, request_queue_publish_skip_sweep};
+mod jobs_db_maintenance;
+pub(crate) use jobs_db_maintenance::{compact_and_checkpoint_jobs_db, spawn_jobs_wal_checkpoints};
 mod startup;
 use startup::{StartupCriticality, StartupMaintenance, StartupPhaseTimer};
 mod saved_voices;
@@ -154,8 +162,8 @@ use catalogs::{
 mod assets;
 use assets::{
     delete_asset, get_asset, get_asset_poster, import_asset, list_assets, move_asset_to_character,
-    move_asset_to_library, purge_asset, sweep_stale_asset_uploads, update_asset_status,
-    update_asset_tags, write_upload_field_to_temp_file,
+    move_asset_to_library, purge_asset, purge_assets, sweep_stale_asset_uploads,
+    update_asset_status, update_asset_tags, write_upload_field_to_temp_file,
 };
 mod workflows;
 use workflows::{get_asset_workflow, inspect_workflow, max_inspect_multipart_body_bytes};
@@ -170,42 +178,46 @@ mod iris_task_training;
 mod iris_training;
 mod training;
 use training::{
-    batch_rename_training_dataset_items, create_training_dataset,
-    create_training_dataset_analysis_job, create_training_dataset_caption_job,
-    create_training_dataset_face_analysis_job, create_training_dataset_parquet_import_job,
-    create_training_dataset_subject_mask_job, create_training_dataset_upscale_job,
-    create_training_job, delete_training_dataset, finalize_training_dataset_parquet_import,
-    get_training_dataset, get_training_dataset_readiness, get_training_dataset_subject_masks,
-    list_training_datasets, list_training_presets, list_training_targets,
-    repoint_training_dataset_items, resolve_control_overlay_output_location,
+    append_training_dataset_items, batch_rename_training_dataset_items, create_training_dataset,
+    create_training_dataset_analysis_job, create_training_dataset_batch_describe_job,
+    create_training_dataset_caption_job, create_training_dataset_face_analysis_job,
+    create_training_dataset_parquet_import_job, create_training_dataset_subject_mask_job,
+    create_training_dataset_upscale_job, create_training_job, delete_ltx_prepared_bundle,
+    delete_training_dataset, delete_training_dataset_subject_mask,
+    finalize_training_dataset_parquet_import, get_training_dataset, get_training_dataset_readiness,
+    get_training_dataset_readiness_progress, get_training_dataset_subject_masks,
+    list_training_dataset_batch_describe_jobs, list_training_datasets, list_training_presets,
+    list_training_targets, repoint_training_dataset_items, resolve_control_overlay_output_location,
     resolve_finetune_output_location, resolve_training_output_location,
     set_training_dataset_item_quality_ack, smart_crop_training_dataset_items,
-    strip_exif_training_dataset_items, trusted_adapter_files, trusted_base_checkpoint_files,
-    update_training_dataset, upload_ltx_prepared_bundle, upload_training_dataset_item,
-    upload_training_dataset_subject_mask, validate_lora_id_component,
-    write_training_dataset_analysis_embeddings, write_training_dataset_caption_sidecars,
-    write_training_dataset_face_embeddings, write_training_dataset_subject_masks,
+    strip_exif_training_dataset_items, trusted_adapter_files, update_training_dataset,
+    upload_ltx_prepared_bundle, upload_training_dataset_item, upload_training_dataset_subject_mask,
+    validate_lora_id_component, write_training_dataset_analysis_embeddings,
+    write_training_dataset_caption_sidecars, write_training_dataset_face_embeddings,
+    write_training_dataset_subject_masks,
 };
 mod generation;
 use generation::{
     create_audio_job, create_generation_job_with_binding, create_image_job, create_interleave_job,
     create_vector_job, create_vector_prompt_workflow, create_video_job, create_vqa_job,
-    parse_recipe_preset_resolution, typed_generation_route, JobCatalogSnapshot,
+    parse_recipe_preset_resolution, typed_generation_route, GenerationJobAdmission,
+    JobCatalogSnapshot,
 };
 #[cfg(test)]
 use generation::{validate_interleave_job, validate_vqa_job};
 mod ideogram;
 mod jobs;
 use jobs::{
-    cancel_job, cancel_pending_jobs, claim_job, clear_job, clear_jobs, create_job, duplicate_job,
-    get_job, get_job_metrics, invalidate_model_catalog_for_terminal_jobs, list_jobs, list_metrics,
-    prioritize_jobs, retry_job, update_job_progress, upsert_job_metrics,
+    append_job_result_items, cancel_job, cancel_jobs, cancel_pending_jobs, claim_job, clear_job,
+    clear_jobs, create_job, duplicate_job, exact_replay_job, get_execution_receipt, get_job,
+    get_job_metrics, invalidate_model_catalog_for_terminal_jobs, list_job_result_items, list_jobs,
+    list_metrics, prioritize_jobs, retry_job, update_job_progress, upsert_job_metrics,
 };
 mod workers;
 use workers::{
     heartbeat_worker, host_capabilities, list_workers, mac_capability_support,
-    person_capability_readiness, queue_summary, register_worker, request_worker_restart,
-    worker_terminated,
+    person_capability_readiness, portable_source_challenges, publish_portable_source_proof,
+    queue_summary, register_worker, request_worker_restart, worker_terminated,
 };
 mod events;
 use events::{create_event_ticket, job_events, EventHub, EventMessage};
@@ -214,16 +226,17 @@ mod tickets;
 use tickets::{create_media_ticket, EventTicketContext, TicketResponse, TicketStore};
 mod dto;
 use dto::{
-    AccessResponse, AssetPurgeQuery, AssetsQuery, AudioJobRequest, CatalogDeleteQuery,
-    CharacterCreateRequest, CharacterLookRequest, CharacterLookUpdateRequest, CharacterLoraRequest,
-    CharacterLoraUpdateRequest, CharacterReferenceRequest, CharacterReferenceUpdateRequest,
-    CharacterTestRequest, CharacterUpdateRequest, CharactersQuery,
+    AccessResponse, AssetBatchPurgeBody, AssetPurgeQuery, AssetsQuery, AudioJobRequest,
+    CatalogDeleteQuery, CharacterCreateRequest, CharacterLookRequest, CharacterLookUpdateRequest,
+    CharacterLoraRequest, CharacterLoraUpdateRequest, CharacterReferenceRequest,
+    CharacterReferenceUpdateRequest, CharacterTestRequest, CharacterUpdateRequest, CharactersQuery,
     ConditionalComponentsDownloadRequest, CreateEventTicketRequest, DatasetAnalysisJobRequest,
-    DatasetEmbeddingsBody, DatasetFaceAnalysisJobRequest, DatasetFaceRecordsBody,
-    DatasetImageFixBody, DatasetParquetImportJobRequest, DatasetRepointBody,
-    DatasetSubjectMaskJobRequest, DatasetSubjectMasksBody, DatasetUpscaleJobRequest,
-    DirectoriesResponse, EventsQuery, FaceLikenessCompareRequest, FrameExtractRequest,
-    HealthResponse, HostCapabilitiesResponse, ImageJobRequest, InterleaveJobRequest, JobsQuery,
+    DatasetBatchDescribeJobRequest, DatasetEmbeddingsBody, DatasetFaceAnalysisJobRequest,
+    DatasetFaceRecordsBody, DatasetImageFixBody, DatasetParquetImportJobRequest,
+    DatasetRepointBody, DatasetSubjectMaskJobRequest, DatasetSubjectMasksBody,
+    DatasetUpscaleJobRequest, DescribePromptQuery, DirectoriesResponse, EventsQuery,
+    FaceLikenessCompareRequest, FrameExtractRequest, HealthResponse, HostCapabilitiesResponse,
+    ImageJobRequest, InterleaveJobRequest, JobResultItemsAppend, JobResultItemsQuery, JobsQuery,
     LoraCatalogItemQuery, LoraImportRequest, LoraUpdateRequest, LorasQuery, MetricsQuery,
     ModelConvertRequest, ModelDownloadRequest, ModelImportRequest, ModelImportSourceV1,
     OwnershipModeV1, PersonDetectionJobRequest, PersonTrackCorrectionsRequest,
@@ -241,6 +254,7 @@ mod checkpoint_library;
 // attachment + typed external-library availability preflight, all data-driven.
 mod model_library;
 mod model_sources;
+mod portable_admission;
 // Read + control surface for the app-owned resolved-model hot cache (sc-19711): status for the
 // Settings storage card, and the per-model keep/remove operations the Model Manager drives.
 mod model_cache;
@@ -269,10 +283,23 @@ use models::{
     retain_downloads_for_os,
 };
 mod control_overlays;
+// MiniMax-H3 RefMods (SW-6056): own catalog, `ref_mod_create` job route and completion registrar.
+mod refmods;
+use refmods::{
+    create_ref_mod_batch_job, create_ref_mod_job, create_ref_mod_preset, delete_ref_mod,
+    delete_ref_mod_preset, export_ref_mod, get_ref_mod, get_ref_mod_preset, import_ref_mods,
+    inspect_ref_mod, list_ref_mod_presets, list_ref_mods, preview_ref_mod, preview_ref_mod_batch,
+    ref_mod_options, relink_ref_mod, update_ref_mod, update_ref_mod_preset,
+    MAX_REFMOD_IMPORT_BODY_BYTES,
+};
+// MiniMax-H3 RefMod composition (SW-6059): draft resolution and portable curve presets.
+mod refmod_composition;
+use refmod_composition::{compose_ref_mods, export_ref_mod_curve, import_ref_mod_curve};
 mod external_base_models;
 mod external_loras;
 use control_overlays::list_control_overlays;
 mod loras;
+mod scope_transfers;
 use loras::{
     create_lora_download_job, create_lora_import_job, delete_lora, list_loras, lora_catalog,
     lora_embedded_tags, lora_url_error_message, sweep_stale_lora_uploads, update_lora,
@@ -289,22 +316,34 @@ use recipe_presets::{
     recipe_preset_catalog_with, recipe_preset_loras, serialize_preset_lora,
     stamp_recipe_preset_used, update_recipe_preset,
 };
+mod describe_prompts;
+use describe_prompts::{
+    create_describe_prompt_preset, delete_describe_prompt_preset, get_default_describe_prompt,
+    list_describe_prompt_presets, update_describe_prompt_preset,
+};
 mod prompt_batches;
 use prompt_batches::{
     create_prompt_batch, delete_prompt_batch, duplicate_prompt_batch, get_prompt_batch,
     list_prompt_batches, update_prompt_batch,
+};
+mod prompt_builds;
+use prompt_builds::{
+    create_prompt_build, delete_prompt_build, get_prompt_build, list_prompt_builds,
+    update_prompt_build,
 };
 mod styles;
 use styles::{list_appearance, list_styles};
 mod credentials;
 use credentials::{delete_credential, list_credentials, set_credential};
 mod preferences;
-use preferences::{get_ui_preferences, set_ui_preferences};
+use preferences::{get_private_ui_preferences, get_ui_preferences, set_ui_preferences};
+mod loop_utility;
 mod prompts;
 use prompts::create_prompt_refine_job;
 // On-demand "compare image to another" likeness tool (epic 4406, sc-4415): enqueues a
 // `face_likeness_compare` job scoring a candidate asset against a source identity reference asset.
 mod face_likeness;
+mod image_ai_analysis;
 use face_likeness::create_face_likeness_compare_job;
 // Iris-3B monocular depth (sc-25682): the typed `image_depth` route behind the Image Editor and
 // Library depth actions.
@@ -392,12 +431,13 @@ const EVENT_BUFFER_SIZE: usize = 100;
 const EVENT_TICKET_TTL_SECONDS: u64 = 30;
 // Reconnect context is bounded independently from the router-wide 10 MiB JSON
 // allowance. 1,024 active UUIDs preserves the tested 600-job reconnect case;
-// terminal IDs mirror the web client's 200-row retained-history cap.
+// terminal IDs mirror the web client's full queue-history page. Keep enough
+// aggregate/body space for both sets of normal UUID/job IDs at their count caps.
 const MAX_EVENT_TICKET_ACTIVE_JOB_IDS: usize = 1024;
-const MAX_EVENT_TICKET_TERMINAL_JOB_IDS: usize = 200;
+const MAX_EVENT_TICKET_TERMINAL_JOB_IDS: usize = MAX_LISTED_JOBS as usize;
 const MAX_EVENT_TICKET_JOB_ID_BYTES: usize = 128;
-const MAX_EVENT_TICKET_CONTEXT_BYTES: usize = 48 * 1024;
-const MAX_EVENT_TICKET_BODY_BYTES: usize = 64 * 1024;
+const MAX_EVENT_TICKET_CONTEXT_BYTES: usize = 96 * 1024;
+const MAX_EVENT_TICKET_BODY_BYTES: usize = 128 * 1024;
 const MAX_OUTSTANDING_EVENT_TICKETS: usize = 128;
 // Media tickets ride in <img>/<video>/<a download> URLs (headers impossible), so
 // they are multi-use; the web client re-arms the sliding ticket every TTL/3, and a
@@ -474,27 +514,71 @@ const STALE_UPLOAD_SECONDS: u64 = 24 * 60 * 60;
 // Declared in sceneworks-core (sc-22710) so the pre-dispatch plan validator in
 // `sceneworks_core::film_plan` refuses exactly what this route refuses instead of hand-copying
 // the number and drifting.
-pub(crate) use sceneworks_core::MAX_PROMPT_CHARS;
+
 // sc-8884 (F-082): serialized-size ceiling for the free-form `advanced` object. It is a
 // pass-through bag threaded to the worker, so it has no per-key schema — bound its total
-// serialized size instead. 64 KiB is generous for legitimate advanced settings.
-const MAX_ADVANCED_JSON_BYTES: usize = 64 * 1024;
+// serialized size instead. Image pose coordinates have a separate bounded data budget in
+// `validate_image_prompt_extras`; the remaining settings still obey this ceiling.
+#[cfg(test)]
+const MAX_ADVANCED_JSON_BYTES: usize =
+    sceneworks_core::request_validation::shape::MAX_ADVANCED_JSON_BYTES;
 
 struct ApiJson<T>(T);
 
 #[axum::async_trait]
 impl<S, T> FromRequest<S> for ApiJson<T>
 where
-    T: DeserializeOwned,
+    T: DeserializeOwned + 'static,
     S: Send + Sync,
 {
     type Rejection = Response;
 
     async fn from_request(request: AxumRequest, state: &S) -> Result<Self, Self::Rejection> {
-        match Json::<T>::from_request(request, state).await {
-            Ok(Json(value)) => Ok(Self(value)),
-            Err(rejection) => Err(json_rejection_response(rejection)),
+        let Json(mut value) = Json::<Value>::from_request(request, state)
+            .await
+            .map_err(json_rejection_response)?;
+        let generation_kind = generation_wire_kind::<T>();
+        if value.is_object() {
+            let carrier = if std::any::TypeId::of::<T>()
+                == std::any::TypeId::of::<JobCreateRequest>()
+            {
+                let kind = value
+                    .get("type")
+                    .cloned()
+                    .and_then(|value| serde_json::from_value::<JobType>(value).ok())
+                    .and_then(|job_type| {
+                        sceneworks_core::request_validation::kind_for_job(&job_type)
+                    });
+                sceneworks_core::options::upgrade::job_carrier(kind.unwrap_or(""))
+            } else {
+                sceneworks_core::options::upgrade::request_carrier(generation_kind.unwrap_or(""))
+            };
+            value =
+                sceneworks_core::options::upgrade::upgrade(&value, carrier).map_err(|error| {
+                    ApiError::typed(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        error.to_string(),
+                        error.code,
+                        json!({ "field": error.field }),
+                    )
+                    .into_response()
+                })?;
         }
+        if let Some(kind) = generation_kind {
+            let payload = value.as_object().ok_or_else(|| {
+                ApiError::bad_request("Generation request must be an object").into_response()
+            })?;
+            sceneworks_core::request_validation::validate_shape(kind, payload)
+                .map_err(|error| ApiError::from(error).into_response())?;
+            // The canonical upgrader has checked this envelope field. Strict DTOs only own options.
+            value
+                .as_object_mut()
+                .expect("request object")
+                .remove("optionsSchemaVersion");
+        }
+        serde_json::from_value(value)
+            .map(Self)
+            .map_err(|error| json_decode_error_response(error.to_string()))
     }
 }
 
@@ -603,48 +687,63 @@ pub(crate) fn json_decode_error_response(detail: String) -> Response {
 ///
 /// With `SCENEWORKS_RUN_UTILITY_INPROCESS` (the desktop default) the API's runtime threads poll the
 /// in-process utility workers' complete dispatch future, the same future the standalone worker
-/// gives an explicitly sized thread ([`sceneworks_worker::WORKER_ENTRY_STACK_BYTES`]). Tokio's
+/// gives an explicitly sized thread ([`sceneworks_core::worker_scope::WORKER_ENTRY_STACK_BYTES`]). Tokio's
 /// default worker stack is 2 MiB, and a claimed MiniMax-H3 model import overflowed it, aborting
 /// the whole API. Size every runtime thread the same as the worker entry thread.
 pub fn api_runtime() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .thread_stack_size(sceneworks_worker::WORKER_ENTRY_STACK_BYTES)
+        .thread_stack_size(sceneworks_core::worker_scope::WORKER_ENTRY_STACK_BYTES)
         .build()
 }
 
-/// Run this binary as a standalone worker process instead of the HTTP API.
 /// One-shot GPU preflight (sc-8411 Metal, sc-16247 CUDA). Dispatched from `main` when
 /// `SCENEWORKS_GPU_CHECK=1`: a probe that the desktop spawns at startup. Reuses this
 /// binary because it already links the GPU backends (the desktop crate does not), and
 /// runs the probe in the SAME process/spawn context the real worker uses, so it
 /// faithfully predicts whether the worker can acquire a GPU. `Ok(())` when usable;
-/// `Err(message)` is the user-facing reason the desktop relays onto the setup screen.
+/// A failure carries the reason shown in the desktop workspace.
 ///
 /// Exactly one of the two probes is ever live in a given build: `metal_preflight` is a
-/// no-op off-Mac, and `cuda_preflight` is a no-op on macOS and on any off-Mac build
-/// without `backend-candle`. Calling both keeps this dispatch platform-agnostic — the
-/// desktop decides *whether* to spawn the probe, not which one runs.
+/// no-op off-Mac, and `cuda_preflight` is a no-op on macOS. A portable or API-only build
+/// reports that it has no GPU worker.
 pub fn gpu_check() -> Result<(), GpuCheckFailure> {
-    if let Err(message) = sceneworks_worker::metal_preflight() {
-        // Metal's contract is unchanged from sc-8411: any failure blocks startup.
-        return Err(GpuCheckFailure {
-            message,
+    #[cfg(not(feature = "worker"))]
+    {
+        Err(GpuCheckFailure {
+            message: "This SceneWorks API-only build does not include an embedded worker runtime."
+                .to_owned(),
             blocking: true,
-        });
+        })
     }
-    sceneworks_worker::cuda_preflight().map_err(|message| GpuCheckFailure {
-        blocking: sceneworks_worker::cuda_failure_is_blocking(&message),
-        message,
-    })
+    #[cfg(feature = "worker")]
+    {
+        if !cfg!(any(target_os = "macos", feature = "backend-candle")) {
+            return Err(GpuCheckFailure {
+                message: "This SceneWorks build does not include a GPU worker.".to_owned(),
+                blocking: true,
+            });
+        }
+        if let Err(message) = sceneworks_worker::metal_preflight() {
+            // Any failure stops the Metal worker from starting.
+            return Err(GpuCheckFailure {
+                message,
+                blocking: true,
+            });
+        }
+        sceneworks_worker::cuda_preflight().map_err(|message| GpuCheckFailure {
+            blocking: sceneworks_worker::cuda_failure_is_blocking(&message),
+            message,
+        })
+    }
 }
 
-/// A failed [`gpu_check`], plus whether it should stop the app from starting.
+/// A failed [`gpu_check`], plus whether the GPU worker should stay disabled.
 ///
 /// `blocking` is the whole reason this isn't a bare `String`. The desktop can't make the call
 /// itself — it doesn't link the worker crate and so has no access to the CUDA error table — and
-/// getting it wrong is asymmetric: over-blocking locks the user out of the entire application
-/// over what may be a transient GPU state, while under-blocking costs one failed job that now
+/// getting it wrong is asymmetric: over-blocking disables GPU work after what may be a
+/// transient failure, while under-blocking costs one failed job that now
 /// carries an actionable message anyway. See `sceneworks_worker::cuda_failure_is_blocking`.
 /// Crosses the process boundary as an exit code (see `main.rs`), the message on stdout.
 pub struct GpuCheckFailure {
@@ -664,13 +763,16 @@ pub struct GpuCheckFailure {
 /// (sc-10723). Running ≥2 loops lets independent downloads proceed in parallel; the
 /// per-file `DownloadLock` (sc-8900) still serializes two jobs resolving the *same*
 /// cache target, so concurrency never corrupts a shared file.
+#[cfg(feature = "worker")]
 async fn spawn_inprocess_utility_worker(
     port: u16,
     data_dir: PathBuf,
 ) -> Result<InProcessUtilityWorker, sceneworks_worker::WorkerError> {
-    let mut worker_settings = sceneworks_worker::Settings::try_from_env()?;
-    worker_settings.api_url = format!("http://127.0.0.1:{port}");
-    worker_settings.data_dir = data_dir;
+    let mut worker_settings = sceneworks_worker::Settings::for_api_utility(
+        port,
+        data_dir,
+        workers::api_local_proof().to_owned(),
+    )?;
     worker_settings.gpu_id =
         inprocess_worker_gpu_id(std::env::var("SCENEWORKS_RUST_WORKER_GPU_ID").ok());
     // This API process is the top-level owner of the in-process utility loops, which deliberately
@@ -710,6 +812,7 @@ async fn spawn_inprocess_utility_worker(
 /// (clamped to >= 1). This default is intentionally more conservative than the
 /// standalone/Docker worker pool's `Settings::utility_workers` default of 4, because the
 /// same knob also governs CPU/RAM-heavy conversions/imports that share this pool.
+#[cfg(feature = "worker")]
 fn inprocess_utility_worker_count() -> usize {
     parse_inprocess_utility_worker_count(std::env::var("SCENEWORKS_UTILITY_WORKERS").ok())
 }
@@ -717,6 +820,7 @@ fn inprocess_utility_worker_count() -> usize {
 /// Pure parser behind [`inprocess_utility_worker_count`] (env split out so it is unit
 /// testable): a present, parseable value wins (clamped to >= 1 so `0`/negative-ish input
 /// never yields a zero-worker pool); a missing/blank/unparseable value falls back to 2.
+#[cfg(any(test, feature = "worker"))]
 fn parse_inprocess_utility_worker_count(raw: Option<String>) -> usize {
     raw.and_then(|value| value.trim().parse::<usize>().ok())
         .unwrap_or(2)
@@ -727,6 +831,7 @@ fn parse_inprocess_utility_worker_count(raw: Option<String>) -> usize {
 /// configured `worker_id` unchanged (so a single-worker setup registers exactly as
 /// before); each additional worker is suffixed `-1`, `-2`, ... to avoid a registration
 /// collision. Mirrors the standalone pool's `utility_worker_id` scheme.
+#[cfg(any(test, feature = "worker"))]
 fn inprocess_utility_worker_id(base_worker_id: &str, index: usize) -> String {
     if index == 0 {
         base_worker_id.to_owned()
@@ -748,11 +853,13 @@ fn inprocess_worker_gpu_id(override_var: Option<String>) -> String {
         .unwrap_or_else(|| "cpu".to_owned())
 }
 
+#[cfg(feature = "worker")]
 struct InProcessUtilityWorker {
     handles: Vec<tokio::task::JoinHandle<sceneworks_worker::WorkerResult<()>>>,
     grace: Duration,
 }
 
+#[cfg(feature = "worker")]
 impl InProcessUtilityWorker {
     async fn shutdown(self) {
         let InProcessUtilityWorker { handles, grace } = self;
@@ -862,6 +969,7 @@ async fn shutdown_signal(
     // signals on their own. Whatever stopped THIS process — Ctrl-C, SIGTERM or the parent dying
     // (the campaign harness closing the guardian's stdin) — must stop them too, or
     // `InProcessUtilityWorker::shutdown` waits out its whole grace for loops never told to stop.
+    #[cfg(feature = "worker")]
     sceneworks_worker::request_shutdown();
     // Axum stops accepting connections when this future returns, but waits for existing
     // connections indefinitely. End app-owned long-lived streams immediately and wake the
@@ -992,92 +1100,13 @@ fn sweep_stale_uploads_retaining(
     should_continue: impl Fn() -> bool,
     retained: &[PathBuf],
 ) -> std::io::Result<usize> {
-    let upload_root = data_dir.join("cache").join(subdir);
-    let entries = match std::fs::read_dir(upload_root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(error) => return Err(error),
-    };
-    let mut removed = 0usize;
-    for entry in entries {
-        if !should_continue() {
-            break;
-        }
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                tracing::warn!(
-                    event = "stale_upload_entry_read_failed",
-                    sweep = subdir,
-                    error = %error,
-                    "could not read a stale-upload dir entry; skipping it"
-                );
-                continue;
-            }
-        };
-        if !entry.file_name().to_string_lossy().starts_with("upload-") {
-            continue;
-        }
-        if entry
-            .path()
-            .canonicalize()
-            .is_ok_and(|path| retained.iter().any(|source| source.starts_with(&path)))
-        {
-            continue;
-        }
-        if !should_continue() {
-            break;
-        }
-        let is_dir = match entry.file_type() {
-            Ok(file_type) => file_type.is_dir(),
-            Err(error) => {
-                tracing::warn!(
-                    event = "stale_upload_stat_failed",
-                    sweep = subdir,
-                    error = %error,
-                    "could not stat a stale-upload entry; skipping it"
-                );
-                continue;
-            }
-        };
-        if !should_continue() {
-            break;
-        }
-        let modified = match entry.metadata() {
-            Ok(metadata) => metadata.modified().unwrap_or(UNIX_EPOCH),
-            Err(error) => {
-                tracing::warn!(
-                    event = "stale_upload_stat_failed",
-                    sweep = subdir,
-                    error = %error,
-                    "could not read a stale-upload entry's mtime; skipping it"
-                );
-                continue;
-            }
-        };
-        if modified <= cutoff && should_continue() {
-            let path = entry.path();
-            let removal = if is_dir {
-                std::fs::remove_dir_all(&path)
-            } else {
-                std::fs::remove_file(&path)
-            };
-            match removal {
-                Ok(()) => removed += 1,
-                Err(error) => {
-                    // Best-effort: one locked/permission-denied temp must not block
-                    // reclaiming the rest of the stale entries in this sweep.
-                    tracing::warn!(
-                        event = "stale_upload_remove_failed",
-                        sweep = subdir,
-                        error = %error,
-                        "could not remove a stale upload entry; leaving it and continuing"
-                    );
-                }
-            }
-        }
-    }
-    Ok(removed)
+    uploads::sweep_stale_upload_entries(data_dir, subdir, cutoff, should_continue, |entry| {
+        !retained.is_empty()
+            && entry
+                .path()
+                .canonicalize()
+                .is_ok_and(|path| retained.iter().any(|source| source.starts_with(&path)))
+    })
 }
 
 /// Log (but never fail on) a startup directory-creation error. sc-8882 (F-080): the
@@ -1161,23 +1190,38 @@ fn normalized_api_route(path: &str, matched_path: Option<&str>) -> Option<String
     None
 }
 
-/// Worker claim is a one-second idle poll, so logging every successful sub-millisecond response
-/// floods the session ring buffer and pushes actionable events out of the Logs screen. Keep the
-/// Server-Timing header on every response, but emit the duration event for this route only when the
-/// request fails or is unexpectedly slow. Worker heartbeats are the same kind of liveness traffic,
-/// and a successful one is never logged at all; only failures surface. All other API/MCP routes
-/// retain per-request timing logs.
-const SLOW_CLAIM_REQUEST_MS: f64 = 1_000.0;
+/// Worker background traffic: the claim, portable-source-challenge, and progress routes are
+/// polled or reported many times a second across a host's workers (the challenge poll alone was
+/// ~70% of a 1 GB `api.log`). Logging every fast success floods the session ring buffer and the
+/// desktop's `api.log`, pushing actionable events out of the Logs screen. Keep the Server-Timing
+/// header on every response, but emit the duration event for these routes only when the request
+/// fails or is unexpectedly slow. Worker heartbeats are the same kind of liveness traffic, and a
+/// successful one is never logged at all; only failures surface. Every other API/MCP route
+/// retains per-request timing logs.
+const SLOW_BACKGROUND_REQUEST_MS: f64 = 1_000.0;
+
+/// Background routes whose fast successes are not logged (see [`SLOW_BACKGROUND_REQUEST_MS`]).
+/// Deliberately an explicit list of matched route labels, never a prefix or a global level.
+const QUIET_ON_FAST_SUCCESS_ROUTES: &[&str] = &[
+    "/api/v1/jobs/claim",
+    "/api/v1/workers/:worker_id/portable-source-challenges",
+    "/api/v1/jobs/:job_id/progress",
+];
+
+/// Liveness routes whose successes are never logged, however slow.
+const QUIET_ON_SUCCESS_ROUTES: &[&str] = &["/api/v1/workers/:worker_id/heartbeat"];
 
 fn should_log_api_request_duration(route: &str, status: StatusCode, elapsed_ms: f64) -> bool {
     if !status.is_success() {
         return true;
     }
-    match route {
-        "/api/v1/workers/:worker_id/heartbeat" => false,
-        "/api/v1/jobs/claim" => elapsed_ms >= SLOW_CLAIM_REQUEST_MS,
-        _ => true,
+    if QUIET_ON_SUCCESS_ROUTES.contains(&route) {
+        return false;
     }
+    if QUIET_ON_FAST_SUCCESS_ROUTES.contains(&route) {
+        return elapsed_ms >= SLOW_BACKGROUND_REQUEST_MS;
+    }
+    true
 }
 
 async fn api_request_timing(request: AxumRequest, next: Next) -> Response {
@@ -1201,14 +1245,29 @@ async fn api_request_timing(request: AxumRequest, next: Next) -> Response {
                 .insert(HeaderName::from_static("server-timing"), value);
         }
         if should_log_api_request_duration(&route, response.status(), elapsed_ms) {
-            tracing::info!(
-                event = "api_request_duration",
-                method = %method,
-                route,
-                status = response.status().as_u16(),
-                duration_ms = elapsed_ms,
-                "SceneWorks API response completed"
-            );
+            // A quiet background route only reaches here when it failed or was slow, which is
+            // the anomaly worth surfacing; every other route keeps its ordinary info line.
+            if QUIET_ON_FAST_SUCCESS_ROUTES.contains(&route.as_str())
+                || QUIET_ON_SUCCESS_ROUTES.contains(&route.as_str())
+            {
+                tracing::warn!(
+                    event = "api_request_duration",
+                    method = %method,
+                    route,
+                    status = response.status().as_u16(),
+                    duration_ms = elapsed_ms,
+                    "SceneWorks API background request failed or was slow"
+                );
+            } else {
+                tracing::info!(
+                    event = "api_request_duration",
+                    method = %method,
+                    route,
+                    status = response.status().as_u16(),
+                    duration_ms = elapsed_ms,
+                    "SceneWorks API response completed"
+                );
+            }
         }
     }
 
@@ -1360,18 +1419,50 @@ fn create_app_with_state_mode(
             JobsStore::new(&settings.jobs_db_path).with_session_started_at(now_unix_seconds()),
         );
         jobs_store.initialize()?;
-        let purged_terminal_jobs =
-            jobs_store.purge_terminal_jobs_older_than(settings.jobs_retention_days)?;
+        // Authentication evidence belongs to this API process, not to a durable worker row.
+        jobs_store.clear_worker_source_proof_authentication()?;
+        let pending_motion_frames = catalogs::local_videos::reclaim_motion_frames_on_startup(
+            &settings.data_dir,
+            &settings.config_dir,
+            &jobs_store,
+        );
+        if let Err(error) = &pending_motion_frames {
+            tracing::warn!(%error, "could not verify motion-caption frame ownership before job retention");
+        }
+        let purged_terminal_jobs = jobs_store
+            .purge_terminal_jobs_older_than_retaining_motion_frames(
+                settings.jobs_retention_days,
+                pending_motion_frames.as_deref().ok(),
+            )?;
         tracing::info!(
             event = "terminal_job_retention",
             retention_days = settings.jobs_retention_days,
             purged_terminal_jobs,
             "applied terminal job retention"
         );
-        let interrupted_jobs_on_startup = jobs_store.mark_interrupted_on_startup()?.len();
-        (jobs_store, interrupted_jobs_on_startup)
+        let recovered = jobs_store.mark_interrupted_on_startup()?;
+        warn_on_sweep_err(
+            "interrupted catalog motion captions",
+            catalogs::local_videos::reclaim_newly_interrupted_motion_frames(
+                &settings.data_dir,
+                &settings.config_dir,
+                &jobs_store,
+                &recovered,
+            ),
+        );
+        compact_and_checkpoint_jobs_db(&jobs_store);
+        (jobs_store, recovered.len())
     };
     if !defer_upload_sweeps {
+        warn_on_sweep_err(
+            "image analysis",
+            image_ai_analysis::sweep(
+                &settings.data_dir,
+                &jobs_store,
+                SystemTime::now() - Duration::from_secs(STALE_UPLOAD_SECONDS),
+                || true,
+            ),
+        );
         warn_on_sweep_err(
             "model",
             sweep_stale_model_uploads(
@@ -1448,13 +1539,25 @@ fn create_app_with_state_mode(
         settings.port,
         &configured_hosts,
     ));
+    let portable_worker_proof_master = sceneworks_core::worker_proof::load_or_create_master(
+        &settings.credentials_dir,
+    )
+    .map_err(|error| {
+        JobsStoreError::InvalidStatus(format!("worker proof initialization failed: {error}"))
+    })?;
     let state = AppState {
         allowed_hosts,
         settings,
         jobs_store,
+        portable_source_challenges: Arc::new(Mutex::new(HashMap::new())),
+        portable_worker_proof_master: Arc::new(portable_worker_proof_master),
+        authenticated_worker_claims: Arc::new(AsyncMutex::new(HashMap::new())),
+        portable_source_probe_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+        readiness_passes: Default::default(),
         project_store,
         events: Arc::new(EventHub::default()),
         queue_snapshot_lock: Arc::new(AsyncMutex::new(())),
+        queue_publisher: Arc::new(queue_publisher::QueuePublisher::default()),
         event_tickets: Arc::new(TicketStore::with_max_outstanding(
             EVENT_TICKET_TTL_SECONDS,
             MAX_OUTSTANDING_EVENT_TICKETS,
@@ -1486,6 +1589,7 @@ fn create_app_with_state_mode(
             StartupMaintenance::complete()
         },
         progress_side_effects_lock: Arc::new(AsyncMutex::new(())),
+        terminal_commit_tails: Arc::new(Mutex::new(HashMap::new())),
         catalog_scan_supervisor: Arc::new(catalog_scan_supervisor::CatalogScanSupervisor::default()),
         film_controller_shutdown,
         api_shutdown,
@@ -1523,9 +1627,17 @@ fn create_app_with_state_mode(
         state.settings.cors_origins.clone(),
     );
 
+    let routes = router::routes();
+    // Route tests observe `queue.updated` (and the stale sweep it runs) as part of
+    // the request that asked for it; see `queue_publisher::flush_after_test_request`.
+    #[cfg(test)]
+    let routes = routes.layer(middleware::from_fn_with_state(
+        state.clone(),
+        queue_publisher::flush_after_test_request,
+    ));
     let router = Router::new()
         .nest_service("/mcp", mcp_service)
-        .merge(router::routes())
+        .merge(routes)
         .fallback(app_fallback)
         .with_state(state.clone())
         // sc-8812 (F-010): small router-wide default so JSON routes can't buffer
@@ -1575,6 +1687,8 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         service: "sceneworks-api",
         runtime: "rust".to_owned(),
         version: state.settings.app_version.clone(),
+        options_validator_schema_version:
+            sceneworks_core::options::request_validation::VALIDATOR_SCHEMA_VERSION,
         auth_required: token_configured,
         // When a token is configured the endpoint is public but the deployment expects
         // auth, so don't leak absolute host paths to unauthenticated LAN callers.
@@ -1718,6 +1832,7 @@ async fn queue_summary_snapshot_inner(
 /// clients rather than silently discarding those transitions.
 fn handle_stale_sweep(state: &AppState, sweep: &StaleSweep) {
     invalidate_model_catalog_for_terminal_jobs(state, &sweep.jobs);
+    let _cleanup = catalogs::local_videos::spawn_terminal_motion_frame_cleanup(state, &sweep.jobs);
     for job in &sweep.jobs {
         publish(state, "job.updated", job);
     }
@@ -1731,14 +1846,14 @@ async fn create_generation_job(
     payload: JsonObject,
     requested_gpu: String,
 ) -> Result<JobSnapshot, ApiError> {
-    create_generation_job_with_status(
+    create_generation_job_with_binding(
         state,
         job_type,
         project_id,
         project_name,
         payload,
         requested_gpu,
-        None,
+        GenerationJobAdmission::default(),
     )
     .await
 }
@@ -1807,51 +1922,6 @@ pub(crate) fn ensure_expected_imported_model_reference(
         "Cannot verify imported replay identity: {error}. Reimport or relink the original checkpoint; no replacement weights were queued."
     )))?;
     validate_expected_imported_model_reference(payload, entry, provenance.as_ref())
-}
-
-/// Like [`create_generation_job`], but creates the job in an explicit initial status.
-/// `None` is the default `queued` (immediately claimable); `Some(JobStatus::PendingCaption)`
-/// creates the job NON-claimable so an API-side async pre-step can rewrite its payload and
-/// promote it to `queued` before any worker sees it (sc-9120, Ideogram 4 auto-caption). The
-/// job.updated/queue.updated events fire either way, so a `pending_caption` job appears in the
-/// queue view immediately.
-async fn create_generation_job_with_status(
-    state: AppState,
-    job_type: JobType,
-    project_id: Option<String>,
-    project_name: Option<String>,
-    payload: JsonObject,
-    requested_gpu: String,
-    initial_status: Option<JobStatus>,
-) -> Result<JobSnapshot, ApiError> {
-    create_generation_job_with_binding(
-        state,
-        job_type,
-        project_id,
-        project_name,
-        payload,
-        requested_gpu,
-        (initial_status, None),
-    )
-    .await
-}
-
-async fn publish_queue(state: &AppState) -> Result<(), ApiError> {
-    let _snapshot_guard = state.queue_snapshot_lock.lock().await;
-    let queue = queue_summary_snapshot(state.clone()).await?;
-    publish(state, "queue.updated", &queue);
-    Ok(())
-}
-
-/// Like [`publish_queue`], but skips the stale-worker sweep because the caller
-/// already ran one in its own transaction this request (sc-8889 / F-087). Use
-/// only right after a `mark_stale_workers_interrupted` call — otherwise stale
-/// workers won't be reaped on this refresh.
-async fn publish_queue_skip_sweep(state: &AppState) -> Result<(), ApiError> {
-    let _snapshot_guard = state.queue_snapshot_lock.lock().await;
-    let queue = queue_summary_snapshot_inner(state.clone(), true).await?;
-    publish(state, "queue.updated", &queue);
-    Ok(())
 }
 
 fn publish<T: Serialize>(state: &AppState, event: &str, data: &T) {
@@ -2050,10 +2120,8 @@ fn serialize_job_lora(lora: &Value, selected_lora: &Value, lora_id: &str) -> Val
         "compatibility": preferred_lora_object(selected_lora, lora, "compatibility"),
         "icLora": preferred_lora_value(selected_lora, lora, "icLora"),
         "conditioningRole": preferred_lora_value(selected_lora, lora, "conditioningRole"),
-        // Sampling-regime role (`accelerator`, sc-13882): carried into the generation payload so the
-        // worker can switch a Krea 2 Raw t2i job to the turbo sampling regime (epic 13879 S3, sc-13883)
-        // — the sibling of `conditioningRole`, round-tripped identically.
-        "role": preferred_lora_value(selected_lora, lora, "role"),
+        // The catalog identifies adapters that switch a model's sampling regime.
+        "role": lora.get("role").cloned().unwrap_or(Value::Null),
         "installedPath": preferred_lora_value(selected_lora, lora, "installedPath"),
         "sourcePath": preferred_lora_value(selected_lora, lora, "sourcePath"),
         // Declared adapter filename(s): lets the worker load the record's final adapter
@@ -2187,6 +2255,8 @@ fn validate_source_url(source_url: &str) -> Result<(), ApiError> {
 }
 
 fn validate_lora_family(models: &[Value], family: &str) -> Result<String, ApiError> {
+    sceneworks_core::request_validation::reject_retired_image_identity("family", family)
+        .map_err(crate::jobs::retired_model_error)?;
     let normalized = normalize_lora_family(family);
     if normalized.is_empty() {
         return Err(ApiError::bad_request(
@@ -2519,3 +2589,38 @@ use test_hooks::{
     TEST_MAX_LORA_UPLOAD_BYTES, TEST_MAX_MODEL_UPLOAD_BYTES, TEST_MAX_WORKFLOW_INSPECT_BYTES,
     TEST_TRASH_OUTCOMES,
 };
+
+#[cfg(test)]
+mod option_upgrade_boundary_tests {
+    use super::*;
+    #[tokio::test]
+    async fn http_raw_upgrade_refuses_alias_conflicts_and_future_versions_before_dto_defaults() {
+        for (body, code) in [
+            (
+                json!({"optionsSchemaVersion":9}),
+                "UnsupportedSchemaVersion",
+            ),
+            (
+                json!({"advanced":{"schedulerShift":3,"timestepShift":4}}),
+                "ConflictingAliases",
+            ),
+        ] {
+            let request = axum::http::Request::builder()
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap();
+            let response = match ApiJson::<Value>::from_request(request, &()).await {
+                Ok(_) => panic!("future/conflicting input was accepted"),
+                Err(response) => response,
+            };
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            let bytes = axum::body::to_bytes(response.into_body(), 16_384)
+                .await
+                .unwrap();
+            let error: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(error["code"], code);
+            assert!(error["context"]["field"].is_string());
+        }
+    }
+}

@@ -1,3 +1,4 @@
+import { isFlux3ImageModel } from "./modelEligibility.js";
 import { resolveAppearance, composeNegativePrompt } from "./data/appearanceCatalog.js";
 import { mossPositivePromptIssue } from "./mossImageAdvancedValidation.js";
 import { buildImageJobAdvanced } from "./imageJobAdvanced.js";
@@ -6,6 +7,7 @@ import { upscaleEngineHasSoftness, upscaleEngineIsRestoration } from "./upscaleE
 import { irisRestoreControls } from "./irisRestore.js";
 import { isMossEdit, mossEditReferenceIds } from "./mossImage.js";
 import { composeStyledPrompt } from "./styleComposer.js";
+import { isIdeogram46, ideogram46Defaults, validateIdeogram46Prompt } from "./ideogram46.js";
 import { injectStyleIntoCaption, isCaption, parseCaption, serializeCaption } from "./ideogramCaption.js";
 
 // sc-11219 (F-031): single pure builder for the Image Studio job request, shared by both the
@@ -52,29 +54,45 @@ export function composeImageJobPrompt({ promptToSend, sendStructured, styleText,
 
 // Canonical emitted references, also used by Studio geometry eligibility. Hidden picker state
 // must never grant a reference-only sizing policy to a request that does not emit that input.
-export function imageJobReferences({ model, mode, multiReference, orderedCharacterReferences = false, sourceWithMultiReference, editSecondPair,
+export function imageJobReferences({ selectedModel, mode, multiReference, orderedCharacterReferences = false, editSecondPair,
   sourceAssetId, controlPreprocessSourceId, referenceAssetIds, referenceAssetId,
   supportsImg2img, img2imgReferenceAssetId, mossEdit = false, mossReferences = null }) {
   if (mossEdit) {
     return { sourceAssetId: undefined, referenceAssetIds: mossReferences, referenceAssetId: undefined };
   }
   if (mode === "character_image" && orderedCharacterReferences &&
-      (model === "flux3_klein" || model === "flux3_klein_base")) {
+      isFlux3ImageModel(selectedModel)) {
     return { sourceAssetId: null, referenceAssetIds, referenceAssetId: null };
   }
   const edit = mode === "edit_image";
   return {
     sourceAssetId: edit && !multiReference
       ? editSecondPair ? null : sourceAssetId || null : controlPreprocessSourceId,
-    referenceAssetIds: edit && (multiReference || sourceWithMultiReference) && referenceAssetIds.length
+    referenceAssetIds: edit && multiReference && referenceAssetIds.length
       ? referenceAssetIds : editSecondPair ?? undefined,
     referenceAssetId: mode === "character_image" ? referenceAssetId || null
       : supportsImg2img ? img2imgReferenceAssetId || null : null,
   };
 }
 
+// The ordered pictures a prompt rewriter/expander should be grounded in: exactly the references the
+// request emits (`imageJobReferences`), never hidden picker state. A control-preprocess source is
+// not an edit reference, so only the edit source counts for `sourceAssetId`.
+export function imageRewriteReferenceIds(references, mode) {
+  if (mode === "edit_image") {
+    if (references.referenceAssetIds?.length) return references.referenceAssetIds;
+    return references.sourceAssetId ? [references.sourceAssetId] : [];
+  }
+  return references.referenceAssetId ? [references.referenceAssetId] : [];
+}
+
 export function buildImageJobRequest(state) {
-  const mossEdit = isMossEdit(state.model, state.mode);
+  const dev = isIdeogram46(state.selectedModel ?? state.model);
+  const devOptions = state.ideogram46 ?? ideogram46Defaults;
+  const structuredDev = dev && devOptions.promptMode === "structured";
+  if (dev) validateIdeogram46Prompt(state.promptToSend, devOptions);
+  const autoSize = dev && devOptions.matchFirst && state.mode === "edit_image" && !state.resolutionOverride;
+  const mossEdit = isMossEdit(state.selectedModel ?? state.model, state.mode);
   const mossReferences = mossEdit ? mossEditReferenceIds(state) : null;
   const {
     // Prompt / resolution overrides — the one legitimate single-vs-batch difference.
@@ -130,6 +148,12 @@ export function buildImageJobRequest(state) {
     supportsSchedulerShift,
     cfgInterval,
     captionOverflow,
+    h3ImageSampler,
+    pag,
+    nag,
+    lowResStart,
+    chainedDenoisePasses,
+    stepCache,
     stepsOverride,
     guidanceOverride,
     guidanceMethod,
@@ -137,10 +161,11 @@ export function buildImageJobRequest(state) {
     textEncoderModel,
     defaultTextEncoderId,
     flashAttn,
+    lossyAttention,
     promptEnhance,
     enhancePrompt,
-    precisionToggle,
-    bf16Precision,
+
+
     // sc-24113 — the transparency toggle + the model it is judged against.
     selectedModel,
     transparentBackground,
@@ -203,8 +228,8 @@ export function buildImageJobRequest(state) {
   const { prompt: composedPrompt, styleApplied, structuredInjected, appearanceApplied, appearanceNegative } = composeImageJobPrompt({
     promptToSend,
     sendStructured,
-    styleText,
-    appearance: state.appearance,
+    styleText: structuredDev ? null : styleText,
+    appearance: structuredDev ? null : state.appearance,
     model: state.appearanceModel ?? model,
   });
 
@@ -227,8 +252,8 @@ export function buildImageJobRequest(state) {
     seed: mossEdit && state.mossImageAdvanced?.noise || seed === "" ? null : Number(seed),
     // A per-prompt [WxH] directive (sc-10063) overrides the studio resolution for this job.
     ...Object.fromEntries([
-      ["width", resolutionOverride?.width ?? width],
-      ["height", resolutionOverride?.height ?? height],
+      ["width", autoSize ? 0 : resolutionOverride?.width ?? width],
+      ["height", autoSize ? 0 : resolutionOverride?.height ?? height],
     ].filter(([, side]) => side != null)),
     recipePresetId,
     // The studio seeds a selected preset's LoRAs straight into the visible `loras` above
@@ -241,7 +266,7 @@ export function buildImageJobRequest(state) {
     // stacked fragments — the server can't reconstruct a stack from one recipePresetId), so it
     // sends the composed prompt verbatim and this flag tells the server to skip its own
     // prefix/suffix fold (epic 11949, mirrors presetLorasResolvedClientSide).
-    presetPromptResolvedClientSide: presetPromptResolvedClientSide || styleApplied || appearanceApplied || (mossEdit && Boolean(mossPrompts || state.mossImageAdvanced?.positive)) || undefined,
+    presetPromptResolvedClientSide: presetPromptResolvedClientSide || (structuredDev && Boolean(recipePresetId)) || styleApplied || appearanceApplied || (mossEdit && Boolean(mossPrompts || state.mossImageAdvanced?.positive)) || undefined,
     characterId: mode === "character_image" ? characterId || null : null,
     characterLookId: mode === "character_image" ? characterLookId || null : null,
     // edit_image: a single source image, except for a multi-reference model (sc-6211,
@@ -254,13 +279,16 @@ export function buildImageJobRequest(state) {
     // Only sent in edit_image mode for a multiReference model; the worker routes a non-empty list
     // to Conditioning::MultiReference (one image ⇒ a normal single-reference edit). The Krea
     // two-reference edit (epic 10871 P1.3) reuses this channel with the ordered [image1, image2] pair.
-    // Fit mode applies to edits only; coerced so a stale "outpaint" never reaches a
-    // non-inpaint model (epic 2551). Omitted for non-edit modes (worker default crop).
-    fitMode: mode === "edit_image" && !mossEdit ? effectiveFitMode(fitMode, editInpaintCapable) : undefined,
+    // Edit and Character share the Fit selector. Coerce stale "outpaint" so only an
+    // inpaint-capable edit receives it; modes without the selector use the worker default.
+    fitMode: (mode === "edit_image" || mode === "character_image") ? effectiveFitMode(fitMode, mode === "edit_image" && editInpaintCapable) : undefined,
     // character_image: the IP-Adapter identity reference. Otherwise, on an img2img-capable model
     // (Krea 2 Turbo, sc-8593), the reference picked in the "Start from an image" panel — sent so the
     // worker's krea arm routes it to img2img latent-init (advanced.strength below).
     loras: mossEdit ? [] : loras,
+    // SW-7367, SW-7368: the saved RefMods and their composition, only on a model that takes them (the caller sends none otherwise).
+    ...(state.refModIds?.length ? { refModIds: state.refModIds } : {}),
+    ...(state.refModComposition ? { refModComposition: state.refModComposition } : {}),
     ...(upscaleEnabled
       ? {
           upscale: upscaleEngineIsRestoration(upscaleEngine)
@@ -295,6 +323,7 @@ export function buildImageJobRequest(state) {
     // lives in imageJobAdvanced.js and is covered by imageJobAdvanced.test.js.
     advanced: buildImageJobAdvanced({
       model,
+      ideogram46: devOptions,
       flux3Layout: state.flux3Layout,
       flux3ReferenceIds: state.flux3ReferenceIds,
       mossImage: state.mossImage,
@@ -316,6 +345,12 @@ export function buildImageJobRequest(state) {
       supportsSchedulerShift,
       cfgInterval,
       captionOverflow,
+      h3ImageSampler,
+      pag,
+      nag,
+      lowResStart,
+      chainedDenoisePasses,
+      stepCache,
       stepsOverride,
       guidanceOverride,
       guidanceMethod,
@@ -323,10 +358,11 @@ export function buildImageJobRequest(state) {
       textEncoderModel,
       defaultTextEncoderId,
       flashAttn,
+      lossyAttention,
       promptEnhance,
       enhancePrompt,
-      precisionToggle,
-      bf16Precision,
+
+
       selectedModel,
       transparentBackground,
       showTierPicker,
@@ -344,6 +380,7 @@ export function buildImageJobRequest(state) {
       // img2img (sc-8593): emit advanced.strength when an img2img-capable model has a reference.
       supportsImg2img,
       img2imgReferenceAssetId,
+      imageReferenceDetails: state.imageReferenceDetails,
       img2imgStrength,
       // Krea "text style" tap-reweight gain (sc-11878).
       supportsTextStyle,

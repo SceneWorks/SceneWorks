@@ -34,7 +34,8 @@ pub(super) const MAX_SVG_FILTER_OFFSCREEN_PIXELS: u64 =
 const MAX_SVG_COORDINATE_MAGNITUDE: f64 = 1_000_000.0;
 const MAX_SVG_VIEWBOX_ORIGIN_MAGNITUDE: f64 = 1_000_000.0;
 pub(super) const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
-pub(super) const VECTOR_SANITIZER_VERSION: &str = "sceneworks-static-svg-v2";
+#[cfg(test)]
+pub(super) use sceneworks_core::vector_asset::VECTOR_SANITIZER_VERSION;
 
 #[derive(Debug)]
 pub(super) struct CanonicalSvg {

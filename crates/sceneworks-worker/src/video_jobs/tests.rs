@@ -9,34 +9,905 @@ use super::{bernini::*, ltx::*, mochi::*, scail2::*, svd::*, wan::*};
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 use gen_core::AdapterKind;
 
-/// Admission must see the exact temporal chunk already resolved onto the engine input. Re-reading
-/// the sparse payload or dropping this field would turn the real 25-frame/chunk-8 SVD execution
-/// into a fictional 25-frame VAE invocation.
-#[test]
-fn video_admission_captures_the_resolved_decode_chunk_from_the_engine_input() {
-    const WAN: &str = include_str!("wan.rs");
-    let capture = WAN
-        .split_once("let admission_geometry = (")
-        .expect("shared video funnel captures its admission geometry")
-        .1
-        .split_once(");")
-        .expect("admission geometry tuple closes")
-        .0;
-    assert!(
-        capture.contains("input.decode_chunk_size"),
-        "the admission shape must capture the provider-resolved decode chunk: {capture}"
-    );
+#[cfg(native_lane)]
+fn video_admission_overlay(
+    input: &VideoGenInput,
+    mode: &str,
+    contract: Option<&gen_core::MemoryProviderContract>,
+) -> WorkerResult<Option<String>> {
+    video_admission_overlay_for_carrier(input, &input.conditioning, mode, contract)
+}
 
-    let inputs = WAN
-        .split_once("let mut admission_inputs = crate::video_admission::VideoAdmissionInputs {")
-        .expect("shared video funnel invokes admission")
-        .1
-        .split_once("};")
-        .expect("admission inputs close")
-        .0;
+#[cfg(native_lane)]
+fn admit_video_fixture(
+    generator: &VideoLifecycleGenerator,
+    reservation: &crate::video_admission::PlannedVideoReservation,
+    request: &GenerationRequest,
+    input: &VideoGenInput,
+    model: &str,
+    mode: &str,
+    warm: bool,
+) -> crate::video_admission::VideoAdmissionOutcome {
+    use crate::video_admission::*;
+    let geometry = reservation.plan.geometry();
+    let tier = video_lifecycle_context(gen_core::MemoryStrategy::Resident)
+        .selection
+        .tier;
+    let resident = generator
+        .contract
+        .as_ref()
+        .filter(|_| warm)
+        .map_or(0, |contract| contract.total_resident_bytes());
+    admit_video_generation(
+        generator,
+        VideoAdmissionInputs {
+            planned: Some(PlannedVideoRequest {
+                reservation,
+                request,
+                provider_tier: generator
+                    .video_memory_evidence_tier(&reservation.plan, request)
+                    .unwrap(),
+            }),
+            native_quant_request: None,
+            model_id: model,
+            model_family: model,
+            route: input.engine_id,
+            mode,
+            reference_count: geometry.reference_count,
+            reference_shape: video_admission_reference_shape(model, mode, &request.conditioning),
+            overlay: reservation.overlay.as_deref(),
+            lane: LANE,
+            tier,
+            transformer_variant: None,
+            decoder: None,
+            width: geometry.width,
+            height: geometry.height,
+            frames: geometry.frames,
+            decode_chunk_size: request
+                .extensions
+                .svd
+                .as_ref()
+                .and_then(|ext| ext.decode_chunk_size),
+            fps: input.fps,
+            runtime: Some(VideoRuntimeMemoryState {
+                budget: gen_core::MemoryBudget {
+                    total_bytes: 128 << 30,
+                    committed_bytes: resident,
+                    reclaimable_bytes: 0,
+                    reserved_headroom_bytes: 0,
+                },
+                cache_state: if warm {
+                    gen_core::MemoryCacheState::Warm
+                } else {
+                    gen_core::MemoryCacheState::Cold
+                },
+                load_policy: gen_core::OffloadPolicy::Resident,
+                provider_resident_bytes: resident,
+            }),
+            headroom_bytes: 0,
+            overlay_bytes: 0,
+            manifest_entry: None,
+            exact_replay_pinned: false,
+        },
+    )
+}
+
+#[cfg(native_lane)]
+fn resident_video_fixture(engine_id: &str) -> VideoLifecycleGenerator {
+    let mut generator = VideoLifecycleGenerator::new(VideoLifecycleBehavior::Success);
+    let realization = match crate::video_admission::LANE {
+        sceneworks_core::video_request::VideoLane::Mlx => {
+            gen_core::MemoryBackendRealization::MlxMetal {
+                bounded_wired_residency: false,
+                lazy_or_mmap_materialization: true,
+                explicit_evaluation_and_synchronization: false,
+                cache_eviction: true,
+            }
+        }
+        sceneworks_core::video_request::VideoLane::Candle => {
+            gen_core::MemoryBackendRealization::CandleCuda {
+                device_residency: true,
+                host_backed_weights: false,
+                host_to_device_block_materialization: false,
+                block_materialization: gen_core::MemoryWindowMaterialization::DeviceFormatTransfer,
+            }
+        }
+    };
+    let mut contract =
+        gen_core::MemoryProviderContract::compatibility_default(engine_id, realization);
+    contract.calibration = Some(gen_core::MemoryCalibrationIdentity::new(
+        "worker-video-fixture-v1",
+        contract.load_shape,
+    ));
+    contract.asset_facts.base_bytes = 1 << 30;
+    contract.asset_facts.transformer_bytes = 1 << 30;
     assert!(
-        inputs.contains("decode_chunk_size: admission_geometry.3"),
-        "the captured chunk must reach VideoAdmissionInputs: {inputs}"
+        contract.conformance_errors().is_empty(),
+        "{:?}",
+        contract.conformance_errors()
+    );
+    generator.contract = Some(contract);
+    generator
+}
+
+/// An unsealed SVD request still carries the actual reference canvas, denoise clip and
+/// temporal decode chunk through the pre-load reservation. No weights or cache are involved.
+#[cfg(native_lane)]
+#[test]
+fn svd_reservation_preserves_geometry_and_the_unpriced_encoder_refusal() {
+    let mut input = VideoGenInput {
+        engine_id: "svd_xt",
+        model_dir: PathBuf::from("svd-metadata-fixture"),
+        width: 1024,
+        height: 576,
+        frames: 25,
+        decode_chunk_size: Some(8),
+        fps: 7,
+        steps: Some(2),
+        conditioning: vec![Conditioning::Reference {
+            image: gen_core::Image {
+                width: 3,
+                height: 2,
+                pixels: vec![17; 18],
+            },
+            strength: None,
+        }],
+        ..Default::default()
+    };
+    let spec = video_load_spec(&input);
+    let request = take_video_request(&mut input, &CancelFlag::new());
+    let reservation = prepare_video_reservation(&spec, &input, &request, "svd", "image_to_video")
+        .expect("SVD geometry is metadata only")
+        .expect("registered SVD plan");
+    let plan = &reservation.plan;
+    let geometry = plan.geometry();
+    assert_eq!(
+        (
+            geometry.width,
+            geometry.height,
+            geometry.frames,
+            geometry.reference_count
+        ),
+        (1024, 576, 25, 1)
+    );
+    let reference = &plan.layout().references[0];
+    assert_eq!((reference.width, reference.height), (3, 2));
+    let candidate = reservation.geometries()[0];
+    assert_eq!((candidate.frames, candidate.decode_pass_frames), (25, 8));
+
+    let generator = resident_video_fixture(input.engine_id);
+    let outcome = admit_video_fixture(
+        &generator,
+        &reservation,
+        &request,
+        &input,
+        "svd",
+        "image_to_video",
+        true,
+    );
+    assert!(outcome.refusal.unwrap().contains("encodes conditioning"));
+    assert!(outcome.context.is_none());
+    assert_eq!(generator.record.lock().unwrap().begin_calls, 0);
+}
+
+#[cfg(native_lane)]
+fn scail_plural_reservation_input() -> VideoGenInput {
+    let image = |pixel| gen_core::Image {
+        width: 32,
+        height: 32,
+        pixels: vec![pixel; 32 * 32 * 3],
+    };
+    let mut input = VideoGenInput {
+        engine_id: "scail2_14b",
+        width: 32,
+        height: 32,
+        frames: 61,
+        fps: 16,
+        steps: Some(2),
+        video_mode: Some("animation".into()),
+        model_dir: PathBuf::from("scail-metadata-fixture"),
+        ..Default::default()
+    };
+    for ordinal in 1..=6 {
+        input.conditioning.push(Conditioning::Reference {
+            image: image(ordinal),
+            strength: None,
+        });
+        input.conditioning.push(Conditioning::Mask {
+            image: image(ordinal + 10),
+        });
+    }
+    // The assembled driving clip, rather than the sparse payload's duration, controls execution.
+    input.conditioning.push(Conditioning::ControlClip {
+        frames: vec![image(3); 45],
+        mask: vec![image(4); 45],
+        masking_strength: 1.,
+        start_frame: 0,
+        mode: gen_core::ReplacementMode::default(),
+    });
+    input
+}
+
+#[cfg(native_lane)]
+fn scail_fit_root() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["config.json", "tokenizer.json"] {
+        std::fs::write(root.path().join(name), b"{}").unwrap();
+    }
+    for name in [
+        "dit.safetensors",
+        "t5_encoder.safetensors",
+        "clip.safetensors",
+        "vae.safetensors",
+    ] {
+        write_tiny_safetensors(&root.path().join(name));
+    }
+    root
+}
+
+#[cfg(native_lane)]
+fn scail_fit_input(root: &Path, count: usize) -> VideoGenInput {
+    let mut input = scail_plural_reservation_input();
+    input.model_dir = root.to_owned();
+    input.conditioning.drain(2 * count..12);
+    input
+}
+
+#[cfg(native_lane)]
+async fn drive_scail_fit(input: VideoGenInput, probe: &ArmProbe) -> WorkerResult<DecodedVideo> {
+    let settings = offline_settings();
+    let mut job = mochi_job_snapshot();
+    job.payload.insert("model".into(), json!("scail2_14b"));
+    job.payload
+        .insert("mode".into(), json!("animate_character"));
+    generate_video_using(
+        &ApiClient::new(&settings),
+        &settings,
+        &job,
+        crate::video_admission::LANE.as_key(),
+        (&Default::default(), &Default::default()),
+        input,
+        probe.loader(),
+    )
+    .await
+}
+
+#[cfg(native_lane)]
+fn scail_fit_witness(
+    root: &Path,
+    count: usize,
+) -> gen_core::generator::scail2_fit::Scail2FitWitness {
+    use gen_core::generator::scail2_fit::{Scail2FitProfile, Scail2FitWitness};
+    let mut input = scail_fit_input(root, count);
+    let mut spec = video_load_spec(&input);
+    let request = take_video_request(&mut input, &CancelFlag::new());
+    Scail2FitProfile::prepare_load(&mut spec, &request).unwrap();
+    let plan =
+        prepare_video_reservation(&spec, &input, &request, "scail2_14b", "animate_character")
+            .unwrap()
+            .unwrap()
+            .plan;
+    let profile = Scail2FitProfile::from_plan(&spec, &plan, &request)
+        .unwrap()
+        .unwrap();
+    let axes = profile.axes().clone();
+    let unified = plan.layout().domain == gen_core::MemoryBudgetDomain::UnifiedMemory;
+    let gross = 64 << 20;
+    Scail2FitWitness {
+        axes,
+        text_tokens: 512,
+        gross_unified_bytes: if unified { gross } else { 0 },
+        gross_device_bytes: if unified { 0 } else { gross },
+        gross_host_bytes: if unified { 0 } else { gross },
+        mlx_decode_budget_bytes: unified.then_some(gross),
+    }
+}
+
+#[cfg(native_lane)]
+fn scail_fit_budgets(
+    rows: Vec<gen_core::generator::scail2_fit::Scail2FitWitness>,
+    free: u64,
+    host: Option<u64>,
+) -> crate::video_admission::Scail2FitFixture {
+    crate::video_admission::Scail2FitFixture {
+        rows,
+        budget: gen_core::MemoryBudget {
+            total_bytes: free,
+            committed_bytes: 0,
+            reclaimable_bytes: 0,
+            reserved_headroom_bytes: 0,
+        },
+        physical_host: host,
+    }
+}
+
+#[cfg(native_lane)]
+#[tokio::test]
+async fn scail_plural_reservation_refuses_unverified_fit_before_cache_or_factory() {
+    let root = scail_fit_root();
+    let mut input = scail_fit_input(root.path(), 6);
+    input.scail2_fit_fixture = Some(scail_fit_budgets(vec![], u64::MAX, Some(u64::MAX)));
+    let probe = ArmProbe::default();
+    let result = drive_scail_fit(input, &probe).await;
+    let Err(WorkerError::AdmissionRefused(reason)) = result else {
+        panic!("unproven plural fit must return a typed refusal before load");
+    };
+    let reason = reason.message;
+    assert!(
+        reason.contains(
+            "no verified accelerator and host memory fit for 6 ordered character references"
+        ),
+        "{reason}"
+    );
+    assert!(!probe.loaded());
+}
+
+#[cfg(native_lane)]
+#[tokio::test]
+async fn scail_plural_fit_admits_each_ordered_count_within_its_physical_budgets() {
+    let gross = 64 << 20;
+    for count in 2..=6 {
+        let root = scail_fit_root();
+        let witness = scail_fit_witness(root.path(), count);
+        let host = gross - witness.axes.source_bytes;
+        let mut input = scail_fit_input(root.path(), count);
+        // Source values and prompt do not change native memory topology.
+        input.prompt = format!("A new prompt with {count} characters.");
+        input.conditioning.swap(0, 2);
+        input.conditioning.swap(1, 3);
+        input.scail2_fit_fixture = Some(scail_fit_budgets(vec![witness], gross, Some(host)));
+        let probe = ArmProbe::default();
+        drive_scail_fit(input, &probe).await.unwrap();
+        let record = probe.request.lock().unwrap();
+        let actual = record.as_ref().unwrap();
+        let refs: Vec<_> = actual
+            .conditioning
+            .iter()
+            .filter_map(|c| match c {
+                Conditioning::Reference { image, .. } => Some(image.pixels[0]),
+                _ => None,
+            })
+            .collect();
+        let mut expected: Vec<_> = (1..=count as u8).collect();
+        expected.swap(0, 1);
+        assert_eq!(refs, expected);
+    }
+}
+
+#[cfg(native_lane)]
+#[tokio::test]
+async fn scail_plural_fit_refuses_short_unknown_or_stale_evidence_before_factory() {
+    let gross = 64 << 20;
+    let root = scail_fit_root();
+    let witness = scail_fit_witness(root.path(), 2);
+    let host = gross - witness.axes.source_bytes;
+    for (free, physical, expected) in [
+        (gross - 1, Some(host), "accelerator bytes"),
+        (gross, Some(host - 1), "physical host bytes"),
+        (gross, None, "could not be verified"),
+    ] {
+        let mut input = scail_fit_input(root.path(), 2);
+        input.scail2_fit_fixture = Some(scail_fit_budgets(vec![witness.clone()], free, physical));
+        let probe = ArmProbe::default();
+        let Err(WorkerError::AdmissionRefused(reason)) = drive_scail_fit(input, &probe).await
+        else {
+            panic!("short or missing budget must refuse")
+        };
+        let reason = reason.message;
+        assert!(reason.contains(expected), "{reason}");
+        assert!(!probe.loaded());
+    }
+    std::fs::write(root.path().join("config.json"), br#"{"num_heads":16}"#).unwrap();
+    let mut input = scail_fit_input(root.path(), 2);
+    input.scail2_fit_fixture = Some(scail_fit_budgets(vec![witness], gross, Some(host)));
+    let probe = ArmProbe::default();
+    let Err(WorkerError::AdmissionRefused(reason)) = drive_scail_fit(input, &probe).await else {
+        panic!("crossed source must refuse")
+    };
+    let reason = reason.message;
+    assert!(reason.contains("no completed measurement"), "{reason}");
+    assert!(!probe.loaded());
+}
+
+#[cfg(native_lane)]
+#[tokio::test]
+async fn scail_plural_fit_prices_at_the_nearest_covering_count_not_a_cheaper_higher_one() {
+    let gross = 64 << 20;
+    let root = scail_fit_root();
+    let own = scail_fit_witness(root.path(), 2);
+    // A higher-count measurement that came out cheaper also covers two references (its
+    // windows dominate this plan's).
+    let mut cheaper = own.clone();
+    cheaper.axes.references = 4;
+    for bytes in [
+        &mut cheaper.gross_unified_bytes,
+        &mut cheaper.gross_device_bytes,
+        &mut cheaper.gross_host_bytes,
+    ] {
+        *bytes = bytes.saturating_sub(1 << 20);
+    }
+    cheaper.mlx_decode_budget_bytes = cheaper.mlx_decode_budget_bytes.map(|b| b - (1 << 20));
+    let host = gross - own.axes.source_bytes;
+    for rows in [
+        vec![cheaper.clone(), own.clone()],
+        vec![own.clone(), cheaper.clone()],
+    ] {
+        let mut input = scail_fit_input(root.path(), 2);
+        input.scail2_fit_fixture = Some(scail_fit_budgets(rows.clone(), gross - 1, Some(host)));
+        let probe = ArmProbe::default();
+        let Err(WorkerError::AdmissionRefused(reason)) = drive_scail_fit(input, &probe).await
+        else {
+            panic!("the cheaper four-reference row must not price a two-reference job")
+        };
+        let reason = reason.message;
+        assert!(reason.contains("accelerator bytes"), "{reason}");
+        assert!(!probe.loaded());
+        let mut input = scail_fit_input(root.path(), 2);
+        input.scail2_fit_fixture = Some(scail_fit_budgets(rows, gross, Some(host)));
+        drive_scail_fit(input, &ArmProbe::default()).await.unwrap();
+    }
+    // Without a two-reference row the four-reference measurement still covers the job.
+    let mut input = scail_fit_input(root.path(), 2);
+    input.scail2_fit_fixture = Some(scail_fit_budgets(vec![cheaper], gross - 1, Some(host)));
+    drive_scail_fit(input, &ArmProbe::default()).await.unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scail_plural_cold_fit_keeps_measured_residency_under_generic_sequential_pressure() {
+    use gen_core::generator::scail2_fit::Scail2FitProfile;
+    let root = scail_fit_root();
+    let gross = 64 << 20;
+    let witness = scail_fit_witness(root.path(), 6);
+    let host = gross - witness.axes.source_bytes;
+    let mut control = scail_fit_input(root.path(), 6);
+    let mut spec = video_load_spec(&control);
+    let request = take_video_request(&mut control, &CancelFlag::new());
+    Scail2FitProfile::prepare_load(&mut spec, &request).unwrap();
+    temp_env_var(crate::mlx_fit_gate::MLX_MEMORY_CAP_ENV, "8", || {
+        let generic = crate::mlx_fit_gate::apply_residency_policy(spec, "scail2_14b").unwrap();
+        assert_eq!(generic.offload_policy, gen_core::OffloadPolicy::Sequential);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut input = scail_fit_input(root.path(), 6);
+        input.scail2_fit_fixture = Some(scail_fit_budgets(
+            vec![witness.clone()],
+            gross - 1,
+            Some(host),
+        ));
+        let refused = ArmProbe::default();
+        let Err(WorkerError::AdmissionRefused(reason)) =
+            runtime.block_on(drive_scail_fit(input, &refused))
+        else {
+            panic!("insufficient measured capacity must refuse before factory");
+        };
+        let reason = reason.message;
+        assert_eq!(
+            reason,
+            format!(
+                "SCAIL-2 plural fit requires {gross} accelerator bytes, only {} are available",
+                gross - 1
+            )
+        );
+        assert!(!refused.loaded());
+
+        let mut input = scail_fit_input(root.path(), 6);
+        input.scail2_fit_fixture = Some(scail_fit_budgets(vec![witness], gross, Some(host)));
+        let admitted = ArmProbe::default();
+        runtime.block_on(drive_scail_fit(input, &admitted)).unwrap();
+        assert_eq!(
+            admitted
+                .spec
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .offload_policy,
+            gen_core::OffloadPolicy::Resident,
+        );
+    });
+}
+
+#[cfg(native_lane)]
+#[tokio::test]
+async fn scail_plural_warm_fit_credits_only_committed_provider_weights_and_rejects_replaced_members(
+) {
+    use crate::generator_cache::LoadIdentity;
+    use crate::video_admission::{Scail2FitProbe, Scail2PluralFit};
+    use gen_core::{generator::scail2_fit::Scail2FitProfile, MemoryCacheState};
+    let root = scail_fit_root();
+    let mut input = scail_fit_input(root.path(), 2);
+    let request = take_video_request(&mut input, &CancelFlag::new());
+    let mut spec = video_load_spec(&input);
+    Scail2FitProfile::prepare_load(&mut spec, &request).unwrap();
+    let key = LoadIdentity::try_from_load_spec("scail2_14b", &spec).unwrap();
+    let plan =
+        prepare_video_reservation(&spec, &input, &request, "scail2_14b", "animate_character")
+            .unwrap()
+            .unwrap();
+    let row = scail_fit_witness(root.path(), 2);
+    let gross = 64 << 20;
+    let resident = 16 << 20;
+    let mut fixture = scail_fit_budgets(vec![row], gross, Some(gross));
+    fixture.budget.committed_bytes = resident;
+    let probe = Scail2FitProbe {
+        runtime: tokio::runtime::Handle::current(),
+        gpu: "fixture".into(),
+        fixture: Some(fixture),
+    };
+    let rows = probe.witnesses(2).unwrap();
+    let fit = Scail2PluralFit::prepare(&plan, &spec, &request, "warm", probe, &rows).unwrap();
+    assert!(matches!(
+        fit.with_execution(|| Ok(1)),
+        Err(WorkerError::InvalidPayload(_))
+    ));
+    for credit in [0, resident - 1] {
+        assert!(matches!(
+            fit.check_live(&spec, MemoryCacheState::Warm, "execution", credit),
+            Err(WorkerError::AdmissionRefused(_))
+        ));
+    }
+    fit.check_live(&spec, MemoryCacheState::Warm, "execution", resident)
+        .unwrap();
+    assert_eq!(fit.with_execution(|| Ok(7)).unwrap(), 7);
+
+    std::fs::write(root.path().join("tokenizer.json"), b"{ }").unwrap();
+    assert!(matches!(
+        fit.check_live(&spec, MemoryCacheState::Warm, "execution", resident),
+        Err(WorkerError::InvalidPayload(_))
+    ));
+    let mut changed = video_load_spec(&input);
+    Scail2FitProfile::prepare_load(&mut changed, &request).unwrap();
+    assert_ne!(
+        key,
+        LoadIdentity::try_from_load_spec("scail2_14b", &changed).unwrap()
+    );
+}
+
+#[cfg(native_lane)]
+#[test]
+fn scail_plural_package_authenticates_projected_axes_and_derives_physical_prices() {
+    use crate::video_admission::scail2_verified_test_quotes;
+    use sceneworks_core::hashing::sha256_bytes;
+    let root = scail_fit_root();
+    let row = scail_fit_witness(root.path(), 2);
+    let revision = "1".repeat(40);
+    let cap = 64_u64 << 20;
+    let env = json!({"basis":"guarded_ceiling","observed_peak_bytes": cap-256, "guard_ceiling_bytes": cap, "unsampled_overshoot_upper_bytes": 128});
+    let (os, bounds) = if cfg!(target_os = "macos") {
+        (
+            "macos",
+            json!({"measurement":"darwin_lifetime_footprint","unified":env,"mlx_decode_budget_bytes":cap}),
+        )
+    } else {
+        (
+            "windows",
+            json!({"measurement":"windows_job_and_wddm","capture_adapter":{"cuda_uuid":"GPU-b1a31911-c7b4-2901-3d8b-9a62e228bfc0","luid":"luid_0x00000000_0x00000001","node_mask":1},"device_total_mib":97887,"host":env,"device":env}),
+        )
+    };
+    let tokens = vec![
+        512;
+        if row.axes.classifier_free_guidance {
+            2
+        } else {
+            1
+        }
+    ];
+    let projection = json!([{"platform":os, "device":"fixture", "runtime":"native-v1", "inference_revision":revision,
+        "artifact_id":123, "receipt_sha256":"a".repeat(64), "guard_policy_sha256":"b".repeat(64), "accepted":true,
+        "post_execution_verified":true, "guard_exit_code":0, "axes":row.axes, "prompt_tokens":tokens, "bounds":bounds}]);
+    let bytes = serde_json::to_vec(&projection).unwrap();
+    let approved = sha256_bytes(&bytes);
+    let verify = |bytes: &[u8], digest: &str| scail2_verified_test_quotes(bytes, digest, os, 2);
+    let qualified = verify(&bytes, &approved).unwrap().pop().unwrap();
+    assert_eq!(
+        qualified
+            .gross_unified_bytes
+            .max(qualified.gross_device_bytes),
+        cap + 128
+    );
+    assert!(scail2_verified_test_quotes(&bytes, &approved, os, 6)
+        .unwrap()
+        .is_empty());
+    let mut empirical = projection.clone();
+    let pool = if os == "macos" { "unified" } else { "device" };
+    empirical[0]["bounds"][pool] = json!({"basis":"measured_aggregate","observed_peak_bytes":cap-256,"classified_peak_bytes":cap,
+        "co_live_extra_bytes":512,"uncertainty_allowance_bytes":256,"review_sha256":"c".repeat(64)});
+    let bytes_empirical = serde_json::to_vec(&empirical).unwrap();
+    let price = verify(&bytes_empirical, &sha256_bytes(&bytes_empirical))
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(
+        price.gross_unified_bytes.max(price.gross_device_bytes),
+        cap + 768
+    );
+    let mut altered = projection.clone();
+    altered[0]["axes"]["width"] = json!(64);
+    assert!(verify(&serde_json::to_vec(&altered).unwrap(), &approved).is_err());
+    for mutation in [
+        "guard_exit_code",
+        "missing_overrun",
+        "linux",
+        "fake_price",
+        "archived_artifact_as_accepted",
+        "archived_receipt_as_accepted",
+        "unchecked_claim",
+    ] {
+        let mut fake = projection.clone();
+        match mutation {
+            "guard_exit_code" => fake[0]["guard_exit_code"] = json!(125),
+            "missing_overrun" => {
+                let pool = if os == "macos" { "unified" } else { "device" };
+                fake[0]["bounds"][pool]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("unsampled_overshoot_upper_bytes");
+            }
+            "linux" => fake[0]["platform"] = json!("linux"),
+            "fake_price" => fake[0]["gross_device_bytes"] = json!(1),
+            "archived_artifact_as_accepted" => fake[0]["artifact_id"] = json!(14_719_969_057_u64),
+            "archived_receipt_as_accepted" => {
+                fake[0]["receipt_sha256"] =
+                    json!("750313a3cdb89dd4a0e4e49b31935949301b309fe9410f2bf0ce47cb4628575f")
+            }
+            _ => fake[0]["post_execution_verified"] = json!(false),
+        }
+        let fake = serde_json::to_vec(&fake).unwrap();
+        assert!(verify(&fake, &approved).is_err());
+        assert!(verify(&fake, &sha256_bytes(&fake)).is_err());
+    }
+}
+
+#[cfg(native_lane)]
+#[tokio::test]
+async fn scail_plural_product_arm_refuses_missing_capture_before_media_or_tier_access() {
+    let settings = offline_settings();
+    let mut job = mochi_job_snapshot();
+    job.payload = json!({"projectId":"absent-project", "model":"scail2_14b", "mode":"animate_character",
+        "prompt":"animate", "referenceAssetIds":["absent-a","absent-b"], "sourceClipAssetId":"absent-driving"})
+        .as_object().unwrap().clone();
+    job.payload.insert(
+        "modelManifestEntry".into(),
+        Value::Object(
+            sceneworks_core::builtin_manifests::builtin_model_entry("scail2_14b")
+                .unwrap()
+                .clone(),
+        ),
+    );
+    let api = ApiClient::new(&settings);
+    let result = crate::video_admission::SCAIL2_TEST_MACHINE
+        .scope(
+            ("unqualified fixture".into(), "27.0.1".into(), None),
+            super::run_video_generate_job(&api, &settings, &job, &Default::default()),
+        )
+        .await;
+    assert!(
+        matches!(result, Err(WorkerError::AdmissionRefused(ref refusal)) if refusal.message.contains("no verified accelerator and host memory fit for 2 ordered character references")),
+        "{result:?}"
+    );
+}
+
+/// SW-7271: macOS gates SCAIL-2 plural evidence on the chip and the 26.2 minimum only. A Mac on
+/// a different build or release than the capture qualifies; one below the minimum is told why.
+#[cfg(all(native_lane, target_os = "macos"))]
+#[tokio::test]
+async fn scail_plural_mac_admission_requires_only_the_minimum_macos_version() {
+    let check = |runtime: &str| {
+        crate::video_admission::SCAIL2_TEST_MACHINE.scope(
+            ("Apple M5 Max".into(), runtime.into(), None),
+            crate::video_admission::check_scail2_plural_package("0", 2),
+        )
+    };
+    for supported in ["26.2", "26.10", "27.0.1"] {
+        check(supported).await.unwrap();
+    }
+    for old in ["26.1", "25.6.1"] {
+        let result = check(old).await;
+        assert!(
+            matches!(result, Err(WorkerError::InvalidPayload(ref reason)) if reason.contains("requires macOS 26.2 or later") && reason.contains(old)),
+            "{result:?}"
+        );
+    }
+}
+
+#[cfg(native_lane)]
+#[test]
+fn scail_animation_reservation_preserves_ordered_characters_and_decoder_padding() {
+    let mut input = scail_plural_reservation_input();
+    let spec = video_load_spec(&input);
+    let mut request = take_video_request(&mut input, &CancelFlag::new());
+    let reserve = |request: &GenerationRequest| {
+        prepare_video_reservation(&spec, &input, request, "scail2_14b", "animate_character")
+    };
+    let reservation = reserve(&request).unwrap().unwrap();
+    assert_eq!(reservation.plan.geometry().reference_count, 6);
+    assert_eq!(
+        (request.frames, reservation.plan.geometry().frames),
+        (Some(61), 45)
+    );
+    // The live process owns 6 original pairs and 45 driving/mask pairs at 32x32. The
+    // provider builds both resized f32 stacks at the render size after this snapshot.
+    let mut resized = request.clone();
+    resized.width = 512;
+    resized.height = 512;
+    let resized = reserve(&resized).unwrap().unwrap().plan;
+    let physical_host = if cfg!(target_os = "macos") {
+        gen_core::MemoryBudgetDomain::UnifiedMemory
+    } else {
+        gen_core::MemoryBudgetDomain::HostRam
+    };
+    let held = (2 * 6 + 2 * 45) * 32 * 32 * 3;
+    let future_stacks = 2 * 45 * 512 * 512 * 3 * 4;
+    assert_eq!(resized.source_bytes(physical_host), held);
+    let additional =
+        crate::video_admission::additional_physical_host_bytes(&resized, physical_host).unwrap();
+    assert_eq!(
+        additional + held,
+        resized.minimum_live_bytes(physical_host).unwrap()
+    );
+    assert!(additional >= future_stacks);
+    let candidate = reservation.geometries()[0];
+    let phase = &reservation.plan.layout().phases[0];
+    assert_eq!(
+        (candidate.frames, candidate.decode_pass_frames),
+        (45, phase.decode_chunk_frames)
+    );
+    assert_eq!(
+        phase.decoded_frames,
+        if cfg!(target_os = "macos") { 48 } else { 45 }
+    );
+    let generator = VideoLifecycleGenerator::new(VideoLifecycleBehavior::Success);
+    let outcome = admit_video_fixture(
+        &generator,
+        &reservation,
+        &request,
+        &input,
+        "scail2_14b",
+        "animate_character",
+        false,
+    );
+    assert_eq!(
+        outcome,
+        crate::video_admission::VideoAdmissionOutcome::default()
+    );
+    assert_eq!(generator.record.lock().unwrap().begin_calls, 0);
+    let mut long_request = request.clone();
+    let Some(Conditioning::ControlClip { frames, mask, .. }) = long_request.conditioning.last_mut()
+    else {
+        panic!("missing driving clip")
+    };
+    frames.resize(161, frames[0].clone());
+    mask.resize(161, mask[0].clone());
+    let long = reserve(&long_request).unwrap().unwrap();
+    assert!(long.plan.layout().phases.len() > 1);
+    assert!(long.plan.layout().phases[1].history_frames > 0);
+    assert_eq!(
+        admit_video_fixture(
+            &generator,
+            &long,
+            &long_request,
+            &input,
+            "scail2_14b",
+            "animate_character",
+            false
+        ),
+        crate::video_admission::VideoAdmissionOutcome::default(),
+    );
+    let original = reservation.overlay.unwrap();
+    // Keep each pair valid but reorder two equal-sized character images and masks.
+    request.conditioning.swap(0, 2);
+    request.conditioning.swap(1, 3);
+    let reordered = reserve(&request).unwrap().unwrap().overlay.unwrap();
+    assert_ne!(original, reordered);
+    assert_eq!(
+        crate::video_admission::video_curve_overlay_for_test(Some(&original)),
+        crate::video_admission::video_curve_overlay_for_test(Some(&reordered))
+    );
+    let missing = request.conditioning.remove(1);
+    assert!(matches!(
+        reserve(&request),
+        Err(WorkerError::InvalidPayload(_))
+    ));
+    request.conditioning.insert(1, missing);
+
+    // A calibrated one-character contract reaches the ordinary ladder. The fixture substitutes
+    // only the loaded provider's source evidence and completion, so no weights are opened.
+    request.conditioning.drain(2..12);
+    request.frames = Some(45);
+    let reservation = reserve(&request).unwrap().unwrap();
+    let plan = &reservation.plan;
+    let geometry = plan.geometry();
+    let generator = resident_video_fixture(input.engine_id);
+    let admit = |warm| {
+        admit_video_fixture(
+            &generator,
+            &reservation,
+            &request,
+            &input,
+            "scail2_14b",
+            "animate_character",
+            warm,
+        )
+    };
+    let cold = admit(false);
+    assert!(cold.refusal.is_none(), "{:?}", cold.refusal);
+    let warm = admit(true);
+    assert!(warm.refusal.is_none(), "{:?}", warm.refusal);
+    let mut context = warm
+        .context
+        .expect("the existing ladder selected a resident scope");
+    assert_eq!(
+        context.selection.strategy,
+        gen_core::MemoryStrategy::Resident
+    );
+    assert_eq!(context.geometry, geometry);
+    assert_eq!(
+        cold.context.unwrap().predicted_peak_bytes - context.predicted_peak_bytes,
+        1 << 30,
+        "warm admission credits exactly its attributable resident bytes"
+    );
+    run_prepared_video_generation(
+        &generator,
+        &mut request,
+        Some(&context),
+        Some((plan, &spec)),
+        &mut |_| {},
+    )
+    .unwrap();
+    {
+        let calls = generator.record.lock().unwrap();
+        assert_eq!(
+            (
+                calls.begin_calls,
+                calls.configure_calls,
+                calls.generate_calls
+            ),
+            (1, 1, 1)
+        );
+        assert_eq!(
+            calls.phase_geometries.as_slice(),
+            &[(geometry, plan.layout().phases[0].latent_frames)]
+        );
+        assert_eq!(calls.finishes, [gen_core::MemoryRunOutcome::Complete]);
+    }
+
+    // Crossing a priced geometry, or replacing a same-size reference in the carrier, refuses
+    // before the provider's generation method. The same mutable scope owns failure cleanup.
+    context.geometry.frames -= 1;
+    assert!(run_prepared_video_generation(
+        &generator,
+        &mut request,
+        Some(&context),
+        Some((plan, &spec)),
+        &mut |_| {}
+    )
+    .is_err());
+    context.geometry = geometry;
+    let Conditioning::Reference { image, .. } = &mut request.conditioning[0] else {
+        panic!("lost character reference")
+    };
+    image.pixels[0] ^= 1;
+    assert!(run_prepared_video_generation(
+        &generator,
+        &mut request,
+        Some(&context),
+        Some((plan, &spec)),
+        &mut |_| {}
+    )
+    .is_err());
+    let calls = generator.record.lock().unwrap();
+    assert_eq!(
+        (
+            calls.begin_calls,
+            calls.configure_calls,
+            calls.generate_calls,
+            calls.finishes.len()
+        ),
+        (3, 2, 1, 3)
     );
 }
 
@@ -420,7 +1291,7 @@ fn sealed_video_carriers_separate_payloads_that_used_to_share_one_identity() {
     let replacement = overlay_for("scail2_14b", "replace_person", scail2(1))
         .unwrap()
         .expect("sealed SCAIL-2 carrier");
-    assert!(animation.contains(crate::video_admission::SCAIL2_CARRIER_RECEIPT_DOMAIN));
+    assert!(animation.contains("scail2-carrier-v1:"));
     assert_ne!(
         animation, replacement,
         "the two SCAIL-2 tasks must not share one admission identity"
@@ -598,6 +1469,208 @@ fn bernini_adapter_overlay_records_exact_artifact_identity() {
         video_admission_overlay(&input, "", None).unwrap().as_deref(),
         Some("bernini-adapter-unverified"),
         "missing provider receipt must fail closed, never trigger a second filesystem reconstruction"
+    );
+}
+
+#[cfg(native_lane)]
+#[test]
+fn reference_video_admission_classifies_ordered_native_references() {
+    let image = || Image {
+        width: 32,
+        height: 32,
+        pixels: vec![0; 32 * 32 * 3],
+    };
+    let mut conditioning: Vec<_> = (0..3)
+        .map(|_| Conditioning::Reference {
+            image: image(),
+            strength: None,
+        })
+        .collect();
+    // The actual H3 reference carrier, including an imported checkpoint's catalog id.
+    for model in ["minimax_h3_ref", "community_h3_reference"] {
+        assert_eq!(
+            video_admission_reference_shape(model, "reference_to_video", &conditioning),
+            "multi_image"
+        );
+        assert_eq!(
+            video_admission_reference_count(model, "reference_to_video", &conditioning),
+            3
+        );
+    }
+    conditioning.push(Conditioning::ReferenceVideo {
+        frames: vec![image()],
+        fps: 24.0,
+        audio: None,
+    });
+    assert_eq!(
+        video_admission_reference_shape("minimax_h3_ref", "reference_to_video", &conditioning),
+        "image+reference_video"
+    );
+    // The admission identity H3 actually uses is the engine's count: the clip rides on the frame
+    // axis and is not a reference (SW-6062).
+    assert_eq!(
+        video_admission_references(
+            "minimax_h3",
+            "minimax_h3_ref",
+            "reference_to_video",
+            &GenerationRequest {
+                conditioning: conditioning.clone(),
+                ..Default::default()
+            },
+        ),
+        (3, "multi_image")
+    );
+    assert_eq!(
+        video_admission_reference_shape("minimax_h3_ref", "reference_to_video", &[]),
+        "none"
+    );
+    assert_eq!(
+        video_admission_reference_shape("minimax_h3_ref", "text_to_video", &conditioning),
+        "none"
+    );
+}
+
+/// SW-6062: the H3 RefMod renders of the real-weight CUDA campaign (run 46840665333) failed two
+/// ways, both from the worker's private reference count. A RefMod counted as a reference while its
+/// shape stayed `none`, so admission abstained on the incoherent identity and native CUDA refused
+/// before loading ("could not establish a supported device-memory strategy"); and beside a
+/// keyframe the admitted count exceeded the engine's own `memory_reference_count`, which the
+/// provider request scope enforces ("request geometry … references=1 does not fit admitted …
+/// references=2"). Every request shape the campaign rendered must admit a coherent identity whose
+/// count IS the engine's count.
+#[cfg(native_lane)]
+#[test]
+fn h3_admission_reference_identity_is_the_engine_count_for_every_refmod_composition() {
+    let image = || Image {
+        width: 32,
+        height: 32,
+        pixels: vec![0; 32 * 32 * 3],
+    };
+    let refmod = |strength: f32| Conditioning::RefModLatent {
+        latent: gen_core::refmod::RefModLatentTensor::new(
+            [24, 1, 2, 2],
+            vec![0.0; 96],
+            gen_core::refmod::RefModSourceDtype::F16,
+        )
+        .unwrap(),
+        strength,
+        options: gen_core::refmod::RefModEntryOptions::default(),
+    };
+    let reference = || Conditioning::Reference {
+        image: image(),
+        strength: None,
+    };
+    let keyframe = |frame_idx: i32| Conditioning::Keyframe {
+        image: image(),
+        frame_idx,
+        strength: 1.0,
+    };
+    let audio = || Conditioning::ReferenceAudio {
+        audio: gen_core::AudioTrack {
+            samples: vec![0.0; 64],
+            sample_rate: 32_000,
+            channels: 1,
+            stems: Vec::new(),
+        },
+        strength: None,
+    };
+    let clip = || Conditioning::ReferenceVideo {
+        frames: vec![image()],
+        fps: 24.0,
+        audio: None,
+    };
+    // (model, mode, conditioning, engine count, shape)
+    let cases: Vec<(&str, &str, Vec<Conditioning>, u32, &str)> = vec![
+        ("minimax_h3", "text_to_video", vec![refmod(1.0)], 0, "none"),
+        (
+            "minimax_h3",
+            "text_to_video",
+            vec![refmod(1.0), refmod(0.6)],
+            0,
+            "none",
+        ),
+        (
+            "minimax_h3",
+            "image_to_video",
+            vec![keyframe(0), refmod(1.0)],
+            1,
+            "keyframe",
+        ),
+        (
+            "minimax_h3",
+            "first_last_frame",
+            vec![keyframe(0), keyframe(123), refmod(1.0)],
+            2,
+            "keyframe",
+        ),
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![refmod(1.0), refmod(0.6)],
+            0,
+            "none",
+        ),
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![reference(), refmod(1.0)],
+            1,
+            "image",
+        ),
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![audio(), refmod(1.0)],
+            0,
+            "none",
+        ),
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![reference(), clip(), audio(), refmod(1.0)],
+            1,
+            "image",
+        ),
+        // Keyframes on the reference checkpoint count, beside a native image and a RefMod.
+        (
+            "minimax_h3_ref",
+            "reference_to_video",
+            vec![keyframe(0), keyframe(123), reference(), refmod(1.0)],
+            3,
+            "keyframe+image",
+        ),
+        // An imported checkpoint routes through the same engine.
+        (
+            "community_h3_reference",
+            "reference_to_video",
+            vec![reference(), reference(), refmod(1.0)],
+            2,
+            "multi_image",
+        ),
+    ];
+    for (model, mode, conditioning, count, shape) in cases {
+        let request = GenerationRequest {
+            conditioning,
+            video_mode: Some(gen_core::VideoMode::from(mode)),
+            ..Default::default()
+        };
+        let label = format!("{model} {mode} {} entries", request.conditioning.len());
+        let identity = video_admission_references("minimax_h3", model, mode, &request);
+        assert_eq!(identity, (count, shape), "{label}");
+        assert!(
+            crate::video_admission::reference_identity_is_coherent(identity.1, identity.0),
+            "{label}: an incoherent identity makes admission abstain and native CUDA refuse"
+        );
+    }
+    // Other engines keep their measured-evidence identity: Wan still counts a carrier per entry.
+    let wan = GenerationRequest {
+        conditioning: vec![reference()],
+        video_mode: Some(gen_core::VideoMode::from("image_to_video")),
+        ..Default::default()
+    };
+    assert_eq!(
+        video_admission_references("wan_2_2", "wan_2_2", "image_to_video", &wan),
+        (1, "image")
     );
 }
 
@@ -818,6 +1891,43 @@ fn bernini_r2v_rejects_missing_excess_and_duplicate_asset_ids_before_loading() {
     validate_r2v_reference_ids(&exact).expect("one ordered wrapper may contain eight distinct ids");
 }
 
+/// SW-7506: Bernini's **Steps** and **Guidance** reach the engine request both Bernini lanes build,
+/// where the engine's `bernini_plan` reads them as its step count and text guidance. Left blank,
+/// the request carries neither, so the engine's own defaults apply. No provider runs.
+#[cfg(native_lane)]
+#[test]
+fn bernini_engine_request_carries_steps_and_guidance() {
+    let engine_request = |advanced: Value| {
+        let request = request(json!({
+            "projectId": "p",
+            "model": "bernini",
+            "mode": "text_to_video",
+            "prompt": "a lighthouse at dusk",
+            "width": 848,
+            "height": 480,
+            "duration": 5,
+            "fps": 16,
+            "advanced": advanced,
+        }));
+        let mut input = bernini_video_input(
+            &request,
+            "bernini",
+            PathBuf::from("bernini-fixture"),
+            None,
+            Vec::new(),
+        );
+        take_video_request(&mut input, &CancelFlag::new())
+    };
+
+    let set = engine_request(json!({ "steps": 18, "guidanceScale": 6.5 }));
+    assert_eq!(set.steps, Some(18));
+    assert_eq!(set.guidance, Some(6.5));
+
+    let blank = engine_request(json!({}));
+    assert_eq!(blank.steps, None);
+    assert_eq!(blank.guidance, None);
+}
+
 /// The shared video funnel resolves NO closure currency (sc-22738): a packaged curve, anchor or
 /// bound matches a request on its identity alone, so the funnel must not read the provider
 /// closure ledger at all — the lookup this test used to pin (keyed on the active lane and the
@@ -981,68 +2091,41 @@ struct VideoLifecycleRecord {
     configure_calls: usize,
     generate_calls: usize,
     generated_memory: Vec<Option<gen_core::GenerationMemory>>,
+    phase_geometries: Vec<(gen_core::MemoryGeometry, u32)>,
     finishes: Vec<gen_core::MemoryRunOutcome>,
 }
 
 #[cfg(native_lane)]
-struct VideoLifecycleScope {
-    record: std::sync::Arc<std::sync::Mutex<VideoLifecycleRecord>>,
-    configure_error: bool,
-}
-
-#[cfg(native_lane)]
-impl gen_core::MemoryRequestScope for VideoLifecycleScope {
-    fn configure_request(&mut self, request: &mut GenerationRequest) -> gen_core::Result<()> {
-        let mut record = self.record.lock().unwrap();
-        record.configure_calls += 1;
-        record.generated_memory.push(request.memory);
-        if self.configure_error {
-            Err(gen_core::Error::Unsupported(
-                "fixture configure failure".to_owned(),
-            ))
-        } else {
-            Ok(())
+fn video_lifecycle_fallback_contract(provider_id: &str) -> gen_core::MemoryProviderContract {
+    let mut contract = gen_core::MemoryProviderContract::compatibility_default(
+        provider_id,
+        gen_core::MemoryBackendRealization::MlxMetal {
+            bounded_wired_residency: true,
+            lazy_or_mmap_materialization: true,
+            explicit_evaluation_and_synchronization: true,
+            cache_eviction: true,
+        },
+    );
+    for capability in &mut contract.strategies {
+        match capability.strategy {
+            gen_core::MemoryStrategy::StagedResidency => {
+                capability.support = gen_core::MemoryStrategySupport::Implemented;
+            }
+            gen_core::MemoryStrategy::BoundedDecode => {
+                capability.support = gen_core::MemoryStrategySupport::Implemented;
+                capability.parameters.decode_tile_edges = vec![256];
+                capability.parameters.decode_overlaps = vec![32];
+            }
+            _ => {}
         }
     }
-
-    fn enter_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn leave_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn configure_decode(
-        &mut self,
-        _tile_edge: u32,
-        _overlap: u32,
-        _geometry: gen_core::MemoryGeometry,
-    ) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn configure_attention(&mut self, _chunk_size: u32) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn materialize_transformer_window(
-        &mut self,
-        _first_block: u32,
-        _block_count: u32,
-    ) -> gen_core::Result<()> {
-        Ok(())
-    }
-
-    fn finish(&mut self, outcome: gen_core::MemoryRunOutcome) -> gen_core::Result<()> {
-        self.record.lock().unwrap().finishes.push(outcome);
-        Ok(())
-    }
+    contract
 }
 
 #[cfg(native_lane)]
 struct VideoLifecycleGenerator {
     descriptor: gen_core::ModelDescriptor,
+    contract: Option<gen_core::MemoryProviderContract>,
     behavior: VideoLifecycleBehavior,
     record: std::sync::Arc<std::sync::Mutex<VideoLifecycleRecord>>,
 }
@@ -1062,6 +2145,7 @@ impl VideoLifecycleGenerator {
                 encoder_contract: None,
                 denoiser_output_latent_space: None,
             },
+            contract: None,
             behavior,
             record: Default::default(),
         }
@@ -1072,6 +2156,32 @@ impl VideoLifecycleGenerator {
 impl Generator for VideoLifecycleGenerator {
     fn descriptor(&self) -> &gen_core::ModelDescriptor {
         &self.descriptor
+    }
+
+    fn memory_strategy_contract(&self) -> Option<&gen_core::MemoryProviderContract> {
+        self.contract.as_ref()
+    }
+
+    fn video_memory_evidence_tier(
+        &self,
+        _plan: &gen_core::VideoRenderPlan,
+        _request: &GenerationRequest,
+    ) -> gen_core::Result<Option<gen_core::MemoryNumericTier>> {
+        Ok(self.contract.as_ref().map(|_| {
+            video_lifecycle_context(gen_core::MemoryStrategy::Resident)
+                .selection
+                .tier
+        }))
+    }
+
+    fn project_video_memory_context(
+        &self,
+        plan: &gen_core::VideoRenderPlan,
+        _request: &GenerationRequest,
+        context: &mut gen_core::MemoryRunContext,
+    ) -> gen_core::Result<bool> {
+        assert_eq!(context.geometry, plan.geometry());
+        Ok(self.contract.is_some())
     }
 
     fn validate(&self, _request: &GenerationRequest) -> gen_core::Result<()> {
@@ -1092,15 +2202,72 @@ impl Generator for VideoLifecycleGenerator {
         }
     }
 
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
-        _context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
+        _request: &GenerationRequest,
+        context: &gen_core::MemoryRunContext,
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
         self.record.lock().unwrap().begin_calls += 1;
-        Ok(Some(Box::new(VideoLifecycleScope {
-            record: self.record.clone(),
-            configure_error: self.behavior == VideoLifecycleBehavior::ConfigureError,
-        })))
+        let contract = self
+            .contract
+            .clone()
+            .unwrap_or_else(|| video_lifecycle_fallback_contract(self.descriptor.id));
+        let execution = gen_core::PreparedMemoryExecution::from_contract(&contract, context)?
+            .with_default_frames(context.geometry.frames);
+        let apply_record = self.record.clone();
+        let finish_record = self.record.clone();
+        let configure_error = self.behavior == VideoLifecycleBehavior::ConfigureError;
+        let guard = gen_core::FnExecutionGuard::with_hooks(
+            self.descriptor.id,
+            move |_execution, request| {
+                let mut record = apply_record.lock().unwrap();
+                record.configure_calls += 1;
+                record.generated_memory.push(request.memory);
+                if configure_error {
+                    Err(gen_core::Error::Unsupported(
+                        "fixture configure failure".to_owned(),
+                    ))
+                } else {
+                    Ok(())
+                }
+            },
+            move |outcome| {
+                finish_record.lock().unwrap().finishes.push(outcome);
+                Ok(())
+            },
+        );
+        Ok(Some(gen_core::MemoryRunHandle::new(execution, guard)))
+    }
+
+    fn generate_video_planned_with_execution(
+        &self,
+        request: &GenerationRequest,
+        plan: &gen_core::VideoRenderPlan,
+        execution: Option<&gen_core::PreparedMemoryExecution>,
+        observer: Option<&mut dyn gen_core::PhaseObserver>,
+        progress: &mut dyn FnMut(Progress),
+    ) -> gen_core::Result<gen_core::generator::CompletedGeneration> {
+        let execution = execution
+            .expect("the worker forwards the configured execution to the planned provider");
+        let mut default_observer;
+        let observer: &mut dyn gen_core::PhaseObserver = match observer {
+            Some(observer) => observer,
+            None => {
+                default_observer = execution.observer();
+                &mut default_observer
+            }
+        };
+        for phase in &plan.layout().phases {
+            observer.on_enter_video_phase(&phase.identity, phase.latent_frames)?;
+            self.record
+                .lock()
+                .unwrap()
+                .phase_geometries
+                .push((phase.identity.geometry, phase.latent_frames));
+            observer.on_leave_phase(gen_core::MemoryPhase::Denoise)?;
+        }
+        self.generate_with_execution_report(request, progress)
     }
 
     fn generate(
@@ -1185,6 +2352,7 @@ fn video_lifecycle_context(strategy: gen_core::MemoryStrategy) -> gen_core::Memo
         predicted_peak_bytes: 18 * 1024 * 1024 * 1024,
         cache_state: gen_core::MemoryCacheState::Warm,
         evidence_revision: "fixture-evidence".to_owned(),
+        low_res_start: None,
     }
 }
 
@@ -1329,19 +2497,28 @@ fn production_admission_handoff_drives_provider_safety_and_lifecycle() {
         decode_overlap: Some(32),
         ..Default::default()
     };
-    apply_video_admission_outcome(
-        &mut input,
+    let mut request = take_video_request(&mut input, &CancelFlag::new());
+    let context = apply_video_admission_outcome(
+        &mut request,
         crate::video_admission::VideoAdmissionOutcome {
             memory: Some(selected_memory),
             context: Some(video_lifecycle_context(
                 gen_core::MemoryStrategy::BoundedDecode,
             )),
             refusal: None,
+            memory_warning: None,
+            ..Default::default()
         },
     )
     .expect("selected admission reaches the loaded input");
-    run_loaded_video_generation(&generator, input, &CancelFlag::new(), &mut |_| {})
-        .expect("production handoff generates");
+    run_prepared_video_generation(
+        &generator,
+        &mut request,
+        context.as_ref(),
+        None,
+        &mut |_| {},
+    )
+    .expect("production handoff generates");
     let record = generator.record.lock().unwrap();
     assert_eq!(record.safety_checks, 1);
     assert_eq!(record.begin_calls, 1);
@@ -1379,9 +2556,7 @@ fn production_callback_retains_request_state_and_the_tested_admission_handoff() 
         .find("PreparedH3Load::prepare_authorized_with_check(")
         .expect("imported source authority must prepare the same native load spec");
     assert!(
-        spec_preparation < sealed_preparation
-            && funnel.contains("&mut spec,")
-            && funnel.contains("(spec, prepared_h3_context),"),
+        spec_preparation < sealed_preparation && funnel.contains("&mut spec,"),
         "the prepared source identity and native spec must reach the original request-aware \
          callback together, not an alternate cache route or an identity-free LoadSpec"
     );
@@ -1389,6 +2564,8 @@ fn production_callback_retains_request_state_and_the_tested_admission_handoff() 
     assert!(
         funnel.contains("h3_preparation_checkpoint(")
             && funnel.contains("input.imported_h3_authority.clone()")
+            && normalized_funnel.contains("let prepared_h3_context = h3_receipt .as_ref() .map(|receipt| crate::generator_cache::PreparedH3CacheContext {")
+            && normalized_funnel.contains("receipt: receipt.clone(), });")
             && normalized_funnel.contains(
                 "sceneworks_core::model_artifacts::provenance::verify_prepared_h3_component_closure_with_staging( &preparation_data_dir, &assembly, receipt.files(), &receipt.component_staging(), )",
             ),
@@ -1396,10 +2573,25 @@ fn production_callback_retains_request_state_and_the_tested_admission_handoff() 
          checkpoint, the imported source authority, and the staging-aware frozen component-closure \
          comparison over the acquired receipt files and staging authority"
     );
-    assert_eq!(
-        funnel.matches("(spec, prepared_h3_context),").count(),
-        2,
-        "both native-platform and Candle cached paths must forward the prepared context"
+    let (candle, mlx) = normalized_funnel
+        .split_once("#[cfg(target_os = \"macos\")] let result = {")
+        .expect("the native cache acquisition must include the MLX branch");
+    assert!(
+        candle.contains("with_cached_generator_for_request_using( engine_id, (spec, prepared_h3_context), \"video load failed\", load_generator, run,")
+            && mlx.contains("GeneratorRequestLoad::from((spec, prepared_h3_context))")
+            && mlx.contains("with_cached_generator_for_request_using( engine_id, load, \"video load failed\", load_generator, run,"),
+        "both platform routes must hand the prepared H3 source and its checked loader to the cache"
+    );
+    let (_, loader) = normalized_funnel
+        .split_once("let cold_h3_receipt = h3_receipt.clone(); let load_generator = move")
+        .expect("the checked loader must capture the original prepared receipt");
+    let (before_load, after_load) = loader
+        .split_once("let generator = load_generator(id, spec)?;")
+        .expect("the checked loader must invoke the native factory with the actual spec");
+    let check = "if let Some(receipt) = &cold_h3_receipt { receipt .validate(spec) .map_err(gen_core::Error::Unsupported)?; }";
+    assert!(
+        before_load.trim_end().ends_with(check) && after_load.trim_start().starts_with(check),
+        "the loader must validate the prepared H3 seal before and after the native factory"
     );
     const CACHE: &str = include_str!("../generator_cache.rs");
     let callback = CACHE
@@ -1408,13 +2600,31 @@ fn production_callback_retains_request_state_and_the_tested_admission_handoff() 
         .map(|(body, _)| body.split_whitespace().collect::<Vec<_>>().join(" "))
         .expect("the original request-aware callback remains identifiable");
     assert!(
-        callback.contains("let GeneratorRequestLoad { spec, prepared_h3 } = load.into();")
+        callback.contains("with_cached_generator_for_request_using_cache(")
+            && callback.contains("with_cached_generator_for_request_using_cache_prepared(")
+            && callback.contains("engine_id, load, load_error_context,")
             && callback.contains(
-                "with_cached_generator_for_request_after_cold_admission_using_on_with_h3("
+                "with_cached_generator_for_request_after_cold_admission_using_on_with_h3_prepared("
             )
-            && callback.contains("engine_id, spec, prepared_h3, load_error_context,"),
+            && callback.contains("engine_id, load.into(), load_error_context,"),
         "the original callback must forward the sealed context, rather than silently substituting \
          None before the cold/warm, policy, external-baseline and provider-delta handoff"
+    );
+    let cache = CACHE.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (_, owner) = cache
+        .split_once("async fn with_cached_generator_for_request_after_cold_admission_using_on_with_h3_prepared<P, R>(")
+        .expect("the cache owner must receive the prepared request");
+    assert!(
+        cache.contains("fn from((spec, prepared_h3): (LoadSpec, Option<PreparedH3CacheContext>)) -> Self { Self { spec, prepared_h3,")
+            && owner.contains("let GeneratorRequestLoad { spec, prepared_h3,")
+            && owner.contains("} = load;")
+            && owner.contains("LoadIdentity::try_from_load_spec_with_h3(engine_id, &spec, prepared_h3.as_ref())?")
+            && owner.contains("let generator = load_generator(engine_id, &spec)"),
+        "the cache owner must build its key with the prepared context carried by GeneratorRequestLoad"
+    );
+    assert!(
+        cache.contains("context .receipt .validate(spec) .map_err(crate::WorkerError::InvalidPayload)?; key.imported_h3 = Some((context.identity.clone(), context.receipt.files().to_vec()));"),
+        "an imported H3 cache key must validate and retain the prepared identity and receipt files"
     );
     assert!(
         funnel.contains("with_uncached_generator("),
@@ -1426,7 +2636,7 @@ fn production_callback_retains_request_state_and_the_tested_admission_handoff() 
         "the uncached Candle load may not forge a zero-byte provider attribution"
     );
     assert!(
-        funnel.contains("apply_video_admission_outcome(&mut input, outcome)?;"),
+        funnel.contains("apply_video_admission_outcome(&mut request, outcome)?;"),
         "the production callback must pass both selected memory and lifecycle context through the \
          same handoff exercised by production_admission_handoff_drives_provider_safety_and_lifecycle"
     );
@@ -1574,7 +2784,44 @@ fn candle_video_families_keep_explicit_cross_module_boundaries() {
 use serde_json::json;
 
 fn request(value: Value) -> VideoRequest {
-    VideoRequest::from_payload(&value.as_object().cloned().unwrap())
+    let authored = value.as_object().unwrap();
+    let mut effective = authored.clone();
+    if let Some(advanced) = effective.get_mut("advanced").and_then(Value::as_object_mut) {
+        advanced.retain(|key, value| {
+            !value.is_null()
+                || key == "mlxQuantize"
+                || sceneworks_core::options::by_wire("advanced", key).is_none()
+        });
+        for (key, value) in advanced {
+            if let Some(spec) = sceneworks_core::options::by_wire("advanced", key) {
+                let lowered = match spec.shape {
+                    sceneworks_core::options::Shape::Integer => {
+                        sceneworks_core::options::legacy_integer(value)
+                    }
+                    sceneworks_core::options::Shape::Number => {
+                        sceneworks_core::options::legacy_number(value).map(Value::from)
+                    }
+                    _ => None,
+                };
+                if let Some(lowered) = lowered {
+                    *value = lowered;
+                }
+            }
+        }
+    }
+    let mut request = VideoRequest::from_resolved(authored, &effective).unwrap();
+    if effective
+        .get("advanced")
+        .and_then(Value::as_object)
+        .is_some_and(|advanced| advanced.get("__portableFrozenSources") == Some(&Value::Bool(true)))
+    {
+        request.portable_aux =
+            sceneworks_core::portable_aux_bindings::PortableAuxBindings::from_trusted_dispatch(
+                &effective,
+            )
+            .unwrap();
+    }
+    request
 }
 
 #[test]
@@ -1700,10 +2947,10 @@ fn both_candle_scail2_arms_attach_the_atomic_cold_load_plan() {
 #[test]
 fn scail2_cold_admission_uses_a_fresh_bounded_probe_without_blocking_the_request_runtime() {
     const CANDLE: &str = include_str!("candle.rs");
+    const BUDGET: &str = include_str!("../admission/budget.rs");
     const GPU: &str = include_str!("../gpu.rs");
-    let vram = crate::source_tests::facade_source("vram_gate.rs");
-    assert!(CANDLE.contains("live_capped_budget_fresh_blocking(&gpu_id)"));
-    assert!(vram.contains("crate::gpu::nvidia_vram_budget_gb_fresh_blocking(gpu_id)"));
+    assert!(CANDLE.contains("probe_candle_vram_fresh_blocking(&gpu_id)"));
+    assert!(BUDGET.contains("crate::gpu::nvidia_vram_budget_gb_fresh_blocking(gpu_id)"));
     let helper = GPU
         .split_once("pub(crate) fn nvidia_vram_budget_gb_fresh_blocking(")
         .expect("fresh blocking NVIDIA helper")
@@ -2186,6 +3433,54 @@ fn video_preflight_refuses_a_clip_past_the_models_declared_hard_max_duration() {
         video_preflight(&no_project),
         Err(WorkerError::InvalidPayload(m)) if m.contains("projectId")
     ));
+}
+
+/// SW-6056: a RefMod selection reaches the worker typed and intact; the Ref2VA entry admits it up
+/// to its declared `limits.maxRefMods`, and every other model refuses it before any load rather
+/// than rendering without it (an unconditioned render is invisible in the output).
+#[test]
+fn video_preflight_admits_ref_mods_only_up_to_the_models_declared_cap() {
+    let ref2va = json!({ "limits": { "maxRefMods": 1 } });
+    let admitted = request(json!({
+        "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "p",
+        "refModIds": [{"id": "refmod_a", "strength": 0.5}],
+        "modelManifestEntry": ref2va,
+    }));
+    assert_eq!(admitted.ref_mod_ids.len(), 1);
+    assert_eq!(admitted.ref_mod_ids[0].id, "refmod_a");
+    assert!((admitted.ref_mod_ids[0].strength - 0.5).abs() < 1e-9);
+    ref_mod_preflight(&admitted).expect("the Ref2VA entry admits its declared RefMod count");
+
+    let over_cap = request(json!({
+        "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "p",
+        "refModIds": [{"id": "refmod_a"}, {"id": "refmod_b"}],
+        "modelManifestEntry": ref2va,
+    }));
+    let Err(WorkerError::InvalidPayload(message)) = video_preflight(&over_cap) else {
+        panic!("a RefMod count past limits.maxRefMods must be refused at the funnel");
+    };
+    assert!(message.contains("up to 1 RefMods"), "{message}");
+
+    let undeclared = request(json!({
+        "projectId": "p", "model": "wan_2_2", "mode": "text_to_video", "prompt": "p",
+        "refModIds": [{"id": "refmod_a"}],
+        "modelManifestEntry": { "limits": {} },
+    }));
+    let Err(WorkerError::InvalidPayload(message)) = video_preflight(&undeclared) else {
+        panic!("a model without limits.maxRefMods must refuse RefMods, never ignore them");
+    };
+    assert!(message.contains("takes no RefMods"), "{message}");
+
+    // SW-6062: a replayed payload with an unreadable entry is refused, never rendered without it.
+    let malformed = request(json!({
+        "projectId": "p", "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "p",
+        "refModIds": [{"id": "refmod_a"}, {"id": "refmod_b", "strength": "full"}],
+        "modelManifestEntry": { "limits": { "maxRefMods": 8 } },
+    }));
+    let Err(WorkerError::InvalidPayload(message)) = ref_mod_preflight(&malformed) else {
+        panic!("an unreadable refModIds entry must be refused at the funnel");
+    };
+    assert!(message.contains("refModIds[1]"), "{message}");
 }
 
 /// sc-17160: the worker's backstop refuses reference media past what the model declares, BEFORE
@@ -3059,6 +4354,13 @@ fn mochi_root(tag: &str, tiers: &[&str], shared: bool) -> tempfile::TempDir {
             _ => (false, 0),
         };
         let manifest = if quantized {
+            // A shipped packed tier carries `quantize_config.json`; the pinned candle loader reads
+            // the tier's bits from it and refuses a `spec.quantize` it cannot confirm.
+            std::fs::write(
+                root.join(tier).join("quantize_config.json"),
+                json!({ "quantization": { "bits": bits, "group_size": 64 } }).to_string(),
+            )
+            .unwrap();
             json!({ "quantized": true, "quantization_bits": bits, "quantization_group_size": 64 })
         } else {
             json!({ "quantized": false })
@@ -3073,6 +4375,9 @@ fn mochi_root(tag: &str, tiers: &[&str], shared: bool) -> tempfile::TempDir {
         for component in ["text_encoder", "tokenizer", "vae"] {
             std::fs::create_dir_all(root.join(component)).unwrap();
         }
+        // The pinned video plan reads the shared codec geometry before any weights; `{}` takes
+        // the real checkpoint's defaults (as `mochi_root_real_sized` does).
+        std::fs::write(root.join("vae/config.json"), b"{}").unwrap();
     }
     root_guard
 }
@@ -3631,6 +4936,9 @@ fn encoded_clip_measures_the_file_not_the_request() {
         audio: None,
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
+        execution_report: None,
+        memory_decision: None,
     };
     let clip = EncodedClip::measure(&decoded);
     assert_eq!(clip.frames, 149, "counted off the frames, not predicted");
@@ -3653,6 +4961,9 @@ fn encoded_clip_measures_the_file_not_the_request() {
         audio: None,
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
+        execution_report: None,
+        memory_decision: None,
     };
     let clip = EncodedClip::measure(&zero_fps);
     assert_eq!(clip.fps, 1, "mirrors encode_inner's `decoded.fps.max(1)`");
@@ -3678,6 +4989,9 @@ fn asset_fact_records_the_soundtrack_that_was_actually_muxed() {
         audio,
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
+        execution_report: None,
+        memory_decision: None,
     };
     let track = AudioTrack {
         samples: vec![0.0; 64],
@@ -3806,6 +5120,8 @@ fn mochi_root_real_sized(tag: &str) -> tempfile::TempDir {
         // disk outright (see `crate::test_fixture_disk`).
         crate::test_fixture_disk::create_sparse_weights(&root.join(relative), len);
     }
+    // The production plan reads the codec geometry before the recording factory is opened.
+    std::fs::write(root.join("vae/config.json"), b"{}").unwrap();
     std::fs::create_dir_all(root.join("tokenizer")).unwrap();
     std::fs::write(
         root.join("q4").join("split_model.json"),
@@ -4509,17 +5825,22 @@ impl Generator for H3ContractProbe {
     ) -> gen_core::MemorySafetyDecision {
         gen_core::default_memory_strategy_safety_check(&self.contract, context)
     }
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
-        _: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope>>> {
-        Ok(Some(Box::new(VideoLifecycleScope {
-            record: Default::default(),
-            configure_error: false,
-        })))
+        _request: &GenerationRequest,
+        context: &gen_core::MemoryRunContext,
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
+        let execution = gen_core::PreparedMemoryExecution::from_contract(&self.contract, context)?
+            .with_default_frames(context.geometry.frames);
+        Ok(Some(gen_core::MemoryRunHandle::noop(execution)))
     }
-    fn adapter_apply_reports(&self) -> Vec<gen_core::AdapterApplyReport> {
-        self.inner.adapter_apply_reports()
+    fn generate_with_report(
+        &self,
+        request: &GenerationRequest,
+        progress: &mut dyn FnMut(Progress),
+    ) -> gen_core::Result<gen_core::GenerationReport> {
+        self.inner.generate_with_report(request, progress)
     }
     fn generate(
         &self,
@@ -4540,8 +5861,29 @@ impl Generator for ProbeGenerator {
         Ok(())
     }
 
-    fn adapter_apply_reports(&self) -> Vec<gen_core::AdapterApplyReport> {
-        self.adapter_reports.lock().unwrap().clone()
+    fn generate_with_report(
+        &self,
+        req: &GenerationRequest,
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> gen_core::Result<gen_core::GenerationReport> {
+        let mut report = gen_core::GenerationReport::from_output(self.generate(req, on_progress)?);
+        report.adapter_apply_reports = self.adapter_reports.lock().unwrap().clone();
+        Ok(report)
+    }
+
+    fn generate_video_planned_with_execution(
+        &self,
+        request: &GenerationRequest,
+        _plan: &gen_core::VideoRenderPlan,
+        execution: Option<&gen_core::PreparedMemoryExecution>,
+        _observer: Option<&mut dyn gen_core::PhaseObserver>,
+        progress: &mut dyn FnMut(Progress),
+    ) -> gen_core::Result<gen_core::generator::CompletedGeneration> {
+        assert!(
+            execution.is_none(),
+            "this recording factory has no memory contract"
+        );
+        self.generate_with_execution_report(request, progress)
     }
 
     fn generate(
@@ -4603,8 +5945,22 @@ fn shared_video_funnel_reaches_auto_duration_and_temporal_provider_fields() {
         request.frames, None,
         "a frame count would override the opted-in duration head"
     );
-    assert_eq!(request.auto_duration, Some(range));
-    assert_eq!(request.temporal_upsample_rounds, Some(2));
+    assert_eq!(
+        request
+            .extensions
+            .ltx
+            .as_ref()
+            .and_then(|ext| ext.auto_duration),
+        Some(range)
+    );
+    assert_eq!(
+        request
+            .extensions
+            .ltx
+            .as_ref()
+            .and_then(|ext| ext.temporal_upsample_rounds),
+        Some(2)
+    );
 }
 
 /// sc-23402. The reference-image short edge the job asked for reaches the engine's
@@ -4644,7 +6000,11 @@ fn shared_video_funnel_carries_the_reference_image_short_edge_to_the_request() {
         run_loaded_video_generation(&generator, input, &CancelFlag::new(), &mut |_| {})
             .expect("probe generation");
         let request = captured.lock().unwrap().clone().expect("captured request");
-        request.reference_image_short_edge
+        request
+            .extensions
+            .h3
+            .as_ref()
+            .and_then(|ext| ext.reference_image_short_edge)
     };
     assert_eq!(probe(Some(1536)), Some(1536));
     assert_eq!(probe(Some(1024)), Some(1024));
@@ -4656,10 +6016,7 @@ fn shared_video_funnel_carries_the_reference_image_short_edge_to_the_request() {
     // The recorded default and the engine's resolver are the same number.
     assert_eq!(
         sceneworks_core::video_request::effective_reference_image_short_edge(None),
-        gen_core::effective_reference_image_short_edge(&gen_core::GenerationRequest {
-            reference_image_short_edge: None,
-            ..Default::default()
-        }),
+        gen_core::effective_reference_image_short_edge(&gen_core::GenerationRequest::default()),
     );
 }
 
@@ -4706,18 +6063,25 @@ fn minimax_h3_reference_resize_mode_maps_onto_the_engine_enum() {
             .cloned()
             .expect("object")
     };
-    assert_eq!(parse(&serde_json::Map::new()).unwrap(), None);
+    let parse_advanced = |advanced: serde_json::Map<String, Value>| -> WorkerResult<Option<gen_core::ReferenceImageResizeMode>> {
+        let payload = json!({ "advanced": advanced });
+        let payload = payload.as_object().expect("request object");
+        let request = VideoRequest::from_resolved(payload, payload)
+            .map_err(|error| WorkerError::InvalidPayload(format!("{error:?}")))?;
+        parse(request.options())
+    };
+    assert_eq!(parse_advanced(serde_json::Map::new()).unwrap(), None);
     for (wire, engine) in [
         ("match", gen_core::ReferenceImageResizeMode::Match),
         ("max", gen_core::ReferenceImageResizeMode::Max),
         ("diffusers", gen_core::ReferenceImageResizeMode::Diffusers),
     ] {
-        assert_eq!(parse(&advanced(json!(wire))).unwrap(), Some(engine));
+        assert_eq!(parse_advanced(advanced(json!(wire))).unwrap(), Some(engine));
         // The wire spelling is gen-core's own serde form, so the two enums cannot drift.
         assert_eq!(serde_json::to_value(engine).unwrap(), json!(wire));
     }
     for invalid in [json!("Match"), json!("crop"), json!(1)] {
-        let error = parse(&advanced(invalid.clone())).expect_err("refused");
+        let error = parse_advanced(advanced(invalid.clone())).expect_err("refused");
         assert!(
             error.to_string().contains("referenceImageResizeMode"),
             "{invalid}: {error}"
@@ -4770,7 +6134,11 @@ fn shared_video_funnel_carries_the_reference_resize_mode_to_the_request() {
         run_loaded_video_generation(&generator, input, &CancelFlag::new(), &mut |_| {})
             .expect("probe generation");
         let request = captured.lock().unwrap().clone().expect("captured request");
-        request.reference_image_resize_mode
+        request
+            .extensions
+            .h3
+            .as_ref()
+            .and_then(|ext| ext.reference_image_resize_mode)
     };
     for mode in [
         gen_core::ReferenceImageResizeMode::Match,
@@ -4789,16 +6157,12 @@ fn shared_video_funnel_carries_the_reference_resize_mode_to_the_request() {
 #[test]
 fn minimax_h3_recipe_records_the_resolved_reference_resize_mode() {
     let record = |advanced: Value| {
-        let request = VideoRequest::from_payload(
-            json!({
-                "model": "minimax_h3_ref",
-                "mode": "reference_to_video",
-                "prompt": "a courier",
-                "advanced": advanced,
-            })
-            .as_object()
-            .expect("object"),
-        );
+        let request = request(json!({
+            "model": "minimax_h3_ref",
+            "mode": "reference_to_video",
+            "prompt": "a courier",
+            "advanced": advanced,
+        }));
         super::minimax_h3::minimax_h3_raw_settings(
             &request,
             "bf16",
@@ -7698,12 +9062,17 @@ fn ltx_bundle_manifest_rows_match_the_worker_pin() {
         .iter()
         .find(|model| model["id"].as_str() == Some("ltx_2_3"))
         .expect("ltx_2_3 present in the builtin catalog");
-    let downloads = model["downloads"]
+    let downloads: Vec<_> = model["downloads"]
         .as_array()
-        .expect("ltx_2_3 declares downloads");
+        .expect("ltx_2_3 declares downloads")
+        .iter()
+        .filter(|row| {
+            sceneworks_core::model_artifacts::platform_tiers::download_visible_on_os(row, "macos")
+        })
+        .collect();
 
-    assert_eq!(downloads.len(), 4, "gemma plus q4/q8/bf16 rows");
-    for download in downloads {
+    assert_eq!(downloads.len(), 4, "macOS gemma plus q4/q8/bf16 rows");
+    for download in &downloads {
         assert_eq!(download["repo"].as_str(), Some(LTX_BUNDLE_REPO));
         assert_eq!(
             download["revision"].as_str(),
@@ -7977,7 +9346,7 @@ fn candle_vace_fun_attaches_fail_closed_sequential_cold_admission() {
     assert!(arm.contains("vace_fun_cold_load_admission("));
     assert!(arm.contains("cold_load_admission,"));
     assert!(SOURCE.contains("wan_vace_fun_sequential_weight_bytes("));
-    assert!(SOURCE.contains("live_capped_budget_fresh_blocking(&gpu_id)"));
+    assert!(SOURCE.contains("probe_candle_vram_fresh_blocking(&gpu_id)"));
 }
 
 /// sc-10997 (epic 6562): the candle Bernini VIDEO lane routes t2v + every editing/reference/
@@ -8188,14 +9557,14 @@ fn video_stall_timeout_minimax_h3_is_monotonic_and_bounded_on_the_full_legal_lat
         );
         previous = policy.timeout;
     }
-    // The longest legal full-canvas text-only clip: 104,478 rows.
-    assert_eq!(previous, Duration::from_secs(3310));
+    // The 481-frame full-canvas clip uses the shared packed-row cost model.
+    assert_eq!(previous, Duration::from_secs(6029));
 
     // Mutation/bound proof: an out-of-contract frame count clamps onto the legal lattice, and a
     // request the layout envelope refuses is budgeted at the finite ceiling, never small.
     assert_eq!(
         video_stall_timeout_policy(None, "minimax_h3", 768, 1344, u32::MAX, None, NO_H3).timeout,
-        Duration::from_secs(3310)
+        Duration::from_secs(6029)
     );
     let refused = video_stall_timeout_policy(None, "minimax_h3", 0, 0, 0, None, NO_H3);
     assert_eq!(
@@ -8550,43 +9919,55 @@ async fn seedvr2_failed_mux_cleanup_removes_silent_and_partial_outputs() {
 #[test]
 fn seedvr2_output_guard_covers_the_full_post_encode_interval() {
     let dir_guard = tempfile::tempdir().expect("temp dir");
-    let dir = dir_guard.path();
-    let media_path = dir.join("upscaled.mp4");
-    let mux_tmp = dir.join("upscaled.audiomux.mp4");
-    let poster_path = media_path.with_extension("poster.jpg");
-    std::fs::write(&media_path, b"silent output").unwrap();
-    std::fs::write(&mux_tmp, b"partial mux").unwrap();
-    std::fs::write(&poster_path, b"poster").unwrap();
+    let project = dir_guard.path();
+    let media_rel = "assets/videos/genset_test/2026-12-06_seedvr2_upscale.mp4";
+    let (staged_media_abs, staged_mux_tmp, staged_poster_abs) = {
+        let mut stager = crate::generation_lane::staging::AttemptOutputStager::new(
+            project.to_path_buf(),
+            "job_seedvr2_abort",
+            "att_seedvr2_abort",
+            "worker-1",
+            "fin_seedvr2_abort",
+        );
+        let (_, staged_media_abs) = stager.prepare_staged_target(media_rel).unwrap();
+        let staged_mux_tmp = staged_media_abs.with_extension("audiomux.mp4");
+        let staged_poster_abs = staged_media_abs.with_extension("poster.jpg");
+        std::fs::write(&staged_media_abs, b"silent output").unwrap();
+        std::fs::write(&staged_mux_tmp, b"partial mux").unwrap();
+        std::fs::write(&staged_poster_abs, b"poster").unwrap();
+        // Dropping an uncommitted stager simulates any `?` after encode and before commit.
+        (staged_media_abs, staged_mux_tmp, staged_poster_abs)
+    };
 
-    {
-        let _guard = Seedvr2OutputGuard::new(&media_path, &mux_tmp);
-        // Simulates any `?` after encode and before the completion update succeeds.
-    }
-
-    assert!(!media_path.exists());
-    assert!(!mux_tmp.exists());
-    assert!(!poster_path.exists());
+    assert!(!staged_media_abs.exists());
+    assert!(!staged_mux_tmp.exists());
+    assert!(!staged_poster_abs.exists());
+    assert!(!project.join(media_rel).exists());
 }
 
 #[test]
 fn seedvr2_output_guard_preserves_published_outputs_after_disarm() {
     let dir_guard = tempfile::tempdir().expect("temp dir");
-    let dir = dir_guard.path();
-    let media_path = dir.join("upscaled.mp4");
-    let mux_tmp = dir.join("upscaled.audiomux.mp4");
-    let poster_path = media_path.with_extension("poster.jpg");
-    std::fs::write(&media_path, b"published output").unwrap();
-    std::fs::write(&mux_tmp, b"completed mux").unwrap();
-    std::fs::write(&poster_path, b"published poster").unwrap();
+    let project = dir_guard.path();
+    let media_rel = "assets/videos/genset_test/2026-12-06_seedvr2_upscale.mp4";
+    let (staged_media_abs, staged_poster_abs) = {
+        let mut stager = crate::generation_lane::staging::AttemptOutputStager::new(
+            project.to_path_buf(),
+            "job_seedvr2_commit",
+            "att_seedvr2_commit",
+            "worker-1",
+            "fin_seedvr2_commit",
+        );
+        let (_, staged_media_abs) = stager.prepare_staged_target(media_rel).unwrap();
+        let staged_poster_abs = staged_media_abs.with_extension("poster.jpg");
+        std::fs::write(&staged_media_abs, b"published output").unwrap();
+        std::fs::write(&staged_poster_abs, b"published poster").unwrap();
+        stager.mark_committed();
+        (staged_media_abs, staged_poster_abs)
+    };
 
-    {
-        let mut guard = Seedvr2OutputGuard::new(&media_path, &mux_tmp);
-        guard.disarm();
-    }
-
-    assert!(media_path.exists());
-    assert!(mux_tmp.exists());
-    assert!(poster_path.exists());
+    assert!(staged_media_abs.exists());
+    assert!(staged_poster_abs.exists());
 }
 
 #[test]
@@ -9536,17 +10917,27 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
     ]);
     assert_eq!(
         sceneworks_core::mlx_tier_completeness::SCAIL2_TIER_FILES,
-        runtime_cuda::providers::scail2::SHARED_TIER_FILES,
+        crate::inference_runtime::cuda::converters::scail2::SHARED_TIER_FILES,
         "API/MLX completeness and the pinned candle provider must require identical package files"
     );
     let data = tempfile::Builder::new()
         .prefix("sw_candle_scail2_shared_")
         .tempdir()
         .expect("temp dir");
-    let snapshot = huggingface_repo_cache_path(data.path(), SCAIL2_REPO)
+    // SW-7285: off-Mac the packed q4/q8 tiers install from the catalog's Candle-native GGML twin,
+    // so the Model Manager snapshot this resolver reads is the twin row's.
+    let twin = crate::platform_tier_roots::tier_source(
+        &crate::JsonObject::new(),
+        "scail2_14b",
+        "q4",
+        SCAIL2_REPO,
+    )
+    .expect("scail2 q4 is twinned off-Mac");
+    assert_eq!(twin.repo, "SceneWorks/scail2-candle");
+    let snapshot = huggingface_repo_cache_path(data.path(), &twin.repo)
         .expect("repo cache path")
         .join("snapshots")
-        .join(SCAIL2_REVISION);
+        .join(&twin.revision);
     let settings = Settings {
         data_dir: data.path().to_path_buf(),
         ..crate::test_env::offline_settings()
@@ -9555,7 +10946,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
     let write_complete_tier = |tier: Scail2CandleTier, marker: Value| {
         let path = snapshot.join(tier.key());
         std::fs::create_dir_all(&path).unwrap();
-        for file in runtime_cuda::providers::scail2::SHARED_TIER_FILES {
+        for file in crate::inference_runtime::cuda::converters::scail2::SHARED_TIER_FILES {
             std::fs::write(path.join(file), b"").unwrap();
         }
         std::fs::write(
@@ -9579,7 +10970,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
 
     let q4 = write_complete_tier(
         Scail2CandleTier::Q4,
-        json!({ "quantization": { "bits": 4, "group_size": 64 } }),
+        json!({ "quantization": { "bits": 4, "storage": "ggml" } }),
     );
     assert_eq!(
         resolve_managed_candle_scail2_model(&settings, Scail2CandleTier::Q4)
@@ -9596,7 +10987,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
 
     let q8 = write_complete_tier(
         Scail2CandleTier::Q8,
-        json!({ "quantization": { "bits": 8, "group_size": 64 } }),
+        json!({ "quantization": { "bits": 8, "storage": "ggml" } }),
     );
     assert_eq!(
         resolve_managed_candle_scail2_model(&settings, Scail2CandleTier::Q8)
@@ -9609,7 +11000,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
     // directory name so a mixed or copied package cannot be misreported as q8.
     std::fs::write(
         q8.join("config.json"),
-        serde_json::to_vec(&json!({ "quantization": { "bits": 4, "group_size": 64 } })).unwrap(),
+        serde_json::to_vec(&json!({ "quantization": { "bits": 4, "storage": "ggml" } })).unwrap(),
     )
     .unwrap();
     let mixed = resolve_managed_candle_scail2_model(&settings, Scail2CandleTier::Q8)
@@ -9619,7 +11010,7 @@ fn candle_scail2_resolves_exact_model_manager_tier_fail_closed() {
     assert!(mixed.contains("No q4/q8 fallback"), "got: {mixed}");
     std::fs::write(
         q8.join("config.json"),
-        serde_json::to_vec(&json!({ "quantization": { "bits": 8, "group_size": 64 } })).unwrap(),
+        serde_json::to_vec(&json!({ "quantization": { "bits": 8, "storage": "ggml" } })).unwrap(),
     )
     .unwrap();
 
@@ -9694,16 +11085,16 @@ fn candle_scail2_tier_selector_is_exact_and_adapter_safe() {
         Scail2CandleTier::Bf16,
         "adapter-bearing default requests retain the valid dense flow"
     );
-    for value in [json!(6), json!("q8"), json!(4.0)] {
-        let error =
-            resolve_candle_scail2_tier(&request_with(json!({ "mlxQuantize": value })), false)
-                .unwrap_err()
-                .to_string();
-        assert!(
-            error.contains("exact hosted tier") || error.contains("must be exactly"),
-            "{error}"
-        );
+    for value in [json!("q8"), json!(4.0)] {
+        let payload = json!({ "projectId": "p", "advanced": { "mlxQuantize": value } });
+        let payload = payload.as_object().unwrap();
+        assert!(VideoRequest::from_resolved(payload, payload).is_err());
     }
+    // SW-7185: a bit count admission reads as q8 is bound to the q8 tier the binding froze.
+    assert_eq!(
+        resolve_candle_scail2_tier(&request_with(json!({ "mlxQuantize": 6 })), false).unwrap(),
+        Scail2CandleTier::Q8
+    );
     let adapter_error =
         resolve_candle_scail2_tier(&request_with(json!({ "mlxQuantize": 8 })), true)
             .unwrap_err()
@@ -10437,6 +11828,40 @@ fn wan_tier_order_prefers_then_falls_back() {
     // never in a default job's search path (no OOM by accident).
     let absent = request(json!({ "projectId": "p" }));
     assert_eq!(wan_tier_order(&absent), &["q4", "q8"]);
+}
+
+/// SW-7185: a video loader's preferred tier is the tier admission and the portable binding select
+/// (`requested_runtime_variant`), not its own reading of the bit count: the top-level `variant` over
+/// `advanced.quantTier` over `advanced.mlxQuantize`, with `5..=8` ⇒ q8 and `>= 9` ⇒ bf16.
+#[cfg(native_lane)]
+#[test]
+fn video_loaders_prefer_the_tier_admission_selected() {
+    use sceneworks_core::model_artifacts::artifact_selection::requested_runtime_variant;
+    for fields in [
+        json!({"variant": "q4", "advanced": {"mlxQuantize": 8}}),
+        json!({"variant": "bf16", "advanced": {"mlxQuantize": 4}}),
+        json!({"advanced": {"quantTier": "q8", "mlxQuantize": 4}}),
+        json!({"advanced": {"mlxQuantize": 6}}),
+        json!({"advanced": {"mlxQuantize": 12}}),
+    ] {
+        let mut payload = json!({"projectId": "p", "model": "wan_2_2"});
+        for (key, field) in fields.as_object().unwrap() {
+            payload[key] = field.clone();
+        }
+        let admitted = requested_runtime_variant(payload.as_object().unwrap());
+        let request = request(payload);
+        assert_eq!(
+            Some(mochi_tier_order(&request)[0]),
+            admitted.as_deref(),
+            "mochi {fields}"
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            Some(wan_tier_order(&request)[0]),
+            admitted.as_deref(),
+            "wan {fields}"
+        );
+    }
 }
 
 /// [`wan_tier_subdir`] resolves the requested tier, falls back to a smaller COMPLETE
@@ -11270,7 +12695,7 @@ fn wan_t2v_14b_tier_real_weights() {
         return;
     };
     // Cap the buffer cache so three sequential heavy loads release between tiers (sc-5567).
-    mlx_rs::memory::set_cache_limit(0);
+    crate::inference_runtime::mlx::set_cache_limit_bytes(0);
     let mut verified = 0;
     for tier in ["bf16", "q8", "q4"] {
         let dir = root.join(tier);
@@ -11340,7 +12765,7 @@ fn wan_t2v_14b_tier_real_weights() {
             "{tier}: frame 0 looks degenerate (std {:.2}) — packed load likely broken",
             var.sqrt()
         );
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
         verified += 1;
     }
     assert!(
@@ -11460,7 +12885,7 @@ fn wan_a14b_lightning_additive_ondevice() {
     eprintln!("lightning → {}", light_high.display());
 
     // Cap the buffer cache so the sequential heavy loads release between sub-cases (sc-5567).
-    mlx_rs::memory::set_cache_limit(0);
+    crate::inference_runtime::mlx::set_cache_limit_bytes(0);
 
     // Sub-case common frame/coherence assertions.
     fn assert_coherent(label: &str, decoded: &DecodedVideo, steps: u32) {
@@ -11530,11 +12955,12 @@ fn wan_a14b_lightning_additive_ondevice() {
         // Reset the MLX GPU allocator's peak counter so `get_peak_memory` below reports THIS
         // sub-case's peak — the number a dense dequant-then-merge would blow up (a 14B bf16
         // expert dequant is ~28 GB/expert; the packed q4 additive path stays far below that).
-        mlx_rs::memory::reset_peak_memory();
+        crate::inference_runtime::mlx::reset_peak_memory();
         let decoded = run_video_generation(input, &cancel, &mut on_progress)
             .unwrap_or_else(|e| panic!("{label} generation failed: {e:?}"));
         assert_coherent(label, &decoded, n_steps);
-        let mlx_peak_gib = mlx_rs::memory::get_peak_memory() as f64 / (1024.0 * 1024.0 * 1024.0);
+        let mlx_peak_gib =
+            crate::inference_runtime::mlx::peak_memory_bytes() as f64 / (1024.0 * 1024.0 * 1024.0);
         eprintln!(
             "{label}: MLX peak GPU mem {mlx_peak_gib:.2} GiB, process RSS {} MiB",
             peak_rss_mib()
@@ -11547,7 +12973,7 @@ fn wan_a14b_lightning_additive_ondevice() {
             "{label}: MLX peak {mlx_peak_gib:.2} GiB — a dense per-expert dequant spike \
                  (~28 GB/expert) appears to have happened; the packed q4 additive path regressed"
         );
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
     };
 
     // 1) Lightning ON, 4 steps — the exact pre-epic model.rs:614 failure case, now additive.
@@ -11642,7 +13068,7 @@ fn wan_i2v_a14b_lightning_additive_ondevice() {
     };
     eprintln!("q4 I2V tier → {}", tier.display());
 
-    mlx_rs::memory::set_cache_limit(0);
+    crate::inference_runtime::mlx::set_cache_limit_bytes(0);
 
     // A small non-flat start frame (diagonal gradient) so the VAE-encoded `y` is meaningful.
     let (w, h) = (256u32, 256u32);
@@ -11693,7 +13119,7 @@ fn wan_i2v_a14b_lightning_additive_ondevice() {
                 n_steps += 1;
             }
         };
-        mlx_rs::memory::reset_peak_memory();
+        crate::inference_runtime::mlx::reset_peak_memory();
         let decoded = run_video_generation(input, &cancel, &mut on_progress)
             .unwrap_or_else(|e| panic!("{label} I2V generation failed: {e:?}"));
         assert!(
@@ -11722,7 +13148,8 @@ fn wan_i2v_a14b_lightning_additive_ondevice() {
             "{label}: frame 0 degenerate (std {:.2})",
             var.sqrt()
         );
-        let mlx_peak_gib = mlx_rs::memory::get_peak_memory() as f64 / (1024.0 * 1024.0 * 1024.0);
+        let mlx_peak_gib =
+            crate::inference_runtime::mlx::peak_memory_bytes() as f64 / (1024.0 * 1024.0 * 1024.0);
         eprintln!(
             "{label}: OK — {} frames, {n_steps} steps, std {:.2}, MLX peak {mlx_peak_gib:.2} GiB",
             decoded.frames.len(),
@@ -11732,7 +13159,7 @@ fn wan_i2v_a14b_lightning_additive_ondevice() {
             mlx_peak_gib < 40.0,
             "{label}: MLX peak {mlx_peak_gib:.2} GiB — dense dequant spike; q4 additive regressed"
         );
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
     };
 
     // I2V q4 Lightning ON (4-step) — the close-the-loop case for the image-to-video engine.
@@ -11773,7 +13200,7 @@ fn wan_ti2v_5b_tier_real_weights() {
         return;
     };
     // Cap the buffer cache so three sequential loads release between tiers (sc-5567).
-    mlx_rs::memory::set_cache_limit(0);
+    crate::inference_runtime::mlx::set_cache_limit_bytes(0);
     let mut verified = 0;
     for tier in ["bf16", "q8", "q4"] {
         let dir = root.join(tier);
@@ -11837,7 +13264,7 @@ fn wan_ti2v_5b_tier_real_weights() {
             "{tier}: frame 0 looks degenerate (std {:.2}) — packed load likely broken",
             var.sqrt()
         );
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
         verified += 1;
     }
     assert!(
@@ -11902,7 +13329,7 @@ fn wan_i2v_14b_tier_real_weights() {
         .expect("fit synthetic I2V start frame")
     };
     // Cap the buffer cache so three sequential heavy loads release between tiers (sc-5567).
-    mlx_rs::memory::set_cache_limit(0);
+    crate::inference_runtime::mlx::set_cache_limit_bytes(0);
     let mut verified = 0;
     for tier in ["bf16", "q8", "q4"] {
         let dir = root.join(tier);
@@ -11978,7 +13405,7 @@ fn wan_i2v_14b_tier_real_weights() {
             "{tier}: frame 0 looks degenerate (std {:.2}) — packed load likely broken",
             var.sqrt()
         );
-        mlx_rs::memory::clear_cache();
+        crate::inference_runtime::mlx::clear_cache();
         verified += 1;
     }
     assert!(
@@ -12140,13 +13567,15 @@ fn wan_5b_timing() {
     // smaller decode working-set is faster than the default "largest tile under budget" (sc-5089).
     let mem_limit_gb = env_u32("WAN_TIMING_MEM_LIMIT_GB", 0);
     if mem_limit_gb > 0 {
-        let prev = mlx_rs::memory::set_memory_limit((mem_limit_gb as usize) * 1024 * 1024 * 1024);
+        let prev = crate::inference_runtime::mlx::set_memory_limit_bytes(
+            (mem_limit_gb as usize) * 1024 * 1024 * 1024,
+        );
         eprintln!(
             "WAN5B_TIMING mem_limit set to {mem_limit_gb} GB (was {:.0} GB)",
             prev as f64 / (1024.0 * 1024.0 * 1024.0)
         );
     }
-    mlx_rs::memory::reset_peak_memory();
+    crate::inference_runtime::mlx::reset_peak_memory();
     let input = VideoGenInput {
         sampler: None,
         scheduler: None,
@@ -12167,7 +13596,7 @@ fn wan_5b_timing() {
     let mut first_step: Option<Instant> = None;
     let mut last_step: Option<Instant> = None;
     let mut decode_at: Option<Instant> = None;
-    let mut dit_peak_bytes: Option<usize> = None;
+    let mut dit_peak_bytes: Option<u64> = None;
     let mut on_progress = |progress: Progress| match progress {
         Progress::Step { .. } => {
             let now = Instant::now();
@@ -12177,7 +13606,7 @@ fn wan_5b_timing() {
         Progress::Decoding => {
             decode_at.get_or_insert(Instant::now());
             // Peak so far = the DiT-denoise peak (the VAE decode is the *next* stage).
-            dit_peak_bytes.get_or_insert(mlx_rs::memory::get_peak_memory());
+            dit_peak_bytes.get_or_insert(crate::inference_runtime::mlx::peak_memory_bytes());
         }
         Progress::Loading(_) => {}
         Progress::PromptEncodingComplete
@@ -12187,8 +13616,8 @@ fn wan_5b_timing() {
     };
     let decoded = run_video_generation(input, &cancel, &mut on_progress).expect("5B generation");
     let end = Instant::now();
-    let total_peak_bytes = mlx_rs::memory::get_peak_memory();
-    let gib = |b: usize| b as f64 / (1024.0 * 1024.0 * 1024.0);
+    let total_peak_bytes = crate::inference_runtime::mlx::peak_memory_bytes();
+    let gib = |b: u64| b as f64 / (1024.0 * 1024.0 * 1024.0);
     let secs = |a: Instant, b: Instant| b.duration_since(a).as_secs_f64();
     let fs = first_step.unwrap_or(start);
     let dec = decode_at.or(last_step).unwrap_or(end);
@@ -12237,6 +13666,13 @@ fn ltx25_transformer_variant_defaults_and_refuses_unknown_values() {
         Ltx25TransformerVariant::Dev
     );
     for invalid in [json!("turbo"), json!(30), json!(false)] {
+        if !invalid.is_string() {
+            let payload = json!({"projectId":"p","model":"ltx_2_5","prompt":"a fox",
+                "advanced":{"transformerVariant":invalid}});
+            let payload = payload.as_object().unwrap();
+            assert!(VideoRequest::from_resolved(payload, payload).is_err());
+            continue;
+        }
         let invalid = request(json!({
             "projectId": "p", "model": "ltx_2_5", "prompt": "a fox",
             "advanced": { "transformerVariant": invalid }
@@ -12285,13 +13721,17 @@ fn ltx25_generation_controls_reach_typed_provider_options_and_explicit_duration_
         "fps": 25,
         "advanced": {
             "autoDuration": true,
-            "autoDurationMinSeconds": "ignored",
+            "autoDurationMinSeconds": 2,
             "autoDurationMaxSeconds": -1
         }
     }));
     let options = ltx25_generation_options(&explicit).expect("explicit duration wins");
     assert_eq!(options.auto_duration, None);
     assert_eq!(options.planning_frames, 177);
+    let malformed = json!({"projectId":"p","model":"ltx_2_5","prompt":"a fox",
+        "duration":7,"advanced":{"autoDurationMinSeconds":"ignored"}});
+    let malformed = malformed.as_object().unwrap();
+    assert!(VideoRequest::from_resolved(malformed, malformed).is_err());
 
     let wrong_model = request(json!({
         "projectId": "p",
@@ -12310,15 +13750,22 @@ fn ltx25_generation_controls_reach_typed_provider_options_and_explicit_duration_
         "temporalUpsampleRounds",
         "transformerVariant",
     ] {
-        let carried = request(json!({
+        let carried = json!({
             "projectId": "p",
             "model": "ltx_2_3",
             "advanced": { wrong_model_key: "dev" }
-        }));
-        assert!(
-            ltx25_generation_options(&carried).is_err(),
-            "advanced.{wrong_model_key} is an LTX-2.5-only control and must be rejected on ltx_2_3"
-        );
+        });
+        let carried = carried.as_object().unwrap();
+        match VideoRequest::from_resolved(carried, carried) {
+            Ok(carried) => assert!(
+                ltx25_generation_options(&carried).is_err(),
+                "advanced.{wrong_model_key} is an LTX-2.5-only control and must be rejected on ltx_2_3"
+            ),
+            Err(_) => assert!(
+                !matches!(wrong_model_key, "vaeDecoder" | "transformerVariant"),
+                "text-valued advanced.{wrong_model_key} must reach the model gate"
+            ),
+        }
     }
 
     let dead_guidance = request(json!({
@@ -12679,6 +14126,112 @@ fn resolve_ltx_model_dir_reaches_bf16_in_a_sibling_revision() {
     assert_eq!(default.expect("default resolves"), old.join("q4"));
 }
 
+/// The guard's private manifest locator wins over complete operator and mutable app installs.
+/// A missing frozen byte must fail instead of falling back to either unverified source.
+#[cfg(target_os = "macos")]
+#[test]
+fn portable_ltx_primary_and_gemma_ignore_operator_overrides() {
+    fn write_complete_ltx_dir(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        for file in [
+            "connector.safetensors",
+            "transformer.safetensors",
+            "upsampler.safetensors",
+            "vae_decoder.safetensors",
+            "vae_encoder.safetensors",
+            "audio_vae.safetensors",
+            "vocoder.safetensors",
+        ] {
+            std::fs::write(dir.join(file), b"x").unwrap();
+        }
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let frozen_snapshot = temp.path().join("frozen");
+    let frozen_model = frozen_snapshot.join("q4");
+    let frozen_gemma = frozen_snapshot.join("gemma");
+    let override_model = temp.path().join("operator-model");
+    let override_gemma = temp.path().join("operator-gemma");
+    write_complete_ltx_dir(&frozen_model);
+    write_complete_ltx_dir(&override_model);
+    write_complete_gemma_dir(&frozen_gemma);
+    write_complete_gemma_dir(&override_gemma);
+    let settings = Settings {
+        data_dir: temp.path().to_path_buf(),
+        ..offline_settings()
+    };
+    write_complete_ltx_dir(&settings.data_dir.join("models/mlx/ltx_2_3_base_q4"));
+    let request = request(json!({
+        "projectId": "p", "model": "ltx_2_3", "prompt": "frozen",
+        "advanced": {"__portableFrozenSources": true, "__portableBoundTier": "q4"},
+        "modelManifestEntry": {"paths": {"model": frozen_model}}
+    }));
+    temp_env_vars(
+        &[
+            ("SCENEWORKS_MLX_LTX_DIR", override_model.to_str().unwrap()),
+            ("LTX_GEMMA_DIR", override_gemma.to_str().unwrap()),
+        ],
+        || {
+            // The overlay is process-wide: install it under the crate env lock so a concurrent
+            // resolver test (resolve_ltx_eros_gemma_prefers_local_sibling) never observes it.
+            let _frozen_scope =
+                sceneworks_core::model_artifacts::local_preference::prefer_portable_snapshots(
+                    vec![
+                    sceneworks_core::model_artifacts::local_preference::LocalArtifactOverlayEntry {
+                        repository: LTX_BUNDLE_REPO.to_owned(),
+                        revision: LTX_BUNDLE_REVISION.to_owned(),
+                        snapshot_root: frozen_snapshot.clone(),
+                        files: Vec::new(),
+                    },
+                ],
+                )
+                .unwrap();
+            assert_eq!(
+                resolve_ltx_model_dir(&settings, &request).unwrap(),
+                frozen_model
+            );
+            assert_eq!(portable_ltx_gemma_dir().unwrap(), frozen_gemma);
+            std::fs::remove_file(frozen_model.join("vocoder.safetensors")).unwrap();
+            assert!(resolve_ltx_model_dir(&settings, &request).is_err());
+            std::fs::remove_file(frozen_gemma.join("config.json")).unwrap();
+            assert!(portable_ltx_gemma_dir().is_err());
+        },
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn portable_ltx25_primary_uses_bound_variant_and_tier() {
+    let temp = tempfile::tempdir().unwrap();
+    let frozen = temp.path().join("frozen");
+    let selected = frozen.join("dev/q8");
+    std::fs::create_dir_all(&selected).unwrap();
+    for file in LTX25_TIER_REQUIRED_FILES {
+        std::fs::write(selected.join(file), b"x").unwrap();
+    }
+    let settings = Settings {
+        data_dir: temp.path().to_path_buf(),
+        ..offline_settings()
+    };
+    let payload = json!({
+        "projectId": "p", "model": "ltx_2_5", "prompt": "frozen",
+        "advanced": {"transformerVariant": "dev", "mlxQuantize": 8,
+                     "__portableFrozenSources": true, "__portableBoundTier": "q8"},
+        "modelManifestEntry": {"paths": {"model": frozen}}
+    });
+    let selected_request = request(payload.clone());
+    assert_eq!(
+        resolve_ltx_model_dir(&settings, &selected_request).unwrap(),
+        selected
+    );
+    let mut missing_tier = payload;
+    missing_tier["advanced"]
+        .as_object_mut()
+        .unwrap()
+        .remove("__portableBoundTier");
+    assert!(resolve_ltx_model_dir(&settings, &request(missing_tier)).is_err());
+}
+
 /// LTX-2.5 is a sealed public bundle. A mutable main ref or a larger sibling snapshot must never
 /// replace the exact revision named by the builtin manifest.
 #[cfg(target_os = "macos")]
@@ -12833,8 +14386,13 @@ fn write_complete_gemma_dir(dir: &Path) {
 }
 
 #[cfg(target_os = "macos")]
-fn advanced_object(value: Value) -> JsonObject {
-    value.as_object().expect("advanced object").clone()
+fn bound_video_options(value: Value) -> sceneworks_core::video_request::VideoOptions {
+    let payload = json!({ "advanced": value });
+    let payload = payload.as_object().expect("video payload");
+    sceneworks_core::video_request::VideoOptions::bind(
+        &sceneworks_core::resolved_options::BindingInput::new(payload, payload),
+    )
+    .expect("canonical video options")
 }
 
 /// sc-13800: the public option list is generic/stable, but the operator-staged alternate is only
@@ -12869,18 +14427,34 @@ fn ltx_text_encoder_options_hide_unstaged_alternate() {
 #[test]
 fn ltx_text_encoder_selector_is_strict_and_legacy_compatible() {
     assert_eq!(
-        selected_ltx_text_encoder(&advanced_object(json!({}))).unwrap(),
+        selected_ltx_text_encoder(&bound_video_options(json!({}))).unwrap(),
         LtxTextEncoderSelection::Default
     );
     assert_eq!(
-        selected_ltx_text_encoder(&advanced_object(json!({
+        selected_ltx_text_encoder(&bound_video_options(json!({
             "textEncoderModel": AMORAL_TEXT_ENCODER_ID
         })))
         .unwrap(),
         LtxTextEncoderSelection::Amoral
     );
+    let authored = json!({"advanced":{"textEncoderModel":AMORAL_TEXT_ENCODER_ID}});
+    let effective = json!({"advanced":{
+        "textEncoderModel":AMORAL_TEXT_ENCODER_ID,
+        "useUncensoredEnhancer":false
+    }});
+    let options = sceneworks_core::video_request::VideoOptions::bind(
+        &sceneworks_core::resolved_options::BindingInput::new(
+            authored.as_object().unwrap(),
+            effective.as_object().unwrap(),
+        ),
+    )
+    .unwrap();
     assert_eq!(
-        selected_ltx_text_encoder(&advanced_object(json!({
+        selected_ltx_text_encoder(&options).unwrap(),
+        LtxTextEncoderSelection::Amoral
+    );
+    assert_eq!(
+        selected_ltx_text_encoder(&bound_video_options(json!({
             "useUncensoredEnhancer": true
         })))
         .unwrap(),
@@ -12900,11 +14474,17 @@ fn ltx_text_encoder_selector_is_strict_and_legacy_compatible() {
         }),
         json!({ "useUncensoredEnhancer": "true" }),
     ] {
+        let payload = json!({ "advanced": bad });
+        let payload = payload.as_object().unwrap();
+        let options = sceneworks_core::video_request::VideoOptions::bind(
+            &sceneworks_core::resolved_options::BindingInput::new(payload, payload),
+        );
         assert!(
-            matches!(
-                selected_ltx_text_encoder(&advanced_object(bad)),
-                Err(WorkerError::InvalidPayload(_))
-            ),
+            options.is_err()
+                || matches!(
+                    selected_ltx_text_encoder(options.as_ref().unwrap()),
+                    Err(WorkerError::InvalidPayload(_))
+                ),
             "invalid selector input must fail as a user-facing payload error"
         );
     }
@@ -12916,7 +14496,7 @@ fn ltx_text_encoder_selector_is_strict_and_legacy_compatible() {
 #[cfg(target_os = "macos")]
 #[test]
 fn selected_ltx_text_encoder_fails_early_or_stages_exact_alternate() {
-    let advanced = advanced_object(json!({
+    let advanced = bound_video_options(json!({
         "enhancePrompt": true,
         "textEncoderModel": AMORAL_TEXT_ENCODER_ID
     }));
@@ -12931,7 +14511,7 @@ fn selected_ltx_text_encoder_fails_early_or_stages_exact_alternate() {
     assert!(matches!(missing, WorkerError::InvalidPayload(_)));
     assert!(missing.to_string().contains("not staged"));
 
-    let disabled = advanced_object(json!({
+    let disabled = bound_video_options(json!({
         "enhancePrompt": false,
         "textEncoderModel": AMORAL_TEXT_ENCODER_ID
     }));
@@ -12940,7 +14520,7 @@ fn selected_ltx_text_encoder_fails_early_or_stages_exact_alternate() {
     assert!(error.to_string().contains("prompt enhancement is off"));
 
     let (use_alternate, resolved) =
-        resolve_selected_ltx_text_encoder(&advanced_object(json!({})), None).unwrap();
+        resolve_selected_ltx_text_encoder(&bound_video_options(json!({})), None).unwrap();
     assert!(!use_alternate);
     assert!(resolved.is_none());
 }
@@ -12950,7 +14530,7 @@ fn selected_ltx_text_encoder_fails_early_or_stages_exact_alternate() {
 #[cfg(target_os = "macos")]
 #[test]
 fn ltx25_rejects_inherited_alternate_text_encoder_selection() {
-    let stock = advanced_object(json!({ "enhancePrompt": true }));
+    let stock = bound_video_options(json!({ "enhancePrompt": true }));
     let (use_alternate, staged) =
         resolve_ltx_text_encoder_for_model("ltx_2_5", &stock, None).unwrap();
     assert!(!use_alternate);
@@ -12965,7 +14545,7 @@ fn ltx25_rejects_inherited_alternate_text_encoder_selection() {
     ] {
         let error = resolve_ltx_text_encoder_for_model(
             "ltx_2_5",
-            &advanced_object(alternate),
+            &bound_video_options(alternate),
             Some(PathBuf::from("/operator/staged/amoral-gemma")),
         )
         .expect_err("LTX-2.5 must reject the inherited alternate encoder");
@@ -13186,6 +14766,63 @@ fn ltx_gemma_override_path_requires_complete_dir() {
 
     // Unset override → None (the bundled/cache resolution proceeds).
     assert!(ltx_gemma_override_path(None).is_none());
+}
+
+/// Codex review of PR #3379 (4559512305): the Candle LTX and SCAIL-2 tier selectors read the
+/// verified binding's frozen tier when the request names none, instead of their own default, so a
+/// sibling tier installed beside the served package is never selected. Malformed explicit values
+/// are still refused. Portable cores of Candle-only selectors, so they run on every native lane.
+#[cfg(native_lane)]
+#[test]
+fn candle_video_tier_selectors_honor_the_frozen_tier_and_refuse_malformed_values() {
+    use sceneworks_core::payload_util::ResolvedQuantSelection as Selection;
+
+    // SCAIL-2: the unselected baseline is dense bf16; a binding frozen at q4 runs q4.
+    assert_eq!(
+        super::candle::candle_scail2_tier_key(Selection::Unselected),
+        Ok("bf16")
+    );
+    assert_eq!(
+        super::candle::candle_scail2_tier_key(Selection::Bound(4)),
+        Ok("q4")
+    );
+    assert_eq!(
+        super::candle::candle_scail2_tier_key(Selection::Bound(8)),
+        Ok("q8")
+    );
+    assert!(super::candle::candle_scail2_tier_key(Selection::Explicit(6)).is_err());
+
+    // LTX: the unselected default is q4; a binding frozen at q8 runs q8.
+    assert_eq!(
+        super::candle::candle_ltx_tier_key(Selection::Unselected),
+        Some("q4")
+    );
+    assert_eq!(
+        super::candle::candle_ltx_tier_key(Selection::Bound(8)),
+        Some("q8")
+    );
+    assert_eq!(
+        super::candle::candle_ltx_tier_key(Selection::Bound(0)),
+        Some("bf16")
+    );
+
+    // An explicit `null` keeps each selector's original meaning and never takes the bound tier:
+    // SCAIL-2 reads it as "no tier named" (dense bf16); LTX fails it closed.
+    assert_eq!(
+        super::candle::candle_scail2_tier_key(Selection::Null),
+        Ok("bf16")
+    );
+    assert_eq!(super::candle::candle_ltx_tier_key(Selection::Null), None);
+    // Every value the Candle LTX source resolver test refuses still refuses (tests.rs, the
+    // `unsupported LTX Candle tier ... must fail closed` loop), except bits <= 0, which select bf16
+    // here and are refused by the bundle lookup, which has no bf16 tier.
+    for invalid in [5, 7, 9] {
+        assert_eq!(
+            super::candle::candle_ltx_tier_key(Selection::Explicit(invalid)),
+            None,
+            "{invalid}"
+        );
+    }
 }
 
 /// `resolve_ltx_eros_gemma_dir`: a complete `models/mlx/gemma` sibling of the eros checkpoint wins;
@@ -13611,18 +15248,24 @@ fn svd_engine_id_maps_only_svd() {
 fn svd_knobs_resolve_advanced_over_manifest_over_default() {
     // Bare request → builtin defaults.
     let bare = request(json!({ "projectId": "p", "model": "svd", "sourceAssetId": "a" }));
-    assert_eq!(svd_i32(&bare, "numFrames", "numFrames", 25, 1, 25), 25);
     assert_eq!(
-        svd_i32(&bare, "motionBucketId", "motionBucketId", 127, 1, 255),
+        resolved_svd_i32(&bare, "numFrames", "numFrames", 25, 1, 25),
+        25
+    );
+    assert_eq!(
+        resolved_svd_i32(&bare, "motionBucketId", "motionBucketId", 127, 1, 255),
         127
     );
-    assert_eq!(svd_i32(&bare, "conditioningFps", "condFps", 7, 1, 30), 7);
     assert_eq!(
-        svd_i32(&bare, "decodeChunkSize", "decodeChunkSize", 8, 1, 64),
+        resolved_svd_i32(&bare, "conditioningFps", "condFps", 7, 1, 30),
+        7
+    );
+    assert_eq!(
+        resolved_svd_i32(&bare, "decodeChunkSize", "decodeChunkSize", 8, 1, 64),
         8
     );
     assert_eq!(
-        svd_f32(&bare, "noiseAugStrength", "noiseAugStrength", 0.02),
+        resolved_svd_f32(&bare, "noiseAugStrength", "noiseAugStrength", 0.02),
         0.02
     );
     assert_eq!(svd_steps(&bare), 25); // balanced
@@ -13638,17 +15281,20 @@ fn svd_knobs_resolve_advanced_over_manifest_over_default() {
     }));
     // advanced wins for motionBucketId; manifest wins for condFps + noiseAug.
     assert_eq!(
-        svd_i32(&layered, "motionBucketId", "motionBucketId", 127, 1, 255),
+        resolved_svd_i32(&layered, "motionBucketId", "motionBucketId", 127, 1, 255),
         200
     );
-    assert_eq!(svd_i32(&layered, "conditioningFps", "condFps", 7, 1, 30), 6);
     assert_eq!(
-        svd_f32(&layered, "noiseAugStrength", "noiseAugStrength", 0.02),
+        resolved_svd_i32(&layered, "conditioningFps", "condFps", 7, 1, 30),
+        6
+    );
+    assert_eq!(
+        resolved_svd_f32(&layered, "noiseAugStrength", "noiseAugStrength", 0.02),
         0.1
     );
     // numeric string parses.
     assert_eq!(
-        svd_i32(&layered, "decodeChunkSize", "decodeChunkSize", 8, 1, 64),
+        resolved_svd_i32(&layered, "decodeChunkSize", "decodeChunkSize", 8, 1, 64),
         16
     );
     // steps from manifest's quality ladder (fast).
@@ -13660,12 +15306,15 @@ fn svd_knobs_resolve_advanced_over_manifest_over_default() {
         "advanced": { "motionBucketId": 999, "numFrames": 99, "decodeChunkSize": 0 }
     }));
     assert_eq!(
-        svd_i32(&extreme, "motionBucketId", "motionBucketId", 127, 1, 255),
+        resolved_svd_i32(&extreme, "motionBucketId", "motionBucketId", 127, 1, 255),
         255
     );
-    assert_eq!(svd_i32(&extreme, "numFrames", "numFrames", 25, 1, 25), 25);
     assert_eq!(
-        svd_i32(&extreme, "decodeChunkSize", "decodeChunkSize", 8, 1, 64),
+        resolved_svd_i32(&extreme, "numFrames", "numFrames", 25, 1, 25),
+        25
+    );
+    assert_eq!(
+        resolved_svd_i32(&extreme, "decodeChunkSize", "decodeChunkSize", 8, 1, 64),
         1
     );
 }
@@ -14380,14 +16029,43 @@ fn ltx25_dev_attaches_stage_two_refinement_and_distilled_does_not() {
         ..crate::test_env::offline_settings()
     };
     let manifest = json!({
+        "id": "ltx_2_5", "family": "ltx-video", "type": "video",
+        "capabilities": ["text_to_video"],
+        "optionRouteFacts": { "videoMlxRouted": true, "candleVideoRouted": true },
         "mlx": { "autoDistillLora": { "stage1Strength": 0.0, "stage2Strength": 1.0 } },
         "resources": { "distilledLora": { "repo": repo, "file": file } }
     });
-    let dev = request(json!({
-        "projectId": "p", "model": "ltx_2_5", "prompt": "a fox",
+    let resolved = |value: Value| {
+        let authored = value.as_object().unwrap();
+        let effective = sceneworks_core::options::request_validation::resolve(
+            "video",
+            authored,
+            manifest.as_object().unwrap(),
+        )
+        .unwrap();
+        VideoRequest::from_resolved(authored, &effective).unwrap()
+    };
+    let dev = resolved(json!({
+        "projectId": "p", "model": "ltx_2_5", "mode": "text_to_video", "prompt": "a fox",
         "advanced": { "transformerVariant": "dev" },
         "modelManifestEntry": manifest,
     }));
+    assert_eq!(
+        dev.options()
+            .distill_stage1_strength
+            .as_ref()
+            .map(|bound| bound.value),
+        Some(0.0),
+        "shared resolution must materialize the manifest's first-pass default"
+    );
+    assert_eq!(
+        dev.options()
+            .distill_stage2_strength
+            .as_ref()
+            .map(|bound| bound.value),
+        Some(1.0),
+        "shared resolution must materialize the manifest's second-pass default"
+    );
     let specs = resolve_ltx_adapters(&settings, &dev).expect("dev refinement adapter");
     assert_eq!(specs.len(), 1);
     assert_eq!(specs[0].path, adapter);
@@ -14419,18 +16097,26 @@ fn ltx25_dev_attaches_stage_two_refinement_and_distilled_does_not() {
         "the refusal must name the knob it rejects: {message}"
     );
 
-    // The dev contract must not allow a request to reactivate the refinement
-    // adapter during raw stage one or weaken it during stage two.
-    let override_scales = request(json!({
-        "projectId": "p", "model": "ltx_2_5", "prompt": "a fox",
-        "advanced": {
-            "transformerVariant": "dev",
-            "distillStage1Strength": 1.0,
-            "distillStage2Strength": 0.0
-        },
-        "modelManifestEntry": manifest,
-    }));
-    assert!(resolve_ltx_adapters(&settings, &override_scales).is_err());
+    // The dev contract refuses authored scales, including values equal to the
+    // manifest defaults; provenance, not numeric equality, decides the policy.
+    for (key, value) in [
+        ("distillStage1Strength", 0.0),
+        ("distillStage1Strength", 1.0),
+        ("distillStage2Strength", 1.0),
+        ("distillStage2Strength", 0.0),
+    ] {
+        let mut advanced = json!({ "transformerVariant": "dev" });
+        advanced[key] = json!(value);
+        let override_scales = resolved(json!({
+            "projectId": "p", "model": "ltx_2_5", "mode": "text_to_video", "prompt": "a fox",
+            "advanced": advanced,
+            "modelManifestEntry": manifest,
+        }));
+        assert!(
+            resolve_ltx_adapters(&settings, &override_scales).is_err(),
+            "authored {key} must be refused even when the other scale is defaulted"
+        );
+    }
 
     let invalid_contract = request(json!({
         "projectId": "p", "model": "ltx_2_5", "prompt": "a fox",
@@ -14747,20 +16433,79 @@ fn wan5_conditioning_rejects_stale_media_before_asset_io() {
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 #[test]
-fn candle_eros_resolves_the_manifest_managed_bundle_gemma() {
-    let bundle_guard = tempfile::Builder::new()
-        .prefix("sw_candle_eros_bundle_")
-        .tempdir()
-        .expect("temp dir");
-    let gemma = bundle_guard.path().join("gemma");
-    write_complete_gemma_dir(&gemma);
+fn candle_ltx_twin_load_plan_reaches_older_catalog_gemma() {
+    let data = tempfile::tempdir().unwrap();
+    let hub = data.path().join("hub");
+    let no_override = data.path().join("no-operator-override");
+    let _env = crate::test_env::EnvVars::set(&[
+        ("HF_HUB_CACHE", hub.to_str().unwrap()),
+        ("LTX_GEMMA_DIR", no_override.to_str().unwrap()),
+    ]);
+    let settings = Settings {
+        data_dir: data.path().to_path_buf(),
+        ..offline_settings()
+    };
+    let ml = hub.join("models--SceneWorks--ltx-2.3-mlx");
+    let snapshots = ml.join("snapshots");
+    let older = snapshots.join(LTX_BUNDLE_PRE_BF16_REVISION).join("gemma");
+    write_complete_gemma_dir(&older);
+    let current = snapshots.join(LTX_BUNDLE_REVISION);
+    std::fs::create_dir_all(current.join("gemma")).unwrap();
+    std::fs::write(current.join("gemma").join("config.json"), b"{}").unwrap();
+    std::fs::create_dir_all(ml.join("refs")).unwrap();
+    std::fs::write(ml.join("refs").join("main"), LTX_BUNDLE_REVISION).unwrap();
+
+    let engine = "ltx_2_3_distilled";
+    let payload = json!({
+        "projectId": "p",
+        "model": "ltx_2_3",
+        "mode": "text_to_video",
+        "prompt": "test metadata only",
+        "advanced": { "mlxQuantize": 4 },
+    });
+    let request = request(payload.clone());
+    let twin = candle_ltx_twin_source(&request, engine).expect("shipped Candle q4 row");
+    let tier = hub
+        .join(format!(
+            "models--{}",
+            sceneworks_core::hf_home::safe_repo_dir_name(&twin.repo).unwrap()
+        ))
+        .join("snapshots")
+        .join(&twin.revision)
+        .join("q4");
+    std::fs::create_dir_all(&tier).unwrap();
+    std::fs::write(tier.join("transformer.safetensors"), b"metadata fixture").unwrap();
+    std::fs::write(tier.join("quantize_config.json"), b"{}").unwrap();
+
     assert_eq!(
-        complete_ltx_bundle_gemma_dir(Some(bundle_guard.path().to_path_buf())).as_deref(),
-        Some(gemma.as_path()),
-        "fresh Eros installs must consume SceneWorks/ltx-2.3-mlx/gemma"
+        crate::model_jobs::huggingface_snapshot_dir(&settings.data_dir, LTX_BUNDLE_REPO),
+        Some(current),
+        "refs/main selects the newer MLX snapshot with the torn encoder"
     );
-    std::fs::remove_file(gemma.join("model-00002-of-00002.safetensors")).unwrap();
-    assert!(complete_ltx_bundle_gemma_dir(Some(bundle_guard.path().to_path_buf())).is_none());
+    let mut job = reference_audio_job_snapshot("job-ltx-older-catalog-gemma");
+    job.payload = payload.as_object().unwrap().clone();
+    let prepared = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(prepare_candle_video_route(
+            &ApiClient::new(&settings),
+            &settings,
+            &job,
+            &request,
+        ))
+        .expect("the offline generation load plan resolves");
+    let spec = video_load_spec(&VideoGenInput {
+        engine_id: engine,
+        model_dir: prepared.model_dir,
+        text_encoder_dir: prepared.ltx_gemma_dir,
+        ..VideoGenInput::default()
+    });
+    assert!(matches!(spec.weights, WeightsSource::Dir(path) if path == tier));
+    assert!(matches!(spec.text_encoder, Some(WeightsSource::Dir(path)) if path == older));
+
+    std::fs::remove_file(older.join("model-00002-of-00002.safetensors")).unwrap();
+    assert!(resolve_ltx_gemma_dir(&settings).is_none());
 }
 
 #[cfg(target_os = "macos")]
@@ -15213,8 +16958,8 @@ fn the_audio_mux_bounds_the_clip_at_the_picture_not_the_soundtrack() {
         }
     }
     assert_eq!(
-        inexact, 9,
-        "nine of the fourteen rungs must actually distinguish the two candidate bounds"
+        inexact, 15,
+        "fifteen of the twenty-two rungs must distinguish the two candidate bounds"
     );
 
     // Degenerate fps mirrors `encode_inner`'s own `.max(1)` clamp rather than dividing by zero.
@@ -15225,7 +16970,7 @@ fn the_audio_mux_bounds_the_clip_at_the_picture_not_the_soundtrack() {
     );
 }
 
-/// The measured half of the guard above: run the real two-step encode at **all fourteen** MiniMax-H3
+/// The measured half of the guard above: run the real two-step encode at **all twenty-two** MiniMax-H3
 /// legal frame counts with a soundtrack fitted to the picture, and decode the resulting mp4 back.
 /// Every frame must survive.
 ///
@@ -15236,7 +16981,7 @@ fn the_audio_mux_bounds_the_clip_at_the_picture_not_the_soundtrack() {
 /// 141/192/243/294/345 (the exactly-aligned five) would pass for either policy, which is why the
 /// loop is the whole lattice.
 ///
-/// 64x64 keeps fourteen encodes cheap; the policy is about timestamps, not pixels. Skips when no
+/// 64x64 keeps the lattice sweep cheap; the policy is about timestamps, not pixels. Skips when no
 /// ffmpeg is reachable, like the sibling encode tests.
 #[tokio::test]
 async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
@@ -15274,6 +17019,9 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
             }),
             adapter_apply_reports: Vec::new(),
             veda_execution: None,
+            step_cache: None,
+            execution_report: None,
+            memory_decision: None,
         };
         let media_path = dir_guard.path().join(format!("clip_{frames}.mp4"));
         encode_media(&media_path, decoded, None, None)
@@ -15285,8 +17033,8 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
         // "truthful" means and it is what gives this assertion reach independent of the count
         // check below. MEASURED: reverting to `-shortest` leaves the container still advertising
         // the nominal 5.170 s at 124 while the file holds 122 frames (5.083 s) — so the same bound
-        // written against `count` is GREEN under that mutation at all fourteen rungs and guards
-        // nothing. This form is red at all five trimming counts.
+        // written against `count` is GREEN under that mutation at all supported rungs and guards
+        // nothing. This form is red at every trimming count.
         assert_duration_matches_picture(&media_path, held, fps);
         assert_eq!(
             held, count,
@@ -15294,7 +17042,10 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 14, "all fourteen lattice rungs must be exercised");
+    assert_eq!(
+        checked, 22,
+        "all twenty-two lattice rungs must be exercised"
+    );
 
     // The other direction, which is what `-shortest` was there for and why "just delete the flag"
     // is not the fix: a soundtrack twice the picture's length must not extend the container.
@@ -15319,6 +17070,9 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
         }),
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
+        execution_report: None,
+        memory_decision: None,
     };
     let media_path = dir_guard.path().join("long_audio.mp4");
     encode_media(&media_path, decoded, None, None)
@@ -15336,7 +17090,7 @@ async fn the_audio_mux_keeps_every_frame_at_every_minimax_h3_duration() {
 /// (sc-19425 AC2) — a player reading `mvhd` and a decoder counting frames must agree.
 ///
 /// The tolerance is 20 ms, which sits between two measured quantities. Below it: ffmpeg prints
-/// `Duration:` to centiseconds, so the read itself carries ±5 ms, and across all fourteen lattice
+/// `Duration:` to centiseconds, so the read itself carries ±5 ms, and across all twenty-two lattice
 /// rungs the residual is exactly that ±5 ms and never more. Above it: one frame at 24 fps is
 /// 41.7 ms, so 20 ms is under HALF a frame interval and a container off by even a single frame
 /// cannot pass (measured: 45 ms at the one-frame rungs, 87–123 ms at the two- and three-frame ones).
@@ -16201,6 +17955,9 @@ async fn encode_media_rejects_malformed_raw_frame_before_starting_ffmpeg() {
         audio: None,
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
+        execution_report: None,
+        memory_decision: None,
     };
 
     let error = encode_media(&media_path, decoded, None, None)
@@ -16582,10 +18339,21 @@ mod candle_video_label_tests {
             Some(q4.clone()),
             "the no-override default remains q4"
         );
+        // SW-7185: a bit count admission reads as q8 (`5..=8`) is bound to its canonical 8, so it
+        // loads the q8 tier the portable binding froze rather than failing after admission.
+        for admitted_q8 in [5, 7] {
+            let request = request(json!({
+                "projectId": "p", "model": "ltx_2_3", "advanced": { "mlxQuantize": admitted_q8 }
+            }));
+            assert_eq!(
+                candle_ltx_tier_subdir(&current, "ltx_2_3_distilled", "ltx_2_3", &request)
+                    .map(|(dir, _)| dir),
+                Some(q8.clone()),
+                "mlxQuantize {admitted_q8} is admitted q8"
+            );
+        }
         for invalid_tier in [
             json!(0),
-            json!(5),
-            json!(7),
             json!(9),
             json!("bf16"),
             json!("8.0"),
@@ -16593,15 +18361,24 @@ mod candle_video_label_tests {
             json!(8.0),
             json!({ "bits": 8 }),
         ] {
-            let invalid = request(json!({
+            let value = json!({
                 "projectId": "p", "model": "ltx_2_3",
                 "advanced": { "mlxQuantize": invalid_tier.clone() }
-            }));
-            assert!(
-                candle_ltx_tier_subdir(&current, "ltx_2_3_distilled", "ltx_2_3", &invalid)
-                    .is_none(),
-                "unsupported LTX Candle tier {invalid_tier} must fail closed"
-            );
+            });
+            let payload = value.as_object().unwrap();
+            match VideoRequest::from_resolved(payload, payload) {
+                Ok(invalid) => assert!(
+                    candle_ltx_tier_subdir(&current, "ltx_2_3_distilled", "ltx_2_3", &invalid)
+                        .is_none(),
+                    "unsupported LTX Candle tier {invalid_tier} must fail closed"
+                ),
+                Err(_) => assert!(
+                    invalid_tier.is_string()
+                        || invalid_tier.is_object()
+                        || invalid_tier == json!(8.0),
+                    "integer and null tiers must reach the resolver: {invalid_tier}"
+                ),
+            }
         }
         assert!(
             candle_ltx_tier_subdir(&current, "ltx_2_3_distilled", "ltx_2_3_eros", &q4_request,)
@@ -16727,8 +18504,9 @@ mod candle_video_label_tests {
              carries its exact numeric identity"
         );
 
-        // The ladder is still exactly q4/q8/bf16 — an off-ladder selector stays fail-closed and
-        // must never silently downgrade to the default q4 tier.
+        // The ladder is still exactly q4/q8/bf16, and an off-ladder bit count never silently
+        // downgrades to the default q4 tier: SW-7185 binds it to the tier admission froze
+        // (`5..=8` ⇒ q8), so it loads that exact tier.
         let off_ladder = request(json!({
             "projectId": "p",
             "model": "ltx_2_5",
@@ -16736,8 +18514,8 @@ mod candle_video_label_tests {
         }));
         assert_eq!(
             candle_ltx_tier_subdir(root.path(), "ltx_2_5_distilled", "ltx_2_5", &off_ladder),
-            None,
-            "an unpublished numeric tier must fail closed rather than resolve q4"
+            Some((root.path().join("distilled/q8"), Some(Quant::Q8))),
+            "mlxQuantize 6 is admitted q8 and must load q8, never the default q4"
         );
 
         std::fs::remove_file(root.path().join("dev/bf16/text_encoder.safetensors"))
@@ -16795,8 +18573,29 @@ mod candle_video_label_tests {
             "createdAt": "2026-08-13T00:00:00Z", "updatedAt": "2026-08-13T00:00:00Z"
         }))
         .expect("job snapshot");
+        // The MLX bundle's cross-revision compatibility is exercised on an UNTWINNED entry (the
+        // pre-SW-7285 shape: no Candle twin rows, packed rows on every OS). The shipped catalog now
+        // routes off-Mac q8 to the Candle-native GGML twin, which
+        // `candle_ltx_packed_tiers_bind_the_os_candle_twin_row` covers.
+        let mut untwinned =
+            sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap()
+                ["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["id"] == "ltx_2_3")
+                .unwrap()
+                .clone();
+        let downloads = untwinned["downloads"].as_array_mut().unwrap();
+        downloads.retain(|row| row["repo"] != "SceneWorks/ltx-2.3-candle");
+        for row in downloads.iter_mut() {
+            if matches!(row["variant"].as_str(), Some("q4" | "q8")) {
+                row["platforms"] = json!(["macos", "windows", "linux"]);
+            }
+        }
         let q8 = request(json!({
-            "projectId": "p", "model": "ltx_2_3", "advanced": { "mlxQuantize": 8 }
+            "projectId": "p", "model": "ltx_2_3", "advanced": { "mlxQuantize": 8 },
+            "modelManifestEntry": untwinned,
         }));
 
         let cached = temp_env_vars(
@@ -16877,6 +18676,7 @@ mod candle_video_label_tests {
             &request,
             "0",
             crate::vram_gate::apply_vram_cap(None, Some(32.0)),
+            false,
         )
         .expect("the real-hardware-validated default profile is admitted");
         assert_eq!(preflight.frames, 25);
@@ -16983,9 +18783,7 @@ mod candle_video_label_tests {
     /// user override); the dense 5B has no toggle and applies the interim step default.
     #[test]
     fn candle_wan_lightning_toggle_drives_sampling() {
-        let req = |advanced: Value| {
-            VideoRequest::from_payload(json!({ "advanced": advanced }).as_object().unwrap())
-        };
+        let req = |advanced: Value| request(json!({ "advanced": advanced }));
 
         for moe in ["wan2_2_t2v_14b", "wan2_2_i2v_14b"] {
             // Default-on (absent flag): the 4-step / CFG-off Lightning recipe.
@@ -17046,9 +18844,7 @@ mod candle_video_label_tests {
                 std::fs::create_dir_all(root.join(tier).join(sub)).unwrap();
             }
         }
-        let req = |adv: Value| {
-            VideoRequest::from_payload(json!({ "advanced": adv }).as_object().unwrap())
-        };
+        let req = |adv: Value| request(json!({ "advanced": adv }));
 
         // Default (no mlxQuantize) → q8 when installed (sc-10726), clamped to what's on disk.
         let (d, q) = candle_wan_tier_subdir(root, "wan2_2_t2v_14b", &req(json!({}))).unwrap();
@@ -17118,7 +18914,7 @@ fn video_workflow_payload() -> serde_json::Map<String, Value> {
         "personTrackId": "track_9f3c1b2a",
         "replacementMode": "full_person_replace_outfit",
         "advanced": {
-            "motion": "slow push-in",
+            "transformerVariant": "distilled",
             "precision": "fp8",
             "replacementModeLabel": "Full Person, Replace Outfit",
             "selectedPersonTrack": { "name": "Sarah Whitfield" }
@@ -17174,7 +18970,10 @@ async fn the_envelope_survives_the_whole_encode_chain() {
     assert_eq!(read.prompt, "a fox crossing a frozen river");
     assert_eq!(read.duration_seconds, Some(1.0));
     assert_eq!(read.fps, Some(9));
-    assert_eq!(read.advanced.get("motion"), Some(&json!("slow push-in")));
+    assert_eq!(
+        read.advanced.get("transformerVariant"),
+        Some(&json!("distilled"))
+    );
 
     // The clip still plays: the tag did not displace the moov or break the framing.
     assert!(media_path.metadata().unwrap().len() > 0);
@@ -17852,6 +19651,36 @@ fn minimax_h3_request(model: &str, extra: Value) -> VideoRequest {
     request(payload)
 }
 
+#[cfg(native_lane)]
+#[test]
+fn h3_turbo_schedule_wins_over_resolved_model_defaults() {
+    let authored = json!({
+        "model":"minimax_h3",
+        "loras":[{"id":"minimax_h3_turbo_4step_768p"}]
+    });
+    let mut effective = authored.clone();
+    effective["advanced"] = json!({"steps":50,"schedulerShift":12.0});
+    let request = VideoRequest::from_resolved(
+        authored.as_object().unwrap(),
+        effective.as_object().unwrap(),
+    )
+    .unwrap();
+    let (steps, shift, recipe) = super::minimax_h3::minimax_h3_sampling(&request).unwrap();
+    assert_eq!((steps, shift), (Some(4), Some(6.0)));
+    assert!(recipe.is_some());
+
+    let mut authored = authored;
+    authored["advanced"] = json!({"steps":7,"schedulerShift":9.0});
+    effective["advanced"] = authored["advanced"].clone();
+    let request = VideoRequest::from_resolved(
+        authored.as_object().unwrap(),
+        effective.as_object().unwrap(),
+    )
+    .unwrap();
+    let (steps, shift, _) = super::minimax_h3::minimax_h3_sampling(&request).unwrap();
+    assert_eq!((steps, shift), (Some(7), Some(9.0)));
+}
+
 /// Write ONE MiniMax-H3 DiT partition under tier dir `dir`: the `config.json` the engine parses plus
 /// a shard index naming `shards`, all of which land.
 ///
@@ -18195,14 +20024,26 @@ fn minimax_h3_never_degrades_to_a_fake_video() {
         ("minimax_h3", "text_to_video"),
         ("minimax_h3", "image_to_video"),
         ("minimax_h3", "first_last_frame"),
+        ("minimax_h3", "extend_clip"),
         ("minimax_h3_ref", "reference_to_video"),
+        ("minimax_h3_ref", "extend_clip"),
     ] {
-        let req = request(json!({
+        // Each mode's real media (SW-6060 judges the composition first), so the refusal below is
+        // the unprovisioned-weights one and not a missing-input one.
+        let mut payload = json!({
             "projectId": "p", "model": model, "mode": mode, "prompt": "a lighthouse keeper hums",
-            // A real Ref2VA payload, so the reference partition is exercised with the shape it
-            // actually receives rather than an empty one that would be refused for a second reason.
             "referenceAssetIds": if model == "minimax_h3_ref" { json!(["asset-1"]) } else { json!([]) },
-        }));
+        });
+        match mode {
+            "image_to_video" => payload["sourceAssetId"] = json!("first"),
+            "first_last_frame" => {
+                payload["sourceAssetId"] = json!("first");
+                payload["lastFrameAssetId"] = json!("last");
+            }
+            "extend_clip" => payload["sourceClipAssetId"] = json!("clip"),
+            _ => {}
+        }
+        let req = request(payload);
         assert_eq!(
             resolve_video_route(&req, &settings),
             VideoRoute::Stub,
@@ -18394,7 +20235,9 @@ fn candle_minimax_h3_resolves_exact_installed_roots_for_every_tier() {
         ("HF_HOME", ""),
     ]);
     const UPSTREAM: &str = "MiniMaxAI/MiniMax-H3";
-    const REHOST: &str = "SceneWorks/minimax-h3-mlx";
+    // Off-Mac q4/q8 read the Candle-native GGML tiers, never the MLX-affine rehost (whose packed
+    // projections would be repacked into the saved-quantization cache on first load).
+    const REHOST: &str = crate::video_jobs::minimax_h3::CANDLE_MINIMAX_H3_TIER_REPO;
     const REVISION: &str = "1111111111111111111111111111111111111111";
 
     let data = tempfile::Builder::new()
@@ -18413,7 +20256,12 @@ fn candle_minimax_h3_resolves_exact_installed_roots_for_every_tier() {
     };
     let upstream = stage(UPSTREAM);
     let rehost = stage(REHOST);
+    assert_eq!(REHOST, "SceneWorks/minimax-h3-candle");
+    // A decoy MLX tier: if the resolver still read it, the asserted dirs below would not match.
+    let mlx = stage("SceneWorks/minimax-h3-mlx");
     for tier in ["q4", "q8"] {
+        std::fs::create_dir_all(mlx.join(tier).join("transformer")).expect("mlx transformer");
+        std::fs::write(mlx.join(tier).join("transformer/config.json"), b"{}").expect("config");
         std::fs::create_dir_all(rehost.join(tier).join("transformer")).expect("packed transformer");
         std::fs::write(rehost.join(tier).join("transformer/config.json"), b"{}")
             .expect("transformer config");
@@ -18508,7 +20356,10 @@ fn candle_minimax_h3_ref_resolves_hosted_partition_and_rejects_torn_tiers() {
         ("HF_HOME", ""),
     ]);
     const UPSTREAM: &str = "MiniMaxAI/MiniMax-H3";
-    const REHOST: &str = "SceneWorks/minimax-h3-mlx";
+    // q4/q8 come from the Candle-native GGML tiers; the dense bf16 Ref2VA pair has no packed form
+    // and stays on the MLX rehost.
+    const REHOST: &str = "SceneWorks/minimax-h3-candle";
+    const BF16_REHOST: &str = "SceneWorks/minimax-h3-mlx";
     const REVISION: &str = "2222222222222222222222222222222222222222";
     let data = tempfile::Builder::new()
         .prefix("sw_candle_minimax_h3_ref_roots_")
@@ -18525,8 +20376,11 @@ fn candle_minimax_h3_ref_resolves_hosted_partition_and_rejects_torn_tiers() {
     let upstream = stage(UPSTREAM);
     std::fs::create_dir_all(upstream.join("text_encoder")).expect("dense text encoder");
     std::fs::write(upstream.join("text_encoder/config.json"), b"{}").expect("TE config");
-    let rehost = stage(REHOST);
+    let packed = stage(REHOST);
+    let dense = stage(BF16_REHOST);
+    let rehost_for = |tier: &str| if tier == "bf16" { &dense } else { &packed };
     for tier in ["q4", "q8", "bf16"] {
+        let rehost = rehost_for(tier);
         std::fs::create_dir_all(rehost.join(tier).join("transformer")).expect("base transformer");
         std::fs::write(rehost.join(tier).join("transformer/config.json"), b"{}")
             .expect("base transformer config");
@@ -18535,6 +20389,7 @@ fn candle_minimax_h3_ref_resolves_hosted_partition_and_rejects_torn_tiers() {
         std::fs::write(rehost.join(tier).join("transformer_ref/config.json"), b"{}")
             .expect("reference transformer config");
     }
+    let rehost = &packed;
     for tier in ["q4", "q8"] {
         std::fs::create_dir_all(rehost.join(tier).join("text_encoder"))
             .expect("packed text encoder");
@@ -18562,13 +20417,17 @@ fn candle_minimax_h3_ref_resolves_hosted_partition_and_rejects_torn_tiers() {
         assert_eq!(load.root, upstream);
         assert_eq!(load.tier, tier);
         assert_eq!(load.quant, quant);
-        assert_eq!(load.dit_dir, Some(rehost.join(tier).join("transformer")));
+        let tier_rehost = rehost_for(tier);
+        assert_eq!(
+            load.dit_dir,
+            Some(tier_rehost.join(tier).join("transformer"))
+        );
         assert_eq!(
             load.dit_dir
                 .as_deref()
                 .and_then(std::path::Path::parent)
                 .map(|parent| parent.join("transformer_ref")),
-            Some(rehost.join(tier).join("transformer_ref"))
+            Some(tier_rehost.join(tier).join("transformer_ref"))
         );
         assert_eq!(
             load.text_encoder_dir,
@@ -18649,156 +20508,321 @@ fn minimax_h3_engine_id_is_one_id_for_both_partitions() {
     }
 }
 
-/// The conditioning SHAPE must agree with the catalog entry's DiT partition (sc-19508).
-///
-/// This is the "would FAIL if the wrong partition were resolved" acceptance criterion, against the
-/// mechanism that exists. `transformer/` and `transformer_ref/` ship the same `config.json` and the
-/// same 638 tensor names — only the values differ — so a request that lands on the wrong one RUNS
-/// and returns plausible video. There is no error to catch downstream; the shape check is the only
-/// thing between a catalog id and a silently-wrong 18.78 GB checkpoint.
-///
-/// Every refusal is asserted on its own wording, never `is_err()`.
-#[cfg(target_os = "macos")]
-#[test]
-fn minimax_h3_refuses_a_shape_that_would_load_the_other_partition() {
-    use crate::video_jobs::minimax_h3::minimax_h3_validate_partition;
+/// The worker's composition check and the engine's own task resolver agree with the SHARED
+/// MiniMax-H3 composition table (SW-6060) — the fixture the portable validator, both claim
+/// predicates, the MCP tool and the Video Studio also read. Every accepted row is resolved by
+/// `gen_core_h3::h3_task` with the entry's explicit checkpoint to the task and checkpoint the table
+/// names (so a request can never move to the other checkpoint), and every refused row is refused
+/// before any media is decoded. No model runs.
+/// One row of the shared MiniMax-H3 composition table (SW-6060): the case, and — for an accepted
+/// row — the parsed job and the conditioning the arm assembles for it from synthetic media.
+#[cfg(native_lane)]
+struct H3TableRow {
+    name: String,
+    case: Value,
+    accepted: Option<(VideoRequest, Vec<Conditioning>)>,
+}
 
-    // The shapes that are CORRECT for their entry — the discriminating half. Without these the
-    // whole test would pass against a validator hard-wired to refuse everything.
-    for (model, extra) in [
-        ("minimax_h3", json!({})),
-        ("minimax_h3", json!({ "sourceAssetId": "a" })),
-        (
-            "minimax_h3",
-            json!({ "sourceAssetId": "a", "lastFrameAssetId": "b" }),
-        ),
-        ("minimax_h3", json!({ "lastFrameAssetId": "b" })),
-        ("minimax_h3_ref", json!({ "referenceAssetIds": ["r1"] })),
-        (
-            "minimax_h3_ref",
-            json!({ "referenceAssetIds": ["r1"], "referenceAudioAssetIds": ["a1"] }),
-        ),
-    ] {
-        let req = minimax_h3_request(model, extra);
+/// Every row of `h3_composition_cases.json`, parsed and partition-checked exactly as a job is, with
+/// each accepted row assembled through the arm's own conditioning builders (`minimax_h3_conditioning`
+/// and `compose_minimax_h3_conditioning`). A row's accept/refuse verdict is asserted here, so every
+/// caller reads a table the worker agrees with.
+#[cfg(native_lane)]
+fn h3_composition_table() -> Vec<H3TableRow> {
+    use crate::video_jobs::minimax_h3::{
+        compose_minimax_h3_conditioning, minimax_h3_conditioning, minimax_h3_validate_partition,
+    };
+    let table: Value = serde_json::from_str(include_str!(
+        "../../../sceneworks-options/tests/fixtures/h3_composition_cases.json"
+    ))
+    .unwrap();
+    let image = |value: u8| Image {
+        width: 4,
+        height: 4,
+        pixels: vec![value; 48],
+    };
+    let track = || gen_core::AudioTrack {
+        samples: vec![0.0; 3200 * 2],
+        sample_rate: 32_000,
+        channels: 2,
+        stems: Vec::new(),
+    };
+    let mut rows = Vec::new();
+    for case in table["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap().to_owned();
+        let frames = case["frames"].as_u64().unwrap() as u32;
+        let mut payload = case["payload"].as_object().unwrap().clone();
+        payload.insert("projectId".into(), json!("p"));
+        payload.insert("prompt".into(), json!("a lighthouse keeper hums"));
+        payload.insert("fps".into(), json!(24));
+        payload.insert("duration".into(), json!(f64::from(frames) / 24.0));
+        // A value the typed option binding cannot read (a non-boolean trim) is refused when the
+        // job is parsed, before the composition check — still a refusal.
+        let parsed = std::panic::catch_unwind(|| request(Value::Object(payload.clone())));
+        let Ok(request) = parsed else {
+            assert!(
+                !case["accept"].as_bool().unwrap(),
+                "{name}: refused at parse"
+            );
+            rows.push(H3TableRow {
+                name,
+                case: case.clone(),
+                accepted: None,
+            });
+            continue;
+        };
+        assert_eq!(request.frame_count(), frames, "{name}");
+        let verdict = minimax_h3_validate_partition(&request);
+        assert_eq!(
+            verdict.is_ok(),
+            case["accept"].as_bool().unwrap(),
+            "{name}: {verdict:?}"
+        );
+        if verdict.is_err() {
+            rows.push(H3TableRow {
+                name,
+                case: case.clone(),
+                accepted: None,
+            });
+            continue;
+        }
+        // The conditioning the arm assembles for this composition, from synthetic media.
+        let count = |key: &str| {
+            payload
+                .get(key)
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+        };
+        let continuation = request.minimax_h3_continuation().unwrap();
+        let guide = (request.mode == "extend_clip").then(|| Conditioning::GuideClip {
+            frames: (0..continuation.anchor_frames).map(|_| image(9)).collect(),
+            audio: Some(track()),
+            frame_idx: 0,
+            trim_overlap: continuation.trim_overlap,
+        });
+        let mut conditioning = minimax_h3_conditioning(
+            frames,
+            request.source_asset_id.as_ref().map(|_| image(1)),
+            request.last_frame_asset_id.as_ref().map(|_| image(2)),
+            (0..count("referenceAssetIds")).map(|_| image(3)).collect(),
+            (0..count("sourceClipAssetIds"))
+                .map(|_| Conditioning::ReferenceVideo {
+                    frames: (0..13).map(|_| image(4)).collect(),
+                    fps: 24.0,
+                    audio: None,
+                })
+                .collect(),
+            (0..count("referenceAudioAssetIds"))
+                .map(|_| Conditioning::ReferenceAudio {
+                    audio: track(),
+                    strength: None,
+                })
+                .collect(),
+        );
+        let ref_mods = request
+            .ref_mod_ids
+            .iter()
+            .map(|selection| Conditioning::RefModLatent {
+                latent: gen_core::refmod::RefModLatentTensor::new(
+                    [24, 1, 2, 2],
+                    vec![0.0; 96],
+                    gen_core::refmod::RefModSourceDtype::F16,
+                )
+                .unwrap(),
+                strength: selection.strength as f32,
+                options: gen_core::refmod::RefModEntryOptions::default(),
+            })
+            .collect();
+        compose_minimax_h3_conditioning(&mut conditioning, guide, ref_mods);
+        rows.push(H3TableRow {
+            name,
+            case: case.clone(),
+            accepted: Some((request, conditioning)),
+        });
+    }
+    rows
+}
+
+/// The worker's composition check and the engine's own task resolver agree with the SHARED
+/// MiniMax-H3 composition table (SW-6060) — the fixture the portable validator, both claim
+/// predicates, the MCP tool and the Video Studio also read. Every accepted row is resolved by
+/// `gen_core_h3::h3_task` with the entry's explicit checkpoint to the task and checkpoint the table
+/// names (so a request can never move to the other checkpoint), and every refused row is refused
+/// before any media is decoded. No model runs.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_composition_follows_the_shared_table_and_the_engine_resolver() {
+    use crate::video_jobs::minimax_h3::{
+        minimax_h3_catalog_checkpoint, minimax_h3_checkpoint_name, minimax_h3_task,
+        minimax_h3_task_name, validate_minimax_h3_guides,
+    };
+    for row in h3_composition_table() {
+        let Some((request, conditioning)) = row.accepted else {
+            continue;
+        };
+        let (name, case) = (&row.name, &row.case);
+        let frames = case["frames"].as_u64().unwrap() as u32;
+        validate_minimax_h3_guides(&conditioning, frames)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let resolution = minimax_h3_task(
+            &conditioning,
+            None,
+            minimax_h3_catalog_checkpoint(&request.model),
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
         assert!(
-            minimax_h3_validate_partition(&req).is_ok(),
-            "{model}: this shape belongs to the entry it was submitted against and must be admitted"
+            resolution.explicit,
+            "{name}: SceneWorks always states the checkpoint"
+        );
+        assert_eq!(
+            minimax_h3_task_name(resolution.task),
+            case["task"].as_str().unwrap(),
+            "{name}"
+        );
+        assert_eq!(
+            minimax_h3_checkpoint_name(resolution.checkpoint),
+            case["checkpoint"].as_str().unwrap(),
+            "{name}"
         );
     }
+}
 
-    // A reference on the BASE entry would resolve ref2va and denoise on `transformer_ref/`.
-    let wrong_partition = minimax_h3_request("minimax_h3", json!({ "referenceAssetIds": ["r1"] }));
-    let message = minimax_h3_validate_partition(&wrong_partition)
-        .expect_err("a reference on the base entry must be refused")
-        .to_string();
+/// SW-6062: every composition the shared table accepts admits a COHERENT reference identity whose
+/// count is the engine's rule. The expected count is derived independently from the payload: one
+/// per first/last keyframe and one per native reference image; RefMods (any strength), reference
+/// clips, reference audio and continuation guide clips count nothing. An incoherent identity makes
+/// admission abstain, which native CUDA turns into "could not establish a supported device-memory
+/// strategy"; a count other than the engine's is refused by the provider request scope.
+#[cfg(native_lane)]
+#[test]
+fn every_accepted_h3_composition_admits_a_coherent_engine_count() {
+    let mut accepted = 0;
+    for row in h3_composition_table() {
+        let Some((request, conditioning)) = row.accepted else {
+            continue;
+        };
+        accepted += 1;
+        let name = &row.name;
+        let payload = &row.case["payload"];
+        let present = |key: &str| u32::from(payload.get(key).is_some_and(|v| !v.is_null()));
+        let images = payload
+            .get("referenceAssetIds")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let expected =
+            present("sourceAssetId") + present("lastFrameAssetId") + u32::try_from(images).unwrap();
+        let generation = GenerationRequest {
+            conditioning,
+            video_mode: Some(gen_core::VideoMode::from(request.mode.as_str())),
+            ..Default::default()
+        };
+        let (count, shape) =
+            video_admission_references("minimax_h3", &request.model, &request.mode, &generation);
+        assert_eq!(count, expected, "{name}: shape {shape}");
+        assert!(
+            crate::video_admission::reference_identity_is_coherent(shape, count),
+            "{name}: ({count}, {shape}) is incoherent; admission would abstain"
+        );
+    }
     assert!(
-        message.contains("minimax_h3_ref"),
-        "the refusal must name the entry that DOES serve references: {message}"
+        accepted > 0,
+        "the shared table must accept some composition"
     );
+}
 
-    // A keyframe on the REFERENCE entry would resolve fl2va and denoise on `transformer/`.
-    let wrong_way = minimax_h3_request("minimax_h3_ref", json!({ "sourceAssetId": "a" }));
-    let message = minimax_h3_validate_partition(&wrong_way)
-        .expect_err("a keyframe-only payload on the reference entry must be refused")
-        .to_string();
-    assert!(
-        message.contains("at least one reference"),
-        "the refusal must say what the reference entry actually needs: {message}"
+/// SW-6060: the explicit engine checkpoint is the catalog entry's — `minimax_h3` is the base
+/// `transformer/`, `minimax_h3_ref` the reference `transformer_ref/` — and any other id (an imported
+/// checkpoint) leaves it to the engine.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_catalog_checkpoint_pins_each_entry_to_its_own_checkpoint() {
+    use crate::video_jobs::minimax_h3::minimax_h3_catalog_checkpoint;
+    assert_eq!(
+        minimax_h3_catalog_checkpoint("minimax_h3"),
+        Some(gen_core::H3Checkpoint::Base)
     );
+    assert_eq!(
+        minimax_h3_catalog_checkpoint("minimax_h3_ref"),
+        Some(gen_core::H3Checkpoint::Reference)
+    );
+    for other in ["user_h3_import", "minimax_h3_image", "ltx_2_5", ""] {
+        assert_eq!(minimax_h3_catalog_checkpoint(other), None, "{other}");
+    }
+}
 
-    // Both at once is a hard error upstream too (`MiniMaxH3Task::resolve`); refused here so the
-    // user gets a SceneWorks-worded reason before a 53 GB text encoder is mapped.
-    let both = minimax_h3_request(
+/// Adversarial compositions are refused before any media is decoded, each by its own reason.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_adversarial_compositions_are_refused_by_name() {
+    use crate::video_jobs::minimax_h3::minimax_h3_validate_partition;
+    let refuse = |model: &str, extra: Value, needle: &str| {
+        let message = minimax_h3_validate_partition(&minimax_h3_request(model, extra))
+            .expect_err(needle)
+            .to_string();
+        assert!(message.contains(needle), "{needle}: {message}");
+    };
+    // Native references on the base checkpoint point at the reference entry and at RefMods.
+    refuse(
+        "minimax_h3",
+        json!({ "referenceAssetIds": ["r1"] }),
         "minimax_h3_ref",
-        json!({ "sourceAssetId": "a", "referenceAssetIds": ["r1"] }),
     );
-    let message = minimax_h3_validate_partition(&both)
-        .expect_err("keyframes AND references are two different tasks")
-        .to_string();
-    assert!(
-        message.contains("both keyframes and references"),
-        "the refusal must name the collision: {message}"
+    refuse(
+        "minimax_h3",
+        json!({ "sourceClipAssetIds": ["c1"] }),
+        "RefMod",
     );
-
-    // Audio-only leaves the visual stream unconditioned — upstream's `before_encoder.py` raises on
-    // `set(kinds) == {"audio"}` because an audio reference never reaches the reference conditioner.
-    // Refused here first, before any load. sc-19574 lifted the RULE into
-    // `sceneworks_core::video_request::classify_reference_set`, which the API and the MCP tool read
-    // too, so this asserts the worker's end of a decision the three now share rather than the only
-    // layer that held it.
-    let audio_only = minimax_h3_request(
+    // An audio-only native set stays refused; only a contributing RefMod partners it (SW-6062,
+    // the engine's `validate_borrowed_with_refmods`).
+    refuse(
         "minimax_h3_ref",
-        json!({ "referenceAudioAssetIds": ["a1"] }),
+        json!({ "referenceAudioAssetIds": ["a1"], "refModIds": [{ "id": "rm", "strength": 0 }] }),
+        "audio reference must be paired",
     );
-    let message = minimax_h3_validate_partition(&audio_only)
-        .expect_err("an audio-only reference set must be refused")
-        .to_string();
-    assert!(
-        message.contains("audio-only"),
-        "the refusal must name the shape: {message}"
+    // Continuation guides.
+    let extend = |extra: Value| {
+        let mut payload = json!({
+            "mode": "extend_clip", "sourceClipAssetId": "clip", "duration": 5.1667, "fps": 24
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            payload[key] = value.clone();
+        }
+        payload
+    };
+    refuse(
+        "minimax_h3",
+        extend(json!({ "advanced": { "motionAnchorFrames": 23 } })),
+        "17k + 5",
     );
-    // WHICH refusal: a reference-free request hits a DIFFERENT arm with a different reason, and an
-    // `is_err()`-shaped assertion could not tell them apart. Both are `InvalidPayload`, so the
-    // message is the only discriminator.
-    let none_at_all = minimax_h3_request("minimax_h3_ref", json!({}));
-    let message = minimax_h3_validate_partition(&none_at_all)
-        .expect_err("a reference-free r2v request must be refused")
-        .to_string();
-    assert!(
-        message.contains("requires at least one reference") && !message.contains("audio-only"),
-        "an empty reference set must report the empty-set reason, not the audio one: {message}"
+    refuse(
+        "minimax_h3",
+        extend(json!({ "advanced": { "motionAnchorFrames": 0 } })),
+        "whole number",
     );
-    // …and an image alongside the same audio is accepted, so the audio list is a companion rather
-    // than a disqualifier. Without this leg the assertion above would pass for a guard that
-    // refused every request carrying audio at all.
-    let image_and_audio = minimax_h3_request(
+    refuse(
+        "minimax_h3",
+        extend(json!({ "advanced": { "motionAnchorFrames": -22 } })),
+        "whole number",
+    );
+    refuse(
+        "minimax_h3",
+        extend(json!({ "advanced": { "motionAnchorFrames": 124 } })),
+        "leaves nothing",
+    );
+    refuse(
+        "minimax_h3",
+        extend(json!({ "sourceAssetId": "first" })),
+        "no sourceAssetId",
+    );
+    refuse(
+        "minimax_h3",
+        json!({ "mode": "extend_clip" }),
+        "needs sourceClipAssetId",
+    );
+    refuse(
         "minimax_h3_ref",
-        json!({ "referenceAssetIds": ["r1"], "referenceAudioAssetIds": ["a1"] }),
-    );
-    minimax_h3_validate_partition(&image_and_audio)
-        .expect("an image + audio reference set is the shape Ref2VA serves");
-
-    // 🔴 THIS LEG WAS AN `expect_err` UNTIL sc-18650. It pinned a blanket "video references are not
-    // renderable in this build" refusal that outlived both of its premises: sc-19721's pin bump made
-    // `Conditioning::ReferenceVideo` and the engine's advertisement of it real, and this story built
-    // the SceneWorks half — `resolve_minimax_h3_clip_conditioning` decodes a clip into frames, the
-    // rate they carry, and the clip's own soundtrack. The capability is what is pinned now.
-    //
-    // The shape gate must stay SILENT about clips: everything a clip can get wrong is knowable only
-    // from the asset, so it is refused by the decode (which still runs before any weight is read),
-    // not guessed at here. See `minimax_h3_reference_clip_shape_refusals`.
-    let clips = minimax_h3_request(
-        "minimax_h3_ref",
-        json!({ "referenceAssetIds": ["r1"], "sourceClipAssetIds": ["c1"] }),
-    );
-    minimax_h3_validate_partition(&clips)
-        .expect("image + clip is a renderable Ref2VA set since sc-18650");
-    // …and a CLIP-ONLY set too: `classify_reference_set` counts a clip as a visual reference, so a
-    // clip alone conditions the visual stream and is not the audio-only shape.
-    let clips_only = minimax_h3_request("minimax_h3_ref", json!({ "sourceClipAssetIds": ["c1"] }));
-    minimax_h3_validate_partition(&clips_only).expect("a clip alone conditions the visual stream");
-    // The clip lists still belong to the REFERENCE partition. The base entry has no reference
-    // conditioning at all, and a clip must not be the one reference kind that sneaks past that.
-    let base_with_clip = minimax_h3_request("minimax_h3", json!({ "sourceClipAssetIds": ["c1"] }));
-    let message = minimax_h3_validate_partition(&base_with_clip)
-        .expect_err("the base checkpoint has no reference conditioning")
-        .to_string();
-    assert!(
-        message.contains("minimax_h3_ref"),
-        "the refusal must point at the entry that does load the reference partition: {message}"
-    );
-    // A clip alongside a keyframe is STILL refused: fl2va and ref2va are different checkpoints and
-    // the engine refuses `(keyframes, references)` outright.
-    let clip_and_keyframe = minimax_h3_request(
-        "minimax_h3_ref",
-        json!({ "sourceAssetId": "k1", "sourceClipAssetIds": ["c1"] }),
-    );
-    let message = minimax_h3_validate_partition(&clip_and_keyframe)
-        .expect_err("keyframes and references are different tasks")
-        .to_string();
-    assert!(
-        message.contains("keyframes and references"),
-        "the refusal must name the two-task collision: {message}"
+        json!({ "mode": "text_to_video" }),
+        "does not serve",
     );
 }
 
@@ -18918,7 +20942,7 @@ fn minimax_h3_reference_clip_filter_never_pads_or_upscales() {
     // a literal — the same tie `pinned_engine_geometry` makes for the manifest's `maxPixels`.
     assert_eq!(
         MINIMAX_H3_CANVAS_MAX_PIXELS,
-        runtime_macos::providers::minimax_h3::pipeline::CANVAS_MAX_PIXELS,
+        crate::inference_runtime::mlx::memory_helpers::minimax_h3::pipeline::CANVAS_MAX_PIXELS,
         "the extraction's area bound must be the canvas budget the pinned engine actually enforces"
     );
 
@@ -19089,6 +21113,72 @@ async fn minimax_h3_reference_clip_frames_keep_source_order() {
         "the decoded frames must be in clip order — a shuffled motion reference still renders a \
          plausible clip, so nothing downstream would notice"
     );
+}
+
+/// Real owned keyframes must obey the same selector on Windows and macOS, before H3 encoding.
+#[cfg(native_lane)]
+#[tokio::test]
+async fn minimax_h3_keyframe_resolver_honors_crop_and_pad() {
+    let data = tempfile::tempdir().unwrap();
+    let mut settings = crate::test_env::offline_settings();
+    settings.data_dir = data.path().to_path_buf();
+    let store = ProjectStore::new(settings.data_dir.clone(), "worker");
+    let project = store.create_project("h3-fit").unwrap();
+    let file = data.path().join("source.png");
+    image::RgbImage::from_pixel(12, 8, image::Rgb([31, 97, 201]))
+        .save(&file)
+        .unwrap();
+    let asset = store
+        .import_asset(
+            &project.id,
+            sceneworks_core::project_store::UploadAsset {
+                filename: "source.png".into(),
+                content_type: Some("image/png".into()),
+                source_path: file,
+                source_asset_id: None,
+                provenance: None,
+            },
+        )
+        .unwrap();
+    for fit in ["crop", "pad"] {
+        let request = minimax_h3_request(
+            "minimax_h3",
+            json!({"projectId":project.id,
+            "mode":"first_last_frame", "width":256,"height":256,"fitMode":fit,
+            "sourceAssetId":asset["id"],"lastFrameAssetId":asset["id"]}),
+        );
+        let conditioning = super::minimax_h3::resolve_minimax_h3_conditioning(
+            &ApiClient::new(&settings),
+            &settings,
+            &reference_audio_job_snapshot("h3-fit"),
+            &request,
+            Path::new(&project.path),
+            22,
+        )
+        .await
+        .unwrap();
+        assert_eq!(conditioning.len(), 2);
+        for (slot, condition) in conditioning.iter().enumerate() {
+            match condition {
+                Conditioning::Keyframe {
+                    image, frame_idx, ..
+                } => {
+                    assert_eq!(*frame_idx, if slot == 0 { 0 } else { 21 });
+                    assert_eq!((image.width, image.height), (256, 256));
+                    assert_eq!(
+                        &image.pixels[..3],
+                        if fit == "crop" {
+                            &[31, 97, 201]
+                        } else {
+                            &[0, 0, 0]
+                        }
+                    );
+                    assert_eq!(&image.pixels[(128 * 256 + 128) * 3..][..3], &[31, 97, 201]);
+                }
+                other => panic!("expected fitted keyframe, got {other:?}"),
+            }
+        }
+    }
 }
 
 /// Keyframes anchor the FIRST and LAST frame, and references keep the caller's order (sc-19508).
@@ -19333,71 +21423,80 @@ fn minimax_h3_first_last_anchors_resolve_to_distinct_ends_under_the_shared_contr
     );
 }
 
-/// The recorded task follows the CONDITIONING, which is what the engine derives the partition from.
+/// The recorded task follows the CONDITIONING and the entry's explicit checkpoint, resolved by the
+/// engine's own resolver (SW-6060): RefMods and guides compose on the base checkpoint without
+/// moving it, and native references on the base checkpoint are refused rather than rerouted.
 #[cfg(native_lane)]
 #[test]
 fn minimax_h3_task_is_derived_from_the_conditioning() {
-    use crate::video_jobs::minimax_h3::{minimax_h3_conditioning, minimax_h3_task};
+    use crate::video_jobs::minimax_h3::{
+        minimax_h3_conditioning, minimax_h3_task, minimax_h3_task_name,
+    };
     let image = Image {
         width: 2,
         height: 2,
         pixels: vec![0; 12],
     };
+    let task = |conditioning: Vec<Conditioning>, checkpoint| {
+        minimax_h3_task_name(
+            minimax_h3_task(&conditioning, None, checkpoint)
+                .unwrap()
+                .task,
+        )
+    };
+    let base = Some(gen_core::H3Checkpoint::Base);
+    let reference = Some(gen_core::H3Checkpoint::Reference);
+    let none = || minimax_h3_conditioning(124, None, None, Vec::new(), Vec::new(), Vec::new());
+    assert_eq!(task(none(), base), "t2va");
     assert_eq!(
-        minimax_h3_task(&minimax_h3_conditioning(
-            124,
-            None,
-            None,
-            Vec::new(),
-            Vec::new(),
-            Vec::new()
-        )),
-        "t2va"
+        task(none(), reference),
+        "ref2va",
+        "text-only on the reference checkpoint"
     );
-    assert_eq!(
-        minimax_h3_task(&minimax_h3_conditioning(
+    assert_eq!(task(none(), None), "t2va");
+    let keyframe = || {
+        minimax_h3_conditioning(
             124,
             Some(image.clone()),
             None,
             Vec::new(),
             Vec::new(),
-            Vec::new()
-        )),
-        "fl2va"
-    );
-    assert_eq!(
-        minimax_h3_task(&minimax_h3_conditioning(
-            124,
-            None,
-            None,
-            vec![image.clone()],
             Vec::new(),
-            Vec::new()
-        )),
-        "ref2va",
-        "a reference set denoises on transformer_ref/ — the asset record is the only place a \
-         wrong-partition render is visible after the fact"
+        )
+    };
+    assert_eq!(task(keyframe(), base), "fl2va");
+    assert_eq!(task(keyframe(), reference), "ref2va");
+    let references =
+        || minimax_h3_conditioning(124, None, None, vec![image.clone()], Vec::new(), Vec::new());
+    assert_eq!(task(references(), reference), "ref2va");
+    assert_eq!(task(references(), None), "ref2va");
+    // A CLIP-ONLY reference set is the reference task too (sc-18650).
+    let clip_only = minimax_h3_conditioning(
+        124,
+        None,
+        None,
+        Vec::new(),
+        vec![Conditioning::ReferenceVideo {
+            frames: vec![image.clone()],
+            fps: 24.0,
+            audio: None,
+        }],
+        Vec::new(),
     );
-    // A CLIP-ONLY reference set is the same partition, and `minimax_h3_task` had no
-    // `ReferenceVideo` arm while the variant could not be built (sc-18650). Without this leg the
-    // record would read `t2va` for a render that denoised on `transformer_ref/` — a wrong-partition
-    // claim in the one field whose job is to say which checkpoint ran.
-    assert_eq!(
-        minimax_h3_task(&minimax_h3_conditioning(
-            124,
-            None,
-            None,
-            Vec::new(),
-            vec![Conditioning::ReferenceVideo {
-                frames: vec![image],
-                fps: 24.0,
-                audio: None,
-            }],
-            Vec::new()
-        )),
-        "ref2va",
-        "a clip-only reference set is still ref2va"
-    );
+    assert_eq!(task(clip_only, None), "ref2va");
+    // Native references on the base checkpoint are the one composition the engine refuses.
+    let message = minimax_h3_task(&references(), None, base)
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("checkpoint `reference`"), "{message}");
+    // A guide clip anchors the timeline: fl2va on the base checkpoint.
+    let guide = vec![Conditioning::GuideClip {
+        frames: vec![image.clone(); 22],
+        audio: None,
+        frame_idx: 0,
+        trim_overlap: true,
+    }];
+    assert_eq!(task(guide, base), "fl2va");
 }
 
 /// A tier is loadable only with BOTH DiT partitions, and the error names the missing half.
@@ -20557,6 +22656,9 @@ async fn stage_minimax_h3_clip_asset(
         }),
         adapter_apply_reports: Vec::new(),
         veda_execution: None,
+        step_cache: None,
+        execution_report: None,
+        memory_decision: None,
     };
     encode_media(&media_path, decoded, None, None)
         .await
@@ -20689,11 +22791,23 @@ fn a_reference_clip_with_veda_reaches_the_engine_as_reference_video_conditioning
         .expect("the arm reached the engine");
 
     assert_eq!(
-        engine.veda.as_ref().unwrap().reference,
+        engine
+            .extensions
+            .h3
+            .as_ref()
+            .and_then(|ext| ext.veda.as_ref())
+            .unwrap()
+            .reference,
         gen_core::VedaBudget::SparsityPercent(0.0)
     );
     assert_eq!(
-        engine.veda.as_ref().unwrap().full_attention_steps,
+        engine
+            .extensions
+            .h3
+            .as_ref()
+            .and_then(|ext| ext.veda.as_ref())
+            .unwrap()
+            .full_attention_steps,
         vec![0, 49]
     );
     let clips: Vec<(&Vec<gen_core::Image>, f32, Option<&gen_core::AudioTrack>)> = engine
@@ -21023,7 +23137,15 @@ fn built_in_turbo_and_community_lora_with_veda_reach_the_engine_as_one_stack() {
         (Some(4), Some(6.0)),
         "the built-in id must still drive its non-default recipe"
     );
-    assert!(engine_request.veda.as_ref().unwrap().enabled);
+    assert!(
+        engine_request
+            .extensions
+            .h3
+            .as_ref()
+            .and_then(|ext| ext.veda.as_ref())
+            .unwrap()
+            .enabled
+    );
     let load = probe.spec.lock().unwrap().clone().expect("a load ran");
     assert_eq!(
         load.adapters
@@ -21070,8 +23192,16 @@ fn every_turbo_variant_with_veda_drives_its_own_recipe_to_the_engine() {
         ("minimax_h3", "minimax_h3_turbo_8step", 8, 12.0),
         ("minimax_h3", "minimax_h3_turbo_4step_v01", 4, 12.0),
         ("minimax_h3_ref", "minimax_h3_ref2v_turbo_4step", 4, 12.0),
+        (
+            "minimax_h3_ref",
+            "minimax_h3_ref2v_turbo_8step_768p",
+            8,
+            12.0,
+        ),
     ] {
         let lora = minimax_h3_turbo_lora(tiers.path(), lora_id);
+        let veda = json!({"enabled":true,"generated":"90%","reference":"12",
+            "fullAttentionLayers":"0,49","fullAttentionSteps":"0,3"});
         // The reference partition needs a reference, or the SHAPE validator refuses before the
         // recipe is ever consulted.
         let extra = if model == "minimax_h3_ref" {
@@ -21079,12 +23209,12 @@ fn every_turbo_variant_with_veda_drives_its_own_recipe_to_the_engine() {
                 "loras": [lora],
                 "projectId": project_id,
                 "referenceAssetIds": [reference_id],
+                "advanced":{"veda":veda},
             })
         } else {
-            json!({ "loras": [lora] })
+            json!({ "loras": [lora], "advanced":{"veda":veda} })
         };
-        let mut request = minimax_h3_request(model, extra);
-        request.advanced.insert("veda".into(),json!({"enabled":true,"generated":"90%","reference":"12","fullAttentionLayers":"0,49","fullAttentionSteps":"0,3"}));
+        let request = minimax_h3_request(model, extra);
         let probe = ArmProbe::default();
         drive_minimax_h3_arm_in_project(tiers.path(), base.path(), &probe, &request, &project_path)
             .unwrap_or_else(|error| panic!("{lora_id} renders: {error}"));
@@ -21095,11 +23225,23 @@ fn every_turbo_variant_with_veda_drives_its_own_recipe_to_the_engine() {
             .clone()
             .expect("the arm reached the engine");
         assert_eq!(
-            engine.veda.as_ref().unwrap().reference,
+            engine
+                .extensions
+                .h3
+                .as_ref()
+                .and_then(|ext| ext.veda.as_ref())
+                .unwrap()
+                .reference,
             gen_core::VedaBudget::KeyTiles(12)
         );
         assert_eq!(
-            engine.veda.as_ref().unwrap().full_attention_steps,
+            engine
+                .extensions
+                .h3
+                .as_ref()
+                .and_then(|ext| ext.veda.as_ref())
+                .unwrap()
+                .full_attention_steps,
             vec![0, 3]
         );
         assert_eq!(
@@ -21450,7 +23592,14 @@ fn minimax_h3_veda_enabled_and_off_reach_the_real_offline_load_and_request_seams
         let request = minimax_h3_request("minimax_h3", json!({"advanced":advanced}));
         drive_minimax_h3_arm(tiers.path(), base.path(), &probe, &request).unwrap();
         let req = probe.request.lock().unwrap().clone().unwrap();
-        assert_eq!(req.veda.as_ref().map(|v| v.enabled), enabled.filter(|v| *v));
+        assert_eq!(
+            req.extensions
+                .h3
+                .as_ref()
+                .and_then(|ext| ext.veda.as_ref())
+                .map(|v| v.enabled),
+            enabled.filter(|v| *v)
+        );
         assert!(
             !probe
                 .spec
@@ -21484,7 +23633,12 @@ fn minimax_h3_veda_complete_controls_reach_native_request_without_changing_tiers
         );
         let (_, raw) = drive_minimax_h3_arm(tiers.path(), base.path(), &probe, &request).unwrap();
         let captured = probe.request.lock().unwrap().clone().unwrap();
-        let veda = captured.veda.unwrap();
+        let veda = captured
+            .extensions
+            .h3
+            .as_ref()
+            .and_then(|ext| ext.veda.clone())
+            .unwrap();
         assert_eq!(veda.generated, gen_core::VedaBudget::KeyTiles(32));
         assert_eq!(veda.reference, gen_core::VedaBudget::SparsityPercent(0.0));
         assert_eq!(veda.full_attention_layers, vec![0, 1, 2, 49]);
@@ -21542,8 +23696,15 @@ fn minimax_h3_veda_shared_native_conversion_matches_frozen_contract_and_refuses_
         json!({"enabled":false,"reference":"100%"}),
         json!({"enabled":true,"fullAttentionSteps":"4"}),
     ] {
-        let request = minimax_h3_request("minimax_h3", json!({"advanced":{"veda":wire}}));
-        assert!(super::minimax_h3::requested_h3_veda(&request, Some(4)).is_err());
+        let payload = json!({"projectId":"p","model":"minimax_h3","prompt":"a fox",
+            "advanced":{"veda":wire}});
+        let payload = payload.as_object().unwrap();
+        match VideoRequest::from_resolved(payload, payload) {
+            Err(_) => {}
+            Ok(request) => {
+                assert!(super::minimax_h3::requested_h3_veda(&request, Some(4)).is_err())
+            }
+        }
     }
 }
 // The report getter must run after generate, on the same generator, for each job.
@@ -21562,8 +23723,16 @@ fn veda_outcome_survives_post_generation_conversion_and_never_replays_stale_fact
         fn validate(&self, _: &GenerationRequest) -> gen_core::Result<()> {
             Ok(())
         }
-        fn veda_execution_report(&self) -> Option<gen_core::VedaExecutionReport> {
-            self.observed.borrow().clone()
+        fn generate_with_report(
+            &self,
+            request: &GenerationRequest,
+            progress: &mut dyn FnMut(Progress),
+        ) -> gen_core::Result<gen_core::GenerationReport> {
+            let mut report = self.inner.generate_with_report(request, progress)?;
+            let next = self.next.borrow_mut().take();
+            *self.observed.borrow_mut() = next.clone();
+            report.family_report = next.map(|r| gen_core::FamilyExecutionReport::Veda(Box::new(r)));
+            Ok(report)
         }
         fn generate(
             &self,
@@ -21704,11 +23873,17 @@ impl Generator for VedaAdmissionProbe {
     ) -> gen_core::Result<GenerationOutput> {
         self.0.generate(r, p)
     }
-    fn veda_workspace_bound(
+    fn request_workspace_bound(
         &self,
-        r: gen_core_h3::veda::workspace::Request<'_>,
-    ) -> gen_core::Result<Option<gen_core_h3::veda::workspace::WorkspaceBound>> {
-        if let Some(veda) = r.veda.filter(|v| v.enabled) {
+        r: &GenerationRequest,
+    ) -> gen_core::Result<Option<gen_core::RequestWorkspaceBound>> {
+        if let Some(veda) = r
+            .extensions
+            .h3
+            .as_ref()
+            .and_then(|ext| ext.veda.as_ref())
+            .filter(|v| v.enabled)
+        {
             assert_eq!(veda.generated, gen_core::VedaBudget::KeyTiles(32));
             assert_eq!(veda.reference, gen_core::VedaBudget::SparsityPercent(0.0));
             assert_eq!(veda.full_attention_layers, vec![0, 1, 49]);
@@ -22095,4 +24270,1794 @@ async fn seedvr2_streaming_probe_uses_the_shared_process_lifecycle_for_long_logs
         }
     );
     assert_eq!(timing.frames, Seedvr2Timing::Constant { num: 30, den: 1 });
+}
+
+/// SW-7285 S1 fixture: the shipped `model_id` entry with its `mlx_repo` packed q4/q8 rows twinned
+/// onto `candle_repo` (MLX narrowed to macOS, the twin for windows/linux) — the manifest shape a
+/// family's Candle-twin story ships.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn sw7285_twinned_entry(model_id: &str, mlx_repo: &str, candle_repo: &str) -> Value {
+    let manifest =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc").unwrap();
+    let mut entry = manifest["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["id"] == model_id)
+        .unwrap()
+        .clone();
+    let downloads = entry["downloads"].as_array_mut().unwrap();
+    // A family whose twin already ships (SW-7285) drops it, so the fixture pin is the only twin.
+    downloads.retain(|row| row["repo"] != candle_repo);
+    let mut twins = Vec::new();
+    for row in downloads.iter_mut() {
+        if matches!(row["variant"].as_str(), Some("q4" | "q8")) && row["repo"] == mlx_repo {
+            row["platforms"] = json!(["macos"]);
+            let mut twin = row.clone();
+            twin["repo"] = json!(candle_repo);
+            twin["revision"] = json!("c0ffee0000000000000000000000000000000002");
+            twin["platforms"] = json!(["windows", "linux"]);
+            twins.push(twin);
+        }
+    }
+    assert!(!twins.is_empty());
+    downloads.extend(twins);
+    entry
+}
+
+/// SW-7285 S1: the Candle LTX bundle binds the OS twin row for a packed tier (LTX-2.5 and 2.3), and
+/// keeps the immutable MLX bundle for bf16.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn candle_ltx_packed_tiers_bind_the_os_candle_twin_row() {
+    for (model, engine, mlx, candle, published_revision) in [
+        (
+            "ltx_2_5",
+            "ltx_2_5_distilled",
+            LTX25_BUNDLE_REPO,
+            "SceneWorks/ltx-2.5-candle",
+            "7ff1e7230bb555f37c55cd55a343e51289e3897e",
+        ),
+        (
+            "ltx_2_3",
+            "ltx_2_3_distilled",
+            LTX_BUNDLE_REPO,
+            "SceneWorks/ltx-2.3-candle",
+            "b308ef3423d6320f325a2ef52333e7c2f7fc6591",
+        ),
+    ] {
+        let twin = sw7285_twinned_entry(model, mlx, candle);
+        let shipped = sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .unwrap()["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == model)
+            .unwrap()
+            .clone();
+        for (bits, twinned) in [(4, true), (8, true), (0, false)] {
+            let with = |entry: &Value| {
+                request(json!({
+                    "projectId": "p",
+                    "model": model,
+                    "advanced": { "mlxQuantize": bits },
+                    "modelManifestEntry": entry,
+                }))
+            };
+            let source = candle_ltx_twin_source(&with(&twin), engine);
+            assert_eq!(
+                source.as_ref().map(|source| source.repo.as_str()),
+                twinned.then_some(candle),
+                "{model} bits={bits}"
+            );
+            if let Some(source) = source {
+                assert_eq!(source.revision, "c0ffee0000000000000000000000000000000002");
+            }
+            // The shipped catalog declares the published twin (SW-7285 wave 2): packed tiers bind
+            // it at its own pin; bf16 keeps the MLX bundle.
+            let published = candle_ltx_twin_source(&with(&shipped), engine);
+            assert_eq!(
+                published.as_ref().map(|source| source.repo.as_str()),
+                twinned.then_some(candle),
+                "{model} bits={bits} (shipped)"
+            );
+            if let Some(source) = published {
+                assert_eq!(source.revision, published_revision, "{model}");
+            }
+        }
+        // A mismatched engine/model pair is never redirected.
+        let eros = request(json!({
+            "projectId": "p", "model": "ltx_2_3_eros", "advanced": { "mlxQuantize": 4 },
+            "modelManifestEntry": twin,
+        }));
+        assert_eq!(candle_ltx_twin_source(&eros, "ltx_2_3_distilled"), None);
+    }
+}
+
+/// SW-7285 S1: the Candle LTX-2.3 twin tier is `<twin snapshot>/<tier>` exactly (no MLX bundle
+/// parent-revision scan), and only a complete tier resolves.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn candle_ltx_2_3_twin_tier_resolves_under_the_twin_root_only() {
+    let root = tempfile::tempdir().unwrap();
+    let q4 = root.path().join("q4");
+    std::fs::create_dir_all(&q4).unwrap();
+    let req = request(json!({
+        "projectId": "p", "model": "ltx_2_3", "advanced": { "mlxQuantize": 4 },
+    }));
+    assert_eq!(
+        candle_ltx_twin_tier_subdir(root.path(), "ltx_2_3_distilled", "ltx_2_3", &req),
+        None,
+        "an incomplete tier never resolves"
+    );
+    std::fs::write(q4.join("transformer.safetensors"), b"w").unwrap();
+    std::fs::write(q4.join("quantize_config.json"), b"{}").unwrap();
+    assert_eq!(
+        candle_ltx_twin_tier_subdir(root.path(), "ltx_2_3_distilled", "ltx_2_3", &req),
+        Some((q4, None))
+    );
+}
+
+/// SW-7285 S1: SCAIL-2's Model-Manager tier binds the OS twin row for q4/q8 (its error names the
+/// twin pin it looked for) and the pinned MLX re-host for bf16 and the shipped catalog.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn candle_scail2_packed_tiers_bind_the_os_candle_twin_row() {
+    let _env = crate::test_env::EnvVars::set(&[
+        ("HF_HUB_CACHE", ""),
+        ("HUGGINGFACE_HUB_CACHE", ""),
+        ("HF_HOME", ""),
+    ]);
+    let data = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        data_dir: data.path().to_path_buf(),
+        ..crate::test_env::offline_settings()
+    };
+    const CANDLE: &str = "SceneWorks/scail2-candle";
+    let twin = sw7285_twinned_entry("scail2_14b", SCAIL2_REPO, CANDLE);
+    let twin = twin.as_object().unwrap();
+    for tier in [Scail2CandleTier::Q4, Scail2CandleTier::Q8] {
+        let error = resolve_managed_candle_scail2_model_for_entry(&settings, twin, tier)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(CANDLE) && error.contains("c0ffee0000000000000000000000000000000002"),
+            "{error}"
+        );
+        // The shipped catalog declares the published twin (SW-7285): its packed tiers bind
+        // `SceneWorks/scail2-candle` at its own pin, never the MLX re-host.
+        let shipped = resolve_managed_candle_scail2_model(&settings, tier)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            shipped.contains(CANDLE)
+                && shipped.contains("b091ec1e6b8e528b55707d4dc88c4f49a4c1ae6e"),
+            "{shipped}"
+        );
+    }
+    let bf16 =
+        resolve_managed_candle_scail2_model_for_entry(&settings, twin, Scail2CandleTier::Bf16)
+            .unwrap_err()
+            .to_string();
+    assert!(bf16.contains(SCAIL2_REPO), "{bf16}");
+
+    // A complete twin q4 tier resolves from the twin snapshot.
+    let snapshot = huggingface_repo_cache_path(data.path(), CANDLE)
+        .unwrap()
+        .join("snapshots")
+        .join("c0ffee0000000000000000000000000000000002")
+        .join("q4");
+    std::fs::create_dir_all(&snapshot).unwrap();
+    for file in crate::inference_runtime::cuda::converters::scail2::SHARED_TIER_FILES {
+        std::fs::write(snapshot.join(file), b"").unwrap();
+    }
+    // The twin's real marker: GGML block storage, no MLX group size.
+    std::fs::write(
+        snapshot.join("config.json"),
+        serde_json::to_vec(&json!({ "quantization": { "bits": 4, "storage": "ggml" } })).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_managed_candle_scail2_model_for_entry(&settings, twin, Scail2CandleTier::Q4)
+            .unwrap()
+            .model_dir,
+        snapshot
+    );
+    // A GGML marker that names the wrong width is still refused.
+    std::fs::write(
+        snapshot.join("config.json"),
+        serde_json::to_vec(&json!({ "quantization": { "bits": 8, "storage": "ggml" } })).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        resolve_managed_candle_scail2_model_for_entry(&settings, twin, Scail2CandleTier::Q4)
+            .is_err()
+    );
+}
+
+#[cfg(native_lane)]
+#[test]
+fn video_workspace_pricing_borrows_multi_clip_conditioning_without_cloning_pixels() {
+    use std::sync::Mutex;
+
+    #[derive(Clone)]
+    struct ObservedWorkspaceQuery {
+        width: u32,
+        height: u32,
+        frames: Option<u32>,
+        count: u32,
+        ptrs: Vec<usize>,
+    }
+
+    struct InspectingWorkspaceGenerator {
+        descriptor: gen_core::ModelDescriptor,
+        seen: Mutex<Option<ObservedWorkspaceQuery>>,
+    }
+
+    impl gen_core::Generator for InspectingWorkspaceGenerator {
+        fn descriptor(&self) -> &gen_core::ModelDescriptor {
+            &self.descriptor
+        }
+
+        fn validate(&self, _req: &gen_core::GenerationRequest) -> gen_core::Result<()> {
+            Ok(())
+        }
+
+        fn request_workspace_bound(
+            &self,
+            req: &gen_core::GenerationRequest,
+        ) -> gen_core::Result<Option<gen_core::RequestWorkspaceBound>> {
+            let ptrs: Vec<usize> = req
+                .conditioning
+                .iter()
+                .filter_map(|cond| match cond {
+                    gen_core::Conditioning::VideoClip { frames, .. } => {
+                        frames.first().map(|frame| frame.pixels.as_ptr() as usize)
+                    }
+                    _ => None,
+                })
+                .collect();
+            *self.seen.lock().unwrap() = Some(ObservedWorkspaceQuery {
+                width: req.width,
+                height: req.height,
+                frames: req.frames,
+                count: req.count,
+                ptrs,
+            });
+            Ok(None)
+        }
+
+        fn generate(
+            &self,
+            _req: &gen_core::GenerationRequest,
+            _on_progress: &mut dyn FnMut(gen_core::Progress),
+        ) -> gen_core::Result<gen_core::GenerationOutput> {
+            unreachable!("workspace query test must not run generation")
+        }
+    }
+
+    let clip_a = gen_core::Image {
+        width: 8,
+        height: 8,
+        pixels: vec![1u8; 8 * 8 * 3],
+    };
+    let clip_b = gen_core::Image {
+        width: 8,
+        height: 8,
+        pixels: vec![2u8; 8 * 8 * 3],
+    };
+    let expected_ptrs = vec![
+        clip_a.pixels.as_ptr() as usize,
+        clip_b.pixels.as_ptr() as usize,
+    ];
+    let mut request = gen_core::GenerationRequest {
+        prompt: "multi clip edit".into(),
+        width: 640,
+        height: 360,
+        frames: Some(17),
+        count: 2,
+        conditioning: vec![
+            gen_core::Conditioning::VideoClip {
+                frames: vec![clip_a],
+                frame_idx: 0,
+                strength: 1.0,
+            },
+            gen_core::Conditioning::VideoClip {
+                frames: vec![clip_b],
+                frame_idx: 1,
+                strength: 1.0,
+            },
+        ],
+        ..Default::default()
+    };
+    let generator = InspectingWorkspaceGenerator {
+        descriptor: gen_core::ModelDescriptor {
+            id: "bernini",
+            family: "bernini",
+            backend: "mlx",
+            modality: gen_core::Modality::Video,
+            capabilities: gen_core::Capabilities::default(),
+            encoder_contract: None,
+            denoiser_output_latent_space: None,
+            required_components: &[],
+            control_kinds: None,
+        },
+        seen: Mutex::new(None),
+    };
+
+    let bound = wan::query_video_workspace_bound(&generator, &mut request, 832, 480, 49)
+        .expect("workspace pricing succeeds");
+    assert!(bound.is_none());
+
+    let observed = generator
+        .seen
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("generator observed request");
+    assert_eq!(
+        (
+            observed.width,
+            observed.height,
+            observed.frames,
+            observed.count
+        ),
+        (832, 480, Some(49), 1)
+    );
+    assert_eq!(
+        observed.ptrs, expected_ptrs,
+        "workspace pricing must borrow original VideoClip pixel buffers without cloning"
+    );
+    assert_eq!(
+        (request.width, request.height, request.frames, request.count),
+        (640, 360, Some(17), 2),
+        "scalar geometry fields must be restored after workspace query"
+    );
+}
+
+#[cfg(native_lane)]
+use crate::ref_mod_conditioning::test_support::{pinned_ref_mod, write_test_ref_mod};
+
+/// SW-6056 / SW-6060: a RefMod is a latent-only reference that composes on EITHER entry's
+/// checkpoint — alone, beside keyframes, or beside native references on the reference entry — and
+/// never moves a request to the other checkpoint.
+#[cfg(native_lane)]
+#[test]
+fn ref_mods_compose_on_both_entries() {
+    use crate::video_jobs::minimax_h3::minimax_h3_validate_partition;
+    let ref_mods = json!([{ "id": "refmod_a" }]);
+    for (model, extra) in [
+        ("minimax_h3_ref", json!({ "refModIds": ref_mods })),
+        ("minimax_h3", json!({ "refModIds": ref_mods })),
+        (
+            "minimax_h3",
+            json!({ "mode": "image_to_video", "refModIds": ref_mods, "sourceAssetId": "a" }),
+        ),
+        (
+            "minimax_h3_ref",
+            json!({ "refModIds": ref_mods, "sourceAssetId": "a", "referenceAssetIds": ["r1"] }),
+        ),
+    ] {
+        minimax_h3_validate_partition(&minimax_h3_request(model, extra.clone()))
+            .unwrap_or_else(|error| panic!("{model} {extra}: {error}"));
+    }
+}
+
+/// SW-6056 / SW-6060: a zero-strength RefMod is dropped by the engine, so it is no reference.
+/// Alone on the reference entry it is a plain text render on that checkpoint (what a zero-strength
+/// comparison needs); beside audio it leaves an audio-only native set, which stays refused.
+#[cfg(native_lane)]
+#[test]
+fn zero_strength_ref_mods_are_not_references() {
+    use crate::video_jobs::minimax_h3::{
+        load_minimax_h3_ref_mods, minimax_h3_task, minimax_h3_task_name,
+        minimax_h3_validate_partition,
+    };
+    let zero = json!([{ "id": "refmod_a", "strength": 0 }]);
+    let only = minimax_h3_request("minimax_h3_ref", json!({ "refModIds": zero }));
+    minimax_h3_validate_partition(&only).expect("a zero-strength comparison renders text-only");
+    let with_audio = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": zero, "referenceAudioAssetIds": ["a1"] }),
+    );
+    let message = minimax_h3_validate_partition(&with_audio)
+        .expect_err("audio beside only zero-strength RefMods is audio-only")
+        .to_string();
+    assert!(
+        message.contains("audio reference must be paired"),
+        "{message}"
+    );
+
+    // A zero-strength selection is dropped before mapping (its file is not even read), and the
+    // recorded task follows what the engine runs.
+    let data = tempfile::tempdir().unwrap();
+    write_test_ref_mod(data.path(), "refmod_b", 1, 0.5);
+    let mixed = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [
+            { "id": "refmod_gone", "strength": 0 },
+            pinned_ref_mod(data.path(), "refmod_b", None),
+        ] }),
+    );
+    let conditioning = load_minimax_h3_ref_mods(data.path(), None, &mixed).unwrap();
+    assert_eq!(conditioning.len(), 1);
+    let resolution = minimax_h3_task(&conditioning, None, None).unwrap();
+    assert_eq!(minimax_h3_task_name(resolution.task), "ref2va");
+    assert_eq!(resolution.shape.refmods, 1);
+    let Conditioning::RefModLatent { latent, .. } = &conditioning[0] else {
+        panic!("expected RefMod conditioning");
+    };
+    let dropped = vec![Conditioning::RefModLatent {
+        latent: latent.clone(),
+        strength: 0.0,
+        options: gen_core::refmod::RefModEntryOptions::default(),
+    }];
+    // On the reference checkpoint a dropped RefMod is identical to no RefMod at all.
+    let reference = Some(gen_core::H3Checkpoint::Reference);
+    assert_eq!(
+        minimax_h3_task(&dropped, None, reference).unwrap(),
+        minimax_h3_task(&[], None, reference).unwrap()
+    );
+    assert_eq!(
+        minimax_h3_task_name(minimax_h3_task(&dropped, None, None).unwrap().task),
+        "t2va"
+    );
+}
+
+/// SW-6056: the selected RefMods reach the engine request as `Conditioning::RefModLatent`, in
+/// request order, carrying the stored latent and the selection's strength — after every native
+/// reference — and the recorded task is `ref2va`. No provider runs.
+#[cfg(native_lane)]
+#[test]
+fn selected_ref_mods_reach_the_generation_request_as_stored_latents() {
+    use crate::video_jobs::minimax_h3::{
+        load_minimax_h3_ref_mods, minimax_h3_conditioning, minimax_h3_task, minimax_h3_task_name,
+    };
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    // `refmod_b` lives in the job's project library, `refmod_a` in the global one.
+    let stored_b = write_test_ref_mod(project.path(), "refmod_b", 1, 0.5);
+    let stored_a = write_test_ref_mod(data.path(), "refmod_a", 1, -0.5);
+    let request = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({
+            "referenceAssetIds": ["r1"],
+            "refModIds": [
+                pinned_ref_mod(project.path(), "refmod_b", Some(0.25)),
+                pinned_ref_mod(data.path(), "refmod_a", None),
+            ],
+        }),
+    );
+    let ref_mods = load_minimax_h3_ref_mods(data.path(), Some(project.path()), &request).unwrap();
+    let reference = Image {
+        width: 2,
+        height: 2,
+        pixels: vec![7; 12],
+    };
+    let mut conditioning =
+        minimax_h3_conditioning(121, None, None, vec![reference], Vec::new(), Vec::new());
+    conditioning.extend(ref_mods);
+    assert_eq!(
+        minimax_h3_task_name(
+            minimax_h3_task(&conditioning, None, Some(gen_core::H3Checkpoint::Reference))
+                .unwrap()
+                .task
+        ),
+        "ref2va"
+    );
+    let mut input = VideoGenInput {
+        engine_id: "minimax_h3",
+        width: 1344,
+        height: 768,
+        frames: 121,
+        fps: 24,
+        conditioning,
+        ..Default::default()
+    };
+    let generation = take_video_request(&mut input, &CancelFlag::new());
+    assert!(matches!(
+        generation.conditioning[0],
+        Conditioning::Reference { .. }
+    ));
+    let carried: Vec<_> = generation.conditioning[1..]
+        .iter()
+        .map(|c| match c {
+            Conditioning::RefModLatent {
+                latent,
+                strength,
+                options,
+            } => {
+                assert_eq!(*options, gen_core::refmod::RefModEntryOptions::default());
+                (latent.clone(), *strength)
+            }
+            other => panic!("expected RefMod conditioning, got {:?}", other.kind()),
+        })
+        .collect();
+    assert_eq!(carried, vec![(stored_b, 0.25), (stored_a, 1.0)]);
+    // The request carries no composition, so the request-level composition stays unset.
+    assert!(generation
+        .extensions
+        .h3
+        .as_ref()
+        .is_none_or(|h3| h3.refmods.is_none()));
+    // A RefMod-only request is ref2va too.
+    let only = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [pinned_ref_mod(data.path(), "refmod_a", None)] }),
+    );
+    assert_eq!(
+        minimax_h3_task_name(
+            minimax_h3_task(
+                &load_minimax_h3_ref_mods(data.path(), None, &only).unwrap(),
+                None,
+                None,
+            )
+            .unwrap()
+            .task
+        ),
+        "ref2va"
+    );
+}
+
+/// SW-6056/SW-6058: a RefMod deleted or corrupted since submission is refused by id before any
+/// load.
+#[cfg(native_lane)]
+#[test]
+fn a_missing_or_invalid_ref_mod_is_refused_by_id() {
+    use crate::video_jobs::minimax_h3::load_minimax_h3_ref_mods;
+    let data = tempfile::tempdir().unwrap();
+    let missing = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [{ "id": "refmod_gone", "artifactSha256": "0".repeat(64) }] }),
+    );
+    let Err(WorkerError::InvalidPayload(message)) =
+        load_minimax_h3_ref_mods(data.path(), None, &missing)
+    else {
+        panic!("a missing RefMod file must be refused");
+    };
+    assert!(message.contains("RefMod refmod_gone"), "{message}");
+    assert!(message.contains("missing its file"), "{message}");
+    let path = sceneworks_core::refmod::refmod_artifact_path(data.path(), "refmod_bad").unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"not a refmod").unwrap();
+    let corrupt = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [pinned_ref_mod(data.path(), "refmod_bad", None)] }),
+    );
+    let Err(WorkerError::InvalidPayload(message)) =
+        load_minimax_h3_ref_mods(data.path(), None, &corrupt)
+    else {
+        panic!("a corrupt RefMod file must be refused");
+    };
+    assert!(message.contains("RefMod refmod_bad"), "{message}");
+    assert!(message.contains("not a usable RefMod"), "{message}");
+}
+
+/// A real RefMod file of latent geometry `[t, h, w]` (SW-6059 parity table), returning the file's
+/// SHA-256.
+#[cfg(native_lane)]
+fn write_shaped_test_ref_mod(data_dir: &Path, id: &str, [t, h, w]: [usize; 3]) -> String {
+    let shape = [24, t, h, w];
+    let latent = gen_core::refmod::RefModLatentTensor::new(
+        shape,
+        (0..shape.iter().product::<usize>())
+            .map(|i| (i % 97) as f32 / 97.0)
+            .collect(),
+        gen_core::refmod::RefModSourceDtype::F16,
+    )
+    .unwrap();
+    let kind = if t > 1 { "video" } else { "image" };
+    let meta = gen_core::refmod::RefModMeta::from_json_object(
+        json!({"name": id, "kind": kind, "mode": "encode"})
+            .as_object()
+            .unwrap(),
+        id,
+        [t, h, w],
+    )
+    .unwrap();
+    let bytes = gen_core::refmod::RefModArtifact::new(latent, meta)
+        .unwrap()
+        .to_safetensors_bytes();
+    let path = sceneworks_core::refmod::refmod_artifact_path(data_dir, id).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    sceneworks_core::hashing::sha256_bytes(&bytes)
+}
+
+/// `selections` with each entry pinned to its file's digest in the global library under `data_dir`,
+/// as the API pins them at submission.
+#[cfg(native_lane)]
+fn pin_selections(data_dir: &Path, selections: &Value) -> Value {
+    Value::Array(
+        selections
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                let mut entry = entry.clone();
+                if let Some(id) = entry.get("id").and_then(Value::as_str) {
+                    if let Ok(path) = sceneworks_core::refmod::refmod_artifact_path(data_dir, id) {
+                        if let Ok(bytes) = std::fs::read(path) {
+                            entry["artifactSha256"] =
+                                json!(sceneworks_core::hashing::sha256_bytes(&bytes));
+                        }
+                    }
+                }
+                entry
+            })
+            .collect(),
+    )
+}
+
+/// Build the engine request the MiniMax-H3 arms build for `request`: the RefMod conditioning, the
+/// parsed composition on `VideoGenInput`, then the shared `take_video_request`. No provider runs.
+#[cfg(native_lane)]
+fn ref_mod_generation_request(
+    data_dir: &Path,
+    request: &VideoRequest,
+) -> WorkerResult<GenerationRequest> {
+    use crate::video_jobs::minimax_h3::{load_minimax_h3_ref_mods, minimax_h3_ref_mod_composition};
+    // The shipped H3 entries declare `limits.maxRefMods: 8`; the funnel's preflight reads it.
+    let mut admitted = request.clone();
+    admitted
+        .model_manifest_entry
+        .insert("limits".into(), json!({ "maxRefMods": 8 }));
+    crate::video_jobs::ref_mod_preflight(&admitted)?;
+    let conditioning = load_minimax_h3_ref_mods(data_dir, None, request)?;
+    let mut input = VideoGenInput {
+        engine_id: "minimax_h3",
+        width: 1344,
+        height: 768,
+        frames: 121,
+        fps: 24,
+        conditioning,
+        h3_ref_mod_composition: minimax_h3_ref_mod_composition(request)?,
+        ..Default::default()
+    };
+    Ok(take_video_request(&mut input, &CancelFlag::new()))
+}
+
+/// SW-6059: every case of the shared parity table reaches the engine request with each RefMod's
+/// options and the request-level composition exactly as authored (parsed into the engine types,
+/// nothing pre-applied), and the engine's own resolver packs the table's block count from that
+/// request. A case the engine refuses is refused before any model load.
+#[cfg(native_lane)]
+#[test]
+fn ref_mod_options_and_composition_reach_the_engine_unchanged() {
+    let table: Value = serde_json::from_str(include_str!(
+        "../../../sceneworks-options/tests/fixtures/ref_mod_composition_cases.json"
+    ))
+    .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    for (id, shape) in table["geometries"].as_object().unwrap() {
+        let axis = |i: usize| shape[i].as_u64().unwrap() as usize;
+        write_shaped_test_ref_mod(data.path(), id, [axis(0), axis(1), axis(2)]);
+    }
+    for case in table["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        if case["expect"]["shapeOk"] != json!(true) {
+            continue;
+        }
+        // The API pins every selection before a job exists (SW-6058); the worker reads only pins.
+        let mut extra = json!({ "refModIds": pin_selections(data.path(), &case["refModIds"]) });
+        if let Some(composition) = case.get("refModComposition") {
+            extra["refModComposition"] = composition.clone();
+        }
+        let request = minimax_h3_request("minimax_h3_ref", extra);
+        let built = ref_mod_generation_request(data.path(), &request);
+        if case["expect"]["ok"] != json!(true) {
+            let Err(WorkerError::InvalidPayload(message)) = built else {
+                panic!("{name}: the worker must refuse what the engine refuses");
+            };
+            let wanted = case["expect"]["error"].as_str().unwrap();
+            assert!(message.contains(wanted), "{name}: {message}");
+            continue;
+        }
+        let generation = built.unwrap_or_else(|error| panic!("{name}: {error}"));
+        let kept: Vec<_> = request
+            .ref_mod_ids
+            .iter()
+            .enumerate()
+            .filter(|(_, selection)| {
+                sceneworks_core::refmod::ref_mod_contributes(selection.strength)
+            })
+            .map(|(index, selection)| {
+                (
+                    selection.strength as f32,
+                    sceneworks_core::refmod::compose::entry_options(index, selection).unwrap(),
+                )
+            })
+            .collect();
+        let carried: Vec<_> = generation
+            .conditioning
+            .iter()
+            .map(|c| match c {
+                Conditioning::RefModLatent {
+                    strength, options, ..
+                } => (*strength, options.clone()),
+                other => panic!("{name}: unexpected {:?}", other.kind()),
+            })
+            .collect();
+        assert_eq!(
+            carried, kept,
+            "{name}: per-RefMod options pass through unchanged"
+        );
+        let composition = sceneworks_core::refmod::compose::request_composition(
+            request.ref_mod_composition.as_ref(),
+        )
+        .unwrap();
+        let sent = generation
+            .extensions
+            .h3
+            .as_ref()
+            .and_then(|h3| h3.refmods.clone());
+        assert_eq!(
+            sent, composition,
+            "{name}: the composition passes through unchanged"
+        );
+        let packed =
+            gen_core_h3::h3_refmod::request_refmods(&generation.conditioning, sent.as_ref())
+                .unwrap();
+        assert_eq!(
+            packed.len(),
+            case["expect"]["blocks"].as_array().unwrap().len(),
+            "{name}: the engine packs the table's blocks from this request"
+        );
+    }
+}
+
+/// SW-6059: the worker holds no composition state between jobs. Two jobs built back to back —
+/// the first with copies, an axis, a frame curve and a full composition, the second plain — each
+/// carry exactly their own settings.
+#[cfg(native_lane)]
+#[test]
+fn sequential_jobs_inherit_no_ref_mod_settings() {
+    let data = tempfile::tempdir().unwrap();
+    write_shaped_test_ref_mod(data.path(), "refmod_a", [1, 4, 4]);
+    write_shaped_test_ref_mod(data.path(), "refmod_b", [3, 4, 6]);
+    let composed = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({
+            "refModIds": pin_selections(data.path(), &json!([
+                { "id": "refmod_a", "strength": 0.5, "options": { "copies": 3, "axis": { "axis": "mood", "side": "b" } } },
+                { "id": "refmod_b", "options": { "frameCurve": { "type": "perFrame", "values": [0, 0.5, 1] } } }
+            ])),
+            "refModComposition": {
+                "retention": 0.7, "axes": [{ "id": "mood", "value": 0.8 }], "scrambleSeed": 11,
+                "stepCurve": { "direction": "concept_at_end", "shape": "ease", "value": 1 }
+            }
+        }),
+    );
+    let plain = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": pin_selections(data.path(), &json!([{ "id": "refmod_a" }, { "id": "refmod_b" }])) }),
+    );
+    let first = ref_mod_generation_request(data.path(), &composed).unwrap();
+    let second = ref_mod_generation_request(data.path(), &plain).unwrap();
+    let again = ref_mod_generation_request(data.path(), &composed).unwrap();
+    let options = |request: &GenerationRequest| -> Vec<gen_core::refmod::RefModEntryOptions> {
+        request
+            .conditioning
+            .iter()
+            .filter_map(|c| match c {
+                Conditioning::RefModLatent { options, .. } => Some(options.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let composition = |request: &GenerationRequest| {
+        request
+            .extensions
+            .h3
+            .as_ref()
+            .and_then(|h3| h3.refmods.clone())
+    };
+    assert_eq!(options(&first)[0].copies, 3);
+    assert!(composition(&first).is_some());
+    assert_eq!(
+        options(&second),
+        vec![gen_core::refmod::RefModEntryOptions::default(); 2],
+        "the plain job inherits no per-RefMod option"
+    );
+    assert_eq!(
+        composition(&second),
+        None,
+        "the plain job inherits no composition"
+    );
+    assert_eq!(options(&again), options(&first));
+    assert_eq!(composition(&again), composition(&first));
+}
+
+/// SW-6059: a selection pinned to an artifact renders that artifact or nothing — a RefMod whose
+/// file changed since the request was made is refused by id before any model load.
+#[cfg(native_lane)]
+#[test]
+fn a_pinned_ref_mod_artifact_must_match_its_file() {
+    let data = tempfile::tempdir().unwrap();
+    let sha = write_shaped_test_ref_mod(data.path(), "refmod_a", [1, 4, 4]);
+    let pinned = |sha: &str| {
+        minimax_h3_request(
+            "minimax_h3_ref",
+            json!({ "refModIds": [{ "id": "refmod_a", "artifactSha256": sha }] }),
+        )
+    };
+    ref_mod_generation_request(data.path(), &pinned(&sha)).expect("the pinned artifact renders");
+    let stale = "0".repeat(64);
+    let Err(WorkerError::InvalidPayload(message)) =
+        ref_mod_generation_request(data.path(), &pinned(&stale))
+    else {
+        panic!("a changed RefMod file must be refused");
+    };
+    assert!(message.contains("RefMod refmod_a"), "{message}");
+    assert!(message.contains("changed on disk"), "{message}");
+}
+
+/// SW-6059: a composition on a model that takes no RefMods is refused, never dropped.
+#[test]
+fn a_ref_mod_composition_needs_a_ref_mod_model() {
+    let request = VideoRequest::from_payload(
+        json!({
+            "model": "wan2_2_ti2v_5b", "mode": "text_to_video",
+            "refModComposition": { "retention": 0.5 },
+        })
+        .as_object()
+        .unwrap(),
+    );
+    let Err(WorkerError::InvalidPayload(message)) = crate::video_jobs::ref_mod_preflight(&request)
+    else {
+        panic!("a composition without a RefMod model must be refused");
+    };
+    assert!(message.contains("no RefMod composition"), "{message}");
+}
+
+/// SW-6058: the worker never reads a RefMod catalog. It reads exactly the artifact the API pinned
+/// (id + `artifactSha256`): a file that changed since submission is refused as changed, a removed
+/// file as missing, and a selection without a pin (not submitted through the API) is refused —
+/// each by id, before any model load.
+#[cfg(native_lane)]
+#[test]
+fn the_worker_reads_only_the_pinned_artifact() {
+    use crate::video_jobs::minimax_h3::load_minimax_h3_ref_mods;
+    let data = tempfile::tempdir().unwrap();
+    write_test_ref_mod(data.path(), "refmod_s", 1, 0.25);
+    let pinned = pinned_ref_mod(data.path(), "refmod_s", None);
+    let request = minimax_h3_request("minimax_h3_ref", json!({ "refModIds": [pinned] }));
+    load_minimax_h3_ref_mods(data.path(), None, &request).unwrap();
+    // No catalog anywhere: the pin alone authorizes the read.
+    assert!(!data.path().join("config").exists());
+    // Replaced by a different (still valid) RefMod: refused as changed, never silently used.
+    let path = sceneworks_core::refmod::refmod_artifact_path(data.path(), "refmod_s").unwrap();
+    write_test_ref_mod(data.path(), "refmod_other", 1, -0.75);
+    let other = sceneworks_core::refmod::refmod_artifact_path(data.path(), "refmod_other").unwrap();
+    std::fs::copy(&other, &path).unwrap();
+    let Err(WorkerError::InvalidPayload(message)) =
+        load_minimax_h3_ref_mods(data.path(), None, &request)
+    else {
+        panic!("a changed RefMod file must be refused");
+    };
+    assert!(message.contains("changed on disk"), "{message}");
+    assert!(message.contains("Relink"), "{message}");
+    // Removed: missing.
+    std::fs::remove_file(&path).unwrap();
+    let Err(WorkerError::InvalidPayload(message)) =
+        load_minimax_h3_ref_mods(data.path(), None, &request)
+    else {
+        panic!("a removed RefMod file must be refused");
+    };
+    assert!(message.contains("missing its file"), "{message}");
+    // Unpinned: not submitted through the API.
+    let unpinned = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [{ "id": "refmod_other" }] }),
+    );
+    let Err(WorkerError::InvalidPayload(message)) =
+        load_minimax_h3_ref_mods(data.path(), None, &unpinned)
+    else {
+        panic!("an unpinned RefMod must be refused");
+    };
+    assert!(message.contains("no verified artifact digest"), "{message}");
+}
+
+/// SW-6060: a continuation's guide clip is the source clip's LAST `motionAnchorFrames` frames in
+/// order, anchored at frame 0 with the requested trim, carrying the soundtrack over that span; a
+/// source shorter than the guide is refused rather than silently cropped, and an empty soundtrack
+/// is no soundtrack.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_guide_clip_keeps_the_source_tail_in_order() {
+    use crate::video_jobs::minimax_h3::minimax_h3_guide_clip;
+    use sceneworks_core::options::h3_composition::MinimaxH3Continuation;
+    let frame = |index: u8| Image {
+        width: 2,
+        height: 2,
+        pixels: vec![index; 12],
+    };
+    let source: Vec<Image> = (0..30).map(frame).collect();
+    let track = |samples: usize| gen_core::AudioTrack {
+        samples: vec![0.25; samples],
+        sample_rate: 32_000,
+        channels: 2,
+        stems: Vec::new(),
+    };
+    let continuation = MinimaxH3Continuation {
+        anchor_frames: 22,
+        trim_overlap: true,
+    };
+    let Conditioning::GuideClip {
+        frames,
+        audio,
+        frame_idx,
+        trim_overlap,
+    } = minimax_h3_guide_clip(
+        "minimax_h3",
+        "clip",
+        source.clone(),
+        Some(track(64)),
+        continuation,
+    )
+    .unwrap()
+    else {
+        panic!("expected a guide clip");
+    };
+    assert_eq!(frame_idx, 0);
+    assert!(trim_overlap);
+    assert_eq!(
+        frames.iter().map(|f| f.pixels[0]).collect::<Vec<_>>(),
+        (8..30).collect::<Vec<u8>>()
+    );
+    assert_eq!(audio.unwrap().samples.len(), 64);
+    let Conditioning::GuideClip { audio, .. } = minimax_h3_guide_clip(
+        "minimax_h3",
+        "clip",
+        source.clone(),
+        Some(track(0)),
+        continuation,
+    )
+    .unwrap() else {
+        panic!("expected a guide clip");
+    };
+    assert!(audio.is_none(), "an empty soundtrack carries nothing");
+    let message = minimax_h3_guide_clip(
+        "minimax_h3",
+        "clip",
+        source[..10].to_vec(),
+        None,
+        continuation,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(message.contains("fewer than the 22"), "{message}");
+}
+
+/// SW-6060: guide clips are checked with the ENGINE's guide arithmetic before any load — a
+/// malformed anchor index, a guide longer than the clip, an audio-only guide asked to trim, a
+/// soundtrack at the wrong rate and an interior trim are each refused; a well-formed continuation
+/// resolves to a head trim of exactly its guide frames, recorded with its source and soundtrack.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_guides_are_checked_with_the_engine_arithmetic() {
+    use crate::video_jobs::minimax_h3::{
+        minimax_h3_continuation_record, minimax_h3_task, record_minimax_h3_composition,
+        validate_minimax_h3_guides,
+    };
+    let image = || Image {
+        width: 4,
+        height: 4,
+        pixels: vec![5; 48],
+    };
+    let track = |rate: u32| gen_core::AudioTrack {
+        samples: vec![0.0; 6400],
+        sample_rate: rate,
+        channels: 2,
+        stems: Vec::new(),
+    };
+    let guide = |frames: usize, audio: Option<gen_core::AudioTrack>, idx: i32, trim: bool| {
+        vec![Conditioning::GuideClip {
+            frames: (0..frames).map(|_| image()).collect(),
+            audio,
+            frame_idx: idx,
+            trim_overlap: trim,
+        }]
+    };
+    for (conditioning, needle) in [
+        (guide(1, None, 200, false), "outside the clip"),
+        (guide(22, None, -500, false), "does not fit"),
+        (guide(141, None, 0, true), "does not fit"),
+        (guide(0, Some(track(32_000)), 0, true), "audio-only guide"),
+        (guide(22, Some(track(44_100)), 0, false), "no resampler"),
+        (guide(22, None, 40, true), "lies inside the clip"),
+    ] {
+        let message = validate_minimax_h3_guides(&conditioning, 124).unwrap_err();
+        assert!(message.contains(needle), "{needle}: {message}");
+    }
+    let continuation = guide(22, Some(track(32_000)), 0, true);
+    let trim = validate_minimax_h3_guides(&continuation, 124).unwrap();
+    assert_eq!((trim.head, trim.tail), (22, 0));
+
+    let request = minimax_h3_request(
+        "minimax_h3",
+        json!({ "mode": "extend_clip", "sourceClipAssetId": "clip_7" }),
+    );
+    let record = minimax_h3_continuation_record(&request, &continuation, 124)
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.source_clip_asset_id, "clip_7");
+    assert_eq!(record.guide_frames, 22);
+    assert!(record.soundtrack);
+    assert_eq!(record.trimmed_head_frames, 22);
+    let resolution =
+        minimax_h3_task(&continuation, None, Some(gen_core::H3Checkpoint::Base)).unwrap();
+    let mut raw = json!({});
+    record_minimax_h3_composition(&mut raw, &resolution, Some(&record));
+    assert_eq!(raw["minimaxH3Checkpoint"], json!("base"));
+    assert_eq!(raw["minimaxH3CheckpointExplicit"], json!(true));
+    assert_eq!(raw["minimaxH3GuideClips"], json!(1));
+    assert_eq!(
+        raw["minimaxH3Continuation"],
+        json!({
+            "sourceClipAssetId": "clip_7",
+            "guideFrames": 22,
+            "soundtrack": true,
+            "trimOverlap": true,
+            "trimmedHeadFrames": 22,
+            "trimmedTailFrames": 0,
+        })
+    );
+    assert!(minimax_h3_continuation_record(&request, &[], 124)
+        .unwrap()
+        .is_none());
+}
+
+/// SW-6060 review: the stream-copy `framecrc` reader finds where the PICTURE ends from packet
+/// timestamps (B-frame order, missing durations), and refuses a listing with no usable timestamp.
+#[cfg(native_lane)]
+#[test]
+fn minimax_h3_video_end_is_read_from_the_video_packets() {
+    use crate::video_jobs::minimax_h3::minimax_h3_video_end_seconds;
+    let listing = "#format: frame checksums\n#version: 2\n#tb 0: 1/24\n#media_type 0: video\n\
+                   0, 0, 0, 1, 10, 0x1\n0, 1, 2, 1, 10, 0x2\n0, 2, 1, 1, 10, 0x3\n";
+    assert!((minimax_h3_video_end_seconds(listing).unwrap() - 3.0 / 24.0).abs() < 1e-9);
+    // Matroska writes no packet durations: the median timestamp spacing stands in.
+    let no_durations =
+        "#tb 0: 1/1000\n0, 0, 0, 0, 1, 0x1\n0, 40, 40, 0, 1, 0x1\n0, 80, 80, 0, 1, 0x1\n";
+    assert!((minimax_h3_video_end_seconds(no_durations).unwrap() - 0.12).abs() < 1e-9);
+    assert_eq!(minimax_h3_video_end_seconds("#tb 0: 1/24\n"), None);
+    assert_eq!(minimax_h3_video_end_seconds("0, 0, 0, 1, 1, 0x1\n"), None);
+}
+
+/// Build a test clip with ffmpeg: video frame `n` carries luma `16 + 2n` (lossless FFV1, so the
+/// decoded grey level IS the source frame index) and the optional soundtrack is a PCM ramp whose
+/// value is `t / 20` (so a decoded sample IS the source time it came from).
+#[cfg(native_lane)]
+fn write_indexed_clip(
+    path: &Path,
+    rate: &str,
+    frames: u32,
+    setpts: Option<&str>,
+    audio_seconds: Option<&str>,
+    streamed: bool,
+) {
+    // `trim` rather than `-frames:v`: the frame limit ends the WHOLE output, cutting the
+    // soundtrack short of the picture.
+    let mut filter = format!("trim=end_frame={frames},geq=lum='16+2*N':cb=128:cr=128");
+    if let Some(setpts) = setpts {
+        filter.push_str(&format!(",setpts='{setpts}'"));
+    }
+    let mut args: Vec<String> = vec![
+        "-nostdin".into(),
+        "-y".into(),
+        "-v".into(),
+        "error".into(),
+        "-f".into(),
+        "lavfi".into(),
+        "-i".into(),
+        format!("nullsrc=s=64x48:r={rate}"),
+    ];
+    if let Some(seconds) = audio_seconds {
+        args.extend([
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            format!("aevalsrc=t/20|t/20:s=32000:d={seconds}"),
+        ]);
+    }
+    args.extend([
+        "-map".into(),
+        "0:v:0".into(),
+        "-vf".into(),
+        filter,
+        "-c:v".into(),
+        "ffv1".into(),
+    ]);
+    if setpts.is_some() {
+        args.extend(["-fps_mode".into(), "passthrough".into()]);
+    }
+    if audio_seconds.is_some() {
+        args.extend([
+            "-map".into(),
+            "1:a:0".into(),
+            "-c:a".into(),
+            "pcm_s16le".into(),
+        ]);
+    }
+    let mut command = std::process::Command::new("ffmpeg");
+    if streamed {
+        // Written to a pipe: the Matroska muxer cannot seek back, so the file has no Duration
+        // element and no Cues — the "imported container without a duration" shape.
+        args.extend(["-f".into(), "matroska".into(), "pipe:1".into()]);
+        command.stdout(std::fs::File::create(path).expect("clip file"));
+    } else {
+        args.push(path.display().to_string());
+    }
+    let status = command.args(&args).status().expect("ffmpeg runs");
+    assert!(
+        status.success(),
+        "ffmpeg could not build {}: {args:?}",
+        path.display()
+    );
+}
+
+/// The source frame index a decoded guide frame shows (see [`write_indexed_clip`]).
+#[cfg(native_lane)]
+fn indexed_frame(image: &Image) -> i64 {
+    // Limited-range luma `16 + 2n` decodes to full-range RGB `2n · 255/219`.
+    (f64::from(image.pixels[0]) / (2.0 * 255.0 / 219.0)).round() as i64
+}
+
+/// SW-6060 review (real ffmpeg): the continuation guide is the clip's LAST `anchor` frames in order
+/// and exactly `anchor / 24 · 32000` samples per channel of 32 kHz stereo audio covering the same
+/// time as those frames — for 24 fps CFR, NTSC 30000/1001, VFR, a clip of exactly `anchor` frames,
+/// a streamed Matroska with no duration, and a clip whose audio outlasts its video; a clip shorter
+/// than the guide is refused. Skips without ffmpeg unless `SCENEWORKS_REQUIRE_FFMPEG` is set.
+#[cfg(native_lane)]
+#[tokio::test]
+async fn minimax_h3_continuation_guide_is_the_clip_tail_with_its_aligned_soundtrack() {
+    use crate::video_jobs::minimax_h3::{
+        minimax_h3_decode_guide_clip, minimax_h3_guide_audio_samples,
+    };
+    use sceneworks_core::options::h3_composition::MinimaxH3Continuation;
+    if !ffmpeg_reachable() {
+        eprintln!(
+            "skipping minimax_h3_continuation_guide_is_the_clip_tail_with_its_aligned_soundtrack: \
+             ffmpeg not found"
+        );
+        return;
+    }
+    let data_dir = tempfile::tempdir().expect("temp dir creates");
+    let mut settings = Settings::for_test(data_dir.path().to_path_buf());
+    settings.api_url = crate::tests::spawn_no_user_cancel_capture_stub().await.0;
+    let api = ApiClient::new(&settings);
+    let job = reference_audio_job_snapshot("job-sw6060-guide");
+    let clips = tempfile::tempdir().expect("clip dir");
+
+    const ANCHOR: u32 = 22;
+    let continuation = MinimaxH3Continuation {
+        anchor_frames: ANCHOR,
+        trim_overlap: true,
+    };
+    struct Case {
+        name: &'static str,
+        rate: &'static str,
+        frames: u32,
+        setpts: Option<&'static str>,
+        audio_seconds: &'static str,
+        streamed: bool,
+        frame_time: fn(i64) -> f64,
+        video_end: f64,
+        // How exactly the end of the picture is known: one 1/12 s frame for VFR, whose last frame
+        // has no recorded length.
+        tolerance: f64,
+        exact_tail: Option<std::ops::Range<i64>>,
+    }
+    let cases = [
+        Case {
+            name: "24 fps CFR",
+            rate: "24",
+            frames: 72,
+            setpts: None,
+            audio_seconds: "3",
+            streamed: false,
+            frame_time: |n| n as f64 / 24.0,
+            video_end: 3.0,
+            tolerance: 0.01,
+            exact_tail: Some(50..72),
+        },
+        Case {
+            name: "NTSC 30000/1001",
+            rate: "30000/1001",
+            frames: 90,
+            setpts: None,
+            audio_seconds: "3.1",
+            streamed: false,
+            frame_time: |n| n as f64 * 1001.0 / 30000.0,
+            video_end: 90.0 * 1001.0 / 30000.0,
+            tolerance: 0.01,
+            exact_tail: None,
+        },
+        Case {
+            name: "VFR (40 frames at 24 fps, then 20 at 12 fps)",
+            rate: "24",
+            frames: 60,
+            setpts: Some("(if(lt(N,40),N/24,40/24+(N-40)/12))/TB"),
+            audio_seconds: "4",
+            streamed: false,
+            frame_time: |n| {
+                if n < 40 {
+                    n as f64 / 24.0
+                } else {
+                    40.0 / 24.0 + (n - 40) as f64 / 12.0
+                }
+            },
+            video_end: 40.0 / 24.0 + 20.0 / 12.0,
+            tolerance: 1.0 / 12.0,
+            exact_tail: None,
+        },
+        Case {
+            name: "exactly the guide's frames",
+            rate: "24",
+            frames: 22,
+            setpts: None,
+            audio_seconds: "0.92",
+            streamed: false,
+            frame_time: |n| n as f64 / 24.0,
+            video_end: 22.0 / 24.0,
+            tolerance: 0.01,
+            exact_tail: Some(0..22),
+        },
+        Case {
+            name: "streamed Matroska without a duration",
+            rate: "24",
+            frames: 72,
+            setpts: None,
+            audio_seconds: "3",
+            streamed: true,
+            frame_time: |n| n as f64 / 24.0,
+            video_end: 3.0,
+            tolerance: 0.01,
+            exact_tail: Some(50..72),
+        },
+        Case {
+            name: "audio outlasts video",
+            rate: "24",
+            frames: 48,
+            setpts: None,
+            audio_seconds: "5",
+            streamed: false,
+            frame_time: |n| n as f64 / 24.0,
+            video_end: 2.0,
+            tolerance: 0.01,
+            exact_tail: Some(26..48),
+        },
+    ];
+    for (index, case) in cases.iter().enumerate() {
+        let path = clips.path().join(format!("case-{index}.mkv"));
+        write_indexed_clip(
+            &path,
+            case.rate,
+            case.frames,
+            case.setpts,
+            Some(case.audio_seconds),
+            case.streamed,
+        );
+        let work = tempfile::tempdir().expect("work dir");
+        let guide = minimax_h3_decode_guide_clip(
+            &api,
+            &settings,
+            &job,
+            "minimax_h3",
+            "clip",
+            &path,
+            work.path(),
+            continuation,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{}: {error}", case.name));
+        let Conditioning::GuideClip {
+            frames,
+            audio,
+            frame_idx,
+            trim_overlap,
+        } = guide
+        else {
+            panic!("{}: expected a guide clip", case.name);
+        };
+        assert_eq!((frame_idx, trim_overlap), (0, true), "{}", case.name);
+        assert_eq!(frames.len(), ANCHOR as usize, "{}", case.name);
+        let indices: Vec<i64> = frames.iter().map(indexed_frame).collect();
+        assert!(
+            indices.windows(2).all(|w| w[0] <= w[1]),
+            "{}: guide frames must keep source order: {indices:?}",
+            case.name
+        );
+        assert_eq!(
+            *indices.last().unwrap(),
+            i64::from(case.frames) - 1,
+            "{}: the guide must end on the clip's last frame: {indices:?}",
+            case.name
+        );
+        if let Some(tail) = case.exact_tail.clone() {
+            assert_eq!(indices, tail.collect::<Vec<i64>>(), "{}", case.name);
+        }
+        let audio =
+            audio.unwrap_or_else(|| panic!("{}: the soundtrack must ride along", case.name));
+        assert_eq!(
+            (audio.sample_rate, audio.channels),
+            (32_000, 2),
+            "{}",
+            case.name
+        );
+        assert_eq!(
+            (audio.samples.len() / 2) as u64,
+            minimax_h3_guide_audio_samples(ANCHOR),
+            "{}: exactly the guide's span at 32 kHz",
+            case.name
+        );
+        // A ramp sample IS the source time it came from: the soundtrack must start where the
+        // guide's picture starts and end where the clip's picture ends — never in audio that
+        // outlasts the video.
+        let audio_start = f64::from(audio.samples[0]) * 20.0;
+        let expected_start = case.video_end - f64::from(ANCHOR) / 24.0;
+        assert!(
+            (audio_start - expected_start).abs() <= case.tolerance,
+            "{}: soundtrack starts at {audio_start}, the guide's picture at {expected_start}",
+            case.name
+        );
+        let first_frame_time = (case.frame_time)(indices[0]);
+        assert!(
+            (audio_start - first_frame_time).abs() <= 1.0 / 24.0 + case.tolerance,
+            "{}: soundtrack at {audio_start} vs the first guide frame at {first_frame_time}",
+            case.name
+        );
+        let audio_end = f64::from(audio.samples[audio.samples.len() - 1]) * 20.0;
+        assert!(
+            (audio_end - case.video_end).abs() <= case.tolerance,
+            "{}: soundtrack ends at {audio_end}, the picture at {}",
+            case.name,
+            case.video_end
+        );
+    }
+
+    // Shorter than the guide: refused, never cropped to a shorter guide.
+    let short = clips.path().join("short.mkv");
+    write_indexed_clip(&short, "24", 12, None, None, false);
+    let work = tempfile::tempdir().expect("work dir");
+    let error = minimax_h3_decode_guide_clip(
+        &api,
+        &settings,
+        &job,
+        "minimax_h3",
+        "short_clip",
+        &short,
+        work.path(),
+        continuation,
+    )
+    .await
+    .expect_err("a clip shorter than the guide is refused");
+    assert!(error.to_string().contains("fewer than the 22"), "{error}");
+}
+
+/// SW-6060 review: a continuation resolved from a project clip is refused when the clip's aspect
+/// does not match the render canvas (the engine would cover-crop the guide and reframe the seam),
+/// and resolved when it does. Real ffmpeg; skips without it unless `SCENEWORKS_REQUIRE_FFMPEG`.
+#[cfg(native_lane)]
+#[tokio::test]
+async fn minimax_h3_continuation_refuses_a_clip_whose_aspect_does_not_match_the_canvas() {
+    use crate::video_jobs::minimax_h3::resolve_minimax_h3_continuation;
+    if !ffmpeg_reachable() {
+        eprintln!(
+            "skipping minimax_h3_continuation_refuses_a_clip_whose_aspect_does_not_match_the_canvas: \
+             ffmpeg not found"
+        );
+        return;
+    }
+    let data_dir = tempfile::tempdir().expect("temp dir creates");
+    let mut settings = Settings::for_test(data_dir.path().to_path_buf());
+    settings.api_url = crate::tests::spawn_no_user_cancel_capture_stub().await.0;
+    let api = ApiClient::new(&settings);
+    let job = reference_audio_job_snapshot("job-sw6060-aspect");
+    let store = ProjectStore::new(settings.data_dir.clone(), "worker");
+    let project = store.create_project("sw6060").expect("project creates");
+    let project_path = PathBuf::from(&project.path);
+    let media_rel = "assets/videos/source.mkv";
+    std::fs::create_dir_all(project_path.join("assets/videos")).expect("video dir");
+    // 64x48: a 4:3 clip.
+    write_indexed_clip(
+        &project_path.join(media_rel),
+        "24",
+        48,
+        None,
+        Some("2"),
+        false,
+    );
+    store
+        .persist_generated_asset(
+            &project.id,
+            "job-sw6060-aspect",
+            "genset-sw6060",
+            &json!({
+                "type": "video", "assetId": "source_clip", "mediaPath": media_rel,
+                "mimeType": "video/x-matroska", "displayName": "source.mkv",
+                "createdAt": "2026-12-01T00:00:00Z",
+            }),
+        )
+        .expect("clip asset persists");
+    let continuation = |width: u32, height: u32| {
+        request(json!({
+            "projectId": project.id, "model": "minimax_h3", "mode": "extend_clip",
+            "prompt": "onward", "sourceClipAssetId": "source_clip",
+            "width": width, "height": height, "duration": 5.1667, "fps": 24
+        }))
+    };
+    let landscape = continuation(1344, 768);
+    let error = resolve_minimax_h3_continuation(&api, &settings, &job, &landscape, &project_path)
+        .await
+        .expect_err("a 4:3 clip on a 1.75:1 canvas is refused");
+    assert!(error.to_string().contains("reframe at the seam"), "{error}");
+    let four_three = continuation(1024, 768);
+    let guide = resolve_minimax_h3_continuation(&api, &settings, &job, &four_three, &project_path)
+        .await
+        .expect("a 4:3 clip on a 4:3 canvas resolves")
+        .expect("a continuation carries a guide");
+    assert!(matches!(guide, Conditioning::GuideClip { ref frames, .. } if frames.len() == 22));
+}
+
+/// The worker loads RefMods from the imported request and sends them to its declared checkpoint.
+#[cfg(native_lane)]
+#[test]
+fn imported_minimax_h3_partitions_resolve_ref_mod_conditioning() {
+    use crate::video_jobs::minimax_h3::{
+        imported_minimax_h3_partition_request, load_minimax_h3_ref_mods,
+        minimax_h3_catalog_checkpoint, minimax_h3_ref_mod_composition, minimax_h3_task,
+        minimax_h3_task_name, minimax_h3_validate_imported_partition,
+    };
+    let zero_only = minimax_h3_request(
+        "minimax_h3_ref",
+        json!({ "refModIds": [{ "id": "refmod_a", "strength": 0 }] }),
+    );
+    let message = minimax_h3_validate_imported_partition(&zero_only)
+        .expect_err("a zero-strength-only set is no reference for an imported Ref2VA checkpoint")
+        .to_string();
+    assert!(
+        message.contains("needs at least one reference"),
+        "{message}"
+    );
+
+    let data = tempfile::tempdir().unwrap();
+    let latent = write_test_ref_mod(data.path(), "refmod_a", 1, 0.5);
+    let pin = pinned_ref_mod(data.path(), "refmod_a", Some(0.5));
+    for (partition, base, mode, checkpoint, task) in [
+        (
+            "fl2va",
+            "minimax_h3",
+            "text_to_video",
+            gen_core::H3Checkpoint::Base,
+            "t2va",
+        ),
+        (
+            "ref2va",
+            "minimax_h3_ref",
+            "reference_to_video",
+            gen_core::H3Checkpoint::Reference,
+            "ref2va",
+        ),
+        (
+            "hybrid",
+            "minimax_h3",
+            "text_to_video",
+            gen_core::H3Checkpoint::Base,
+            "t2va",
+        ),
+        (
+            "hybrid",
+            "minimax_h3",
+            "reference_to_video",
+            gen_core::H3Checkpoint::Reference,
+            "ref2va",
+        ),
+    ] {
+        let mut request = minimax_h3_request(
+            "imported_h3",
+            json!({
+                "mode": mode, "refModIds": [pin], "refModComposition": {"retention": 0.7}
+            }),
+        );
+        request.model_manifest_entry = json!({"baseModel":base,"minimaxH3Partition":partition})
+            .as_object()
+            .unwrap()
+            .clone();
+        sceneworks_core::minimax_h3_import::apply_minimax_h3_studio_surface_defaults(
+            &mut request.model_manifest_entry,
+        );
+        crate::video_jobs::ref_mod_preflight(&request).unwrap();
+        let semantics = imported_minimax_h3_partition_request(&request).unwrap();
+        minimax_h3_validate_imported_partition(&semantics).unwrap();
+        let conditioning = load_minimax_h3_ref_mods(data.path(), None, &semantics).unwrap();
+        assert!(
+            matches!(&conditioning[..], [Conditioning::RefModLatent { latent: actual, .. }] if actual == &latent)
+        );
+        let composition = minimax_h3_ref_mod_composition(&semantics).unwrap().unwrap();
+        assert_eq!(composition.retention, 0.7);
+        let resolution = minimax_h3_task(
+            &conditioning,
+            Some(&composition),
+            minimax_h3_catalog_checkpoint(&semantics.model),
+        )
+        .unwrap();
+        assert_eq!(resolution.checkpoint, checkpoint);
+        assert_eq!(minimax_h3_task_name(resolution.task), task);
+        assert!(resolution.is_composed());
+        assert_eq!(request.model, "imported_h3");
+    }
+}
+
+#[cfg(native_lane)]
+#[test]
+fn sw_7444_video_request_forwards_step_cache_only_on_opt_in_and_surfaces_telemetry() {
+    use crate::video_jobs::wan::{
+        apply_video_admission_outcome, run_loaded_video_generation, take_video_request,
+        VideoGenInput,
+    };
+    use std::sync::Mutex;
+
+    let cancel = CancelFlag::new();
+
+    // 1. Default VideoGenInput leaves step_cache == None; applying full optimized memory admission
+    //    MUST NEVER auto-enable step_cache (E11 invariant).
+    let mut default_input = VideoGenInput {
+        engine_id: "wan_2_2_ti2v_5b",
+        prompt: "waves crashing".into(),
+        width: 832,
+        height: 480,
+        frames: 25,
+        fps: 24,
+        ..Default::default()
+    };
+    let mut default_req = take_video_request(&mut default_input, &cancel);
+    assert_eq!(default_req.step_cache, None);
+    let optimized_outcome = crate::video_admission::VideoAdmissionOutcome {
+        memory: Some(gen_core::GenerationMemory {
+            stage_residency: true,
+            tile_vae_decode: true,
+            chunk_attention: true,
+            stream_transformer_blocks: true,
+            ..Default::default()
+        }),
+        context: None,
+        refusal: None,
+        memory_warning: None,
+        memory_refusal: None,
+    };
+    apply_video_admission_outcome(&mut default_req, optimized_outcome).unwrap();
+    assert_eq!(
+        default_req.step_cache, None,
+        "video admission optimized composition must never auto-enable step_cache"
+    );
+
+    // 2. Explicit opt-in forwards Some(StepCacheConfig) through run_loaded_video_generation and
+    //    captures GenerationReport::step_cache onto DecodedVideo::step_cache and rawAdapterSettings.
+    struct StepCacheVideoProbe {
+        seen: Mutex<Vec<Option<gen_core::StepCacheConfig>>>,
+        reply: gen_core::StepCacheTelemetry,
+    }
+    impl Generator for StepCacheVideoProbe {
+        fn descriptor(&self) -> &gen_core::ModelDescriptor {
+            static DESC: std::sync::OnceLock<gen_core::ModelDescriptor> =
+                std::sync::OnceLock::new();
+            DESC.get_or_init(|| gen_core::ModelDescriptor {
+                id: "wan_2_2_ti2v_5b",
+                family: "wan",
+                backend: "mlx",
+                modality: gen_core::Modality::Video,
+                capabilities: gen_core::Capabilities {
+                    min_size: 256,
+                    max_size: 1280,
+                    max_count: 1,
+                    supports_guidance: true,
+                    ..Default::default()
+                },
+                encoder_contract: None,
+                denoiser_output_latent_space: None,
+                required_components: &[],
+                control_kinds: None,
+            })
+        }
+        fn validate(&self, _req: &GenerationRequest) -> gen_core::Result<()> {
+            Ok(())
+        }
+        fn generate(
+            &self,
+            req: &GenerationRequest,
+            _on_progress: &mut dyn FnMut(Progress),
+        ) -> gen_core::Result<GenerationOutput> {
+            self.seen.lock().unwrap().push(req.step_cache);
+            Ok(GenerationOutput::Video {
+                frames: vec![Image {
+                    width: 16,
+                    height: 16,
+                    pixels: vec![0u8; 16 * 16 * 3],
+                }],
+                fps: req.fps.unwrap_or(24),
+                audio: None,
+            })
+        }
+        fn generate_with_report(
+            &self,
+            req: &GenerationRequest,
+            on_progress: &mut dyn FnMut(Progress),
+        ) -> gen_core::Result<gen_core::GenerationReport> {
+            let output = self.generate(req, on_progress)?;
+            let mut report = gen_core::GenerationReport::from_output(output);
+            report.step_cache = Some(self.reply);
+            Ok(report)
+        }
+    }
+
+    let cfg = gen_core::StepCacheConfig::first_block_cache(0.12);
+    let telemetry = gen_core::StepCacheTelemetry {
+        strategy: gen_core::StepCacheStrategy::FirstBlockCache,
+        threshold: 0.12,
+        skipped_steps: 12,
+        evaluated_steps: 18,
+    };
+    let probe = StepCacheVideoProbe {
+        seen: Mutex::new(Vec::new()),
+        reply: telemetry,
+    };
+    let opt_in_input = VideoGenInput {
+        engine_id: "wan_2_2_ti2v_5b",
+        prompt: "waves crashing".into(),
+        width: 832,
+        height: 480,
+        frames: 25,
+        fps: 24,
+        step_cache: Some(cfg),
+        ..Default::default()
+    };
+    let mut noop = |_p: Progress| {};
+    let decoded = run_loaded_video_generation(&probe, opt_in_input, &cancel, &mut noop).unwrap();
+    assert_eq!(*probe.seen.lock().unwrap(), vec![Some(cfg)]);
+    assert_eq!(decoded.step_cache, Some(telemetry));
+
+    // Verify record_step_cache_outcome scrubs forged client receipt keys and records real telemetry.
+    let forged = json!({
+        "stepCacheExecutionReport": { "forged": true },
+        "step_cache_execution_report": { "forged": true },
+        "steps": 30
+    });
+    let scrubbed = record_step_cache_outcome(forged.clone(), None);
+    assert!(scrubbed.get("stepCacheExecutionReport").is_none());
+    assert!(scrubbed.get("step_cache_execution_report").is_none());
+
+    let recorded = record_step_cache_outcome(forged, decoded.step_cache.as_ref());
+    assert_eq!(
+        recorded.get("stepCacheExecutionReport"),
+        Some(&json!({
+            "strategy": "first_block_cache",
+            "threshold": 0.12,
+            "skippedSteps": 12,
+            "evaluatedSteps": 18
+        }))
+    );
+}
+
+#[test]
+fn video_workflow_metadata_scrubs_forged_step_cache_report_and_attaches_worker_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let config_dir = dir.path().join("config");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let mut settings = Settings::from_env();
+    settings.config_dir = config_dir;
+
+    let payload = json!({
+        "projectId": "p",
+        "mode": "text_to_video",
+        "model": "wan_2_2",
+        "prompt": "ocean waves",
+        "width": 832,
+        "height": 480,
+        "duration": 2.0,
+        "fps": 24,
+        "advanced": {
+            "stepCache": { "enabled": true, "strategy": "first_block_cache", "threshold": 0.12 },
+            "stepCacheExecutionReport": {
+                "strategy": "first_block_cache",
+                "threshold": 0.12,
+                "skippedSteps": 99,
+                "evaluatedSteps": 1
+            }
+        }
+    })
+    .as_object()
+    .cloned()
+    .unwrap();
+    let request = VideoRequest::from_resolved(&payload, &payload).expect("valid video request");
+    let job: JobSnapshot = serde_json::from_value(json!({
+        "id": "job-1",
+        "type": "video_generate",
+        "status": "running",
+        "projectId": "p",
+        "projectName": null,
+        "payload": payload,
+        "result": {},
+        "requestedGpu": "auto",
+        "assignedGpu": null,
+        "workerId": "test-worker",
+        "progress": 0.0,
+        "stage": "running",
+        "message": "running",
+        "error": null,
+        "etaSeconds": null,
+        "elapsedSeconds": null,
+        "attempts": 1,
+        "sourceJobId": null,
+        "duplicateOfJobId": null,
+        "cancelRequested": false,
+        "createdAt": "2026-12-07T00:00:00Z",
+        "startedAt": "2026-12-07T00:00:00Z",
+        "completedAt": null,
+        "updatedAt": "2026-12-07T00:00:00Z",
+        "backend": null
+    }))
+    .expect("valid JobSnapshot");
+    let plan = VideoPlan {
+        request: request.clone(),
+        genset_id: "gs-1".to_owned(),
+        asset_id: "asset-1".to_owned(),
+        created_at: "2026-12-07T00:00:00Z".to_owned(),
+        family: "wan-video".to_owned(),
+        media_rel: "assets/videos/gs-1/clip.mp4".to_owned(),
+        media_path: dir.path().join("clip.mp4"),
+    };
+
+    // 1. When step caching did not run (no fresh report in raw_settings), forged client receipt
+    //    is scrubbed out of the embedded workflow metadata.
+    let meta_no_cache = dir.path().join("no_cache.ffmeta");
+    assert!(video_workflow_metadata(
+        &settings,
+        &job,
+        &request,
+        &plan,
+        7,
+        Some(&JsonObject::new()),
+        &meta_no_cache,
+    ));
+    let content_no_cache = std::fs::read_to_string(&meta_no_cache).unwrap();
+    assert!(
+        !content_no_cache.contains("stepCacheExecutionReport"),
+        "forged receipt must not leak into ffmetadata: {content_no_cache}"
+    );
+    assert!(
+        content_no_cache.contains("stepCache"),
+        "authored stepCache must be preserved: {content_no_cache}"
+    );
+
+    // 2. When step caching ran, only the fresh worker report is embedded.
+    let meta_with_cache = dir.path().join("with_cache.ffmeta");
+    let worker_raw = json!({
+        "stepCacheExecutionReport": {
+            "strategy": "first_block_cache",
+            "threshold": 0.12,
+            "skippedSteps": 10,
+            "evaluatedSteps": 20
+        }
+    })
+    .as_object()
+    .cloned()
+    .unwrap();
+    assert!(video_workflow_metadata(
+        &settings,
+        &job,
+        &request,
+        &plan,
+        7,
+        Some(&worker_raw),
+        &meta_with_cache,
+    ));
+    let content_with_cache = std::fs::read_to_string(&meta_with_cache).unwrap();
+    assert!(
+        content_with_cache.contains("stepCacheExecutionReport")
+            && content_with_cache.contains("\"skippedSteps\":10")
+            && !content_with_cache.contains("\"skippedSteps\":99"),
+        "expected fresh worker receipt (skippedSteps=10), got: {content_with_cache}"
+    );
 }

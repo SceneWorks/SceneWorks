@@ -34,10 +34,10 @@ on:
         required: true
         type: string
       backend:
-        description: MLX plus CoreML on Mac, or ORT/CUDA on physical GPU1
+        description: Native CV, CPU image analysis, installed acceptance, or a macOS package
         required: true
         type: choice
-        options: [mlx, cuda]
+        options: [mlx, cuda, image-analysis-cpu, image-analysis-precision, image-analysis-arm-kernels, installed, macos-package, macos-installed]
       build_only:
         description: Compile and discover proofs without model execution
         required: true
@@ -48,6 +48,30 @@ on:
         required: true
         type: boolean
         default: false
+      analysis_profile:
+        description: Image analysis corpus (applies only to image-analysis-cpu)
+        required: false
+        type: choice
+        options: [pilot, qualification, confirmation, robust-confirmation, regional, fixtures]
+        default: pilot
+      analysis_candidates:
+        description: Original five detectors or the two pinned Community Forensics fine-tunes
+        required: false
+        type: choice
+        options: [original, frontier]
+        default: original
+      analysis_artic_cache_task:
+        description: Optional verified SW-7307 scratch task name for the Art Institute qualification JPEGs
+        required: false
+        type: string
+      installed_inputs:
+        description: Installed acceptance artifact IDs, producer SHAs and digests (scripts/image_analysis/installed.md)
+        required: false
+        type: string
+      fixture_e4:
+        description: Fixture producer only, independently qualified artifact ID:archive SHA-256
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -60,8 +84,8 @@ jobs:
       mac_go: ${{ inputs.mac_go }}
   validate:
     needs: oracle
-    if: ${{ !cancelled() && (needs.oracle.result == 'success' || needs.oracle.result == 'skipped') }}
-    runs-on: ${{ inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
+    if: ${{ (inputs.backend == 'mlx' || inputs.backend == 'cuda') && !cancelled() && (needs.oracle.result == 'success' || needs.oracle.result == 'skipped') }}
+    runs-on: ${{ inputs.backend == 'mlx' && fromJSON('["self-hosted","macOS","ARM64","rw-starvector","real-weights","cv-validation"]') || fromJSON('["self-hosted","Windows","X64","cuda","real-weights"]') }}
     timeout-minutes: 180
     concurrency:
       # Distinct dispatches remain queued; shared physical leases own execution.
@@ -94,7 +118,7 @@ jobs:
         with:
           ref: ${{ inputs.source_sha }}
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       - name: Require native host CPython 3.12 without privileged installation
@@ -113,7 +137,7 @@ jobs:
           require('node:child_process').execFileSync(process.execPath, ['scripts/cv-provision-entry.mjs', 'paths', 'provider'], {stdio: 'inherit'});
       - name: Receive independent CPU oracle artifact
         if: ${{ inputs.backend == 'mlx' && !inputs.build_only }}
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.oracle.outputs.artifact_name }}
           path: ${{ env.CV_ORACLE_ARTIFACT }}
@@ -130,7 +154,7 @@ jobs:
         if: ${{ inputs.backend == 'cuda' }}
         shell: powershell
         run: |
-          node scripts/select-windows-cargo-cache.mjs
+          node scripts/prepare-windows-flash-prebuilt.mjs
           if ($LASTEXITCODE -ne 0) { throw 'CUDA cache selection failed' }
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         if: ${{ inputs.backend == 'mlx' }}
@@ -167,10 +191,10 @@ jobs:
           call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
           if errorlevel 1 exit /b %errorlevel%
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
-          if "%CV_BUILD_ONLY%"=="true" (node scripts/cv-provider-validation.mjs) else (python -I scripts/ci/windows_cuda_execution.py --actor cv-provider-validation --admission-policy strict-idle --budget-minutes 170 --cuda-ordinals 0 --probe-visible 1 -- node scripts/cv-provider-validation.mjs)
+          if "%CV_BUILD_ONLY%"=="true" (node scripts/cv-provider-validation.mjs) else (python -I scripts/ci/windows_cuda_execution.py --actor cv-provider-validation --budget-minutes 170 --cuda-ordinals 0 --probe-visible 1 --require-physical-index 1 -- node scripts/cv-provider-validation.mjs)
       - name: Retain exact paired provenance, model identities, outputs and failures
         if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cv-validation-${{ inputs.backend }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -179,4 +203,905 @@ jobs:
             ${{ runner.temp }}/sceneworks-cuda-execution-${{ github.run_id }}-${{ github.run_attempt }}-cv-provider-validation/
             ${{ runner.temp }}/cv-python-selection-${{ github.run_id }}-${{ github.run_attempt }}.json
           if-no-files-found: error
+          retention-days: 30
+
+  image-analysis-artic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'image-analysis-cpu' && (inputs.analysis_profile == 'qualification' || inputs.analysis_profile == 'confirmation' || inputs.analysis_profile == 'robust-confirmation') }}
+    runs-on: ${{ fromJSON('["self-hosted","macOS","ARM64","nax","cv-validation"]') }}
+    timeout-minutes: 12
+    concurrency:
+      group: cv-qualification-artic-iiif
+      cancel-in-progress: false
+    outputs:
+      artifact_name: ${{ steps.artwork.outputs.artifact_name }}
+    env:
+      ARTIC_CACHE_TASK: ${{ inputs.analysis_artic_cache_task }}
+      ANALYSIS_PROFILE: ${{ inputs.analysis_profile }}
+      REQUESTED_SHA: ${{ inputs.source_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Select native CPython 3.12
+        shell: bash
+        run: bash scripts/select-cv-python.sh
+      - name: Verify and stage the pinned Art Institute images
+        id: artwork
+        shell: bash
+        run: |
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          ARTIC_STAGE="$RUNNER_TEMP/image-analysis-artic-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "ARTIC_STAGE=$ARTIC_STAGE" >> "$GITHUB_ENV"
+          args=()
+          if [[ -n "$ARTIC_CACHE_TASK" ]]; then
+            [[ "$ARTIC_CACHE_TASK" =~ ^sw-f385-aic-[a-zA-Z0-9]{1,64}$ ]]
+            : "${DEV_HOST_ROOT:?The selected cache task requires a configured dev-host root}"
+            cache=$(python -I -B - "$(scutil --get LocalHostName)" <<'PY'
+          import os
+          from pathlib import Path
+          import sys
+
+          root = Path(os.environ['DEV_HOST_ROOT']).resolve(strict=True)
+          for directory in (root / 'hosts' / sys.argv[1] / 't', root / 't'):
+              scratch = directory.resolve()
+              cache = (scratch / os.environ['ARTIC_CACHE_TASK']).resolve()
+              if scratch.is_relative_to(root) and cache.is_relative_to(scratch) and cache.is_dir():
+                  print(cache)
+                  break
+          else:
+              raise SystemExit('Art Institute cache task is missing from runner dev-host scratch')
+          PY
+            )
+            args+=(--artic-cache "$cache")
+          fi
+          python -I -B scripts/image_analysis/corpus.py "$ARTIC_STAGE" \
+            --manifest "scripts/image_analysis/corpus-$ANALYSIS_PROFILE.json" --stage-artic "${args[@]}"
+          echo "artifact_name=image-analysis-artic-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Transfer the pinned CC0 JPEGs to the CPU job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.artwork.outputs.artifact_name }}
+          path: ${{ env.ARTIC_STAGE }}/aic-*.jpg
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Remove the run's staging directory
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          if [[ -n "${ARTIC_STAGE:-}" && -d "$ARTIC_STAGE" ]]; then
+            rm -f -- "$ARTIC_STAGE"/aic-*.jpg
+            rmdir "$ARTIC_STAGE"
+          fi
+
+  image-analysis:
+    permissions:
+      contents: read
+      actions: read
+    needs: image-analysis-artic
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'image-analysis-cpu' && inputs.analysis_profile != 'fixtures' && !cancelled() && (needs.image-analysis-artic.result == 'success' || needs.image-analysis-artic.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      IMAGE_ANALYSIS_CPU_QUALIFICATION: "1"
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+      HF_HUB_OFFLINE: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      PIP_NO_CACHE_DIR: "1"
+      PYTHONUNBUFFERED: "1"
+      ANALYSIS_PROFILE: ${{ inputs.analysis_profile }}
+      ANALYSIS_CANDIDATES: ${{ (inputs.analysis_profile == 'confirmation' || inputs.analysis_profile == 'robust-confirmation') && 'mixture' || inputs.analysis_candidates }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify dispatch revision and prepare empty workspace
+        env:
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+          REQUESTED_INFERENCE_SHA: ${{ inputs.inference_sha }}
+        run: |
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf '%s\n' "ANALYSIS_WORK=$RUNNER_TEMP/image-analysis" \
+            "ANALYSIS_OUTPUT=$RUNNER_TEMP/image-analysis-report" \
+            "ARTIC_STAGE=$RUNNER_TEMP/image-analysis-artic" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/image-analysis-report"
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { lockedInferenceRevision } from './scripts/select-windows-cargo-cache.mjs';
+
+          const inferenceSha = lockedInferenceRevision(readFileSync('Cargo.lock', 'utf8'));
+          if (!/^[0-9a-f]{40}$/.test(inferenceSha) || inferenceSha !== process.env.REQUESTED_INFERENCE_SHA) {
+            throw new Error('Dispatch inference_sha does not match the checked-out SceneWorks pin');
+          }
+          const receipt = {
+            source_sha: process.env.GITHUB_SHA,
+            inference_sha: inferenceSha,
+            profile: process.env.ANALYSIS_PROFILE,
+            candidates: process.env.ANALYSIS_PROFILE === 'regional' ? 'susy-authentilens' : process.env.ANALYSIS_CANDIDATES,
+            platform: process.env.RUNNER_OS,
+            architecture: process.env.RUNNER_ARCH,
+            execution: 'cpu',
+            run_id: process.env.GITHUB_RUN_ID,
+            run_attempt: process.env.GITHUB_RUN_ATTEMPT,
+          };
+          writeFileSync(join(process.env.RUNNER_TEMP, 'image-analysis-report', 'dispatch.json'),
+            `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
+          JS
+      - name: Use hosted CPython 3.12
+        run: |
+          /usr/bin/python3.12 -m venv "$RUNNER_TEMP/global"
+          echo "$RUNNER_TEMP/global/bin" >> "$GITHUB_PATH"
+      - name: Freeze the confirmation scorer from the recorded development run
+        if: ${{ inputs.analysis_profile == 'confirmation' || inputs.analysis_profile == 'robust-confirmation' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="$RUNNER_TEMP/development.zip"
+          gh api repos/SceneWorks/SceneWorks/actions/artifacts/15327656706/zip > "$archive"
+          args=()
+          if [[ "$ANALYSIS_PROFILE" == robust-confirmation ]]; then
+            opened="$RUNNER_TEMP/opened-confirmation.zip"
+            gh api repos/SceneWorks/SceneWorks/actions/artifacts/15328372360/zip > "$opened"
+            args+=(--opened-confirmation "$opened")
+          fi
+          python scripts/image_analysis/confirm.py freeze "$archive" "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT" "${args[@]}"
+          if [[ "$ANALYSIS_PROFILE" == robust-confirmation ]]; then
+            mkdir -p "$ANALYSIS_OUTPUT/development-inputs"
+            cp "$archive" "$ANALYSIS_OUTPUT/development-inputs/qualification-46303821501-1.zip"
+            cp "$opened" "$ANALYSIS_OUTPUT/development-inputs/confirmation-46306367102-1.zip"
+          fi
+      - name: Receive the pinned Art Institute JPEGs
+        if: ${{ inputs.analysis_profile == 'qualification' || inputs.analysis_profile == 'confirmation' || inputs.analysis_profile == 'robust-confirmation' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.image-analysis-artic.outputs.artifact_name }}
+          path: ${{ env.ARTIC_STAGE }}
+      - name: Materialize and verify disjoint corpus
+        if: ${{ inputs.analysis_profile != 'regional' }}
+        run: |
+          python -m pip install Pillow==13.0.0
+          args=()
+          case "$ANALYSIS_PROFILE" in
+            pilot) ;;
+            qualification|confirmation|robust-confirmation) args+=(--manifest "scripts/image_analysis/corpus-$ANALYSIS_PROFILE.json" --artic-cache "$ARTIC_STAGE") ;;
+            *) exit 2 ;;
+          esac
+          python scripts/image_analysis/corpus.py "$ANALYSIS_WORK" "${args[@]}"
+          python scripts/image_analysis/qualify.py preflight "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT" --profile "$ANALYSIS_PROFILE"
+          cp "$ANALYSIS_WORK"/corpus*.json "$ANALYSIS_OUTPUT/"
+      - name: Install global CPU evaluation dependencies
+        if: ${{ !inputs.build_only && inputs.analysis_profile != 'regional' }}
+        run: |
+          case "$ANALYSIS_CANDIDATES" in
+            original)
+              python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.1 torchvision==0.22.1
+              python -m pip install -r scripts/image_analysis/requirements-global.txt ;;
+            frontier|mixture) python -m pip install numpy==1.26.4 onnxruntime==1.26.0 ;;
+            *) exit 2 ;;
+          esac
+      - name: Calibrate and compare eligible whole-image detectors
+        id: global
+        if: ${{ !inputs.build_only && inputs.analysis_profile != 'regional' }}
+        run: |
+          if [[ "$ANALYSIS_PROFILE" == *confirmation ]]; then
+            args=()
+            if [[ "$ANALYSIS_PROFILE" == robust-confirmation ]]; then
+              args+=(--opened-confirmation "$RUNNER_TEMP/opened-confirmation.zip")
+            fi
+            python scripts/image_analysis/confirm.py score "$RUNNER_TEMP/development.zip" "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT" "${args[@]}"
+          else
+            python scripts/image_analysis/qualify.py suite "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT" --profile "$ANALYSIS_PROFILE" --candidates "$ANALYSIS_CANDIDATES"
+          fi
+      - name: Prepare regional CPU environment and known masks
+        id: masks
+        if: ${{ success() && (inputs.analysis_profile == 'regional' || (!inputs.build_only && inputs.analysis_candidates == 'original' && inputs.analysis_profile == 'qualification' && steps.global.outcome == 'success')) }}
+        run: |
+          /usr/bin/python3.12 -m venv --copies "$RUNNER_TEMP/regional"
+          regional="$RUNNER_TEMP/regional/bin/python"
+          "$regional" -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.11.0 torchvision==0.26.0
+          "$regional" -m pip install segmentation-models-pytorch==0.5.0 timm==1.0.26 Pillow==13.0.0 numpy==2.4.3 pyarrow==23.0.1
+          "$regional" scripts/image_analysis/regional_prepare.py "$ANALYSIS_WORK"
+          cp "$ANALYSIS_WORK/regional/cases.json" "$ANALYSIS_OUTPUT/regional-cases.json"
+      - name: Restore measured global scores for the identical regional cohort
+        id: replay
+        if: ${{ inputs.analysis_profile == 'regional' && steps.masks.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="$RUNNER_TEMP/regional-upstream.zip"
+          gh api repos/SceneWorks/SceneWorks/actions/artifacts/15327568721/zip > "$archive"
+          python scripts/image_analysis/regional_replay.py "$archive" "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT"
+          cp "$ANALYSIS_WORK"/regional_global*.json "$ANALYSIS_OUTPUT/"
+      - name: Apply frozen global score to regional test cases
+        id: join
+        if: ${{ inputs.analysis_profile != 'regional' && steps.masks.outcome == 'success' }}
+        run: |
+          python scripts/image_analysis/qualify.py regional-scores "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT"
+          cp "$ANALYSIS_WORK"/regional_global*.json "$ANALYSIS_OUTPUT/"
+      - name: Compare patch scores and trained localization against known masks
+        if: ${{ steps.join.outcome == 'success' || steps.replay.outcome == 'success' }}
+        env:
+          BUILD_ONLY: ${{ inputs.build_only }}
+        run: bash scripts/image_analysis/score_regional.sh "$RUNNER_TEMP/regional" "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT" "$BUILD_ONLY"
+      - name: Check launch targets for the selected detector
+        if: ${{ !cancelled() && steps.global.outcome == 'success' }}
+        run: python scripts/image_analysis/qualify.py gate "$ANALYSIS_WORK" "$ANALYSIS_OUTPUT"
+      - name: Retain scores, thresholds, CPU measurements and exported detector
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-analysis-${{ inputs.analysis_profile }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/image-analysis-report/
+            ${{ runner.temp }}/image-analysis/models/commfor/model.onnx
+            ${{ runner.temp }}/image-analysis/models/commfor/LICENSE
+          if-no-files-found: error
+          retention-days: 30
+
+  installed:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'installed' }}
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON('{"both":["ubuntu-22.04","windows-2022"],"linux":["ubuntu-22.04"],"windows":["windows-2022"]}')[fromJSON(inputs.installed_inputs || '{}').platform || 'both'] }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Require exact same-repository producer artifacts
+        id: sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          INFERENCE_SHA: ${{ inputs.inference_sha }}
+          INSTALLED_INPUTS: ${{ inputs.installed_inputs }}
+        run: node scripts/image_analysis/installed-inputs.mjs metadata
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.e4_id }}
+          run-id: ${{ steps.sources.outputs.e4_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/installed-e4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.fixture_id }}
+          run-id: ${{ steps.sources.outputs.fixture_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/installed-fixture
+      - name: Check independent E4 gate, model identities and fixture bytes
+        run: node scripts/image_analysis/installed-inputs.mjs preflight
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.package_id }}
+          run-id: ${{ steps.sources.outputs.package_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/installed-package
+      - name: Check Ubuntu package and install the host WebKit driver
+        if: runner.os == 'Linux'
+        env:
+          BUILD_ONLY: ${{ inputs.build_only }}
+        run: |
+          shopt -s nullglob
+          packages=("$RUNNER_TEMP"/installed-package/deb/*.deb)
+          [[ ${#packages[@]} == 1 ]]
+          deb="${packages[0]}"
+          [[ "$(dpkg-deb -f "$deb" Architecture)" == amd64 ]]
+          sha256sum "$deb" > "$RUNNER_TEMP/installed-evidence/package.sha256"
+          if [[ "$BUILD_ONLY" == true ]]; then exit 0; fi
+          sudo apt-get update
+          sudo apt-get install -y "$deb" webkit2gtk-driver xvfb xauth libegl1 libegl-mesa0 libgl1-mesa-dri
+          mapfile -t apps < <(dpkg-query -L "$(dpkg-deb -f "$deb" Package)" | awk '/^\/usr\/bin\/[^/]+$/ && !/\/sceneworks-api(-candle)?$/')
+          [[ ${#apps[@]} == 1 && -x "${apps[0]}" ]]
+          echo "INSTALLED_APP=${apps[0]}" >> "$GITHUB_ENV"
+          echo "TAURI_NATIVE_DRIVER=$(command -v WebKitWebDriver)" >> "$GITHUB_ENV"
+      - name: Verify and install the Windows NSIS package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pkg = Join-Path $env:RUNNER_TEMP installed-package
+          $evidence = Join-Path $env:RUNNER_TEMP installed-evidence
+          $files = @(Get-ChildItem -LiteralPath $pkg -File -Filter '*.exe')
+          if ($files.Count -ne 1 -or $files[0].Name -notmatch '^SceneWorks_[\w.+-]+_x64-setup\.exe$') { throw 'Expected one SceneWorks x64 installer' }
+          (Get-FileHash -LiteralPath $files[0].FullName).Hash | Set-Content (Join-Path $evidence package.sha256)
+          $app = & ./apps/desktop/scripts/install-nsis-for-cpu-smoke.ps1 -InstallerDirectory $pkg -EvidenceDirectory $evidence -RequestedInstallDirectory (Join-Path $env:RUNNER_TEMP installed-app)
+          "INSTALLED_APP=$app" >> $env:GITHUB_ENV
+      - name: Probe native Windows accessibility on the installed WebView
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          node scripts/image_analysis/windows-installed/probe.mjs $env:INSTALLED_APP (Join-Path $env:RUNNER_TEMP installed-evidence/windows-native)
+      - name: Install locked official Tauri WebDriver
+        if: ${{ !inputs.build_only && runner.os == 'Linux' }}
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP tauri-tools
+          cargo install tauri-driver --version '=2.1.0' --locked --root $dir
+          if ($LASTEXITCODE -ne 0) { throw 'tauri-driver install failed' }
+          "TAURI_DRIVER=$(Join-Path $dir bin tauri-driver)" >> $env:GITHUB_ENV
+      - name: Stage via Model Manager and exercise the installed Ubuntu app on loopback
+        if: ${{ !inputs.build_only && runner.os == 'Linux' }}
+        run: |
+          script=apps/desktop/scripts/check-installed-image-analysis.mjs
+          fixture="$RUNNER_TEMP/installed-fixture/fixture.json"
+          output="$RUNNER_TEMP/installed-evidence"
+          xvfb-run -a node "$script" "$INSTALLED_APP" "$output/qualified" "$fixture" --stage-detector
+          for mode in qualified missing-detector; do
+            sudo unshare --net bash -ec '
+              ip link set lo up
+              exec runuser -u "$1" -- xvfb-run -a env TAURI_DRIVER="$2" TAURI_NATIVE_DRIVER="$3" "$4" "$5" "$6" "$7" "$8" "$9"
+            ' _ "$(id -un)" "$TAURI_DRIVER" "$TAURI_NATIVE_DRIVER" "$(command -v node)" "$script" "$INSTALLED_APP" "$output/$mode" "$fixture" "--$mode"
+          done
+      - name: Stage via Model Manager and exercise the installed Windows app under egress rules
+        if: ${{ !inputs.build_only && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP installed-fixture/fixture.json
+          $output = Join-Path $env:RUNNER_TEMP installed-evidence
+          $qualified = Join-Path $output qualified
+          node scripts/image_analysis/windows-installed/witness.mjs $env:INSTALLED_APP $qualified $fixture --stage-detector
+          if ($LASTEXITCODE -ne 0) { throw 'Model Manager staging failed' }
+          $stage = Get-Content -Raw -LiteralPath (Join-Path $qualified model-stage.json) | ConvertFrom-Json
+          foreach ($mode in 'qualified','missing-detector') {
+            & ./apps/desktop/scripts/check-installed-image-analysis-windows.ps1 -App $env:INSTALLED_APP -Evidence (Join-Path $output $mode) -Fixture $fixture -WebView2 $stage.processes.webView -Mode "--$mode"
+          }
+      - name: Retain artifact identities, staging and installed evidence
+        if: ${{ always() && steps.sources.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installed-image-analysis-${{ matrix.os }}-${{ inputs.build_only && 'preflight' || 'product' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/installed-evidence/*.json
+            ${{ runner.temp }}/installed-evidence/package.sha256
+            ${{ runner.temp }}/installed-evidence/*/model-stage.json
+            ${{ runner.temp }}/installed-evidence/*/image-analysis.json
+            ${{ runner.temp }}/installed-evidence/*/firewall.json
+            ${{ runner.temp }}/installed-evidence/*/webview-failure.png
+            ${{ runner.temp }}/installed-evidence/*/native-failure.json
+            ${{ runner.temp }}/installed-evidence/*/profile/local/SceneWorks/logs/*.log
+            ${{ runner.temp }}/installed-evidence/windows-native/*.json
+            ${{ runner.temp }}/installed-evidence/windows-native/profile/local/SceneWorks/logs/*.log
+          if-no-files-found: error
+          retention-days: 30
+
+  image-analysis-precision:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && (inputs.backend == 'image-analysis-precision' || inputs.backend == 'image-analysis-arm-kernels') }}
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.backend == 'image-analysis-arm-kernels' && '[{"host":"m1","machine":"arm64","labels":["macos-15"]},{"host":"validation","machine":"arm64","labels":["self-hosted","macOS","ARM64","nax","cv-validation"]}]' || '[{"host":"x86_64","machine":"x86_64","labels":["ubuntu-24.04"]},{"host":"arm64","machine":"arm64","labels":["macos-15"]}]') }}
+    runs-on: ${{ matrix.labels }}
+    concurrency:
+      group: ${{ matrix.host == 'validation' && 'native-image-analysis-macos-console' || format('precision-{0}-{1}', github.run_id, matrix.host) }}
+      cancel-in-progress: false
+    timeout-minutes: 25
+    env:
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+      PYTHONNOUSERSITE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Isolate the CPU diagnostic workspace
+        run: |
+          root="$RUNNER_TEMP/precision-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -m 700 "$root"
+          printf 'PRECISION_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
+      - name: Verify the dispatch pin and authenticate the frozen fixture artifact
+        id: sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          INFERENCE_SHA: ${{ inputs.inference_sha }}
+          INSTALLED_INPUTS: ${{ inputs.installed_inputs }}
+          SOURCE_MODE: ${{ inputs.backend == 'image-analysis-arm-kernels' && 'arm-kernel-metadata' || 'precision-metadata' }}
+          MAC_GO: ${{ inputs.mac_go }}
+        run: |
+          test "$MAC_GO" = false
+          test "$SOURCE_SHA" = "$(git rev-parse HEAD)"
+          node scripts/image_analysis/installed-inputs.mjs "$SOURCE_MODE"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.fixture_id }}
+          run-id: ${{ steps.sources.outputs.fixture_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ env.PRECISION_ROOT }}/precision-fixtures
+      - name: Download the authenticated installed package for the standalone C ABI
+        if: ${{ inputs.backend == 'image-analysis-arm-kernels' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.package_id }}
+          run-id: ${{ steps.sources.outputs.package_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ env.PRECISION_ROOT }}/package
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: ${{ matrix.host != 'validation' }}
+        with:
+          python-version: "3.12"
+      - name: Select native Python on the validation Mac
+        if: ${{ matrix.host == 'validation' }}
+        run: PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" bash scripts/select-cv-python.sh
+      - name: Isolate the Python environment
+        run: |
+          python -m venv "$PRECISION_ROOT/python"
+          echo "$PRECISION_ROOT/python/bin" >> "$GITHUB_PATH"
+      - name: Stage the pinned CPU inputs and check native precision controls
+        env:
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+          TARGET: ${{ matrix.host }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+          if [[ "$TARGET" == validation ]]; then
+            printf 'Validation runner: %s (%s)\n' "$RUNNER_NAME" "$(/usr/sbin/sysctl -n machdep.cpu.brand_string)"
+          elif [[ "$TARGET" == m1 ]]; then
+            [[ "$(/usr/sbin/sysctl -n machdep.cpu.brand_string)" == "Apple M1"* ]]
+          fi
+          python -c 'import os, platform; assert platform.machine() == os.environ["EXPECTED_MACHINE"]'
+          python -m pip install --only-binary=:all: onnxruntime==1.26.0 onnx==1.19.1 numpy==1.26.4 Pillow==13.0.0
+          python -m unittest discover -s scripts/image_analysis -p test_cpu_precision.py
+          cd scripts/image_analysis
+          python - <<'PYTHON'
+          import os
+          from pathlib import Path
+          from cpu_precision import verified_inputs
+          from models import stage
+          root = Path(os.environ["PRECISION_ROOT"])
+          verified_inputs(root / "precision-fixtures")
+          for candidate in ("frontier-2026-08", "detectra-v3"):
+              stage(candidate, root / "precision-models")
+          PYTHON
+      - name: Build the pinned isolated Rust C ABI probe
+        if: ${{ inputs.backend == 'image-analysis-arm-kernels' }}
+        run: |
+          cargo build --locked --manifest-path scripts/image_analysis/arm-kernel-probe/Cargo.toml --target-dir "$PRECISION_ROOT/target"
+      - name: Measure the unchanged graph and precision controls
+        if: ${{ !inputs.build_only }}
+        env:
+          IMAGE_ANALYSIS_CPU_QUALIFICATION: "1"
+          KERNEL_EXPERIMENT: ${{ inputs.backend == 'image-analysis-arm-kernels' }}
+        run: |
+          arguments=()
+          if [[ "$KERNEL_EXPERIMENT" == true ]]; then
+            arguments+=(--package "$PRECISION_ROOT/package/SceneWorks-macos-arm64.zip" --native-probe "$PRECISION_ROOT/target/debug/arm-kernel-probe")
+          fi
+          python scripts/image_analysis/cpu_precision.py "$PRECISION_ROOT/precision-fixtures" \
+            "$PRECISION_ROOT/precision-models/frontier-2026-08/model.onnx" \
+            "$PRECISION_ROOT/precision-models/detectra-v3/model.onnx" "$PRECISION_ROOT/precision-evidence/measurements.json" "${arguments[@]}"
+      - name: Retain CPU precision evidence
+        if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.backend }}-${{ matrix.host }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.PRECISION_ROOT }}/precision-evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+  image-analysis-fixtures:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend == 'image-analysis-cpu' && inputs.analysis_profile == 'fixtures' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    env:
+      IMAGE_ANALYSIS_CPU_QUALIFICATION: "1"
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify fixture producer and qualification identities
+        env:
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+          INFERENCE_SHA: ${{ inputs.inference_sha }}
+          FIXTURE_E4: ${{ inputs.fixture_e4 }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_SHA" = "$REQUESTED_SHA"
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          import { lockedInferenceRevision } from './scripts/select-windows-cargo-cache.mjs';
+          if (lockedInferenceRevision(readFileSync('Cargo.lock', 'utf8')) !== process.env.INFERENCE_SHA) {
+            throw new Error('Fixture producer inference pin mismatch');
+          }
+          JS
+          /usr/bin/python3.12 scripts/image_analysis/fixtures.py acquire "$RUNNER_TEMP/fixture-work" "$RUNNER_TEMP/fixtures"
+      - name: Check the independent E4 gate and exact source bytes
+        run: |
+          /usr/bin/python3.12 -m venv "$RUNNER_TEMP/fixture-env"
+          echo "$RUNNER_TEMP/fixture-env/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/fixture-env/bin/pip" install Pillow==13.0.0
+          "$RUNNER_TEMP/fixture-env/bin/python" scripts/image_analysis/fixtures.py preflight "$RUNNER_TEMP/fixture-work" "$RUNNER_TEMP/fixtures"
+      - name: Produce exact product and native CPU references
+        if: ${{ !inputs.build_only }}
+        run: |
+          python -m pip install numpy==1.26.4 onnxruntime==1.26.0
+          python scripts/image_analysis/fixtures.py produce "$RUNNER_TEMP/fixture-work" "$RUNNER_TEMP/fixtures"
+          sha256sum "$RUNNER_TEMP/fixtures/parity.json"
+      - name: Retain installed acceptance and parity references
+        if: ${{ !inputs.build_only }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installed-image-analysis-fixtures
+          path: ${{ runner.temp }}/fixtures/
+          if-no-files-found: error
+          retention-days: 30
+
+  macos-package:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.backend == 'macos-package' }}
+    # Branch builds run on the validation Mac, which has no release credentials.
+    runs-on: ${{ fromJSON('["self-hosted","macOS","ARM64","nax","cv-validation"]') }}
+    timeout-minutes: 180
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CMAKE_BUILD_PARALLEL_LEVEL: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check architecture, capacity and packaging request
+        env:
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+          BUILD_ONLY: ${{ inputs.build_only }}
+          MAC_GO: ${{ inputs.mac_go }}
+        run: |
+          set -euo pipefail
+          test "$BUILD_ONLY" = true
+          test "$MAC_GO" = false
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -sm)" = 'Darwin arm64'
+          sdkroot="$(xcrun --sdk macosx --show-sdk-path)"
+          test -d "$sdkroot"
+          deployment="$(sed -n 's/^MACOSX_DEPLOYMENT_TARGET *= *"\([0-9.]*\)".*/\1/p' .cargo/config.toml)"
+          test -n "$deployment"
+          xcrun --sdk macosx --show-sdk-version
+          xcrun --find metal
+          # Native dependency staging and the signed archive need local scratch even with a warm Cargo target.
+          free_kib="$(df -Pk "$RUNNER_TEMP" | awk 'END { print $4 }')"
+          if [ "$free_kib" -lt 6291456 ]; then
+            echo "::error::Packaging scratch has less than 6 GiB free."
+            exit 1
+          fi
+          printf '%s\n' "SDKROOT=$sdkroot" "MACOSX_DEPLOYMENT_TARGET=$deployment" \
+            "MAC_PACKAGE_OUTPUT=$RUNNER_TEMP/cv-macos-package-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+      - name: Select or provision arm64 CPython 3.12 for packaging
+        run: |
+          set -euo pipefail
+          # A listener's service PATH can omit Homebrew even when Python is provisioned.
+          for py in "$(command -v python3.12 || true)" /opt/homebrew/bin/python3.12 /usr/local/bin/python3.12; do # dev-host: allow-path existing Homebrew interpreter locations
+            if [[ "$py" == /* && -x "$py" ]] && "$py" -I -B -c 'import platform, sys; sys.exit(not (sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 12) and sys.platform == "darwin" and platform.machine() == "arm64"))'; then
+              PATH="$(dirname "$py"):$PATH" bash scripts/select-cv-python.sh
+              exit 0
+            fi
+          done
+
+          # The immutable archive is relocatable and needs no host installer or shared toolcache.
+          root="$(mktemp -d "$RUNNER_TEMP/cv-package-python.XXXXXX")"
+          archive="$root/python.tar.gz"
+          url='https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-aarch64-apple-darwin-install_only.tar.gz'
+          sha256='431b99a9c2cdd37ad9b06e425be0e520d2dbce0552abe454257abef592fe3634'
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 180 --output "$archive" "$url"
+          printf '%s  %s\n' "$sha256" "$archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$root"
+          rm "$archive"
+          PATH="$root/python/bin:$PATH" bash scripts/select-cv-python.sh
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Verify the locked inference revision and SDK floor
+        env:
+          REQUESTED_INFERENCE_SHA: ${{ inputs.inference_sha }}
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process';
+          import { readFileSync } from 'node:fs';
+          import { lockedInferenceRevision } from './scripts/select-windows-cargo-cache.mjs';
+
+          const inference = lockedInferenceRevision(readFileSync('Cargo.lock', 'utf8'));
+          if (!/^[0-9a-f]{40}$/.test(inference) || inference !== process.env.REQUESTED_INFERENCE_SHA) {
+            throw new Error('Dispatch inference_sha does not match the checked-out SceneWorks pin');
+          }
+          const sdk = execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-version'], { encoding: 'utf8' }).trim();
+          const minimum = JSON.parse(readFileSync('apps/desktop/tauri.conf.json', 'utf8')).bundle.macOS.minimumSystemVersion;
+          function versionNumber(value) {
+            if (!/^\d+\.\d+(?:\.\d+)?$/.test(value)) throw new Error(`Unknown version: ${value}`);
+            const [major, minor, patch = 0] = value.split('.').map(Number);
+            return 10000 * major + 100 * minor + patch;
+          }
+          if (versionNumber(sdk) < versionNumber(minimum)) {
+            throw new Error(`The installed macOS SDK ${sdk} is below the bundle minimum ${minimum}`);
+          }
+          JS
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
+        with:
+          toolchain: "1.98.0"
+      - name: Reuse a warm managed Cargo build slot
+        run: |
+          set -euo pipefail
+          dev_host="${DEV_HOST_BIN:-$HOME/.local/bin/dev-host}" # dev-host: allow-path installed CLI
+          "$dev_host" env --format github --project sceneworks --worktree "$GITHUB_WORKSPACE" \
+            --session "actions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-mac-package" --warm >> "$GITHUB_ENV"
+      - name: Point Tauri sidecar staging at the same Cargo target
+        run: |
+          set -euo pipefail
+          case "${CARGO_TARGET_DIR:?Missing managed Cargo target}" in
+            /*) ;;
+            *) exit 1 ;;
+          esac
+          test -d "$CARGO_TARGET_DIR"
+          free_kib="$(df -Pk "$CARGO_TARGET_DIR" | awk 'END { print $4 }')"
+          if [ "$free_kib" -lt 6291456 ]; then
+            # Keep the shared managed slot intact on a full volume.
+            fallback="$RUNNER_TEMP/cv-macos-cargo-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            mkdir -m 700 "$fallback"
+            mkdir -m 700 "$fallback/tmp"
+            export CARGO_TARGET_DIR="$fallback"
+            printf 'CARGO_TARGET_DIR=%s\nMAC_PACKAGE_FALLBACK_TARGET=%s\n' "$fallback" "$fallback" >> "$GITHUB_ENV"
+            printf 'TMPDIR=%s\n' "$fallback/tmp" >> "$GITHUB_ENV"
+          fi
+          if [ ! -e target ] && [ ! -L target ]; then
+            ln -s "$CARGO_TARGET_DIR" target
+          fi
+          test "$(cd target && pwd -P)" = "$(cd "$CARGO_TARGET_DIR" && pwd -P)"
+          df -h "$RUNNER_TEMP" "$CARGO_TARGET_DIR"
+      - name: Prepare the pinned Release MLX libraries
+        run: |
+          set -euo pipefail
+          # A run-owned destination makes the fetch helper verify the published archive checksum.
+          prebuilt="$RUNNER_TEMP/cv-macos-mlx-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$prebuilt"
+          PMETAL_MLX_PREBUILT_REPO=SceneWorks/mlx-rs TMPDIR="$RUNNER_TEMP" \
+            scripts/fetch-prebuilt-mlx.sh --build-type Release --dest "$prebuilt" --github-env
+          test -s "$prebuilt/mlx.metallib"
+          metallib_sha="$(shasum -a 256 "$prebuilt/mlx.metallib" | awk '{ print $1 }')"
+          echo "MAC_PACKAGE_METALLIB_SHA256=$metallib_sha" >> "$GITHUB_ENV"
+      - name: Build an ad-hoc signed app with the normal bundled sidecar
+        env:
+          CARGO_NET_OFFLINE: "false"
+        run: |
+          set -euo pipefail
+          : "${CV_NATIVE_PYTHON:?Missing selected CPython 3.12}" "${PMETAL_METALLIB_PATH:?Missing pinned Release metallib}"
+          cargo fetch --locked
+          npm ci --prefix apps/web --ignore-scripts
+          npm ci --prefix apps/desktop --ignore-scripts
+          env -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID \
+            -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD \
+            -u APPLE_API_ISSUER -u APPLE_API_KEY -u APPLE_API_KEY_PATH \
+            -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
+            -u SCENEWORKS_RELEASE_SIDECAR_ROOT \
+            APPLE_SIGNING_IDENTITY=- PYTHON="$CV_NATIVE_PYTHON" \
+            npm --prefix apps/desktop run build -- --bundles app
+          git diff --exit-code -- Cargo.lock
+      - name: Record provenance and archive the task package
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          INFERENCE_SHA: ${{ inputs.inference_sha }}
+        run: |
+          set -euo pipefail
+          mkdir "$MAC_PACKAGE_OUTPUT"
+          app="$CARGO_TARGET_DIR/release/bundle/macos/SceneWorks.app"
+          test -x "$app/Contents/MacOS/sceneworks-desktop"
+          test -x "$app/Contents/MacOS/sceneworks-api"
+          codesign --verify --deep --strict "$app"
+          codesign -d --verbose=2 "$app" 2> "$MAC_PACKAGE_OUTPUT/codesign.txt"
+          grep -Fx 'Signature=adhoc' "$MAC_PACKAGE_OUTPUT/codesign.txt"
+          metallib_path="Contents/Resources/mlx/mlx.metallib"
+          metallib_sha="$(shasum -a 256 "$app/$metallib_path" | awk '{ print $1 }')"
+          if [ "$metallib_sha" != "${MAC_PACKAGE_METALLIB_SHA256:?Missing hash of the pinned Release metallib}" ]; then
+            echo "::error::The bundled Metal library does not match the verified Release prebuilt."
+            exit 1
+          fi
+          export BUNDLED_METALLIB_PATH="$metallib_path"
+          export BUNDLED_METALLIB_SHA256="$metallib_sha"
+          bundled_ort="$("$CV_NATIVE_PYTHON" -I -B apps/desktop/scripts/stage-onnxruntime.py --verify-bundle "$app")"
+          export BUNDLED_ONNXRUNTIME="$bundled_ort"
+          node scripts/check-no-nc-weights.mjs --dir "$app" --skip-uninspectable
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "$MAC_PACKAGE_OUTPUT/SceneWorks-macos-arm64.zip"
+          (
+            cd "$MAC_PACKAGE_OUTPUT"
+            shasum -a 256 SceneWorks-macos-arm64.zip > SHA256SUMS
+          )
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process';
+          import { writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const read = (command, ...args) => execFileSync(command, args, { encoding: 'utf8' }).trim();
+          const receipt = {
+            source_sha: read('git', 'rev-parse', 'HEAD'),
+            workflow_sha: process.env.WORKFLOW_SHA,
+            inference_sha: process.env.INFERENCE_SHA,
+            runner: process.env.RUNNER_NAME,
+            run_id: process.env.GITHUB_RUN_ID,
+            run_attempt: process.env.GITHUB_RUN_ATTEMPT,
+            os: read('sw_vers', '-productVersion'),
+            architecture: read('uname', '-m'),
+            sdk: read('xcrun', '--sdk', 'macosx', '--show-sdk-version'),
+            rustc: read('rustc', '--version'),
+            signing: 'ad-hoc',
+            metallib: { path: process.env.BUNDLED_METALLIB_PATH, sha256: process.env.BUNDLED_METALLIB_SHA256 },
+            onnxruntime: JSON.parse(process.env.BUNDLED_ONNXRUNTIME),
+          };
+          writeFileSync(join(process.env.MAC_PACKAGE_OUTPUT, 'provenance.json'), `${JSON.stringify(receipt, null, 2)}\n`);
+          JS
+      - name: Retain the authenticated task package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-acceptance-app-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cv-macos-package-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Remove the job-owned fallback Cargo target
+        if: ${{ always() && env.MAC_PACKAGE_FALLBACK_TARGET != '' }}
+        run: |
+          set -euo pipefail
+          fallback="$MAC_PACKAGE_FALLBACK_TARGET"
+          test "$fallback" = "$RUNNER_TEMP/cv-macos-cargo-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [ -L target ] && [ "$(readlink target)" = "$fallback" ]; then
+            unlink target
+          fi
+          "$CV_NATIVE_PYTHON" -I -B -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$fallback"
+          printf 'TMPDIR=%s\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+  macos-installed:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'SceneWorks/SceneWorks' && inputs.backend == 'macos-installed' }}
+    # Interactive WKWebView runs on the validation Mac with an externally sealed app.
+    runs-on: ${{ fromJSON('["self-hosted","macOS","ARM64","nax","cv-validation"]') }}
+    permissions:
+      actions: read
+      contents: read
+    concurrency:
+      group: native-image-analysis-macos-console
+      cancel-in-progress: false
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Select native console tools
+        env:
+          MAC_GO: ${{ inputs.mac_go }}
+        run: |
+          set -euo pipefail
+          test "$MAC_GO" = false
+          root="$RUNNER_TEMP/cv-macos-installed-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -m 700 "$root"
+          printf 'INSTALLED_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
+          PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" bash scripts/select-cv-python.sh
+      - name: Require authenticated package, E4 and fixture artifacts
+        id: sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          INFERENCE_SHA: ${{ inputs.inference_sha }}
+          INSTALLED_INPUTS: ${{ inputs.installed_inputs }}
+        run: node scripts/image_analysis/installed-inputs.mjs metadata
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.e4_id }}
+          run-id: ${{ steps.sources.outputs.e4_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ env.INSTALLED_ROOT }}/installed-e4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.fixture_id }}
+          run-id: ${{ steps.sources.outputs.fixture_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ env.INSTALLED_ROOT }}/installed-fixture
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.sources.outputs.package_id }}
+          run-id: ${{ steps.sources.outputs.package_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ env.INSTALLED_ROOT }}/macos-package
+      - name: Verify the independent gate, exact app and model snapshots
+        run: |
+          set -euo pipefail
+          node scripts/image_analysis/installed-inputs.mjs preflight
+          "$CV_NATIVE_PYTHON" -B scripts/image_analysis/macos-installed/witness.py prepare "$INSTALLED_ROOT"
+      - name: Verify the externally sealed candidate
+        if: ${{ !inputs.build_only }}
+        run: |
+          set -euo pipefail
+          echo "Awaiting the independently approved Developer ID app in $INSTALLED_ROOT/macos-team-app"
+          touch "$INSTALLED_ROOT/ready-to-seal"
+          for ((i=0; i<240; i++)); do
+            if [ -f "$INSTALLED_ROOT/macos-team-app/seal.json" ]; then
+              break
+            fi
+            sleep 1
+          done
+          if [ ! -s "$INSTALLED_ROOT/macos-team-app/seal.json" ]; then
+            echo "::error::The externally sealed copy did not arrive."
+            exit 1
+          fi
+          "$CV_NATIVE_PYTHON" -I -B scripts/image_analysis/macos-installed/seal.py verify "$INSTALLED_ROOT" \
+            > "$INSTALLED_ROOT/installed-evidence/developer-id-seal.json"
+          mv "$INSTALLED_ROOT/macos-app" "$INSTALLED_ROOT/macos-ad-hoc"
+          mv "$INSTALLED_ROOT/macos-team-app" "$INSTALLED_ROOT/macos-app"
+      - name: Check the native console and observe approved in-app analysis
+        env:
+          BUILD_ONLY: ${{ inputs.build_only }}
+          INSTALLED_INPUTS: ${{ inputs.installed_inputs }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$(stat -f %Su /dev/console)" != "$(id -un)" ]; then
+            echo "::error::This runner has no logged-in task GUI console."
+            exit 1
+          fi
+          export SCENEWORKS_MACOS_INPUTS="$INSTALLED_ROOT"
+          evidence="$INSTALLED_ROOT/installed-evidence/native"
+          args=(--app "$INSTALLED_ROOT/macos-app/SceneWorks.app" --evidence "$evidence" --hf-home "$INSTALLED_ROOT/macos-models")
+          score_probe="$(node -p 'JSON.parse(process.env.INSTALLED_INPUTS).macosScoreProbe === true')"
+          if [ "$score_probe" = true ]; then
+            test "$BUILD_ONLY" = false
+            args+=(--score-probe)
+          elif [ "$(node -p 'JSON.parse(process.env.INSTALLED_INPUTS).macosAxBroker === true')" = true ]; then
+            args+=(--ax-broker "$INSTALLED_ROOT")
+          fi
+          if [ "$BUILD_ONLY" = false ]; then
+            args+=(--seed --steps scripts/image_analysis/macos-installed/witness.py
+              --developer-id-seal "$INSTALLED_ROOT/installed-evidence/developer-id-seal.json")
+          fi
+          "$CV_NATIVE_PYTHON" -B scripts/image_analysis/macos-installed/launch.py "${args[@]}"
+          if [ "$score_probe" = true ]; then
+            test -s "$evidence/macos-score-probe.json"
+            test ! -e "$evidence/image-analysis.json"
+          elif [ "$BUILD_ONLY" = false ]; then
+            test -s "$evidence/image-analysis.json"
+          fi
+      - name: Retain macOS installed acceptance evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-installed-image-analysis-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.INSTALLED_ROOT }}/installed-evidence/
+          if-no-files-found: warn
           retention-days: 30

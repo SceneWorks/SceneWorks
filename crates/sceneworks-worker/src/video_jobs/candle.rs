@@ -11,21 +11,22 @@ use super::{
         LTX_BUNDLE_PRE_BF16_REVISION, LTX_BUNDLE_REPO, LTX_BUNDLE_REVISION,
     },
     mochi::{
-        ensure_mochi_bf16_present, ensure_mochi_q8_present, mochi_precheck_dir, mochi_tier_quant,
-        mochi_vram_precheck, resolve_mochi_model_dir, validate_mochi_mode, MOCHI_REPO,
+        ensure_mochi_bf16_present, ensure_mochi_q8_present, mochi_precheck_dir,
+        mochi_tier_label_for_dir, mochi_tier_quant, mochi_vram_precheck_with_replay_pin,
+        resolve_mochi_model_dir, validate_mochi_mode, MOCHI_REPO,
     },
     scail2::{scail2_engine_video_mode, scail2_raw_settings, SCAIL2_REPO, SCAIL2_REVISION},
-    svd::{svd_f32, svd_i32, svd_raw_settings, svd_steps, SVD_REPO},
+    svd::{resolved_svd_f32, resolved_svd_i32, svd_raw_settings, svd_steps, SVD_REPO},
     vace::{
         build_extend_bridge_vace_conditioning, build_vace_conditioning, extend_anchor_frames,
         load_clip_anchor_frames, load_source_video_frames, replacement_mode_from,
         replacement_status_value, resolve_character_references,
     },
     wan::{
-        advanced_opt_f32, advanced_opt_u32, ensure_wan_lightning_present, generate_video,
-        generate_video_using, resolve_scail2_adapters, resolve_wan_adapters,
-        resolve_wan_conditioning, scail2_sampling, video_load_spec, wan_lightning_on, wan_sampling,
-        ClipFramePosition, ComfyuiWanExperts, VideoGenInput,
+        ensure_wan_lightning_present, generate_video, generate_video_using,
+        resolve_scail2_adapters, resolve_wan_adapters, resolve_wan_conditioning,
+        resolved_video_f32, resolved_video_u32, scail2_sampling, video_load_spec, wan_lightning_on,
+        wan_sampling, ClipFramePosition, ComfyuiWanExperts, VideoGenInput,
     },
 };
 
@@ -190,7 +191,7 @@ fn candle_wan_tier_repo_from_downloads(request: &VideoRequest, engine_id: &str) 
     } else {
         "linux"
     };
-    let order: &[&str] = match request.quant_bits() {
+    let order: &[&str] = match request.resolved_quant_bits() {
         None => &["q8", "q4"],
         Some(bits) if bits <= 0 => &["bf16", "q8", "q4"],
         Some(bits) if bits >= 8 => &["q8", "q4"],
@@ -288,18 +289,41 @@ enum CandleLtxTier {
 
 /// Parse the Candle LTX tier without conflating an absent override with a present malformed one.
 /// Only an absent value gets the q4 default. The shared native tier contract encodes bf16 as
-/// `mlxQuantize <= 0`, q4 as 4, and q8 as 8; all other explicit values fail closed.
+/// `mlxQuantize <= 0`, q4 as 4, and q8 as 8. `VideoRequest::from_resolved` canonicalizes every
+/// selection admission reads to one of those (SW-7185), so the fail-closed arm below only guards a
+/// request built without that binding.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 fn candle_ltx_requested_tier(request: &VideoRequest) -> Option<CandleLtxTier> {
-    let Some(value) = request.advanced.get("mlxQuantize") else {
-        return Some(CandleLtxTier::Q4);
-    };
-    let bits = crate::payload::quant_int(value)?;
-    match bits {
-        i64::MIN..=0 => Some(CandleLtxTier::Bf16),
-        4 => Some(CandleLtxTier::Q4),
-        8 => Some(CandleLtxTier::Q8),
-        _ => None,
+    let selection = sceneworks_core::payload_util::resolved_quant_selection(
+        request.options().mlx_quantize.as_ref(),
+        request.portable_aux.bound_tier(),
+    );
+    match candle_ltx_tier_key(selection)? {
+        "bf16" => Some(CandleLtxTier::Bf16),
+        "q8" => Some(CandleLtxTier::Q8),
+        _ => Some(CandleLtxTier::Q4),
+    }
+}
+
+/// Portable core of [`candle_ltx_requested_tier`]: an explicit value, else the verified binding's
+/// frozen tier, else the q4 default. A present malformed or unhosted value is `None` (refused).
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+pub(crate) fn candle_ltx_tier_key(
+    selection: sceneworks_core::payload_util::ResolvedQuantSelection,
+) -> Option<&'static str> {
+    use sceneworks_core::payload_util::ResolvedQuantSelection;
+    match selection {
+        ResolvedQuantSelection::Unselected => Some("q4"),
+        // A present `null` was never "no override" here: it fails closed, as it always has.
+        ResolvedQuantSelection::Null => None,
+        ResolvedQuantSelection::Explicit(bits) | ResolvedQuantSelection::Bound(bits) => {
+            match bits {
+                i64::MIN..=0 => Some("bf16"),
+                4 => Some("q4"),
+                8 => Some("q8"),
+                _ => None,
+            }
+        }
     }
 }
 
@@ -370,6 +394,56 @@ pub(super) fn candle_ltx_tier_subdir(
     candle_ltx_bundle_tier_across_revisions(root, tier).map(|dir| (dir, None))
 }
 
+/// SW-7285: the Candle-twin source of the requested packed LTX tier, when the catalog platform-splits
+/// it for this OS (`None` for bf16, for an untwinned bundle, and for any engine/model pair the
+/// Candle LTX resolver does not serve). The twin mirrors the bundle's tier layout at its own pinned
+/// revision, so the tier is resolved under that one exact snapshot.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn candle_ltx_twin_source(
+    request: &VideoRequest,
+    engine_id: &str,
+) -> Option<sceneworks_core::model_artifacts::platform_tiers::PlatformTierSource> {
+    let base_repo = match (engine_id, request.model.as_str()) {
+        ("ltx_2_3_distilled", "ltx_2_3") => LTX_BUNDLE_REPO,
+        ("ltx_2_5_distilled", "ltx_2_5") => LTX25_BUNDLE_REPO,
+        _ => return None,
+    };
+    let tier = match candle_ltx_requested_tier(request)? {
+        CandleLtxTier::Q4 => "q4",
+        CandleLtxTier::Q8 => "q8",
+        CandleLtxTier::Bf16 => return None,
+    };
+    crate::platform_tier_roots::tier_source(
+        &request.model_manifest_entry,
+        &request.model,
+        tier,
+        base_repo,
+    )
+}
+
+/// [`candle_ltx_tier_subdir`] under a Candle-twin snapshot `root` (SW-7285). LTX-2.5's nested
+/// layout already resolves under its one exact root; LTX-2.3's tier is `<root>/<tier>` of the twin's
+/// pinned snapshot alone — the MLX bundle's parent-revision compatibility scan does not apply to a
+/// different repository.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn candle_ltx_twin_tier_subdir(
+    root: &Path,
+    engine_id: &str,
+    model: &str,
+    request: &VideoRequest,
+) -> Option<(PathBuf, Option<Quant>)> {
+    if model != "ltx_2_3" {
+        return candle_ltx_tier_subdir(root, engine_id, model, request);
+    }
+    let tier = match candle_ltx_requested_tier(request)? {
+        CandleLtxTier::Q4 => "q4",
+        CandleLtxTier::Q8 => "q8",
+        CandleLtxTier::Bf16 => return None,
+    };
+    let dir = root.join(tier);
+    candle_ltx_tier_complete(&dir).then_some((dir, None))
+}
+
 /// Fetch the base LTX packed `q8/` tier on demand for the off-Mac Candle provider. A q8 request
 /// must resolve q8 after this completes; it may never silently downgrade to the default q4 tier.
 /// The bundle is intentionally fixed to the same immutable revision as the MLX resolver.
@@ -382,6 +456,25 @@ pub(super) async fn ensure_candle_ltx_q8_present(
 ) -> WorkerResult<()> {
     if request.model != "ltx_2_3" || candle_ltx_requested_tier(request) != Some(CandleLtxTier::Q8) {
         return Ok(());
+    }
+    // SW-7285: a platform-split q8 is fetched from (and probed in) the Candle twin this OS installs.
+    if let Some(twin) = candle_ltx_twin_source(request, "ltx_2_3_distilled") {
+        let present =
+            crate::platform_tier_roots::platform_tier_snapshot_root(&settings.data_dir, &twin)
+                .is_some_and(|root| candle_ltx_tier_complete(&root.join("q8")));
+        if present {
+            return Ok(());
+        }
+        return crate::model_jobs::ensure_hf_files_cached(
+            api,
+            settings,
+            job,
+            &twin.repo,
+            &twin.revision,
+            &["q8/*".to_owned()],
+        )
+        .await
+        .map(|_| ());
     }
     let Some(root) = huggingface_snapshot_dir(&settings.data_dir, LTX_BUNDLE_REPO) else {
         return Ok(());
@@ -423,7 +516,7 @@ pub(super) fn candle_wan_tier_subdir(
     // No explicit pick → q8
     // (the app-wide default, clamped to the installed tier, so q4-only installs still resolve q4);
     // explicit ≤4 → q4. `bf16` stays out of the default order (never auto-loaded on a default job).
-    let order: &[&str] = match request.quant_bits() {
+    let order: &[&str] = match request.resolved_quant_bits() {
         None => &["q8", "q4"],
         Some(b) if b <= 0 => &["bf16", "q8", "q4"],
         Some(b) if b >= 8 => &["q8", "q4"],
@@ -450,23 +543,12 @@ pub(super) fn candle_wan_tier_subdir(
 /// the spec; the provider no longer reads process-global env itself. Best-effort: if neither source
 /// resolves, the provider emits its required-`LoadSpec::text_encoder` error.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(super) fn complete_ltx_bundle_gemma_dir(bundle: Option<PathBuf>) -> Option<PathBuf> {
-    let gemma = bundle?.join("gemma");
-    super::ltx::ltx_gemma_dir_is_complete(&gemma).then_some(gemma)
-}
-
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn resolve_ltx_gemma_dir(settings: &Settings) -> Option<PathBuf> {
     super::ltx::ltx_gemma_override_path(std::env::var_os("LTX_GEMMA_DIR"))
         // Both native backends consume the same manifest-managed bundle. A fresh Eros install puts
         // Gemma at `<SceneWorks/ltx-2.3-mlx snapshot>/gemma`, not in the Eros checkpoint or the
         // separate Google repo, so resolve that co-requisite before the legacy standalone fallback.
-        .or_else(|| {
-            complete_ltx_bundle_gemma_dir(huggingface_snapshot_dir(
-                &settings.data_dir,
-                LTX_BUNDLE_REPO,
-            ))
-        })
+        .or_else(|| super::ltx::ltx_catalog_gemma_dir(&settings.data_dir))
         .or_else(|| huggingface_snapshot_dir(&settings.data_dir, CANDLE_LTX_GEMMA_REPO))
 }
 
@@ -555,11 +637,26 @@ pub(super) fn svd_vram_preflight(
     request: &VideoRequest,
     gpu_id: &str,
     budget: Option<crate::vram_gate::VramBudget>,
+    exact_replay_pinned: bool,
 ) -> WorkerResult<SvdVramPreflight> {
-    let frames = svd_i32(request, "numFrames", "numFrames", 25, 1, 25) as u32;
-    let decode_chunk_size = svd_i32(request, "decodeChunkSize", "decodeChunkSize", 8, 1, 64) as u32;
+    let frames = resolved_svd_i32(request, "numFrames", "numFrames", 25, 1, 25) as u32;
+    let decode_chunk_size =
+        resolved_svd_i32(request, "decodeChunkSize", "decodeChunkSize", 8, 1, 64) as u32;
     let steps = svd_steps(request);
-    match crate::vram_gate::svd_fit_error(
+    let minimum = crate::admission::video::compute_video_minimum_for_request(
+        "svd",
+        "candle",
+        "fp16",
+        request.width,
+        request.height,
+        frames,
+        "image_to_video",
+        None,
+        None,
+        0,
+        exact_replay_pinned,
+    );
+    match crate::vram_gate::svd_fit_error_with_minimum(
         frames,
         decode_chunk_size,
         steps,
@@ -567,6 +664,7 @@ pub(super) fn svd_vram_preflight(
         request.height,
         gpu_id,
         budget,
+        minimum.as_ref(),
     ) {
         Some(error) => Err(error),
         None => Ok(SvdVramPreflight {
@@ -600,17 +698,24 @@ pub(super) fn candle_svd_input(
         fps: request.fps,
         steps: Some(preflight.steps),
         seed: resolve_video_seed(request) as u64,
-        motion_bucket_id: Some(
-            svd_i32(request, "motionBucketId", "motionBucketId", 127, 1, 255) as f32,
-        ),
-        noise_aug_strength: Some(svd_f32(
+        motion_bucket_id: Some(resolved_svd_i32(
+            request,
+            "motionBucketId",
+            "motionBucketId",
+            127,
+            1,
+            255,
+        ) as f32),
+        noise_aug_strength: Some(resolved_svd_f32(
             request,
             "noiseAugStrength",
             "noiseAugStrength",
             0.02,
         )),
         decode_chunk_size: Some(preflight.decode_chunk_size),
-        conditioning_fps: Some(svd_i32(request, "conditioningFps", "condFps", 7, 1, 30) as u32),
+        conditioning_fps: Some(
+            resolved_svd_i32(request, "conditioningFps", "condFps", 7, 1, 30) as u32,
+        ),
         offload_policy: candle_video_offload_policy(engine_id),
         ..VideoGenInput::default()
     }
@@ -639,7 +744,7 @@ pub(super) struct MochiVramPreflight {
 ///
 /// `budget` arrives resolved so this stays free of the GPU probe and is unit-testable without CUDA. No
 /// budget signal ⇒ admits. `Err` is the actionable pre-denoise rejection.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn mochi_vram_preflight(
     model_label: &str,
     tier_dir: &Path,
@@ -649,7 +754,45 @@ pub(super) fn mochi_vram_preflight(
     gpu_id: &str,
     budget: Option<crate::vram_gate::VramBudget>,
 ) -> WorkerResult<MochiVramPreflight> {
-    match crate::vram_gate::mochi_fit_error(
+    mochi_vram_preflight_with_replay_pin(
+        model_label,
+        tier_dir,
+        frames,
+        width,
+        height,
+        gpu_id,
+        budget,
+        false,
+    )
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn mochi_vram_preflight_with_replay_pin(
+    model_label: &str,
+    tier_dir: &Path,
+    frames: u32,
+    width: u32,
+    height: u32,
+    gpu_id: &str,
+    budget: Option<crate::vram_gate::VramBudget>,
+    exact_replay_pinned: bool,
+) -> WorkerResult<MochiVramPreflight> {
+    let tier = mochi_tier_label_for_dir(tier_dir);
+    let minimum = crate::admission::video::compute_video_minimum_for_request(
+        "mochi_1",
+        "candle",
+        tier,
+        width,
+        height,
+        frames,
+        "text_to_video",
+        None,
+        None,
+        0,
+        exact_replay_pinned,
+    );
+    match crate::vram_gate::mochi_fit_error_with_minimum(
         model_label,
         crate::mlx_fit_gate::mochi_resident_bytes(tier_dir),
         frames,
@@ -657,6 +800,7 @@ pub(super) fn mochi_vram_preflight(
         height,
         gpu_id,
         budget,
+        minimum.as_ref(),
     ) {
         Some(error) => Err(error),
         None => Ok(MochiVramPreflight {
@@ -723,6 +867,7 @@ pub(super) fn candle_video_offload_policy(engine_id: &str) -> OffloadPolicy {
 /// `budget` arrives resolved so this stays free of the GPU probe and is unit-testable without CUDA. No
 /// budget signal (or an exempt engine) ⇒ admits. `Err` is the actionable pre-load rejection.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[allow(dead_code)]
 pub(super) fn wan_vram_preflight(
     engine_id: &str,
     manifest_entry: &JsonObject,
@@ -739,10 +884,12 @@ pub(super) fn wan_vram_preflight(
         0,
         gpu_id,
         budget,
+        None,
     )
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[allow(clippy::too_many_arguments)]
 fn wan_vram_preflight_with_adapter_bytes(
     engine_id: &str,
     manifest_entry: &JsonObject,
@@ -751,8 +898,9 @@ fn wan_vram_preflight_with_adapter_bytes(
     adapter_bytes: u64,
     gpu_id: &str,
     budget: Option<crate::vram_gate::VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<PathBuf> {
-    match crate::vram_gate::wan_video_fit_error_with_adapter_bytes(
+    match crate::vram_gate::wan_video_fit_error_with_adapter_bytes_and_minimum(
         engine_id,
         manifest_entry,
         tier_key,
@@ -760,6 +908,7 @@ fn wan_vram_preflight_with_adapter_bytes(
         adapter_bytes,
         gpu_id,
         budget,
+        minimum,
     ) {
         Some(error) => Err(error),
         None => Ok(model_dir),
@@ -852,6 +1001,7 @@ fn vace_fun_cold_load_admission(
     model_dir: PathBuf,
     adapters: &[AdapterSpec],
     gpu_id: &str,
+    minimum: Option<crate::admission::ComputedMinimum>,
 ) -> WorkerResult<crate::generator_cache::GeneratorColdLoadAdmission> {
     let adapter_stage_bytes = vace_fun_adapter_stage_bytes(adapters)?;
     let gpu_id = gpu_id.to_owned();
@@ -861,18 +1011,21 @@ fn vace_fun_cold_load_admission(
                 &model_dir,
                 adapter_stage_bytes,
             )?;
-            let budget = crate::vram_gate::live_capped_budget_fresh_blocking(&gpu_id)
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "Wan2.2 VACE-Fun admission could not read free GPU VRAM from nvidia-smi; refusing the uncalibrated dual-expert load."
-                        .to_owned(),
-                )
-            })?;
-            match crate::vram_gate::video_weights_fit_error(
+            let budget = crate::admission::budget::probe_candle_vram_fresh_blocking(&gpu_id)
+                .ok()
+                .ok_or_else(|| {
+                    crate::admission::memory_probe_refusal(
+                        crate::admission::BudgetDomain::DeviceVram,
+                        "wan_vace_fun_load",
+                        "Wan2.2 VACE-Fun admission could not read free GPU VRAM from nvidia-smi; refusing the uncalibrated dual-expert load.",
+                    )
+                })?;
+            match crate::vram_gate::video_weights_fit_error_with_minimum(
                 "wan2_2_vace_fun_14b",
                 weight_bytes,
                 &gpu_id,
                 Some(budget),
+                minimum.as_ref(),
             ) {
                 Some(error) => Err(error),
                 None => Ok(()),
@@ -946,11 +1099,16 @@ async fn admit_candle_ltx(
     engine_id: &'static str,
     bytes: u64,
     settings: &Settings,
+    minimum: Option<&crate::admission::ComputedMinimum>,
 ) -> WorkerResult<()> {
     let budget = candle_video_vram_budget(settings).await;
-    if let Some(error) =
-        crate::vram_gate::video_weights_fit_error(engine_id, bytes, &settings.gpu_id, budget)
-    {
+    if let Some(error) = crate::vram_gate::video_weights_fit_error_with_minimum(
+        engine_id,
+        bytes,
+        &settings.gpu_id,
+        budget,
+        minimum,
+    ) {
         return Err(error);
     }
     Ok(())
@@ -987,13 +1145,9 @@ async fn admit_candle_ltx(
 pub(crate) async fn candle_video_vram_budget(
     settings: &Settings,
 ) -> Option<crate::vram_gate::VramBudget> {
-    let budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
-    budget.map(|budget| {
-        crate::vram_gate::with_reclaimable(
-            budget,
-            crate::vram_gate::reclaimable_pool_gb(&settings.gpu_id),
-        )
-    })
+    crate::admission::budget::probe_candle_vram_with_reclaimable(&settings.gpu_id)
+        .await
+        .ok()
 }
 
 /// The SCAIL model directory and its one-shot cold-load admission travel together. Carrying both in
@@ -1015,6 +1169,7 @@ pub(super) fn scail2_cold_load_plan(
     resolved: ResolvedCandleScail2Model,
     adapter_bytes: u64,
     gpu_id: &str,
+    minimum: Option<crate::admission::ComputedMinimum>,
 ) -> Scail2ColdLoadPlan {
     let manifest_entry = manifest_entry.clone();
     let gpu_id = gpu_id.to_owned();
@@ -1023,13 +1178,14 @@ pub(super) fn scail2_cold_load_plan(
         // This executes on the dedicated cache OS thread, after a different resident has been
         // dropped. The helper owns a private bounded runtime, so it cannot deadlock the async worker
         // that is awaiting this cache job, and it deliberately bypasses the heartbeat's stale cache.
-        let budget = crate::vram_gate::live_capped_budget_fresh_blocking(&gpu_id);
-        match crate::vram_gate::scail2_video_fit_error_with_adapter_bytes(
+        let budget = crate::admission::budget::probe_candle_vram_fresh_blocking(&gpu_id).ok();
+        match crate::vram_gate::scail2_video_fit_error_with_adapter_bytes_and_minimum(
             &manifest_entry,
             tier_key,
             adapter_bytes,
             &gpu_id,
             budget,
+            minimum.as_ref(),
         ) {
             Some(error) => Err(error),
             None => Ok(()),
@@ -1138,22 +1294,22 @@ pub(super) async fn generate_candle_video_using(
     }
 }
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-struct PreparedCandleVideoRoute {
+pub(super) struct PreparedCandleVideoRoute {
     engine_id: &'static str,
     adapter: &'static str,
     repo: String,
     is_mochi: bool,
     is_ltx: bool,
     svd_preflight: Option<SvdVramPreflight>,
-    model_dir: PathBuf,
+    pub(super) model_dir: PathBuf,
     wan_quant: Option<Quant>,
     ltx25_options: Option<super::ltx::Ltx25GenerationOptions>,
     frames: u32,
-    ltx_gemma_dir: Option<PathBuf>,
+    pub(super) ltx_gemma_dir: Option<PathBuf>,
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-async fn prepare_candle_video_route(
+pub(super) async fn prepare_candle_video_route(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
@@ -1184,7 +1340,9 @@ async fn prepare_candle_video_route(
         // MUST stay ahead of the fetches: that ordering IS the story. Below this point the user has
         // already paid ~13-20 GiB for an answer that was knowable here. Pinned by
         // `generate_candle_video_using_refuses_before_paying_for_the_tier_download`.
-        mochi_vram_precheck(
+        let exact_replay_pinned =
+            sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload);
+        mochi_vram_precheck_with_replay_pin(
             &request.model,
             engine_id,
             mochi_precheck_dir(settings, request).as_deref(),
@@ -1193,6 +1351,7 @@ async fn prepare_candle_video_route(
             request.height,
             &settings.gpu_id,
             candle_video_vram_budget(settings).await,
+            exact_replay_pinned,
         )?;
         ensure_mochi_q8_present(api, settings, job, request).await?;
         ensure_mochi_bf16_present(api, settings, job, request).await?;
@@ -1208,18 +1367,32 @@ async fn prepare_candle_video_route(
     // recipe completed. The returned recipe fields are the only ones the SVD generation arm can
     // consume, making this check load-bearing.
     let svd_preflight = if engine_id == "svd_xt" {
+        let exact_replay_pinned =
+            sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload);
         Some(svd_vram_preflight(
             request,
             &settings.gpu_id,
             candle_video_vram_budget(settings).await,
+            exact_replay_pinned,
         )?)
     } else {
         None
     };
+    // SW-7285: a packed LTX tier the catalog platform-splits onto a Candle twin loads from the twin
+    // snapshot this OS installs, at the twin row's pinned revision.
+    let ltx_twin = candle_ltx_twin_source(request, engine_id);
     let snapshot_dir = if is_mochi {
         // Resolve-or-error; never a stub (the candle generic arm has no stub fallback once
         // `candle_video_engine_id` resolves the id).
         resolve_mochi_model_dir(settings, request)?
+    } else if let Some(twin) = &ltx_twin {
+        crate::platform_tier_roots::platform_tier_snapshot_root(&settings.data_dir, twin)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(format!(
+                    "candle video weights snapshot not found for {} at immutable revision {}",
+                    twin.repo, twin.revision
+                ))
+            })?
     } else if engine_id == "ltx_2_5_distilled" {
         crate::model_jobs::huggingface_pinned_snapshot_dir(
             &settings.data_dir,
@@ -1258,7 +1431,11 @@ async fn prepare_candle_video_route(
         // disguise it as an ordinary missing-model error.
         ltx25_transformer_variant(request)?;
     }
-    let ltx_tier = candle_ltx_tier_subdir(&snapshot_dir, engine_id, &request.model, request);
+    let ltx_tier = if ltx_twin.is_some() {
+        candle_ltx_twin_tier_subdir(&snapshot_dir, engine_id, &request.model, request)
+    } else {
+        candle_ltx_tier_subdir(&snapshot_dir, engine_id, &request.model, request)
+    };
     if is_ltx && ltx_tier.is_none() {
         return Err(WorkerError::InvalidPayload(format!(
             "{} requires a complete Candle LTX packed tier matching advanced.mlxQuantize \
@@ -1267,11 +1444,13 @@ async fn prepare_candle_video_route(
             request.model
         )));
     }
+    let exact_replay_pinned =
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload);
     let (model_dir, wan_quant) = if is_mochi {
         // `resolve_mochi_model_dir` already returned the TIER dir. The VRAM fit gate (sc-12306) runs
         // here, and the quant marker comes back OUT of it — see `mochi_vram_preflight` for why the
         // marker is bundled into the gated return rather than read alongside a free-standing check.
-        let MochiVramPreflight { quant } = mochi_vram_preflight(
+        let MochiVramPreflight { quant } = mochi_vram_preflight_with_replay_pin(
             engine_id,
             &snapshot_dir,
             frames,
@@ -1279,6 +1458,7 @@ async fn prepare_candle_video_route(
             request.height,
             &settings.gpu_id,
             candle_video_vram_budget(settings).await,
+            exact_replay_pinned,
         )?;
         (snapshot_dir, quant)
     } else if let Some((dir, quant)) = ltx_tier {
@@ -1296,13 +1476,29 @@ async fn prepare_candle_video_route(
         // card that cannot fit the job is refused without first paying for the Lightning fetch. A no-op
         // for `ltx`/`svd`, which are exempt from THIS Wan gate — SVD already passed its bespoke
         // frame-aware hardware-class preflight above; see `vram_gate::wan_weight_components`.
-        let dir = wan_vram_preflight(
+        let tier_key = candle_wan_tier_key(quant);
+        let wan_minimum = crate::admission::video::compute_video_minimum_for_request(
+            &request.model,
+            "candle",
+            tier_key,
+            request.width,
+            request.height,
+            frames,
+            &request.mode,
+            None,
+            None,
+            0,
+            exact_replay_pinned,
+        );
+        let dir = wan_vram_preflight_with_adapter_bytes(
             engine_id,
             &request.model_manifest_entry,
-            candle_wan_tier_key(quant),
+            tier_key,
             dir,
+            0,
             &settings.gpu_id,
             candle_video_vram_budget(settings).await,
+            wan_minimum.as_ref(),
         )?;
         (dir, quant)
     };
@@ -1415,7 +1611,7 @@ async fn execute_candle_svd_route(
         settings,
         job,
         backend,
-        &request.advanced,
+        (request.options(), &request.portable_aux),
         input,
         load_generator,
     )
@@ -1489,6 +1685,19 @@ async fn execute_candle_registry_video_route(
             tier_key,
         )?;
         if user_adapter_bytes > 0 {
+            let wan_minimum = crate::admission::video::compute_video_minimum_for_request(
+                &request.model,
+                "candle",
+                tier_key,
+                request.width,
+                request.height,
+                frames,
+                &request.mode,
+                None,
+                None,
+                user_adapter_bytes,
+                sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
+            );
             // Final pre-load gate: keep the early base-only check above so a hopeless card still avoids
             // downloads, then re-read live VRAM after adapters resolve and charge their exact residual.
             model_dir = wan_vram_preflight_with_adapter_bytes(
@@ -1499,6 +1708,7 @@ async fn execute_candle_registry_video_route(
                 user_adapter_bytes,
                 &settings.gpu_id,
                 candle_video_vram_budget(settings).await,
+                wan_minimum.as_ref(),
             )?;
         }
     }
@@ -1528,11 +1738,11 @@ async fn execute_candle_registry_video_route(
             non_empty_negative_prompt(request),
         )
     } else if is_ltx {
-        (advanced_opt_u32(request, "steps"), None, None)
+        (resolved_video_u32(request, "steps"), None, None)
     } else if is_mochi {
         (
-            advanced_opt_u32(request, "steps"),
-            advanced_opt_f32(request, "guidanceScale"),
+            resolved_video_u32(request, "steps"),
+            resolved_video_f32(request, "guidanceScale"),
             non_empty_negative_prompt(request),
         )
     } else {
@@ -1587,7 +1797,27 @@ async fn execute_candle_registry_video_route(
         // one-shot cold-load admission closure, which is `Send` but intentionally not `Sync`; an
         // async helper taking `&VideoGenInput` would therefore make the worker loop future non-`Send`.
         let resident_bytes = ltx_resident_weight_bytes(&input)?;
-        admit_candle_ltx(input.engine_id, resident_bytes, settings).await?;
+        let ltx_tier_key = candle_wan_tier_key(input.quant);
+        let ltx_minimum = crate::admission::video::compute_video_minimum_for_request(
+            &request.model,
+            "candle",
+            ltx_tier_key,
+            input.width,
+            input.height,
+            input.frames,
+            &request.mode,
+            input.memory_transformer_variant,
+            input.memory_decoder,
+            0,
+            sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
+        );
+        admit_candle_ltx(
+            input.engine_id,
+            resident_bytes,
+            settings,
+            ltx_minimum.as_ref(),
+        )
+        .await?;
     }
     let raw_settings = candle_video_raw_settings(request, &repo);
     let decoded = generate_video_using(
@@ -1595,7 +1825,7 @@ async fn execute_candle_registry_video_route(
         settings,
         job,
         backend,
-        &request.advanced,
+        (request.options(), &request.portable_aux),
         input,
         load_generator,
     )
@@ -1627,11 +1857,22 @@ pub(super) const WAN_COMFYUI_T2V_ENGINE: &str = "wan2_2_t2v_14b";
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 const WAN_COMFYUI_CANDLE_ADAPTER: &str = "candle_wan_comfyui";
 
-/// The resident Wan2.2 T2V-A14B snapshot repo supplying the dense UMT5 TE / VAE / tokenizer (the
+/// The resident Wan2.2 T2V-A14B snapshot repos supplying the dense UMT5 TE / VAE / tokenizer (the
 /// experts are read from the ComfyUI tree). Any complete tier subdir serves — the TE/VAE stay dense
 /// across tiers; only the transformer (which we don't use here) is quantized.
+///
+/// SW-7285: the catalog now installs the GGML successor `-candle-ggml` off-Mac, whose TE/VAE/
+/// tokenizer are byte-identical to the superseded MLX-affine `-candle` re-host. The current repo is
+/// probed first; an install that predates the switch still serves from the legacy repo, because
+/// this lane never reads the (differently packed) transformer from either. The legacy tier is only
+/// reclaimed once its GGML successor tier is installed (`hf_revision_supersessions`
+/// `HuggingFaceRepoRetirement`), which this probe then finds first — so the fallback never loses
+/// the only copy it reads.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-const WAN_COMFYUI_SNAPSHOT_REPO: &str = "SceneWorks/wan2.2-t2v-a14b-candle";
+const WAN_COMFYUI_SNAPSHOT_REPOS: &[&str] = &[
+    "SceneWorks/wan2.2-t2v-a14b-candle-ggml",
+    "SceneWorks/wan2.2-t2v-a14b-candle",
+];
 
 /// Tier subdirs probed for the dense TE/VAE/tokenizer (first fully-present tree wins).
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -1701,11 +1942,25 @@ fn comfyui_wan_admission_bytes(paths: &ComfyuiWanPaths) -> u64 {
 /// Sequential expert swapping is explicit at the load seam below, but a 24–32 GB card must not admit
 /// a pair whose on-disk weights alone already exceed its live budget.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn comfyui_wan_vram_preflight(
     paths: ComfyuiWanPaths,
     gpu_id: &str,
     budget: Option<crate::vram_gate::VramBudget>,
 ) -> WorkerResult<ComfyuiWanPaths> {
+    comfyui_wan_vram_preflight_with_minimum(paths, gpu_id, budget, None)
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+fn comfyui_wan_vram_preflight_with_minimum(
+    paths: ComfyuiWanPaths,
+    gpu_id: &str,
+    budget: Option<crate::vram_gate::VramBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> WorkerResult<ComfyuiWanPaths> {
+    if crate::admission::video::video_minimum_covers_candle_budget(minimum, budget) {
+        return Ok(paths);
+    }
     let Some(budget) = budget else {
         return Ok(paths);
     };
@@ -1717,13 +1972,19 @@ pub(super) fn comfyui_wan_vram_preflight(
     const CUDA_HEADROOM_GB: f64 = crate::fit_gate::dedicated_vram_reserve().gb;
     let needed = bytes as f64 / GIB + CUDA_HEADROOM_GB;
     if budget.free_gb + f64::EPSILON < needed {
-        return Err(WorkerError::InvalidPayload(format!(
+        return Err(crate::admission::memory_refusal_gb(
+            crate::admission::BudgetDomain::DeviceVram,
+            "comfyui_wan_weights",
+            needed,
+            budget.free_gb,
+            format!(
             "ComfyUI Wan2.2 A14B needs at least ~{} GB of VRAM admission budget for its supplied \
              experts and supporting weights, but GPU {gpu_id} has ~{} GB available. Use smaller \
              quantized ComfyUI experts, close other GPU workloads, or run on a larger GPU.",
             needed.ceil() as u64,
             budget.free_gb.round() as u64,
-        )));
+        ),
+        ));
     }
     Ok(paths)
 }
@@ -1864,9 +2125,10 @@ fn resolve_plan_backed_wan_comfyui_paths(
     let Some(snapshot_dir) = wan_comfyui_snapshot_dir(settings) else {
         return Err(WorkerError::InvalidPayload(format!(
             "[checkpoint-plan:missing-component] a compiled Wan checkpoint needs the UMT5 encoder, \
-             VAE and tokenizer from a resident {WAN_COMFYUI_SNAPSHOT_REPO} tier, which a ComfyUI \
+             VAE and tokenizer from a resident {} tier, which a ComfyUI \
              expert pair does not ship — install Wan 2.2 T2V from the Model Manager, then run this \
-             checkpoint again"
+             checkpoint again",
+            WAN_COMFYUI_SNAPSHOT_REPOS[0]
         )));
     };
     let high = plan
@@ -1905,20 +2167,22 @@ fn resolve_plan_backed_wan_comfyui_paths(
     }))
 }
 
-/// The first fully-present `SceneWorks/wan2.2-t2v-a14b-candle` tier, or `None`. One probe, both
+/// The first fully-present tier of [`WAN_COMFYUI_SNAPSHOT_REPOS`] (current repo first), or `None`. One probe, both
 /// routes — the catalog scan answers `Ok(None)` ("not this lane's"), the plan route answers with a
 /// typed refusal, because a plan-backed checkpoint has already been claimed.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 fn wan_comfyui_snapshot_dir(settings: &Settings) -> Option<PathBuf> {
-    let root = huggingface_snapshot_dir(&settings.data_dir, WAN_COMFYUI_SNAPSHOT_REPO)?;
-    WAN_COMFYUI_SNAPSHOT_TIERS
-        .iter()
-        .map(|tier| root.join(tier))
-        .find(|dir| {
-            dir.join("text_encoder").is_dir()
-                && dir.join("vae").is_dir()
-                && dir.join("tokenizer").join("tokenizer.json").is_file()
-        })
+    WAN_COMFYUI_SNAPSHOT_REPOS.iter().find_map(|repo| {
+        let root = huggingface_snapshot_dir(&settings.data_dir, repo)?;
+        WAN_COMFYUI_SNAPSHOT_TIERS
+            .iter()
+            .map(|tier| root.join(tier))
+            .find(|dir| {
+                dir.join("text_encoder").is_dir()
+                    && dir.join("vae").is_dir()
+                    && dir.join("tokenizer").join("tokenizer.json").is_file()
+            })
+    })
 }
 
 /// True when this is a candle-runnable in-place ComfyUI Wan2.2 T2V job: an `external_base_*` model whose
@@ -2033,10 +2297,16 @@ pub(super) async fn generate_candle_wan_comfyui(
         )
     })?;
     // Admission happens before `generate_video` reaches the uncached external-expert load.
-    let paths = comfyui_wan_vram_preflight(
+    let comfyui_minimum = crate::admission::video::compute_video_minimum_for_payload(
+        &job.job_type,
+        &job.payload,
+        "candle",
+    );
+    let paths = comfyui_wan_vram_preflight_with_minimum(
         paths,
         &settings.gpu_id,
         candle_video_vram_budget(settings).await,
+        comfyui_minimum.as_ref(),
     )?;
     let input = VideoGenInput {
         engine_id: WAN_COMFYUI_T2V_ENGINE,
@@ -2052,7 +2322,7 @@ pub(super) async fn generate_candle_wan_comfyui(
         fps: request.fps,
         // Non-Lightning base: honor a requested step count, else the engine default; per-expert CFG
         // defaults (guidance `None`). No adapters — the ComfyUI base lane does not fold LoRAs.
-        steps: advanced_opt_u32(request, "steps"),
+        steps: resolved_video_u32(request, "steps"),
         guidance: None,
         seed: resolve_video_seed(request) as u64,
         conditioning: Vec::new(),
@@ -2062,8 +2332,17 @@ pub(super) async fn generate_candle_wan_comfyui(
         )),
         ..VideoGenInput::default()
     };
-    let raw_settings = candle_video_raw_settings(request, WAN_COMFYUI_SNAPSHOT_REPO);
-    let decoded = generate_video(api, settings, job, backend, &request.advanced, input).await?;
+    let raw_settings = candle_video_raw_settings(request, WAN_COMFYUI_SNAPSHOT_REPOS[0]);
+    let decoded = generate_video(
+        api,
+        settings,
+        job,
+        backend,
+        request.options(),
+        &request.portable_aux,
+        input,
+    )
+    .await?;
     Ok((decoded, WAN_COMFYUI_CANDLE_ADAPTER, raw_settings))
 }
 
@@ -2124,36 +2403,22 @@ pub(super) struct ResolvedCandleScail2Model {
 /// Resolve the request's exact SCAIL-2 package tier. We deliberately do not mirror the historical
 /// MLX `<=4 => q4, >=8 => q8` convenience mapping: q6, an unparseable value, and a fractional value
 /// name no published Candle artifact and must fail before any directory search can substitute one.
+/// A bit count admission reads as a tier (`5..=8` q8, `>= 9` bf16) reaches here already
+/// canonicalized by `VideoRequest::from_resolved` (SW-7185), so it loads the admitted tier.
 /// Omission retains the prior dense bf16 Candle baseline; q4/q8 require an explicit selection.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn resolve_candle_scail2_tier(
     request: &VideoRequest,
     has_adapters: bool,
 ) -> WorkerResult<Scail2CandleTier> {
-    let value = request.advanced.get("mlxQuantize");
-    let tier = match value {
-        // Keep the established dense Candle baseline when the payload names no tier. Q4/Q8 are
-        // explicit exact artifact selections, so a stale/default caller can never be promoted to
-        // packed weights merely because they happen to be installed.
-        None | Some(Value::Null) => Scail2CandleTier::Bf16,
-        Some(value) => {
-            let bits = crate::payload::quant_int(value).ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "scail2 (candle): advanced.mlxQuantize must be exactly 4, 8, or <= 0 for bf16."
-                        .to_owned(),
-                )
-            })?;
-            match bits {
-                ..=0 => Scail2CandleTier::Bf16,
-                4 => Scail2CandleTier::Q4,
-                8 => Scail2CandleTier::Q8,
-                _ => {
-                    return Err(WorkerError::InvalidPayload(format!(
-                        "scail2 (candle): advanced.mlxQuantize={bits} has no exact hosted tier; choose q4 (4), q8 (8), or bf16 (<= 0)."
-                    )));
-                }
-            }
-        }
+    let selection = sceneworks_core::payload_util::resolved_quant_selection(
+        request.options().mlx_quantize.as_ref(),
+        request.portable_aux.bound_tier(),
+    );
+    let tier = match candle_scail2_tier_key(selection).map_err(WorkerError::InvalidPayload)? {
+        "q4" => Scail2CandleTier::Q4,
+        "q8" => Scail2CandleTier::Q8,
+        _ => Scail2CandleTier::Bf16,
     };
     if has_adapters && tier != Scail2CandleTier::Bf16 {
         return Err(WorkerError::InvalidPayload(format!(
@@ -2164,6 +2429,31 @@ pub(super) fn resolve_candle_scail2_tier(
     Ok(tier)
 }
 
+/// Portable core of [`resolve_candle_scail2_tier`]. An unselected request keeps the established
+/// dense bf16 Candle baseline; q4/q8 require an explicit selection, so a stale/default caller can
+/// never be promoted to packed weights merely because they happen to be installed. A portable job
+/// whose verified binding froze a tier runs exactly that tier: the package is served in place from
+/// the hub snapshot, where a sibling tier the guard did not verify may be installed.
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+pub(crate) fn candle_scail2_tier_key(
+    selection: sceneworks_core::payload_util::ResolvedQuantSelection,
+) -> Result<&'static str, String> {
+    use sceneworks_core::payload_util::ResolvedQuantSelection;
+    let bits = match selection {
+        // A present `null` has always meant "no tier named" here: the dense baseline.
+        ResolvedQuantSelection::Unselected | ResolvedQuantSelection::Null => return Ok("bf16"),
+        ResolvedQuantSelection::Explicit(bits) | ResolvedQuantSelection::Bound(bits) => bits,
+    };
+    match bits {
+        ..=0 => Ok("bf16"),
+        4 => Ok("q4"),
+        8 => Ok("q8"),
+        _ => Err(format!(
+            "scail2 (candle): advanced.mlxQuantize={bits} has no exact hosted tier; choose q4 (4), q8 (8), or bf16 (<= 0)."
+        )),
+    }
+}
+
 /// Require both the pinned provider's complete six-file predicate and the package's explicit
 /// quantization marker. The provider remains the authority for the safetensors shape/projection
 /// contract; the marker prevents a complete q4 directory from being passed off as q8 (or dense).
@@ -2172,12 +2462,14 @@ pub(super) fn validate_candle_scail2_tier_dir(
     path: &Path,
     tier: Scail2CandleTier,
 ) -> WorkerResult<()> {
-    runtime_cuda::providers::scail2::snapshot_layout(path).map_err(|error| {
-        WorkerError::InvalidPayload(format!(
-            "scail2 (candle): {} is not a complete {} hosted package: {error}",
-            path.display(),
-            tier.key(),
-        ))
+    crate::inference_runtime::cuda::converters::scail2::snapshot_layout(path).map_err(|error| {
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!(
+                "scail2 (candle): {} is not a complete {} hosted package: {error}",
+                path.display(),
+                tier.key(),
+            ))
+        })
     })?;
     let config_path = path.join("config.json");
     let config: Value = serde_json::from_slice(&std::fs::read(&config_path).map_err(|error| {
@@ -2197,19 +2489,21 @@ pub(super) fn validate_candle_scail2_tier_dir(
     let marker = config.get("quantization");
     let marker_matches = match tier {
         Scail2CandleTier::Bf16 => marker.is_none() || marker.is_some_and(Value::is_null),
-        Scail2CandleTier::Q4 | Scail2CandleTier::Q8 => marker
-            .and_then(Value::as_object)
-            .is_some_and(|quantization| {
-                quantization.get("bits").and_then(Value::as_i64)
-                    == Some(if tier == Scail2CandleTier::Q4 { 4 } else { 8 })
-                    && quantization.get("group_size").and_then(Value::as_i64) == Some(64)
-            }),
+        // SW-7285: the MLX group-64 marker, or the Candle-native GGML twin's `storage: "ggml"`
+        // marker (`SceneWorks/scail2-candle`, the row this OS installs for q4/q8).
+        Scail2CandleTier::Q4 | Scail2CandleTier::Q8 => {
+            sceneworks_core::mlx_tier_completeness::scail2_packed_marker_matches(
+                marker,
+                if tier == Scail2CandleTier::Q4 { 4 } else { 8 },
+                crate::platform_tier_roots::worker_os(),
+            )
+        }
     };
     if marker_matches {
         return Ok(());
     }
     Err(WorkerError::InvalidPayload(format!(
-        "scail2 (candle): {} does not carry the required {} package marker (q4/q8 require quantization.bits and group_size=64; bf16 must be dense).",
+        "scail2 (candle): {} does not carry the required {} package marker (q4/q8 require quantization.bits with group_size=64 or the Candle GGML storage marker; bf16 must be dense).",
         path.display(),
         tier.key(),
     )))
@@ -2219,13 +2513,15 @@ pub(super) fn validate_candle_scail2_tier_dir(
 /// It remains a dense-only compatibility path; never use it to satisfy a q4/q8 request.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 fn validate_candle_scail2_legacy_bf16_dir(path: &Path) -> WorkerResult<()> {
-    runtime_cuda::providers::scail2::snapshot_layout(path)
+    crate::inference_runtime::cuda::converters::scail2::snapshot_layout(path)
         .map(|_| ())
         .map_err(|error| {
-            WorkerError::InvalidPayload(format!(
-                "scail2 (candle): legacy bf16 snapshot at {} is incomplete: {error}",
-                path.display(),
-            ))
+            crate::provider_error(error, |error| {
+                WorkerError::InvalidPayload(format!(
+                    "scail2 (candle): legacy bf16 snapshot at {} is incomplete: {error}",
+                    path.display(),
+                ))
+            })
         })
 }
 
@@ -2255,19 +2551,36 @@ pub(super) fn resolve_candle_scail2_model(
             });
         }
     }
-    resolve_managed_candle_scail2_model(settings, tier)
+    resolve_managed_candle_scail2_model_for_entry(settings, &request.model_manifest_entry, tier)
 }
 
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+/// [`resolve_managed_candle_scail2_model_for_entry`] against the shipped builtin catalog entry.
+#[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn resolve_managed_candle_scail2_model(
     settings: &Settings,
     tier: Scail2CandleTier,
 ) -> WorkerResult<ResolvedCandleScail2Model> {
-    if let Some(snapshot) = crate::model_jobs::huggingface_pinned_snapshot_dir(
-        &settings.data_dir,
-        SCAIL2_REPO,
-        SCAIL2_REVISION,
-    ) {
+    resolve_managed_candle_scail2_model_for_entry(settings, &crate::JsonObject::new(), tier)
+}
+
+/// The Model-Manager-installed SCAIL-2 tier. SW-7285: a packed tier the catalog platform-splits onto
+/// a Candle twin resolves from the twin row this OS installs (same `{q4,q8}/` layout); bf16 and
+/// every untwinned tier keep the pinned [`SCAIL2_REPO`] binding.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(super) fn resolve_managed_candle_scail2_model_for_entry(
+    settings: &Settings,
+    entry: &crate::JsonObject,
+    tier: Scail2CandleTier,
+) -> WorkerResult<ResolvedCandleScail2Model> {
+    let (repo, revision) =
+        crate::platform_tier_roots::tier_source(entry, "scail2_14b", tier.key(), SCAIL2_REPO)
+            .map_or_else(
+                || (SCAIL2_REPO.to_owned(), SCAIL2_REVISION.to_owned()),
+                |source| (source.repo, source.revision),
+            );
+    if let Some(snapshot) =
+        crate::model_jobs::huggingface_pinned_snapshot_dir(&settings.data_dir, &repo, &revision)
+    {
         let selected = snapshot.join(tier.key());
         if validate_candle_scail2_tier_dir(&selected, tier).is_ok() {
             return Ok(ResolvedCandleScail2Model {
@@ -2290,7 +2603,7 @@ pub(super) fn resolve_managed_candle_scail2_model(
         });
     }
     Err(WorkerError::InvalidPayload(format!(
-        "scail2 (candle): the requested {} package is not installed or is incomplete. Install the exact {} tier from Model Manager ({SCAIL2_REPO} at {SCAIL2_REVISION}) and repair that download before retrying.{}",
+        "scail2 (candle): the requested {} package is not installed or is incomplete. Install the exact {} tier from Model Manager ({repo} at {revision}) and repair that download before retrying.{}",
         tier.key(),
         tier.key(),
         if tier == Scail2CandleTier::Bf16 {
@@ -2308,9 +2621,10 @@ pub(super) fn resolve_managed_candle_scail2_model(
 /// `scail2_adapters_have_lightning`.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 fn candle_scail2_adapters_have_lightning(adapters: &[AdapterSpec]) -> bool {
-    adapters
-        .iter()
-        .any(|a| runtime_cuda::providers::scail2::has_diff_patch_keys(&a.path).unwrap_or(false))
+    adapters.iter().any(|a| {
+        crate::inference_runtime::cuda::converters::scail2::has_diff_patch_keys(&a.path)
+            .unwrap_or(false)
+    })
 }
 
 /// Resolve a candle SCAIL-2 `animate_character` request into the engine conditioning — the candle
@@ -2461,6 +2775,19 @@ pub(super) async fn generate_candle_scail2(
                     "SCAIL-2 cannot determine the size of the requested adapter stack.".to_owned(),
                 )
             })?;
+    let scail2_minimum = crate::admission::video::compute_video_minimum_for_request(
+        &request.model,
+        "candle",
+        resolved.tier.key(),
+        request.width,
+        request.height,
+        wan_frame_count(request.raw_frame_count()),
+        &request.mode,
+        None,
+        None,
+        adapter_bytes,
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
+    );
     let Scail2ColdLoadPlan {
         model_dir,
         quant,
@@ -2470,6 +2797,7 @@ pub(super) async fn generate_candle_scail2(
         resolved,
         adapter_bytes,
         &settings.gpu_id,
+        scail2_minimum,
     );
     let negative_prompt = non_empty_negative_prompt(request);
     let conditioning =
@@ -2499,7 +2827,16 @@ pub(super) async fn generate_candle_scail2(
         cold_load_admission: Some(admission),
         ..VideoGenInput::default()
     };
-    let decoded = generate_video(api, settings, job, backend, &request.advanced, input).await?;
+    let decoded = generate_video(
+        api,
+        settings,
+        job,
+        backend,
+        request.options(),
+        &request.portable_aux,
+        input,
+    )
+    .await?;
     Ok((
         decoded,
         CANDLE_SCAIL2_ADAPTER,
@@ -2642,6 +2979,19 @@ pub(super) async fn generate_candle_scail2_replace(
                     "SCAIL-2 cannot determine the size of the requested adapter stack.".to_owned(),
                 )
             })?;
+    let scail2_minimum = crate::admission::video::compute_video_minimum_for_request(
+        &request.model,
+        "candle",
+        resolved.tier.key(),
+        request.width,
+        request.height,
+        wan_frame_count(request.raw_frame_count()),
+        &request.mode,
+        None,
+        None,
+        adapter_bytes,
+        sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
+    );
     let Scail2ColdLoadPlan {
         model_dir,
         quant,
@@ -2651,6 +3001,7 @@ pub(super) async fn generate_candle_scail2_replace(
         resolved,
         adapter_bytes,
         &settings.gpu_id,
+        scail2_minimum,
     );
     let negative_prompt = non_empty_negative_prompt(request);
     let (conditioning, status) =
@@ -2680,7 +3031,16 @@ pub(super) async fn generate_candle_scail2_replace(
         cold_load_admission: Some(admission),
         ..VideoGenInput::default()
     };
-    let decoded = generate_video(api, settings, job, backend, &request.advanced, input).await?;
+    let decoded = generate_video(
+        api,
+        settings,
+        job,
+        backend,
+        request.options(),
+        &request.portable_aux,
+        input,
+    )
+    .await?;
     Ok((decoded, status, lightning))
 }
 
@@ -2813,7 +3173,12 @@ async fn generate_candle_wan_vace_engine(
     let reference_count = references.len();
     let frame_total = frames.len();
 
-    let masking_strength = advanced::f32(&request.advanced, "maskingStrength", 1.0);
+    let masking_strength = request
+        .options()
+        .masking_strength
+        .as_ref()
+        .map(|v| v.value as f32)
+        .unwrap_or(1.0);
     let conditioning = build_vace_conditioning(
         frames,
         masks,
@@ -2823,10 +3188,25 @@ async fn generate_candle_wan_vace_engine(
     )?;
     let negative_prompt = non_empty_negative_prompt(request);
     let cold_load_admission = if engine_id == "wan2_2_vace_fun_14b" {
+        let adapter_stage_bytes = vace_fun_adapter_stage_bytes(&adapters)?;
+        let vace_minimum = crate::admission::video::compute_video_minimum_for_request(
+            &request.model,
+            "candle",
+            "bf16",
+            request.width,
+            request.height,
+            wan_frame_count(request.raw_frame_count()),
+            &request.mode,
+            None,
+            None,
+            adapter_stage_bytes,
+            sceneworks_core::admission::payload_has_exact_replay_memory_pin(&job.payload),
+        );
         Some(vace_fun_cold_load_admission(
             model_dir.clone(),
             &adapters,
             &settings.gpu_id,
+            vace_minimum,
         )?)
     } else {
         None
@@ -2844,10 +3224,17 @@ async fn generate_candle_wan_vace_engine(
         height: request.height,
         frames: frame_count as u32,
         fps: request.fps,
-        steps: advanced_opt_u32(request, "steps"),
-        guidance: advanced_opt_f32(request, "guidanceScale"),
+        steps: resolved_video_u32(request, "steps"),
+        guidance: resolved_video_f32(request, "guidanceScale"),
         seed: resolve_video_seed(request) as u64,
-        control_scale: Some(advanced::f32(&request.advanced, "conditioningScale", 1.0)),
+        control_scale: Some(
+            request
+                .options()
+                .conditioning_scale
+                .as_ref()
+                .map(|v| v.value as f32)
+                .unwrap_or(1.0),
+        ),
         offload_policy: if engine_id == "wan2_2_vace_fun_14b" {
             OffloadPolicy::Sequential
         } else {
@@ -2856,7 +3243,16 @@ async fn generate_candle_wan_vace_engine(
         cold_load_admission,
         ..VideoGenInput::default()
     };
-    let decoded = generate_video(api, settings, job, backend, &request.advanced, input).await?;
+    let decoded = generate_video(
+        api,
+        settings,
+        job,
+        backend,
+        request.options(),
+        &request.portable_aux,
+        input,
+    )
+    .await?;
     let status = replacement_status_value(
         &track,
         track_id,
@@ -2953,13 +3349,29 @@ pub(super) async fn generate_candle_wan_vace_extend_bridge(
         height: request.height,
         frames: frame_count as u32,
         fps: request.fps,
-        steps: advanced_opt_u32(request, "steps"),
-        guidance: advanced_opt_f32(request, "guidanceScale"),
+        steps: resolved_video_u32(request, "steps"),
+        guidance: resolved_video_f32(request, "guidanceScale"),
         seed: resolve_video_seed(request) as u64,
-        control_scale: Some(advanced::f32(&request.advanced, "conditioningScale", 1.0)),
+        control_scale: Some(
+            request
+                .options()
+                .conditioning_scale
+                .as_ref()
+                .map(|v| v.value as f32)
+                .unwrap_or(1.0),
+        ),
         ..VideoGenInput::default()
     };
-    generate_video(api, settings, job, backend, &request.advanced, input).await
+    generate_video(
+        api,
+        settings,
+        job,
+        backend,
+        request.options(),
+        &request.portable_aux,
+        input,
+    )
+    .await
 }
 
 /// sc-20644 review minor 10 — the behavioural test for `checkpoint_plan_bespoke_roles`, the
@@ -3070,7 +3482,7 @@ mod plan_backed_wan_tests {
         std::fs::write(path, bytes).unwrap();
     }
 
-    /// Plant a resident `SceneWorks/wan2.2-t2v-a14b-candle` tier inside `data_dir`'s Hugging Face
+    /// Plant a resident `SceneWorks/wan2.2-t2v-a14b-candle-ggml` tier inside `data_dir`'s Hugging Face
     /// cache, and PIN the cache-location env vars at it until the returned guard drops.
     ///
     /// Both halves are required, and the second is the one the fixture was missing.
@@ -3088,7 +3500,7 @@ mod plan_backed_wan_tests {
     #[must_use = "the env pin lives only as long as the guard; bind it for the whole test body"]
     fn resident_wan_snapshot(data_dir: &Path) -> crate::test_env::EnvVars {
         let hub = data_dir.join("cache").join("huggingface").join("hub");
-        let repo = hub.join("models--SceneWorks--wan2.2-t2v-a14b-candle");
+        let repo = hub.join("models--SceneWorks--wan2.2-t2v-a14b-candle-ggml");
         // A deliberately NON-hex snapshot name: `discover_installed_snapshot_path` resolves a
         // mutable name by a direct `is_dir()`, while a 40-hex one re-enters the lease-aware
         // `discover_snapshot` — a dependency this fixture has no reason to take on.
@@ -3385,5 +3797,44 @@ mod safetensors_header_tests {
         assert_eq!(wan_expert_in_channels(&path), None);
         std::fs::write(&path, 0_u64.to_le_bytes()).unwrap();
         assert_eq!(wan_expert_in_channels(&path), None);
+    }
+}
+
+/// SW-7285: the ComfyUI Wan lane's dense TE/VAE/tokenizer come from the GGML successor the catalog
+/// installs off-Mac, and an install of the superseded MLX-affine re-host still serves them.
+#[cfg(all(test, not(target_os = "macos"), feature = "backend-candle"))]
+mod wan_comfyui_snapshot_repo_tests {
+    use super::*;
+
+    fn plant(hub: &Path, repo_dir: &str) -> PathBuf {
+        let repo = hub.join(repo_dir);
+        let tier = repo.join("snapshots").join("resident").join("q8");
+        for component in ["text_encoder", "vae", "tokenizer"] {
+            std::fs::create_dir_all(tier.join(component)).unwrap();
+        }
+        std::fs::write(tier.join("tokenizer").join("tokenizer.json"), b"{}").unwrap();
+        std::fs::create_dir_all(repo.join("refs")).unwrap();
+        std::fs::write(repo.join("refs").join("main"), b"resident").unwrap();
+        tier
+    }
+
+    #[test]
+    fn the_ggml_repo_wins_and_a_legacy_install_still_serves() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = data.path().join("hub");
+        let _env = crate::test_env::EnvVars::set(&[
+            ("HF_HUB_CACHE", hub.to_str().unwrap()),
+            ("HUGGINGFACE_HUB_CACHE", ""),
+            ("HF_HOME", ""),
+        ]);
+        let settings = Settings {
+            data_dir: data.path().to_path_buf(),
+            ..crate::test_env::offline_settings()
+        };
+        assert_eq!(wan_comfyui_snapshot_dir(&settings), None);
+        let legacy = plant(&hub, "models--SceneWorks--wan2.2-t2v-a14b-candle");
+        assert_eq!(wan_comfyui_snapshot_dir(&settings), Some(legacy));
+        let current = plant(&hub, "models--SceneWorks--wan2.2-t2v-a14b-candle-ggml");
+        assert_eq!(wan_comfyui_snapshot_dir(&settings), Some(current));
     }
 }

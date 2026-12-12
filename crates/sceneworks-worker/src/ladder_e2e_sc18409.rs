@@ -86,7 +86,7 @@ fn process_physical_footprint() -> Result<PhysicalFootprintSample, String> {
 /// post-render reading cannot miss a short-lived peak. It captures kernel-accounted dirty/wired
 /// memory, including GPU allocations that process RSS and MLX's active-memory gauge can omit;
 /// clean reclaimable file-backed pages are not necessarily billed. The safe subprocess boundary
-/// preserves `sceneworks-worker`'s crate-wide `forbid(unsafe_code)` policy.
+/// preserves `sceneworks-worker`'s crate-wide `deny(unsafe_code)` policy.
 struct PhysicalFootprintMeasurement {
     baseline_bytes: u64,
 }
@@ -344,9 +344,9 @@ fn z_image_deferred_sequential_cold_load_renders_within_the_admitted_ceiling() {
         ..Default::default()
     };
 
-    mlx_rs::memory::clear_cache();
-    mlx_rs::memory::reset_peak_memory();
-    let resident_before = mlx_rs::memory::get_active_memory() as u64;
+    crate::inference_runtime::mlx::clear_cache();
+    crate::inference_runtime::mlx::reset_peak_memory();
+    let resident_before = crate::inference_runtime::mlx::active_memory_bytes();
     let started = std::time::Instant::now();
     let image = match generator
         .generate(&request, &mut |_| {})
@@ -356,11 +356,11 @@ fn z_image_deferred_sequential_cold_load_renders_within_the_admitted_ceiling() {
         other => panic!("expected images, got {other:?}"),
     };
     let elapsed = started.elapsed();
-    let mlx_allocator_peak_bytes = mlx_rs::memory::get_peak_memory() as u64;
+    let mlx_allocator_peak_bytes = crate::inference_runtime::mlx::peak_memory_bytes();
     let (physical_footprint_peak_bytes, physical_footprint_delta_bytes) =
         footprint_measurement.finish();
-    mlx_rs::memory::clear_cache();
-    let resident_after = mlx_rs::memory::get_active_memory() as u64;
+    crate::inference_runtime::mlx::clear_cache();
+    let resident_after = crate::inference_runtime::mlx::active_memory_bytes();
 
     let png = out_dir().join(format!("z-image-{TIER}-{width}x{height}.png"));
     crate::smoke_support::save_png(&image, &png);

@@ -328,6 +328,18 @@ pub(super) fn build_image_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         },
         "rawAdapterSettings": fact.get("rawAdapterSettings").cloned().unwrap_or_else(|| json!({})),
     });
+    // SW-7367: the RefMods a MiniMax-H3-Image render used, in the video recipe's shape (id, strength,
+    // options and the pinned artifactSha256) beside their composition. Catalog artifacts, not project
+    // assets, so they are replay settings rather than lineage parents. Only on an image that used
+    // them: no other image's recipe changes.
+    if let Some(normalized) = recipe["normalizedSettings"].as_object_mut() {
+        if let Some(ref_mods) = fact.get("refModIds").filter(|value| value.is_array()) {
+            normalized.insert("refModIds".to_owned(), ref_mods.clone());
+        }
+        if let Some(composition) = fact.get("refModComposition").filter(|v| v.is_object()) {
+            normalized.insert("refModComposition".to_owned(), composition.clone());
+        }
+    }
     stamp_imported_model_ref(&mut recipe, fact);
     let lineage = json!({
         "parents": parents,
@@ -479,6 +491,21 @@ pub(super) fn build_video_sidecar_parts(job_id: &str, fact: &Value) -> (Value, V
         // sc-17160. `list_or_empty` keeps the array shape on facts written before this key
         // existed, so the replay reader never distinguishes "absent" from "empty".
         "referenceAudioAssetIds": list_or_empty("referenceAudioAssetIds"),
+        // SW-6056: the selected RefMods ({ id, strength }). Catalog artifacts, not project assets,
+        // so they are replay settings rather than lineage parents; array-shaped even on older facts.
+        "refModIds": fact
+            .get("refModIds")
+            .filter(|value| value.is_array())
+            .cloned()
+            .unwrap_or_else(|| json!([])),
+        // SW-6059: the request-level RefMod composition (retention, axes, scramble seed, step
+        // curve) beside the selections (whose per-RefMod options and pinned artifactSha256 ride in
+        // `refModIds`). Null when the run carried none — the identity composition.
+        "refModComposition": fact
+            .get("refModComposition")
+            .filter(|value| value.is_object())
+            .cloned()
+            .unwrap_or(Value::Null),
         "referenceClipAssetId": get("referenceClipAssetId"),
         "characterId": get("characterId"),
         "characterLookId": get("characterLookId"),
@@ -671,10 +698,46 @@ impl ProjectStore {
                 ));
             }
         }
+        // Progress reports accumulate completed assets. A user can discard one while the
+        // remaining images render, moving its media and sidecar into Trash. Replaying the
+        // worker's original path must not resurrect it or replace its current location.
+        // Also retain that location after Restore, which only clears the trashed flag.
+        let existing_sidecar = if project_path.join("trash").join(asset_id).is_dir() {
+            find_asset_sidecar_path(&project_path, asset_id)?
+        } else {
+            None
+        };
+        if let Some(sidecar_path) = existing_sidecar {
+            let existing = read_json(&sidecar_path)?;
+            if existing.pointer("/lineage/jobId").and_then(Value::as_str) == Some(job_id)
+                && existing.get("generationSetId").and_then(Value::as_str)
+                    == Some(generation_set_id)
+                && (existing.pointer("/status/trashed").and_then(Value::as_bool) == Some(true)
+                    || existing.pointer("/file/path").and_then(Value::as_str) != Some(media_rel))
+            {
+                return Ok(existing);
+            }
+        }
         let mut asset = build_generated_asset_sidecar(project_id, job_id, generation_set_id, fact);
-        self.inherit_model_provenance(&project_path, &mut asset)?;
+        if let Some(tags) = fact.get("tags") {
+            let tags: Vec<String> = serde_json::from_value(tags.clone()).map_err(|_| {
+                ProjectStoreError::BadRequest("Asset tags must be an array of strings".to_owned())
+            })?;
+            asset["tags"] = json!(normalize_asset_tags(&tags)?);
+        }
+        self.inherit_model_provenance(project_id, &mut asset)?;
         let media_path = project_path.join(media_rel);
         let sidecar_path = media_path.with_extension("sceneworks.json");
+        // Cumulative progress can report the same image again after its tags were edited.
+        // Tags are generation defaults; preserve the user's current list, including removals.
+        if sidecar_path.is_file() {
+            let existing = read_json(&sidecar_path)?;
+            if existing.pointer("/lineage/jobId").and_then(Value::as_str) == Some(job_id) {
+                if let Some(tags) = existing.get("tags") {
+                    asset["tags"] = tags.clone();
+                }
+            }
+        }
         let index_mutation = AssetIndexMutation::begin(&project_path)?;
         if let Some(parent) = sidecar_path.parent() {
             fs::create_dir_all(parent)?;
@@ -691,12 +754,46 @@ impl ProjectStore {
         Ok(asset)
     }
 
+    /// Hash a worker output at its current location, including after Discard or Restore.
+    /// The original file may move between resolving and opening it, including in a
+    /// separate API process. On NotFound, retry the store-owned Trash destination.
+    /// Discard moves the media there before updating its sidecar/index, so this also
+    /// covers that transition without depending on a sidecar being published yet.
+    pub fn generated_asset_sha256(
+        &self,
+        project_id: &str,
+        asset_id: &str,
+        media_rel: &str,
+    ) -> ProjectStoreResult<String> {
+        if !is_safe_id(asset_id) || !is_safe_relative_path(media_rel) {
+            return Err(ProjectStoreError::BadRequest(
+                "Invalid generated asset path or id".to_owned(),
+            ));
+        }
+        let (project_path, _project_guard) = self.lock_project(project_id)?;
+        let hash = |relative: &str| -> std::io::Result<String> {
+            let path = crate::safe_path::resolve_local_file(&project_path, relative)?;
+            crate::hashing::sha256_file(&path)
+        };
+        match hash(media_rel) {
+            Ok(digest) => Ok(digest),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let filename = Path::new(media_rel).file_name().ok_or_else(|| {
+                    ProjectStoreError::BadRequest("Invalid generated asset filename".to_owned())
+                })?;
+                let trash_path = project_path.join("trash").join(asset_id).join(filename);
+                Ok(hash(&relative_string(&project_path, &trash_path)?)?)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// Keep immutable model ancestry through edits, media conversion, and multi-input generation,
     /// including producer types that do not themselves load a checkpoint. Flatten and deduplicate
     /// commitments rather than recursively copying entire parent assets or mutable recipes.
     pub(super) fn inherit_model_provenance(
         &self,
-        project_path: &Path,
+        project_id: &str,
         asset: &mut Value,
     ) -> ProjectStoreResult<()> {
         let parents = asset
@@ -714,12 +811,11 @@ impl ProjectStore {
             inherited.insert(serde_json::to_string(provenance)?, provenance.clone());
         }
         for parent in parents.iter().filter_map(Value::as_str) {
-            let path = match self.find_asset_sidecar(project_path, parent) {
-                Ok(path) => path,
+            let source = match self.get_asset(project_id, parent) {
+                Ok(source) => source,
                 Err(ProjectStoreError::NotFound(_)) => continue,
                 Err(error) => return Err(error),
             };
-            let source: Value = read_json(&path)?;
             if let Some(provenance) = source.get("modelProvenance") {
                 inherited.insert(serde_json::to_string(provenance)?, provenance.clone());
             }

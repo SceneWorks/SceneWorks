@@ -1,0 +1,253 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "speridlabs/iris-3b",
+        "resolvedRevision": "7445443349bc9abe3c96f01ff793e2098ca012b3",
+        "variant": "bf16"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "iris-3b-depth-mlx-derived-2026-10-12-v1",
+      "capturedAt": "2026-12-07T19:48:53Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:iris-3b-depth-resident",
+        "blockers": [
+          "the pinned Iris-3B MLX crate exposes no calibration fault-injection site (generation opens a memory-strategy request scope; the depth and restoration requests carry no memory block and open none), so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "preRungActiveAfterClear",
+            "unit": "bytes",
+            "value": 6018054200
+          },
+          {
+            "name": "preRungCacheAfterClear",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 6018054200
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 7857256572
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 6085163064
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 7869839484
+          },
+          {
+            "name": "lifecycleCleanWarmPeak",
+            "unit": "bytes",
+            "value": 7857256572
+          },
+          {
+            "name": "lifecycleCleanPostCleanupActive",
+            "unit": "bytes",
+            "value": 6085163064
+          },
+          {
+            "name": "lifecycleCleanPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "lifecycleCleanupTolerance",
+            "unit": "bytes",
+            "value": 157145131
+          },
+          {
+            "name": "lifecycleWarmRepeatPeak",
+            "unit": "bytes",
+            "value": 7857256572
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupActive",
+            "unit": "bytes",
+            "value": 6085163064
+          },
+          {
+            "name": "lifecycleWarmRepeatPostCleanupCache",
+            "unit": "bytes",
+            "value": 0
+          },
+          {
+            "name": "negativeMutationMaximumErrorPer255",
+            "unit": "count",
+            "value": 192
+          },
+          {
+            "name": "negativeMutationMeanErrorPer255",
+            "unit": "count",
+            "value": 85
+          },
+          {
+            "name": "admittedGeometryWidth",
+            "unit": "count",
+            "value": 1024
+          },
+          {
+            "name": "admittedGeometryHeight",
+            "unit": "count",
+            "value": 1024
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "iris-3b-depth-mlx-bf16-1024x1024-estimate1",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-6e5a4b7ed6be479fe275",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "speridlabs/iris-3b@7445443349bc9abe3c96f01ff793e2098ca012b3:depth",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-cb9be8504677a29883fc",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 6018054200,
+          "allocatorBytes": 6018054200,
+          "reclaimableBytes": 0
+        },
+        "decode": {
+          "activeBytes": 6085163064,
+          "allocatorBytes": 6097745976,
+          "reclaimableBytes": 12582912
+        },
+        "denoise": {
+          "activeBytes": 7857256572,
+          "allocatorBytes": 7869839484,
+          "reclaimableBytes": 12582912
+        },
+        "overall": {
+          "activeBytes": 7857256572,
+          "allocatorBytes": 7869839484,
+          "reclaimableBytes": 12582912
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 6375342080,
+        "decode": 6442450944,
+        "denoise": 8321499136,
+        "overall": 8321499136
+      },
+      "quality": {
+        "contract": "identical artifact, request, geometry, tier, and loaded model; cold measured run versus warm unscoped repeats",
+        "identicalInputs": true,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "passed",
+        "rootMeanSquareError": 0,
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "ae9bcf5d55b22ab5b63e8ea1c6fbd734e6f1d4e16d44ff2a4da651ca6e89b100",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:d897248555727e5f5d57c6fb713144c41f0e26091ec3f76508f32f6f122ed9ca",
+          "revision": "1505a10a35a1f080ef336a56b961c524afb20c9d"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 8321499136,
+          "name": "exact_fit",
+          "predictedBytes": 8321499136,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "the pinned Iris-3B MLX crate exposes no calibration fault-injection site (generation opens a memory-strategy request scope; the depth and restoration requests carry no memory block and open none), so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "the pinned Iris-3B MLX crate exposes no calibration fault-injection site (generation opens a memory-strategy request scope; the depth and restoration requests carry no memory block and open none), so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "the pinned Iris-3B MLX crate exposes no calibration fault-injection site (generation opens a memory-strategy request scope; the depth and restoration requests carry no memory block and open none), so the scoped lifecycle scenarios cannot execute; unscoped repeat determinism and allocator cleanup bounds are attested in quality and diagnostics instead",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the iris_3b_depth resident path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "depth",
+        "modelId": "iris_3b_depth",
+        "overlay": "none",
+        "provider": "iris_3b_depth",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

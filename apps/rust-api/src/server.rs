@@ -49,10 +49,11 @@ use crate::startup::{
 use crate::tickets::TicketStore;
 use crate::{
     create_app_with_pending_startup_maintenance_with_shutdowns, env_path_or, env_string,
-    open_bind_override_enabled, parent_death, parent_pid_to_watch, seed_mode_for_config_dir,
-    should_warn_open_bind, shutdown_signal, spawn_inprocess_utility_worker, DEFAULT_API_HOST,
-    DEFAULT_CORS_ORIGINS,
+    open_bind_override_enabled, seed_mode_for_config_dir, should_warn_open_bind, shutdown_signal,
+    DEFAULT_API_HOST, DEFAULT_CORS_ORIGINS,
 };
+#[cfg(feature = "worker")]
+use crate::{parent_death, parent_pid_to_watch, spawn_inprocess_utility_worker};
 
 #[derive(Clone)]
 pub struct Settings {
@@ -393,6 +394,16 @@ fn env_secs(name: &str, default: Duration) -> Result<Duration, String> {
 pub struct AppState {
     pub(crate) settings: Settings,
     pub(crate) jobs_store: Arc<JobsStore>,
+    /// Private, short-lived exact-byte probes for app-managed utility model paths.
+    pub(crate) portable_source_challenges:
+        Arc<Mutex<HashMap<String, crate::portable_admission::PortableSourceChallenge>>>,
+    /// Separate from the user-facing API token; only a worker can read a pending private proof.
+    pub(crate) portable_worker_proof_master: Arc<String>,
+    pub(crate) authenticated_worker_claims:
+        Arc<AsyncMutex<HashMap<String, crate::workers::AuthenticatedWorkerClaims>>>,
+    pub(crate) portable_source_probe_slots: Arc<Semaphore>,
+    /// Running Dataset Doctor checks, for the progress route.
+    pub(crate) readiness_passes: crate::training::ReadinessPasses,
     pub(crate) project_store: Arc<ProjectStore>,
     pub(crate) events: Arc<EventHub>,
     /// Serializes authoritative SSE snapshots with queue publications. A
@@ -400,6 +411,9 @@ pub struct AppState {
     /// represented either in the initial snapshot or by a later live event,
     /// never by a buffered event that can be replayed behind a newer snapshot.
     pub(crate) queue_snapshot_lock: Arc<AsyncMutex<()>>,
+    /// Coalesces `queue.updated` rebuilds into one background publish per interval
+    /// (see `queue_publisher`); mutations request, they never rebuild inline.
+    pub(crate) queue_publisher: Arc<crate::queue_publisher::QueuePublisher>,
     pub(crate) event_tickets: Arc<TicketStore>,
     pub(crate) media_tickets: Arc<TicketStore>,
     /// Bounds CPU and memory consumed by on-demand Library thumbnail backfills.
@@ -457,6 +471,11 @@ pub struct AppState {
     /// idempotent catalog/project writes. A retry re-checks the DB after taking
     /// this lock, so two overlapping terminal reports cannot duplicate work.
     pub(crate) progress_side_effects_lock: Arc<AsyncMutex<()>>,
+    /// In-flight terminal-commit tails (side effects + completion publication), keyed by job id.
+    /// Each tail runs as a detached task so a client that disconnects mid-commit cannot cancel
+    /// promotion part-way, and a redelivery of the same terminal report joins the running tail
+    /// instead of starting the side effects over (`jobs::run_terminal_commit_tail`).
+    pub(crate) terminal_commit_tails: Arc<Mutex<HashMap<String, crate::jobs::TerminalCommitTail>>>,
     /// Owns, deduplicates, cancels, and drains background catalog scans.
     pub(crate) catalog_scan_supervisor: Arc<CatalogScanSupervisor>,
     /// Preserves only active Film controller ownership across this API process's graceful exit.
@@ -768,6 +787,15 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let run_utility_inprocess = settings.run_utility_inprocess;
+    #[cfg(not(feature = "worker"))]
+    if run_utility_inprocess {
+        return Err(
+            "SCENEWORKS_RUN_UTILITY_INPROCESS=true requires an embedded worker build \
+             (`worker` feature); this binary was compiled API-only."
+                .into(),
+        );
+    }
+    #[cfg(feature = "worker")]
     let utility_data_dir = settings.data_dir.clone();
     // Bind before any readiness-critical filesystem/SQLite initialization and
     // before background-safe network-volume sweeps. The socket can accept as
@@ -833,6 +861,32 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let (app, state) = build_result?;
+    // SW-7059: reclaim orphaned per-attempt staging directories BEFORE `ready_app.set(app)`
+    // exposes `/api/v1/jobs/claim` (after `mark_interrupted_on_startup` inside `build`), so no
+    // live claim can race with startup orphan reclamation. `reclaim_orphaned_attempt_staging_once`
+    // also re-verifies attempt liveness directly against `jobs_store` right before deleting any
+    // candidate staging directory.
+    let reclaim_result = tokio::select! {
+        result = crate::jobs::reclaim_orphaned_attempt_staging_once(&state) => result,
+        result = &mut serve => {
+            bootstrap_maintenance.cancel();
+            result?;
+            return Ok(());
+        }
+    };
+    match reclaim_result {
+        Ok(0) => {}
+        Ok(reclaimed) => tracing::info!(
+            event = "attempt_staging_reclaimed",
+            reclaimed,
+            "reclaimed orphaned attempt staging directories"
+        ),
+        Err(error) => tracing::warn!(
+            event = "attempt_staging_reclaim_failed",
+            detail = %error.detail,
+            "could not sweep orphaned attempt staging directories"
+        ),
+    }
     state.startup_maintenance.start(
         state.settings.data_dir.clone(),
         state.jobs_store.clone(),
@@ -852,15 +906,43 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     let progress_side_effect_recovery =
         crate::jobs::spawn_terminal_progress_side_effect_recovery(state.clone());
+    // SW-6056: reclaim RefMod leftovers from an interrupted publish or delete (background, non-fatal).
+    tokio::spawn({
+        let state = state.clone();
+        async move {
+            match crate::refmods::sweep_refmod_artifacts_once(
+                &state,
+                crate::refmods::REFMOD_SWEEP_MIN_AGE,
+            )
+            .await
+            {
+                Ok(report) => tracing::info!(
+                    event = "refmod_artifact_sweep",
+                    partial_files = report.partial_files,
+                    tombstones = report.tombstones,
+                    orphan_dirs = report.orphan_dirs,
+                    "swept RefMod artifact leftovers"
+                ),
+                Err(error) => tracing::warn!(
+                    event = "refmod_artifact_sweep_failed",
+                    detail = %error.detail,
+                    "could not sweep RefMod artifact leftovers"
+                ),
+            }
+        }
+    });
+    let jobs_wal_checkpoints = crate::spawn_jobs_wal_checkpoints(state.clone());
 
     // Conversion recovery is readiness-critical for the utility worker, not for
     // HTTP. Keep polling the already-ready server while the worker initializes.
+    #[cfg(feature = "worker")]
     let utility_worker = if run_utility_inprocess {
         tokio::select! {
             worker = spawn_inprocess_utility_worker(port, utility_data_dir) => Some(worker?),
             result = &mut serve => {
                 state.startup_maintenance.cancel();
                 progress_side_effect_recovery.abort();
+                jobs_wal_checkpoints.abort();
                 shutdown_catalog_scans(&state).await;
                 result?;
                 return Ok(());
@@ -873,11 +955,13 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let serve_result = serve.await;
     state.startup_maintenance.cancel();
     progress_side_effect_recovery.abort();
+    jobs_wal_checkpoints.abort();
     film_reconciliation.abort();
     film_planning_reconciliation.abort();
     shutdown_catalog_scans(&state).await;
     serve_result?;
 
+    #[cfg(feature = "worker")]
     if let Some(worker) = utility_worker {
         worker.shutdown().await;
     }
@@ -908,34 +992,45 @@ async fn shutdown_catalog_scans(state: &AppState) {
 /// shell's graceful teardown — so without this a worker would orphan to launchd
 /// with its multi-GB MLX model resident.
 pub async fn run_worker() -> Result<(), Box<dyn std::error::Error>> {
-    // GPU-worker path of the shared binary (SCENEWORKS_WORKER_ONLY=1): no in-process
-    // log buffer — its stdout is captured by the desktop wrapper / Docker.
-    sceneworks_core::observability::init_logging();
-    if let Some(home) = sceneworks_core::hf_home::ensure_default_huggingface_home() {
-        tracing::info!(
-            event = "hf_home_defaulted",
-            home = %home.display(),
-            "SceneWorks Rust worker defaulting HF_HOME"
-        );
+    #[cfg(not(feature = "worker"))]
+    {
+        Err(
+            "SCENEWORKS_WORKER_ONLY=1 requires an embedded worker build (`worker` feature); \
+             this binary was compiled API-only."
+                .into(),
+        )
     }
-    // Race the worker against the parent-death watchdog on every platform. The
-    // desktop sets SCENEWORKS_PARENT_PID to its own PID; a force-quit/crash skips
-    // the shell's graceful teardown, and a graceful quit on Windows TerminateProcess-
-    // kills only the `auto` supervisor — never its per-GPU/CPU children. Without this
-    // watchdog those children orphan, holding multi-GB CUDA contexts and a jobs.db
-    // handle until the next launch reaps them (and the reap only knows the supervisor
-    // PID, so the children accumulated unbounded). Unset (server/Docker) -> the
-    // watchdog future stays pending and never fires.
-    tokio::select! {
-        result = sceneworks_worker::run() => result?,
-        _ = parent_death(parent_pid_to_watch()) => {
+    #[cfg(feature = "worker")]
+    {
+        // GPU-worker path of the shared binary (SCENEWORKS_WORKER_ONLY=1): no in-process
+        // log buffer — its stdout is captured by the desktop wrapper / Docker.
+        sceneworks_core::observability::init_logging();
+        if let Some(home) = sceneworks_core::hf_home::ensure_default_huggingface_home() {
             tracing::info!(
-                event = "worker_parent_gone",
-                "SceneWorks Rust worker: watched parent process gone, exiting"
+                event = "hf_home_defaulted",
+                home = %home.display(),
+                "SceneWorks Rust worker defaulting HF_HOME"
             );
         }
+        // Race the worker against the parent-death watchdog on every platform. The
+        // desktop sets SCENEWORKS_PARENT_PID to its own PID; a force-quit/crash skips
+        // the shell's graceful teardown, and a graceful quit on Windows TerminateProcess-
+        // kills only the `auto` supervisor — never its per-GPU/CPU children. Without this
+        // watchdog those children orphan, holding multi-GB CUDA contexts and a jobs.db
+        // handle until the next launch reaps them (and the reap only knows the supervisor
+        // PID, so the children accumulated unbounded). Unset (server/Docker) -> the
+        // watchdog future stays pending and never fires.
+        tokio::select! {
+            result = sceneworks_worker::run() => result?,
+            _ = parent_death(parent_pid_to_watch()) => {
+                tracing::info!(
+                    event = "worker_parent_gone",
+                    "SceneWorks Rust worker: watched parent process gone, exiting"
+                );
+            }
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]

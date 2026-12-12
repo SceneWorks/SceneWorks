@@ -1,6 +1,7 @@
+import { usePageLeaveGuard } from "../hooks/usePageLeaveGuard.js";
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { getMediaTicket, subscribeMediaTicket } from "../api.js";
-import { mediaResponseWithTicketRetry } from "../api/media.js";
+import { mediaResponseWithTicketRetry } from "../api/mediaTicketRetry.js";
 import { useAppContext, useAppStatic } from "../context/AppContext.js";
 import { useCaptureLifecycle } from "../useCaptureLifecycle.js";
 import { KpsOverlay } from "../components/KpsOverlay.jsx";
@@ -8,6 +9,9 @@ import { DatasetAddDialog } from "../components/DatasetAddDialog.jsx";
 import { assetUrl } from "../components/assetMedia.jsx";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 import { appConfirm } from "../appConfirm.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { keyPointLibraryHelp } from "./keyPointLibrary.help.js";
 import {
   BUILTIN_DEFAULT_COLLECTION_ID,
   GLOBAL_KEYPOINTS_PROJECT_ID,
@@ -106,7 +110,8 @@ function KeypointLibraryPanel({ hidden, presets, loading, error, onDelete, delet
               </div>
             ) : (
               <div className="empty-panel">
-                No captured presets yet — add one from a photo in the Capture tab.
+                No captured presets yet — add one from a photo in the Capture tab.{" "}
+                <HelpLink anchor="capture" topic="key-point-library">How to capture a preset</HelpLink>
               </div>
             )}
           </div>
@@ -156,27 +161,27 @@ function KeypointCapturePanel({ hidden, onSaved }) {
     setName("");
   }, [invalidate]);
 
-  // A completed extraction whose landmarks + typed name are not yet saved — the
-  // destructive-loss surface (the Key Point Library is GLOBAL, so this survives both a
-  // plain nav round trip AND a project switch under keep-alive; only an explicit discard
-  // or a successful save clears it, sc-11971).
+  // Unsaved captured landmarks need protection before the page is released.
   const hasUnsavedWork = phase === "review" && Boolean(extraction);
 
   // Explicit, desktop-safe discard (sc-11971): confirm via appConfirm before dropping a
   // captured face's landmarks + name, so a review isn't lost on a stray click.
-  const discard = useCallback(async () => {
-    if (hasUnsavedWork) {
-      const ok = await appConfirm({
+  const discardConfirm = useCallback(() => !hasUnsavedWork || appConfirm({
         title: "Discard captured landmarks?",
         message: "Discard the detected face landmarks and the preset name you entered?",
         confirmLabel: "Discard",
         cancelLabel: "Keep editing",
         tone: "danger",
-      });
+      }), [hasUnsavedWork]);
+  usePageLeaveGuard(discardConfirm);
+
+  const discard = useCallback(async () => {
+    if (hasUnsavedWork) {
+      const ok = await discardConfirm();
       if (!ok) return;
     }
     reset();
-  }, [hasUnsavedWork, reset]);
+  }, [discardConfirm, hasUnsavedWork, reset]);
 
   // Stage a source, seed the name, and fire the extraction. `previewUrl` backs the overlay
   // preview; `sourceAssetId` records provenance when the source was an existing asset.
@@ -371,27 +376,27 @@ function KeypointCollectionsPanel({ hidden, presets, collections, collectionsLoa
     setError("");
   }, []);
 
-  // An in-progress (unsaved) collection — a typed name and/or a picked, ordered set — that
-  // a plain nav round trip must preserve (keep-alive) and an explicit Cancel must confirm
-  // before dropping (sc-11971). The Key Point Library is GLOBAL, so this also survives a
-  // project switch.
+  // A collection draft also requires confirmation before leaving its page.
   const hasUnsavedWork = Boolean(name.trim()) || orderedIds.length > 0;
 
   // Explicit, desktop-safe cancel (sc-11971): confirm via appConfirm before discarding an
   // in-progress collection so a composed, ordered set isn't lost on a stray click.
-  const cancelBuilder = useCallback(async () => {
-    if (hasUnsavedWork) {
-      const ok = await appConfirm({
+  const cancelBuilderConfirm = useCallback(() => !hasUnsavedWork || appConfirm({
         title: editingId ? "Discard changes?" : "Discard collection?",
         message: "Discard this in-progress collection? Your name and ordered angle set will be cleared.",
         confirmLabel: "Discard",
         cancelLabel: "Keep editing",
         tone: "danger",
-      });
+      }), [hasUnsavedWork, editingId]);
+  usePageLeaveGuard(cancelBuilderConfirm);
+
+  const cancelBuilder = useCallback(async () => {
+    if (hasUnsavedWork) {
+      const ok = await cancelBuilderConfirm();
       if (!ok) return;
     }
     resetBuilder();
-  }, [hasUnsavedWork, editingId, resetBuilder]);
+  }, [cancelBuilderConfirm, hasUnsavedWork, resetBuilder]);
 
   const startEdit = useCallback((collection) => {
     setEditingId(collection.id);
@@ -628,7 +633,10 @@ function stripExtension(filename) {
 
 export function KeyPointLibraryScreen() {
   React.useSyncExternalStore(subscribeMediaTicket, getMediaTicket, getMediaTicket);
-  const [activeTab, setActiveTab] = useState("library");
+  // Back from Help returns to this tab (E4).
+  const restoredTab = useRestoredSubView(keyPointLibraryHelp, "tab");
+  const [activeTab, setActiveTab] = useState(restoredTab ?? "library");
+  useHelpSubView(keyPointLibraryHelp, { tab: activeTab });
   const [deleteError, setDeleteError] = useState("");
   const [deletingPresetId, setDeletingPresetId] = useState(null);
   const deletePendingRef = useRef(false);

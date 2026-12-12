@@ -2,6 +2,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { click, setSelect } from "../testUtils/dom.js";
+import { servedCatalogFacts, servedGuidance } from "../testUtils/servedCatalogFacts.js";
 
 // Existing terms-bound server store; localStorage alone is deliberately insufficient.
 const { serverAcks } = vi.hoisted(() => ({ serverAcks: new Set() }));
@@ -164,6 +165,7 @@ const INSTALLED_LICENSED_MODEL = {
 // reachability — this fixture puts the acknowledgment gate on the tier panel.
 const LICENSE_ACK_TIERED_MODEL = {
   ...LICENSE_ACK_ONLY_MODEL,
+  memoryGuidance: servedCatalogFacts("minimax_h3").memoryGuidance,
   hasVariantMatrix: true,
   variants: [
     { variant: "bf16", installed: false, installState: "missing", cacheState: "missing", downloadSizeBytes: 75120439132 },
@@ -625,6 +627,26 @@ describe("ModelManagerScreen gated-model notice", () => {
     expect(container.querySelector(".model-license-ack")).toBeNull();
   });
 
+  // SW-7370: the API refuses to run MiniMax-H3-Image without an accepted license, so a complete
+  // install from a shared cache must still offer it, and stop once it is accepted.
+  it("offers the license of an installed model the API gates at run", async () => {
+    await render([
+      {
+        ...LICENSE_ACK_ONLY_MODEL,
+        id: "minimax_h3_image",
+        name: "MiniMax-H3-Image",
+        family: "minimax-h3-image",
+        installState: "installed",
+      },
+    ]);
+    await selectTab(container, "Video Models");
+    expect(container.querySelector(".model-gated-notice").textContent).toContain("accept before using them");
+    await click(container.querySelector(".model-license-ack input"));
+    await act(async () => {});
+    expect(serverAcks.has("minimax_h3_image")).toBe(true);
+    expect(container.querySelector(".model-gated-notice")).toBeNull();
+  });
+
   // sc-17227 review BLOCKER 2 — a model-level "installed" that still has tiers to fetch. The card
   // must render the gate, because the tier panel below it is still offering downloads. Without
   // this the acknowledgment was UNREACHABLE: no checkbox to tick, live tier controls, and a choke
@@ -829,6 +851,27 @@ describe("ModelManagerScreen gated-model notice", () => {
     );
   });
 
+  it("updates the installed tier that is missing an optional component", async () => {
+    await render([{
+      ...TORN_TIER_MODEL,
+      installState: "installed",
+      cacheState: "complete",
+      updateAvailable: true,
+      variants: TORN_TIER_MODEL.variants.map((tier) => ({
+        ...tier, installed: true, installState: "installed", cacheState: "complete",
+        updateAvailable: tier.variant === "q4",
+      })),
+    }]);
+    const update = [...container.querySelectorAll(".model-card-footer button")]
+      .find((button) => button.textContent === "Update");
+    expect(update?.disabled).toBe(false);
+    await click(update);
+    expect(createModelDownloadJob).toHaveBeenCalledWith(
+      expect.objectContaining({ id: TORN_TIER_MODEL.id }),
+      { variant: "q4" },
+    );
+  });
+
   it("repairs MiniMax-H3 bf16's missing encoder while q4 remains installed", async () => {
     const model = {
       ...TORN_TIER_MODEL,
@@ -873,6 +916,8 @@ const WAN_MOE_MODEL = {
   name: "Wan 2.2 T2V A14B",
   type: "video",
   family: "wan-video",
+  capabilities: ["text_to_video"],
+  loraCompatibility: { sizeClass: "14b" },
   installState: "ready",
   ui: { description: "Wan A14B MoE video model." },
 };
@@ -1155,6 +1200,7 @@ describe("ModelManagerScreen type-grouped layout", () => {
     createModelDownloadJob = () => {},
     createLoraDownloadJob = () => {},
     updateLora,
+    promoteLora,
   } = {}) {
     const value = {
       activeProject: null,
@@ -1162,6 +1208,7 @@ describe("ModelManagerScreen type-grouped layout", () => {
       loras,
       models,
       updateLora,
+      promoteLora,
       presets: [],
       workersById: new Map(),
       visibleWorkers: [],
@@ -1199,8 +1246,8 @@ describe("ModelManagerScreen type-grouped layout", () => {
 
   it("renders a tab per model type in fixed order, each scoped to its own type", async () => {
     await render({ models: MODELS });
-    // Six fixed tabs; the model tabs carry a total-count badge (Audio + LoRAs are 0 here).
-    expect(tabLabels()).toEqual(["Image Models1", "Video Models1", "Audio Models0", "Vector Models2", "Utility Models1", "LoRAs0"]);
+    // Seven fixed tabs; the model tabs carry a total-count badge (Audio, LoRAs and RefMods are 0 here).
+    expect(tabLabels()).toEqual(["Image Models1", "Video Models1", "Audio Models0", "Vector Models2", "Utility Models1", "LoRAs0", "RefMods0"]);
     // The default (Image) tab shows only its own type's card.
     expect(container.querySelectorAll(".model-card").length).toBe(1);
     expect(container.textContent).toContain("Z-Image-Turbo");
@@ -1229,9 +1276,9 @@ describe("ModelManagerScreen type-grouped layout", () => {
     expect(container.querySelector(".checkpoint-import")).toBeNull();
   });
 
-  it("always shows all six tabs, with a zero count and empty state for an unpopulated type", async () => {
+  it("always shows all seven tabs, with a zero count and empty state for an unpopulated type", async () => {
     await render({ models: [MODELS[0]] });
-    expect(tabLabels()).toEqual(["Image Models1", "Video Models0", "Audio Models0", "Vector Models0", "Utility Models0", "LoRAs0"]);
+    expect(tabLabels()).toEqual(["Image Models1", "Video Models0", "Audio Models0", "Vector Models0", "Utility Models0", "LoRAs0", "RefMods0"]);
     await selectTab(container, "Video Models");
     expect(container.querySelector(".models-empty")).toBeTruthy();
     expect(container.textContent).toContain("No models match your search.");
@@ -1442,6 +1489,29 @@ describe("ModelManagerScreen type-grouped layout", () => {
       (group) => group.querySelector("h3")?.textContent === "Built-In LoRAs",
     );
   }
+
+  it("confirms promotion and reports failures without removing the project LoRA", async () => {
+    const lora = { id: "project-style", name: "Project Style", scope: "project", family: "flux", installState: "installed" };
+    const promoteLora = vi.fn().mockRejectedValueOnce(new Error("A global LoRA already uses this ID"));
+    await render({ loras: [lora], promoteLora });
+    await selectTab(container, "LoRAs");
+    const button = [...container.querySelectorAll("button")].find((entry) => entry.textContent === "Promote to global");
+    appConfirmMock.mockResolvedValueOnce(false);
+    await click(button);
+    await flushConfirm();
+    expect(promoteLora).not.toHaveBeenCalled();
+    appConfirmMock.mockResolvedValue(true);
+    await click(button);
+    await flushConfirm();
+    expect(appConfirmMock).toHaveBeenLastCalledWith(expect.objectContaining({ confirmLabel: "Promote to global" }));
+    expect(promoteLora).toHaveBeenCalledWith(lora);
+    expect(container.textContent).toContain("A global LoRA already uses this ID");
+    expect(container.textContent).toContain("Project Style");
+    promoteLora.mockResolvedValueOnce({ ...lora, scope: "global" });
+    await click(button);
+    await flushConfirm();
+    expect(container.textContent).toContain("LoRA promoted to global");
+  });
 
   it("groups user LoRAs by family with a heading per family", async () => {
     await render({
@@ -1666,6 +1736,8 @@ describe("ModelManagerScreen remote memory gating (REST)", () => {
     installState: "installed",
     mlxConversionState: "needs_conversion",
     mlx: { minMemoryGb: 64 },
+    // The API serves the lane's entry floor (SW-7032).
+    memoryGuidance: servedGuidance({}, { mlx: { blanketGb: 64, entryFloorGb: 64 } }),
     ui: { description: "Heavy MLX model." },
   };
 
@@ -1795,6 +1867,12 @@ describe("ModelManagerScreen quant-tier download panel (sc-8509)", () => {
         downloadSizeBytes: tier.downloadGb * GB,
         footprint: { diskSizeBytes: tier.diskGb * GB, residentMemoryBytes: null, peakMemoryBytes: null },
       })),
+      // What the API serves for these footprints (SW-7032): each MLX tier's estimated peak (disk +
+      // the 14 GiB transient) over the 0.9 unified budget; no Candle evidence, so no Candle bound.
+      memoryGuidance: servedGuidance({
+        mlx: { bf16: (24 + 14) / 0.9, q8: (18 + 14) / 0.9, q4: (4 + 14) / 0.9 },
+        candle: { bf16: null, q8: null, q4: null },
+      }),
       ui: { description: "Matrix model." },
     };
   }
@@ -1893,6 +1971,7 @@ describe("ModelManagerScreen quant-tier download panel (sc-8509)", () => {
     hostMemoryGb = memory;
     await render([{ ...matrixModel(), id: "sdxl", name: "SDXL",
       candle: { measured: false, minMemoryGb: 12, vramGbByTier: { q4: 12, q8: 16, bf16: 24 } },
+      memoryGuidance: servedCatalogFacts("sdxl").memoryGuidance,
     }]);
     const q4 = tierRows().find((row) => row.querySelector(".model-tier-label").textContent.includes("Q4"));
     expect(q4.textContent).toContain("Q4 optimized ~5.4 GiB");
@@ -1907,6 +1986,11 @@ describe("ModelManagerScreen quant-tier download panel (sc-8509)", () => {
     const model = {
       ...matrixModel(),
       candle: { vramGbByTier: { q4: 6, q8: 10, bf16: 20 } },
+      // Each served Candle bound is the tier's peak plus the 2 GB allocator slack.
+      memoryGuidance: servedGuidance({
+        mlx: { bf16: (24 + 14) / 0.9, q8: (18 + 14) / 0.9, q4: (4 + 14) / 0.9 },
+        candle: { bf16: 22, q8: 12, q4: 8 },
+      }),
     };
     await render([model]);
     const suggested = tierRows().find((row) =>
@@ -2477,6 +2561,28 @@ describe("ModelManagerScreen model & LoRA delete confirms (sc-12068)", () => {
     }
   });
 
+  it("shows a retired user checkpoint with only its cleanup action", async () => {
+    await render({
+      models: [{
+        id: "customer_mage_checkpoint",
+        name: "Customer Mage Checkpoint",
+        type: "image",
+        family: "mage-flow",
+        installState: "installed",
+        cacheState: "complete",
+        platformCleanupOnly: true,
+        retiredCleanupOnly: true,
+        usable: false,
+        downloadable: false,
+        removable: true,
+      }],
+    });
+    await selectTab(container, "Image Models");
+    const card = container.querySelector(".model-card");
+    expect(card?.textContent).toContain("This model is retired.");
+    expect([...card.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Delete"]);
+  });
+
   it("confirms a model delete via appConfirm (danger) and removes it when accepted", async () => {
     appConfirmMock.mockReset();
     appConfirmMock.mockResolvedValue(true);
@@ -2673,8 +2779,8 @@ describe("ModelManagerScreen Audio Models tab + capability chips (sc-13406)", ()
   it("registers an Audio Models tab with a per-type count that lists only audio models", async () => {
     await render([IMAGE_MODEL, KOKORO, ACE_STEP, OPENVOICE]);
     const tabLabels = [...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
-    // Fixed order: Image, Video, Audio, Vector, Utility, LoRAs. Audio carries a total-of-3 badge.
-    expect(tabLabels).toEqual(["Image Models1", "Video Models0", "Audio Models3", "Vector Models0", "Utility Models0", "LoRAs0"]);
+    // Fixed order: Image, Video, Audio, Vector, Utility, LoRAs, RefMods. Audio carries a total-of-3 badge.
+    expect(tabLabels).toEqual(["Image Models1", "Video Models0", "Audio Models3", "Vector Models0", "Utility Models0", "LoRAs0", "RefMods0"]);
     // Default (Image) tab shows only the image card, not the audio ones.
     expect(container.textContent).toContain("Z-Image-Turbo");
     expect(cardFor("Kokoro 82M (Speech)")).toBeUndefined();
@@ -2809,7 +2915,7 @@ describe("ModelManagerScreen LoRA declared adapter metadata (sc-14057)", () => {
       .find((row) => row.querySelector("strong")?.textContent === name)
       ?.querySelector("small")?.textContent ?? "";
 
-  it("shows the declared network type, rank and alpha for a Mage-Flow adapter", async () => {
+  it("shows the declared network type, rank and alpha for a saved adapter from the retired Mage-Flow family", async () => {
     await render([
       {
         id: "mage_flow_my_style",

@@ -16,13 +16,16 @@ pub(crate) fn resolved_video_numeric_tier(
     // floor); deriving from `LoadSpec.quantize` would misprice their normal prepacked loads, whose
     // request-side quant hint is deliberately `None`.
     #[cfg(target_os = "macos")]
-    if let Some(tier) =
-        runtime_macos::resolved_video_memory_numeric_tier(engine_id, spec).map_err(|error| {
+    if let Some(tier) = crate::inference_runtime::mlx::resolved_video_memory_numeric_tier(
+        engine_id, spec,
+    )
+    .map_err(|error| {
+        crate::provider_error(error, |error| {
             WorkerError::InvalidPayload(format!(
                 "{engine_id} admission cannot resolve the provider-owned numeric tier: {error}"
             ))
-        })?
-    {
+        })
+    })? {
         return Ok(tier);
     }
     if engine_id != "ltx_2_3" {
@@ -163,20 +166,53 @@ pub(crate) fn mochi_fit_error(
     height: u32,
     budget: Option<MlxMemoryBudget>,
 ) -> Option<WorkerError> {
-    let budget = budget?;
-    let reserve = crate::fit_gate::legacy_unified_reserve(budget.total_gb);
-    let needed_gb = mochi_needed_gb(weight_bytes, frames, width, height, reserve.gb)?;
-    crate::fit_gate::exceeds_budget(needed_gb, budget.total_gb).then(|| {
-        mochi_too_big_error(
+    let needed_gb = budget.and_then(|budget| {
+        let reserve = crate::fit_gate::legacy_unified_reserve(budget.total_gb);
+        mochi_needed_gb(weight_bytes, frames, width, height, reserve.gb)
+    });
+    let decision = crate::admission::video::admit_video_plan_gib(
+        crate::admission::AdmissionRouteFamily::VideoStandard,
+        model_label,
+        "mlx",
+        "mochi",
+        "mochi_decode",
+        crate::admission::BudgetDomain::UnifiedMemory,
+        needed_gb,
+        budget.map(|b| b.total_gb),
+        crate::admission::EvidenceBasis::Floor,
+    );
+    match decision {
+        crate::admission::AdmissionDecision::Refuse(_) => Some(mochi_too_big_error(
             model_label,
-            needed_gb,
-            budget.total_gb,
+            needed_gb.unwrap_or(0.0),
+            budget.map_or(0.0, |b| b.total_gb),
             frames,
             width,
             height,
             weight_bytes as f64 / BYTES_PER_GIB,
-        )
-    })
+        )),
+        _ => None,
+    }
+}
+
+/// D4-aware MLX Mochi admission (`SW-7420` / `MMA-4`, `D4`, `E10`): when an anchor-backed
+/// minimum exists and the live unified-memory budget covers it, never refuse; otherwise delegate
+/// to today's Mochi refusal rule (`mochi_fit_error`, where the on-disk weight read stays strictly
+/// as an input of today's rule only).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mochi_fit_error_with_minimum(
+    model_label: &str,
+    weight_bytes: u64,
+    frames: u32,
+    width: u32,
+    height: u32,
+    budget: Option<MlxMemoryBudget>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> Option<WorkerError> {
+    if crate::admission::video::video_minimum_covers_mlx_budget(minimum, budget) {
+        return None;
+    }
+    mochi_fit_error(model_label, weight_bytes, frames, width, height, budget)
 }
 
 /// Build Mochi's actionable over-budget rejection. Follows the [`too_big_error`] convention — name
@@ -196,7 +232,7 @@ pub(super) fn mochi_too_big_error(
     height: u32,
     weights_gb: f64,
 ) -> WorkerError {
-    WorkerError::InvalidPayload(format!(
+    crate::admission::memory_refusal_gb(crate::admission::BudgetDomain::UnifiedMemory, "video_decode", needed_gb, available_gb, format!(
         "{model_label} needs ~{needed} GB of unified memory to render a {frames}-frame \
          {width}x{height} clip (~{weights} GB of weights, held resident for the whole run, plus an \
          untiled VAE decode whose peak grows with clip length) but this machine has ~{available} \
@@ -218,7 +254,7 @@ pub(super) fn mochi_too_big_error(
 ///
 /// `Ok(())` admits (including whenever there is no signal); `Err` is the actionable pre-crash
 /// rejection.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn mochi_fit_check(
     model_label: &str,
     tier_dir: &Path,
@@ -226,14 +262,32 @@ pub(crate) fn mochi_fit_check(
     width: u32,
     height: u32,
 ) -> WorkerResult<()> {
-    let budget = resolve_budget(probe_total_unified_memory_gib(), mlx_memory_cap_gb());
-    match mochi_fit_error(
+    mochi_fit_check_with_minimum(model_label, tier_dir, frames, width, height, None)
+}
+
+/// Live pre-flight Mochi admission check honoring `D4` (`SW-7420` / `MMA-4`): admits whenever
+/// `minimum` is anchor-backed and covered by unified memory, delegating to today's on-disk Mochi
+/// refusal rule otherwise.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn mochi_fit_check_with_minimum(
+    model_label: &str,
+    tier_dir: &Path,
+    frames: u32,
+    width: u32,
+    height: u32,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+) -> WorkerResult<()> {
+    let budget = crate::admission::budget::probe_mlx_total_unified_gib()
+        .ok()
+        .map(|total_gb| MlxMemoryBudget { total_gb });
+    match mochi_fit_error_with_minimum(
         model_label,
         mochi_resident_bytes(tier_dir),
         frames,
         width,
         height,
         budget,
+        minimum,
     ) {
         Some(error) => Err(error),
         None => Ok(()),

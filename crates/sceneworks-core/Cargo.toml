@@ -13,13 +13,19 @@ test-support = []
 model-inference-proof = []
 
 [dependencies]
+sceneworks-options = { path = "../sceneworks-options" }
+parquet = { workspace = true }
 reqwest = { workspace = true, features = ["rustls-tls", "json", "stream"] }
-tokio = { workspace = true, features = ["rt", "time", "process", "io-util", "macros"] }
-sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "2b09938e33370915d4f853389961709b8bbf8bf9" }
-sceneworks-gen-core-checkpoint = { git = "https://github.com/SceneWorks/inference", rev = "2b09938e33370915d4f853389961709b8bbf8bf9" }
-sceneworks-gen-core-moss-image = { git = "https://github.com/SceneWorks/inference", rev = "2b09938e33370915d4f853389961709b8bbf8bf9" }
+tokio = { workspace = true, features = ["fs", "net", "rt", "sync", "time", "process", "io-util", "macros"] }
+sceneworks-gen-core = { git = "https://github.com/SceneWorks/inference", rev = "33f89f9c1478b01d9139ab16a3a3a07a03debc0a" }
+sceneworks-gen-core-checkpoint = { git = "https://github.com/SceneWorks/inference", rev = "33f89f9c1478b01d9139ab16a3a3a07a03debc0a" }
+sceneworks-gen-core-family = { git = "https://github.com/SceneWorks/inference", rev = "33f89f9c1478b01d9139ab16a3a3a07a03debc0a" }
+sceneworks-gen-core-flux3 = { git = "https://github.com/SceneWorks/inference", rev = "33f89f9c1478b01d9139ab16a3a3a07a03debc0a" }
+sceneworks-gen-core-iris = { git = "https://github.com/SceneWorks/inference", rev = "33f89f9c1478b01d9139ab16a3a3a07a03debc0a" }
+sceneworks-gen-core-moss-image = { git = "https://github.com/SceneWorks/inference", rev = "33f89f9c1478b01d9139ab16a3a3a07a03debc0a" }
+sceneworks-gen-core-train = { git = "https://github.com/SceneWorks/inference", rev = "33f89f9c1478b01d9139ab16a3a3a07a03debc0a" }
 # The H3 finetune-import codec (minimax_h3_codec) reads the pruned-AdaLN table contract.
-sceneworks-gen-core-h3 = { git = "https://github.com/SceneWorks/inference", rev = "2b09938e33370915d4f853389961709b8bbf8bf9" }
+sceneworks-gen-core-h3 = { git = "https://github.com/SceneWorks/inference", rev = "33f89f9c1478b01d9139ab16a3a3a07a03debc0a" }
 directories = "5"
 fs2 = { workspace = true }
 # sc-19708: exact-file requirement selection matches receipt files against the manifest's
@@ -33,12 +39,11 @@ serde_json = { workspace = true, features = ["raw_value"] }
 # sc-22713: a planner draft is corrected by a local 8B model that cannot count lines, so a parse
 # failure has to name the FIELD ("shots[3].startState"), not the offset. Already in the lock via
 # axum, so this adds no package to the build.
-serde_path_to_error = "0.1"
+serde_path_to_error = { workspace = true }
 mime_guess = { workspace = true }
 url = "2.5"
 # sc-6531 (Dataset Doctor): read image dimensions from the header without a full decode.
-# `imagesize` reads dataset dimensions without decoding.
-imagesize = "0.13"
+imagesize = { workspace = true }
 # Indexed video posters are served as image/jpeg, so indexing fully decodes the
 # bounded payload instead of trusting the sibling `.poster.jpg` filename. Only the
 # pure-Rust JPEG codec is used here; the feature set is the workspace union (sc-15052)
@@ -54,6 +59,8 @@ png = { workspace = true }
 # embeddings (epic 6529 §6.3). Pinned to the workspace's existing 0.10 line (worker + desktop)
 # so no new locked version appears.
 sha2 = { workspace = true }
+same-file = "1.0"
+uuid = { workspace = true }
 subtle = { workspace = true }
 # Fallible no-clobber TempPath adapter requires tempfile3.27 at runtime.
 tempfile = { workspace = true }
@@ -74,6 +81,8 @@ remove_dir_all = "=0.8.4"
 # Safe wrapper around GetFileInformationByHandle. The recent-project registry
 # cache uses volume + file index to distinguish atomic replacement.
 winapi-util = "0.1"
+# Windows source identity stamps and handle-relative atomic replacement.
+windows-sys = { workspace = true, features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 
 [target.'cfg(all(target_arch = "aarch64", target_vendor = "apple"))'.dependencies]
 # ARMv8 SHA-2 instructions for the resolved-cache closure verify (sc-21534's load boundary).
@@ -99,7 +108,13 @@ nix = { workspace = true }
 libc = "0.2"
 # Descriptor-relative filesystem operations keep resolved-cache staging publication and cleanup
 # confined even when a managed path is concurrently replaced.
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
+
+[build-dependencies]
+sceneworks-options = { path = "../sceneworks-options" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+jsonschema = "0.28"
 
 [dev-dependencies]
 # Adversarial PNG fixtures choose compression explicitly, independent of the workspace's
@@ -110,6 +125,8 @@ jsonschema = "0.28"
 # pinned-checksum verification path runs for real. Same 0.10 line the crate already depends on, so
 # no new locked version appears.
 sha2 = { workspace = true }
+# SW-6931 route reconciliation: parses the worker's native dispatch arms in a test.
+syn = { workspace = true }
 
 [lints]
 workspace = true

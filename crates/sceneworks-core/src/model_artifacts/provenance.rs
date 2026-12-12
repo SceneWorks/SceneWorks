@@ -617,6 +617,14 @@ pub(crate) fn stage_h3_component_with_receipts(
         .into_iter()
         .map(
             |(source, staged, revision, sha256, size_bytes, source_stamp)| {
+                // Adding a hard link to the source moves its NTFS change time, which a Windows
+                // stamp carries: bind the source as it stands once staged. The bytes are still
+                // proven against the recorded SHA/size when the pin is redeemed.
+                #[cfg(windows)]
+                let source_stamp = {
+                    let _ = source_stamp;
+                    SourceStampV1::of(&source, StoreClockV1::SYSTEM).map_err(|e| e.to_string())?
+                };
                 let receipt = H3ComponentStagingReceipt {
                     staged_stamp: SourceStampV1::of(&staged, StoreClockV1::SYSTEM)
                         .map_err(|e| e.to_string())?,
@@ -652,7 +660,10 @@ fn acquired_component_is_source(
             && receipt.revision == revision
     }) {
         receipt.validate()?;
-        let digest = format!("sha256:{}", crate::hashing::hex(pin.content_sha256()));
+        let digest = format!(
+            "sha256:{}",
+            crate::hashing::hex(pin.require_content_sha256().map_err(|e| e.to_string())?)
+        );
         if receipt.sha256 != digest || receipt.size_bytes != pin.target_fingerprint().size {
             return Err(
                 "H3 component staging SHA/bytes binding differs from acquired content".into(),
@@ -737,7 +748,13 @@ pub fn verify_prepared_h3_component_closure_with_staging(
                 pin.verify_unchanged().map_err(|error| {
                     refuse(format!("acquired seal changed for {relative}: {error}"))
                 })?;
-                let digest = format!("sha256:{}", crate::hashing::hex(pin.content_sha256()));
+                let digest = format!(
+                    "sha256:{}",
+                    crate::hashing::hex(
+                        pin.require_content_sha256()
+                            .map_err(|e| refuse(e.to_string()))?
+                    )
+                );
                 if expected.get("sha256").and_then(Value::as_str) != Some(digest.as_str()) {
                     return Err(format!("H3 component content drift: {component} ({repo}@{revision}) {relative}; expected {}, acquired {digest}; explicitly repair/reimport or rescan",expected["sha256"]));
                 }
@@ -1074,6 +1091,7 @@ mod tests {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .unwrap();
         let persisted = store.get_job(&created.id).unwrap();
@@ -1683,6 +1701,7 @@ mod tests {
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning: None,
             })
             .unwrap();
         drop(store);
@@ -1711,6 +1730,7 @@ mod tests {
                     duplicate_of_job_id: None,
                     attempts: 1,
                     initial_status: None,
+                    memory_warning: None,
                 },
                 Some(&provenance),
             )

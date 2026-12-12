@@ -2,6 +2,10 @@
 
 mod asset_indexing;
 mod asset_mutations;
+#[cfg(test)]
+use asset_mutations::set_asset_trash_hook;
+#[cfg(test)]
+use asset_mutations::ASSET_PURGE_STAGING_DIR;
 mod asset_queries;
 mod asset_sidecars;
 mod audio;
@@ -14,6 +18,7 @@ mod keypoints;
 mod media;
 mod person_tracks;
 mod poses;
+mod refmod_sources;
 mod registry;
 mod schema;
 mod storage;
@@ -25,6 +30,7 @@ mod uploads;
 use asset_indexing::apply_upscale_variant_link;
 use asset_indexing::asset_index_is_dirty;
 use asset_indexing::backfill_upscale_variant_lineage;
+use asset_indexing::clear_recovered_records;
 use asset_indexing::current_thread_owns_asset_index_mutation;
 #[cfg(test)]
 use asset_indexing::fail_next_asset_index_db_mutation;
@@ -36,18 +42,29 @@ use asset_indexing::fail_next_asset_sidecar_remove;
 use asset_indexing::fail_next_upscale_lineage_db_read;
 use asset_indexing::find_asset_sidecar_path;
 use asset_indexing::index_asset;
+use asset_indexing::indexed_asset_sidecar_paths;
 use asset_indexing::maybe_fail_asset_index_db_mutation;
 pub(crate) use asset_indexing::maybe_fail_asset_poster_db_read;
-use asset_indexing::purge_asset_record;
+use asset_indexing::purge_asset_records;
 use asset_indexing::remove_asset_sidecar;
+use asset_indexing::snapshot_abandoned_recovery_records;
 use asset_indexing::upscale_lineage_group;
 pub(crate) use asset_indexing::AssetIndexMutation;
+use asset_indexing::AssetPurgeIntent;
 #[cfg(test)]
 use asset_indexing::ASSET_INDEX_DIRTY_MARKER;
+#[cfg(test)]
+use asset_indexing::ASSET_INDEX_MUTATIONS_DIR;
+use asset_indexing::ASSET_INDEX_REPAIR_LOCK;
 use asset_indexing::ASSET_INDEX_VERSION_KEY;
+#[cfg(test)]
+use asset_indexing::ASSET_PURGE_INTENTS_DIR;
 #[cfg(test)]
 use asset_indexing::UPSCALE_LINEAGE_QUERY;
 pub(crate) use asset_queries::record_asset_list_filesystem_operation;
+pub use asset_queries::{
+    summarize_listed_asset, AssetChanges, AssetListFilter, AssetListView, ASSET_LIST_VIEW_SUMMARY,
+};
 use asset_sidecars::build_generated_asset_sidecar;
 #[cfg(test)]
 use asset_sidecars::build_image_sidecar_parts;
@@ -68,6 +85,7 @@ use media::remove_sibling_poster_no_symlinks;
 pub use poses::GLOBAL_POSES_PROJECT_ID;
 pub use poses::GLOBAL_POSES_PROJECT_NAME;
 pub use poses::POSE_UPLOADS_CACHE_DIR;
+pub use refmod_sources::{ProjectFolderEntry, TrainingDatasetItemFile, MAX_PROJECT_FOLDER_ENTRIES};
 use registry::read_project_summary;
 #[cfg(test)]
 use registry::read_registry_payload;
@@ -86,11 +104,13 @@ use schema::install_ensure_ready_before_lock_hook;
 use schema::project_schema_version;
 #[cfg(test)]
 use schema::run_ensure_ready_before_lock_hook;
+use schema::ASSET_CHANGE_EPOCH_KEY;
+use schema::ASSET_INDEX_VERSION;
+#[cfg(test)]
 use schema::PROJECT_SCHEMA_VERSION;
 #[cfg(test)]
 use std::cell::Cell;
 use std::cell::RefCell;
-use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -156,13 +176,15 @@ use crate::film_workspace::{FilmDraft, FilmRunLocator};
 use crate::slug::slugify;
 use crate::store_util::{
     ensure_column, is_safe_id, is_safe_relative_path, lock_project_files, optional_f64,
-    optional_str, optional_u64, random_hex, read_json, relative_string, required_str, write_json,
+    optional_str, optional_u64, random_hex, read_json, relative_string, required_str, sql_int,
+    write_json,
 };
 use crate::time::utc_now;
 use crate::training::TrainingDataset;
 use crate::training_store::{
     apply_training_dataset_migrations, DatasetItemRepoint, ExternalTrainingDatasetItemInput,
-    TrainingCaptionSidecarsResult, TrainingDatasetBatchRenameInput,
+    TrainingCaptionSidecarsResult, TrainingDatasetAppendItemsInput,
+    TrainingDatasetAppendItemsResult, TrainingDatasetBatchRenameInput,
     TrainingDatasetCaptionSidecarsInput, TrainingDatasetCreateInput, TrainingDatasetMutationResult,
     TrainingDatasetStore, TrainingDatasetSummary, TrainingDatasetUpdateInput,
 };
@@ -270,6 +292,35 @@ pub struct FilmRunFiles {
 pub struct AssetMutationResult {
     pub id: String,
     pub status: String,
+}
+
+/// Most assets one [`ProjectStore::purge_assets`] call accepts. Clients purge a
+/// large Trashcan in chunks below this, so each request stays bounded and can
+/// report progress.
+pub const MAX_ASSET_PURGE_BATCH: usize = 500;
+
+/// What a batch purge did to one asset.
+#[derive(Debug)]
+pub enum AssetPurgeOutcome {
+    /// Removed: moved to the OS trash, or deleted outright when `permanent`.
+    Purged,
+    /// The OS trash refused it; nothing of it was removed. A permanent purge,
+    /// after the user confirms, is the way forward.
+    TrashUnavailable,
+    NotFound,
+    /// Rejected or failed for this asset alone; the rest of the batch went on.
+    Failed(ProjectStoreError),
+}
+
+impl AssetPurgeOutcome {
+    pub fn status(&self) -> &'static str {
+        match self {
+            Self::Purged => "purged",
+            Self::TrashUnavailable => "trash_unavailable",
+            Self::NotFound => "not_found",
+            Self::Failed(_) => "failed",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -426,6 +477,10 @@ pub struct TrainingDatasetUpload {
 #[cfg(test)]
 #[path = "project_store_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "project_store_asset_list_view_tests.rs"]
+mod asset_list_view_tests;
 
 #[cfg(test)]
 #[path = "project_store_timeline_revision_tests.rs"]

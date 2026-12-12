@@ -96,6 +96,31 @@ describe("DatasetCaptionDialog", () => {
     expect(buttonByText(container, "Caption missing").disabled).toBe(false);
   });
 
+  // SW-7471: the caption-mismatch set is "mismatched", never "flagged" (the Flagged tile counts
+  // every Doctor finding).
+  it.each([[1, "Re-caption 1 mismatched image"], [3, "Re-caption 3 mismatched images"]])(
+    "names %i caption-mismatch item(s) in the title and the Run button",
+    (count, title) => {
+      const onRun = vi.fn();
+      render(
+        <DatasetCaptionDialog
+          settings={baseSettings}
+          onChange={vi.fn()}
+          onRun={onRun}
+          onToggleExtra={vi.fn()}
+          onClose={vi.fn()}
+          scope={{ type: "flagged", count }}
+        />,
+      );
+      expect(document.body.querySelector('[role="dialog"]').textContent).toContain(title);
+      expect(document.body.textContent).not.toContain("flagged");
+      const run = buttonByText(container, "Re-caption mismatched");
+      expect(run.disabled).toBe(false);
+      act(() => run.click());
+      expect(onRun).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("surfaces a model-download enqueue failure and permits a retry", async () => {
     const onDownloadModel = vi
       .fn()

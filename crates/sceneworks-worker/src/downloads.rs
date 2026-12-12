@@ -314,6 +314,27 @@ pub(crate) async fn ensure_cached_file_verified(
     expected_size: Option<u64>,
     expected_sha256: Option<&str>,
 ) -> WorkerResult<PathBuf> {
+    ensure_cached_file_verified_with_verdict(
+        context,
+        url,
+        target,
+        label,
+        expected_size,
+        expected_sha256,
+    )
+    .await
+    .map(|(path, _)| path)
+}
+
+#[cfg(native_lane)]
+async fn ensure_cached_file_verified_with_verdict(
+    context: &DownloadContext<'_>,
+    url: &str,
+    target: &Path,
+    label: &str,
+    expected_size: Option<u64>,
+    expected_sha256: Option<&str>,
+) -> WorkerResult<(PathBuf, Option<VerifiedPartialVerdict>)> {
     // Serialize the whole cache-check + transfer for this target across the separate
     // utility-worker processes so two jobs can't interleave/append writes to the same
     // partial file and leave a corrupt result (F-098 / sc-8900). The cache-hit
@@ -330,10 +351,13 @@ pub(crate) async fn ensure_cached_file_verified(
             .map(|expected| metadata.is_file() && metadata.len() == expected)
             .unwrap_or(expected_sha256.and_then(normalize_sha256).is_some())
         {
+            if is_partial_path(target) {
+                settle_racy_download_mtime(target);
+            }
             // A cached file that already matches the expected length still gets its
             // digest checked so a size-colliding tampered artifact can't be reused.
-            if let Some(expected) = expected_sha256 {
-                verify_file_sha256(
+            let partial_verdict = if let Some(expected) = expected_sha256 {
+                let (_, _, verdict) = verify_file_sha256_inner(
                     context.api,
                     context.settings,
                     context.job_id,
@@ -342,8 +366,13 @@ pub(crate) async fn ensure_cached_file_verified(
                     label,
                 )
                 .await?;
-            }
-            return Ok(target.to_path_buf());
+                verdict
+            } else if is_partial_path(target) {
+                observe_and_hash_unpinned_partial(context, target).await?
+            } else {
+                None
+            };
+            return Ok((target.to_path_buf(), partial_verdict));
         }
     }
     if let Some(parent) = target.parent() {
@@ -356,7 +385,7 @@ pub(crate) async fn ensure_cached_file_verified(
         expected_size,
         progress_report_interval(context.settings),
     );
-    download_file(
+    let verified = download_file_with_verdict(
         context,
         url,
         target,
@@ -366,7 +395,7 @@ pub(crate) async fn ensure_cached_file_verified(
         &mut progress,
     )
     .await?;
-    Ok(target.to_path_buf())
+    Ok((target.to_path_buf(), verified.partial_verdict))
 }
 
 #[cfg(native_lane)]
@@ -576,7 +605,7 @@ pub(crate) async fn ensure_cached_file_verified_atomically(
         tokio::fs::create_dir_all(parent).await?;
     }
     let partial = partial_download_path(target);
-    ensure_cached_file_verified(
+    let (_, partial_verdict) = ensure_cached_file_verified_with_verdict(
         context,
         url,
         &partial,
@@ -586,12 +615,15 @@ pub(crate) async fn ensure_cached_file_verified_atomically(
     )
     .await?;
 
-    // `ensure_cached_file_verified` validated the partial before returning. Sync
+    // `ensure_cached_file_verified_with_verdict` validated the partial before returning. Sync
     // the bytes before publication so an acknowledged promotion has durable file
     // contents even if the process exits immediately after the rename.
     sync_completed_partial(&partial).await?;
     promote_partial_download(&partial, target).await?;
     sync_parent_directory(target).await?;
+    if let Some(verdict) = partial_verdict {
+        record_promoted_download(&context.settings.data_dir, verdict, target);
+    }
     Ok(target.to_path_buf())
 }
 
@@ -603,6 +635,12 @@ fn partial_download_path(target: &Path) -> PathBuf {
     name.push(".partial");
     target.with_file_name(name)
 }
+
+#[cfg(all(test, native_lane))]
+/// Cache-hit checks that actually read each file (by the path hashed), process-wide; a reused
+/// record reads none.
+static CACHED_FILE_HASHES: std::sync::Mutex<std::collections::BTreeMap<PathBuf, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 #[cfg(native_lane)]
 async fn cached_file_matches_expected(
@@ -620,7 +658,42 @@ async fn cached_file_matches_expected(
     let Some(expected_sha256) = expected_sha256 else {
         return Ok(expected_size.is_some());
     };
-    Ok(sha256_file(context.api, context.settings, context.job_id, path).await? == expected_sha256)
+    // A cache hit already verified on this host is not read again while its stamp is unchanged;
+    // otherwise the file is stamped, hashed, and its verdict recorded if the stamp held.
+    let store = context.settings.data_dir.is_absolute().then(|| {
+        sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(
+            &context.settings.data_dir,
+        )
+    });
+    let real = std::fs::canonicalize(path).ok();
+    let pinned = format!("sha256:{expected_sha256}");
+    let observed = match (&store, &real) {
+        (Some(store), Some(real)) => {
+            if store.recorded(real).as_deref() == Some(pinned.as_str()) {
+                return Ok(true);
+            }
+            store.observe(real).ok()
+        }
+        _ => None,
+    };
+    // Hash the very path that was stamped (see `verify_file_sha256`).
+    let hashed = real.as_deref().unwrap_or(path);
+    #[cfg(test)]
+    {
+        *CACHED_FILE_HASHES
+            .lock()
+            .unwrap()
+            .entry(hashed.to_path_buf())
+            .or_default() += 1;
+    }
+    let actual = sha256_file(context.api, context.settings, context.job_id, hashed).await?;
+    if actual != expected_sha256 {
+        return Ok(false);
+    }
+    if let (Some(store), Some(observed)) = (store, observed) {
+        let _ = store.record_hashed(observed, &pinned);
+    }
+    Ok(true)
 }
 
 async fn sync_completed_partial(partial: &Path) -> WorkerResult<()> {
@@ -649,6 +722,50 @@ async fn sync_parent_directory(path: &Path) -> WorkerResult<()> {
     })
     .await
     .map_err(|error| task_join_error("download directory sync", error))?
+}
+
+/// The Hub revision API URL for `repo@revision`. The revision is ONE path segment, so its `/` is
+/// percent-encoded too: a pull-request ref `refs/pr/3` must reach the API as `refs%2Fpr%2F3`, or
+/// the Hub reads `refs` as the revision and `pr/3` as a trailing path (SW-6062).
+pub(crate) fn hf_revision_api_url(base_url: &str, repo: &str, revision: &str) -> String {
+    format!(
+        "{}/api/models/{}/revision/{}",
+        base_url.trim_end_matches('/'),
+        sceneworks_core::display_util::quote_path(repo),
+        sceneworks_core::display_util::quote_path(revision).replace('/', "%2F")
+    )
+}
+
+/// The immutable commit `revision` names in `repo` (SW-6062): a 40-hex revision is already one;
+/// a branch or tag is resolved through the Hub's revision API, so the files are downloaded from —
+/// and the provenance records — exactly that commit, never a moving branch name.
+pub(crate) async fn resolve_hf_commit(
+    client: &reqwest::Client,
+    settings: &Settings,
+    repo: &str,
+    revision: &str,
+) -> WorkerResult<String> {
+    if revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Ok(revision.to_ascii_lowercase());
+    }
+    let url = hf_revision_api_url(&settings.huggingface_base_url, repo, revision);
+    let payload: Value = with_hf_auth(settings, client.get(&url))
+        .await
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    payload
+        .get("sha")
+        .and_then(Value::as_str)
+        .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| {
+            WorkerError::Engine(format!(
+                "Hugging Face did not resolve {repo}@{revision} to a commit; retry the import"
+            ))
+        })
 }
 
 #[derive(Debug, Clone)]
@@ -915,31 +1032,70 @@ pub(crate) struct DownloadContext<'a> {
     pub(crate) fresh_download: bool,
 }
 
-const AUTO_RESUME_ATTEMPTS: usize = 1;
+/// Give up after this many CONSECUTIVE failed connections (a request or body error, or a body
+/// that ended short) beyond the first that each fail to add bytes on disk. A connection that adds
+/// bytes resets the count, so a 34-114 GB tier over a connection that drops every few minutes
+/// still completes; only a source that keeps failing at the same offset is fatal.
+const MAX_NETWORK_RESUMES_WITHOUT_PROGRESS: u32 = MAX_STALL_RESUMES_WITHOUT_PROGRESS;
+
+/// The wait before the first resume after a failure that added no bytes; each further one in a row
+/// doubles it (1 s, 2 s, 4 s), so a brief outage is ridden out rather than retried into at once.
+const NETWORK_RESUME_BACKOFF: Duration = Duration::from_secs(1);
 
 struct DownloadResumeState {
-    network_attempts_remaining: usize,
+    network_resumes_without_progress: u32,
+    attempt_start_bytes: u64,
+    network_backoff: Duration,
     stall_timeout: Option<Duration>,
     stall_resumes_without_progress: u32,
     last_stall_bytes: u64,
 }
 
 impl DownloadResumeState {
-    fn new(allow_network_resume: bool) -> WorkerResult<Self> {
+    fn new() -> WorkerResult<Self> {
         Ok(Self {
-            network_attempts_remaining: usize::from(allow_network_resume) * AUTO_RESUME_ATTEMPTS,
+            network_resumes_without_progress: 0,
+            attempt_start_bytes: 0,
+            // Tests keep the schedule's shape and drop its scale, so they stay fast.
+            network_backoff: if cfg!(test) {
+                NETWORK_RESUME_BACKOFF / 1000
+            } else {
+                NETWORK_RESUME_BACKOFF
+            },
             stall_timeout: download_stall_timeout()?,
             stall_resumes_without_progress: 0,
             last_stall_bytes: 0,
         })
     }
 
-    fn take_network_resume(&mut self) -> bool {
-        if self.network_attempts_remaining == 0 {
-            false
-        } else {
-            self.network_attempts_remaining -= 1;
-            true
+    /// A connection starts with `on_disk` bytes already written.
+    fn attempt_started(&mut self, on_disk: u64) {
+        self.attempt_start_bytes = on_disk;
+    }
+
+    /// The wait before a failed connection that left `on_disk` bytes resumes with a Range request,
+    /// or `None` to give up: no wait when the connection added bytes; otherwise the doubling
+    /// backoff, for up to [`MAX_NETWORK_RESUMES_WITHOUT_PROGRESS`] failures in a row.
+    fn network_resume_delay(&mut self, on_disk: u64) -> Option<Duration> {
+        if on_disk > self.attempt_start_bytes {
+            self.network_resumes_without_progress = 0;
+            return Some(Duration::ZERO);
+        }
+        self.network_resumes_without_progress += 1;
+        (self.network_resumes_without_progress <= MAX_NETWORK_RESUMES_WITHOUT_PROGRESS)
+            .then(|| self.network_backoff * 2_u32.pow(self.network_resumes_without_progress - 1))
+    }
+
+    /// Wait out [`Self::network_resume_delay`]; whether to resume.
+    async fn resume_after_failure(&mut self, on_disk: u64) -> bool {
+        match self.network_resume_delay(on_disk) {
+            Some(delay) => {
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                true
+            }
+            None => false,
         }
     }
 
@@ -970,6 +1126,93 @@ impl DownloadResumeState {
 /// response (size mismatch) and, when `expected_sha256` is provided, a corrupt one
 /// (content-digest mismatch). On a digest mismatch the file is removed so a corrupt
 /// artifact is never left behind (sc-6137). `label` names the file in the error.
+/// The pre-hash observation and verified digest of a `.partial` download, carried across
+/// [`promote_partial_download`] so the [`sceneworks_core::verified_source_cache::VerifiedSourceCache`]
+/// record is written under the final path after the rename.
+struct VerifiedPartialVerdict {
+    observed: sceneworks_core::verified_source_cache::ObservedSource,
+    sha256: String,
+}
+
+struct VerifiedDownload {
+    attestation: Option<gen_core::ArtifactDigestAttestation>,
+    partial_verdict: Option<VerifiedPartialVerdict>,
+}
+
+fn is_partial_path(path: &Path) -> bool {
+    path.extension() == Some(std::ffi::OsStr::new("partial"))
+}
+
+/// Backdate a freshly written download file whose mtime is within 1s of now to 10s ago (matching
+/// `ProducedFile::close`), so the pre-hash stamp is outside the racy window and immediately
+/// recordable while any later write still moves mtime by ~10s. Best-effort.
+fn settle_racy_download_mtime(path: &Path) {
+    let now = std::time::SystemTime::now();
+    let Some(backdated) = now.checked_sub(Duration::from_secs(10)) else {
+        return;
+    };
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return;
+    };
+    let is_fresh = metadata
+        .modified()
+        .ok()
+        .and_then(|mtime| {
+            now.duration_since(mtime)
+                .or_else(|err| Ok::<_, ()>(err.duration()))
+                .ok()
+        })
+        .is_none_or(|delta| delta < Duration::from_secs(1));
+    if is_fresh {
+        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
+            let _ = file.set_modified(backdated);
+        }
+    }
+}
+
+fn record_promoted_download(data_dir: &Path, verdict: VerifiedPartialVerdict, target: &Path) {
+    if !data_dir.is_absolute() {
+        return;
+    }
+    let cache = sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(data_dir);
+    if let Ok(real_target) = std::fs::canonicalize(target) {
+        let _ = cache.record_hashed_at(
+            verdict.observed,
+            &real_target,
+            &format!("sha256:{}", verdict.sha256),
+        );
+    }
+}
+
+#[cfg(native_lane)]
+async fn observe_and_hash_unpinned_partial(
+    context: &DownloadContext<'_>,
+    path: &Path,
+) -> WorkerResult<Option<VerifiedPartialVerdict>> {
+    let cache = sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(
+        &context.settings.data_dir,
+    );
+    let observed = context
+        .settings
+        .data_dir
+        .is_absolute()
+        .then(|| {
+            std::fs::canonicalize(path)
+                .and_then(|real| cache.observe(&real))
+                .ok()
+        })
+        .flatten();
+    let hashed = observed.as_ref().map_or(
+        path,
+        sceneworks_core::verified_source_cache::ObservedSource::path,
+    );
+    let actual = sha256_file(context.api, context.settings, context.job_id, hashed).await?;
+    Ok(observed.map(|observed| VerifiedPartialVerdict {
+        observed,
+        sha256: actual,
+    }))
+}
+
 async fn download_file(
     context: &DownloadContext<'_>,
     url: &str,
@@ -978,7 +1221,29 @@ async fn download_file(
     expected_sha256: Option<&str>,
     label: &str,
     progress: &mut DownloadProgress<'_>,
-) -> WorkerResult<()> {
+) -> WorkerResult<Option<gen_core::ArtifactDigestAttestation>> {
+    download_file_with_verdict(
+        context,
+        url,
+        dest,
+        expected_size,
+        expected_sha256,
+        label,
+        progress,
+    )
+    .await
+    .map(|verified| verified.attestation)
+}
+
+async fn download_file_with_verdict(
+    context: &DownloadContext<'_>,
+    url: &str,
+    dest: &Path,
+    expected_size: Option<u64>,
+    expected_sha256: Option<&str>,
+    label: &str,
+    progress: &mut DownloadProgress<'_>,
+) -> WorkerResult<VerifiedDownload> {
     let streamed_digest = download_file_inner(
         context,
         url,
@@ -989,7 +1254,10 @@ async fn download_file(
         &DownloadTransport::HuggingFace,
     )
     .await?;
-    verify_completed_download(
+    if streamed_digest.is_some() || is_partial_path(dest) {
+        settle_racy_download_mtime(dest);
+    }
+    verify_completed_download_inner(
         context,
         dest,
         expected_size,
@@ -1009,7 +1277,29 @@ async fn verify_completed_download(
     streamed_digest: Option<&str>,
     label: &str,
     progress: &DownloadProgress<'_>,
-) -> WorkerResult<()> {
+) -> WorkerResult<Option<gen_core::ArtifactDigestAttestation>> {
+    verify_completed_download_inner(
+        context,
+        dest,
+        expected_size,
+        expected_sha256,
+        streamed_digest,
+        label,
+        progress,
+    )
+    .await
+    .map(|verified| verified.attestation)
+}
+
+async fn verify_completed_download_inner(
+    context: &DownloadContext<'_>,
+    dest: &Path,
+    expected_size: Option<u64>,
+    expected_sha256: Option<&str>,
+    streamed_digest: Option<&str>,
+    label: &str,
+    progress: &DownloadProgress<'_>,
+) -> WorkerResult<VerifiedDownload> {
     // Hashing a large legacy/416-complete entry needs the same visible phase and
     // heartbeat wrapper as verification of a freshly streamed file.
     if expected_size.unwrap_or(tokio::fs::metadata(dest).await?.len()) >= VERIFY_PROGRESS_MIN_BYTES
@@ -1021,8 +1311,11 @@ async fn verify_completed_download(
         )
         .await;
     }
+    // The staged bytes are read back even when the transfer streamed a digest: a writer outside
+    // this process can replace them mid-transfer, and only a read of what is on disk proves what a
+    // later load would open. That one read is then the proof the first load seal redeems.
     if let Some(expected) = expected_sha256.or(streamed_digest) {
-        verify_file_sha256(
+        let (_, attestation, partial_verdict) = verify_file_sha256_inner(
             context.api,
             context.settings,
             context.job_id,
@@ -1031,11 +1324,79 @@ async fn verify_completed_download(
             label,
         )
         .await?;
-    } else {
-        // A complete legacy/416 partial has size evidence but no transfer digest.
-        sha256_file(context.api, context.settings, context.job_id, dest).await?;
+        return Ok(VerifiedDownload {
+            attestation,
+            partial_verdict,
+        });
     }
-    Ok(())
+    // A complete legacy/416 entry has size evidence but no transfer digest; still record the hash
+    // computed here so subsequent jobs reuse it.
+    let cache = sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(
+        &context.settings.data_dir,
+    );
+    let observed = context
+        .settings
+        .data_dir
+        .is_absolute()
+        .then(|| {
+            std::fs::canonicalize(dest)
+                .and_then(|real| cache.observe(&real))
+                .ok()
+        })
+        .flatten();
+    let hashed = observed.as_ref().map_or(
+        dest,
+        sceneworks_core::verified_source_cache::ObservedSource::path,
+    );
+    let actual = sha256_file(context.api, context.settings, context.job_id, hashed).await?;
+    let partial_verdict = if is_partial_path(dest) {
+        observed.map(|observed| VerifiedPartialVerdict {
+            observed,
+            sha256: actual,
+        })
+    } else {
+        if let Some(observed) = observed {
+            let _ = cache.record_hashed(observed, &format!("sha256:{actual}"));
+        }
+        None
+    };
+    Ok(VerifiedDownload {
+        attestation: None,
+        partial_verdict,
+    })
+}
+
+/// The digest a download proved for the file at `path`, bound to the file's identity as it is now.
+/// `None` for a `.partial` staging file (renamed after verification, so no later reader opens it
+/// under this path) and for a malformed digest.
+fn proven_download_attestation(
+    path: &Path,
+    sha256: &str,
+) -> Option<gen_core::ArtifactDigestAttestation> {
+    if is_partial_path(path) {
+        return None;
+    }
+    let digest = sceneworks_core::hashing::sha256_digest_from_hex(sha256)?;
+    let path = std::path::absolute(path).ok()?;
+    gen_core::ArtifactDigestAttestation::capture(path, digest).ok()
+}
+
+/// Record `attestation` in gen-core's load-seal store for `path` without reading content.
+///
+/// Redeemed only while a fresh capture of `path`'s target identity equals the attested one; a
+/// file that changed since the proof is left for the load to read, exactly as before. Checked here
+/// first so seeding can never turn into a full read at download time.
+fn seed_load_seal(
+    path: &Path,
+    attestation: &gen_core::ArtifactDigestAttestation,
+) -> Option<gen_core::PinnedWeightsFile> {
+    let path = std::path::absolute(path).ok()?;
+    let now =
+        gen_core::ArtifactDigestAttestation::capture(&path, *attestation.content_sha256()).ok()?;
+    if now.target_fingerprint() != attestation.target_fingerprint() {
+        return None;
+    }
+    gen_core::PinnedWeightsFile::pin_attested(&path, attestation).ok()
 }
 
 /// Verify `path`'s SHA-256 equals `expected`; on mismatch, remove the file and return
@@ -1049,18 +1410,96 @@ pub(crate) async fn verify_file_sha256(
     expected: &str,
     label: &str,
 ) -> WorkerResult<Option<String>> {
+    verify_file_sha256_attested(api, settings, job_id, path, expected, label)
+        .await
+        .map(|(digest, _)| digest)
+}
+
+/// [`verify_file_sha256`], also returning the verified digest bound to `path`'s identity as it was
+/// BEFORE the hash read it, and seeding gen-core's load-seal store with it, so the first load does
+/// not hash the file again. A file that changed while it was hashed is never seeded.
+pub(crate) async fn verify_file_sha256_attested(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    path: &Path,
+    expected: &str,
+    label: &str,
+) -> WorkerResult<(Option<String>, Option<gen_core::ArtifactDigestAttestation>)> {
+    verify_file_sha256_inner(api, settings, job_id, path, expected, label)
+        .await
+        .map(|(digest, attestation, _)| (digest, attestation))
+}
+
+async fn verify_file_sha256_inner(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    path: &Path,
+    expected: &str,
+    label: &str,
+) -> WorkerResult<(
+    Option<String>,
+    Option<gen_core::ArtifactDigestAttestation>,
+    Option<VerifiedPartialVerdict>,
+)> {
     let Some(expected) = normalize_sha256(expected) else {
-        return Ok(None);
+        return Ok((None, None, None));
     };
-    let actual = sha256_file(api, settings, job_id, path).await?;
+    // Captured before the hash: seeding below then requires the file to be unchanged since.
+    let attestation = proven_download_attestation(path, &expected);
+    // Stamp the file's real path (a hub snapshot link resolves to its blob, as admission does)
+    // before hashing, so the verdict below covers exactly the bytes hashed.
+    // Skipped only for a relative data dir (another process can resolve it elsewhere, so it names
+    // no shared host store). For a `.partial` staging file, the observation is returned so the
+    // caller writes the record after renaming `.partial` into place.
+    let cache = sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(
+        &settings.data_dir,
+    );
+    let observed = settings
+        .data_dir
+        .is_absolute()
+        .then(|| {
+            std::fs::canonicalize(path)
+                .and_then(|real| cache.observe(&real))
+                .ok()
+        })
+        .flatten();
+    // Hash the very path that was stamped, so a link retargeted in between cannot attach one
+    // file's digest to another.
+    let hashed = observed.as_ref().map_or(
+        path,
+        sceneworks_core::verified_source_cache::ObservedSource::path,
+    );
+    let actual = sha256_file(api, settings, job_id, hashed).await?;
     if actual != expected {
+        if settings.data_dir.is_absolute() {
+            cache.invalidate(hashed);
+        }
         let _ = tokio::fs::remove_file(path).await;
         return Err(WorkerError::InvalidPayload(format!(
             "{label} failed its integrity check (sha256 {actual}, but the source declares {expected}); \
              the download was corrupted. Re-download the file."
         )));
     }
-    Ok(Some(actual))
+    // Hand the verified digest to the host's hash-once record, so the first job admitted after
+    // this download does not read the file again. For `.partial` staging files, hand the
+    // observation back so the caller writes the record after renaming into place.
+    let partial_verdict = if is_partial_path(path) {
+        observed.map(|observed| VerifiedPartialVerdict {
+            observed,
+            sha256: actual.clone(),
+        })
+    } else {
+        if let Some(observed) = observed {
+            let _ = cache.record_hashed(observed, &format!("sha256:{actual}"));
+        }
+        None
+    };
+    // The same for the first load's seal: redeemed only if the file is unchanged since the
+    // pre-hash capture, so a rewrite during the hash is never attested.
+    let attestation = attestation.filter(|attestation| seed_load_seal(path, attestation).is_some());
+    Ok((Some(actual), attestation, partial_verdict))
 }
 
 /// Stream `path` through SHA-256 on the blocking pool (weights are multi-GB; hashing on the async
@@ -1070,6 +1509,35 @@ pub(crate) async fn verify_file_sha256(
 /// `interrupted` the moment the byte-streaming loop's own heartbeats stop — the exact "No heartbeat
 /// from the worker for 90s" freeze the transfer-only sc-11939 watchdog left uncovered (sc-13856 /
 /// GitHub #1690).
+/// Every path a download verification read back to hash, process-wide (tests filter by their own
+/// temp directory).
+#[cfg(test)]
+pub(crate) static VERIFY_FILE_HASHES: std::sync::Mutex<Vec<PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Test-only hook run on the blocking pool just before [`sha256_file`] hashes a path whose text
+/// contains the registered marker (a test's own temp-dir name, so parallel tests never see it).
+/// Consumed by the first matching hash. A test uses it to hold a hash open until the keepalive has
+/// ticked, which makes "a heartbeat fires mid-verify" deterministic instead of load-dependent.
+#[cfg(test)]
+pub(crate) type VerifyHashGate = Box<dyn FnOnce() + Send>;
+
+#[cfg(test)]
+pub(crate) static VERIFY_HASH_GATES: std::sync::Mutex<Vec<(String, VerifyHashGate)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn take_verify_hash_gate(path: &Path) -> Option<VerifyHashGate> {
+    let text = path.to_string_lossy();
+    let mut gates = VERIFY_HASH_GATES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let index = gates
+        .iter()
+        .position(|(marker, _)| text.contains(marker.as_str()))?;
+    Some(gates.swap_remove(index).1)
+}
+
 pub(crate) async fn sha256_file(
     api: &ApiClient,
     settings: &Settings,
@@ -1077,7 +1545,15 @@ pub(crate) async fn sha256_file(
     path: &Path,
 ) -> WorkerResult<String> {
     let path = path.to_path_buf();
+    #[cfg(test)]
+    VERIFY_FILE_HASHES.lock().unwrap().push(path.clone());
+    #[cfg(test)]
+    let gate = take_verify_hash_gate(&path);
     let handle = crate::load_progress::spawn_blocking(move || -> WorkerResult<String> {
+        #[cfg(test)]
+        if let Some(gate) = gate {
+            gate();
+        }
         sceneworks_core::hashing::sha256_file(&path).map_err(WorkerError::Io)
     });
     heartbeat_while_blocking(api, settings, job_id, "sha256 verify", handle).await
@@ -1087,12 +1563,21 @@ async fn download_hash_state(context: &DownloadContext<'_>, path: &Path) -> Work
     download_hash_state_raw(context.api, context.settings, context.job_id, path).await
 }
 
+/// Every file [`download_hash_state_raw`] re-read, so a test can count the re-reads of its own.
+#[cfg(test)]
+static HASH_STATE_REBUILDS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 async fn download_hash_state_raw(
     api: &ApiClient,
     settings: &Settings,
     job_id: &str,
     path: &Path,
 ) -> WorkerResult<Sha256> {
+    #[cfg(test)]
+    HASH_STATE_REBUILDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(path.to_path_buf());
     let path = path.to_path_buf();
     let handle = crate::load_progress::spawn_blocking(move || -> WorkerResult<Sha256> {
         let file = std::fs::File::open(&path).map_err(WorkerError::Io)?;
@@ -1163,14 +1648,20 @@ async fn download_file_inner(
 ) -> WorkerResult<Option<String>> {
     let mut expected_size = expected_size;
     let mut restarted_after_416 = false;
-    let mut resume = DownloadResumeState::new(!context.fresh_download)?;
+    // The digest of the bytes this call has written so far and how many: a resume within this
+    // call continues it instead of re-reading the whole partial from disk. Only a partial that
+    // existed before this call (or one whose length no longer matches) is hashed from disk.
+    let mut carried_hash: Option<(Sha256, u64)> = None;
+    // A fresh download discards any earlier partial first, so every byte a resume below continues
+    // from was written by this download.
+    let mut resume = DownloadResumeState::new()?;
     if context.fresh_download {
         let removed_bytes = remove_incomplete_download(dest, expected_size).await?;
         if removed_bytes > 0 {
             progress.discard_started_bytes(removed_bytes);
         }
     }
-    // Forward-progress watchdog (independent of the network-error resume budget above):
+    // Forward-progress watchdog (independent of the network-error resume policy above):
     // a hung-but-alive stream is abort-and-resumed as often as it keeps advancing, and
     // only a source wedged at the same offset for MAX_STALL_RESUMES_WITHOUT_PROGRESS
     // consecutive windows gives up. `last_stall_bytes` starts at 0 so the FIRST stall
@@ -1182,10 +1673,15 @@ async fn download_file_inner(
         {
             return Ok(None);
         }
+        resume.attempt_started(existing_bytes);
         let mut response = match transport.send(context, url, existing_bytes).await {
             Ok(response) => response,
-            Err(_) if resume.take_network_resume() => continue,
-            Err(error) => return Err(error),
+            Err(error) => {
+                if resume.resume_after_failure(existing_bytes).await {
+                    continue;
+                }
+                return Err(error);
+            }
         };
         let status = response.status();
         if status == StatusCode::RANGE_NOT_SATISFIABLE && existing_bytes > 0 {
@@ -1211,6 +1707,13 @@ async fn download_file_inner(
                 progress.reset_to_on_disk(0);
                 restarted_after_416 = true;
                 continue;
+            }
+            // The source still ends short of the declared size after a restart: report the sizes,
+            // not the bare 416. The partial is kept for a later retry.
+            if let (Some(total), Some(expected)) = (total, expected_size) {
+                return Err(WorkerError::InvalidPayload(download_size_mismatch_message(
+                    label, total, expected,
+                )));
             }
         }
         if !status.is_success() {
@@ -1272,10 +1775,10 @@ async fn download_file_inner(
         if progress.total_bytes.is_none() {
             progress.total_bytes = expected_size;
         }
-        let mut hasher = if appending {
-            download_hash_state(context, dest).await?
-        } else {
-            Sha256::new()
+        let mut hasher = match carried_hash.take() {
+            Some((hasher, hashed)) if appending && hashed == existing_bytes => hasher,
+            _ if appending => download_hash_state(context, dest).await?,
+            _ => Sha256::new(),
         };
         let mut written_bytes = if appending { existing_bytes } else { 0 };
         let mut output = if appending {
@@ -1334,6 +1837,7 @@ async fn download_file_inner(
             }
         }
         output.flush().await?;
+        carried_hash = Some((hasher.clone(), written_bytes));
         if stalled {
             // Resume from the bytes already on disk. As long as each stalled attempt
             // advances the on-disk count, keep going; only a source stuck at the same
@@ -1343,16 +1847,16 @@ async fn download_file_inner(
             continue;
         }
         if let Some(error) = transfer_error {
+            let written = tokio::fs::metadata(dest).await?.len();
             if let Some(expected) = expected_size {
-                let written = tokio::fs::metadata(dest).await?.len();
                 if written == expected {
                     return Ok(Some(sceneworks_core::hashing::hex(&hasher.finalize())));
                 }
-                if written < expected && resume.take_network_resume() {
+                if written < expected && resume.resume_after_failure(written).await {
                     continue;
                 }
             }
-            if expected_size.is_none() && resume.take_network_resume() {
+            if expected_size.is_none() && resume.resume_after_failure(written).await {
                 continue;
             }
             return Err(error);
@@ -1367,7 +1871,7 @@ async fn download_file_inner(
             if written == expected {
                 return Ok(Some(sceneworks_core::hashing::hex(&hasher.finalize())));
             }
-            if written < expected && resume.take_network_resume() {
+            if written < expected && resume.resume_after_failure(written).await {
                 continue;
             }
             if written > expected {
@@ -1474,7 +1978,12 @@ pub(crate) async fn download_snapshot_into_cache(
     )
     .build()?;
     let mut commit: Option<String> = None;
-    let mut placements: Vec<(String, String)> = Vec::with_capacity(snapshot.files.len());
+    let mut placements: Vec<(
+        String,
+        String,
+        Option<String>,
+        Option<gen_core::ArtifactDigestAttestation>,
+    )> = Vec::with_capacity(snapshot.files.len());
 
     for file in &snapshot.files {
         check_download_cancel(context).await?;
@@ -1503,7 +2012,7 @@ pub(crate) async fn download_snapshot_into_cache(
         let blob_path = safe_join(&blobs_dir, &etag)?;
         let _lock = DownloadLock::acquire_async(&blob_path).await?;
         progress.record_existing_file(&blob_path, file.size).await?;
-        download_file(
+        let proven = download_file(
             context,
             &file.download_url,
             &blob_path,
@@ -1515,7 +2024,7 @@ pub(crate) async fn download_snapshot_into_cache(
             progress,
         )
         .await?;
-        placements.push((file.path.clone(), etag));
+        placements.push((file.path.clone(), etag, file.sha256.clone(), proven));
     }
 
     // Materialize the snapshot once every blob is present: refs/<rev> -> commit and
@@ -1532,7 +2041,7 @@ pub(crate) async fn download_snapshot_into_cache(
     tokio::fs::create_dir_all(&refs_dir).await?;
     tokio::fs::write(safe_join(&refs_dir, revision)?, commit.as_bytes()).await?;
     let snapshot_dir = safe_join(&repo_dir.join("snapshots"), &commit)?;
-    for (relpath, etag) in &placements {
+    for (relpath, etag, expected_sha256, proven) in &placements {
         let link = safe_join(&snapshot_dir, relpath)?;
         if let Some(parent) = link.parent() {
             tokio::fs::create_dir_all(parent).await?;
@@ -1551,6 +2060,22 @@ pub(crate) async fn download_snapshot_into_cache(
         }
         rel_target.push("blobs");
         rel_target.push(etag);
+        // A blob this download proved places its entry without reading it again, and hands the
+        // same proof to the entry's load seal. Anything that cannot be proven unchanged falls back
+        // to the ordinary placement and its re-verification below.
+        if let Some(proven) = proven {
+            if place_proven_snapshot_entry(
+                context.settings,
+                &blobs_dir.join(etag),
+                &rel_target,
+                &link,
+                proven,
+            )
+            .await
+            {
+                continue;
+            }
+        }
         if !link_blob(&blobs_dir.join(etag), &rel_target, &link).await {
             // Copy fallback (a Windows hardlink failure across the blob/snapshot pair): a multi-GB
             // blob copy can outlast the stale-worker timeout just like the hash above, so keep the
@@ -1572,6 +2097,15 @@ pub(crate) async fn download_snapshot_into_cache(
             )
             .await?;
         }
+        verify_snapshot_entry(
+            context,
+            &blobs_dir.join(etag),
+            &link,
+            expected_sha256.as_deref(),
+            relpath,
+            progress,
+        )
+        .await?;
     }
     Ok(commit)
 }
@@ -1626,6 +2160,52 @@ fn blob_fallback_name(path: &str) -> String {
     )
 }
 
+/// When a snapshot entry is not the blob itself — a Windows hard link, or the copy fallback —
+/// verify the entry once more at download time and record that verdict under the entry's own
+/// path, the one admission and the worker resolve. The blob's own verdict cannot stand in: every
+/// blob is verified before any entry is linked, and creating a hard link moves the change time,
+/// the only stamp field that sees a same-length rewrite with the modified time restored. So on
+/// Windows each downloaded file is read twice here (as a blob, then as its entry), and the first
+/// job after the download reads none. A symlinked entry (Unix) resolves to the blob and needs
+/// nothing. A mismatch fails the download with the usual integrity error.
+pub(crate) async fn verify_snapshot_entry(
+    context: &DownloadContext<'_>,
+    blob: &Path,
+    entry: &Path,
+    expected_sha256: Option<&str>,
+    label: &str,
+    progress: &DownloadProgress<'_>,
+) -> WorkerResult<()> {
+    let (Ok(blob), Ok(entry_real)) = (std::fs::canonicalize(blob), std::fs::canonicalize(entry))
+    else {
+        return Ok(());
+    };
+    let Some(expected_sha256) = expected_sha256 else {
+        return Ok(());
+    };
+    if blob == entry_real {
+        return Ok(());
+    }
+    if tokio::fs::metadata(entry).await?.len() >= VERIFY_PROGRESS_MIN_BYTES {
+        let _ = update_job(
+            context.api,
+            context.job_id,
+            progress.verifying_payload(label),
+        )
+        .await;
+    }
+    verify_file_sha256(
+        context.api,
+        context.settings,
+        context.job_id,
+        entry,
+        expected_sha256,
+        label,
+    )
+    .await
+    .map(|_| ())
+}
+
 /// Materialize a snapshot entry pointing at its blob, returning whether it
 /// succeeded (the caller copies when it does not). On Unix this is a relative
 /// symlink, mirroring huggingface_hub so HF tools dedupe with this cache. On
@@ -1653,6 +2233,104 @@ async fn link_blob(blob_abs: &Path, rel_target: &Path, link: &Path) -> bool {
         let _ = (blob_abs, rel_target, link);
         false
     }
+}
+
+/// Place the snapshot entry for a blob this download proved, carrying that proof instead of
+/// reading the file again, and record it for admission and for the entry's first load seal.
+///
+/// Windows hard-links through the blob's load seal ([`gen_core::PinnedWeightsFile::hard_link_with_check`]):
+/// adding a link moves the shared file's change time, which every stamp reads as drift, so the
+/// seal performs the link itself and proves nothing but that moved. Unix symlinks as
+/// [`link_blob`] does; the entry resolves to the blob, which must still be the proven one.
+///
+/// Returns false, leaving no entry behind, whenever the blob cannot be shown unchanged since its
+/// proof; the caller's ordinary placement and re-verification then run instead.
+async fn place_proven_snapshot_entry(
+    settings: &Settings,
+    blob: &Path,
+    rel_target: &Path,
+    link: &Path,
+    proven: &gen_core::ArtifactDigestAttestation,
+) -> bool {
+    let Some(entry_seal) = place_proven_entry(blob, rel_target, link, proven).await else {
+        if tokio::fs::symlink_metadata(link).await.is_ok() {
+            let _ = tokio::fs::remove_file(link).await;
+        }
+        return false;
+    };
+    record_sealed_entry_for_admission(&settings.data_dir, link, &entry_seal);
+    true
+}
+
+/// Record a sealed entry's digest in admission's hash-once record (keyed on the entry's real path:
+/// the blob itself behind a Unix symlink, the entry for a Windows hard link).
+///
+/// The record must describe the SEALED file, not whatever occupies the path when it is stamped, so
+/// the seal is proven unchanged AFTER the observation: a replacement or retarget landing before the
+/// observation fails that check and records nothing, and one landing after it is caught by the
+/// record's own since-observation check. Nothing recorded means admission simply verifies by
+/// reading, as before.
+pub(crate) fn record_sealed_entry_for_admission(
+    data_dir: &Path,
+    entry: &Path,
+    seal: &gen_core::PinnedWeightsFile,
+) -> bool {
+    if !data_dir.is_absolute() {
+        return false;
+    }
+    let cache = sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(data_dir);
+    let Ok(observed) = std::fs::canonicalize(entry).and_then(|real| cache.observe(&real)) else {
+        return false;
+    };
+    if seal.ensure_unchanged().is_err() {
+        return false;
+    }
+    let Ok(sha) = seal.require_content_sha256() else {
+        return false;
+    };
+    let digest = sceneworks_core::hashing::hex(sha);
+    matches!(
+        cache.record_hashed(observed, &format!("sha256:{digest}")),
+        Ok(true)
+    )
+}
+
+async fn place_proven_entry(
+    blob: &Path,
+    rel_target: &Path,
+    link: &Path,
+    proven: &gen_core::ArtifactDigestAttestation,
+) -> Option<gen_core::PinnedWeightsFile> {
+    // The blob must still be exactly the file its download proved.
+    let blob_seal = seed_load_seal(blob, proven)?;
+    let link = std::path::absolute(link).ok()?;
+    #[cfg(windows)]
+    let target = {
+        let _ = rel_target;
+        blob_seal.hard_link_with_check(&link, || Ok(())).ok()?
+    };
+    #[cfg(unix)]
+    let target = {
+        tokio::fs::symlink(rel_target, &link).await.ok()?;
+        blob_seal
+    };
+    #[cfg(not(any(unix, windows)))]
+    let target: gen_core::PinnedWeightsFile = {
+        let _ = (rel_target, blob_seal);
+        return None;
+    };
+    // The entry must resolve to that same proven file object, unchanged, before its own load seal
+    // may carry the digest.
+    let entry =
+        gen_core::ArtifactDigestAttestation::capture(&link, *proven.content_sha256()).ok()?;
+    if entry.target_fingerprint() != target.target_fingerprint() {
+        return None;
+    }
+    // A capture that drifted before redemption makes `pin_attested` read the entry instead; only a
+    // seal of the proven bytes may stand in for the snapshot entry's verification.
+    gen_core::PinnedWeightsFile::pin_attested(&link, &entry)
+        .ok()
+        .filter(|seal| seal.content_sha256() == Some(proven.content_sha256()))
 }
 
 pub(crate) async fn download_lora_source_url(
@@ -1813,7 +2491,8 @@ pub(crate) async fn download_source_url(
     )
     .await
     .map_err(|error| redact_source_url_error("sourceUrl transfer failed", error))?;
-    verify_completed_download(
+    settle_racy_download_mtime(&partial);
+    let verified = verify_completed_download_inner(
         context,
         &partial,
         total_bytes,
@@ -1826,6 +2505,9 @@ pub(crate) async fn download_source_url(
     sync_completed_partial(&partial).await?;
     promote_partial_download(&partial, &target_path).await?;
     sync_parent_directory(&target_path).await?;
+    if let Some(verdict) = verified.partial_verdict {
+        record_promoted_download(&context.settings.data_dir, verdict, &target_path);
+    }
     Ok(())
 }
 
@@ -1951,6 +2633,24 @@ pub(crate) fn build_source_url_client(
     )
 }
 
+pub(crate) use sceneworks_core::public_source_fetch::PublicSourceUrlFetchOptions;
+
+fn map_public_source_fetch_error(
+    error: sceneworks_core::public_source_fetch::PublicSourceFetchError,
+) -> WorkerError {
+    match error {
+        sceneworks_core::public_source_fetch::PublicSourceFetchError::Invalid(detail) => {
+            WorkerError::InvalidPayload(detail)
+        }
+        sceneworks_core::public_source_fetch::PublicSourceFetchError::Http(detail) => {
+            WorkerError::Http(detail)
+        }
+        sceneworks_core::public_source_fetch::PublicSourceFetchError::Io(error) => {
+            WorkerError::Io(error)
+        }
+    }
+}
+
 /// Fetch one untrusted, public image URL from a metadata dataset into memory.
 ///
 /// LAION rows are third-party input, so this path intentionally ignores the
@@ -1961,159 +2661,39 @@ pub(crate) async fn fetch_public_source_url_bytes(
     source_url: &str,
     max_bytes: usize,
 ) -> WorkerResult<Vec<u8>> {
-    fetch_public_source_url_bytes_with_options(
-        source_url,
-        &PublicSourceUrlFetchOptions {
-            max_bytes,
-            ..PublicSourceUrlFetchOptions::default()
-        },
-    )
-    .await
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PublicSourceUrlFetchOptions {
-    pub max_bytes: usize,
-    pub connect_timeout: Duration,
-    pub read_timeout: Duration,
-    /// Total timeout for each redirect hop, including its response body.
-    pub hop_timeout: Duration,
-}
-
-impl Default for PublicSourceUrlFetchOptions {
-    fn default() -> Self {
-        Self {
-            max_bytes: 32 * 1024 * 1024,
-            connect_timeout: HTTP_CONNECT_TIMEOUT,
-            read_timeout: HTTP_READ_TIMEOUT,
-            hop_timeout: Duration::from_secs(90),
-        }
-    }
+    sceneworks_core::public_source_fetch::fetch_public_source_url_bytes(source_url, max_bytes)
+        .await
+        .map_err(map_public_source_fetch_error)
 }
 
 pub(crate) async fn fetch_public_source_url_bytes_with_options(
     source_url: &str,
     options: &PublicSourceUrlFetchOptions,
 ) -> WorkerResult<Vec<u8>> {
-    if options.max_bytes == 0
-        || options.connect_timeout.is_zero()
-        || options.read_timeout.is_zero()
-        || options.hop_timeout.is_zero()
-    {
-        return Err(WorkerError::InvalidPayload(
-            "dataset image fetch limits and timeouts must be positive".to_owned(),
-        ));
-    }
-    let mut current = parse_public_dataset_url(source_url)?;
-    let mut client = bounded_public_source_url_client(&current, options).await?;
-    for _ in 0..=MAX_SOURCE_URL_REDIRECTS {
-        let response = client
-            .get(current.clone())
-            .timeout(options.hop_timeout)
-            .send()
-            .await
-            .map_err(|error| redact_reqwest_source_url_error("dataset image GET failed", error))?;
-        if response.status().is_redirection() {
-            let location = response
-                .headers()
-                .get(header::LOCATION)
-                .and_then(|value| value.to_str().ok())
-                .ok_or_else(|| {
-                    WorkerError::InvalidPayload(
-                        "dataset image redirect was missing a Location header".to_owned(),
-                    )
-                })?;
-            let next = current.join(location).map_err(|_| {
-                WorkerError::InvalidPayload("dataset image redirect target was invalid".to_owned())
-            })?;
-            current = parse_public_dataset_url(next.as_str())?;
-            client = bounded_public_source_url_client(&current, options).await?;
-            continue;
-        }
-        let mut response = response
-            .error_for_status()
-            .map_err(|error| redact_reqwest_source_url_error("dataset image GET failed", error))?;
-        return read_bounded_public_source_response(&mut response, options.max_bytes).await;
-    }
-    Err(WorkerError::InvalidPayload(
-        "dataset image exceeded the redirect limit".to_owned(),
-    ))
+    sceneworks_core::public_source_fetch::fetch_public_source_url_bytes_with_options(
+        source_url, options,
+    )
+    .await
+    .map_err(map_public_source_fetch_error)
 }
 
-/// Parses an untrusted metadata-dataset image endpoint.
-///
-/// Unlike LoRA downloads, dataset URLs do not need a filesystem-safe final
-/// filename: signed endpoints, percent-encoded object keys, and root/trailing
-/// slash paths are valid. The network safety contract remains identical:
-/// http(s) only, no credentials, a public host at parse time, followed by
-/// public-IP DNS validation and address pinning before every request.
+#[cfg(test)]
 fn parse_public_dataset_url(source_url: &str) -> WorkerResult<reqwest::Url> {
-    let url = reqwest::Url::parse(source_url)
-        .map_err(|_| WorkerError::InvalidPayload("dataset image URL was invalid".to_owned()))?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(WorkerError::InvalidPayload(
-            "dataset image URL must use http or https".to_owned(),
-        ));
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(WorkerError::InvalidPayload(
-            "dataset image URL must not contain credentials".to_owned(),
-        ));
-    }
-    validate_lora_url_host(&url).map_err(|_| {
-        WorkerError::InvalidPayload("dataset image URL host is not allowed".to_owned())
-    })?;
-    Ok(url)
+    sceneworks_core::public_source_fetch::parse_public_dataset_url(source_url)
+        .map_err(map_public_source_fetch_error)
 }
 
+#[cfg(test)]
 async fn read_bounded_public_source_response(
     response: &mut reqwest::Response,
     max_bytes: usize,
 ) -> WorkerResult<Vec<u8>> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > max_bytes as u64)
-    {
-        return Err(WorkerError::InvalidPayload(format!(
-            "dataset image exceeds the {} limit",
-            format_bytes(max_bytes as u64)
-        )));
-    }
-    let mut bytes = Vec::with_capacity(
-        response
-            .content_length()
-            .and_then(|length| usize::try_from(length).ok())
-            .unwrap_or(0)
-            .min(max_bytes),
-    );
-    while let Some(chunk) = response
-        .chunk()
+    sceneworks_core::public_source_fetch::read_bounded_public_source_response(response, max_bytes)
         .await
-        .map_err(|error| redact_reqwest_source_url_error("dataset image body failed", error))?
-    {
-        if bytes.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(WorkerError::InvalidPayload(format!(
-                "dataset image exceeds the {} limit",
-                format_bytes(max_bytes as u64)
-            )));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+        .map_err(map_public_source_fetch_error)
 }
 
-async fn bounded_public_source_url_client(
-    url: &reqwest::Url,
-    options: &PublicSourceUrlFetchOptions,
-) -> WorkerResult<reqwest::Client> {
-    bounded_public_source_url_client_with_resolver(url, options, |host, port| async move {
-        tokio::net::lookup_host((host.as_str(), port))
-            .await
-            .map(|addresses| addresses.collect())
-    })
-    .await
-}
-
+#[cfg(test)]
 async fn bounded_public_source_url_client_with_resolver<F, Fut>(
     url: &reqwest::Url,
     options: &PublicSourceUrlFetchOptions,
@@ -2123,8 +2703,11 @@ where
     F: FnOnce(String, u16) -> Fut,
     Fut: Future<Output = std::io::Result<Vec<SocketAddr>>>,
 {
-    let addrs = bounded_source_url_addresses(url, options.connect_timeout, resolver).await?;
-    build_public_source_url_client(url, &addrs, options)
+    sceneworks_core::public_source_fetch::bounded_public_source_url_client_with_resolver(
+        url, options, resolver,
+    )
+    .await
+    .map_err(map_public_source_fetch_error)
 }
 
 async fn bounded_source_url_addresses<F, Fut>(
@@ -2136,46 +2719,12 @@ where
     F: FnOnce(String, u16) -> Fut,
     Fut: Future<Output = std::io::Result<Vec<SocketAddr>>>,
 {
-    tokio::time::timeout(timeout, source_url_addresses(url, resolver))
+    sceneworks_core::public_source_fetch::bounded_source_url_addresses(url, timeout, resolver)
         .await
-        .map_err(|_| WorkerError::InvalidPayload("source URL DNS resolution timed out".into()))?
+        .map_err(map_public_source_fetch_error)
 }
 
-async fn source_url_addresses<F, Fut>(
-    url: &reqwest::Url,
-    resolver: F,
-) -> WorkerResult<Vec<SocketAddr>>
-where
-    F: FnOnce(String, u16) -> Fut,
-    Fut: Future<Output = std::io::Result<Vec<SocketAddr>>>,
-{
-    let Some(host) = url.host_str() else {
-        return Err(WorkerError::InvalidPayload(
-            "dataset image URL host is not allowed".to_owned(),
-        ));
-    };
-    let port = url.port_or_known_default().unwrap_or(443);
-    let addrs = if let Ok(address) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
-        validate_public_ip(address)
-            .map_err(|error| WorkerError::InvalidPayload(error.message().to_owned()))?;
-        vec![SocketAddr::new(address, port)]
-    } else {
-        let mut resolved = Vec::new();
-        for address in resolver(host.to_owned(), port).await? {
-            validate_public_ip(address.ip())
-                .map_err(|error| WorkerError::InvalidPayload(error.message().to_owned()))?;
-            resolved.push(address);
-        }
-        if resolved.is_empty() {
-            return Err(WorkerError::InvalidPayload(
-                "dataset image URL host did not resolve".to_owned(),
-            ));
-        }
-        resolved
-    };
-    Ok(addrs)
-}
-
+#[cfg(test)]
 fn build_public_source_url_client(
     url: &reqwest::Url,
     addrs: &[SocketAddr],
@@ -2189,20 +2738,8 @@ fn build_pinned_source_url_client(
     addrs: Option<&[SocketAddr]>,
     options: &PublicSourceUrlFetchOptions,
 ) -> WorkerResult<reqwest::Client> {
-    let host = url.host_str().ok_or_else(|| {
-        WorkerError::InvalidPayload("dataset image URL host is not allowed".to_owned())
-    })?;
-    let mut builder = reqwest::Client::builder()
-        // A system HTTP(S)_PROXY would move DNS and connection control to the
-        // proxy, bypassing the validated/pinned address set below.
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(options.connect_timeout)
-        .read_timeout(options.read_timeout);
-    if let Some(addrs) = addrs {
-        builder = builder.resolve_to_addrs(host, addrs);
-    }
-    Ok(builder.build()?)
+    sceneworks_core::public_source_fetch::build_pinned_source_url_client(url, addrs, options)
+        .map_err(map_public_source_fetch_error)
 }
 
 #[cfg(test)]
@@ -3089,6 +3626,16 @@ mod atomic_cache_publication_tests {
     }
 
     async fn publish_fixture(target: &Path, url: &str, bytes: &[u8]) -> WorkerResult<PathBuf> {
+        publish_fixture_with(target, url, bytes, false).await
+    }
+
+    /// [`publish_fixture`] as a `downloadAction: "fresh"` job (`fresh_download`) or not.
+    async fn publish_fixture_with(
+        target: &Path,
+        url: &str,
+        bytes: &[u8],
+        fresh_download: bool,
+    ) -> WorkerResult<PathBuf> {
         let settings = test_settings(target.parent().expect("target parent").to_path_buf());
         let api = ApiClient::new(&settings);
         let client = reqwest::Client::builder()
@@ -3101,7 +3648,7 @@ mod atomic_cache_publication_tests {
             settings: &settings,
             job_id: "sc-21689-fixture",
             cancel_message: "fixture canceled",
-            fresh_download: false,
+            fresh_download,
         };
         ensure_cached_file_verified_atomically(
             &context,
@@ -3139,6 +3686,376 @@ mod atomic_cache_publication_tests {
             publish_fixture(&target, "http://127.0.0.1:1/no-network", good)
                 .await
                 .is_err()
+        );
+    }
+
+    /// A verified cache hit is read once per host while its stamp holds; a same-size rewrite is
+    /// read again and refused.
+    #[tokio::test]
+    async fn a_verified_cache_hit_is_not_read_again_until_it_changes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("predictor.safetensors");
+        let good = b"correct learned predictor";
+        let (url, server) = fixture_server(good.to_vec()).await;
+        publish_fixture(&target, &url, good).await.expect("publish");
+        server.abort();
+        let settle = |path: &Path, modified: std::time::SystemTime| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+        };
+        let settled = std::time::SystemTime::now() - Duration::from_secs(10);
+        settle(&target, settled);
+        let settings = test_settings(dir.path().to_path_buf());
+        let api = ApiClient::new(&settings);
+        let client = reqwest::Client::new();
+        let context = DownloadContext {
+            api: &api,
+            client: &client,
+            settings: &settings,
+            job_id: "cache-hit",
+            cancel_message: "canceled",
+            fresh_download: false,
+        };
+        let expected = format!("{:x}", Sha256::digest(good));
+        let check = || {
+            cached_file_matches_expected(
+                &context,
+                &target,
+                Some(good.len() as u64),
+                Some(&expected),
+            )
+        };
+        let real = std::fs::canonicalize(&target).unwrap();
+        let hashes = || {
+            CACHED_FILE_HASHES
+                .lock()
+                .unwrap()
+                .get(&real)
+                .copied()
+                .unwrap_or(0)
+        };
+        let start = hashes();
+        assert!(check().await.unwrap());
+        assert_eq!(hashes(), start + 1, "the first check reads the file");
+        assert!(check().await.unwrap());
+        assert_eq!(
+            hashes(),
+            start + 1,
+            "an unchanged cache hit is not read again"
+        );
+        // Same size with a new modification time and different bytes: re-hashed once and refused.
+        std::fs::write(&target, vec![b'x'; good.len()]).unwrap();
+        settle(
+            &target,
+            std::time::SystemTime::now() - Duration::from_secs(5),
+        );
+        assert!(!check().await.unwrap());
+        assert_eq!(hashes(), start + 2);
+    }
+
+    /// AC1/AC2: a completed `.partial` download (`ensure_cached_file_verified_atomically` and
+    /// `download_source_url`) writes its verified record after the rename into place, so the next
+    /// job performs no hash; changing one byte with a new mtime causes exactly one re-hash.
+    #[tokio::test]
+    async fn completed_partial_download_writes_verified_record_for_next_job() {
+        use sceneworks_core::verified_source_cache::{
+            read_counts, SourceVerification, VerifiedSourceCache,
+        };
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("predictor.safetensors");
+        let good = b"correct learned predictor bytes";
+        let (url, server) = fixture_server(good.to_vec()).await;
+        publish_fixture(&target, &url, good).await.expect("publish");
+        server.abort();
+
+        let expected = format!("{:x}", Sha256::digest(good));
+        let pinned = format!("sha256:{expected}");
+        let real = std::fs::canonicalize(&target).unwrap();
+        let cache = VerifiedSourceCache::for_data_dir(dir.path());
+        let reads_before = read_counts::of(&real);
+        assert_eq!(
+            cache.verify(&real, &pinned, &|| Ok(())).unwrap(),
+            SourceVerification::Reused,
+            "next job reuses record written by completed .partial download without hashing"
+        );
+        assert_eq!(read_counts::of(&real), reads_before);
+
+        // `cached_file_matches_expected` also reuses the record with zero additional hashes.
+        let settings = test_settings(dir.path().to_path_buf());
+        let api = ApiClient::new(&settings);
+        let client = reqwest::Client::new();
+        let context = DownloadContext {
+            api: &api,
+            client: &client,
+            settings: &settings,
+            job_id: "partial-reuse",
+            cancel_message: "canceled",
+            fresh_download: false,
+        };
+        let hashes_before = CACHED_FILE_HASHES
+            .lock()
+            .unwrap()
+            .get(&real)
+            .copied()
+            .unwrap_or(0);
+        assert!(cached_file_matches_expected(
+            &context,
+            &target,
+            Some(good.len() as u64),
+            Some(&expected),
+        )
+        .await
+        .unwrap());
+        assert_eq!(
+            CACHED_FILE_HASHES
+                .lock()
+                .unwrap()
+                .get(&real)
+                .copied()
+                .unwrap_or(0),
+            hashes_before,
+            "cached_file_matches_expected performed zero hashes after .partial promotion"
+        );
+
+        // Changing one byte with a new mtime causes exactly one re-hash.
+        let mut altered = good.to_vec();
+        altered[0] ^= 0x01;
+        std::fs::write(&real, &altered).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&real)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(3))
+            .unwrap();
+        let altered_pinned = format!("sha256:{:x}", Sha256::digest(&altered));
+        assert_eq!(
+            cache.verify(&real, &altered_pinned, &|| Ok(())).unwrap(),
+            SourceVerification::Hashed
+        );
+        assert_eq!(read_counts::of(&real), reads_before + 1);
+        assert_eq!(
+            cache.verify(&real, &altered_pinned, &|| Ok(())).unwrap(),
+            SourceVerification::Reused
+        );
+        assert_eq!(read_counts::of(&real), reads_before + 1);
+
+        // `download_source_url` (.partial -> rename) also writes the verified record.
+        let (source_url, source_server) = fixture_server(good.to_vec()).await;
+        let mut source_settings = test_settings(dir.path().to_path_buf());
+        source_settings.allow_private_lora_urls = true;
+        let source_api = ApiClient::new(&source_settings);
+        let source_context = DownloadContext {
+            api: &source_api,
+            client: &client,
+            settings: &source_settings,
+            job_id: "source-url-partial",
+            cancel_message: "canceled",
+            fresh_download: false,
+        };
+        let source_dir = dir.path().join("source-model");
+        download_model_source_url(&source_context, &source_url, &source_dir)
+            .await
+            .expect("download_model_source_url");
+        source_server.abort();
+        let downloaded = std::fs::read_dir(&source_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.is_file())
+            .expect("downloaded source file");
+        let real_source = std::fs::canonicalize(&downloaded).unwrap();
+        let source_reads = read_counts::of(&real_source);
+        assert_eq!(
+            cache.verify(&real_source, &pinned, &|| Ok(())).unwrap(),
+            SourceVerification::Reused,
+            "download_source_url .partial promotion writes verified record"
+        );
+        assert_eq!(read_counts::of(&real_source), source_reads);
+    }
+
+    /// A server that answers each request (honouring `Range: bytes=N-`) with the headers for the
+    /// rest of `bytes`, sends at most `per_connection` of those bytes, then closes the connection
+    /// mid-body, as a request cut by a timeout or a dropped link does. Counts connections.
+    async fn dropping_server(
+        bytes: Vec<u8>,
+        per_connection: usize,
+    ) -> (
+        String,
+        Arc<std::sync::atomic::AtomicUsize>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind dropping server");
+        let address = listener.local_addr().expect("dropping server address");
+        let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = connections.clone();
+        let bytes = Arc::new(bytes);
+        let task = crate::load_progress::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let bytes = bytes.clone();
+                let mut request = Vec::new();
+                let mut buffer = [0_u8; 1024];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match socket.read(&mut buffer).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => request.extend_from_slice(&buffer[..read]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                let start = request
+                    .lines()
+                    .find_map(|line| line.strip_prefix("range: bytes="))
+                    .and_then(|range| range.trim().strip_suffix('-'))
+                    .and_then(|start| start.parse::<usize>().ok())
+                    .unwrap_or(0)
+                    .min(bytes.len());
+                let rest = &bytes[start..];
+                let head = if start > 0 {
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n\
+                         Content-Range: bytes {start}-{}/{}\r\nConnection: close\r\n\r\n",
+                        rest.len(),
+                        bytes.len() - 1,
+                        bytes.len()
+                    )
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        rest.len()
+                    )
+                };
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket
+                    .write_all(&rest[..rest.len().min(per_connection)])
+                    .await;
+                let _ = socket.flush().await;
+            }
+        });
+        (format!("http://{address}/component"), connections, task)
+    }
+
+    /// A transfer whose connection drops mid-body again and again still completes, resuming each
+    /// time from the bytes on disk, and the finished file passes its digest check. The partial is
+    /// hashed from disk once, for the bytes an earlier run left, not again on every resume.
+    #[tokio::test]
+    async fn a_download_resumes_through_repeated_mid_body_drops() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("model-00001-of-00002.safetensors");
+        let bytes: Vec<u8> = (0..64 * 1024).map(|index| (index % 251) as u8).collect();
+        // A partial from an earlier run: the only bytes this download hashes from disk.
+        tokio::fs::write(partial_download_path(&target), &bytes[..4 * 1024])
+            .await
+            .expect("seed an earlier partial");
+        let (url, connections, server) = dropping_server(bytes.clone(), 8 * 1024).await;
+        publish_fixture(&target, &url, &bytes)
+            .await
+            .expect("every drop resumed and the digest verified");
+        assert_eq!(tokio::fs::read(&target).await.expect("published"), bytes);
+        let connections = connections.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(connections >= 8, "one connection per 8 KiB: {connections}");
+        // Each resume continued the running digest: the partial was read once, for the earlier
+        // run's bytes, never again after a drop.
+        let rebuilds = HASH_STATE_REBUILDS
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|path| path.starts_with(dir.path()))
+            .count();
+        assert_eq!(rebuilds, 1, "{connections} connections");
+        server.abort();
+    }
+
+    /// A source that keeps dropping without adding a byte is refused after
+    /// [`MAX_NETWORK_RESUMES_WITHOUT_PROGRESS`] failures in a row, with the transport's cause in
+    /// the error, and nothing is installed.
+    #[tokio::test]
+    async fn a_download_that_drops_without_progress_is_refused_after_the_bound() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("model-00001-of-00002.safetensors");
+        let bytes = vec![7_u8; 4096];
+        let (url, connections, server) = dropping_server(bytes.clone(), 0).await;
+        let started = std::time::Instant::now();
+        let error = publish_fixture(&target, &url, &bytes)
+            .await
+            .expect_err("a source that never sends a byte is refused")
+            .to_string();
+        // Each resume after a failure that added nothing waited out the backoff (1, 2 and 4
+        // units; a unit is 1 ms in tests).
+        let unit = DownloadResumeState::new().unwrap().network_backoff;
+        assert!(started.elapsed() >= unit * 7, "{:?}", started.elapsed());
+        assert_eq!(
+            connections.load(std::sync::atomic::Ordering::SeqCst),
+            1 + MAX_NETWORK_RESUMES_WITHOUT_PROGRESS as usize,
+            "{error}"
+        );
+        assert!(
+            error.starts_with("error decoding response body: "),
+            "the cause is named: {error}"
+        );
+        assert!(!target.exists());
+        server.abort();
+    }
+
+    /// A `downloadAction: "fresh"` download whose connection drops mid-body again and again
+    /// resumes its own bytes and completes, and never continues the partial left before it
+    /// started: that one holds wrong bytes, so continuing it would fail the digest check.
+    #[tokio::test]
+    async fn a_fresh_download_resumes_its_own_bytes_but_not_an_earlier_partial() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("model-00001-of-00002.safetensors");
+        let bytes: Vec<u8> = (0..64 * 1024).map(|index| (index % 251) as u8).collect();
+        tokio::fs::write(partial_download_path(&target), vec![b'x'; 20 * 1024])
+            .await
+            .expect("seed an earlier partial");
+        let (url, connections, server) = dropping_server(bytes.clone(), 8 * 1024).await;
+        publish_fixture_with(&target, &url, &bytes, true)
+            .await
+            .expect("the fresh download resumed its own bytes and verified");
+        assert_eq!(tokio::fs::read(&target).await.expect("published"), bytes);
+        let connections = connections.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(connections >= 8, "one connection per 8 KiB: {connections}");
+        server.abort();
+    }
+
+    /// The resume schedule at its real scale: no wait after a failure that added bytes; 1 s, 2 s
+    /// and 4 s before the first three resumes in a row that added none; then it gives up. Bytes
+    /// added reset it.
+    #[test]
+    fn the_network_resume_backoff_doubles_and_is_bounded() {
+        let mut resume = DownloadResumeState::new().unwrap();
+        resume.network_backoff = NETWORK_RESUME_BACKOFF;
+        resume.attempt_started(0);
+        assert_eq!(resume.network_resume_delay(100), Some(Duration::ZERO));
+        let seconds = |resume: &mut DownloadResumeState, on_disk| {
+            resume.attempt_started(on_disk);
+            resume
+                .network_resume_delay(on_disk)
+                .map(|delay| delay.as_secs())
+        };
+        assert_eq!(seconds(&mut resume, 100), Some(1));
+        assert_eq!(seconds(&mut resume, 100), Some(2));
+        assert_eq!(seconds(&mut resume, 100), Some(4));
+        assert_eq!(
+            seconds(&mut resume, 100),
+            None,
+            "three in a row is the bound"
+        );
+        let mut resume = DownloadResumeState::new().unwrap();
+        resume.network_backoff = NETWORK_RESUME_BACKOFF;
+        assert_eq!(seconds(&mut resume, 100), Some(1));
+        resume.attempt_started(100);
+        assert_eq!(resume.network_resume_delay(200), Some(Duration::ZERO));
+        assert_eq!(
+            seconds(&mut resume, 200),
+            Some(1),
+            "progress reset the backoff"
         );
     }
 

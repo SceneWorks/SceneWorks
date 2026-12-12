@@ -137,6 +137,14 @@ export function WorkflowResolutionReport({ report, share = null, replayNotRestor
             title={`LoRA — ${lora.name ?? lora.repo ?? "unnamed"}`}
           />
         ))}
+        {(report.refMods ?? []).map((refMod, index) => (
+          <Row
+            detail={refMod.detail}
+            key={`refmod-${index}`}
+            state={refMod.state}
+            title={`RefMod — ${refMod.name ?? (refMod.artifactSha256 ? `file ${refMod.artifactSha256.slice(0, 12)}…` : "unidentified")}`}
+          />
+        ))}
         {(report.components ?? []).map((component) => <Row key={`${component.modelId}:${component.purpose}`} title="MOSS Image Edit adapter" state={component.state} detail={component.detail} />)}
         {styles.map((style, index) => (
           <Row

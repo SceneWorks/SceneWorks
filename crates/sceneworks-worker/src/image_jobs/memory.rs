@@ -11,14 +11,12 @@ use super::nvfp4_host_eligible;
 #[cfg(not(target_os = "macos"))]
 use super::nvfp4_selected;
 #[cfg(not(target_os = "macos"))]
-use super::quantization::gate_tier_key;
+use super::quantization::gate_tier_key_resolved;
 #[cfg(not(target_os = "macos"))]
 use super::quantization::resolve_quant;
 use super::quantization::resolve_tier_dir;
-#[cfg(not(target_os = "macos"))]
-use super::render::hires_fix_reference_count;
-#[cfg(not(target_os = "macos"))]
 use super::render::lane_reference_count;
+use super::render::HiresRefinement;
 use super::tier_quality_rank;
 use super::ImageRequest;
 #[cfg(not(target_os = "macos"))]
@@ -92,7 +90,6 @@ pub(super) fn candle_base_memory_request_mode<'a>(
     }
 }
 
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn shared_image_reference_count(
     edit_reference_count: usize,
     has_single_reference: bool,
@@ -100,7 +97,7 @@ pub(super) fn shared_image_reference_count(
     has_hires_fix: bool,
 ) -> u32 {
     if has_hires_fix {
-        hires_fix_reference_count()
+        HiresRefinement::REFERENCE_COUNT
     } else {
         lane_reference_count(has_single_reference, edit_reference_count, has_edit_mask)
     }
@@ -135,7 +132,7 @@ pub(super) fn installed_tier_keys(
 /// A per-tier capability-fit result for the downtier chooser (sc-10733) — the lane-agnostic reduction
 /// of each lane's richer fit decision (candle's resident/offload/reject, MLX's resident/sequential/
 /// reject) to "does this tier run at all on this machine."
-#[cfg(any(all(target_os = "macos", test), feature = "backend-candle"))]
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum TierFit {
     /// Runs — resident or (where the provider stages components) sequentially.
@@ -145,7 +142,7 @@ pub(super) enum TierFit {
 }
 
 /// The capability-downtier decision (sc-10733).
-#[cfg(any(all(target_os = "macos", test), feature = "backend-candle"))]
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum DowntierPick {
     /// The resolved default tier fits — load it unchanged.
@@ -159,6 +156,87 @@ pub(super) enum DowntierPick {
         needed_gb: f64,
         available_gb: f64,
     },
+}
+
+/// D10 minimum-aware capability downtier chooser (`SW-7419` / `MMA-3`, `D10`, `D8`, `AC3`).
+///
+/// Rules (REQUIREMENTS §5 D10, review round 3):
+/// 1. `candidates` are ALREADY clamped to installed tiers in `[floor, default_tier]` in descending
+///    fidelity, so this chooser can NEVER land on an uninstalled tier or below the quality floor.
+/// 2. When `live_budget_bytes` is unavailable (`None`) or the requested tier (`default_tier`) has
+///    no minimum (`D3`), abstain and return today's chooser pick (`choose_downtier`) unchanged.
+/// 3. Keep the requested tier (`DowntierPick::Keep`) while `default_tier`'s minimum fits
+///    (`live_budget >= default_min`), solving memory via compositions before ever touching tier.
+/// 4. When `default_tier`'s minimum does not fit, pick the highest-fidelity installed tier in
+///    `candidates` whose minimum fits — clamped so it NEVER lands below the tier today's chooser
+///    (`legacy_pick`) would pick.
+/// 5. When NO installed tier's minimum fits:
+///    - If today's chooser admits (`Keep` or `Downtier(legacy_t)`), keep that pick so zero new
+///      refusals occur (`D8` / `ADM-7`) and downstream admission emits the below-minimum warning;
+///    - If today's chooser rejects (`Reject`), preserve that rejection.
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+pub(super) fn choose_downtier_with_minimums(
+    default_tier: &str,
+    candidates: &[(&'static str, TierFit)],
+    tier_minimums: &[(&'static str, Option<u64>)],
+    live_budget_bytes: Option<u64>,
+) -> DowntierPick {
+    let legacy_pick = choose_downtier(default_tier, candidates);
+    let Some(live_budget_bytes) = live_budget_bytes else {
+        return legacy_pick;
+    };
+    let minimum_for = |tier: &str| -> Option<u64> {
+        tier_minimums
+            .iter()
+            .find(|(candidate, _)| *candidate == tier)
+            .and_then(|(_, bytes)| *bytes)
+    };
+    let Some(default_min) = minimum_for(default_tier) else {
+        // D3: no minimum for the requested tier -> abstain and preserve today's chooser.
+        return legacy_pick;
+    };
+    // D10: keep the requested tier while its minimum fits (compositions solve memory first).
+    if live_budget_bytes >= default_min {
+        return DowntierPick::Keep;
+    }
+
+    // Requested tier's minimum does not fit. Find the highest-fidelity installed tier in
+    // `[floor, default_tier]` whose minimum fits.
+    let best_fitting_minimum_tier = candidates
+        .iter()
+        .map(|(tier, _)| *tier)
+        .find(|tier| minimum_for(tier).is_some_and(|min_bytes| live_budget_bytes >= min_bytes));
+
+    match (best_fitting_minimum_tier, legacy_pick) {
+        // Today's chooser already keeps the requested tier (e.g. unmeasured `Unknown` tier); never
+        // drop below today's chooser. Downstream admission applies D8 (warn on requested tier).
+        (_, DowntierPick::Keep) => DowntierPick::Keep,
+        // Both found a lower installed tier: take the higher-fidelity one so we NEVER go below
+        // today's chooser.
+        (Some(min_tier), DowntierPick::Downtier(legacy_tier)) => {
+            if tier_quality_rank(min_tier) >= tier_quality_rank(legacy_tier) {
+                if min_tier == default_tier {
+                    DowntierPick::Keep
+                } else {
+                    DowntierPick::Downtier(min_tier)
+                }
+            } else {
+                DowntierPick::Downtier(legacy_tier)
+            }
+        }
+        // Today's chooser rejected all tiers, but an installed tier's minimum fits (D4 + D10).
+        (Some(min_tier), DowntierPick::Reject { .. }) => {
+            if min_tier == default_tier {
+                DowntierPick::Keep
+            } else {
+                DowntierPick::Downtier(min_tier)
+            }
+        }
+        // No installed tier's minimum fits: keep today's chooser result (no new refusal under D8;
+        // if today's chooser picked `Downtier(legacy_tier)` it runs with warning, if `Reject` it
+        // refuses as today).
+        (None, legacy) => legacy,
+    }
 }
 
 /// The pure capability-downtier chooser (sc-10733), shared by the candle and MLX gates. `candidates`
@@ -208,7 +286,7 @@ pub(super) fn choose_downtier(
 /// `Ok(None)` from `fit` SKIPS a tier rather than scoring it, preserving the caller's pre-existing
 /// filter for a candidate whose directory does not resolve: such a tier was absent from the eager
 /// slice entirely, so it must not become the named rejection either.
-#[cfg(any(all(target_os = "macos", test), feature = "backend-candle"))]
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
 fn choose_downtier_lazy<F, E>(
     default_tier: &str,
     tiers: &[&'static str],
@@ -509,7 +587,7 @@ pub(super) fn verified_only_memory_family_label(engine_id: &str) -> Option<&'sta
 /// like a hung render (sc-16104). This is deliberately presentation-small: the worker folds the note
 /// into its ordinary progress message rather than creating a dialog, toast, or separate UI surface.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct AutoTierStreamingDisclosure {
+pub(crate) struct AutoTierStreamingDisclosure {
     pub(super) tier: String,
     pub(super) measured_materialization_ms_per_block: Option<f64>,
     pub(super) measured_materialization_ms_per_step: Option<u64>,
@@ -553,7 +631,7 @@ impl AutoTierStreamingDisclosure {
     }
 }
 
-pub(super) fn progress_with_auto_tier_streaming(
+pub(crate) fn progress_with_auto_tier_streaming(
     progress: &str,
     disclosure: Option<&AutoTierStreamingDisclosure>,
 ) -> String {
@@ -821,11 +899,10 @@ pub(crate) fn candle_resolved_tier_key(
     weights_dir: &Path,
     convrot_resolved: bool,
 ) -> &'static str {
-    gate_tier_key(
+    gate_tier_key_resolved(
         convrot_resolved,
         weights_dir,
-        &request.advanced,
-        &request.model_manifest_entry,
+        request,
         nvfp4_selected(request, nvfp4_host_eligible(), Some(weights_dir)),
     )
 }
@@ -848,6 +925,7 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
 ) -> WorkerResult<(
     crate::candle_memory_strategy::CandleMemoryEvaluation,
     LoadSpec,
+    Option<sceneworks_core::admission::MemoryWarning>,
 )> {
     let WeightsSource::Dir(weights_dir) = &spec.weights else {
         return Err(WorkerError::InvalidPayload(
@@ -874,16 +952,25 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
         false,
     );
     spec.prepare_file_sources().map_err(|error| {
-        WorkerError::InvalidPayload(format!(
-            "SDXL could not retain exact component/adapter receipts: {error}"
-        ))
+        crate::provider_error(error, |error| {
+            WorkerError::InvalidPayload(format!(
+                "SDXL could not retain exact component/adapter receipts: {error}"
+            ))
+        })
     })?;
-    let contract = runtime_cuda::providers::sdxl::provider_contract_for_spec(&spec)
-        .map_err(|error| WorkerError::InvalidPayload(format!("SDXL receipt refused: {error}")))?;
+    let contract =
+        crate::inference_runtime::cuda::memory_helpers::sdxl::provider_contract_for_spec(&spec)
+            .map_err(|error| {
+                crate::provider_error(error, |error| {
+                    WorkerError::InvalidPayload(format!("SDXL receipt refused: {error}"))
+                })
+            })?;
     let runtime_overlay_bytes = contract.asset_facts.overlay_bytes;
     let artifact_is_certified = additional_artifacts_certified
         && candle_certified_load_spec("sdxl", settings, &spec, &request.model_manifest_entry, tier);
-    let budget = crate::vram_gate::live_capped_budget(&settings.gpu_id).await;
+    let budget = crate::admission::budget::probe_candle_vram_budget(&settings.gpu_id)
+        .await
+        .ok();
     let predicted_peak = crate::vram_gate::predicted_peak_gb_with_adapter_bytes(
         &request.model_manifest_entry,
         tier,
@@ -898,41 +985,122 @@ pub(crate) async fn admit_sdxl_bespoke_memory(
     } else {
         None
     };
-    let evaluation = crate::candle_memory_strategy::evaluate_shared_bespoke_image(
-        "sdxl",
+    let reserve_gb = budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb);
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
         &request.model,
-        &spec,
-        artifact_is_certified,
         &request.model_manifest_entry,
+        "candle",
         tier,
-        request_mode,
-        overlay,
-        gen_core::MemoryGeometry {
-            width,
-            height,
-            batch: 1,
-            frames: 1,
-            reference_count,
-        },
-        reference_count > 0,
-        use_pid,
-        false,
-        budget,
-        // This lane gates on the raw probe (no reclaimable credit), so the reserve derives from it.
-        budget.map_or(0.0, crate::vram_gate::ladder_reserve_gb),
-        predicted_peak,
+        width,
+        height,
+        1,
+        reference_count,
         runtime_overlay_bytes,
-        gen_core::MemoryCacheState::Cold,
-        contract,
-        crate::candle_memory_strategy::SDXL_REQUEST_EVIDENCE_REVISION,
-    )?
-    .ok_or_else(|| {
-        WorkerError::InvalidPayload(format!(
-            "SDXL {} {} at {tier} has no exact shared memory strategy before load",
-            request.model, request_mode
-        ))
-    })?;
-    Ok((evaluation, spec))
+        request_mode,
+        exact_replay_pin.is_some(),
+    );
+    let geometry = gen_core::MemoryGeometry {
+        width,
+        height,
+        batch: 1,
+        frames: 1,
+        reference_count,
+    };
+    let live_budget_bytes = budget.map(|b| {
+        let free_b = crate::admission::budget::gib_to_bytes_rounded(b.free_gb);
+        let default_res = crate::admission::budget::gib_to_bytes_rounded(reserve_gb);
+        let res = cell_minimum.as_ref().map_or(default_res, |m| {
+            m.reserve_rule.resolve_reserve_bytes(default_res)
+        });
+        free_b.saturating_sub(res)
+    });
+    let evaluation =
+        match crate::candle_memory_strategy::evaluate_shared_bespoke_image_with_minimum(
+            "sdxl",
+            &request.model,
+            &spec,
+            artifact_is_certified,
+            &request.model_manifest_entry,
+            tier,
+            request_mode,
+            overlay,
+            geometry,
+            reference_count > 0,
+            use_pid,
+            false,
+            budget,
+            // This lane gates on the raw probe (no reclaimable credit), so the reserve derives from it.
+            reserve_gb,
+            predicted_peak,
+            runtime_overlay_bytes,
+            gen_core::MemoryCacheState::Cold,
+            contract.clone(),
+            crate::candle_memory_strategy::SDXL_REQUEST_EVIDENCE_REVISION,
+            cell_minimum.as_ref(),
+        )? {
+            Some(evaluation) => evaluation,
+            None => {
+                if exact_replay_pin.is_none()
+                    && contract.calibration.is_some()
+                    && cell_minimum.as_ref().is_some_and(|min| {
+                        live_budget_bytes.is_some_and(|avail| avail >= min.minimum_bytes)
+                    })
+                {
+                    let min = cell_minimum.as_ref().expect("checked above");
+                    crate::candle_memory_strategy::minimum_override_candle_evaluation(
+                        &contract,
+                        tier,
+                        request_mode,
+                        overlay,
+                        geometry,
+                        reference_count > 0,
+                        use_pid,
+                        false,
+                        budget,
+                        reserve_gb,
+                        gen_core::MemoryCacheState::Cold,
+                        min,
+                        crate::candle_memory_strategy::SDXL_REQUEST_EVIDENCE_REVISION,
+                    )
+                } else {
+                    let decision = crate::admission::with_refusal_message(
+                        crate::admission::image::admit_candle_bespoke_shared_ladder_with_minimum(
+                            &request.model,
+                            tier,
+                            None,
+                            live_budget_bytes,
+                            crate::admission::EvidenceBasis::Unpriced,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
+                        )
+                        .decision,
+                        |_| {
+                            format!(
+                            "SDXL {} {} at {tier} has no exact shared memory strategy before load",
+                            request.model, request_mode
+                        )
+                        },
+                    );
+                    return Err(match decision {
+                        crate::admission::AdmissionDecision::Refuse(refusal) => {
+                            crate::admission::refusal_to_worker_error(refusal)
+                        }
+                        _ => WorkerError::InvalidPayload(format!(
+                            "SDXL {} {} at {tier} has no exact shared memory strategy before load",
+                            request.model, request_mode
+                        )),
+                    });
+                }
+            }
+        };
+    let warning = crate::admission::image::below_minimum_warning_for_candle_budget(
+        live_budget_bytes,
+        cell_minimum.as_ref(),
+        exact_replay_pin.as_ref(),
+        sceneworks_core::admission::MemoryWarningPhase::Claim,
+    );
+    Ok((evaluation, spec, warning))
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -1000,61 +1168,6 @@ pub(super) fn candle_quant_for_resolved_tier(
         "q8" => (Some(Quant::Q8), Some(8)),
         _ => unreachable!("resolved bits above accepts only bf16/q4/q8"),
     }
-}
-
-/// sc-13960 — the evict-then-reclaim gate driver the bespoke (non-cache-evicting) candle image lanes
-/// (`qwen_edit_candle` / `krea_control_candle`) share. Runs the lane's PURE `gate(budget)` against a
-/// **two-pass** budget and returns the plan to act on plus the budget it was resolved against:
-///
-///  1. **Raw pass.** Gate against raw live free VRAM (no reclaim). Correct as-is: a resident txt2img
-///     generator stays live and co-resident with the bespoke load, so its cudarc pool pages are NOT
-///     free — crediting them would over-admit an OOM (sc-13588's documented reason these lanes budget
-///     raw). If nothing is reclaimable (cold pool) — or the plan the raw budget yields already stands
-///     after folding the pool — return it here, and **the warm txt2img generator cache is preserved**
-///     (the deliberate tradeoff: we do NOT evict on every render, only when it changes the outcome).
-///  2. **Reclaim pass.** Otherwise gate again against `free + reclaimable_pool` and, when that yields a
-///     BETTER plan (`reclaim_improves` — the budget only ever grows, so a changed plan is always a
-///     higher residency / an admit-instead-of-reject), EVICT the single-slot generator cache so the
-///     resident generator's pages become genuinely free, making the reclaim credit honest, then act on
-///     the reclaimed plan. This is the missing half of sc-11023 for the bespoke lanes: a second
-///     edit/control render in the same worker no longer sees the first render's dropped-but-pooled
-///     pages as unavailable.
-///
-/// `reclaim_improves(&raw, &reclaimed)` returns whether the reclaimed plan is worth an evict — `false`
-/// when it is the same action as raw (including two rejects that differ only in their reported
-/// free-VRAM number, which must NOT trigger a pointless evict). Mirrors the candle video comfyui lane's
-/// `generator_cache::with_uncached_generator` precedent (evict, then reclaim) — see that function and
-/// `video_jobs::candle_video_vram_budget`.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(super) async fn gate_with_evict_reclaim<D>(
-    gpu_id: &str,
-    raw_budget: Option<crate::vram_gate::VramBudget>,
-    gate: impl Fn(Option<crate::vram_gate::VramBudget>) -> D,
-    reclaim_improves: impl Fn(&D, &D) -> bool,
-) -> WorkerResult<(D, Option<crate::vram_gate::VramBudget>)> {
-    let raw = gate(raw_budget);
-    let reclaimable = crate::vram_gate::reclaimable_pool_gb(gpu_id);
-    // Cold pool: nothing this process pooled to reclaim, hence nothing resident to evict — gate exactly
-    // as the pre-sc-13960 lanes did.
-    if reclaimable <= 0.0 {
-        return Ok((raw, raw_budget));
-    }
-    let reclaimed_budget =
-        raw_budget.map(|budget| crate::vram_gate::with_reclaimable(budget, reclaimable));
-    let reclaimed = gate(reclaimed_budget);
-    if !reclaim_improves(&raw, &reclaimed) {
-        // Reclaim would not change the plan — keep the warm txt2img cache rather than evict for nothing.
-        return Ok((raw, raw_budget));
-    }
-    let evicted = crate::generator_cache::evict_cached_generator().await?;
-    tracing::info!(
-        gpu_id,
-        evicted,
-        reclaimable_gb = reclaimable,
-        "candle bespoke-lane VRAM gate: evicted the resident generator to reclaim its cudarc pool so \
-         this render admits at a higher residency (sc-13960)"
-    );
-    Ok((reclaimed, reclaimed_budget))
 }
 
 #[cfg(native_lane)]

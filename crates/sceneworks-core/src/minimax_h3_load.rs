@@ -45,7 +45,8 @@ pub struct H3SourceAuthority {
 
 #[derive(Debug)]
 struct H3SourceLeases {
-    _source: crate::file_lock::FileLock,
+    _source: Option<crate::file_lock::FileLock>,
+    _portable: Option<std::sync::Arc<crate::file_lock::FileLock>>,
     _derivative: Option<crate::model_artifacts::resolved_cache::ResolvedCacheLease>,
 }
 
@@ -75,7 +76,25 @@ impl H3SourceAuthority {
         derivative: Option<crate::model_artifacts::resolved_cache::ResolvedCacheLease>,
     ) -> Self {
         self._leases = Some(std::sync::Arc::new(H3SourceLeases {
-            _source: source,
+            _source: Some(source),
+            _portable: None,
+            _derivative: derivative,
+        }));
+        self
+    }
+
+    /// Retain a guard-verified portable checkpoint snapshot through native loading, including
+    /// spawned readers that outlive a canceled async owner. The worker's pre-loader guard proved
+    /// the immutable layer bytes and holds this same exclusive attempt lease; no local plan-store
+    /// source lock or second full-file hash is required for the leased copy.
+    pub fn with_portable_lease(
+        mut self,
+        portable: std::sync::Arc<crate::file_lock::FileLock>,
+        derivative: Option<crate::model_artifacts::resolved_cache::ResolvedCacheLease>,
+    ) -> Self {
+        self._leases = Some(std::sync::Arc::new(H3SourceLeases {
+            _source: None,
+            _portable: Some(portable),
             _derivative: derivative,
         }));
         self
@@ -166,7 +185,10 @@ impl H3SourceAuthority {
             if let Some(carried) = relinked
                 .get(seal.canonical_target_path())
                 .filter(|carried| carried.loader_path() == seal.loader_path())
-                .filter(|carried| carried.content_sha256() == seal.content_sha256())
+                .filter(|carried| {
+                    seal.content_sha256().is_some()
+                        && carried.content_sha256() == seal.content_sha256()
+                })
                 .filter(|carried| carried.ensure_unchanged().is_ok())
             {
                 *seal = carried.clone();
@@ -184,7 +206,9 @@ impl H3SourceAuthority {
                 observe_artifact_seal_progress,
             )
             .map_err(|error| error.to_string())?;
-            if repinned.content_sha256() != seal.content_sha256() {
+            if repinned.content_sha256().is_none()
+                || repinned.content_sha256() != seal.content_sha256()
+            {
                 return Err(format!(
                     "imported H3 file changed while its task paths were staged: {}",
                     seal.loader_path().display()
@@ -199,6 +223,37 @@ impl H3SourceAuthority {
         &self,
     ) -> Vec<crate::model_artifacts::provenance::H3ComponentStagingReceipt> {
         self.component_staging.lock().clone()
+    }
+
+    /// Whether a measured source group is the full authorized runtime transformer, including its
+    /// normalized shards where applicable. Companion and original pre-normalization pins do not
+    /// establish execution of the selected runtime transformer.
+    fn binds_transformer_receipt(&self, sources: &[gen_core::SourceBinding]) -> bool {
+        let Ok(directory) = std::path::absolute(&self.directory) else {
+            return false;
+        };
+        let mut expected = 0;
+        for pin in &self.seals {
+            let path = pin.loader_path();
+            if path.parent() != Some(directory.as_path())
+                || !path
+                    .extension()
+                    .is_some_and(|ext| ext == "safetensors" || ext == "gguf")
+                || !path
+                    .file_name()
+                    .is_some_and(|name| self.planned.contains(name.to_string_lossy().as_ref()))
+            {
+                continue;
+            }
+            expected += 1;
+            if !sources.iter().any(|source| {
+                source.canonical_path() == pin.canonical_target_path()
+                    && source.target_fingerprint() == pin.target_fingerprint()
+            }) {
+                return false;
+            }
+        }
+        expected > 0 && expected == sources.len()
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -410,6 +465,13 @@ impl PreparedH3Load {
         &self.files
     }
 
+    /// Match a provider's runtime receipt to this prepared load's authorized transformer group.
+    pub fn binds_transformer_receipt(&self, sources: &[gen_core::SourceBinding]) -> bool {
+        self.authority
+            .as_ref()
+            .is_some_and(|authority| authority.binds_transformer_receipt(sources))
+    }
+
     pub fn component_staging(
         &self,
     ) -> Vec<crate::model_artifacts::provenance::H3ComponentStagingReceipt> {
@@ -427,7 +489,7 @@ impl PreparedH3Load {
                 .map(|pin| {
                     json!({
                         "path": pin.loader_path(),
-                        "sha256": crate::hashing::hex(pin.content_sha256()),
+                        "sha256": crate::hashing::hex(&pin.content_or_identity_digest()),
                     })
                 })
                 .collect(),
@@ -473,6 +535,29 @@ fn members(dir: &Path) -> Result<Vec<PathBuf>, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn portable_source_lease_outlives_a_canceled_h3_preparation_owner() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("dit.safetensors");
+        let lock_path = temp.path().join("attempt.lock");
+        std::fs::write(&file, b"frozen dit bytes").unwrap();
+        let guard_lease =
+            std::sync::Arc::new(crate::file_lock::FileLock::open_exclusive(&lock_path).unwrap());
+        let authority = authority_over(&file).with_portable_lease(guard_lease.clone(), None);
+        drop(guard_lease);
+        let spawned_reader = authority.clone();
+        drop(authority);
+
+        assert!(
+            crate::file_lock::FileLock::try_open_exclusive(&lock_path).is_err(),
+            "the clone must retain the private attempt lease after its async owner drops"
+        );
+        spawned_reader.validate().unwrap();
+        drop(spawned_reader);
+        crate::file_lock::FileLock::try_open_exclusive(&lock_path)
+            .expect("the final H3 reader releases the private attempt lease");
+    }
+
     fn authority_over(file: &Path) -> H3SourceAuthority {
         let seal = PinnedWeightsFile::pin(file).unwrap();
         H3SourceAuthority::new(
@@ -481,6 +566,32 @@ mod tests {
             BTreeSet::from([file.file_name().unwrap().to_string_lossy().into_owned()]),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn transformer_receipt_binding_requires_every_planned_runtime_shard() {
+        let temp = tempfile::tempdir().unwrap();
+        let transformer = temp.path().join("transformer");
+        std::fs::create_dir(&transformer).unwrap();
+        let pin = |path: PathBuf| {
+            std::fs::write(&path, b"metadata fixture").unwrap();
+            PinnedWeightsFile::pin(path).unwrap()
+        };
+        let first = pin(transformer.join("first.safetensors"));
+        let second = pin(transformer.join("second.safetensors"));
+        let companion = pin(temp.path().join("encoder.safetensors"));
+        let bind = |pin: &PinnedWeightsFile| gen_core::SourceBinding::verify(pin).unwrap();
+        let source = H3SourceAuthority::new(
+            vec![first.clone(), second.clone(), companion.clone()],
+            transformer,
+            BTreeSet::from(["first.safetensors".into(), "second.safetensors".into()]),
+        )
+        .unwrap();
+
+        assert!(source.binds_transformer_receipt(&[bind(&second), bind(&first)]));
+        assert!(!source.binds_transformer_receipt(&[bind(&first)]));
+        assert!(!source.binds_transformer_receipt(&[bind(&first), bind(&companion)]));
+        assert!(!source.binds_transformer_receipt(&[bind(&first), bind(&first)]));
     }
 
     /// sc-26691: a staging link made through the file's seal carries the seal across the
@@ -493,7 +604,9 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, b"normalized dit bytes").unwrap();
         let mut authority = authority_over(&file);
-        let digest = *authority.seals[0].content_sha256();
+        let digest = *authority.seals[0]
+            .require_content_sha256()
+            .expect("pinned file carries content sha256");
 
         let staged = temp.path().join("staged");
         std::fs::create_dir_all(staged.join("a")).unwrap();
@@ -508,7 +621,7 @@ mod tests {
         carried
             .ensure_unchanged()
             .expect("the seal carried across both links is live");
-        assert_eq!(carried.content_sha256(), &digest);
+        assert_eq!(carried.content_sha256(), Some(&digest));
 
         authority.reseal_after_link_staging(|| Ok(())).unwrap();
         assert_eq!(
@@ -629,7 +742,8 @@ mod tests {
             .iter()
             .find(|pin| pin.loader_path() == companion_file.as_path())
             .expect("the companion was acquired")
-            .content_sha256()
+            .require_content_sha256()
+            .expect("acquired companion seal carries content sha256")
             .to_vec();
         std::fs::write(&companion_file, b"mutated-companion-bytes").unwrap();
         let mut mutated = spec;
@@ -645,7 +759,8 @@ mod tests {
             .iter()
             .find(|pin| pin.loader_path() == companion_file.as_path())
             .expect("the companion is re-acquired")
-            .content_sha256()
+            .require_content_sha256()
+            .expect("re-acquired companion seal carries content sha256")
             .to_vec();
         assert_ne!(
             acquired_digest, mutated_digest,

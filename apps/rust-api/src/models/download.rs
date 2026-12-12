@@ -12,6 +12,8 @@ pub(crate) async fn create_model_download_job(
     Path(model_id): Path<String>,
     ApiJson(payload): ApiJson<ModelDownloadRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    sceneworks_core::request_validation::reject_retired_image_identity("model", &model_id)
+        .map_err(crate::jobs::retired_model_error)?;
     let model = require_model_by_id(&state, &model_id).await?;
     // License-acknowledgment gate (sc-17227), enforced HERE and not only in the web client.
     //
@@ -391,6 +393,8 @@ pub(crate) async fn create_conditional_components_download_jobs(
     use sceneworks_core::model_usage_policy::{
         conditional_component_downloads, ConditionalComponentsError,
     };
+    sceneworks_core::request_validation::reject_retired_image_identity("model", &model_id)
+        .map_err(crate::jobs::retired_model_error)?;
     let model = require_model_by_id(&state, &model_id).await?;
     let rows = conditional_component_downloads(&model, &purpose).map_err(|error| match error {
         ConditionalComponentsError::NotDeclared { .. } => ApiError::typed(
@@ -451,7 +455,10 @@ pub(crate) async fn create_conditional_components_download_jobs(
     let mut components = Vec::new();
     for row in &rows {
         let component_id = row.get("componentId").cloned().unwrap_or(Value::Null);
-        let presence = if model_id.starts_with("moss_image_") {
+        let presence = if component_id
+            .as_str()
+            .is_some_and(sceneworks_core::moss_image::is_runtime_optional_component_id)
+        {
             pinned_component_presence(&state.settings.data_dir, row)
         } else {
             co_requisite_presence(&state.settings.data_dir, row)
@@ -520,7 +527,7 @@ pub(super) fn apply_conditional_component_state(object: &mut JsonObject, data_di
         let presence = if row
             .get("componentId")
             .and_then(Value::as_str)
-            .is_some_and(|id| id.starts_with("moss-dmd-") || id == "moss-image-edit")
+            .is_some_and(sceneworks_core::moss_image::is_runtime_optional_component_id)
         {
             pinned_component_presence(data_dir, row)
         } else {
@@ -894,16 +901,29 @@ async fn queue_catalog_download(
     requested_gpu: String,
     binding: Value,
 ) -> Result<JobSnapshot, ApiError> {
-    create_generation_job_with_binding(
-        state,
+    let row = binding.get("row").cloned();
+    let job = create_generation_job_with_binding(
+        state.clone(),
         JobType::ModelDownload,
         None,
         None,
         payload,
         requested_gpu,
-        (None, Some(binding)),
+        GenerationJobAdmission {
+            download_binding: Some(binding),
+            ..Default::default()
+        },
     )
-    .await
+    .await?;
+    // Record the row's trusted pinned-file ledger now, while the hub is reachable, so a job that
+    // binds this source after the download is admitted offline. In the background: the download
+    // request never waits on it.
+    if let Some(row) = row {
+        tokio::spawn(async move {
+            crate::portable_admission::record_trusted_pinned_files_for_download(&state, &row).await;
+        });
+    }
+    Ok(job)
 }
 
 fn catalog_download_binding(

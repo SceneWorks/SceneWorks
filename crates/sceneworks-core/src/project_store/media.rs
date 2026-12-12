@@ -41,6 +41,9 @@ fn is_public_project_file(path: &Path) -> bool {
         "json" | "jsonc" | "txt" | "md" | "csv" | "tsv" | "srt" | "vtt" | "pdf"
     );
     match parts.as_slice() {
+        // Discard moves media into trash/<asset-id>/<filename>. It remains
+        // previewable until purge; the sidecar exclusion above still applies.
+        ["trash", _, _] => media || tensor || document || extension == "bin",
         ["assets", "documents", ..] => media || document,
         // MOSS writes one portable authoring envelope alongside each numbered
         // tensor output. The UI downloads it and the asset-workflow reader verifies

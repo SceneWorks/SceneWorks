@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import JSON5 from "json5";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { mountRoot, unmountRoot } from "../testUtils/dom.js";
+import { mountRoot, settleLazyImports, unmountRoot } from "../testUtils/dom.js";
 
 vi.mock("../api.js", async (importOriginal) => {
   const actual = await importOriginal();
@@ -24,6 +24,7 @@ vi.mock("../api.js", async (importOriginal) => {
 
 import { AppContext } from "../context/AppContext.js";
 import { ImageStudio } from "./ImageStudio.jsx";
+import { openPromptTool, openSettingsTab, promptToolButton } from "./imageStudio/studioTestUtils.js";
 import { readLastTier } from "../lastTierStore.js";
 import { recipeFromWorkflowShare } from "../workflowShare.js";
 
@@ -161,13 +162,14 @@ function baseContext(overrides = {}) {
   };
 }
 
-// The advanced disclosures render their children only when open, and their open state is part of
-// the persisted studio snapshot — so the snapshot is how the test opens them, without simulating
-// three clicks that are not what is under test.
+// The settings tabs render only the open panel, and the open tab is part of the persisted studio
+// snapshot. A pre-tab-strip snapshot with `advancedOpen: true` reopens as the Sampling tab, so the
+// snapshot is how the test opens it (and exercises that migration) without simulating clicks that
+// are not what is under test. Controls in another tab open it explicitly.
 function seedOpenDisclosures(extra = {}) {
   window.localStorage.setItem(
     "sceneworks-studio-image-project_1",
-    JSON.stringify({ advancedOpen: true, multiPhaseOpen: true, ...extra }),
+    JSON.stringify({ advancedOpen: true, ...extra }),
   );
 }
 
@@ -231,7 +233,9 @@ describe("a replayed recipe reaches every allow-listed control", () => {
         </AppContext.Provider>,
       );
     });
-    await act(async () => {});
+    // A FLUX.3 layout recipe mounts the lazy layout editor: wait for its tracked import, not a
+    // fixed flush that a cold chunk load outlasts on a loaded machine.
+    await settleLazyImports();
   }
 
   const checkbox = (labelText) =>
@@ -248,9 +252,14 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     );
   const click = async (node) =>
     act(async () => node.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-  // The strict-control disclosure keeps its own local open state (collapsed by default), so the
-  // panel has to be expanded before its controls are in the DOM at all.
-  const openStructureControl = () => click(buttonByText("Structure control"));
+  // The strict-control panel is the Structure prompt tool's assist panel (closed by default), so the
+  // tool has to be opened before its controls are in the DOM at all.
+  // The panel loads on first open (ImageStudio's lazy ControlPanel); wait out its loading line.
+  const openStructureControl = async () => {
+    await openPromptTool("Structure");
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain("Loading Structure…"));
+  };
+  const structureToolOpen = () => promptToolButton("Structure")?.getAttribute("aria-pressed");
   const activeControlModeLabel = () =>
     document.body.querySelector(".control-mode-tab.active")?.textContent.trim();
   const modelSelect = () =>
@@ -293,6 +302,10 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     expect(choices).toHaveLength(10);
     for (const choice of choices) await click(choice);
     await click(buttonByText("Use Selection"));
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(buttonByText("Generate").disabled).toBe(false);
+    });
     await click(buttonByText("Generate"));
     expect(createImageJob).toHaveBeenCalledTimes(1);
     expect(createImageJob.mock.calls[0][0].referenceAssetIds).toEqual(assets.map(({ id }) => id));
@@ -405,6 +418,30 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     expect(changed.advanced.flux3_layout.boxes[0].reference_id).toBe("instance-a");
   });
 
+  it.each(["explicit", "current"])("replaces stale ordered Ideogram references on a Library edit launch using the %s model", async (selection) => {
+    const dev = { ...JSON5.parse(readFileSync("../../config/manifests/builtin.models.jsonc", "utf8")).models
+      .find(({ id }) => id === "ideogram_4_6_dev"), installState: "installed" };
+    const [old, source] = ["old-asset", "library-selection"].map((id) => ({ ...FLUX3_REFERENCE, id, displayName: id }));
+    seedOpenDisclosures({ model: selection === "explicit" ? OTHER_MODEL.id : dev.id,
+      mode: selection === "explicit" ? "text_to_image" : "edit_image", prompt: "move the vase",
+      referenceAssetIds: [old.id, old.id] });
+    const createImageJob = vi.fn(async () => ({ id: "edit-from-library" }));
+    const studioLaunch = { id: "library-edit", view: "Image", mode: "edit_image", assetId: source.id,
+      ...(selection === "explicit" ? { model: dev.id } : {}) };
+    await render(baseContext({ assets: [old, source], selectedAsset: source, studioLaunch,
+      imageModels: [OTHER_MODEL, dev], models: [OTHER_MODEL, dev], createImageJob }));
+    expect(persistedStudioSettings().referenceAssetIds).toEqual([source.id]);
+    const generate = buttonByText("Generate");
+    await click(generate);
+    expect(createImageJob.mock.calls[0][0]).toMatchObject({ model: dev.id, referenceAssetIds: [source.id] });
+
+    await editControl([...container.querySelectorAll("select")].find((select) => [...select.options].some((option) => option.value === "structured")), "structured");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Enter a JSON caption object");
+    expect(generate.disabled).toBe(true);
+    await act(async () => container.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(createImageJob).toHaveBeenCalledTimes(1);
+  });
+
   it.each(REAL_FLUX3_MODELS.flatMap((model) => ["legacy recipe", "ordinary launch"].flatMap((kind) =>
     ["empty", "stale", "other-model stale"].map((prior) => ({ model, kind, prior })))))(
     "real $model.id migrates $kind source-only input over $prior ordered state", async ({ model, kind, prior }) => {
@@ -432,6 +469,78 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     },
   );
 
+  describe("asset-edit launch naming a FLUX.3 model the catalog has not delivered yet", () => {
+    const source = { ...FLUX3_REFERENCE, id: "new-c", displayName: "new-c" };
+    const studioLaunch = { id: "late-source", view: "Image", mode: "edit_image", model: FLUX3.id, assetId: source.id };
+    const contextFor = (models) => baseContext({ assets: [source], selectedAsset: source, studioLaunch,
+      imageModels: models, models, createImageJob: vi.fn(async () => ({ id: "late-source-job" })) });
+
+    it("binds the source as the ordered reference once the model resolves to FLUX.3", async () => {
+      await render(contextFor([OTHER_MODEL]));
+      await render(contextFor([OTHER_MODEL, FLUX3]));
+      expect(persistedStudioSettings().referenceAssetIds).toEqual([source.id]);
+      expect(persistedStudioSettings().flux3ReferenceSlots).toHaveLength(1);
+    });
+
+    // Two edit-capable fallbacks, so a user can pick a model while the target is still missing.
+    const FALLBACK_A = FLUX2_DEV;
+    const FALLBACK_B = { ...FLUX2_DEV, id: "flux2_alt", name: "FLUX.2 Alt" };
+    const pickerWith = (id) => [...document.body.querySelectorAll("select")]
+      .find((node) => [...node.options].some((option) => option.value === id));
+    const loaded = [FALLBACK_A, FALLBACK_B];
+
+    it("re-selects the launch target after the automatic fallback model was shown", async () => {
+      await render(contextFor(loaded));
+      expect(persistedStudioSettings().model).toBe(FALLBACK_A.id);
+      await render(contextFor([...loaded, FLUX3]));
+      expect(persistedStudioSettings().model).toBe(FLUX3.id);
+      expect(persistedStudioSettings().referenceAssetIds).toEqual([source.id]);
+    });
+
+    it("keeps a model the user picked while the catalog loads and binds nothing", async () => {
+      await render(contextFor(loaded));
+      await openSettingsTab("Model");
+      await editControl(pickerWith(FALLBACK_B.id), FALLBACK_B.id);
+      expect(persistedStudioSettings().model).toBe(FALLBACK_B.id);
+      await render(contextFor([...loaded, FLUX3]));
+      expect(persistedStudioSettings().model).toBe(FALLBACK_B.id);
+      expect(persistedStudioSettings().flux3ReferenceSlots ?? []).toHaveLength(0);
+    });
+
+    it("keeps a mode the user picked while the catalog loads and binds nothing", async () => {
+      await render(contextFor(loaded));
+      await click(buttonByText("Text"));
+      expect(persistedStudioSettings().mode).toBe("text_to_image");
+      await render(contextFor([...loaded, FLUX3]));
+      expect(persistedStudioSettings().mode).toBe("text_to_image");
+      expect(persistedStudioSettings().model).not.toBe(FLUX3.id);
+      expect(persistedStudioSettings().flux3ReferenceSlots ?? []).toHaveLength(0);
+    });
+
+    it("keeps a source the user picked while the catalog loads and binds nothing", async () => {
+      const other = { ...FLUX3_REFERENCE, id: "user-picked", displayName: "user-picked" };
+      const withAssets = (models) => ({ ...contextFor(models), assets: [source, other] });
+      await render(withAssets(loaded));
+      // Drive the real source picker: Change -> pick the other asset -> Use Selection.
+      await click(buttonByText("Change"));
+      const tile = [...document.body.querySelectorAll("*")]
+        .filter((node) => node.children.length < 2 && node.textContent.trim() === other.displayName).at(0);
+      await click(tile);
+      await click(buttonByText("Use Selection"));
+      await render(withAssets([...loaded, FLUX3]));
+      expect(persistedStudioSettings().model).not.toBe(FLUX3.id);
+      expect(persistedStudioSettings().flux3ReferenceSlots ?? []).toHaveLength(0);
+      expect(persistedStudioSettings().referenceAssetIds ?? []).not.toContain(source.id);
+      console.log("DIALOG", document.body.innerText?.slice(0, 600), [...document.body.querySelectorAll("button")].map((b) => b.textContent.trim()).join("|"));
+    });
+
+    it("binds nothing when the model resolves to a non-FLUX.3 family", async () => {
+      await render(contextFor([OTHER_MODEL]));
+      await render(contextFor([OTHER_MODEL, { ...FLUX3, family: "flux2", ui: {} }]));
+      expect(persistedStudioSettings().flux3ReferenceSlots ?? []).toHaveLength(0);
+    });
+  });
+
   it.each([[null, null], [null, 768], [16, 48]])("persists scoped recipe axes %s / %s across a real studio unmount and hydration", async (width, height) => {
     const model = REAL_FLUX3_MODELS[0];
     const createImageJob = vi.fn(async () => ({ id: "hydrated-intent" }));
@@ -454,6 +563,7 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     expect(persistedStudioSettings().referenceDimensionIntent).toBeNull();
     await render({ ...context, studioLaunch: launch(flux3Recipe(width, height)) });
     expect(persistedStudioSettings().referenceDimensionIntent).not.toBeNull();
+    await openSettingsTab("Model");
     await editControl([...document.querySelectorAll("select")].find((node) => [...node.options].some(({ value }) => value === other.id)), other.id);
     expect(persistedStudioSettings().referenceDimensionIntent).toBeNull();
   });
@@ -643,6 +753,7 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     expect(document.querySelector('[aria-label="Box label"]').value).toBe("saved label");
     await click(buttonByText("Generate"));
     expect(createImageJob.mock.calls[0][0].advanced.flux3_reference_ids).toEqual(["saved-slot"]);
+    await openSettingsTab("Model");
     await editControl([...document.querySelectorAll("select")].find((node) =>
       [...node.options].some(({ value }) => value === FLUX2_DEV.id)), FLUX2_DEV.id);
     expect(document.querySelector('[aria-label="FLUX 3 layout editor"]')).toBeNull();
@@ -678,7 +789,7 @@ describe("a replayed recipe reaches every allow-listed control", () => {
         sceneworksWorkflow: "image", mode: "edit_image", model: FLUX3.id,
         prompt: "a lighthouse", width, height, inputs: [{ kind: "reference" }],
       }, { model: { state: "resolved", catalogId: FLUX3.id }, loras: [], styles: [] },
-      { referenceAssetIds: [FLUX3_REFERENCE.id] });
+      { referenceAssetIds: [FLUX3_REFERENCE.id], models: [FLUX3] });
       expect(recipe.rawAdapterSettings).not.toHaveProperty("flux3ReferenceEditing");
       const createImageJob = vi.fn(async () => ({ id: "job-shared-flux3" }));
       await render(baseContext({ assets: [FLUX3_REFERENCE], createImageJob, studioLaunch: launch(recipe) }));
@@ -703,7 +814,7 @@ describe("a replayed recipe reaches every allow-listed control", () => {
         sceneworksWorkflow: "image", mode: "edit_image", model: model.id,
         prompt: "a lighthouse", width, height, inputs: [{ kind: "source", count: 1 }],
       }, { model: { state: "resolved", catalogId: model.id }, loras: [], styles: [] },
-      { sourceAssetId });
+      { sourceAssetId, models: [FLUX3] });
       expect(recipe.rawAdapterSettings).not.toHaveProperty("flux3ReferenceEditing");
       expect(recipe.rawAdapterSettings).not.toHaveProperty("referenceAssetIds");
       const createImageJob = vi.fn(async () => ({ id: "job-source-workflow" }));
@@ -726,12 +837,15 @@ describe("a replayed recipe reaches every allow-listed control", () => {
       const createImageJob = vi.fn(async () => ({ id: "job-edited-flux3" }));
       await render(baseContext({ assets: [FLUX3_REFERENCE], createImageJob,
         studioLaunch: launch(flux3Recipe(null, null)) }));
-      await editControl(control(field), field === "Aspect" ? "1536x1024" : "512");
+      // Picking 3:2 keeps the current 1.00 MP: 1280x832 on the fixture's 64 px preset grid.
+      if (field === "Aspect") await openSettingsTab("Model");
+      await editControl(control(field), field === "Aspect" ? "3:2" : "512");
       await click(buttonByText("Generate"));
       expect(createImageJob.mock.calls[0][0]).toMatchObject({
-        width: field === "Width override" ? 512 : field === "Aspect" ? 1536 : 1024,
-        height: field === "Height override" ? 512 : 1024,
+        width: field === "Width override" ? 512 : field === "Aspect" ? 1280 : 1024,
+        height: field === "Height override" ? 512 : field === "Aspect" ? 832 : 1024,
       });
+      await openSettingsTab("Sampling");
       expect(control("Width override").placeholder).not.toContain("Auto");
       expect(control("Height override").placeholder).not.toContain("Auto");
     },
@@ -760,6 +874,93 @@ describe("a replayed recipe reaches every allow-listed control", () => {
       expect(payload[mode === "edit_image" ? "sourceAssetId" : "referenceAssetId"]).toBe(FLUX3_REFERENCE.id);
     },
   );
+
+  describe("FLUX.3 layout references when the recipe's model is not in the catalog yet", () => {
+    const ids = [FLUX3_REFERENCE.id, FLUX3_REFERENCE.id];
+    const slots = ["instance-0", "instance-1"];
+    const layout = { version: 1, boxes: [{ id: "last-instance", desc: "remove last occurrence",
+      from: "ref_image_1", reference_id: "instance-1", src_bbox: [0, 0.25, 1, 1], tgt_bbox: null }] };
+    function layoutRecipe() {
+      const recipe = flux3Recipe(null, 768);
+      recipe.mode = "text_to_image";
+      delete recipe.rawAdapterSettings.referenceAssetIds;
+      recipe.rawAdapterSettings.flux3Layout = {
+        references: ids.map((assetId, ordinal) => ({ ordinal, assetId, orientedSize: [83, 67] })),
+        referenceInstanceIds: slots, authoring: layout,
+      };
+      return recipe;
+    }
+    const contextFor = (createImageJob, extra = {}) => baseContext({
+      assets: [FLUX3_REFERENCE], createImageJob, studioLaunch: launch(layoutRecipe()), ...extra });
+
+    it("restores them when the catalog arrives after the launch", async () => {
+      const createImageJob = vi.fn(async () => ({ id: "late-layout" }));
+      const context = contextFor(createImageJob, { imageModels: [], models: [] });
+      await render(context);
+      await render({ ...context, imageModels: [FLUX3], models: [FLUX3] });
+      await click(buttonByText("Generate"));
+      const payload = createImageJob.mock.calls[0][0];
+      expect(payload.mode).toBe("edit_image");
+      expect(payload.referenceAssetIds).toEqual(ids);
+      expect(payload.advanced.flux3_reference_ids).toEqual(slots);
+      expect(payload.advanced.flux3_layout).toEqual(layout);
+    });
+
+    it("restores nothing when the model resolves to a non-FLUX.3 family", async () => {
+      const createImageJob = vi.fn(async () => ({ id: "late-non-flux3" }));
+      const other = { ...FLUX3, family: "flux2", ui: {} };
+      const context = contextFor(createImageJob, { imageModels: [], models: [] });
+      await render(context);
+      await render({ ...context, imageModels: [other], models: [other] });
+      expect(persistedStudioSettings().flux3ReferenceSlots ?? []).toHaveLength(0);
+      expect(persistedStudioSettings().orderedCharacterReferences ?? false).toBe(false);
+    });
+
+    it("ends a late-catalog replay in the same Studio state as a loaded-catalog replay", async () => {
+      const state = async (late) => {
+        const createImageJob = vi.fn(async () => ({ id: late ? "late-state" : "loaded-state" }));
+        const context = contextFor(createImageJob, late ? { imageModels: [], models: [] } : { imageModels: [FLUX3], models: [FLUX3] });
+        await render(context);
+        if (late) await render({ ...context, imageModels: [FLUX3], models: [FLUX3] });
+        const persisted = persistedStudioSettings();
+        await click(buttonByText("Generate"));
+        const payload = createImageJob.mock.calls[0][0];
+        return { mode: persisted.mode, intent: persisted.referenceDimensionIntent,
+          references: persisted.referenceAssetIds, payload: {
+            mode: payload.mode, referenceAssetIds: payload.referenceAssetIds, height: payload.height,
+            hasWidth: Object.hasOwn(payload, "width"), ids: payload.advanced.flux3_reference_ids } };
+      };
+      const loaded = await state(false);
+      expect(loaded.intent).toMatchObject({ mode: "edit_image", width: null, height: 768 });
+      expect(loaded.payload).toMatchObject({ mode: "edit_image", hasWidth: false, height: 768 });
+      await unmountRoot(root, container);
+      window.localStorage.clear();
+      ({ container, root } = mountRoot());
+      expect(await state(true)).toEqual(loaded);
+    });
+
+    it("lets a user mode change made while the catalog loads win over the deferred restore", async () => {
+      const createImageJob = vi.fn(async () => ({ id: "user-wins" }));
+      // The recipe's model is missing from a partially loaded catalog, so its replay stays pending.
+      const context = contextFor(createImageJob, { imageModels: [OTHER_MODEL], models: [OTHER_MODEL] });
+      await render(context);
+      await click(buttonByText("With character"));
+      expect(persistedStudioSettings().mode).toBe("character_image");
+      await render({ ...context, imageModels: [OTHER_MODEL, FLUX3], models: [OTHER_MODEL, FLUX3] });
+      expect(persistedStudioSettings().mode).toBe("character_image");
+    });
+
+    it("restores them identically when the catalog is already loaded", async () => {
+      const createImageJob = vi.fn(async () => ({ id: "loaded-layout" }));
+      await render(contextFor(createImageJob, { imageModels: [FLUX3], models: [FLUX3] }));
+      await click(buttonByText("Generate"));
+      const payload = createImageJob.mock.calls[0][0];
+      expect(payload.mode).toBe("edit_image");
+      expect(payload.referenceAssetIds).toEqual(ids);
+      expect(payload.advanced.flux3_reference_ids).toEqual(slots);
+      expect(payload.advanced.flux3_layout).toEqual(layout);
+    });
+  });
 
   it("keeps authored omitted axes while the model catalog is still loading", async () => {
     const createImageJob = vi.fn(async () => ({ id: "job-late-catalog" }));
@@ -811,6 +1012,8 @@ describe("a replayed recipe reaches every allow-listed control", () => {
       visibleWorkers: [{ status: "online", capabilities: ["candle", "nvfp4"] }],
       studioLaunch: launch({ model: id, mode: "text_to_image", prompt: "a fox", normalizedSettings: {}, rawAdapterSettings: {} }) });
     await render(context);
+    // The quant tier picker sits in the Model & output tab.
+    await openSettingsTab("Model");
     expect([...container.querySelectorAll("option")].some((option) => option.value === "fp8r")).toBe(false);
     expect([...container.querySelectorAll("option")].some((option) => option.value === "nvfp4")).toBe(false);
     await render({ ...context, visibleWorkers: [{ status: "online", capabilities: ["fp8r", "flux3_nvfp4"] }] });
@@ -878,6 +1081,7 @@ describe("a replayed recipe reaches every allow-listed control", () => {
         promptEnhancement: { originalPrompt: "original fox", effectivePrompt: "a fox in snow", mode: "t2i", outcome: "enhanced" } } };
     await render(baseContext({ imageModels: [packed], models: [packed], createImageJob,
       visibleWorkers: [{ status: "online", capabilities: ["fp8r"] }], studioLaunch: launch(recipe) }));
+    await openSettingsTab("Model");
     const picker = [...container.querySelectorAll("select")].find((node) => [...node.options].some((option) => option.value === "fp8r"));
     expect(picker.value).toBe("fp8r");
     expect(container.querySelector('[aria-label="Keep FP8R (candle, sm_89+) as your pick"]')).toBeNull();
@@ -908,6 +1112,43 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     expect(createImageJob.mock.calls[0][0].advanced.mlxQuantize).toBe(8);
   });
 
+  it.each([
+    { sourcePrecision: { label: "BF16" } },
+    { runtimeQuantTiers: ["q8"] },
+    {},
+  ])("releases the recipe tier when explicitly switching to a Krea fine tune for Identity Edit (%j)", async (precision) => {
+    const base = { ...EVERY_LANE, capabilities: ["text_to_image", "edit_image"],
+      hasVariantMatrix: true, variants: [{ variant: "bf16", installState: "installed" }] };
+    const fineTune = { ...base, id: "kreamania_v5", name: "KreaMania V5", family: "krea_2",
+      hasVariantMatrix: false, variants: [], ...precision };
+    const editLora = { id: "krea2_identity_edit", name: "Krea 2 Identity Edit", family: "krea_2",
+      conditioningRole: "image_edit", installState: "installed", defaultWeight: 1 };
+    const createImageJob = vi.fn(async () => ({ id: "kreamania-edit" }));
+    await render(baseContext({ imageModels: [base, fineTune], models: [base, fineTune],
+      assets: [FLUX3_REFERENCE], loras: [editLora], createImageJob,
+      studioLaunch: launch({ model: base.id, mode: "edit_image", prompt: "change the jacket to green",
+        normalizedSettings: { width: 1024, height: 1024, sourceAssetId: FLUX3_REFERENCE.id },
+        rawAdapterSettings: { mlxQuantize: 0 } }) }));
+    expect(buttonByText("Generate").disabled).toBe(false);
+    await openSettingsTab("Model");
+    await act(async () => {
+      const picker = modelSelect();
+      picker.value = fineTune.id;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.textContent).not.toContain("unavailable. Install it on a supported worker");
+    expect(buttonByText("Generate").disabled).toBe(false);
+    await click(buttonByText("Generate"));
+    const payload = createImageJob.mock.calls[0][0];
+    expect(payload.model).toBe(fineTune.id);
+    expect(payload.mode).toBe("edit_image");
+    expect(payload.sourceAssetId).toBe(FLUX3_REFERENCE.id);
+    expect(payload.loras).toEqual([expect.objectContaining({ id: editLora.id, conditioningRole: "image_edit" })]);
+    if (precision.runtimeQuantTiers) expect(payload.advanced.mlxQuantize).toBe(8);
+    else expect(payload.advanced).not.toHaveProperty("mlxQuantize");
+    expect(payload.advanced).not.toHaveProperty("quantTier");
+  });
+
 
   it("serializes a sole installed FP8R tier even without a picker or prior explicit pick", async () => {
     const packed = { ...FLUX3, hasVariantMatrix: true, variants: [{ variant: "fp8r", installState: "installed" }] };
@@ -923,19 +1164,33 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     expect(createImageJob.mock.calls[0][0].advanced).not.toHaveProperty("mlxQuantize");
   });
 
-  it("restores a legacy Boogu bf16 recipe through its precision toggle, not a nonexistent tier matrix", async () => {
-    const boogu = { ...FLUX3, id: "boogu_image", family: "boogu", ui: { precisionToggle: true } };
-    const createImageJob = vi.fn(async () => ({ id: "job-boogu-bf16" }));
-    await render(baseContext({ imageModels: [boogu], models: [boogu], createImageJob,
-      studioLaunch: launch({ model: boogu.id, mode: "text_to_image", prompt: "a fox",
-        normalizedSettings: {}, rawAdapterSettings: { mlxQuantize: 0 } }) }));
-    expect(checkbox("Full precision (bf16)")?.checked).toBe(true);
-    expect(container.textContent).not.toContain("Recipe Full precision (bf16) unavailable");
-    expect(buttonByText("Generate").disabled).toBe(false);
-    await click(buttonByText("Generate"));
-    expect(createImageJob).toHaveBeenCalledTimes(1);
-    expect(createImageJob.mock.calls[0][0].advanced.mlxQuantize).toBe(0);
-  });
+  it.each(["boogu_image", "lens_turbo", "mage_flow_edit"])(
+    "keeps an unavailable recipe model %s blocked until an explicit replacement is selected",
+    async (retiredModel) => {
+      const createImageJob = vi.fn(async () => ({ id: "replacement-job" }));
+      await render(baseContext({ imageModels: [FLUX3], models: [FLUX3], createImageJob,
+        studioLaunch: launch({ model: retiredModel, mode: "text_to_image", prompt: "a fox",
+          normalizedSettings: {}, rawAdapterSettings: {} }) }));
+      await openSettingsTab("Model");
+      const picker = container.querySelector(".settings-field-model select");
+      expect(picker.value).toBe(retiredModel);
+      expect(container.textContent).toContain("This saved model is no longer available");
+      expect(buttonByText("Generate").disabled).toBe(true);
+      await act(async () => container.querySelector("form").dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      ));
+      expect(createImageJob).not.toHaveBeenCalled();
+      await act(async () => {
+        picker.value = FLUX3.id;
+        picker.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(picker.value).toBe(FLUX3.id);
+      expect(container.textContent).not.toContain("This saved model is no longer available");
+      await click(buttonByText("Generate"));
+      expect(createImageJob).toHaveBeenCalledTimes(1);
+      expect(createImageJob.mock.calls[0][0].model).toBe(FLUX3.id);
+    },
+  );
 
   it("confirms the displayed recipe bits tier and reopens the same persisted format", async () => {
     const packed = { ...FLUX3, hasVariantMatrix: true, variants: [
@@ -945,6 +1200,7 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     const context = baseContext({ imageModels: [packed], models: [packed], createImageJob });
     await render({ ...context, studioLaunch: launch({ model: packed.id, mode: "text_to_image", prompt: "a fox",
       normalizedSettings: {}, rawAdapterSettings: { mlxQuantize: 4 } }) });
+    await openSettingsTab("Model");
     const keep = container.querySelector('[aria-label="Keep Q4 (smallest) as your pick"]');
     expect(keep).toBeTruthy();
     await click(keep);
@@ -952,6 +1208,7 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     await unmountRoot(root, container);
     ({ container, root } = mountRoot());
     await render(context);
+    await openSettingsTab("Model");
     const picker = container.querySelector(".quant-tier-picker select");
     expect(picker.value).toBe("q4");
     await click(buttonByText("Generate"));
@@ -967,6 +1224,7 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     await render(baseContext({ imageModels: [model], models: [model], assets: [FLUX3_REFERENCE],
       macCapabilities: { macGatingActive: backend === "mlx", available: true, supported: true },
       createImageJob, studioLaunch: launch(recipe) }));
+    await openSettingsTab("Model");
     expect(checkbox("Enhance prompt")?.checked).toBe(true);
     expect(control("Reference strength")).toBeUndefined();
     await click(buttonByText("Generate"));
@@ -996,7 +1254,9 @@ describe("a replayed recipe reaches every allow-listed control", () => {
   it("sets the PiD decoder and its output tier without exposing a forged Krea enhancement flag", async () => {
     await render(baseContext({ studioLaunch: launch(everyKnobRecipe()) }));
 
+    await openSettingsTab("Model");
     expect(checkbox("Enhance prompt")).toBeUndefined();
+    await openSettingsTab("Upscale & finish");
     expect(checkbox("PiD decoder").checked).toBe(true);
     expect(document.body.querySelector(".pid-target-select select").value).toBe("2k");
   });
@@ -1007,6 +1267,7 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     recipe.rawAdapterSettings = { enhancePrompt: true };
     await render(baseContext({ studioLaunch: launch(recipe) }));
 
+    await openSettingsTab("Model");
     expect(checkbox("Enhance prompt").checked).toBe(true);
   });
 
@@ -1099,7 +1360,9 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     delete recipe.rawAdapterSettings.pidTarget;
     await render(baseContext({ studioLaunch: launch(recipe) }));
 
+    await openSettingsTab("Model");
     expect(checkbox("Enhance prompt")).toBeUndefined();
+    await openSettingsTab("Upscale & finish");
     expect(checkbox("PiD decoder").checked).toBe(false);
   });
 
@@ -1133,11 +1396,13 @@ describe("a replayed recipe reaches every allow-listed control", () => {
 
     await render(baseContext({ studioLaunch: launch(recipe) }));
     await openStructureControl();
+    await openSettingsTab("Model");
 
     expect(modelSelect().value).toBe(EVERY_LANE.id);
     expect(activeControlModeLabel()).toBe("Depth");
     // 0.7 here would mean the model-change reset landed after the recipe and won.
     expect(document.body.querySelector(".control-scale input").value).toBe("0.85");
+    await openSettingsTab("Sampling");
     expect(control("Text style").value).toBe("1.45");
   });
 
@@ -1199,6 +1464,10 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     );
 
     expect(checkbox("Restore face").checked).toBe(true);
+    await act(async () => root.render(null));
+    await render(baseContext({ assets: [reference], characters: [character],
+      imageModels: [poseModel, OTHER_MODEL], models: [poseModel, OTHER_MODEL, PID_CHECKPOINT] }));
+    expect(checkbox("Restore face").checked).toBe(true);
   });
 
   it("replays shared pose records through the visible strict-pose picker and exact submit path", async () => {
@@ -1219,9 +1488,11 @@ describe("a replayed recipe reaches every allow-listed control", () => {
 
     await render(baseContext({ createImageJob, studioLaunch }));
 
-    // The launch switches models, but the model-default reset must not erase its selection.
+    // The launch switches models, but the model-default reset must not erase its selection. The
+    // shared-pose launch opens the Structure tool on the poses it carries.
+    await openSettingsTab("Model");
     expect(modelSelect().value).toBe(EVERY_LANE.id);
-    expect(document.body.querySelector(".control-panel .advanced-section-toggle").getAttribute("aria-expanded")).toBe("true");
+    expect(structureToolOpen()).toBe("true");
     expect(activeControlModeLabel()).toBe("Pose");
     expect(document.body.querySelector(".pose-category-name").textContent).toBe("Shared workflow");
     expect(document.body.querySelectorAll(".pose-thumb-placeholder")).toHaveLength(2);
@@ -1345,8 +1616,9 @@ describe("a replayed recipe reaches every allow-listed control", () => {
     await render(baseContext({ studioLaunch: launch(recipe, { id: "same-model-poses" }) }));
 
     expect(document.body.querySelector(".pose-thumb-placeholder")).not.toBeNull();
-    expect(document.body.querySelector(".control-panel .advanced-section-toggle").getAttribute("aria-expanded")).toBe("true");
+    expect(structureToolOpen()).toBe("true");
 
+    await openSettingsTab("Model");
     await act(async () => {
       modelSelect().value = OTHER_MODEL.id;
       modelSelect().dispatchEvent(new Event("change", { bubbles: true }));
@@ -1355,7 +1627,7 @@ describe("a replayed recipe reaches every allow-listed control", () => {
 
     expect(document.body.querySelector(".pose-thumb-placeholder")).toBeNull();
     expect(document.body.textContent).not.toContain("pose selected");
-    expect(document.body.querySelector(".control-panel .advanced-section-toggle").getAttribute("aria-expanded")).toBe("false");
+    expect(structureToolOpen()).toBe("false");
   });
 
   // Multi-phase denoise. A 3-phase schedule replaying as a single pass is a DIFFERENT image, not a

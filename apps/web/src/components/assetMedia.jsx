@@ -166,8 +166,16 @@ export function suppressThumbnailContextMenu(event) {
 // render, spamming the log). We only fall back to deriving the poster path for
 // transient/live-job assets the server hasn't normalized yet (no `url`), preserving
 // the in-progress poster behavior in the studios.
+//
+// A training dataset's own clips (saved items and fresh uploads) never get a poster either. A derived
+// `.poster.jpg` 404s, and Chromium then keeps the player at the default 150px height and paints it
+// black even after the clip's metadata loads (SW-7471), so those clips use their own first frame.
+function isDatasetFile(asset) {
+  return Boolean(asset?.datasetOwned || asset?.datasetOnly);
+}
+
 function barePosterUrl(asset) {
-  if (!assetCanRenderAsVideo(asset)) {
+  if (!assetCanRenderAsVideo(asset) || isDatasetFile(asset)) {
     return "";
   }
   if (asset?.posterUrl) {
@@ -238,12 +246,17 @@ function ImageThumb({ src, className }) {
   );
 }
 
-export function AssetThumbnail({ asset, className = "" }) {
+// `firstFrame` shows a clip's own first frame even when it has a poster (the dataset caption card,
+// whose clips are training inputs). A dataset's own clips always do: they have no poster.
+export function AssetThumbnail({ asset, className = "", firstFrame = false }) {
   React.useSyncExternalStore(subscribeMediaTicket, getMediaTicket, getMediaTicket);
   if (!asset) {
     return null;
   }
   if (asset.type === "tensor") return <span className={className}>FP32 tensor · {asset.tensor?.shape?.join(" × ") ?? "NPY"}</span>;
+  if (assetCanRenderAsVideo(asset) && (firstFrame || isDatasetFile(asset))) {
+    return <VideoFrameThumb className={className} src={assetUrl(asset)} />;
+  }
   const src = thumbnailUrl(asset);
   if (!src) {
     return <span className={className} onContextMenu={suppressThumbnailContextMenu}>{asset.type ?? "asset"}</span>;
@@ -280,6 +293,86 @@ function VideoPoster({ asset, className }) {
       onContextMenu={suppressThumbnailContextMenu}
       onError={() => setFailed(true)}
       src={poster}
+    />
+  );
+}
+
+// Placeholder for media the browser could not play (a decode or load error) when nothing says the
+// file is gone: a neutral marker, not the red "Deleted" one.
+export function UnavailableMedia({ className = "" }) {
+  return (
+    <span
+      aria-label="Media unavailable"
+      className={`asset-thumb-unavailable ${className}`.trim()}
+      onContextMenu={suppressThumbnailContextMenu}
+      role="img"
+      title="Unavailable"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M3 6h12v12H3zM15 9l6-3v12l-6-3zM3 21L21 3" />
+      </svg>
+    </span>
+  );
+}
+
+// The media fragment makes WebKit (the macOS desktop app's WKWebView) seek to the first frame and
+// paint it; without it a preload-only <video> stays blank there. Thumbnails only: a player keeps
+// its plain URL so playback starts at 0. Any existing fragment is replaced; a query (the media
+// ticket) stays before it.
+export const FIRST_FRAME_FRAGMENT = "#t=0.001";
+
+export function firstFrameUrl(src) {
+  return src ? `${String(src).split("#")[0]}${FIRST_FRAME_FRAGMENT}` : "";
+}
+
+// Distance outside the viewport at which a clip thumbnail starts loading, so it is painted by the
+// time it scrolls in.
+const VIDEO_THUMB_ROOT_MARGIN = "300px";
+
+// True once `node` comes within VIDEO_THUMB_ROOT_MARGIN of the viewport (and stays true). Without
+// IntersectionObserver (jsdom, very old engines) it is true at once.
+function useNearViewport(node) {
+  const [near, setNear] = React.useState(() => typeof IntersectionObserver === "undefined");
+  React.useEffect(() => {
+    if (near || !node) return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setNear(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: VIDEO_THUMB_ROOT_MARGIN });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [near, node]);
+  return near;
+}
+
+// A clip's own first frame as its thumbnail, for clips with no generated poster (a training
+// dataset's clips). The <video> mounts without a source and only gets one near the viewport, so a
+// long grid or picker of clips does not fetch every clip's metadata at once. A clip the browser
+// cannot load shows the neutral unavailable marker: a decode error does not mean the file is gone.
+function VideoFrameThumb({ src, className = "" }) {
+  const [failed, setFailed] = React.useState(false);
+  const [node, setNode] = React.useState(null);
+  const near = useNearViewport(node);
+  // Same per-URL retry as ImageThumb (sc-9063).
+  React.useEffect(() => {
+    setFailed(false);
+  }, [src]);
+  if (failed || !src) {
+    return <UnavailableMedia className={className} />;
+  }
+  return (
+    <video
+      aria-hidden="true"
+      className={className || undefined}
+      muted
+      onContextMenu={suppressThumbnailContextMenu}
+      onError={() => setFailed(true)}
+      playsInline
+      preload="metadata"
+      ref={setNode}
+      src={near ? firstFrameUrl(src) : undefined}
     />
   );
 }

@@ -957,6 +957,21 @@ describe("SceneWorks app shell", () => {
     expect(restrictFoldedToScope(folded, null)).toBe(folded);
   });
 
+  it("keeps launcher-supplied entries the catalog lacks, in scope order (SW-7465)", () => {
+    const catalogA = { id: "asset-a", type: "image", displayName: "live A" };
+    const catalogC = { id: "asset-c", type: "image", displayName: "live C" };
+    const owned = { id: "dataset-item:ds:owned-b", datasetOwned: true, type: "image" };
+    const staleA = { id: "asset-a", type: "image", displayName: "snapshot A" };
+    const fallback = new Map([[owned.id, owned], [staleA.id, staleA]]);
+
+    const scoped = restrictFoldedToScope([catalogC, catalogA], ["asset-a", owned.id, "asset-c", "gone"], fallback);
+    expect(scoped.map((asset) => asset.id)).toEqual(["asset-a", owned.id, "asset-c"]);
+    // Catalog ids still resolve to the live object, never the launcher's snapshot.
+    expect(scoped[0]).toBe(catalogA);
+    expect(scoped[1]).toBe(owned);
+    expect(scoped[2]).toBe(catalogC);
+  });
+
   it("shows discarded assets in Trashcan and exposes restore and purge actions", async () => {
     const updateAssetStatus = vi.fn();
     const purgeAsset = vi.fn();
@@ -1006,6 +1021,8 @@ describe("SceneWorks app shell", () => {
 
     expect([...document.body.querySelectorAll(".asset-tile")].map((tile) => tile.textContent).join(" ")).toContain("Active Frame");
     expect([...document.body.querySelectorAll(".asset-tile")].map((tile) => tile.textContent).join(" ")).not.toContain("Discarded Frame");
+    expect([...document.body.querySelectorAll("button")].some((button) => button.textContent === "Purge")).toBe(false);
+    expect(document.body.querySelector(".asset-detail").textContent).toContain("Active Frame");
 
     await act(async () => {
       [...document.body.querySelectorAll('button')].find((button) => button.textContent === "Trashcan").click();
@@ -1280,7 +1297,7 @@ describe("SceneWorks app shell", () => {
 
     // Submitting composes an interleave job with prompt, model, size, and max images.
     await changeField(document.body.querySelector("textarea"), "An illustrated guide to brewing tea");
-    await changeField(document.body.querySelector("input[type='number']"), "999");
+    await changeField(document.body.querySelector("input[type='number']"), "10");
     const submit = [...document.body.querySelectorAll("button")].find((button) =>
       button.textContent.includes("Compose document"),
     );

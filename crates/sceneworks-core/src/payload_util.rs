@@ -1,193 +1,47 @@
-//! Shared payload-parsing helpers for the image- and video-generation job requests
-//! (sc-8817). Both [`crate::image_request`] and [`crate::video_request`] parse a job
-//! `payload` (a [`JsonObject`]) into a typed request, and both need the same small set
-//! of "read this key, coerce it, fall back to a default" primitives.
-//!
-//! Historically these helpers were copy-pasted into each module and had already drifted:
-//! `image_request::string_or` returned the raw string value, while
-//! `video_request::string_or` trimmed and empty-filtered it (the semantics
-//! `image_request` spelled `nonempty_string_or`). Collapsing them into one function would
-//! silently change one lane's behavior, so this module deliberately exposes **two**
-//! clearly-named string variants:
-//!
-//! * [`string_or`] — the RAW value (no trimming, a present-but-empty string stays empty).
-//! * [`nonempty_string_or`] — trimmed, with a present-but-empty/whitespace value falling
-//!   back to the default.
-//!
-//! Each existing call site is wired to the variant that preserves its prior behavior.
+use crate::resolved_options::Bound;
+pub use sceneworks_options::payload_util::*;
 
-use serde_json::Value;
-
-use crate::contracts::JsonObject;
-
-/// Read a string key, returning the RAW value (no trimming); a present-but-empty string
-/// is preserved. Falls back to `default` only when the key is absent or non-string.
-pub(crate) fn string_or(payload: &JsonObject, key: &str, default: &str) -> String {
-    payload
-        .get(key)
-        .and_then(Value::as_str)
-        .unwrap_or(default)
-        .to_owned()
+/// Select quantization from a resolved request and the worker's verified frozen tier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResolvedQuantSelection {
+    Explicit(i64),
+    Bound(i64),
+    Unselected,
+    Null,
 }
 
-/// Read a string key, trimmed, where a present-but-empty (or whitespace-only) value also
-/// falls back to `default` (matches the Python `.get(key, default)` where the UI never
-/// sends an empty model/mode/etc.).
-pub(crate) fn nonempty_string_or(payload: &JsonObject, key: &str, default: &str) -> String {
-    payload
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(default)
-        .to_owned()
+pub fn resolved_quant_selection(
+    explicit: Option<&Bound<Option<i64>>>,
+    trusted_bound_tier: Option<&str>,
+) -> ResolvedQuantSelection {
+    match explicit {
+        Some(Bound {
+            value: Some(bits), ..
+        }) => ResolvedQuantSelection::Explicit(*bits),
+        Some(Bound { value: None, .. }) => ResolvedQuantSelection::Null,
+        None => match trusted_bound_tier {
+            Some("q4") => ResolvedQuantSelection::Bound(4),
+            Some("q8") => ResolvedQuantSelection::Bound(8),
+            Some("bf16") => ResolvedQuantSelection::Bound(0),
+            _ => ResolvedQuantSelection::Unselected,
+        },
+    }
 }
 
-/// Read an optional string id: trimmed, `None` when absent, non-string, or blank.
-pub(crate) fn optional_id(payload: &JsonObject, key: &str) -> Option<String> {
-    payload
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+pub fn request_quant_bits_typed(
+    explicit: Option<&Bound<Option<i64>>>,
+    trusted_bound_tier: Option<&str>,
+) -> Option<i64> {
+    match resolved_quant_selection(explicit, trusted_bound_tier) {
+        ResolvedQuantSelection::Explicit(bits) | ResolvedQuantSelection::Bound(bits) => Some(bits),
+        ResolvedQuantSelection::Unselected | ResolvedQuantSelection::Null => None,
+    }
 }
-
-/// Read an optional int that may arrive as a JSON number or a numeric string. `None`
-/// when absent or unparseable.
-pub(crate) fn optional_i64(payload: &JsonObject, key: &str) -> Option<i64> {
-    payload.get(key).and_then(json_integer)
-}
-
-/// A JSON integer or trimmed integer string. Never truncates floating-point numbers.
-pub fn json_integer(value: &Value) -> Option<i64> {
-    value
-        .as_i64()
-        .or_else(|| value.as_str()?.trim().parse().ok())
-}
-
-/// The `safe_int` READ with no default applied: a JSON number or a numeric string, `None` when
-/// absent or unparseable. Split out of [`clamped_u32`] so a caller whose default is not a constant
-/// can tell "the caller named nothing" from "the caller named a value" — video's fps resolves an
-/// omission from the model's declared `defaults.fps`, which [`clamped_u32`]'s eager `unwrap_or`
-/// collapses (sc-12347).
-pub(crate) fn parse_u32(value: Option<&Value>) -> Option<u32> {
-    value
-        .and_then(|value| {
-            value
-                .as_i64()
-                .or_else(|| value.as_str()?.trim().parse().ok())
-        })
-        .and_then(|value| u32::try_from(value).ok())
-}
-
-/// Parse an int (JSON number or numeric string), clamp to `[min, max]`, default when
-/// absent/unparseable — the `safe_int` contract. Takes the raw `Option<&Value>` so both
-/// the `payload.get(key)` (image) and pre-fetched `payload.get("width")` (video) call
-/// sites share one primitive.
-pub(crate) fn clamped_u32(value: Option<&Value>, default: u32, min: u32, max: u32) -> u32 {
-    parse_u32(value).unwrap_or(default).clamp(min, max)
-}
-
-/// A resolved manifest entry's `defaults.resolution` (`"848x480"`) as `(width, height)`, or `None`
-/// when the model declares none or declares one the caller's `[min, max]` cannot honor.
-///
-/// Shared by both lanes because the *parse* is generic while the honorable range is not: video
-/// clamps dimensions to 256..=1920 and images to 256..=4096, so image models legitimately declare
-/// 2048x2048 (the sensenova U1 family) — a value video's bound would reject. Passing the bounds in
-/// keeps one parser without pretending the two lanes share a geometry envelope.
-///
-/// Never-invent-from-a-typo posture, like every other manifest reader: anything that is not
-/// `W x H` with both sides inside `[min, max]` yields `None`, so the caller falls back to its own
-/// blanket rather than emitting a degenerate size. The value is deliberately NOT snapped to any
-/// stride here — each lane's normalization floors declared and blanket geometry alike (sc-12400).
-pub(crate) fn declared_resolution(
-    model_manifest_entry: &JsonObject,
-    min: u32,
-    max: u32,
-) -> Option<(u32, u32)> {
-    let (width, height) = model_manifest_entry
-        .get("defaults")
-        .and_then(Value::as_object)
-        .and_then(|defaults| defaults.get("resolution"))
-        .and_then(Value::as_str)?
-        .split_once(['x', 'X'])?;
-    let honorable = |raw: &str| {
-        raw.trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|side| (min..=max).contains(side))
-    };
-    Some((honorable(width)?, honorable(height)?))
-}
-
-/// Collect a JSON int array (numbers or numeric strings), dropping non-numeric entries.
-/// Absent / non-array → empty.
-pub(crate) fn int_array(payload: &JsonObject, key: &str) -> Vec<i64> {
-    payload
-        .get(key)
-        .and_then(Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(|value| {
-                    value
-                        .as_i64()
-                        .or_else(|| value.as_str()?.trim().parse().ok())
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Collect a JSON string array into trimmed, non-empty owned strings (blanks and
-/// non-strings are dropped). Absent / non-array / all-blank → empty.
-pub(crate) fn string_list(payload: &JsonObject, key: &str) -> Vec<String> {
-    payload
-        .get(key)
-        .and_then(Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Clone a JSON array key verbatim; absent / non-array → empty.
-pub(crate) fn array_or_empty(payload: &JsonObject, key: &str) -> Vec<Value> {
-    payload
-        .get(key)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-}
-
-/// Clone a JSON object key verbatim; absent / non-object → empty.
-pub(crate) fn object_or_empty(payload: &JsonObject, key: &str) -> JsonObject {
-    payload
-        .get(key)
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default()
-}
-
-/// A byte count from a JSON unsigned integer or an untrimmed integer string.
-/// Floats, negative values, surrounding whitespace and overflow are rejected.
-pub fn json_size_to_u64(value: &Value) -> Option<u64> {
-    value
-        .as_u64()
-        .or_else(|| value.as_str().and_then(|value| value.parse().ok()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::contracts::JsonObject;
+    use serde_json::{json, Value};
 
     fn payload(value: Value) -> JsonObject {
         value.as_object().cloned().unwrap()
@@ -261,6 +115,48 @@ mod tests {
         assert!(optional_id(&p, "blank").is_none());
         assert!(optional_id(&p, "n").is_none());
         assert!(optional_id(&p, "missing").is_none());
+    }
+
+    #[test]
+    fn quant_selection_prefers_explicit_then_the_bound_tier_and_reports_malformed_values() {
+        let advanced = |value: Value| value.as_object().unwrap().clone();
+        assert_eq!(
+            quant_selection(&advanced(json!({"__portableBoundTier": "q4"}))),
+            QuantSelection::Bound(4)
+        );
+        assert_eq!(
+            quant_selection(&advanced(
+                json!({"mlxQuantize": null, "__portableBoundTier": "bf16"})
+            )),
+            QuantSelection::Null,
+            "a present null is never replaced by the bound tier"
+        );
+        assert_eq!(
+            request_quant_bits(&advanced(
+                json!({"mlxQuantize": null, "__portableBoundTier": "q4"})
+            )),
+            None
+        );
+        assert_eq!(
+            quant_selection(&advanced(
+                json!({"mlxQuantize": "8", "__portableBoundTier": "q4"})
+            )),
+            QuantSelection::Explicit(8)
+        );
+        let malformed = advanced(json!({"mlxQuantize": 4.5, "__portableBoundTier": "q4"}));
+        assert!(matches!(
+            quant_selection(&malformed),
+            QuantSelection::Malformed(_)
+        ));
+        assert_eq!(request_quant_bits(&malformed), None);
+        assert_eq!(
+            quant_selection(&advanced(json!({"__portableBoundTier": "default"}))),
+            QuantSelection::Unselected
+        );
+        assert_eq!(
+            quant_selection(&advanced(json!({}))),
+            QuantSelection::Unselected
+        );
     }
 
     #[test]

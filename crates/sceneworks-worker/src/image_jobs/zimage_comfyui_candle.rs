@@ -5,7 +5,7 @@ use super::load_spec::prepare_manifest_text_encoder_with_file_pins;
 use super::prepare_cached_candle_base_floor;
 use super::resolve_seed;
 use super::routing::PreparedFileDispatch;
-use super::sampling::resolve_advanced_or_manifest_u32;
+use super::sampling::resolved_option_or_manifest_u32;
 use super::stream::drive_gen_items;
 use super::stream::start_cached_gen_stream_after_cold_admission;
 use super::stream::ColdLoadAdmission;
@@ -18,7 +18,6 @@ use super::WeightsSource;
 use crate::huggingface_snapshot_dir;
 use crate::ApiClient;
 use crate::JobSnapshot;
-use crate::JsonObject;
 use crate::Path;
 use crate::PathBuf;
 use crate::Settings;
@@ -148,12 +147,26 @@ pub(super) fn zimage_comfyui_available(request: &ImageRequest, settings: &Settin
     )
 }
 
-/// Resolve and pin the complete source bundle for a production dispatch. Unlike the boolean routing
-/// probe, the caller keeps this value alive across the async job preamble and moves it into the
-/// handler, so the lexical component entries cannot be re-selected after admission.
+/// Exercise the legacy source selector in tests; production dispatch uses the resolved route below.
+#[cfg(test)]
 pub(super) fn prepare_zimage_comfyui_sources(
     request: &ImageRequest,
     settings: &Settings,
+) -> WorkerResult<Option<ComfyuiZImagePaths>> {
+    prepare_zimage_comfyui_sources_with_preflight(request, settings, None)
+}
+
+pub(super) fn prepare_zimage_comfyui_sources_resolved(
+    execution: &super::conditioning::ResolvedImageExecution,
+    settings: &Settings,
+) -> WorkerResult<Option<ComfyuiZImagePaths>> {
+    prepare_zimage_comfyui_sources_with_preflight(execution, settings, Some(execution))
+}
+
+fn prepare_zimage_comfyui_sources_with_preflight(
+    request: &ImageRequest,
+    settings: &Settings,
+    execution: Option<&super::conditioning::ResolvedImageExecution>,
 ) -> WorkerResult<Option<ComfyuiZImagePaths>> {
     // A plan-backed entry (`importPlan.checkpointId`, epic 20398) belongs to the plan-driven
     // route; this bespoke lane never also claims it, so one entry has exactly one owner. Explicit
@@ -161,11 +174,19 @@ pub(super) fn prepare_zimage_comfyui_sources(
     if super::request_is_checkpoint_plan_backed(request) {
         return Ok(None);
     }
-    let descriptor = super::routing::imported_generate_request_supported(
-        request,
-        "z-image",
-        gen_core::ImportedModelSource::ComfyUiTree,
-    );
+    let descriptor = if let Some(execution) = execution {
+        super::routing::imported_generate_request_supported_resolved(
+            execution,
+            "z-image",
+            gen_core::ImportedModelSource::ComfyUiTree,
+        )
+    } else {
+        super::routing::imported_generate_request_supported(
+            request,
+            "z-image",
+            gen_core::ImportedModelSource::ComfyUiTree,
+        )
+    };
     if descriptor.as_ref().is_none_or(|descriptor| {
         super::krea_imported::imported_model_quant(request, descriptor, "ComfyUI Z-Image").is_err()
     }) {
@@ -236,28 +257,6 @@ fn resolve_plan_backed_zimage_comfyui_paths(
     }))
 }
 
-/// Flat telemetry recorded on candle ComfyUI Z-Image assets. No guidance — Z-Image-Turbo is distilled.
-fn zimage_comfyui_raw_settings(
-    request: &ImageRequest,
-    steps: u32,
-    adapter_count: usize,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert("mode".to_owned(), Value::String("text_to_image".to_owned()));
-    raw.insert(
-        "engine".to_owned(),
-        Value::String(ZIMAGE_COMFYUI_CANDLE_ENGINE.to_owned()),
-    );
-    raw.insert(
-        "externalComfyuiBase".to_owned(),
-        Value::String(request.model.clone()),
-    );
-    raw.insert("adapterCount".to_owned(), json!(adapter_count));
-    raw
-}
-
 /// A selected encoder replaces the legacy ComfyUI text-encoder component (the provider rejects dual
 /// sources); default/absence keeps the imported encoder byte-for-byte. All still-consumed File tokens
 /// and the contract receipt are finalized atomically on the spec used by admission and load.
@@ -325,6 +324,16 @@ pub(super) async fn generate_candle_zimage_comfyui_stream(
         sources: paths,
     } = dispatch;
     let request = &plan.request;
+    let checkpoint = super::stream::ImportedCheckpointPublisher::new(
+        &request.model_manifest_entry,
+        &paths.transformer,
+    );
+    request
+        .reject_active_pag("ComfyUI Z-Image")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_active_nag("ComfyUI Z-Image")
+        .map_err(WorkerError::InvalidPayload)?;
     let sampling_controls = super::sampling::explicit_sampling_request(request);
     let descriptor = crate::inference_runtime::imported_model_descriptor(
         "z-image",
@@ -339,15 +348,36 @@ pub(super) async fn generate_candle_zimage_comfyui_stream(
     let adapter_count = paths.adapters.specs.len();
     let spec =
         prepare_zimage_comfyui_load_spec_for_request(paths, request, settings, descriptor.id)?;
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "candle",
+        "bf16",
+        request.width,
+        request.height,
+        request.execution_batch(),
+        0,
+        overlay_bytes,
+        &request.mode,
+        exact_replay_pin.is_some(),
+    );
     // The tokenizer snapshot is structural; all weight files — the adapter pins included — are priced
     // from the finalized tokens on the spec, so the LoRA stack still counts toward the cold floor.
     let cold_admission =
-        prepare_cached_candle_base_floor(&request.model, "ComfyUI Z-Image", settings, &spec, &[])?;
+        prepare_cached_candle_base_floor(&request.model, "ComfyUI Z-Image", settings, &spec, &[])?
+            .with_minimum(cell_minimum)
+            .with_exact_replay(exact_replay_pin)
+            .with_warning_reporter(api, settings, &job.id);
 
     let (width, height) = (request.width, request.height);
     let steps =
-        resolve_advanced_or_manifest_u32(request, "steps", ZIMAGE_COMFYUI_DEFAULT_STEPS, 1..=50);
-    let raw_settings = zimage_comfyui_raw_settings(request, steps, adapter_count);
+        resolved_option_or_manifest_u32(request, "steps", ZIMAGE_COMFYUI_DEFAULT_STEPS, 1..=50);
+    let mut raw_settings =
+        super::sampling::comfyui_raw_settings(request, steps, ZIMAGE_COMFYUI_CANDLE_ENGINE);
+    raw_settings.insert("adapterCount".to_owned(), json!(adapter_count));
     let conditioning =
         super::conditioning::resolve_img2img_init_generic(request, settings, project_path)?
             .map(|(image, strength)| Conditioning::Reference {
@@ -384,9 +414,9 @@ pub(super) async fn generate_candle_zimage_comfyui_stream(
         ),
         move |model, tx, cancel| {
             drive_gen_items(
-                tx,
+                tx.clone(),
                 work,
-                move |_index, (seed, prompt, conditioning), preview, on_progress| {
+                move |index, (seed, prompt, conditioning), preview, on_progress| {
                     if cancel.is_cancelled() {
                         return Ok(None);
                     }
@@ -402,20 +432,40 @@ pub(super) async fn generate_candle_zimage_comfyui_stream(
                         cancel: cancel.clone(),
                         ..sampling_controls.clone()
                     };
-                    let output = match model.generate(&request, &mut *on_progress) {
-                        Ok(output) => output,
-                        Err(_) if cancel.is_cancelled() => return Ok(None),
-                        Err(error) => {
-                            return Err(WorkerError::Engine(format!(
-                                "ComfyUI Z-Image generation failed: {error}"
-                            )));
-                        }
-                    };
-                    match output {
-                        GenerationOutput::Images(mut images) => {
+                    let completed =
+                        match model.generate_with_execution_report(&request, &mut *on_progress) {
+                            Ok(completed) => completed,
+                            // A poisoned process keeps its fatal class even when cancellation raced it.
+                            Err(error @ gen_core::Error::ProcessPoisoned(_)) => {
+                                return Err(super::render::generation_error(
+                                    "ComfyUI Z-Image generation failed",
+                                    error,
+                                ));
+                            }
+                            Err(_) if cancel.is_cancelled() => return Ok(None),
+                            Err(error) => {
+                                return Err(crate::generation_error(
+                                    "ComfyUI Z-Image generation failed",
+                                    error,
+                                ));
+                            }
+                        };
+                    match completed.generation.output {
+                        Some(GenerationOutput::Images(mut images)) if images.len() == 1 => {
                             let image = images.pop().ok_or_else(|| {
                                 WorkerError::Engine("ComfyUI Z-Image produced no image".to_owned())
                             })?;
+                            let mut facts = crate::JsonObject::new();
+                            facts.insert(
+                                "workerExecutionReport".into(),
+                                serde_json::to_value(completed.execution)
+                                    .map_err(WorkerError::Json)?,
+                            );
+                            let _ = tx.blocking_send(super::stream::GenEvent::ImageFacts {
+                                index,
+                                facts,
+                            });
+                            checkpoint.publish(&tx, model);
                             Ok(Some((seed, image.width, image.height, image.pixels)))
                         }
                         _ => Err(WorkerError::Engine(

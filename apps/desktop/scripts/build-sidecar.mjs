@@ -18,10 +18,12 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import os from "node:os";
 import {
+  findMacMetallib,
   sidecarBuildPlan,
-  stageNonMacResourcePlaceholders,
+  stageFfmpegPlaceholder,
 } from "./build-sidecar-platform.mjs";
 import { verifyReleaseSidecar } from "../../../scripts/release-sidecar-artifact.mjs";
+import { candleFlashSourceSha256, fetchPrebuilt } from "../../../scripts/fetch-flash-prebuilt.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const desktopDir = resolve(scriptDir, ".."); // apps/desktop
@@ -51,30 +53,6 @@ function run(cmd, args, extraEnv = {}) {
     return;
   }
   execFileSync(cmd, args, opts);
-}
-
-// Locate the mlx.metallib produced by the api build's pmetal-mlx-sys compile
-// (sc-10349). Prefer the build tree — the exact, freshly-built artifact matching
-// the api binary we just staged. There can be several pmetal-mlx-sys-<hash> build
-// dirs (feature/profile variants), so pick the newest that actually holds the file.
-// Fall back to ~/.cache/pmetal/lib/mlx.metallib, which mlx-sys build.rs refreshes
-// (newest-wins) after every build. Returns null if neither exists (caller errors).
-function findBuiltMetallib() {
-  const buildRoot = join(repoRoot, "target", "release", "build");
-  const candidates = [];
-  if (existsSync(buildRoot)) {
-    for (const entry of readdirSync(buildRoot)) {
-      if (!entry.startsWith("pmetal-mlx-sys-")) continue;
-      const lib = join(buildRoot, entry, "out", "build", "lib", "mlx.metallib");
-      if (existsSync(lib)) candidates.push([lib, statSync(lib).mtimeMs]);
-    }
-  }
-  if (candidates.length) {
-    candidates.sort((a, b) => b[1] - a[1]);
-    return candidates[0][0];
-  }
-  const cached = join(os.homedir(), ".cache", "pmetal", "lib", "mlx.metallib");
-  return existsSync(cached) ? cached : null;
 }
 
 // Packaging-time regression guard for the quant/moe kernel fatbin (sc-7544 / sc-13510).
@@ -192,25 +170,10 @@ function codesignForNotarization(file) {
   console.log(`build-sidecar: codesigned ${file} for notarization`);
 }
 
-// Build the web bundle + API binary with the embedded UI (single source of
-// truth for the embedded build). Empty VITE_API_BASE_URL makes the embedded UI
-// talk to its own origin (the API serves it), so it works on the dynamic port
-// with no CORS.
-//
-// Candle (Windows/Linux CUDA) backend — the DEFAULT for the Windows desktop
-// (sc-5559 / sc-5563) and required for Linux (sc-10374): compile the sidecar with
-// `--features embed-web,backend-candle` so the desktop's Rust worker runs candle.
-// Off-Mac is CUDA-only (product decision: no CPU/AMD, and the Python torch worker
-// was retired in Phase 7), so a plain Windows/Linux build is a GPU-less shell with
-// no inference backend at all — never what we ship.
-// Building it therefore REQUIRES a compatible CUDA toolkit. Windows additionally
-// requires CUDA Toolkit 12.9 + VS2022 BuildTools MSVC 14.44 on PATH (run from its
-// vcvars64 — CUDA 12.9 rejects VS2026's 14.51). Opt OUT on Windows with
-// SCENEWORKS_DESKTOP_CANDLE=0 only for a deliberately GPU-less compile/packaging
-// check on a box without the CUDA toolkit (e.g. a fast windows-latest CI lane).
-// Linux always builds candle through the toolchain proven by
-// .github/workflows/server-candle-linux.yml. macOS is unaffected — it bakes MLX
-// into the api binary and never builds candle.
+// The API embeds the UI and runs without CUDA. On Windows and Linux the same
+// source also builds a CUDA worker, staged separately so its loader dependencies
+// apply only when the desktop starts the GPU probe or worker supervisor. macOS
+// reuses the MLX-capable API executable for its GPU processes.
 const buildPlan = sidecarBuildPlan(process.platform, process.env);
 const prebuiltRoot = process.env.SCENEWORKS_RELEASE_SIDECAR_ROOT;
 let prebuiltBinary;
@@ -221,6 +184,12 @@ if (prebuiltRoot) {
   prebuiltBinary = await verifyReleaseSidecar(process.platform === "win32" ? "windows" : "linux", prebuiltRoot);
   console.log(`build-sidecar: verified prebuilt CUDA binary ${prebuiltBinary}`);
 } else if (buildPlan.candle) {
+  if (!process.env.CANDLE_FLASH_ATTN_PREBUILT_DIR) {
+    const sourceSha256 = await candleFlashSourceSha256();
+    const cacheRoot = process.env.CANDLE_FLASH_ATTN_PREBUILT_CACHE || join(os.homedir(), ".cache", "sceneworks", "flash-attn");
+    const prebuilt = await fetchPrebuilt({ sourceSha256, target: triple, cacheRoot });
+    if (prebuilt) process.env.CANDLE_FLASH_ATTN_PREBUILT_DIR = prebuilt;
+  }
   // CUDA_COMPUTE_CAP=80 builds `compute_80` PTX the driver JITs forward to sm_120
   // (Blackwell) — one binary covers Ampere→Blackwell (per sc-3676). That claim holds
   // for candle-kernels' dense build_ptx() kernels only: the GGUF quant/moe kernels are
@@ -269,61 +238,45 @@ if (prebuiltRoot) {
     });
   }
   verifyCandleQuantFatbin(buildPlan.computeCap);
-} else {
-  run(npmCmd, ["run", buildPlan.npmScript], buildPlan.env);
 }
 
-const src = prebuiltBinary ?? join(repoRoot, "target", "release", `sceneworks-rust-api${exe}`);
+const builtBinary = join(repoRoot, "target", "release", `sceneworks-rust-api${exe}`);
 const outDir = join(desktopDir, "binaries");
 mkdirSync(outDir, { recursive: true });
-const dest = join(outDir, `sceneworks-api-${triple}${exe}`);
-copyFileSync(src, dest);
-if (!exe) {
-  chmodSync(dest, 0o755);
-}
-console.log(`build-sidecar: staged ${dest}`);
 
-// The Rust DWPose detector (sc-3487) dlopens onnxruntime at runtime via
-// ORT_DYLIB_PATH (set in setup.rs), bundled as a Tauri resource
-// (tauri.conf.json `resources` -> `onnxruntime/**/*`) so a packaged, Python-free
-// Mac can still detect poses. The `onnxruntime` dir must exist on EVERY platform —
-// Tauri errors on a resource glob that matches no files. Only macOS stages the
-// real CoreML dylib (pose detection on the Rust worker is macOS-only); other
-// platforms ship a placeholder so the glob matches and the build succeeds.
-//
-// Windows note: the CUDA-enabled onnxruntime-gpu DLLs are NO LONGER bundled here.
-// Together with the CUDA runtime + cuDNN they exceed NSIS's ~2 GB datablock limit
-// (`makensis` "mmapping datablock" error), so the Windows candle build downloads them
-// on first run into %APPDATA%\SceneWorks\gpu-runtime instead (apps/desktop/src/
-// cuda_provision.rs), pointed at by setup.rs. Windows therefore ships only the
-// placeholder below — the glob still matches and the install stays small.
+function stageSidecar(source, name) {
+  const destination = join(outDir, `${name}-${triple}${exe}`);
+  copyFileSync(source, destination);
+  if (!exe) chmodSync(destination, 0o755);
+  console.log(`build-sidecar: staged ${destination}`);
+}
+
+// Cargo writes both feature variants to the same output path. Preserve the
+// CUDA variant before building the portable API from this exact checkout.
+if (buildPlan.candle) {
+  stageSidecar(prebuiltBinary ?? builtBinary, "sceneworks-api-candle");
+}
+run(npmCmd, ["run", "api:build:embedded"], { VITE_API_BASE_URL: "" });
+stageSidecar(builtBinary, "sceneworks-api");
+if (process.platform === "win32" && !buildPlan.candle) {
+  // GPU-less development packaging still needs both Tauri sidecar entries.
+  // This build explicitly refuses the CUDA probe.
+  stageSidecar(builtBinary, "sceneworks-api-candle");
+}
+
+// Ship a CPU-capable ORT with the portable API. On macOS the same library
+// also supplies CoreML. Candle processes keep their provisioned GPU runtime.
 const ortDir = join(desktopDir, "onnxruntime");
 const ffmpegDir = join(desktopDir, "ffmpeg");
-mkdirSync(ortDir, { recursive: true });
+const ortPython = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
+run(ortPython, ["apps/desktop/scripts/stage-onnxruntime.py", triple, ortDir]);
 if (triple.includes("apple-darwin")) {
-  const dylibDest = join(ortDir, "libonnxruntime.dylib");
-  const py = process.env.PYTHON || "python3";
-  run(py, ["apps/desktop/scripts/stage-onnxruntime.py", dylibDest]);
-  console.log(`build-sidecar: staged ${dylibDest}`);
-  codesignForNotarization(dylibDest);
-  // onnxruntime is MIT — ship its license text + notice next to the dylib so the
-  // MIT "include the copyright + permission notice" requirement is satisfied at
-  // the distribution level (mirrors the ffmpeg GPLv3 §6 staging below). Source of
-  // truth: apps/desktop/licenses/onnxruntime/ (tracked); also surfaced in the
-  // in-app About → Licenses screen (sc-3778).
-  for (const name of ["LICENSE", "NOTICE.txt"]) {
-    copyFileSync(
-      join(desktopDir, "licenses", "onnxruntime", name),
-      join(ortDir, name),
-    );
-  }
-  console.log(`build-sidecar: staged onnxruntime MIT license + notice`);
+  codesignForNotarization(join(ortDir, "libonnxruntime.dylib"));
 } else {
-  stageNonMacResourcePlaceholders(process.platform, {
-    onnxruntimeDir: ortDir,
-    ffmpegDir,
-  });
-  console.log(`build-sidecar: ${ortDir} placeholder (no bundled onnxruntime)`);
+  stageFfmpegPlaceholder(process.platform, ffmpegDir);
+}
+for (const name of ["LICENSE", "NOTICE.txt"]) {
+  copyFileSync(join(desktopDir, "licenses", "onnxruntime", name), join(ortDir, name));
 }
 
 // The Rust worker shells out to ffmpeg (frame sampling, frame extract, timeline
@@ -373,7 +326,11 @@ if (triple.includes("apple-darwin")) {
 const mlxDir = join(desktopDir, "mlx");
 mkdirSync(mlxDir, { recursive: true });
 if (triple.includes("apple-darwin")) {
-  const metallibSrc = findBuiltMetallib();
+  const metallibSrc = findMacMetallib({
+    exactPath: process.env.PMETAL_METALLIB_PATH,
+    buildRoot: join(repoRoot, "target", "release", "build"), // dev-host: allow-path existing source-build fallback
+    legacyPath: join(os.homedir(), ".cache", "pmetal", "lib", "mlx.metallib"), // dev-host: allow-path existing source-build fallback
+  });
   if (!metallibSrc) {
     console.error(
       "build-sidecar: could not locate mlx.metallib under " +

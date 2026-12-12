@@ -13,6 +13,15 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+#[path = "sensenova_product_acceptance.rs"]
+mod sensenova_product;
+
+#[path = "qwen4_describer_acceptance.rs"]
+mod qwen4_describer;
+
+#[path = "ltx_catalog_training_acceptance.rs"]
+mod ltx_catalog_training;
+
 type Result<T> = std::result::Result<T, String>;
 fn require(ok: bool, message: impl Into<String>) -> Result<()> {
     if ok {
@@ -44,8 +53,15 @@ fn save(root: &Path, name: &str, value: &Value) -> Result<()> {
     .map_err(|e| e.to_string())
 }
 
+struct CancelOnPost {
+    route: String,
+    message: Option<&'static str>,
+    cancel_url: String,
+}
+
 #[derive(Clone, Default)]
 struct HttpLedger {
+    cancel_after_post: Arc<Mutex<Option<CancelOnPost>>>,
     sequence: Arc<AtomicU64>,
     rows: Arc<Mutex<Vec<Value>>>,
 }
@@ -63,7 +79,7 @@ async fn record_http(
     let bytes = to_bytes(body, 16 * 1024 * 1024)
         .await
         .expect("bounded owned request");
-    let request_value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let mut request_value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     let response = next
         .run(axum::extract::Request::from_parts(
             parts,
@@ -74,8 +90,48 @@ async fn record_http(
     let output = to_bytes(body, 32 * 1024 * 1024)
         .await
         .expect("bounded owned response");
-    let response_value: Value = serde_json::from_slice(&output).unwrap_or(Value::Null);
+    let mut response_value: Value = serde_json::from_slice(&output).unwrap_or(Value::Null);
+    // The controller uploads these summaries. The API and worker still receive the original bytes.
+    if let Some(request) = request_value.as_object_mut() {
+        request.remove("portableProofKey");
+        request.remove("capability");
+        request.remove("executionClaimCapability");
+        request.remove("attemptToken");
+    }
+    if let Some(response) = response_value.as_object_mut() {
+        response.remove("executionClaimCapability");
+        response.remove("attemptToken");
+    }
     ledger.rows.lock().expect("HTTP ledger").push(json!({"sequence":sequence,"receivedUnixMs":received,"completedUnixMs":now(),"method":method,"route":route,"request":request_value,"requestBodySha256":sha(&bytes),"response":response_value,"responseBodySha256":sha(&output),"httpStatus":parts.status.as_u16()}));
+    // Issue the user cancel after the selected worker POST commits and before its handler continues.
+    let cancel_url = {
+        let mut pending = ledger.cancel_after_post.lock().unwrap();
+        if method == "POST"
+            && parts.status.is_success()
+            && pending.as_ref().is_some_and(|trigger| {
+                trigger.route == route
+                    && trigger
+                        .message
+                        .is_none_or(|message| request_value["message"] == message)
+            })
+        {
+            pending.take().map(|trigger| trigger.cancel_url)
+        } else {
+            None
+        }
+    };
+    if let Some(url) = cancel_url {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(url)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+    }
     axum::response::Response::from_parts(parts, Body::from(output))
 }
 struct Api {
@@ -95,7 +151,7 @@ impl Api {
             .json(&body)
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| format!("{method} {route}: {error:?}"))?;
         let status = response.status();
         let value: Value = response.json().await.map_err(|e| e.to_string())?;
         require(
@@ -749,6 +805,131 @@ async fn output_evidence(
         Ok(json!({"file":name,"sha256":sha(&bytes),"bytes":bytes.len(),"rms":rms,"asset":asset}))
     }
 }
+/// The tiered describer (Qwen4 or Gemma 4) and tier named by `case`, if this case runs the
+/// fresh-hub tiered-describer acceptance (SW-F394 / SW-F397 AT5).
+fn tiered_describer_case(
+    case: &str,
+) -> Option<(
+    &'static sceneworks_core::dataset_batch_describe::TieredDescriber,
+    &str,
+)> {
+    use sceneworks_core::dataset_batch_describe::{
+        GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER,
+    };
+    if case == "qwen4_video_motion" {
+        None
+    } else if let Some(tier) = case.strip_prefix("qwen4_") {
+        Some((&QWEN4_35B_A3B_DESCRIBER, tier))
+    } else if let Some(tier) = case.strip_prefix("gemma4_31b_") {
+        Some((&GEMMA4_31B_DESCRIBER, tier))
+    } else if let Some(tier) = case.strip_prefix("gemma4_26b_a4b_") {
+        Some((&GEMMA4_26B_A4B_DESCRIBER, tier))
+    } else {
+        None
+    }
+}
+/// The model whose frozen snapshot a case reads from the runner's hub, if any. SenseNova checks its
+/// own selected tier, and Qwen4 / Gemma 4 install their tier into an empty hub after this point.
+fn frozen_weights_model(case: &str) -> Option<&'static str> {
+    if case.starts_with("sensenova_")
+        || tiered_describer_case(case).is_some()
+        || case == "qwen4_video_motion"
+        || case == ltx_catalog_training::CASE
+    {
+        None
+    } else if case == "audio" {
+        Some("chatterbox_tts")
+    } else {
+        Some("moss_image_sft")
+    }
+}
+/// `run`'s pre-worker inventory of that snapshot; `None` when the case reads none.
+fn frozen_weights(case: &str, settings: &Settings) -> Result<Option<Value>> {
+    frozen_weights_model(case)
+        .map(|model| snapshot_inventory(settings, model))
+        .transpose()
+}
+async fn serve_acceptance_app(
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+    stopped: tokio::sync::oneshot::Receiver<()>,
+) -> std::io::Result<()> {
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = stopped.await;
+    })
+    .await
+}
+
+async fn require_fixture_scan(
+    api: &Api,
+    state: &crate::AppState,
+    catalog_route: &str,
+    root: &Path,
+    expected_files: u64,
+) -> Result<()> {
+    let idle = tokio::time::timeout(
+        Duration::from_secs(120),
+        state.catalog_scan_supervisor.wait_for_idle(),
+    )
+    .await;
+    let status = api
+        .json("GET", &format!("{catalog_route}/status"), Value::Null)
+        .await?;
+    save(root, "catalog-scan.json", &status)?;
+    require(
+        idle.is_ok(),
+        format!(
+            "Local catalog scan timed out. Last status: {}",
+            status["processing"]
+        ),
+    )?;
+    require_local_scan_success(&status, expected_files)
+}
+
+#[tokio::test]
+async fn acceptance_listener_allows_a_real_loopback_catalog_source() {
+    let scratch = tempfile::tempdir().unwrap();
+    let settings = test_settings(&scratch);
+    let source = scratch.path().join("local-videos");
+    std::fs::create_dir(&source).unwrap();
+    let catalog_path = settings.data_dir.join("catalog");
+    let (app, state) = create_app_with_state(settings).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(serve_acceptance_app(listener, app, stopped));
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap()
+        .post(format!("http://{address}/api/v1/catalogs"))
+        .json(&json!({"name":"Loopback catalog","path":catalog_path,
+            "sourceConfig":{"kind":"local_videos","paths":[source],"options":{}}}))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let body: Value = response.json().await.unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        state.catalog_scan_supervisor.wait_for_idle(),
+    )
+    .await
+    .unwrap();
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(
+        body["id"].as_str().is_some_and(|id| !id.is_empty()),
+        "{body}"
+    );
+}
+
 async fn run(case: &str) {
     assert_eq!(
         std::env::var("LOAD_PROGRESS_CASE").as_deref(),
@@ -758,11 +939,43 @@ async fn run(case: &str) {
     assert_eq!(std::env::var("HF_HUB_OFFLINE").as_deref(), Ok("1"));
     assert_eq!(std::env::var("TRANSFORMERS_OFFLINE").as_deref(), Ok("1"));
     #[cfg(target_os = "macos")]
-    assert_eq!(
-        std::env::var("LOAD_PROGRESS_MAC_GO").as_deref(),
-        Ok("true"),
-        "Michael's explicit GPU go required"
-    );
+    if case.starts_with("sensenova_") {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("self-hosted")
+        );
+        let runner = if std::env::var("LOAD_PROGRESS_MAC_GO").as_deref() == Ok("true") {
+            "nax-macos"
+        } else {
+            "nax-macos-2"
+        };
+        assert_eq!(std::env::var("RUNNER_NAME").as_deref(), Ok(runner));
+    } else if case == ltx_catalog_training::CASE {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("self-hosted")
+        );
+        assert_eq!(std::env::var("RUNNER_NAME").as_deref(), Ok("nax-macos-2"));
+    } else if tiered_describer_case(case).is_some() {
+        // The cv-validation Actions runner; never the dev Mac, whose GPU is not a CI resource.
+        // The setup-only stop point executes no model and downloads no weight, so it may run anywhere.
+        if !qwen4_describer::setup_only() {
+            assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+            assert_eq!(
+                std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+                Ok("self-hosted")
+            );
+            assert_ne!(std::env::var("RUNNER_NAME").as_deref(), Ok("nax-macos"));
+        }
+    } else {
+        assert_eq!(
+            std::env::var("LOAD_PROGRESS_MAC_GO").as_deref(),
+            Ok("true"),
+            "Michael's explicit GPU go required"
+        );
+    }
     let provenance: Value = serde_json::from_str(include_str!(
         "../../../../config/inference-third-party-source.json"
     ))
@@ -790,8 +1003,50 @@ async fn run(case: &str) {
     let mut settings = test_settings(&temp);
     let state = temp.keep();
     settings.host_os = std::env::consts::OS.into();
-    super::moss_training_acceptance::seed_acceptance_manifests(&settings).unwrap();
-    let app = create_app(settings.clone()).unwrap();
+    seed_acceptance_manifests(&settings).unwrap();
+    // SW-F394 / SW-F397 AT5: Qwen4 / Gemma 4 install writes into an empty run-owned hub, removed
+    // afterwards.
+    let tiered_describer = tiered_describer_case(case);
+    let describer_for_metadata = tiered_describer
+        .map(|(describer, _)| describer)
+        .or_else(|| {
+            (case == "qwen4_video_motion")
+                .then_some(&sceneworks_core::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER)
+        });
+    let qwen4_hub = describer_for_metadata.map(|_| fresh_qwen4_hub(&settings));
+    let mut qwen4_app = None;
+    let mut ltx_app = None;
+    let app = if case == ltx_catalog_training::CASE {
+        let ledger = ltx_catalog_training::publisher_metadata(&root)
+            .await
+            .unwrap();
+        let (app, state) = create_app_with_state(settings.clone()).unwrap();
+        let requests = qwen4_describer::configure_metadata(&state, ledger);
+        ltx_app = Some((state, requests));
+        app
+    } else if case.starts_with("sensenova_") {
+        let tier = case.split('_').nth(1).unwrap();
+        let ledger = sensenova_product::publisher_metadata(tier, &root)
+            .await
+            .unwrap();
+        let (app, state) = create_app_with_state(settings.clone()).unwrap();
+        sensenova_product::configure_metadata(&state, ledger);
+        app
+    } else if let Some(describer) = describer_for_metadata {
+        // Every row this platform may install is served from real metadata before the app exists.
+        let os = std::env::consts::OS;
+        let ledger = qwen4_describer::publisher_metadata(&root, os, describer)
+            .await
+            .unwrap();
+        receipt["rowsServed"] =
+            json!({ os: qwen4_describer::check_rows_served(&ledger, os, describer).unwrap() });
+        let (app, state) = create_app_with_state(settings.clone()).unwrap();
+        let requests = qwen4_describer::configure_metadata(&state, ledger);
+        qwen4_app = Some((state, requests));
+        app
+    } else {
+        create_app(settings.clone()).unwrap()
+    };
     let tap = ledger.clone();
     let app = app.layer(axum::middleware::from_fn(move |request, next| {
         record_http(tap.clone(), request, next)
@@ -799,28 +1054,27 @@ async fn run(case: &str) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let (stop, stopped) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(async move {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await
-    });
+    let server = tokio::spawn(serve_acceptance_app(listener, app, stopped));
     let api = Api {
         client: reqwest::Client::builder()
             .no_proxy()
-            .timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(
+                if ltx_app.is_some() || qwen4_hub.is_some() || case.starts_with("sensenova_") {
+                    // The LTX submission verifies cold model files through portable admission.
+                    // Give the API time to return its own verification result.
+                    900
+                } else {
+                    30
+                },
+            ))
             .build()
             .unwrap(),
         url: url.clone(),
     };
     let outcome = std::panic::AssertUnwindSafe(async {
-        let model = if case == "audio" {
-            "chatterbox_tts"
-        } else {
-            "moss_image_sft"
-        };
-        receipt["weights"] = snapshot_inventory(&settings, model)?;
+        if let Some(weights) = frozen_weights(case, &settings)? {
+            receipt["weights"] = weights;
+        }
         receipt["statePath"] = json!(state);
         let gpu = if cfg!(target_os = "macos") {
             "mlx".to_owned()
@@ -841,6 +1095,59 @@ async fn run(case: &str) {
             )
             .await?;
         let project = field(&project, "id")?;
+        if let Some((state, _)) = &ltx_app {
+            return ltx_catalog_training::exercise(
+                &api,
+                state,
+                &worker,
+                &ledger,
+                &root,
+                project,
+                &mut receipt,
+            )
+            .await;
+        }
+        if let Some(tier) = case.strip_prefix("sensenova_") {
+            let tier = tier.strip_suffix("_product").unwrap_or(tier);
+            return sensenova_product::exercise(
+                &api,
+                &worker,
+                &ledger,
+                &root,
+                project,
+                tier,
+                &mut receipt,
+            )
+            .await;
+        }
+        if let (Some((_, hub)), Some((state, _))) = (qwen4_hub.as_ref(), qwen4_app.as_ref()) {
+            if case == "qwen4_video_motion" {
+                return qwen4_describer::exercise_video_motion(
+                    &api,
+                    state,
+                    &worker,
+                    &root,
+                    hub,
+                    &mut receipt,
+                )
+                .await;
+            }
+            if let Some((describer, tier)) = tiered_describer {
+                return qwen4_describer::exercise(
+                    &api,
+                    state,
+                    &worker,
+                    &ledger,
+                    &root,
+                    project,
+                    describer,
+                    tier,
+                    hub,
+                    &mut receipt,
+                )
+                .await;
+            }
+        }
         let submitted = submit(&api, &root, project, case).await?;
         receipt["submittedJob"] = submitted.clone();
         save(&root, "receipt.json", &receipt)?;
@@ -855,7 +1162,15 @@ async fn run(case: &str) {
         require(claimed["job"]["id"] == id, "claim selected another job")?;
         let job = serde_json::from_value(claimed["job"].clone()).map_err(|e| e.to_string())?;
         // Await normal dispatcher teardown even on failure. No timeout drops a live native task.
-        native::run_acceptance_utility_job(&worker, job).await;
+        native::run_acceptance_utility_job_with_attempt(
+            &worker,
+            job,
+            claimed["executionClaimCapability"]
+                .as_str()
+                .map(str::to_owned),
+            Some(crate::tests::support::extract_attempt_claim(&claimed)),
+        )
+        .await;
         let completed = api
             .json("GET", &format!("/api/v1/jobs/{id}"), Value::Null)
             .await?;
@@ -898,9 +1213,131 @@ async fn run(case: &str) {
     });
     receipt["failure"] = json!(failure);
     receipt["serverJoined"] = json!(matches!(joined, Ok(Ok(()))));
+    if let Some((_, requests)) = &qwen4_app {
+        receipt["metadataRequests"] = json!(requests.lock().unwrap().clone());
+    }
+    if let Some((_, requests)) = &ltx_app {
+        receipt["metadataRequests"] = json!(requests.lock().unwrap().clone());
+    }
+    if let Some((guard, hub)) = qwen4_hub {
+        drop(guard);
+        receipt["freshHubRemoved"] = json!(std::fs::remove_dir_all(hub).is_ok());
+    }
     receipt["finishedUnixMs"] = json!(now());
     save(&root, "receipt.json", &receipt).unwrap();
     assert_eq!(receipt["status"], "passed", "{}", receipt["failure"]);
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SW-7189 dedicated SenseNova real-weight product acceptance"]
+async fn sensenova() {
+    let case = std::env::var("LOAD_PROGRESS_CASE").unwrap();
+    assert!(matches!(
+        case.as_str(),
+        "sensenova_q4" | "sensenova_q8" | "sensenova_bf16" | "sensenova_bf16_product"
+    ));
+    #[cfg(target_os = "windows")]
+    assert!(
+        std::env::var("SW_CI_CUDA_EXECUTION_ACTIVE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|pid| pid > 0),
+        "physical GPU1 execution supervisor required"
+    );
+    run(&case).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SW-F394 AT5 dedicated Qwen4 describer real-weight app acceptance"]
+async fn qwen4() {
+    let case = std::env::var("LOAD_PROGRESS_CASE").unwrap();
+    assert!(matches!(
+        case.as_str(),
+        "qwen4_q4" | "qwen4_q8" | "qwen4_bf16"
+    ));
+    #[cfg(target_os = "windows")]
+    assert!(
+        std::env::var("SW_CI_CUDA_EXECUTION_ACTIVE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|pid| pid > 0),
+        "physical GPU1 execution supervisor required"
+    );
+    run(&case).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SW-F397 AT5 dedicated Gemma 4 31B describer real-weight app acceptance"]
+async fn gemma4_31b() {
+    let case = std::env::var("LOAD_PROGRESS_CASE").unwrap();
+    assert!(matches!(
+        case.as_str(),
+        "gemma4_31b_q4" | "gemma4_31b_q8" | "gemma4_31b_bf16"
+    ));
+    #[cfg(target_os = "windows")]
+    assert!(
+        std::env::var("SW_CI_CUDA_EXECUTION_ACTIVE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|pid| pid > 0),
+        "physical GPU1 execution supervisor required"
+    );
+    run(&case).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SW-F397 AT5 dedicated Gemma 4 26B-A4B describer real-weight app acceptance"]
+async fn gemma4_26b_a4b() {
+    let case = std::env::var("LOAD_PROGRESS_CASE").unwrap();
+    assert!(matches!(
+        case.as_str(),
+        "gemma4_26b_a4b_q4" | "gemma4_26b_a4b_q8" | "gemma4_26b_a4b_bf16"
+    ));
+    #[cfg(target_os = "windows")]
+    assert!(
+        std::env::var("SW_CI_CUDA_EXECUTION_ACTIVE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|pid| pid > 0),
+        "physical GPU1 execution supervisor required"
+    );
+    run(&case).await;
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SW-7456 dedicated real-weight CUDA motion caption acceptance"]
+async fn qwen4_video_motion() {
+    assert_eq!(std::env::consts::OS, "windows", "Windows CUDA required");
+    assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+    assert_eq!(
+        std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+        Ok("self-hosted")
+    );
+    assert!(
+        std::env::var("SW_CI_CUDA_EXECUTION_ACTIVE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .is_some_and(|pid| pid > 0),
+        "physical GPU1 execution supervisor required"
+    );
+    run("qwen4_video_motion").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "SW-7458 dedicated real-weight catalog preparation and LTX-2.5 training"]
+async fn ltx25_catalog_training() {
+    assert!(matches!(std::env::consts::OS, "macos" | "windows"));
+    #[cfg(target_os = "windows")]
+    {
+        assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("RUNNER_ENVIRONMENT").as_deref(),
+            Ok("self-hosted")
+        );
+        assert!(
+            std::env::var("SW_CI_CUDA_EXECUTION_ACTIVE")
+                .ok()
+                .and_then(|value| value.parse::<u32>().ok())
+                .is_some_and(|pid| pid > 0),
+            "physical GPU1 execution supervisor required"
+        );
+    }
+    run(ltx_catalog_training::CASE).await;
 }
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1307,4 +1744,35 @@ fn training_export_collector_accepts_normal_completion_and_requires_the_actual_e
     assert!(training_export_evidence(&completed).is_err());
     std::fs::remove_file(&output).unwrap();
     assert!(training_export_evidence(&completed).is_err());
+}
+/// `run` prepares a Qwen4 case exactly as here: seeded manifests, then the empty run-owned hub. Its
+/// pre-worker step must read no frozen snapshot, or every dispatch fails before the install.
+#[test]
+fn a_qwen4_case_reads_no_frozen_snapshot_from_its_empty_hub() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temp);
+    seed_acceptance_manifests(&settings).unwrap();
+    let (guard, hub) = fresh_qwen4_hub(&settings);
+    for case in [
+        "qwen4_q4",
+        "qwen4_q8",
+        "qwen4_bf16",
+        "gemma4_31b_q4",
+        "gemma4_31b_q8",
+        "gemma4_31b_bf16",
+        "gemma4_26b_a4b_q4",
+        "gemma4_26b_a4b_q8",
+        "gemma4_26b_a4b_bf16",
+        "qwen4_video_motion",
+    ] {
+        assert_eq!(frozen_weights_model(case), None);
+        assert_eq!(frozen_weights(case, &settings).unwrap(), None, "{case}");
+    }
+    // The same hub really is empty for the cases that do read a frozen snapshot.
+    assert_eq!(frozen_weights_model("image_mlx"), Some("moss_image_sft"));
+    assert_eq!(frozen_weights_model("audio"), Some("chatterbox_tts"));
+    assert_eq!(frozen_weights_model("sensenova_q4"), None);
+    assert!(frozen_weights("image_mlx", &settings).is_err());
+    drop(guard);
+    std::fs::remove_dir_all(hub).unwrap();
 }

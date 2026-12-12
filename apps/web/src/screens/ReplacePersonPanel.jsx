@@ -1,13 +1,19 @@
 import { useMediaTicket } from "../hooks/useMediaTicket.js";
+import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { projectFileUrl } from "../api/media.js";
 import { VideoSourcePickerField } from "../components/AssetPicker.jsx";
 import { AssetMedia } from "../components/assetMedia.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
 import { StudioUpdateBadge, StudioUpdateNotice, updateOptionLabel } from "../components/StudioUpdateNotice.jsx";
 // sc-20262: whether the selected replacement engine actually consumes `replacementMode`. Defined
 // in the validation module rather than here so this panel and `VideoStudio.jsx` (which stops SENDING
 // the value) read one predicate, and so it sits inside the capability-matrix fingerprint.
 import { replacementModeApplies } from "../videoStudioValidation.js";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { VIDEO_OPTION_REGISTRY } from "../optionPanels/videoSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
 
 const MASK_STATE_COPY = {
   active: "Per-frame segmentation masks generated for tracked frames.",
@@ -483,16 +489,27 @@ export function ReplacePersonPanel({
   const selectedTrackSourceClip = selectedTrack
     ? videoAssets.find((asset) => asset.id === selectedTrack.sourceAssetId) ?? null
     : null;
+  const detectionFeedback = usePortableFeedback(
+    "personDetect", { sourceAssetId: sourceClipAssetId }, null, Boolean(sourceClipAssetId),
+  );
+  const trackingFeedback = usePortableFeedback(
+    "personTrack", { sourceAssetId: sourceClipAssetId, representativeFrameAssetId: representativeFrame?.id,
+      detection: selectedDetection, trackName }, null,
+    Boolean(sourceClipAssetId && representativeFrame && selectedDetection),
+  );
+  const detectionRefusal = detectionFeedback?.state === "invalid" ? detectionFeedback.refusal : null;
+  const trackingRefusal = trackingFeedback?.state === "invalid" ? trackingFeedback.refusal : null;
 
   function analyzeSource() {
-    if (!sourceClipAssetId) {
+    if (!sourceClipAssetId || !detectReady || portableFeedbackBlocks(detectionFeedback)) {
       return;
     }
     createPersonDetectionJob({ sourceAssetId: sourceClipAssetId }, { navigateToQueue: false });
   }
 
   function createTrack() {
-    if (!sourceClipAssetId || !representativeFrame || !selectedDetection) {
+    if (!sourceClipAssetId || !representativeFrame || !selectedDetection
+      || !trackReady || portableFeedbackBlocks(trackingFeedback)) {
       return;
     }
     createPersonTrackJob(
@@ -529,15 +546,18 @@ export function ReplacePersonPanel({
         <div className="guidance-strip warning" role="status">
           <strong>Not ready</strong>
           <span>{readinessNotice}</span>
+          <HelpLink anchor="replace-person" topic="video-studio" />
         </div>
       ) : null}
 
       <div className="replace-actions">
-        <button disabled={!sourceClipAssetId || !detectReady} onClick={analyzeSource} type="button">
+        <button disabled={!sourceClipAssetId || !detectReady || portableFeedbackBlocks(detectionFeedback)} onClick={analyzeSource} type="button">
           Analyze Source
         </button>
         <span>{detectionResult ? `${detectionResult.detections?.length ?? 0} candidates` : "No analysis yet"}</span>
       </div>
+      {detectionRefusal ? <p role="alert">{detectionRefusal.detail}</p> : null}
+      {portableFeedbackStatus(detectionFeedback) ? <p role="status">{portableFeedbackStatus(detectionFeedback)}</p> : null}
 
       {representativeFrame ? (
         <div className="person-selection-frame">
@@ -561,7 +581,10 @@ export function ReplacePersonPanel({
           ))}
         </div>
       ) : (
-        <div className="empty-panel compact-panel">Analyze a source clip to extract a selection frame.</div>
+        <div className="empty-panel compact-panel">
+          Analyze a source clip to extract a selection frame.{" "}
+          <HelpLink anchor="analyze-source" topic="video-studio" />
+        </div>
       )}
 
       <div className="control-grid compact-controls">
@@ -569,80 +592,117 @@ export function ReplacePersonPanel({
           Track name
           <input onChange={(event) => setTrackName(event.target.value)} value={trackName} />
         </label>
-        <button disabled={!representativeFrame || !selectedDetection || !trackReady} onClick={createTrack} type="button">
+        <button disabled={!representativeFrame || !selectedDetection || !trackReady || portableFeedbackBlocks(trackingFeedback)} onClick={createTrack} type="button">
           Save Track
         </button>
       </div>
+      {trackingRefusal ? <p role="alert">{trackingRefusal.detail}</p> : null}
+      {portableFeedbackStatus(trackingFeedback) ? <p role="status">{portableFeedbackStatus(trackingFeedback)}</p> : null}
 
-      <label>
-        Person track
-        <select onChange={(event) => setPersonTrackId(event.target.value)} value={personTrackId}>
-          <option value="">Select tracked person</option>
-          {matchingTracks.map((track) => (
-            <option key={track.id} value={track.id}>
-              {track.name}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      {selectedTrack ? (
-        <div className="guidance-strip">
-          <strong>{selectedTrack.status?.averageConfidence ? `${Math.round(selectedTrack.status.averageConfidence * 100)}% track` : "Reusable track"}</strong>
-          <span>{maskStateCopy(selectedTrack)}</span>
-        </div>
-      ) : null}
-
-      {selectedTrack ? (
-        <PersonTrackCorrections
-          key={selectedTrack.id}
-          saveTrackCorrections={saveTrackCorrections}
-          sourceClip={selectedTrackSourceClip}
-          track={selectedTrack}
-        />
-      ) : null}
-
-      {replacementModels.length > 1 && setModel ? (
-        <label>
-          Replacement engine
-          <StudioUpdateBadge item={selectedReplacementModel} />
-          <select onChange={(event) => setModel(event.target.value)} value={model}>
-            {replacementModels.map((item) => (
-              <option key={item.id} value={item.id}>
-                {updateOptionLabel(item)}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
-      {replacementModels.length === 1 ? <StudioUpdateBadge item={selectedReplacementModel} /> : null}
-      <StudioUpdateNotice item={selectedReplacementModel} onUpdate={createModelDownloadJob} />
-
-      {replacementModeApplies(model) ? null : (
-        <div className="guidance-strip">
-          <strong>SCAIL-2 full-character replacement</strong>
-          <span>
-            SCAIL-2 re-renders the whole tracked person from the character reference, so there is no
-            Replacement mode to choose — face-only and keep-outfit have nothing to select.
-          </span>
-        </div>
-      )}
-
-      {/* Hidden rather than rendered-and-ignored for SCAIL-2 (sc-20262): the worker's scail2
-          conditioning sites emit `ReplacementMode::default()` literally, so a value set here never
-          reached the engine, and the engine now refuses a non-default one. The guidance strip above
-          said so in prose while the control stayed settable — prose is not a gate. Unchanged for the
-          Wan-VACE inpainting engines, which honor it. */}
-      {replacementModeApplies(model) ? (
-        <label>
-          Replacement mode
-          <select onChange={(event) => setReplacementMode(event.target.value)} value={replacementMode}>
-            <option value="face_only">Face Only</option>
-            <option value="full_person_keep_outfit">Full Person, Keep Outfit</option>
-            <option value="full_person_replace_outfit">Full Person, Replace Outfit</option>
-          </select>
-        </label>
-      ) : null}
+      <GeneratedOptionPanel
+        as={React.Fragment}
+        context={buildOptionContext({
+          operation: "replace_person",
+          model: selectedReplacementModel ?? { type: "video" },
+        })}
+        items={[
+          {
+            id: "video.personTrackId",
+            skipPredicate: true,
+            binding: {
+              renderer: "select",
+              label: "Person track",
+              value: personTrackId,
+              onChange: setPersonTrackId,
+              leadingOptions: <option value="">Select tracked person</option>,
+              options: matchingTracks.map((track) => ({
+                value: track.id,
+                label: track.name,
+              })),
+            },
+          },
+          {
+            key: "selected-track-strip",
+            visible: Boolean(selectedTrack),
+            render: () => (
+              <div className="guidance-strip">
+                <strong>{selectedTrack.status?.averageConfidence ? `${Math.round(selectedTrack.status.averageConfidence * 100)}% track` : "Reusable track"}</strong>
+                <span>{maskStateCopy(selectedTrack)}</span>
+              </div>
+            ),
+          },
+          {
+            key: "track-corrections",
+            visible: Boolean(selectedTrack),
+            render: () => (
+              <PersonTrackCorrections
+                key={selectedTrack.id}
+                saveTrackCorrections={saveTrackCorrections}
+                sourceClip={selectedTrackSourceClip}
+                track={selectedTrack}
+              />
+            ),
+          },
+          {
+            id: "video.model",
+            visible: replacementModels.length > 1 && Boolean(setModel),
+            skipPredicate: true,
+            binding: {
+              labelNode: (
+                <>
+                  Replacement engine
+                  <StudioUpdateBadge item={selectedReplacementModel} />
+                </>
+              ),
+              value: model,
+              onChange: setModel,
+              options: replacementModels.map((item) => ({
+                value: item.id,
+                label: updateOptionLabel(item),
+              })),
+            },
+          },
+          {
+            key: "single-replacement-badge",
+            visible: replacementModels.length === 1,
+            render: () => <StudioUpdateBadge item={selectedReplacementModel} />,
+          },
+          {
+            key: "replacement-update-notice",
+            render: () => <StudioUpdateNotice item={selectedReplacementModel} onUpdate={createModelDownloadJob} />,
+          },
+          {
+            key: "scail2-strip",
+            visible: !replacementModeApplies(model),
+            render: () => (
+              <div className="guidance-strip">
+                <strong>SCAIL-2 full-character replacement</strong>
+                <span>
+                  SCAIL-2 re-renders the whole tracked person from the character reference, so there is no
+                  Replacement mode to choose — face-only and keep-outfit have nothing to select.
+                </span>
+              </div>
+            ),
+          },
+          {
+            id: "video.replacementMode",
+            visible: replacementModeApplies(model),
+            skipPredicate: true,
+            binding: {
+              renderer: "select",
+              label: "Replacement mode",
+              value: replacementMode,
+              onChange: setReplacementMode,
+              options: [
+                { value: "face_only", label: "Face Only" },
+                { value: "full_person_keep_outfit", label: "Full Person, Keep Outfit" },
+                { value: "full_person_replace_outfit", label: "Full Person, Replace Outfit" },
+              ],
+            },
+          },
+        ]}
+        registry={VIDEO_OPTION_REGISTRY}
+      />
     </div>
   );
 }

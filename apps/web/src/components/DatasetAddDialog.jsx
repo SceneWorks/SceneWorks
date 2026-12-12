@@ -1,33 +1,37 @@
 import { titleForAsset } from "../assetTitle.js";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { isLibraryAsset } from "../constants.js";
 import { assetMatchesCharacter } from "../characterMembership.js";
 import { AssetThumbnail, assetCanRenderAsImage } from "./assetMedia.jsx";
 import { FileDropzone } from "./FileDropzone.jsx";
 import { Modal } from "./Modal.jsx";
+import { useDatasetPicker } from "../hooks/useDatasetPicker.js";
+import { DatasetPickerControls } from "./DatasetPickerControls.jsx";
 
 
 const TABS = [
   ["file", "File"],
   ["library", "Asset Library"],
   ["character", "Character"],
+  ["dataset", "Dataset"],
 ];
 
 // Multi-select grid shared by the Library and Character tabs. Selection is
 // local to the dialog; nothing is added to the dataset until "Add" is pressed.
-function CandidateGrid({ assets, selectedIds, onToggle, emptyLabel }) {
+function CandidateGrid({ assets, selectedIds, onToggle, emptyLabel, multiple = true, disabled = false }) {
   if (!assets.length) {
     return <div className="empty-panel compact-panel">{emptyLabel}</div>;
   }
   const selectedSet = new Set(selectedIds);
   return (
-    <div aria-multiselectable className="dataset-add-grid" role="listbox">
+    <div aria-multiselectable={multiple || undefined} className="dataset-add-grid" role="listbox">
       {assets.map((asset) => {
         const selected = selectedSet.has(asset.id);
         return (
           <button
             aria-selected={selected}
             className={selected ? "dataset-add-card asset-tile-windowed selected" : "dataset-add-card asset-tile-windowed"}
+            disabled={disabled}
             key={asset.id}
             onClick={() => onToggle(asset.id)}
             role="option"
@@ -42,8 +46,8 @@ function CandidateGrid({ assets, selectedIds, onToggle, emptyLabel }) {
   );
 }
 
-// Add-to-dataset modal with three sources (sc-2026): drag/upload files, pick
-// from the (scoped) Asset Library, or pull a character's images. The dataset
+// Add-to-dataset modal: drag/upload files, pick from the scoped Asset Library,
+// or pull images from a character or workspace dataset. The dataset
 // editor owns membership + import; this dialog only collects a selection or
 // hands files back via onImport.
 export function DatasetAddDialog({
@@ -63,11 +67,20 @@ export function DatasetAddDialog({
   fileAccept = "image/*,.txt,text/plain",
   fileHint = "Drag images and caption .txt files here, or",
   multiple = true,
+  // The tab it opens on: the Data Sets "Add images" menu opens the library or the file drop directly.
+  initialTab = "file",
+  // Told the open tab, on open and on every switch (the Data Sets page reports it to the help icon).
+  onTabChange,
 }) {
-  const [tab, setTab] = useState("file");
+  const [preparing, setPreparing] = useState(false);
+  const [datasetError, setDatasetError] = useState("");
+  const [tab, setTab] = useState(initialTab);
+  useEffect(() => { onTabChange?.(tab); }, [tab, onTabChange]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [characterId, setCharacterId] = useState(characters[0]?.id ?? "");
   const [dragActive, setDragActive] = useState(false);
+
+  const datasetPicker = useDatasetPicker({ enabled: tab === "dataset", assets });
 
   const memberSet = useMemo(() => new Set(memberIds), [memberIds]);
 
@@ -96,6 +109,11 @@ export function DatasetAddDialog({
     [assets, characterId, characters, memberSet],
   );
 
+  const datasetCandidates = useMemo(
+    () => datasetPicker.datasetAssets.filter((asset) => assetCanRenderAsImage(asset) && !memberSet.has(asset.id) && !asset.status?.trashed && !asset.status?.rejected),
+    [datasetPicker.datasetAssets, memberSet],
+  );
+
   function toggle(id) {
     setSelectedIds((ids) => {
       if (ids.includes(id)) {
@@ -105,7 +123,25 @@ export function DatasetAddDialog({
     });
   }
 
-  function commit() {
+  async function commit() {
+    if (preparing) return;
+    if (tab === "dataset" && selectedIds.length) {
+      setPreparing(true);
+      setDatasetError("");
+      try {
+        // Use each caller's existing file handler: the editor opens the image,
+        // while dataset/pose/keypoint flows apply their own import semantics.
+        const { files, assetIds } = await datasetPicker.readSelection(selectedIds);
+        if (assetIds.length) await onAdd(assetIds, null);
+        if (files.length) await importFiles(files);
+        else setSelectedIds([]);
+      } catch (error) {
+        if (error.name !== "AbortError") setDatasetError(error.message ?? "Could not use the dataset selection.");
+      } finally {
+        setPreparing(false);
+      }
+      return;
+    }
     if (selectedIds.length) {
       // sc-2022: adding from the Character tab associates the dataset with that
       // character on the next save; other sources pass no character.
@@ -116,8 +152,8 @@ export function DatasetAddDialog({
 
   async function importFiles(files) {
     const result = await onImport(files);
+    setSelectedIds(result?.rejectedIds ?? []);
     if (result?.rejectedIds?.length) {
-      setSelectedIds(result.rejectedIds);
       setTab("library");
     }
   }
@@ -125,6 +161,7 @@ export function DatasetAddDialog({
   function switchTab(next) {
     setTab(next);
     setSelectedIds([]);
+    setDatasetError("");
   }
 
   return (
@@ -144,6 +181,7 @@ export function DatasetAddDialog({
           <button
             aria-selected={tab === key}
             className={tab === key ? "active" : ""}
+            disabled={preparing}
             key={key}
             onClick={() => switchTab(key)}
             role="tab"
@@ -175,6 +213,7 @@ export function DatasetAddDialog({
         <CandidateGrid
           assets={libraryCandidates}
           emptyLabel="No library images to add"
+          multiple={multiple}
           onToggle={toggle}
           selectedIds={selectedIds}
         />
@@ -196,11 +235,24 @@ export function DatasetAddDialog({
           <CandidateGrid
             assets={characterCandidates}
             emptyLabel={characterId ? "No images for this character yet" : "Select a character"}
+            multiple={multiple}
             onToggle={toggle}
             selectedIds={selectedIds}
           />
         </div>
       ) : null}
+
+      <DatasetPickerControls disabled={preparing} picker={datasetPicker}>
+        <CandidateGrid
+          assets={datasetCandidates}
+          disabled={preparing}
+          emptyLabel={datasetPicker.emptyLabel}
+          multiple={multiple}
+          onToggle={toggle}
+          selectedIds={selectedIds}
+        />
+      </DatasetPickerControls>
+      {datasetError ? <p className="inline-warning" role="alert">{datasetError}</p> : null}
 
       {tab === "file" ? null : (
         <footer className="dataset-add-footer">
@@ -209,8 +261,8 @@ export function DatasetAddDialog({
             <button onClick={onClose} type="button">
               Done
             </button>
-            <button className="primary-action" disabled={!selectedIds.length} onClick={commit} type="button">
-              {confirmLabel}
+            <button className="primary-action" disabled={preparing || importing || !selectedIds.length} onClick={commit} type="button">
+              {preparing ? "Preparing selection…" : confirmLabel}
               {multiple ? ` ${selectedIds.length || ""}` : ""}
             </button>
           </div>

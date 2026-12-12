@@ -403,6 +403,13 @@ pub(crate) async fn run_lora_import_job(
     }
     // Shared reconcile policy + canonicalization (krea2/krea-2/krea_2 → krea_2),
     // matching the API pre-flight so a manual family override agrees with detection.
+    for family in supplied_family.iter().chain(detected_family.iter()) {
+        if let Err(error) =
+            sceneworks_core::request_validation::reject_retired_image_identity("family", family)
+        {
+            return fail_job(api, &job.id, "LoRA import failed.", Some(error.detail)).await;
+        }
+    }
     let resolved_family = match reconcile_detected_family(supplied_family, detected_family) {
         Ok(family) => family,
         Err(mismatch) => {
@@ -418,6 +425,20 @@ pub(crate) async fn run_lora_import_job(
             .await;
         }
     };
+    if resolved_family.as_deref() == Some(sceneworks_core::model_family::IDEOGRAM_4_6_DEV) {
+        use sceneworks_core::lora_family;
+        let validation = first_safetensors_path(&target_dir)
+            .ok_or_else(|| {
+                "Ideogram 4.6 Dev requires a transformer LoRA safetensors file.".to_owned()
+            })
+            .and_then(|file| {
+                lora_family::read_safetensors_header(&file).map_err(|err| err.to_string())
+            })
+            .and_then(|header| lora_family::validate_ideogram_46_adapter_header(&header));
+        if let Err(detail) = validation {
+            return fail_job(api, &job.id, "LoRA import failed.", Some(detail)).await;
+        }
+    }
     if let Some(detail) = ltx_import_base_model_error(resolved_family.as_deref(), &job.payload) {
         return fail_job(api, &job.id, "LoRA import failed.", Some(detail)).await;
     }
@@ -441,6 +462,11 @@ pub(crate) async fn run_lora_import_job(
         // ingested by URL stops being described more poorly than the same adapter dropped in as a
         // file. `or_insert` semantics: anything already recorded wins.
         apply_adapter_metadata_to_manifest_entry(&mut manifest_entry, &adapter_metadata);
+        // Record the imported adapter's total safetensors size on the manifest entry so
+        // minimum-memory admission can price the LoRA overlay without scanning disk (SW-7418 / E2).
+        if let Some(size_bytes) = sceneworks_core::safetensors::safetensors_dir_size_bytes(&target_dir) {
+            manifest_entry.insert("sizeBytes".to_owned(), json!(size_bytes));
+        }
         let manifest_path = lora_manifest_target(settings, &job.payload)?;
         upsert_manifest_entry(&manifest_path, "loras", manifest_entry).await?;
     }
@@ -505,8 +531,6 @@ fn ltx_import_base_model_error(
         )),
     }
 }
-
-
 
 /// A single `expectedSha256` cannot identify both files in a paired Wan MoE upload. Reject that
 /// ambiguous contract before heartbeat, target creation, or moving either staged upload. Single-file
@@ -639,19 +663,73 @@ pub(crate) async fn reconcile_downloaded_model_family(
     }
 }
 
+/// Settle freshly staged files under `root` whose mtime is within 1s of now (10s backdate,
+/// matching `ProducedFile::close`), so the hashes computed during import are immediately
+/// recordable in [`sceneworks_core::verified_source_cache::VerifiedSourceCache`] without sleeping.
+fn settle_racy_staged_files(root: &Path) {
+    let now = std::time::SystemTime::now();
+    let Some(backdated) = now.checked_sub(Duration::from_secs(10)) else {
+        return;
+    };
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(path);
+            } else if meta.is_file() {
+                let is_fresh = meta
+                    .modified()
+                    .ok()
+                    .and_then(|mtime| {
+                        now.duration_since(mtime)
+                            .or_else(|err| Ok::<_, ()>(err.duration()))
+                            .ok()
+                    })
+                    .is_none_or(|delta| delta < Duration::from_secs(1));
+                if is_fresh {
+                    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path) {
+                        let _ = file.set_modified(backdated);
+                    }
+                }
+            }
+        }
+    }
+}
+
 async fn stable_model_file_sha256(
     api: &ApiClient,
     settings: &Settings,
     job_id: &str,
     file: &Path,
 ) -> WorkerResult<(String, ModelFileIdentity)> {
+    let cache = settings.data_dir.is_absolute().then(|| {
+        sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(
+            &settings.data_dir,
+        )
+    });
+    let observed = cache.as_ref().and_then(|cache| {
+        std::fs::canonicalize(file)
+            .and_then(|real| cache.observe(&real))
+            .ok()
+    });
     let before = model_file_identity(file).ok_or_else(|| {
         WorkerError::InvalidPayload(format!(
             "Imported checkpoint identity could not be read: {}",
             file.display()
         ))
     })?;
-    let hash = sha256_file(api, settings, job_id, file).await?;
+    let hashed = observed.as_ref().map_or(
+        file,
+        sceneworks_core::verified_source_cache::ObservedSource::path,
+    );
+    let hash = sha256_file(api, settings, job_id, hashed).await?;
     let after = model_file_identity(file).ok_or_else(|| {
         WorkerError::InvalidPayload(format!(
             "Imported checkpoint identity could not be re-read: {}",
@@ -663,6 +741,9 @@ async fn stable_model_file_sha256(
             "The imported checkpoint changed while SceneWorks was hashing it; retry the import after the file is stable."
                 .to_owned(),
         ));
+    }
+    if let (Some(cache), Some(observed)) = (cache, observed) {
+        let _ = cache.record_hashed(observed, &format!("sha256:{hash}"));
     }
     Ok((hash, after))
 }
@@ -900,7 +981,27 @@ async fn import_plan_context_configuration(
     job: &JobSnapshot,
     source: &Path,
 ) -> WorkerResult<std::collections::BTreeMap<String, Value>> {
-    let entry = job.payload.get("manifestEntry").and_then(Value::as_object);
+    let mut normalized_entry = job
+        .payload
+        .get("manifestEntry")
+        .and_then(Value::as_object)
+        .cloned();
+    if let Some(entry) = normalized_entry.as_mut() {
+        if !entry.contains_key("family") && source.is_file() {
+            if let Ok(header) = sceneworks_core::lora_family::read_safetensors_header(source) {
+                if let BaseWeightDetection::Recognized(verdict) =
+                    sceneworks_core::base_weights::classify_base_header(&header)
+                {
+                    if let Some(family) = verdict.family {
+                        entry.insert("family".into(), json!(family));
+                    }
+                }
+            }
+        }
+        sceneworks_core::checkpoint_loader::apply_bound_base_defaults(entry)
+            .map_err(WorkerError::InvalidPayload)?;
+    }
+    let entry = normalized_entry.as_ref();
     let mut context = entry
         .map(sceneworks_core::model_artifacts::provenance::import_declaration_context)
         .transpose()
@@ -1266,12 +1367,16 @@ async fn run_linked_checkpoint_import_job(
                 .await;
             }
         }
-        let manifest_entry =
+        let mut manifest_entry =
             linked_checkpoint_manifest_entry(manifest_entry, &compiled, classification);
+        sceneworks_core::checkpoint_loader::apply_bound_base_defaults(&mut manifest_entry)
+            .map_err(WorkerError::InvalidPayload)?;
         let manifest_path = model_manifest_target(settings, &job.payload)?;
         check_cancel(api, &job.id, "Linked import canceled before registration.").await?;
         upsert_manifest_entry(&manifest_path, "models", manifest_entry).await?;
     }
+
+    CheckpointPlanStore::open(&settings.data_dir).record_compiled_verified_sources(&compiled);
 
     let mut result = JsonObject::new();
     result.insert(
@@ -1460,11 +1565,55 @@ async fn publish_claimed_model_import_manifest(
         // Called on the publication blocking thread INSIDE the acquired manifest lock, not
         // before the wait. The async API client remains on its owning runtime; no new listener.
         runtime.block_on(async {
-            let current: JobSnapshot = api.get_json(&format!("/api/v1/jobs/{}", job.id)).await?;
+            let commitment = crate::imports::model_import_commitment(&job.payload);
+            let (mut current, payload_matches) =
+                authenticated_import_claim(&api, &job, &job.id, &commitment).await?;
+            if !payload_matches {
+                return Err(WorkerError::InvalidPayload(
+                    "Import claim changed or was interrupted before publication; no selection was modified".into(),
+                ));
+            }
+            // The API compared the unredacted stored row. Restore the claimed payload only for the
+            // existing local fence; the HTTP snapshot deliberately redacts private source paths.
+            current.payload = job.payload.clone();
             validate_import_publication_claim(&api.worker_id, &job, &current)
         })
     })
     .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportClaimProbeResponse {
+    job: JobSnapshot,
+    payload_matches: bool,
+}
+
+async fn authenticated_import_claim(
+    api: &ApiClient,
+    claimed_job: &JobSnapshot,
+    target_job_id: &str,
+    commitment: &str,
+) -> WorkerResult<(JobSnapshot, bool)> {
+    let capability = claimed_job
+        .payload
+        .get(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY)
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            WorkerError::InvalidPayload("Import claim lacks private worker proof".into())
+        })?;
+    let response: ImportClaimProbeResponse = api
+        .post_json(
+            &format!("/api/v1/jobs/{}/import-claim", claimed_job.id),
+            &json!({
+                "workerId": api.worker_id,
+                "targetJobId": target_job_id,
+                "commitment": commitment,
+                "capability": capability,
+            }),
+        )
+        .await?;
+    Ok((response.job, response.payload_matches))
 }
 
 /// Resume only an unchanged import's authenticated retry lineage. Neither caller-supplied
@@ -1485,7 +1634,8 @@ async fn authenticate_import_recovery(
     }
     // Even the original ID must still be owned by this worker. A stale snapshot is not recovery
     // authority; read ancestry from the authenticated control plane, never a mutable payload.
-    let mut current: JobSnapshot = api.get_json(&format!("/api/v1/jobs/{}", job.id)).await?;
+    let (mut current, mut payload_matches) =
+        authenticated_import_claim(api, job, &job.id, &commitment).await?;
     if current.id != job.id
         || current.worker_id.as_deref() != Some(api.worker_id.as_str())
         || matches!(
@@ -1500,7 +1650,7 @@ async fn authenticate_import_recovery(
         if !seen.insert(current.id.clone())
             || current.job_type != JobType::ModelImport
             || current.project_id != job.project_id
-            || crate::imports::model_import_commitment(&current.payload) != commitment
+            || !payload_matches
         {
             return Ok(false);
         }
@@ -1514,11 +1664,13 @@ async fn authenticate_import_recovery(
         if !sceneworks_core::ids::is_safe_id(parent) {
             return Ok(false);
         }
-        let previous: JobSnapshot = api.get_json(&format!("/api/v1/jobs/{parent}")).await?;
+        let (previous, previous_matches) =
+            authenticated_import_claim(api, job, parent, &commitment).await?;
         if previous.attempts.checked_add(1) != Some(current.attempts) {
             return Ok(false);
         }
         current = previous;
+        payload_matches = previous_matches;
     }
     Ok(false)
 }
@@ -1844,6 +1996,8 @@ pub(crate) async fn run_model_import_job(
         .await;
     }
 
+    settle_racy_staged_files(&staging_dir);
+
     let imported_model_file = imported_model_primary_weight_file(&staging_dir)
         .or_else(|| sceneworks_core::base_weights::minimax_h3_import_primary(&staging_dir));
     let mut model_file_sha256 = None;
@@ -1910,26 +2064,6 @@ pub(crate) async fn run_model_import_job(
                     )
                     .await;
                 }
-                if matches!(
-                    &detection,
-                    BaseWeightDetection::Recognized(verdict)
-                        if verdict.family.as_deref() == Some("mage-flow")
-                ) && !sceneworks_core::base_weights::is_mage_flow_transformer_dir(&staging_dir)
-                {
-                    return fail_job(
-                        api,
-                        &job.id,
-                        "Model import is not supported for this file.",
-                        Some(
-                            "Model import for the 'mage-flow' family requires a complete \
-                             transformer directory containing config.json and \
-                             diffusion_pytorch_model.safetensors; a bare weights file is refused \
-                             because the loader cannot derive its architecture."
-                                .to_owned(),
-                        ),
-                    )
-                    .await;
-                }
                 // H3 source normalization owns native single files and complete indexed shards.
                 if matches!(
                     &detection,
@@ -1961,14 +2095,6 @@ pub(crate) async fn run_model_import_job(
                 match detection {
                     BaseWeightDetection::Recognized(verdict) => {
                         let source = match verdict.component {
-                            ComponentRole::Transformer
-                                if verdict.family.as_deref() == Some("mage-flow")
-                                    && sceneworks_core::base_weights::is_mage_flow_transformer_dir(
-                                        &staging_dir,
-                                    ) =>
-                            {
-                                "transformer_directory"
-                            }
                             ComponentRole::Transformer
                                 if verdict.family.as_deref() == Some(MINIMAX_H3_IMPORT_FAMILY) =>
                             {
@@ -2038,6 +2164,19 @@ pub(crate) async fn run_model_import_job(
         return fail_job(api, &job.id, "Model import failed.", Some(reason)).await;
     }
     let supplied_family = optional_payload_string(&job.payload, "family").map(str::to_owned);
+    for family in supplied_family.iter().chain(detected_family.iter()) {
+        if let Err(error) =
+            sceneworks_core::request_validation::reject_retired_image_identity("family", family)
+        {
+            return fail_job(
+                api,
+                &job.id,
+                "Model import is not supported for this file.",
+                Some(error.detail),
+            )
+            .await;
+        }
+    }
     let resolved_family = match reconcile_detected_family(supplied_family, detected_family) {
         Ok(family) => family,
         Err(mismatch) => {
@@ -2293,6 +2432,8 @@ pub(crate) async fn run_model_import_job(
             .and_then(Value::as_str)
             .map(str::to_owned);
         apply_model_manifest_defaults(&mut manifest_entry, &model_type, family.as_deref());
+        sceneworks_core::checkpoint_loader::apply_bound_base_defaults(&mut manifest_entry)
+            .map_err(WorkerError::InvalidPayload)?;
         // `paths.model` names the directory this job actually INSTALLED into, so every entry that
         // reaches here gets one — including a MANAGED plan-backed entry, which carries both the
         // install path and `importPlan.checkpointId` and whose bespoke lane still serves the
@@ -2340,6 +2481,8 @@ pub(crate) async fn run_model_import_job(
             return Err(error);
         }
     }
+
+    plan_store.record_compiled_verified_sources(&install.compiled);
 
     let mut result = JsonObject::new();
     result.insert(
@@ -2396,4 +2539,114 @@ pub(crate) async fn run_model_import_job(
     .await?;
     let _ = cleanup_uploaded_import_source(settings, &job.payload).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod import_verified_cache_tests {
+    use super::*;
+    use sceneworks_core::verified_source_cache::{
+        read_counts, SourceVerification, VerifiedSourceCache,
+    };
+
+    #[tokio::test]
+    async fn model_import_hash_writes_verified_record_for_next_job() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut settings = crate::tests::test_settings("http://127.0.0.1:1".to_owned(), None);
+        settings.data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&settings.data_dir).unwrap();
+        let staging = dir.path().join("staging");
+        std::fs::create_dir_all(&staging).unwrap();
+        let staged_file = staging.join("imported.safetensors");
+        let bytes = b"imported-checkpoint-bytes";
+        std::fs::write(&staged_file, bytes).unwrap();
+        // Settle freshly staged file the same way `run_model_import_job` does.
+        settle_racy_staged_files(&staging);
+
+        let api = ApiClient::new(&settings);
+        let (digest, _identity) =
+            stable_model_file_sha256(&api, &settings, "import-job-1", &staged_file)
+                .await
+                .expect("stable_model_file_sha256");
+
+        // Commit rename into the final install directory within the same volume (like
+        // `ManagedIngest::finalize_with_context`): identity-keyed record survives with zero re-hash.
+        let installed_dir = dir.path().join("installed");
+        std::fs::rename(&staging, &installed_dir).unwrap();
+        let installed_file = std::fs::canonicalize(installed_dir.join("imported.safetensors"))
+            .expect("canonical installed path");
+
+        let cache = VerifiedSourceCache::for_data_dir(&settings.data_dir);
+        let pinned = format!("sha256:{digest}");
+        let reads_before = read_counts::of(&installed_file);
+        assert_eq!(
+            cache.verify(&installed_file, &pinned, &|| Ok(())).unwrap(),
+            SourceVerification::Reused,
+            "next job after model import reuses verified record with zero hashes"
+        );
+        assert_eq!(read_counts::of(&installed_file), reads_before);
+    }
+
+    #[test]
+    fn compiled_checkpoint_import_publishes_verified_record_for_next_job() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let data_dir = dir.path().join("data");
+        let library_dir = dir.path().join("library");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&library_dir).unwrap();
+
+        // Build a tiny synthetic safetensors file recognized as a dense Krea transformer.
+        let mut header = serde_json::Map::new();
+        header.insert("__metadata__".to_owned(), json!({ "format": "pt" }));
+        let mut offset = 0usize;
+        for name in [
+            "model.diffusion_model.txtfusion.projector.weight",
+            "model.diffusion_model.blocks.0.attn.wq.weight",
+            "model.diffusion_model.first.weight",
+        ] {
+            let bytes = 8 * 8 * 2;
+            header.insert(
+                name.to_owned(),
+                json!({
+                    "dtype": "BF16",
+                    "shape": [8, 8],
+                    "data_offsets": [offset, offset + bytes],
+                }),
+            );
+            offset += bytes;
+        }
+        let header_bytes = serde_json::to_vec(&serde_json::Value::Object(header)).unwrap();
+        let mut content = (header_bytes.len() as u64).to_le_bytes().to_vec();
+        content.extend_from_slice(&header_bytes);
+        content.resize(content.len() + offset, 0x2a);
+
+        let file = library_dir.join("krea_linked.safetensors");
+        std::fs::write(&file, &content).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(10))
+            .unwrap();
+
+        let store = CheckpointPlanStore::open(&data_dir);
+        let root = store.approve_root(&library_dir).unwrap();
+        let compiled = store
+            .compile_linked(&root.root_id, "krea_linked.safetensors")
+            .unwrap();
+        store.record_compiled_verified_sources(&compiled);
+
+        let real = std::fs::canonicalize(&file).unwrap();
+        let expected = format!(
+            "sha256:{}",
+            sceneworks_core::hashing::sha256_bytes(&content)
+        );
+        let cache = VerifiedSourceCache::for_data_dir(&data_dir);
+        let reads_before = read_counts::of(&real);
+        assert_eq!(
+            cache.verify(&real, &expected, &|| Ok(())).unwrap(),
+            SourceVerification::Reused,
+            "compiled import records verified source so next job performs zero hashes"
+        );
+        assert_eq!(read_counts::of(&real), reads_before);
+    }
 }

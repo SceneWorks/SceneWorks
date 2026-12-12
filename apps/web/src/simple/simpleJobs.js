@@ -3,8 +3,7 @@ import { isMossEdit } from "../mossImage.js";
 import { composeStyledPrompt } from "../styleComposer.js";
 import { serializeLora } from "../presetUtils.js";
 import { styleTextForId } from "../data/styleCatalog.js";
-import { defaultTierSelection, installedTiers } from "../quantTier.js";
-import { suggestTier } from "../tierSuggestion.js";
+import { defaultTierSelection, installedTiers, nativeTierEligibility, suggestTier } from "../quantTier.js";
 import { readLastTier } from "../lastTierStore.js";
 import { readDefaultGenerationQuality } from "../generationQuality.js";
 
@@ -30,14 +29,8 @@ import { readDefaultGenerationQuality } from "../generationQuality.js";
 // sticky first, then the global quality setting, then the capability-aware Auto suggestion —
 // all clamped to what's actually installed.
 export function resolveSimpleTier(model, screen, options = {}) {
-  const {
-    convRotEligible = false,
-    nvfp4Eligible = false,
-    fp8rEligible = false,
-    unifiedMemoryGb = null,
-    backend = "mlx",
-  } = options;
-  const tierOptions = { convRotEligible, nvfp4Eligible, fp8rEligible };
+  const { unifiedMemoryGb = null, backend = "mlx", ...eligibility } = options;
+  const tierOptions = { ...nativeTierEligibility(model), ...eligibility };
   const available = installedTiers(model, tierOptions);
   if (available.length === 0) {
     return { quantTier: "", tierExplicit: false };
@@ -92,8 +85,8 @@ const IMAGE_DEFAULTS = Object.freeze({
   flashAttn: true,
   promptEnhance: false,
   enhancePrompt: false,
-  precisionToggle: false,
-  bf16Precision: false,
+
+
   showTierPicker: false,
   showPidToggle: false,
   usePid: false,
@@ -212,6 +205,7 @@ export function buildSimpleImageRequest({
   guidance = "",
   width: widthOverride = null,
   height: heightOverride = null,
+  ideogram46,
   mossImageEdit = undefined,
   schedulerShift = null,
   maxSequenceLength = 4096,
@@ -230,11 +224,12 @@ export function buildSimpleImageRequest({
   const height =
     Number.isFinite(heightOverride) && heightOverride > 0 ? heightOverride : size.height;
   const editing = mode === "edit_image";
-  const mossEdit = isMossEdit(model, mode);
+  const mossEdit = isMossEdit(selectedModel ?? model, mode);
   // Only claim img2img on the text path AND on a model that advertises it — the flag is
   // what makes buildImageJobAdvanced emit `advanced.strength`, so claiming it for a model
   // without the capability would send a knob the engine has no use for.
-  const img2imgActive = !editing && supportsImg2img && Boolean(referenceAssetId);
+  const armedReferenceId = simpleSentArmedReferenceId({ mode, model, selectedModel, supportsImg2img, referenceAssetId });
+  const img2imgActive = !editing && armedReferenceId != null;
   // Krea-style managed image-edit LoRA (epic 10871, sc-11069). Krea 2's edit lane REJECTS a run
   // without an `image_edit`-role LoRA — "without it the source-image conditioning is inert" — so
   // an edit payload that omits it fails in the worker, not the UI. The advanced studio already
@@ -253,7 +248,7 @@ export function buildSimpleImageRequest({
   return buildImageJobRequest({
     ...IMAGE_DEFAULTS,
     loras,
-    sourceAssetId: editing && !mossEdit ? referenceAssetId || null : null,
+    sourceAssetId: editing ? armedReferenceId : null,
     supportsImg2img: img2imgActive,
     img2imgReferenceAssetId: img2imgActive ? referenceAssetId : null,
     img2imgStrength,
@@ -265,6 +260,11 @@ export function buildSimpleImageRequest({
     // sc-24113: the advanced fold's knobs, through the SAME builder the full studio uses
     // (`stepsOverride` / `guidanceOverride` are its names for "" = use the model default).
     referenceAssetIds,
+    // SW-7101: an edit on a model with the ordered surface sends that list as the plural
+    // `referenceAssetIds` (the armed reference is its first entry), exactly as the full studio's
+    // multi-reference picker does; without this the builder sent the armed source alone.
+    multiReference: editing && !mossEdit && referenceAssetIds.length > 1,
+    ideogram46,
     mossImageEdit,
     mossImage: mossEdit ? { max_sequence_length: maxSequenceLength, training_shift: trainingShift } : undefined,
     mossImageAdvanced: mossEdit ? mossImageAdvanced : undefined,
@@ -375,13 +375,39 @@ export function buildSimpleAudioRequest({ model, prompt, mode, voice, durationSe
 // conditions on — the armed reference then the extras, for a model with the ordered surface — so
 // the rewrite's `<imageN>` numbering names the pictures actually sent. A model without that surface
 // sends at most its one armed reference, and so does the rewriter.
+//
+// A model without that surface gets the armed reference only when the request actually SENDS it
+// ([`simpleSentArmedReferenceId`], the one gate `buildSimpleImageRequest` routes through): a
+// reference retained from another model on a model with no img2img (MiniMax-H3-Image) is dropped
+// by Generate, so the rewriter must not pick its edit workflow for it either.
+//
+// The ordered list is sent only on the EDIT tab (`buildSimpleImageRequest` sets `multiReference`
+// for `edit_image` alone), so references kept after switching to text-to-image are not the
+// rewriter's either: there it sees only what the text request sends (an img2img reference, if any).
 export function simpleRewriteReferenceIds({
   supportsOrderedReferences,
   orderedReferenceIds = [],
   referenceAssetId = null,
+  mode = "text_to_image",
+  model = "",
+  selectedModel = null,
+  supportsImg2img = false,
 }) {
-  if (supportsOrderedReferences) return [...orderedReferenceIds];
-  return referenceAssetId ? [referenceAssetId] : [];
+  if (supportsOrderedReferences && mode === "edit_image" && orderedReferenceIds.length) {
+    return [...orderedReferenceIds];
+  }
+  const armed = simpleSentArmedReferenceId({ mode, model, selectedModel, supportsImg2img, referenceAssetId });
+  return armed ? [armed] : [];
+}
+
+// The ONE armed reference a Simple image request sends, or null: the edit source on the edit tab
+// (except a MOSS edit, which sends its references as the ordered list), and on the text tab only
+// for a model that advertises img2img. Shared by the request builder and the rewriter's reference
+// list so the two cannot disagree about which picture the render conditions on.
+export function simpleSentArmedReferenceId({ mode, model, selectedModel = null, supportsImg2img = false, referenceAssetId = null }) {
+  if (!referenceAssetId) return null;
+  if (mode === "edit_image") return isMossEdit(selectedModel ?? model, mode) ? null : referenceAssetId;
+  return supportsImg2img ? referenceAssetId : null;
 }
 
 // Does this model get Simple's NATIVE-ENVELOPE surface (sc-24114)? — the model's own variation

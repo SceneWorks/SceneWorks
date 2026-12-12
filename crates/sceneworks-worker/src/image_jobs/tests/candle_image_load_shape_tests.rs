@@ -31,12 +31,6 @@ fn adopting_native_image_routes_use_deferred_materialization() {
         "flux1_dev",
         "flux2_dev",
         "flux2_klein_9b",
-        "mage_flow_base",
-        "mage_flow",
-        "mage_flow_turbo",
-        "mage_flow_edit_base",
-        "mage_flow_edit",
-        "mage_flow_edit_turbo",
     ] {
         assert_eq!(
             legacy_shape(engine_id, fixture_spec()).load_shape,
@@ -44,8 +38,7 @@ fn adopting_native_image_routes_use_deferred_materialization() {
         );
     }
     // Qwen edit's own accounting. Note that being declaration-owned is NOT what excludes it —
-    // several routes above (the Mage six, `flux2_dev`) carry a declared rule alongside their
-    // legacy one and still shape here. What excludes qwen edit is that its legacy Candle rule
+    // `flux2_dev` carries a declared rule alongside its legacy one and still shapes here. What excludes qwen edit is that its legacy Candle rule
     // was REPLACED rather than supplemented, so the legacy shaper finds nothing and correctly
     // returns the spec untouched; its production call site reaches the declared shaper instead.
     assert!(
@@ -77,13 +70,6 @@ fn unsupported_overlays_and_non_streamable_routes_remain_eager() {
                 WeightsSource::Dir(std::path::PathBuf::from("gemma")),
             ),
         ),
-        (
-            "mage_flow_edit",
-            fixture_spec().with_pid(
-                WeightsSource::File(std::path::PathBuf::from("pid.safetensors")),
-                WeightsSource::Dir(std::path::PathBuf::from("gemma")),
-            ),
-        ),
         ("z_image", fixture_spec()),
     ];
     for (engine_id, spec) in cases {
@@ -95,7 +81,7 @@ fn unsupported_overlays_and_non_streamable_routes_remain_eager() {
 }
 
 #[test]
-fn shared_reference_count_preserves_mage_multi_reference_geometry() {
+fn shared_reference_count_preserves_multi_reference_geometry() {
     assert_eq!(shared_image_reference_count(0, false, false, false), 0);
     assert_eq!(shared_image_reference_count(0, true, false, false), 1);
     assert_eq!(shared_image_reference_count(1, true, false, false), 1);
@@ -139,46 +125,6 @@ fn flux_single_control_or_ip_overlay_keeps_deferred_materialization() {
     );
 }
 
-struct ResidentOverwriteScope;
-
-impl gen_core::MemoryRequestScope for ResidentOverwriteScope {
-    fn configure_request(
-        &mut self,
-        request: &mut gen_core::GenerationRequest,
-    ) -> gen_core::Result<()> {
-        request.memory = Some(gen_core::GenerationMemory::default());
-        Ok(())
-    }
-
-    fn enter_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn leave_phase(&mut self, _phase: gen_core::MemoryPhase) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn configure_decode(
-        &mut self,
-        _tile_edge: u32,
-        _overlap: u32,
-        _geometry: gen_core::MemoryGeometry,
-    ) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn configure_attention(&mut self, _chunk_size: u32) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn materialize_transformer_window(
-        &mut self,
-        _first_block: u32,
-        _block_count: u32,
-    ) -> gen_core::Result<()> {
-        Ok(())
-    }
-    fn finish(&mut self, _outcome: gen_core::MemoryRunOutcome) -> gen_core::Result<()> {
-        Ok(())
-    }
-}
-
 struct LegacyFallbackGenerator {
     observed_stage_residency: Arc<Mutex<Option<bool>>>,
     descriptor: gen_core::ModelDescriptor,
@@ -208,11 +154,27 @@ impl gen_core::Generator for LegacyFallbackGenerator {
         &self.descriptor
     }
 
-    fn begin_memory_strategy_request(
+    fn prepare_memory_execution(
         &self,
-        _context: &gen_core::MemoryRunContext,
-    ) -> gen_core::Result<Option<Box<dyn gen_core::MemoryRequestScope + '_>>> {
-        Ok(Some(Box::new(ResidentOverwriteScope)))
+        _request: &gen_core::GenerationRequest,
+        context: &gen_core::MemoryRunContext,
+        _plan: Option<&gen_core::RenderPlan>,
+    ) -> gen_core::Result<Option<gen_core::MemoryRunHandle<'_>>> {
+        let mut execution = gen_core::PreparedMemoryExecution::from_contract(
+            &gen_core::MemoryProviderContract::compatibility_default(
+                self.descriptor.id,
+                gen_core::MemoryBackendRealization::CandleCuda {
+                    device_residency: true,
+                    host_backed_weights: false,
+                    host_to_device_block_materialization: false,
+                    block_materialization:
+                        gen_core::MemoryWindowMaterialization::DeviceFormatTransfer,
+                },
+            ),
+            context,
+        )?;
+        execution.memory = Some(gen_core::GenerationMemory::default());
+        Ok(Some(gen_core::MemoryRunHandle::noop(execution)))
     }
 
     fn validate(&self, _request: &gen_core::GenerationRequest) -> gen_core::Result<()> {
@@ -267,6 +229,7 @@ fn resident_context() -> gen_core::MemoryRunContext {
         predicted_peak_bytes: 20,
         cache_state: gen_core::MemoryCacheState::Cold,
         evidence_revision: "resident-sentinel".to_owned(),
+        low_res_start: None,
     }
 }
 

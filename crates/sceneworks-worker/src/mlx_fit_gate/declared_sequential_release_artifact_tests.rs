@@ -9,10 +9,10 @@ fn no_staging(admission: &MlxRequestAdmission) -> bool {
 #[test]
 #[ignore = "requires installed flux2_klein_9b bf16, converted flux2_klein_9b_true_v2 and flux2_dev bf16 on a 128 GiB Mac"]
 fn declared_sequential_release_matches_the_request_admission() {
-    let manifest: Value = serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(
-        include_str!("../../../../config/manifests/builtin.models.jsonc"),
-    ))
-    .unwrap();
+    let manifest: Value =
+        sceneworks_core::builtin_manifests::builtin_manifest("builtin.models.jsonc")
+            .expect("builtin model manifest parses")
+            .clone();
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     let hub = home.join(".cache/huggingface/hub");
     let cases = [
@@ -85,7 +85,6 @@ fn declared_sequential_release_matches_the_request_admission() {
                 count: 2,
                 mode: "text_to_image".to_owned(),
                 overlay: provider_overlay_for_load_spec(engine, candidate, None),
-                adapter_count: 0,
                 has_reference: false,
                 reference_count: 0,
                 use_pid: false,
@@ -94,6 +93,7 @@ fn declared_sequential_release_matches_the_request_admission() {
                 negative_branch: false,
                 prefix_kv_cache_eligible: false,
                 reference_resources: None,
+                pag_workspace_bytes: 0,
             };
             preflight_request(candidate, &plan, &inputs, budget).unwrap()
         };

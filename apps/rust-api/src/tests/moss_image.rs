@@ -13,6 +13,37 @@ fn setup(temp: &tempfile::TempDir) {
     .unwrap();
 }
 
+/// The download response's status for the component under test. The real registered row lists the
+/// mode's whole DMD closure, so the dataspace is no longer necessarily the first component.
+fn dataspace_status(response: &Value) -> Value {
+    response["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|component| component["componentId"] == "moss-dmd-dataspace")
+        .unwrap_or_else(|| panic!("the dataspace component is reported: {response}"))["status"]
+        .clone()
+}
+
+/// The DMD acceleration closure of the REAL registered `moss_image_sft` row. The registry owns a
+/// registered builtin's components (APPREG-1), so the config-dir `setup` row's single dataspace
+/// component no longer describes the closure: bf16 also needs the DMD LoRA and time embedding, and
+/// fp32 the DMD transformer. Seed every DMD component except `except` at its frozen revision.
+fn seed_moss_dmd_closure(temp: &tempfile::TempDir, except: Option<&str>) {
+    let entry = sceneworks_core::builtin_manifests::builtin_model_entry("moss_image_sft")
+        .expect("moss_image_sft is registered");
+    for component in entry["conditionalComponents"].as_array().unwrap() {
+        let dmd = component["requiredFor"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|purpose| purpose.as_str().is_some_and(|p| p.starts_with("moss_dmd_")));
+        if dmd && component["componentId"].as_str() != except {
+            super::yue2_catalog::seed_snapshot(temp, component);
+        }
+    }
+}
+
 #[tokio::test]
 async fn moss_edit_catalog_projection_tracks_actual_backend_even_with_a_shared_snapshot_cache() {
     let _hf = isolate_hf_cache();
@@ -71,6 +102,8 @@ async fn moss_component_download_repairs_wrong_revision_and_skips_exact_cached_r
     let mut sibling = selected.clone();
     sibling["revision"] = json!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     super::yue2_catalog::seed_snapshot(&temp, &sibling);
+    // The rest of each mode's DMD closure is already exact, so only the dataspace is the subject.
+    seed_moss_dmd_closure(&temp, Some("moss-dmd-dataspace"));
     let app = create_app(test_settings(&temp)).unwrap();
     for mode in ["unmerged_bf16", "full_fp32"] {
         let route = format!(
@@ -89,7 +122,7 @@ async fn moss_component_download_repairs_wrong_revision_and_skips_exact_cached_r
         for key in ["repo", "revision", "files"] {
             assert_eq!(jobs[0]["payload"][key], selected[key], "{response}");
         }
-        assert_eq!(response["components"][0]["status"], "queued");
+        assert_eq!(dataspace_status(&response), "queued", "{response}");
     }
     super::yue2_catalog::seed_snapshot(&temp, &selected);
     for mode in ["unmerged_bf16", "full_fp32"] {
@@ -108,7 +141,7 @@ async fn moss_component_download_repairs_wrong_revision_and_skips_exact_cached_r
             response["jobs"].as_array().unwrap().is_empty(),
             "{response}"
         );
-        assert_eq!(response["components"][0]["status"], "installed");
+        assert_eq!(dataspace_status(&response), "installed", "{response}");
     }
 }
 #[tokio::test]
@@ -187,10 +220,15 @@ async fn moss_duplicate_revalidates_merged_controls_and_resets_inherited_mode() 
     let _hf = isolate_hf_cache();
     let temp = tempfile::tempdir().unwrap();
     setup(&temp);
-    let app = create_app(test_settings(&temp)).unwrap();
+    let (app, state) = create_app_with_state(test_settings(&temp)).unwrap();
     let (_, project) = crate::tests::support::create_project(app.clone(), &"MOSS").await;
     let (status,job)=request(app.clone(),"POST","/api/v1/image/jobs",json!({"projectId":project["id"],"model":"moss_image_sft","prompt":"subject","advanced":{"mossImage":{"acceleration":"off"}}})).await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
+    let original_binding = state
+        .jobs_store
+        .portable_model_binding(job["id"].as_str().unwrap())
+        .unwrap()
+        .expect("original binding");
     let route = format!("/api/v1/jobs/{}/duplicate", job["id"].as_str().unwrap());
     let (status,body)=request(app.clone(),"POST",&route,json!({"payloadChanges":{"advanced":{"mossImage":{"acceleration":"full_fp32"},"schedulerShift":5}}})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -202,10 +240,78 @@ async fn moss_duplicate_revalidates_merged_controls_and_resets_inherited_mode() 
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
+    let duplicate_binding = state
+        .jobs_store
+        .portable_model_binding(body["id"].as_str().unwrap())
+        .unwrap()
+        .expect("new model binding");
+    assert_ne!(duplicate_binding, original_binding);
+    assert_eq!(
+        duplicate_binding["authoredOptions"]["model"],
+        "moss_image_base"
+    );
     assert_eq!(
         body["payload"]["advanced"]["mossImage"]["acceleration"],
         "off"
     );
+    // Caller-supplied source metadata cannot authorize a missing accelerator component.
+    let (status, refused) = request(
+        app,
+        "POST",
+        &route,
+        json!({"payloadChanges":{
+            "model":"moss_image_base",
+            "modelManifestEntry":{"id":"forged", "downloads":[{"repo":"attacker/model"}]},
+            "advanced":{"mossImage":{"acceleration":"unmerged_bf16"}}
+        }}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+}
+
+#[tokio::test]
+async fn moss_prompt_only_duplicate_keeps_frozen_source_after_catalog_drift() {
+    let _hf = isolate_hf_cache();
+    let temp = tempfile::tempdir().unwrap();
+    setup(&temp);
+    let (app, state) = create_app_with_state(test_settings(&temp)).unwrap();
+    let (_, project) = crate::tests::support::create_project(app.clone(), &"MOSS").await;
+    let (status, original) = request(
+        app,
+        "POST",
+        "/api/v1/image/jobs",
+        json!({"projectId":project["id"], "model":"moss_image_sft", "prompt":"first"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{original}");
+    let original_id = original["id"].as_str().unwrap();
+    let frozen = state
+        .jobs_store
+        .portable_model_binding(original_id)
+        .unwrap()
+        .expect("original binding");
+
+    let manifest_path = temp.path().join("config/manifests/builtin.models.jsonc");
+    let mut catalog: Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    catalog["models"][0]["downloads"][0]["revision"] = json!("1".repeat(40));
+    std::fs::write(manifest_path, catalog.to_string()).unwrap();
+    let (reloaded, reloaded_state) = create_app_with_state(test_settings(&temp)).unwrap();
+    let (status, duplicate) = request(
+        reloaded,
+        "POST",
+        &format!("/api/v1/jobs/{original_id}/duplicate"),
+        json!({"payloadChanges":{"prompt":"second"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{duplicate}");
+    assert_eq!(duplicate["payload"]["prompt"], "second");
+    let replayed = reloaded_state
+        .jobs_store
+        .portable_model_binding(duplicate["id"].as_str().unwrap())
+        .unwrap()
+        .expect("replayed binding");
+    assert_eq!(replayed, frozen);
 }
 
 #[tokio::test]
@@ -219,6 +325,7 @@ async fn moss_bare_dmd_real_enqueue_and_replay_keep_omitted_generic_controls_omi
         &temp,
         &json!({"repo":"lodestones/MOSS-Image-SFT-8-steps-dmd","revision":"5ff314b4c1470876b114b810146085db8a181a6e","files":["dataspace.safetensors"]}),
     );
+    seed_moss_dmd_closure(&temp, None);
     let app = create_app(test_settings(&temp)).unwrap();
     let (_, project) = crate::tests::support::create_project(app.clone(), &"MOSS").await;
     for mode in ["unmerged_bf16", "full_fp32"] {
@@ -267,6 +374,7 @@ async fn moss_post_preset_expansion_and_retry_use_the_same_canonical_validator()
         &temp,
         &json!({"repo":"lodestones/MOSS-Image-SFT-8-steps-dmd","revision":"5ff314b4c1470876b114b810146085db8a181a6e","files":["dataspace.safetensors"]}),
     );
+    seed_moss_dmd_closure(&temp, None);
     let app = create_app(test_settings(&temp)).unwrap();
     let (_, project) = crate::tests::support::create_project(app.clone(), &"MOSS presets").await;
     for mode in ["unmerged_bf16", "full_fp32"] {
@@ -403,26 +511,17 @@ async fn moss_edit_candle_enqueue_requires_exact_package_and_is_actually_claimab
         assert!(!downloads
             .iter()
             .any(|row| row["repo"] == "lodestones/MOSS-Image-SFT-8-steps-dmd"));
-        state
-            .jobs_store
-            .register_worker(sceneworks_core::jobs_store::RegisterWorker {
-                worker_id: "candle-edit-fixture".into(),
-                gpu_id: "0".into(),
-                gpu_name: None,
-                capabilities: vec![
-                    WorkerCapability::Gpu,
-                    WorkerCapability::ImageGenerate,
-                    WorkerCapability::ImageEdit,
-                    WorkerCapability::Unknown("candle".into()),
-                ],
-                loaded_models: vec![],
-                utilization: None,
-            })
-            .unwrap();
+        claim_job_as_worker_on_route(
+            &app,
+            job["id"].as_str().unwrap(),
+            "candle-edit-fixture",
+            &["gpu", "image_generate", "image_edit", "candle"],
+            TestPortableRoute::CandleLinux,
+        )
+        .await;
         let claimed = state
             .jobs_store
-            .claim_next_job("candle-edit-fixture")
-            .unwrap()
+            .get_job(job["id"].as_str().unwrap())
             .expect("Candle worker claims typed edit");
         assert_eq!(claimed.id, job["id"].as_str().unwrap());
         assert_eq!(claimed.payload["referenceAssetIds"], json!([asset["id"]]));
@@ -510,10 +609,17 @@ async fn assert_moss_edit_replay_transitions(action: &str) {
     let manifest_path = temp.path().join("config/manifests/builtin.models.jsonc");
     let mut manifest: Value =
         serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    let flux2_q4_download = sceneworks_core::builtin_manifests::builtin_model_entries()
+        .iter()
+        .find(|model| model["id"] == "flux2_dev")
+        .and_then(|model| model["downloads"].as_array())
+        .and_then(|downloads| downloads.iter().find(|row| row["variant"] == "q4"))
+        .expect("shipped FLUX.2 Dev q4 download")
+        .clone();
     manifest["models"].as_array_mut().unwrap().push(json!({
         "id":"flux2_dev", "name":"FLUX.2 Dev", "type":"image", "family":"flux2",
         "adapter":"flux2_diffusers", "capabilities":["text_to_image","edit_image"],
-        "downloads":[], "paths":{}, "defaults":{"resolution":"512x512","count":1},
+        "downloads":[flux2_q4_download], "paths":{}, "defaults":{"resolution":"512x512","count":1},
         "limits":{"minDimension":16,"maxDimension":4096,"requiresDimensionsMultipleOf":16}, "ui":{}
     }));
     std::fs::write(&manifest_path, manifest.to_string()).unwrap();
@@ -569,6 +675,32 @@ async fn assert_moss_edit_replay_transitions(action: &str) {
                 "server must preserve authored options or insert defaults"
             );
             let route = format!("/api/v1/jobs/{}/{action}", original["id"].as_str().unwrap());
+            if action == "retry" {
+                let (status, replayed) = request(
+                    app.clone(),
+                    "POST",
+                    &route,
+                    json!({"payloadChanges":{"prompt":"a brighter blue cup"}}),
+                )
+                .await;
+                assert_eq!(status, StatusCode::CREATED, "{replayed}");
+                assert_eq!(replayed["payload"]["advanced"]["mossImageEdit"], *options);
+                for changes in [
+                    json!({"model":"flux2_dev"}),
+                    json!({"mode":"text_to_image","referenceAssetIds":[]}),
+                ] {
+                    let (status, rejected) = request(
+                        app.clone(),
+                        "POST",
+                        &route,
+                        json!({"payloadChanges":changes}),
+                    )
+                    .await;
+                    assert_eq!(status, StatusCode::CONFLICT, "{rejected}");
+                    assert_eq!(rejected["code"], "model_artifact_incomplete");
+                }
+                continue;
+            }
             let (status, switched) = request(
                 app.clone(),
                 "POST",
@@ -698,7 +830,7 @@ async fn assert_moss_edit_replay_transitions(action: &str) {
 }
 
 #[tokio::test]
-async fn moss_edit_retry_clears_only_inherited_options_when_leaving_moss_edit() {
+async fn moss_edit_retry_preserves_options_and_rejects_source_changes() {
     assert_moss_edit_replay_transitions("retry").await;
 }
 
@@ -763,7 +895,7 @@ async fn moss_edit_mcp_round_trip(reference_count: usize) {
         .await
         .unwrap();
     });
-    let client = rmcp::model::ClientInfo::default()
+    let client = rmcp::model::ClientConfig::default()
         .serve(StreamableHttpClientTransport::from_config(
             StreamableHttpClientTransportConfig::with_uri(format!("http://{addr}/mcp")),
         ))
@@ -1098,7 +1230,8 @@ async fn moss_advanced_owned_npy_mcp_rest_and_portable_reacquisition_preserve_na
     assert_eq!(owned.inputs().positive.unwrap().batch, 2);
     assert_eq!(
         sceneworks_core::image_request::ImageRequest::from_payload(&stored.payload).image_count(),
-        4
+        2,
+        "the authored parser has no verified tensor shape; the native request above carries its batch"
     );
     let facts = sceneworks_core::workflow_share::WorkflowAssetFacts {
         mode: "edit_image".into(),
@@ -1161,7 +1294,7 @@ async fn moss_advanced_owned_npy_mcp_rest_and_portable_reacquisition_preserve_na
         .await
         .unwrap();
     });
-    let client = rmcp::model::ClientInfo::default()
+    let client = rmcp::model::ClientConfig::default()
         .serve(StreamableHttpClientTransport::from_config(
             StreamableHttpClientTransportConfig::with_uri(format!("http://{address}/mcp")),
         ))
@@ -1247,9 +1380,11 @@ async fn assert_moss_shared_asset_usage_policy(parent_removed_after_decode: bool
         payload: json!({"model":"moss_image_sft", "mode":"edit_image", "prompt":"edit", "referenceAssetIds":[parent["id"]], "count":2, "width":16, "height":16}).as_object().unwrap().clone(),
         requested_gpu: "auto".into(), source_job_id: None, duplicate_of_job_id: None,
         attempts: 1, initial_status: None,
+        memory_warning: None,
     }).unwrap();
-    claim_job_as_worker(
+    let claim = claim_job_as_worker(
         &app,
+        &state,
         &job.id,
         "policy-publisher",
         &[
@@ -1288,7 +1423,10 @@ async fn assert_moss_shared_asset_usage_policy(parent_removed_after_decode: bool
         decoded.save(root.join(&relative)).unwrap();
         facts.push(json!({"assetId":format!("policy-output-{index}"), "displayName":"MOSS edit", "type":"image", "createdAt":"2026-10-24T00:00:00Z", "mimeType":"image/png", "mediaPath":relative, "parents":[parent["id"]], "model":"moss_image_sft", "mode":"edit_image", "seed":index, "width":16, "height":16}));
     }
-    let completion = json!({"status":"completed", "stage":"completed", "progress":1, "message":"Done", "workerId":"policy-publisher", "result":{"generationSetId":set, "expectedCount":2, "generationSet":{"id":set, "model":"moss_image_sft", "mode":"edit_image", "count":2}, "assetWrites":facts}});
+    let completion = with_attempt_claim(
+        json!({"status":"completed", "stage":"completed", "progress":1, "message":"Done", "workerId":"policy-publisher", "result":{"generationSetId":set, "expectedCount":2, "generationSet":{"id":set, "model":"moss_image_sft", "mode":"edit_image", "count":2}, "assetWrites":facts}}),
+        &claim,
+    );
     let (status, response) = request(
         app.clone(),
         "POST",
@@ -1421,11 +1559,12 @@ async fn water_bottle_edit_survives_api_enqueue_and_candle_claim_with_its_refere
     let (status, job) = request(app.clone(), "POST", "/api/v1/image/jobs", body.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
     assert_eq!(job["type"], "image_edit");
-    claim_job_as_worker(
+    claim_job_as_worker_on_route(
         &app,
         job["id"].as_str().unwrap(),
         "bottle-recorder",
         &["gpu", "image_edit", "candle"],
+        TestPortableRoute::CandleLinux,
     )
     .await;
     let claimed = state
@@ -1600,8 +1739,8 @@ async fn moss_consumer_typed_replay_preserves_mixed_aspect_duplicate_slots_and_r
                     json!([ids[0], ids[0], ids[0], ids[0], ids[0]]),
                     StatusCode::BAD_REQUEST,
                 ),
-                (json!([ids[0], null]), StatusCode::UNPROCESSABLE_ENTITY),
-                (json!([ids[0], 42]), StatusCode::UNPROCESSABLE_ENTITY),
+                (json!([ids[0], null]), StatusCode::BAD_REQUEST),
+                (json!([ids[0], 42]), StatusCode::BAD_REQUEST),
                 (json!([ids[0], " bad"]), StatusCode::BAD_REQUEST),
                 (
                     json!([ids[0], ids[1], "missing-reference"]),
@@ -1617,6 +1756,19 @@ async fn moss_consumer_typed_replay_preserves_mixed_aspect_duplicate_slots_and_r
                 let (status, error) = request(app.clone(), "POST", "/api/v1/image/jobs",
                     json!({"projectId":project_id,"model":model,"mode":"edit_image","prompt":"edit","referenceAssetIds":references})).await;
                 assert_eq!(status, expected_status, "{references}: {error}");
+                if references
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|value| !value.is_string())
+                {
+                    assert_eq!(error["code"], "invalid_generation_option");
+                    assert_eq!(error["field"], "referenceAssetIds");
+                    assert_eq!(
+                        error["context"],
+                        json!({"kind":"image","model":model,"mode":"edit_image","field":"referenceAssetIds"})
+                    );
+                }
                 assert_eq!(
                     state
                         .jobs_store
@@ -1681,7 +1833,7 @@ async fn moss_consumer_mcp_to_real_api_persists_ordered_slots_without_rendering(
             .await
             .unwrap();
         });
-        let client = rmcp::model::ClientInfo::default()
+        let client = rmcp::model::ClientConfig::default()
             .serve(StreamableHttpClientTransport::from_config(
                 StreamableHttpClientTransportConfig::with_uri(format!("http://{addr}/mcp")),
             ))
@@ -1826,10 +1978,12 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
-    claim_job_as_worker(
+    let claim = claim_job_as_worker(
         &app,
+        &state,
         &job.id,
         "terminal-publisher",
         &[
@@ -1854,19 +2008,34 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
         "createdAt":"2026-10-28T00:00:00Z","mimeType":"image/png","mediaPath":second_relative,"width":16,"height":16
     }));
     let progress = |status: &str| {
-        json!({"status":status,"stage":if status=="completed"{"completed"}else{"generating"},"progress":1,
-        "message":"Literal output published","workerId":"terminal-publisher","result":if status=="running"{&first_result}else{&result}})
+        with_attempt_claim(
+            json!({"status":status,"stage":if status=="completed"{"completed"}else{"generating"},"progress":1,
+            "message":"Literal output published","workerId":"terminal-publisher","result":if status=="running"{&first_result}else{&result}}),
+            &claim,
+        )
     };
     let endpoint = format!("/api/v1/jobs/{}/progress", job.id);
+    // SW-7059 (§4.4): generation-lane jobs NEVER persist or expose `assets`/`assetIds`
+    // during `Running`; outputs publish only on authoritative terminal `Completed` acceptance.
     let (status, running) = request(app.clone(), "POST", &endpoint, progress("running")).await;
     assert_eq!(status, StatusCode::OK, "{running}");
-    let assets = running["result"]["assets"].clone();
-    let ids = running["result"]["assetIds"].clone();
-    assert_eq!(ids, json!(["published-output"]));
-    assert_eq!(assets.as_array().unwrap().len(), 1);
+    assert!(
+        running["result"].get("assets").is_none(),
+        "running generation progress must not eagerly persist assets: {running}"
+    );
+    assert!(
+        running["result"].get("assetIds").is_none(),
+        "running generation progress must not eagerly expose assetIds: {running}"
+    );
+    let mut completion_events = state.events.subscribe();
     *state.test_hooks.progress_side_effects_fail_once.lock() = true;
     let (status, failed) = request(app.clone(), "POST", &endpoint, progress("completed")).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{failed}");
+    let premature = drain_event_names(&mut completion_events).await;
+    assert!(
+        !premature.iter().any(|name| name == "job.updated"),
+        "generation completion must not emit premature job.updated before promotion/indexing: {premature:?}"
+    );
     let (status, pending) = request(
         app.clone(),
         "GET",
@@ -1875,12 +2044,11 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(pending["status"], "completed");
-    assert_eq!(
-        pending["result"]["assets"], assets,
-        "accepted terminal handoff must never retract published assets"
-    );
-    assert_eq!(pending["result"]["assetIds"], ids);
+    // SW-7481: while the terminal tail is pending, a poller sees the job still saving, the same
+    // as the deferred SSE completion event; the accepted result is already stored.
+    assert_eq!(pending["status"], "running");
+    assert_eq!(pending["stage"], "saving");
+    assert_eq!(pending["completedAt"], Value::Null);
     assert_eq!(
         pending["result"]["assetWrites"].as_array().unwrap().len(),
         2
@@ -1897,20 +2065,46 @@ async fn terminal_image_side_effect_failure_preserves_published_assets_until_ide
             .unwrap(),
         1
     );
+    let recovered_events = drain_event_names(&mut completion_events).await;
+    assert_eq!(
+        recovered_events
+            .iter()
+            .filter(|name| name.as_str() == "job.updated")
+            .count(),
+        1,
+        "recovery must emit exactly one terminal job.updated after indexing: {recovered_events:?}"
+    );
     let (status, retry) = request(app.clone(), "POST", &endpoint, progress("completed")).await;
     assert_eq!(status, StatusCode::OK, "{retry}");
     let recovered_assets = retry["result"]["assets"].as_array().unwrap();
     assert_eq!(recovered_assets.len(), 2);
-    assert_eq!(recovered_assets[0], assets[0]);
+    assert_eq!(
+        recovered_assets[0]["recipe"]["rawAdapterSettings"]["literalProviderWitness"],
+        "retained"
+    );
     assert_eq!(
         retry["result"]["assetIds"],
         json!(["published-output", "published-output-2"])
     );
+    let (status, recovered) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/jobs/{}", job.id),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(recovered["status"], "completed", "{recovered}");
     let (status, repeated) = request(app.clone(), "POST", &endpoint, progress("completed")).await;
     assert_eq!(status, StatusCode::OK, "{repeated}");
     assert_eq!(repeated["result"]["assets"], retry["result"]["assets"]);
     assert_eq!(repeated["result"]["assetIds"], retry["result"]["assetIds"]);
     assert!(retry["result"].get("assetWrites").is_none());
+    let duplicate_events = drain_event_names(&mut completion_events).await;
+    assert!(
+        !duplicate_events.iter().any(|name| name == "job.updated"),
+        "idempotent redelivery must not emit duplicate terminal job.updated: {duplicate_events:?}"
+    );
     let saved = state.jobs_store.get_job(&job.id).unwrap();
     assert!(state
         .jobs_store

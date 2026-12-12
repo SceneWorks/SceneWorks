@@ -100,6 +100,10 @@ struct JobRecord {
     transcriber_at_load: Arc<AtomicUsize>,
     /// This job's exclusive claim on its run directory, held until the job has cleaned up.
     claim: Option<RunClaim>,
+    /// Set once `execute` enters the terminal `Completed` commit phase so an ambiguous
+    /// 5xx/transport error after `preserve_for_recovery()` propagates instead of posting
+    /// `JobStatus::Failed` over a possibly committed job.
+    terminal_commit_started: bool,
 }
 
 impl JobRecord {
@@ -133,6 +137,9 @@ impl JobRecord {
         });
         let mut result = JsonObject::new();
         result.insert("yue2".to_owned(), block);
+        if let WorkerError::AdmissionRefused(refusal) = error {
+            crate::error::record_admission_refusal(&mut result, refusal);
+        }
         result
     }
 }
@@ -190,6 +197,17 @@ async fn run_yue2_job_using_backends<B: crate::yue2_transcription::Transcription
             }
             drop(record.claim.take());
             Err(WorkerError::Canceled(message))
+        }
+        Err(error)
+            if crate::generation_lane::staging::is_attempt_conflict(&error)
+                || matches!(error, WorkerError::ProcessPoisoned(_))
+                || (record.terminal_commit_started
+                    && !crate::generation_lane::staging::is_definitely_uncommitted_error(
+                        &error,
+                    )) =>
+        {
+            drop(record.claim.take());
+            Err(error)
         }
         Err(error) => {
             let result = record.failed_result(job, &error);
@@ -316,6 +334,29 @@ async fn execute<B: crate::yue2_transcription::TranscriptionBackend>(
     ));
     let inputs = resolve_inputs(api, &spec, &project_path, &project_id).await?;
     record.effective = Some(effective_settings(&spec, &load, &inputs, None));
+    // SW-7063 (`LANE-1` / `LANE-2` / `XL-1`): plan YuE2 through the shared `GenerationLane` +
+    // `DataDrivenAudioRouteResolver`, preserving YuE2's autoregressive token-driver semantics.
+    let audio_resolver =
+        crate::generation_lane::modality_resolvers::DataDrivenAudioRouteResolver::for_runtime();
+    let lane_plan = crate::generation_lane::GenerationLane::plan(
+        &job.id,
+        job.job_type.clone(),
+        contract::MODEL_ID,
+        &crate::generation_lane::modality_resolvers::AudioRouteResolutionInput {
+            model_id: contract::MODEL_ID.to_owned(),
+            backend: backend.clone(),
+            synthesis_kind:
+                crate::generation_lane::modality_resolvers::AudioSynthesisRouteKind::Yue2 {
+                    kind: spec.kind.as_str().to_owned(),
+                },
+            expected_outputs: 1,
+            adapter_label_override: Some(contract::MODEL_ID.to_owned()),
+        },
+        &audio_resolver,
+        crate::generation_lane::WatchdogPolicy::for_settings(settings)
+            .with_cancel_poll_min_interval(Duration::ZERO)
+            .with_progress_tick(PROGRESS_POST_INTERVAL),
+    )?;
     // Exclusive for the whole job: no other worker (this host or another sharing the data dir)
     // can run, resume or clean this run while it is held.
     record.claim = Some(RunClaim::acquire(&run_dir)?);
@@ -333,13 +374,14 @@ async fn execute<B: crate::yue2_transcription::TranscriptionBackend>(
         WorkerError::InvalidPayload(format!("yue2: {} is not a YuE2 tier", load.tier.as_str()))
     })?;
     let pins = admission_pins(&spec)?;
-    let admitted = crate::yue2_admission::check(
+    let admitted = crate::yue2_admission::check_with_kind(
         contract::MODEL_ID,
         &entry,
         &request,
         crate::yue2_admission::Yue2LoadFacts::of(tier, &load.spec),
         Some(pins),
         &settings.gpu_id,
+        Some(spec.kind),
     )
     .await?;
     request.memory = Some(admitted.memory);
@@ -407,7 +449,7 @@ async fn execute<B: crate::yue2_transcription::TranscriptionBackend>(
             }),
         );
     }
-    let (result, message) = if spec.kind.renders_audio() {
+    let (result, message, stager, asset_writes, outputs) = if spec.kind.renders_audio() {
         let track = match report.output {
             Some(GenerationOutput::Audio(track)) => track,
             _ => {
@@ -416,10 +458,36 @@ async fn execute<B: crate::yue2_transcription::TranscriptionBackend>(
                 ))
             }
         };
-        let result = publish_audio(&spec, &project_path, track, &mut block, &usage_policy).await?;
+        let sample_rate = track.sample_rate.max(1);
+        let channels = track.channels.max(1);
+        let duration_ms = ((track.samples.len() as f64
+            / (f64::from(sample_rate) * f64::from(channels)))
+            * 1000.0)
+            .round()
+            .max(0.0) as u64;
+        let stager = crate::generation_lane::staging::shared_stager(
+            crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+                project_path.clone(),
+                &job.id,
+                &settings.worker_id,
+            ),
+        );
+        let result = publish_audio(&spec, &stager, track, &mut block, &usage_policy).await?;
+        let writes = result
+            .get("assetWrites")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         (
             result,
             completion_message("Generated a YuE2 song", &published),
+            Some(stager),
+            writes,
+            vec![crate::generation_lane::TypedGenerationOutput::Audio {
+                sample_rate,
+                channels,
+                duration_ms,
+            }],
         )
     } else {
         let mut result = JsonObject::new();
@@ -427,19 +495,26 @@ async fn execute<B: crate::yue2_transcription::TranscriptionBackend>(
         (
             result,
             completion_message("Published the YuE2 plan", &published),
+            None,
+            Vec::new(),
+            Vec::new(),
         )
     };
-    update_job(
+    let mut publisher = crate::generation_lane::video_adapter::StagedAssetAttemptPublisher::new(
         api,
         &job.id,
-        yue2_progress(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            &message,
-            Some(result),
-            &backend,
-        ),
+        Some(&backend),
+        CANCEL_MESSAGE,
+        Some(result),
+        stager,
+    );
+    record.terminal_commit_started = true;
+    crate::generation_lane::video_adapter::commit_staged_generation_outcome(
+        lane_plan,
+        message,
+        asset_writes,
+        outputs,
+        &mut publisher,
     )
     .await?;
     drop(record.claim.take());
@@ -1135,7 +1210,137 @@ async fn generate(
         + Send
         + 'static,
 ) -> WorkerResult<GenerationReport> {
-    let (tx, mut rx) = tokio::sync::watch::channel::<Option<(f64, String)>>(None);
+    struct Yue2StreamSink<'a> {
+        api: &'a ApiClient,
+        job_id: &'a str,
+        backend: &'a str,
+        cancel: CancelFlag,
+        latest_progress: Arc<std::sync::Mutex<Option<(f64, String)>>>,
+        progress_gate: crate::generation_lane::consumer::CoalescedMonotonicProgress<String>,
+    }
+
+    impl Yue2StreamSink<'_> {
+        async fn post_update(&mut self, update: (f64, String)) {
+            if self.cancel.is_cancelled() {
+                return;
+            }
+            let (fraction, message) = update.clone();
+            // A 409 after a concurrent cancel is expected; `StreamSupervisor` owns terminal state.
+            let _ = update_job(
+                self.api,
+                self.job_id,
+                yue2_progress(
+                    JobStatus::Running,
+                    ProgressStage::Generating,
+                    fraction,
+                    &message,
+                    None,
+                    self.backend,
+                ),
+            )
+            .await;
+            self.progress_gate.mark_sent(update);
+        }
+
+        fn take_latest(&self) -> Option<(f64, String)> {
+            self.latest_progress
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .clone()
+        }
+    }
+
+    impl crate::generation_lane::OutputSink for Yue2StreamSink<'_> {
+        fn on_progress_tick(&mut self) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async move {
+                if let Some(latest) = self.progress_gate.select_tick(self.take_latest()) {
+                    self.post_update(latest).await;
+                }
+                Ok(())
+            })
+        }
+
+        fn on_progress(
+            &mut self,
+            update: crate::generation_lane::ProgressUpdate,
+        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            Box::pin(async move {
+                if let Some(selected) = self
+                    .progress_gate
+                    .select_event((update.progress, update.message), self.take_latest())
+                {
+                    self.post_update(selected).await;
+                }
+                Ok(())
+            })
+        }
+
+        fn stage_output(
+            &mut self,
+            _input: crate::generation_lane::StagedOutputInput,
+        ) -> crate::generation_lane::BoxFuture<
+            '_,
+            WorkerResult<crate::generation_lane::StagedOutputArtifact>,
+        > {
+            Box::pin(async {
+                Err(WorkerError::InvalidPayload(
+                    "YuE2 stream sink does not stage inline outputs".to_owned(),
+                ))
+            })
+        }
+
+        fn on_cancel_detected(&mut self) -> crate::generation_lane::BoxFuture<'_, ()> {
+            Box::pin(async {})
+        }
+
+        fn on_canceled(
+            &mut self,
+            message: &str,
+        ) -> crate::generation_lane::BoxFuture<'_, WorkerResult<()>> {
+            let message = message.to_owned();
+            Box::pin(async move {
+                crate::progress::update_job_terminal_with_redelivery(
+                    self.api,
+                    self.job_id,
+                    yue2_progress(
+                        JobStatus::Canceled,
+                        ProgressStage::Canceled,
+                        1.0,
+                        &message,
+                        None,
+                        self.backend,
+                    ),
+                )
+                .await?;
+                Ok(())
+            })
+        }
+
+        fn on_stream_completed(
+            &mut self,
+            _effective_steps: Option<u32>,
+            _measured_checkpoint_facts: Option<
+                &sceneworks_core::checkpoint_weight_facts::CheckpointWeightFactsV1,
+            >,
+            _phase_metrics: Option<(Option<u64>, Option<u64>, Option<u64>)>,
+        ) -> crate::generation_lane::BoxFuture<'_, ()> {
+            Box::pin(async move {
+                if let Some(latest) = self.progress_gate.select_final(self.take_latest()) {
+                    self.post_update(latest).await;
+                }
+            })
+        }
+
+        fn asset_writes(&self) -> &[Value] {
+            &[]
+        }
+    }
+
+    let latest_progress: Arc<std::sync::Mutex<Option<(f64, String)>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let latest_for_task = latest_progress.clone();
+    let (event_tx, event_rx) =
+        tokio::sync::mpsc::channel::<crate::generation_lane::consumer::StreamEvent>(16);
     let mut tracker = Yue2Progress::new(spec);
     let handle = {
         let cancel = cancel.clone();
@@ -1156,15 +1361,34 @@ async fn generate(
             crate::yue2_transcription::require_unloaded(live_at_load)?;
             let generator = load_generator(contract::MODEL_ID, &load)
                 .map_err(|error| classify("YuE2 model load failed", error))?;
+            // A typed fault classified mid-run must not let this destructor touch the device.
+            let generator = crate::DeviceOwned::new(generator);
             if cancel.is_cancelled() {
                 return Err(WorkerError::Canceled(CANCEL_MESSAGE.to_owned()));
             }
+            let last_enqueued = std::cell::Cell::new(None::<Instant>);
             let mut on_progress = |progress: Progress| {
                 crate::load_progress::generator_progress(&progress);
                 lease.observe(&progress);
                 let update = tracker.observe(progress);
-                // The pump may be gone; generation never depends on its progress sink.
-                tx.send_replace(Some(update));
+                *latest_for_task
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner()) = Some(update.clone());
+                let due = last_enqueued
+                    .get()
+                    .is_none_or(|at| at.elapsed() >= PROGRESS_POST_INTERVAL);
+                if due {
+                    last_enqueued.set(Some(Instant::now()));
+                    let _ = event_tx.try_send(
+                        crate::generation_lane::consumer::StreamEvent::StageProgress {
+                            index: 0,
+                            status: JobStatus::Running,
+                            stage: ProgressStage::Generating,
+                            progress: update.0,
+                            message: update.1,
+                        },
+                    );
+                }
             };
             engine_started.store(true, Ordering::SeqCst);
             generator
@@ -1172,61 +1396,62 @@ async fn generate(
                 .map_err(|error| classify("YuE2 generation failed", error))
         })
     };
-    let pump = {
-        let api = api.clone();
-        let job_id = job.id.clone();
-        let backend = backend_label(&settings.gpu_id).to_owned();
-        let cancel = cancel.clone();
-        crate::load_progress::spawn(async move {
-            let mut posts = 0usize;
-            let mut last_post: Option<Instant> = None;
-            while rx.changed().await.is_ok() {
-                if cancel.is_cancelled() {
-                    break;
-                }
-                if let Some(at) = last_post {
-                    let wait = PROGRESS_POST_INTERVAL.saturating_sub(at.elapsed());
-                    if !wait.is_zero() {
-                        tokio::time::sleep(wait).await;
-                    }
-                }
-                let latest = rx.borrow_and_update().clone();
-                if let Some((fraction, message)) = latest {
-                    // A 409 after a concurrent cancel is expected; the watcher owns the terminal
-                    // status.
-                    let _ = update_job(
-                        &api,
-                        &job_id,
-                        yue2_progress(
-                            JobStatus::Running,
-                            ProgressStage::Generating,
-                            fraction,
-                            &message,
-                            None,
-                            &backend,
-                        ),
-                    )
-                    .await;
-                    posts += 1;
-                    last_post = Some(Instant::now());
-                }
-            }
-            posts
-        })
-    };
-    let result = run_blocking_with_heartbeat_keeping_ok(
-        api,
-        settings,
-        &job.id,
-        Some(cancel),
+    let result_slot: Arc<std::sync::Mutex<Option<GenerationReport>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let slot_for_task = result_slot.clone();
+    let producer = crate::load_progress::spawn(async move {
+        let report = handle
+            .await
+            .map_err(|error| crate::task_join_error("YuE2 generation", error))??;
+        *slot_for_task
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(report);
+        Ok(())
+    });
+    let backend = backend_label(&settings.gpu_id);
+    let watchdog = crate::generation_lane::WatchdogPolicy::for_settings(settings)
+        .with_cancel_poll_min_interval(Duration::ZERO)
+        .with_progress_tick(PROGRESS_POST_INTERVAL);
+    // Preserve `run_blocking_with_heartbeat_keeping_ok` semantics: if a cancel arrives after the
+    // engine atomically published its run directory and returns `Ok(report)`, keep the finished
+    // report rather than orphaning the published run.
+    let config = crate::generation_lane::consumer::StreamConsumerConfig::for_lane(
+        1,
+        watchdog,
         CANCEL_MESSAGE,
-        "YuE2 generation",
-        no_cancel_ack(),
-        handle,
     )
-    .await;
-    let _ = pump.await;
-    result
+    .with_keep_ok_on_late_cancel(true);
+    let mut control = crate::stream_supervision::ApiStreamControl::new(api, settings, &job.id);
+    let mut sink = Yue2StreamSink {
+        api,
+        job_id: &job.id,
+        backend,
+        cancel: cancel.clone(),
+        latest_progress,
+        progress_gate: crate::generation_lane::consumer::CoalescedMonotonicProgress::new(
+            PROGRESS_POST_INTERVAL,
+        ),
+    };
+    match crate::generation_lane::consumer::consume_stream_events(
+        config,
+        event_rx,
+        cancel,
+        producer,
+        &mut control,
+        &mut sink,
+        crate::mlx_worker_recovery::global(),
+    )
+    .await?
+    {
+        crate::generation_lane::consumer::StreamConsumeOutcome::Canceled { message, .. } => {
+            Err(WorkerError::Canceled(message))
+        }
+        crate::generation_lane::consumer::StreamConsumeOutcome::Completed(_) => result_slot
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+            .ok_or_else(|| WorkerError::Engine("YuE2 generation produced no report".to_owned())),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1535,7 +1760,7 @@ pub(crate) fn wav_licence_info(usage_policy: &Value) -> Vec<([u8; 4], String)> {
 
 async fn publish_audio(
     spec: &Yue2JobSpec,
-    project_path: &Path,
+    stager: &crate::generation_lane::staging::SharedAttemptStager,
     track: gen_core::AudioTrack,
     block: &mut JsonObject,
     usage_policy: &Value,
@@ -1565,22 +1790,21 @@ async fn publish_audio(
         &created_at[..10],
         spec.kind.as_str().to_ascii_lowercase()
     );
-    let media_path = project_path.join(&media_rel);
-    if let Some(parent) = media_path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
+    let (staged_rel, staged_abs) = stager
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .prepare_staged_target(&media_rel)?;
     let wav = AudioTrack {
         samples: track.samples,
         sample_rate,
         channels,
     };
     {
-        let media_path = media_path.clone();
         let info = wav_licence_info(usage_policy);
         crate::load_progress::spawn_blocking(move || {
             let tags: Vec<([u8; 4], &str)> =
                 info.iter().map(|(id, text)| (*id, text.as_str())).collect();
-            write_wav_pcm16_with_info(&wav, &media_path, &tags)
+            write_wav_pcm16_with_info(&wav, &staged_abs, &tags)
         })
         .await
         .map_err(|error| WorkerError::Io(std::io::Error::other(error)))??;
@@ -1603,7 +1827,7 @@ async fn publish_audio(
     let mut provenance = block.clone();
     // The score text rides the score version the API creates, not every asset sidecar.
     provenance.remove("score");
-    let fact = json!({
+    let mut fact = json!({
         "type": "audio",
         "assetId": asset_id,
         "mediaPath": media_rel,
@@ -1631,6 +1855,12 @@ async fn publish_audio(
                 .map(|source| source.source_audio_asset_id.as_str()),
         },
     });
+    if let Some(object) = fact.as_object_mut() {
+        object.insert(
+            sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+            Value::String(staged_rel),
+        );
+    }
     let mut result = json!({
         "generationSetId": genset_id,
         "expectedCount": 1,

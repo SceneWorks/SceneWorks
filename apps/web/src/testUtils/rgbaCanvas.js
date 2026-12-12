@@ -12,8 +12,8 @@
 // three CI lanes for a handful of assertions, and it would not test the production compositing any
 // harder than driving it over a real `Uint8ClampedArray` does.
 //
-// Scope, stated so nobody mistakes this for a canvas implementation: 8-bit colour, `source-over`
-// and `destination-out` composition, `globalAlpha`, axis-aligned `drawImage` with optional
+// Scope, stated so nobody mistakes this for a canvas implementation: 8-bit colour, `source-over`,
+// `source-atop` and `destination-out` composition, `globalAlpha`, axis-aligned `drawImage` with optional
 // destination size, `getImageData` / `putImageData`, `fillRect`. No transforms, no paths, no
 // interpolation beyond nearest-neighbour. That is what the export paths under test use.
 
@@ -215,6 +215,12 @@ function makeContext(canvas, options) {
       return;
     }
     const da = canvas.data[index + 3] / 255;
+    if (state.globalCompositeOperation === "source-atop") {
+      for (let channel = 0; channel < 3; channel += 1) {
+        canvas.data[index + channel] = Math.round(source[channel] * sa + canvas.data[index + channel] * (1 - sa));
+      }
+      return;
+    }
     const out = sa + da * (1 - sa);
     for (let channel = 0; channel < 3; channel += 1) {
       const value =
@@ -313,6 +319,9 @@ function makeContext(canvas, options) {
         }
       }
       return { width, height, data: out };
+    },
+    createImageData(width, height) {
+      return { width, height, data: new Uint8ClampedArray(width * height * 4) };
     },
     putImageData(imageData, x, y) {
       for (let row = 0; row < imageData.height; row += 1) {

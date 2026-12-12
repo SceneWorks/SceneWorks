@@ -3,10 +3,8 @@ use super::artifact_resolution::model_repo;
 use super::artifact_resolution::resolve_weights_dir;
 use super::artifact_resolution::resolved_mlx_artifact_tier_for_model;
 use super::conditioning::augment_prompt_for_angle;
-use super::conditioning::edit_grouping;
 use super::conditioning::edit_reference_ids;
 use super::conditioning::load_reference_image;
-use super::conditioning::parse_poses;
 use super::conditioning::pose_entries;
 use super::conditioning::resolve_control_identity_source;
 use super::conditioning::resolve_identity_init;
@@ -14,7 +12,7 @@ use super::conditioning::stage_likeness;
 use super::conditioning::EditGrouping;
 use super::conditioning::PoseInput;
 use super::events::consume_gen_events;
-use super::geometry::fit_engine_image;
+use super::geometry::fit_edit_references;
 use super::is_dense_te_tier;
 use super::load_policy::release_declared_sequential_for_request;
 use super::load_spec::attach_manifest_text_encoder;
@@ -59,6 +57,7 @@ use super::GenerationOutput;
 use super::GenerationRequest;
 use super::Generator;
 use super::Image;
+use super::ImageOutputTarget;
 use super::ImagePlan;
 use super::ImageRequest;
 use super::LoadSpec;
@@ -67,7 +66,6 @@ use super::PromptEnhance;
 use super::Quant;
 use super::ResolvedModel;
 use super::WeightsSource;
-use crate::advanced;
 use crate::safe_weight_filename;
 use crate::ApiClient;
 use crate::JobSnapshot;
@@ -78,7 +76,6 @@ use crate::Settings;
 use crate::Value;
 use crate::WorkerError;
 use crate::WorkerResult;
-use serde_json::json;
 // `EditGrouping` / `edit_grouping` moved to base.rs (sc-8946, F-144): they are the SHARED grouping for
 // the FLUX.2 / Qwen-Edit / SenseNova-U1 edit lanes, not FLUX.2-specific, so navigation lands in base.rs.
 
@@ -124,6 +121,7 @@ pub(super) struct EditBatch {
 #[cfg(target_os = "macos")]
 pub(super) fn plan_edit_batch(
     request: &ImageRequest,
+    execution: &super::conditioning::ResolvedImageExecution,
     grouping: &EditGrouping,
     mut raw_settings: JsonObject,
 ) -> EditBatch {
@@ -131,7 +129,7 @@ pub(super) fn plan_edit_batch(
     let (seeds, prompts, pose_inputs): (Vec<i64>, Vec<String>, Option<Vec<PoseInput>>) =
         match grouping {
             EditGrouping::Poses(count) => {
-                let poses = parse_poses(request);
+                let poses = execution.poses().to_vec();
                 let prompts = vec![augment_prompt_for_pose(&request.prompt); *count];
                 (vec![set_seed; *count], prompts, Some(poses))
             }
@@ -178,37 +176,6 @@ pub(super) fn plan_edit_batch(
         score_likeness,
     }
 }
-
-/// Pre-fit every resolved edit reference — the character `referenceAssetId`, the multi-image
-/// `referenceAssetIds`, or the Image-Edit `sourceAssetId` alike — to the conditioning `width`×
-/// `height` before it reaches the engine, unless the fit mode is `stretch` (which keeps the legacy
-/// non-aspect resize). Mirrors the candle edit lane (`load_flux2_edit_references`), which fits every
-/// reference the same way.
-///
-/// Unlike [`should_fit_edit_source`] — the edit-*source* gate that deliberately excludes character
-/// references — this fits the character reference too. sc-8253: a non-square character reference was
-/// previously left at native aspect and squished into the square (e.g. 1024²) latent by the
-/// klein/qwen/sensenova edit engines, distorting face geometry and losing identity (measured on
-/// klein: a 2400×1744 landscape reference → ArcFace 0.47 vs a square crop of the same photo → 0.60,
-/// ≈ −0.13). Crop/pad-fitting the reference to the output aspect (cover+center-crop for `crop`,
-/// letterbox for `pad`/`outpaint`) lets the engine's 1:1 latent mapping preserve the face.
-pub(super) fn fit_edit_references(
-    references: Vec<Image>,
-    request: &ImageRequest,
-    width: u32,
-    height: u32,
-) -> WorkerResult<Vec<Image>> {
-    if request.fit_mode == "stretch" {
-        return Ok(references);
-    }
-    references
-        .into_iter()
-        .map(|reference| fit_engine_image(reference, width, height, &request.fit_mode))
-        .collect()
-}
-
-// `contain_box` / `fit_rgb` / `fit_engine_image` moved to image_jobs/base.rs (sc-6231) so they
-// resolve on the candle lane too (video_jobs.rs + the candle edit handlers call `fit_engine_image`).
 
 // ---------------------------------------------------------------------------
 // FLUX.2-klein edit / reference (macOS MLX, sc-3029): the `flux2_klein_9b_edit` and
@@ -374,13 +341,7 @@ pub(super) fn flux2_edit_image_guidance(engine_id: &str, request: &ImageRequest)
         return None;
     }
     let scale = request
-        .advanced
-        .get("ipAdapterScale")
-        .and_then(|value| {
-            value
-                .as_f64()
-                .or_else(|| value.as_str()?.trim().parse().ok())
-        })
+        .advanced_f64("ipAdapterScale")
         .map(|value| value as f32)
         .unwrap_or(DEFAULT_EDIT_IMAGE_GUIDANCE)
         .clamp(1.0, 2.5);
@@ -397,13 +358,8 @@ pub(super) fn flux2_edit_text_guidance(
         return None;
     }
     request
-        .advanced
-        .get("trueCfgScale")
-        .and_then(|value| {
-            value
-                .as_f64()
-                .or_else(|| value.as_str()?.trim().parse().ok())
-        })
+        .authored_advanced_f64("trueCfgScale")
+        .or_else(|| request.authored_advanced_f64("guidanceScale"))
         .map(|value| value as f32)
         .or_else(|| resolve_guidance(request, model))
 }
@@ -523,6 +479,7 @@ pub(super) fn flux2_dev_edit_memory_context(
         predicted_peak_bytes: 0,
         cache_state: gen_core::MemoryCacheState::Cold,
         evidence_revision: "provider-owned-flux2-dev-edit-fit".to_owned(),
+        low_res_start: None,
     }))
 }
 
@@ -596,6 +553,12 @@ fn flux2_edit_memory_run_context<'a>(
     }
 }
 
+/// Provider execution receipts collected from a single FLUX.2 edit or control render.
+pub(super) struct Flux2RenderReports {
+    pub(super) pag: Option<gen_core::PagExecutionReport>,
+    pub(super) step_cache: Option<gen_core::StepCacheTelemetry>,
+}
+
 /// Generate one FLUX.2 edit image conditioned on `conditioning` (the reference set).
 /// Distilled klein: guidance 1.0, no negative prompt.
 #[allow(clippy::too_many_arguments)]
@@ -620,7 +583,7 @@ pub(super) fn flux2_edit_generate_one(
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>)> {
+) -> WorkerResult<(u32, u32, Vec<u8>, Flux2RenderReports)> {
     let reference_count = conditioning
         .iter()
         .map(|conditioning| match conditioning {
@@ -646,9 +609,9 @@ pub(super) fn flux2_edit_generate_one(
         steps: Some(steps),
         guidance,
         image_guidance,
-        use_pid,
         conditioning,
         memory: selected_memory,
+        step_cache: sampling.step_cache,
         preview,
         cancel: cancel.clone(),
         sampler: sampling.sampler.clone(),
@@ -656,6 +619,10 @@ pub(super) fn flux2_edit_generate_one(
         scheduler_shift: sampling.scheduler_shift,
         ..Default::default()
     };
+    if use_pid {
+        request.features.pid = Some(gen_core::PidParams::enabled());
+    }
+    request.features.pag = sampling.features.pag.clone();
     enhance.apply(&mut request, prompt_enhancement);
     let provider_memory_context = if use_provider_memory_safety {
         let contract = generator.memory_strategy_contract().ok_or_else(|| {
@@ -679,7 +646,7 @@ pub(super) fn flux2_edit_generate_one(
         memory_evaluation,
         provider_memory_context.as_ref(),
     );
-    let output = crate::memory_strategy::generate_with_scope(
+    let report = crate::memory_strategy::generate_with_scope_report(
         generator,
         &mut request,
         memory_context,
@@ -689,45 +656,23 @@ pub(super) fn flux2_edit_generate_one(
         gen_core::Error::Unsupported(reason) if memory_context.is_some() => {
             WorkerError::InvalidPayload(reason)
         }
-        error => WorkerError::Engine(format!("edit generation failed: {error}")),
+        error => crate::generation_error("edit generation failed", error),
     })?;
-    match output {
-        GenerationOutput::Images(mut images) => {
+    let reports = Flux2RenderReports {
+        pag: report.pag,
+        step_cache: report.step_cache,
+    };
+    match report.output {
+        Some(GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("edit generator produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels))
+            Ok((image.width, image.height, image.pixels, reports))
         }
         _ => Err(WorkerError::Engine(
             "edit generator returned non-image output".to_owned(),
         )),
     }
-}
-
-fn flux2_edit_raw_settings(
-    request: &ImageRequest,
-    repo: &str,
-    engine_id: &str,
-    steps: u32,
-    quant_bits: Option<i64>,
-    guidance: Option<f32>,
-    reference_count: usize,
-) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert(
-        "guidanceScale".to_owned(),
-        guidance.map(|value| json!(value)).unwrap_or(Value::Null),
-    );
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
-    raw.insert("editEngine".to_owned(), Value::String(engine_id.to_owned()));
-    raw.insert("referenceCount".to_owned(), json!(reference_count));
-    raw
 }
 
 /// Real FLUX.2 edit generation: load the edit variant once, then `count` outputs each
@@ -738,11 +683,20 @@ pub(super) async fn generate_flux2_edit_stream(
     settings: &Settings,
     job: &JobSnapshot,
     plan: &ImagePlan,
-    project_path: &Path,
-    backend: &str,
+    execution: &super::conditioning::ResolvedImageExecution,
+    target: ImageOutputTarget<'_>,
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
+    let ImageOutputTarget {
+        project_path,
+        backend,
+    } = target;
     let request = &plan.request;
+    request
+        .reject_chained_denoise_passes("FLUX.2 edit")
+        .map_err(WorkerError::InvalidPayload)?;
+    let _ = super::sampling::resolve_bespoke_pag(request)?;
+    let _ = super::sampling::resolve_bespoke_step_cache(request)?;
     let sampling = super::sampling::explicit_sampling_request(request);
     let model = mlx_model(&request.model)
         .ok_or_else(|| WorkerError::InvalidPayload("not an MLX-backed model".to_owned()))?;
@@ -804,7 +758,7 @@ pub(super) async fn generate_flux2_edit_stream(
     // reference count (including the pose skeleton + identity-reference pair).
     let use_provider_memory_safety = flux2_edit_uses_provider_memory_safety(engine_id);
     let total_unified_memory_gb = if use_provider_memory_safety {
-        crate::gpu::total_unified_memory_gb().await
+        crate::admission::budget::probe_mlx_total_unified_gib().ok()
     } else {
         None
     };
@@ -819,7 +773,7 @@ pub(super) async fn generate_flux2_edit_stream(
     // plain With-Character) applies to EVERY character_image generation on this FLUX.2 edit lane,
     // which produces the FINAL image directly (no face-restore pass), so scoring the generated
     // image scores what the user sees.
-    let grouping = edit_grouping(request);
+    let grouping = super::conditioning::edit_grouping_resolved(execution);
     let EditBatch {
         seeds,
         prompts,
@@ -828,15 +782,16 @@ pub(super) async fn generate_flux2_edit_stream(
         score_likeness,
     } = plan_edit_batch(
         request,
+        execution,
         &grouping,
-        flux2_edit_raw_settings(
+        super::sampling::edit_raw_settings(
             request,
             &repo,
-            engine_id,
             steps,
-            quant_bits,
             guidance,
-            references.len(),
+            Some(quant_bits),
+            engine_id,
+            Some(references.len()),
         ),
     );
     let total = seeds.len();
@@ -851,6 +806,7 @@ pub(super) async fn generate_flux2_edit_stream(
         api,
         settings,
         job,
+        &request.portable_aux,
         score_likeness,
         "character_image face-stack staging failed; likeness scores omitted",
     )
@@ -863,7 +819,7 @@ pub(super) async fn generate_flux2_edit_stream(
     let adapter_count = adapters.len();
     // sc-6135: FLUX.2-dev caption upsampling — image-conditioned on the reference for the edit path.
     // Gated to dev by the engine + the manifest `ui.promptEnhance` toggle; off for klein.
-    let enhance = PromptEnhance::from_advanced(&request.model, &request.advanced)?;
+    let enhance = PromptEnhance::from_resolved(request)?;
     #[cfg(target_os = "macos")]
     let load_quant = mlx_load_quant_for_resolved_artifact(engine_id, quant);
     #[cfg(not(target_os = "macos"))]
@@ -873,13 +829,14 @@ pub(super) async fn generate_flux2_edit_stream(
         // macOS: the MLX provider crate maps the catalog model onto this route (`product_load`),
         // refusing a model the route does not serve rather than recording it as resolved.
         #[cfg(target_os = "macos")]
-        let resolved_route = runtime_macos::providers::flux2::product_load::resolved_route(
-            engine_id,
-            &request.model,
-        )
-        .map_err(|error| {
-            crate::classify_engine_error("FLUX.2 edit resolved route", error.into())
-        })?;
+        let resolved_route =
+            crate::inference_runtime::mlx::converters::flux2::product_load::resolved_route(
+                engine_id,
+                &request.model,
+            )
+            .map_err(|error| {
+                crate::classify_engine_error("FLUX.2 edit resolved route", error.into())
+            })?;
         #[cfg(not(target_os = "macos"))]
         let resolved_route = request.model.as_str();
         spec = spec.with_resolved_route(resolved_route);
@@ -970,7 +927,6 @@ pub(super) async fn generate_flux2_edit_stream(
             request.mode.clone()
         },
         overlay: provider_overlay,
-        adapter_count,
         has_reference: true,
         reference_count: provider_reference_count,
         use_pid,
@@ -978,6 +934,14 @@ pub(super) async fn generate_flux2_edit_stream(
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes: crate::execution_planner::pag_workspace_bytes(
+            width,
+            height,
+            1,
+            steps,
+            model.descriptor.capabilities.pag.as_ref(),
+            sampling.features.pag.as_ref(),
+        ),
     };
     let (spec, memory_plan) = release_declared_sequential_for_request(
         engine_id,
@@ -998,11 +962,32 @@ pub(super) async fn generate_flux2_edit_stream(
         },
     )
     .await?;
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let tier_label = memory_plan.tier_label();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        tier_label,
+        width,
+        height,
+        1,
+        memory_inputs.reference_count,
+        overlay_bytes,
+        &memory_inputs.mode,
+        exact_replay_pin.is_some(),
+    );
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         engine_id,
         adapter_count,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         format!("{engine_id} load failed"),
         move |generator,
               cache_state,
@@ -1017,7 +1002,7 @@ pub(super) async fn generate_flux2_edit_stream(
             // a character set, or non-fatal construction failure ⇒ scores omitted; the set still renders.
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some(source)) => {
-                    crate::face_likeness::build_face_likeness_scorer(dir, source)
+                    crate::face_likeness::build_face_likeness_scorer(dir, source)?
                 }
                 _ => None,
             };
@@ -1063,7 +1048,7 @@ pub(super) async fn generate_flux2_edit_stream(
                     // sc-20799: every FLUX.2 edit engine — Klein AND dev — is evaluated here now, so
                     // there is no "route has no request-scoped memory" arm left to settle: the real
                     // proposal reaches the first item and an inert one every later item.
-                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request(
+                    let memory_evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
                         generator,
                         &memory_plan,
                         &memory_inputs,
@@ -1071,12 +1056,29 @@ pub(super) async fn generate_flux2_edit_stream(
                         loaded_policy.offload_policy,
                         warm_policy.take(),
                         external_committed_bytes,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
                     )?;
+                    if let Some(warning) =
+                        crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                            &memory_evaluation,
+                            cell_minimum.as_ref(),
+                            exact_replay_pin.as_ref(),
+                        )
+                    {
+                        crate::progress::spawn_report_memory_warning(
+                            &run_warning_runtime,
+                            run_warning_api.clone(),
+                            run_warning_settings.clone(),
+                            run_warning_job_id.clone(),
+                            warning,
+                        );
+                    }
                     request_cache_state = gen_core::MemoryCacheState::Warm;
                     let _request_memory_limit = memory_evaluation
                         .process_limit_bytes
                         .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
-                    let (out_w, out_h, pixels) = flux2_edit_generate_one(
+                    let (out_w, out_h, pixels, reports) = flux2_edit_generate_one(
                         generator,
                         &sampling,
                         use_provider_memory_safety,
@@ -1098,22 +1100,38 @@ pub(super) async fn generate_flux2_edit_stream(
                         &cancel,
                         on_progress,
                     )?;
+                    let mut facts = crate::JsonObject::new();
+                    super::lane_controls::record_pag_execution_report(
+                        &mut facts,
+                        reports.pag.as_ref(),
+                    );
+                    super::lane_controls::record_step_cache_execution_report(
+                        &mut facts,
+                        reports.step_cache.as_ref(),
+                    );
+                    if !facts.is_empty() {
+                        prompt_enhancement.send_image_facts(facts);
+                    }
                     // Score this finished image against the cached source embedding (sc-4409 angles /
                     // sc-4410 poses / sc-4411 plain With-Character). The Image build + pixel clone is paid
                     // ONLY when a scorer exists (a character_image generation) — a plain `edit_image` job
                     // has no scorer, so this is a no-op with no clone. Profile / up / down / full-body →
                     // honest detected:false N/A; `None` scorer ⇒ field omitted.
-                    let face_likeness = scorer.as_ref().and_then(|scorer| {
-                        crate::face_likeness::score_generated_image(
-                            Some(scorer),
-                            &Image {
-                                width: out_w,
-                                height: out_h,
-                                pixels: pixels.clone(),
-                            },
-                            likeness_source_ref.as_deref(),
-                        )
-                    });
+                    let face_likeness = scorer
+                        .as_ref()
+                        .map(|scorer| {
+                            crate::face_likeness::score_generated_image(
+                                Some(scorer),
+                                &Image {
+                                    width: out_w,
+                                    height: out_h,
+                                    pixels: pixels.clone(),
+                                },
+                                likeness_source_ref.as_deref(),
+                            )
+                        })
+                        .transpose()?
+                        .flatten();
                     Ok(Some((seed, out_w, out_h, pixels, face_likeness)))
                 },
             )
@@ -1171,9 +1189,24 @@ const FLUX2_CONTROL_ADAPTER_LABEL: &str = "mlx_flux2";
 /// presence is NOT part of the gate: they are fetched on first use in the stream (a missing checkpoint
 /// downloads, then errors loudly only on a real failure — never silently drops the poses).
 pub(super) fn flux2_dev_control_available(request: &ImageRequest, settings: &Settings) -> bool {
+    flux2_dev_control_available_with_pose_count(request, settings, pose_entries(request).len())
+}
+
+pub(super) fn flux2_dev_control_available_resolved(
+    execution: &super::conditioning::ResolvedImageExecution,
+    settings: &Settings,
+) -> bool {
+    flux2_dev_control_available_with_pose_count(execution, settings, execution.pose_source_count())
+}
+
+fn flux2_dev_control_available_with_pose_count(
+    request: &ImageRequest,
+    settings: &Settings,
+    pose_count: usize,
+) -> bool {
     mlx_flux_strict_control_engine_id(&request.model) == Some(FLUX2_DEV_CONTROL_ENGINE_ID)
         && request.mode != "edit_image"
-        && !pose_entries(request).is_empty()
+        && pose_count > 0
         && matches!(resolve_weights_dir(request, settings), Ok(Some(_)))
 }
 
@@ -1181,15 +1214,15 @@ pub(super) fn flux2_dev_control_available(request: &ImageRequest, settings: &Set
 /// overrides, else the `-2602` Fun-Controlnet-Union default (parity with the Z-Image resolver).
 /// The payload filename must be a plain component (sc-8821 / F-019).
 pub(super) fn flux2_control_repo_file(request: &ImageRequest) -> WorkerResult<(String, String)> {
-    let cw = request
-        .advanced
-        .get("controlWeights")
-        .and_then(Value::as_object);
+    let cw = super::strict_control::resolved_control_weights(request);
     let pick = |key: &str, default: &str| {
-        cw.and_then(|m| m.get(key))
-            .and_then(crate::payload::trimmed_value_str)
-            .unwrap_or(default)
-            .to_owned()
+        cw.and_then(|fields| match key {
+            "repo" => fields.repo.valid_trimmed(),
+            "filename" => fields.filename.valid_trimmed(),
+            _ => None,
+        })
+        .unwrap_or(default)
+        .to_owned()
     };
     let repo = pick(
         "repo",
@@ -1217,6 +1250,17 @@ async fn ensure_flux2_control_weights(
     job: &JobSnapshot,
     request: &ImageRequest,
 ) -> WorkerResult<PathBuf> {
+    if request.portable_aux.has_paths() {
+        return request
+            .portable_aux
+            .path("strict_control")
+            .map(std::path::Path::to_path_buf)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "portable strict control source is not bound".to_owned(),
+                )
+            });
+    }
     let (repo, file) = flux2_control_repo_file(request)?;
     if let Ok(p) = std::env::var("SCENEWORKS_CONTROLNET_FLUX2") {
         let p = PathBuf::from(p);
@@ -1258,7 +1302,7 @@ async fn ensure_flux2_control_weights(
 /// The Fun-Controlnet-Union README recommends 0.65–0.80 for the dev branch, so the default sits at the
 /// mid-point (Z-Image's strict-pose default is 0.9; the dev branch over-locks above ~0.8).
 pub(super) fn flux2_control_scale(request: &ImageRequest) -> f32 {
-    advanced::f32_clamped(&request.advanced, "controlScale", 0.75, 0.0..=2.0)
+    super::sampling::resolved_f32_clamped(request, "controlScale", 0.75, 0.0..=2.0)
 }
 
 /// Generate one FLUX.2-dev strict-pose image: the pre-built `conditioning` (the required `Control` plus an
@@ -1280,7 +1324,7 @@ pub(super) fn flux2_control_generate_one_scoped(
     preview: gen_core::PreviewSink,
     cancel: &CancelFlag,
     on_progress: &mut dyn FnMut(Progress),
-) -> WorkerResult<(u32, u32, Vec<u8>)> {
+) -> WorkerResult<(u32, u32, Vec<u8>, Flux2RenderReports)> {
     let mut request = GenerationRequest {
         prompt: prompt.to_owned(),
         width,
@@ -1291,6 +1335,7 @@ pub(super) fn flux2_control_generate_one_scoped(
         guidance,
         conditioning,
         memory: memory_evaluation.map(|evaluation| evaluation.memory),
+        step_cache: sampling.step_cache,
         preview,
         cancel: cancel.clone(),
         sampler: sampling.sampler.clone(),
@@ -1298,12 +1343,13 @@ pub(super) fn flux2_control_generate_one_scoped(
         scheduler_shift: sampling.scheduler_shift,
         ..Default::default()
     };
+    request.features.pag = sampling.features.pag.clone();
     // sc-20799: this lane used to call `generator.generate` directly — no request scope, no
     // provider safety decision, no admission of any kind. Route it through the shared scope like
     // every other admitted MLX control lane so the uncalibrated dev-control contract gets its
     // route/tier/budget decision before MLX's process-terminating allocation path is entered.
     let memory_context = memory_evaluation.map(|evaluation| &evaluation.context);
-    let output = crate::memory_strategy::generate_with_scope(
+    let report = crate::memory_strategy::generate_with_scope_report(
         generator,
         &mut request,
         memory_context,
@@ -1313,14 +1359,18 @@ pub(super) fn flux2_control_generate_one_scoped(
         gen_core::Error::Unsupported(reason) if memory_context.is_some() => {
             WorkerError::InvalidPayload(reason)
         }
-        error => WorkerError::Engine(format!("FLUX.2-dev control generation failed: {error}")),
+        error => crate::generation_error("FLUX.2-dev control generation failed", error),
     })?;
-    match output {
-        GenerationOutput::Images(mut images) => {
+    let reports = Flux2RenderReports {
+        pag: report.pag,
+        step_cache: report.step_cache,
+    };
+    match report.output {
+        Some(GenerationOutput::Images(mut images)) => {
             let image = images.pop().ok_or_else(|| {
                 WorkerError::Engine("FLUX.2-dev control generator produced no image".to_owned())
             })?;
-            Ok((image.width, image.height, image.pixels))
+            Ok((image.width, image.height, image.pixels, reports))
         }
         _ => Err(WorkerError::Engine(
             "FLUX.2-dev control generator returned non-image output".to_owned(),
@@ -1338,25 +1388,16 @@ pub(super) fn flux2_control_raw_settings(
     control_scale: f32,
     pose_count: usize,
 ) -> JsonObject {
-    let mut raw = request.advanced.clone();
-    raw.insert("realModelInference".to_owned(), Value::Bool(true));
-    raw.insert("repo".to_owned(), Value::String(repo.to_owned()));
-    raw.insert("numInferenceSteps".to_owned(), json!(steps));
-    raw.insert(
-        "guidanceScale".to_owned(),
-        guidance.map(|value| json!(value)).unwrap_or(Value::Null),
-    );
-    raw.insert(
-        "mlxQuantize".to_owned(),
-        quant_bits.map(|bits| json!(bits)).unwrap_or(Value::Null),
-    );
-    raw.insert("controlScale".to_owned(), json!(control_scale));
-    raw.insert("poseCount".to_owned(), json!(pose_count));
-    raw.insert(
-        "controlEngine".to_owned(),
-        Value::String(FLUX2_DEV_CONTROL_ENGINE_ID.to_owned()),
-    );
-    raw
+    super::tier_resolver::control_raw_settings(
+        request,
+        repo,
+        steps,
+        control_scale,
+        pose_count,
+        super::tier_resolver::ControlBackend::Mlx(quant_bits),
+        guidance,
+        Some(FLUX2_DEV_CONTROL_ENGINE_ID),
+    )
 }
 
 // sc-8946 (F-144): the FLUX.2-dev identity gate (`flux2_identity_strength`) and its init resolver
@@ -1405,11 +1446,20 @@ pub(super) async fn generate_flux2_dev_control_stream(
     settings: &Settings,
     job: &JobSnapshot,
     plan: &ImagePlan,
-    project_path: &Path,
-    backend: &str,
+    execution: &super::conditioning::ResolvedImageExecution,
+    target: ImageOutputTarget<'_>,
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
+    let ImageOutputTarget {
+        project_path,
+        backend,
+    } = target;
     let request = &plan.request;
+    request
+        .reject_chained_denoise_passes("FLUX.2-dev strict-control")
+        .map_err(WorkerError::InvalidPayload)?;
+    let _ = super::sampling::resolve_bespoke_pag(request)?;
+    let _ = super::sampling::resolve_bespoke_step_cache(request)?;
     let sampling = super::sampling::explicit_sampling_request(request);
     // sc-20799: this lane wires no PiD decode path at all, so `advanced.usePid` was discarded here
     // with no diagnostic. Refuse it before any weights are fetched.
@@ -1444,11 +1494,11 @@ pub(super) async fn generate_flux2_dev_control_stream(
     // depth map (the passthrough short-circuits estimation). Shared across the set; fetched once on the
     // first depth job (sc-8242).
     let depth_weights_dir = if control_kind == ControlKind::Depth && user_control.is_none() {
-        Some(ensure_depth_estimator_dir(api, settings, job).await?)
+        Some(ensure_depth_estimator_dir(api, settings, job, &request.portable_aux).await?)
     } else {
         None
     };
-    let poses = parse_poses(request);
+    let poses = execution.poses().to_vec();
     let count = poses.len();
     let raw_settings = flux2_control_raw_settings(
         request,
@@ -1474,6 +1524,7 @@ pub(super) async fn generate_flux2_dev_control_stream(
         api,
         settings,
         job,
+        &request.portable_aux,
         likeness_source.is_some(),
         "pose-set face-stack staging failed; likeness scores omitted",
     )
@@ -1555,7 +1606,6 @@ pub(super) async fn generate_flux2_dev_control_stream(
             &spec,
             Some("control".to_owned()),
         ),
-        adapter_count,
         has_reference: true,
         reference_count: 1,
         use_pid: false,
@@ -1563,6 +1613,14 @@ pub(super) async fn generate_flux2_dev_control_stream(
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes: crate::execution_planner::pag_workspace_bytes(
+            width,
+            height,
+            1,
+            steps,
+            model.descriptor.capabilities.pag.as_ref(),
+            sampling.features.pag.as_ref(),
+        ),
     };
     let (spec, memory_plan) = release_declared_sequential_for_request(
         FLUX2_DEV_CONTROL_ENGINE_ID,
@@ -1586,11 +1644,32 @@ pub(super) async fn generate_flux2_dev_control_stream(
         },
     )
     .await?;
+    let exact_replay_pin = request.exact_replay_memory_pin();
+    let overlay_bytes =
+        crate::admission::image::request_overlay_bytes_for_minimum(&request.loras, Some(&spec));
+    let tier_label = memory_plan.tier_label();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        &request.model,
+        &request.model_manifest_entry,
+        "mlx",
+        tier_label,
+        width,
+        height,
+        1,
+        1,
+        overlay_bytes,
+        &memory_inputs.mode,
+        exact_replay_pin.is_some(),
+    );
+    let run_warning_runtime = tokio::runtime::Handle::current();
+    let run_warning_api = api.clone();
+    let run_warning_settings = settings.clone();
+    let run_warning_job_id = job.id.clone();
     let (cancel, rx, blocking) = start_cached_gen_stream_with_request_state(
         job.id.clone(),
         FLUX2_DEV_CONTROL_ENGINE_ID,
         adapter_count,
-        spec,
+        crate::generator_cache::GeneratorRequestLoad::from(spec).with_minimum(cell_minimum.clone()),
         "FLUX.2-dev control load failed".to_owned(),
         move |generator,
               initial_cache_state,
@@ -1607,7 +1686,7 @@ pub(super) async fn generate_flux2_dev_control_stream(
             // pose (sc-4410). `None` ⇒ no identity reference / non-fatal construction failure.
             let scorer = match (&face_stack_dir, &likeness_source) {
                 (Some(dir), Some((source, _))) => {
-                    crate::face_likeness::build_face_likeness_scorer(dir, source)
+                    crate::face_likeness::build_face_likeness_scorer(dir, source)?
                 }
                 _ => None,
             };
@@ -1616,7 +1695,8 @@ pub(super) async fn generate_flux2_dev_control_stream(
             // sc-18317: ONE warm hit is ONE decision, but this lane evaluates the request once per
             // pose. The real proposal reaches the first evaluation, an inert one the rest.
             let mut warm_policy = crate::execution_planner::WarmPolicyOnce::new(warm_policy);
-            drive_gen_items_scored(tx, poses, move |_index, pose, preview, on_progress| {
+            let report_tx = tx.clone();
+            drive_gen_items_scored(tx, poses, move |index, pose, preview, on_progress| {
                 let control = preprocess_control_entry(
                     &control_kind,
                     user_control,
@@ -1633,7 +1713,7 @@ pub(super) async fn generate_flux2_dev_control_stream(
                     control_scale,
                     identity_init,
                 );
-                let memory_evaluation = crate::mlx_fit_gate::evaluate_request(
+                let memory_evaluation = crate::mlx_fit_gate::evaluate_request_with_minimum(
                     generator,
                     &memory_plan,
                     &memory_inputs,
@@ -1641,12 +1721,29 @@ pub(super) async fn generate_flux2_dev_control_stream(
                     loaded_policy.offload_policy,
                     warm_policy.take(),
                     external_committed_bytes,
+                    cell_minimum.as_ref(),
+                    exact_replay_pin.as_ref(),
                 )?;
+                if let Some(warning) =
+                    crate::admission::image::below_minimum_warning_for_mlx_evaluation(
+                        &memory_evaluation,
+                        cell_minimum.as_ref(),
+                        exact_replay_pin.as_ref(),
+                    )
+                {
+                    crate::progress::spawn_report_memory_warning(
+                        &run_warning_runtime,
+                        run_warning_api.clone(),
+                        run_warning_settings.clone(),
+                        run_warning_job_id.clone(),
+                        warning,
+                    );
+                }
                 cache_state = gen_core::MemoryCacheState::Warm;
                 let _request_memory_limit = memory_evaluation
                     .process_limit_bytes
                     .and_then(crate::generator_cache::apply_request_gpu_memory_limit);
-                let (out_w, out_h, pixels) = flux2_control_generate_one_scoped(
+                let (out_w, out_h, pixels, reports) = flux2_control_generate_one_scoped(
                     generator,
                     &sampling,
                     Some(&memory_evaluation),
@@ -1661,21 +1758,35 @@ pub(super) async fn generate_flux2_dev_control_stream(
                     &cancel,
                     on_progress,
                 )?;
+                let mut facts = crate::JsonObject::new();
+                super::lane_controls::record_pag_execution_report(&mut facts, reports.pag.as_ref());
+                super::lane_controls::record_step_cache_execution_report(
+                    &mut facts,
+                    reports.step_cache.as_ref(),
+                );
+                if !facts.is_empty() {
+                    let _ = report_tx
+                        .blocking_send(super::stream::GenEvent::ImageFacts { index, facts });
+                }
                 // Score this finished pose against the cached source embedding (sc-4410). The strict-
                 // control lane produces the FINAL image directly (no face-restore pass), so this scores
                 // what the user sees. Clone paid ONLY when a scorer exists; a full-body / turned pose
                 // with no reliable frontal face → honest detected:false N/A.
-                let face_likeness = scorer.as_ref().and_then(|scorer| {
-                    crate::face_likeness::score_generated_image(
-                        Some(scorer),
-                        &Image {
-                            width: out_w,
-                            height: out_h,
-                            pixels: pixels.clone(),
-                        },
-                        likeness_source_ref.as_deref(),
-                    )
-                });
+                let face_likeness = scorer
+                    .as_ref()
+                    .map(|scorer| {
+                        crate::face_likeness::score_generated_image(
+                            Some(scorer),
+                            &Image {
+                                width: out_w,
+                                height: out_h,
+                                pixels: pixels.clone(),
+                            },
+                            likeness_source_ref.as_deref(),
+                        )
+                    })
+                    .transpose()?
+                    .flatten();
                 Ok(Some((seed, out_w, out_h, pixels, face_likeness)))
             })
         },
@@ -1705,11 +1816,22 @@ mod flux2_dev_admission_tests {
     use serde_json::json;
 
     fn advanced_request(advanced: Value) -> ImageRequest {
-        ImageRequest::from_payload(
-            json!({ "model": "flux2_dev", "advanced": advanced })
-                .as_object()
-                .unwrap(),
-        )
+        let value = json!({ "model": "flux2_dev", "advanced": advanced });
+        let authored = value.as_object().unwrap();
+        let mut effective = authored.clone();
+        if let Some("true") = effective
+            .get("advanced")
+            .and_then(|value| value.get("usePid"))
+            .and_then(Value::as_str)
+        {
+            effective
+                .get_mut("advanced")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("usePid".to_owned(), Value::Bool(true));
+        }
+        ImageRequest::from_resolved(authored, &effective).unwrap()
     }
 
     /// The exact edit contract shape the pinned engine builds
@@ -1834,12 +1956,15 @@ mod flux2_dev_admission_tests {
     fn declared_evaluation(
         context: gen_core::MemoryRunContext,
     ) -> crate::mlx_fit_gate::MlxRequestEvaluation {
+        let admitted_peak_bytes = context.predicted_peak_bytes;
         crate::mlx_fit_gate::MlxRequestEvaluation {
             memory: gen_core::GenerationMemory::default(),
             context,
+            admitted_peak_bytes,
             decode_quality_decisions: Vec::new(),
             process_limit_bytes: None,
             prefix_kv_cache: None,
+            equivalent_candidates: Vec::new(),
         }
     }
 
@@ -1922,7 +2047,8 @@ mod flux2_dev_admission_tests {
             .find("evaluate_declared_mlx_load_shape_for_request(")
             .expect("the edit lane lost its declared load-shape evaluation");
         let evaluation = body
-            .find("crate::mlx_fit_gate::evaluate_request(")
+            .find("crate::mlx_fit_gate::evaluate_request_with_minimum(")
+            .or_else(|| body.find("crate::mlx_fit_gate::evaluate_request("))
             .expect("the edit lane lost its request-scoped evaluation");
         assert!(declaration < evaluation);
         // The whole defect was `engine_id != "flux2_dev_edit"` guards wrapped around the declared
@@ -1952,7 +2078,7 @@ mod flux2_dev_admission_tests {
             "apply_declared_mlx_load_policy_for_request(",
             "MlxRequestPlan::for_spec_and_manifest(",
             "start_cached_gen_stream_with_request_state(",
-            "crate::mlx_fit_gate::evaluate_request(",
+            "crate::mlx_fit_gate::evaluate_request_with_minimum(",
             "flux2_control_generate_one_scoped(",
             "Some(&memory_evaluation),",
         ] {
@@ -1992,7 +2118,8 @@ mod flux2_dev_admission_tests {
             "fn flux2_control_generate_one_scoped(",
         );
         assert!(
-            body.contains("crate::memory_strategy::generate_with_scope("),
+            body.contains("crate::memory_strategy::generate_with_scope_report(")
+                || body.contains("crate::memory_strategy::generate_with_scope("),
             "the control render bypassed the provider memory-strategy scope again"
         );
         assert!(

@@ -186,14 +186,34 @@ const CUDA_FP32_LOAD_TRANSIENT_BYTES: u64 = 1 << 30;
 
 /// MERT-v2's encoder rate: frames per second of source audio (ConvNeXt subsampler to 25 Hz).
 const MERT_FRAMES_PER_SEC: u64 = 25;
-/// MERT-v2 hidden width.
+/// MERT-v2 hidden width (`candle_audio_sheetsage2::provider::PINNED_MERT_HIDDEN`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
 const MERT_HIDDEN: u64 = 1024;
-/// MERT-v2 attention heads.
+/// MERT-v2 attention heads (`candle_audio_sheetsage2::provider::PINNED_MERT_HEADS`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
 const MERT_HEADS: u64 = 16;
 /// `mert::ATTENTION_QUERY_CHUNK`.
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
 const MERT_QUERY_CHUNK: u64 = 512;
 /// MERT-v2's feed-forward inner width (`ffn{1,2}.w_1`: [4096, 1024]).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
 const MERT_FFN: u64 = 4096;
+/// Simultaneous attention score/probability tiles live during MERT query-chunked self-attention
+/// (`candle_audio_sheetsage2::provider::ENCODER_SCORE_TILES_LIVE`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
+const MERT_ENCODER_SCORE_TILES_LIVE: u64 = 2;
+/// SheetSage2 BART decoder layers (`PINNED_DECODER_LAYERS`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
+const SHEETSAGE2_DECODER_LAYERS: u64 = 6;
+/// SheetSage2 BART decoder hidden width (`PINNED_DECODER_HIDDEN`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
+const SHEETSAGE2_DECODER_HIDDEN: u64 = 512;
+/// SheetSage2 BART decoder attention heads (`PINNED_DECODER_HEADS`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
+const SHEETSAGE2_DECODER_HEADS: u64 = 8;
+/// SheetSage2 BART decoder positional capacity (`PINNED_MAX_OUTPUT_SEQ_LEN`).
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
+const SHEETSAGE2_MAX_OUTPUT_SEQ_LEN: u64 = 5120;
 /// SheetSage2 transcribes one fixed 300 s context window at a time.
 const TRANSCRIPTION_WINDOW_SECS: u64 = 300;
 
@@ -820,6 +840,17 @@ impl Yue2Controls {
         }
     }
 
+    /// The cell's optimized composition (`SW-7423` / `MMA-7`, `E6`): every equivalent measure the
+    /// YuE2 engine implements engaged at once (smallest NAR attention chunk, AR offload on
+    /// discrete CUDA unless pinned, smallest 1-frame VAE decode tile core unless pinned).
+    pub(crate) fn optimized(backend: Yue2Backend, pins: Yue2Pins) -> Self {
+        Self {
+            offload_ar: pins.offload_ar.unwrap_or(!backend.unified()),
+            attention_elements: pins.attention_elements().unwrap_or(ATTENTION_ELEMENTS_MIN),
+            decode_core_frames: pins.decode_core_frames().unwrap_or(1),
+        }
+    }
+
     /// The request's `memory` block. Every field YuE2 reads is set explicitly, so what runs is
     /// exactly what was priced (the engine refuses any field it does not honour).
     pub(crate) fn generation_memory(&self) -> GenerationMemory {
@@ -1064,30 +1095,116 @@ fn waveform_bytes(frames: u64) -> u64 {
         + frames * LATENT_DIM * 4
 }
 
-/// SheetSage2 + MERT-v2 over one window: the weights (plus, on CUDA, their mapped files in host
-/// RAM while loading — see the load stage); in the encoder, one query chunk's score tiles over the
-/// whole window and its SwiGLU/residual activations.
+/// Portable mirror of `candle_audio_sheetsage2::provider::estimate_pinned_window_memory` for
+/// builds without a linked native audio lane (`not(native_lane)`) and parity-checked against the
+/// engine formula under `cfg(all(test, native_lane))`.
+#[cfg_attr(all(native_lane, not(test)), allow(dead_code))]
+pub(crate) fn pinned_transcription_window_bytes_portable(
+    weight_bytes: u64,
+    seconds: u64,
+) -> (u64, u64) {
+    let frames = if seconds == 0 {
+        0
+    } else {
+        TRANSCRIPTION_WINDOW_SECS.saturating_mul(MERT_FRAMES_PER_SEC)
+    };
+    let query_chunk = MERT_QUERY_CHUNK.min(frames);
+    let score_tiles = MERT_ENCODER_SCORE_TILES_LIVE
+        .saturating_mul(MERT_HEADS)
+        .saturating_mul(query_chunk)
+        .saturating_mul(frames)
+        .saturating_mul(4);
+    let conformer_activations = 4u64
+        .saturating_mul(MERT_HIDDEN)
+        .saturating_add(4u64.saturating_mul(MERT_FFN))
+        .saturating_mul(frames)
+        .saturating_mul(4);
+    let encoder_working_bytes = score_tiles.saturating_add(conformer_activations);
+    let head_dim = SHEETSAGE2_DECODER_HIDDEN / SHEETSAGE2_DECODER_HEADS.max(1);
+    let kv_bytes = |capacity: u64| {
+        if capacity == 0 {
+            0
+        } else {
+            SHEETSAGE2_DECODER_LAYERS
+                .saturating_mul(SHEETSAGE2_DECODER_HEADS)
+                .saturating_mul(head_dim.saturating_mul(2))
+                .saturating_mul(capacity)
+                .saturating_mul(4)
+        }
+    };
+    let decoder_static_kv_bytes = kv_bytes(SHEETSAGE2_MAX_OUTPUT_SEQ_LEN);
+    let decoder_cross_kv_bytes = kv_bytes(frames);
+    let encoder_memory_bytes = frames
+        .saturating_mul(SHEETSAGE2_DECODER_HIDDEN)
+        .saturating_mul(4);
+    let decoder_working_bytes = decoder_static_kv_bytes
+        .saturating_add(decoder_cross_kv_bytes)
+        .saturating_add(encoder_memory_bytes);
+    (
+        weight_bytes,
+        encoder_working_bytes.max(decoder_working_bytes),
+    )
+}
+
+/// Single-source SheetSage2 + MERT-v2 window footprint `(weight_bytes, peak_working_bytes)`
+/// (`OPT-21` / `SW-7448`), delegating directly to
+/// `candle_audio_sheetsage2::provider::estimate_pinned_window_memory` when a native lane is linked.
+pub(crate) fn pinned_transcription_window_bytes(weight_bytes: u64, seconds: u64) -> (u64, u64) {
+    #[cfg(native_lane)]
+    {
+        let est = crate::inference_runtime::audio_providers::candle_audio_sheetsage2::provider::estimate_pinned_window_memory(
+            weight_bytes,
+            seconds,
+        );
+        (est.weight_bytes, est.peak_working_bytes())
+    }
+    #[cfg(not(native_lane))]
+    {
+        pinned_transcription_window_bytes_portable(weight_bytes, seconds)
+    }
+}
+
+/// SheetSage2 + MERT-v2 over one fixed 300 s padded window (`OPT-21` / `SW-7448`):
+/// * `Yue2Backend::Cpu` (droppable-rung fallback / optimized composition): charges `0` discrete
+///   VRAM (`device_bytes == 0`) and prices the full model + peak window working set in host RAM.
+/// * `Yue2Backend::Cuda`: charges model weights + peak window working set to device VRAM and the
+///   mapped weights files to host RAM while loading.
+/// * `Yue2Backend::Metal`: charges model weights + peak window working set to the unified pool
+///   (`estimate()` adds `METAL_PROCESS_RESERVE_BYTES` on Metal).
 fn transcription_terms(secs: u64, transcriber_bytes: u64, backend: Yue2Backend) -> Vec<Yue2Term> {
-    let frames = secs.min(TRANSCRIPTION_WINDOW_SECS) * MERT_FRAMES_PER_SEC;
-    let encoder = SCORE_TILES_LIVE * MERT_HEADS * MERT_QUERY_CHUNK.min(frames) * frames * 4
-        + (4 * MERT_HIDDEN + 4 * MERT_FFN) * frames * 4;
-    vec![
-        Yue2Term {
-            what: "SheetSage2 + MERT-v2 weights (F32)",
-            device_bytes: transcriber_bytes,
-            host_bytes: 0,
-        },
-        Yue2Term {
-            what: "their mapped weights files while loading",
-            device_bytes: 0,
-            host_bytes: mapped_file_bytes(backend, transcriber_bytes),
-        },
-        Yue2Term {
-            what: "one 300 s encoder window",
-            device_bytes: encoder,
-            host_bytes: 0,
-        },
-    ]
+    let (weight_bytes, peak_working_bytes) =
+        pinned_transcription_window_bytes(transcriber_bytes, secs);
+    match backend {
+        Yue2Backend::Cpu => vec![
+            Yue2Term {
+                what: "SheetSage2 + MERT-v2 weights (F32)",
+                device_bytes: 0,
+                host_bytes: weight_bytes,
+            },
+            Yue2Term {
+                what: "one 300 s transcription window",
+                device_bytes: 0,
+                host_bytes: peak_working_bytes,
+            },
+        ],
+        Yue2Backend::Cuda | Yue2Backend::Metal => vec![
+            Yue2Term {
+                what: "SheetSage2 + MERT-v2 weights (F32)",
+                device_bytes: weight_bytes,
+                host_bytes: 0,
+            },
+            Yue2Term {
+                what: "their mapped weights files while loading",
+                device_bytes: 0,
+                host_bytes: mapped_file_bytes(backend, weight_bytes),
+            },
+            Yue2Term {
+                what: "one 300 s transcription window",
+                device_bytes: peak_working_bytes,
+                host_bytes: 0,
+            },
+        ],
+    }
 }
 
 /// CUDA charges the mapped source file to host RAM beside the device copy. Unified backends
@@ -1469,8 +1586,23 @@ fn fit(estimate: &Yue2Estimate, budget: &Yue2Budget, other_live: u64) -> Fit {
             let base = capacity_bytes.saturating_sub(other_live);
             let available = base.saturating_sub(*resident_bytes);
             let reclaimed = base.saturating_sub(resident_bytes.saturating_sub(*reclaimable_bytes));
-            let short =
-                |available: u64| estimate.stages.iter().find(|s| s.total_bytes() > available);
+            let short = |avail: u64| {
+                estimate.stages.iter().find(|s| {
+                    crate::admission::audio::admit_yue2_stage_bytes(
+                        "yue2",
+                        "mlx",
+                        estimate.tier.key(),
+                        s.stage.label(),
+                        crate::admission::BudgetDomain::UnifiedMemory,
+                        s.device_bytes(),
+                        s.host_bytes(),
+                        Some(avail),
+                        None,
+                    )
+                    .refusal()
+                    .is_some()
+                })
+            };
             if short(available).is_none() {
                 Fit::Fits
             } else if short(reclaimed).is_none() {
@@ -1494,7 +1626,21 @@ fn fit(estimate: &Yue2Estimate, budget: &Yue2Budget, other_live: u64) -> Fit {
         } => {
             let reserve = dedicated_reserve_bytes();
             if let Some(host) = host_available_bytes {
-                if let Some(s) = estimate.stages.iter().find(|s| s.host_bytes() > *host) {
+                if let Some(s) = estimate.stages.iter().find(|s| {
+                    crate::admission::audio::admit_yue2_stage_bytes(
+                        "yue2",
+                        "candle",
+                        estimate.tier.key(),
+                        s.stage.label(),
+                        crate::admission::BudgetDomain::HostRam,
+                        0,
+                        s.host_bytes(),
+                        None,
+                        Some(*host),
+                    )
+                    .refusal()
+                    .is_some()
+                }) {
                     return Fit::Short {
                         stage: s.stage,
                         pool: Pool::Host,
@@ -1508,11 +1654,22 @@ fn fit(estimate: &Yue2Estimate, budget: &Yue2Budget, other_live: u64) -> Fit {
                 *total_bytes,
                 *reclaimable_bytes,
             );
-            let short = |available: u64| {
-                estimate
-                    .stages
-                    .iter()
-                    .find(|s| s.device_bytes() + reserve > available)
+            let short = |avail: u64| {
+                estimate.stages.iter().find(|s| {
+                    crate::admission::audio::admit_yue2_stage_bytes(
+                        "yue2",
+                        "candle",
+                        estimate.tier.key(),
+                        s.stage.label(),
+                        crate::admission::BudgetDomain::DeviceVram,
+                        s.device_bytes().saturating_add(reserve),
+                        0,
+                        Some(avail),
+                        *host_available_bytes,
+                    )
+                    .refusal()
+                    .is_some()
+                })
             };
             if short(*free_bytes).is_none() {
                 Fit::Fits
@@ -1640,6 +1797,100 @@ pub(crate) enum Yue2Admission {
 
 fn gb(bytes: u64) -> f64 {
     bytes as f64 / BYTES_PER_GIB
+}
+
+/// Pure decision with an optional measured/derived audio minimum override (`SW-7423`, `D4`, `E5`, `E6`).
+///
+/// - Under `D4`, when a measured optimized audio anchor exists and the live budget covers its scaled
+///   minimum, admission does not refuse for memory: if the lane's own candidate search still fits,
+///   the cheapest-cost fitting controls win; otherwise admission selects [`Yue2Controls::optimized`].
+/// - Under `E5`, when a measured optimized audio anchor exists and the live budget is BELOW its
+///   scaled minimum, yet today's rule admits the request, controls are upgraded to
+///   [`Yue2Controls::optimized`] (preserving explicit pins) so the job runs in its lowest-memory
+///   equivalent composition.
+pub(crate) fn decide_with_minimum(
+    model: &str,
+    shape: &Yue2Shape,
+    budget: Option<&Yue2Budget>,
+    other_live: u64,
+    measured_minimum_bytes: Option<u64>,
+) -> Yue2Admission {
+    let decision = decide(model, shape, budget, other_live);
+    let (Some(min_bytes), Some(budget)) = (measured_minimum_bytes, budget) else {
+        return decision;
+    };
+    let live_covers_minimum = match budget {
+        Yue2Budget::Unified {
+            capacity_bytes,
+            resident_bytes,
+            reclaimable_bytes,
+            ..
+        } => {
+            let base = capacity_bytes.saturating_sub(other_live);
+            let reclaimed = base.saturating_sub(resident_bytes.saturating_sub(*reclaimable_bytes));
+            reclaimed >= min_bytes
+        }
+        Yue2Budget::Dedicated {
+            free_bytes,
+            total_bytes,
+            reclaimable_bytes,
+            ..
+        } => {
+            let reclaimed = crate::fit_gate::with_reclaimable_bytes(
+                *free_bytes,
+                *total_bytes,
+                *reclaimable_bytes,
+            );
+            reclaimed.saturating_sub(dedicated_reserve_bytes()) >= min_bytes
+        }
+    };
+    let backend = budget.backend();
+    let controls = Yue2Controls::optimized(backend, shape.pins);
+    match decision {
+        Yue2Admission::Refuse(_) => {
+            if !live_covers_minimum {
+                return decision;
+            }
+            match estimate(shape, backend, controls, budget.compute_cap()) {
+                Ok(est) => {
+                    let needs_evict = match budget {
+                        Yue2Budget::Unified {
+                            capacity_bytes,
+                            resident_bytes,
+                            ..
+                        } => {
+                            capacity_bytes
+                                .saturating_sub(other_live)
+                                .saturating_sub(*resident_bytes)
+                                < min_bytes
+                        }
+                        Yue2Budget::Dedicated { free_bytes, .. } => {
+                            free_bytes.saturating_sub(dedicated_reserve_bytes()) < min_bytes
+                        }
+                    };
+                    if needs_evict {
+                        Yue2Admission::AdmitAfterEvict(est)
+                    } else {
+                        Yue2Admission::Admit(est)
+                    }
+                }
+                Err(_) => decision,
+            }
+        }
+        Yue2Admission::Admit(_) if !live_covers_minimum => {
+            match estimate(shape, backend, controls, budget.compute_cap()) {
+                Ok(est) => Yue2Admission::Admit(est),
+                Err(_) => decision,
+            }
+        }
+        Yue2Admission::AdmitAfterEvict(_) if !live_covers_minimum => {
+            match estimate(shape, backend, controls, budget.compute_cap()) {
+                Ok(est) => Yue2Admission::AdmitAfterEvict(est),
+                Err(_) => decision,
+            }
+        }
+        admitted => admitted,
+    }
 }
 
 /// The pure decision for `shape` against `budget` (`None`: no reading — admitted under the
@@ -1817,15 +2068,26 @@ fn refusal(
         }
     }
     let evidence = Yue2Evidence::of(budget.backend()).sentence();
-    WorkerError::InvalidPayload(format!(
-        "{model}: this render needs ~{:.1} GB for {} at the {} tier on {} ({breakdown}), but \
-         {pool_text} — ~{:.1} GB short.{controls} {alternatives} ({evidence}.)",
-        gb(*needed),
+    let domain = match pool {
+        Pool::Unified => crate::admission::BudgetDomain::UnifiedMemory,
+        Pool::Device => crate::admission::BudgetDomain::DeviceVram,
+        Pool::Host => crate::admission::BudgetDomain::HostRam,
+    };
+    crate::admission::memory_refusal(
+        domain,
         stage.label(),
-        shape.tier.key(),
-        budget.backend().key(),
-        gb(needed.saturating_sub(*available)),
-    ))
+        *needed,
+        *available,
+        format!(
+            "{model}: this render needs ~{:.1} GB for {} at the {} tier on {} ({breakdown}), but \
+             {pool_text} — ~{:.1} GB short.{controls} {alternatives} ({evidence}.)",
+            gb(*needed),
+            stage.label(),
+            shape.tier.key(),
+            budget.backend().key(),
+            gb(needed.saturating_sub(*available)),
+        ),
+    )
 }
 
 /// What would fit instead: a lighter tier, a shorter song, a shorter plan.
@@ -2149,12 +2411,61 @@ pub(crate) fn live_residency_bytes() -> (u64, u64) {
         .fold((0, 0), |(d, h), &(dd, hh, _)| (d + dd, h + hh))
 }
 
-/// CPU transcription occupies the host pool until the model has been unloaded.  The same live
+/// Planned execution target for SheetSage2 transcription (`OPT-21` / `SW-7448`,
+/// `equiv-speed-droppable`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TranscriptionDeviceTarget {
+    /// Minimum-memory / optimized-composition baseline (`ExecutionMode::Cpu`, zero discrete VRAM).
+    Cpu,
+    /// Droppable GPU acceleration rung (`ExecutionMode::AcceleratorOrCpu`: CUDA or Metal when live
+    /// GPU headroom covers the SheetSage2 + MERT-v2 window working set, falling back cleanly to
+    /// `Device::Cpu` if GPU initialization fails).
+    AcceleratorOrCpu,
+}
+
+impl TranscriptionDeviceTarget {
+    pub(crate) fn planned_backend_label(self, host_backend: Yue2Backend) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::AcceleratorOrCpu => host_backend.key(),
+        }
+    }
+}
+
+/// Admitted execution plan and pool reservation for a SheetSage2 transcription (`OPT-21`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) struct TranscriptionExecutionPlan {
+    pub target: TranscriptionDeviceTarget,
+    pub host_backend: Yue2Backend,
+    pub weight_bytes: u64,
+    pub window_seconds: u64,
+    pub available_device_bytes: u64,
+    pub optimized_composition: bool,
+    pub leased_device_bytes: u64,
+    pub leased_host_bytes: u64,
+}
+
+impl TranscriptionExecutionPlan {
+    pub(crate) fn planned_backend_label(&self) -> &'static str {
+        self.target.planned_backend_label(self.host_backend)
+    }
+}
+
+/// Transcription residency lease held until the transcriber has been unloaded. The same live
 /// table is used by YuE2 admission, so a concurrent generator cannot borrow its memory on a
-/// unified host.  On CUDA the host's MemAvailable reading already includes this allocation.
+/// unified host or double-book device/host residency while transcription is active.
 #[derive(Debug)]
 pub(crate) struct TranscriptionLease {
     id: u64,
+    plan: Option<TranscriptionExecutionPlan>,
+}
+
+impl TranscriptionLease {
+    /// The admitted execution plan for this transcription lease (`None` for artifact-replay leases).
+    pub(crate) fn execution_plan(&self) -> Option<TranscriptionExecutionPlan> {
+        self.plan
+    }
 }
 
 impl Drop for TranscriptionLease {
@@ -2166,24 +2477,41 @@ impl Drop for TranscriptionLease {
     }
 }
 
-fn transcription_host_fit(needed: u64, budget: &Yue2Budget, other_live: u64) -> bool {
-    match budget {
+fn transcription_host_fit(
+    needed: u64,
+    budget: &Yue2Budget,
+    other_live: u64,
+) -> Result<(), Box<crate::admission::AdmissionRefusal>> {
+    let (domain, available) = match budget {
         Yue2Budget::Unified {
             capacity_bytes,
             resident_bytes,
             ..
-        } => {
-            needed
-                <= capacity_bytes
+        } => (
+            crate::admission::BudgetDomain::UnifiedMemory,
+            Some(
+                capacity_bytes
                     .saturating_sub(*resident_bytes)
-                    .saturating_sub(other_live)
-        }
+                    .saturating_sub(other_live),
+            ),
+        ),
         Yue2Budget::Dedicated {
             host_available_bytes,
             ..
-        } => host_available_bytes
-            .is_some_and(|available| needed <= available.saturating_sub(other_live)),
-    }
+        } => (
+            crate::admission::BudgetDomain::HostRam,
+            host_available_bytes.map(|avail| avail.saturating_sub(other_live)),
+        ),
+    };
+    crate::admission::audio::admit_yue2_transcription(
+        "yue2",
+        "transcription",
+        domain,
+        needed,
+        available,
+    )
+    .into_result()
+    .map(|_| ())
 }
 
 /// The source pipeline retains the decoded WAV bytes while constructing the interleaved track,
@@ -2220,41 +2548,329 @@ pub(crate) fn transcription_source_bytes(frames: u64, rate: u32, channels: u16) 
         .saturating_add(1 << 20)
 }
 
+/// Look up and scale the measured optimized `"yue2_transcription"` audio anchor for `seconds`
+/// (`SW-7423`, `D4`).
+pub(crate) fn transcription_measured_minimum_bytes(
+    store: &sceneworks_core::memory_anchor::MemoryAnchorStore,
+    backend: Yue2Backend,
+    seconds: u64,
+) -> Option<u64> {
+    let anchor_backend = match backend {
+        Yue2Backend::Metal => sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+        Yue2Backend::Cuda | Yue2Backend::Cpu => {
+            sceneworks_core::memory_anchor::AnchorBackend::Candle
+        }
+    };
+    let tokens = seconds
+        .clamp(1, TRANSCRIPTION_WINDOW_SECS)
+        .saturating_mul(MERT_FRAMES_PER_SEC);
+    let anchors = store.audio_anchors_for(&sceneworks_core::memory_anchor::AudioAnchorKey::new(
+        "yue2_transcription",
+        anchor_backend,
+        "f32",
+        Some("transcribe"),
+    ));
+    let req = sceneworks_core::memory_anchor::OptimizedAudioScaleRequest::new(tokens);
+    anchors.optimized?.scale_optimized_peak(&req)
+}
+
+/// Internal host-pool fit decision returning `(lease_bytes, used_measured_minimum)`.
+fn transcription_host_decision(
+    analytic_needed: u64,
+    source_bytes: u64,
+    budget: &Yue2Budget,
+    other_live: u64,
+    measured_minimum_bytes: Option<u64>,
+) -> Option<(u64, bool)> {
+    if transcription_host_fit(analytic_needed, budget, other_live).is_ok() {
+        return Some((analytic_needed, false));
+    }
+    let min_bytes = measured_minimum_bytes?;
+    let measured_needed = min_bytes.saturating_add(source_bytes);
+    if transcription_host_fit(measured_needed, budget, other_live).is_ok() {
+        Some((measured_needed, true))
+    } else {
+        None
+    }
+}
+
+/// Pure transcription admission decision honoring `D4` (`SW-7423`):
+/// - If the live host/unified budget covers the analytic estimate `analytic_needed`, admit it.
+/// - Otherwise, if a measured `"yue2_transcription"` anchor exists and the live host/unified
+///   budget covers `measured_min + source_bytes`, admit without refusing after the source guard.
+///
+/// Returns the lease bytes to reserve on admission, or `None` to refuse.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn transcription_admits_with_minimum(
+    analytic_needed: u64,
+    source_bytes: u64,
+    budget: &Yue2Budget,
+    other_live: u64,
+    measured_minimum_bytes: Option<u64>,
+) -> Option<u64> {
+    transcription_host_decision(
+        analytic_needed,
+        source_bytes,
+        budget,
+        other_live,
+        measured_minimum_bytes,
+    )
+    .map(|(lease_bytes, _)| lease_bytes)
+}
+
+/// Pure transcription admission and droppable-GPU-rung planner (`OPT-21` / `SW-7448`, `D4`).
+///
+/// * **CPU baseline guarantee (never refuses a job that fits on CPU):** checks host/unified fit
+///   against the full analytic window (`window_total + source_bytes`) and, when needed, the
+///   measured optimized `"yue2_transcription"` anchor (`D4`). Fitting only via the measured
+///   minimum forces `optimized_composition = true`.
+/// * **Droppable GPU rung (`equiv-speed-droppable`):** when `!optimized_composition` and live
+///   GPU headroom covers the SheetSage2 + MERT-v2 window working set (via
+///   `candle_audio_sheetsage2::provider::plan_execution_mode`), admits
+///   [`TranscriptionDeviceTarget::AcceleratorOrCpu`] (CUDA or Metal). Under optimized composition
+///   or tight GPU memory, drops cleanly to [`TranscriptionDeviceTarget::Cpu`] with `0` discrete
+///   VRAM (`leased_device_bytes == 0`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_transcription_admission(
+    weight_bytes: u64,
+    seconds: u64,
+    source_bytes: u64,
+    budget: &Yue2Budget,
+    other_device: u64,
+    other_host: u64,
+    measured_minimum_bytes: Option<u64>,
+    optimized_composition: bool,
+) -> Option<TranscriptionExecutionPlan> {
+    let (weight_bytes, peak_working_bytes) =
+        pinned_transcription_window_bytes(weight_bytes, seconds);
+    let window_total = weight_bytes.saturating_add(peak_working_bytes);
+    let analytic_cpu_needed = window_total.saturating_add(source_bytes);
+    let other_live_for_host = match budget {
+        Yue2Budget::Unified { .. } => other_device.saturating_add(other_host),
+        Yue2Budget::Dedicated { .. } => other_host,
+    };
+
+    let (cpu_lease_host_bytes, used_measured_minimum) = transcription_host_decision(
+        analytic_cpu_needed,
+        source_bytes,
+        budget,
+        other_live_for_host,
+        measured_minimum_bytes,
+    )?;
+    let effective_optimized = optimized_composition || used_measured_minimum;
+
+    let available_device_bytes = match budget {
+        Yue2Budget::Unified {
+            backend: Yue2Backend::Cpu,
+            ..
+        } => 0,
+        Yue2Budget::Unified {
+            backend: Yue2Backend::Metal,
+            capacity_bytes,
+            resident_bytes,
+            ..
+        } => capacity_bytes
+            .saturating_sub(*resident_bytes)
+            .saturating_sub(other_device)
+            .saturating_sub(other_host)
+            .saturating_sub(source_bytes)
+            .saturating_sub(METAL_PROCESS_RESERVE_BYTES),
+        Yue2Budget::Unified {
+            backend: Yue2Backend::Cuda,
+            capacity_bytes,
+            resident_bytes,
+            ..
+        } => capacity_bytes
+            .saturating_sub(*resident_bytes)
+            .saturating_sub(other_device)
+            .saturating_sub(other_host)
+            .saturating_sub(source_bytes),
+        Yue2Budget::Dedicated { free_bytes, .. } => free_bytes
+            .saturating_sub(other_device)
+            .saturating_sub(dedicated_reserve_bytes()),
+    };
+
+    #[cfg(native_lane)]
+    let target = {
+        use crate::inference_runtime::audio_providers::candle_audio_sheetsage2::provider::{
+            estimate_pinned_window_memory, plan_execution_mode, ExecutionMode,
+        };
+        let estimate = estimate_pinned_window_memory(weight_bytes, seconds);
+        match plan_execution_mode(&estimate, available_device_bytes, effective_optimized) {
+            ExecutionMode::Cpu => TranscriptionDeviceTarget::Cpu,
+            ExecutionMode::Accelerator | ExecutionMode::AcceleratorOrCpu => {
+                TranscriptionDeviceTarget::AcceleratorOrCpu
+            }
+        }
+    };
+    #[cfg(not(native_lane))]
+    let target = if effective_optimized || available_device_bytes < window_total {
+        TranscriptionDeviceTarget::Cpu
+    } else {
+        TranscriptionDeviceTarget::AcceleratorOrCpu
+    };
+
+    let (leased_device_bytes, leased_host_bytes) = match (target, budget) {
+        (TranscriptionDeviceTarget::Cpu, _) => (0, cpu_lease_host_bytes),
+        (TranscriptionDeviceTarget::AcceleratorOrCpu, Yue2Budget::Dedicated { .. }) => {
+            (window_total, weight_bytes.saturating_add(source_bytes))
+        }
+        (
+            TranscriptionDeviceTarget::AcceleratorOrCpu,
+            Yue2Budget::Unified {
+                backend: Yue2Backend::Metal,
+                ..
+            },
+        ) => (
+            window_total.saturating_add(METAL_PROCESS_RESERVE_BYTES),
+            source_bytes,
+        ),
+        (TranscriptionDeviceTarget::AcceleratorOrCpu, Yue2Budget::Unified { .. }) => {
+            (window_total, source_bytes)
+        }
+    };
+
+    Some(TranscriptionExecutionPlan {
+        target,
+        host_backend: budget.backend(),
+        weight_bytes,
+        window_seconds: seconds,
+        available_device_bytes,
+        optimized_composition: effective_optimized,
+        leased_device_bytes,
+        leased_host_bytes,
+    })
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn check_transcription(
     entry: &Value,
     seconds: u64,
     gpu_id: &str,
     source_bytes: u64,
 ) -> Result<TranscriptionLease, WorkerError> {
+    check_transcription_with_policy(entry, seconds, gpu_id, source_bytes, false).await
+}
+
+pub(crate) async fn check_transcription_with_policy(
+    entry: &Value,
+    seconds: u64,
+    gpu_id: &str,
+    source_bytes: u64,
+    optimized_composition: bool,
+) -> Result<TranscriptionLease, WorkerError> {
     let weights = transcriber_bytes(entry).map_err(|why| {
         WorkerError::InvalidPayload(format!(
             "yue2: transcription memory admission cannot price the cover closure ({why})"
         ))
     })?;
-    let needed: u64 = transcription_terms(seconds, weights, Yue2Backend::Cpu)
-        .iter()
-        .map(|term| term.device_bytes + term.host_bytes)
-        .sum::<u64>()
+    let (weight_bytes, peak_working_bytes) = pinned_transcription_window_bytes(weights, seconds);
+    let needed = weight_bytes
+        .saturating_add(peak_working_bytes)
         .saturating_add(source_bytes);
     let budget = live_budget(gpu_id).await.ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "yue2: host memory budget is unavailable for transcription admission".into(),
+        crate::admission::memory_probe_refusal(
+            crate::admission::BudgetDomain::HostRam,
+            "transcription",
+            "yue2: host memory budget is unavailable for transcription admission",
         )
     })?;
     let (other_device, other_host) = live_residency_bytes();
-    if !transcription_host_fit(needed, &budget, other_device + other_host) {
-        return Err(WorkerError::InvalidPayload(format!(
-                "yue2: transcription needs {:.2} GiB of host memory for SheetSage2 + MERT-v2, one window and source buffers; the host pool cannot admit it",
-                gb(needed)
-            )));
-    }
+    let measured_minimum_bytes = sceneworks_core::memory_anchor::packaged_memory_anchors()
+        .and_then(|store| transcription_measured_minimum_bytes(store, budget.backend(), seconds));
+    let Some(plan) = plan_transcription_admission(
+        weights,
+        seconds,
+        source_bytes,
+        &budget,
+        other_device,
+        other_host,
+        measured_minimum_bytes,
+        optimized_composition,
+    ) else {
+        let other_host_pool = match budget {
+            Yue2Budget::Unified { .. } => other_device.saturating_add(other_host),
+            Yue2Budget::Dedicated { .. } => other_host,
+        };
+        let message = format!(
+            "yue2: transcription needs {:.2} GiB of host memory for SheetSage2 + MERT-v2, one window and source buffers; the host pool cannot admit it",
+            gb(needed)
+        );
+        if let Err(refusal) = transcription_host_fit(needed, &budget, other_host_pool) {
+            return Err(crate::admission::refusal_to_worker_error(
+                (*refusal).with_message(message),
+            ));
+        }
+        return Err(crate::admission::memory_refusal(
+            match budget {
+                Yue2Budget::Unified { .. } => crate::admission::BudgetDomain::UnifiedMemory,
+                Yue2Budget::Dedicated { .. } => crate::admission::BudgetDomain::HostRam,
+            },
+            "transcription",
+            needed,
+            0,
+            message,
+        ));
+    };
     static NEXT: AtomicU64 = AtomicU64::new(1 << 63);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     live_leases()
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
-        .insert(id, (0, needed, std::thread::current().id()));
-    Ok(TranscriptionLease { id })
+        .insert(
+            id,
+            (
+                plan.leased_device_bytes,
+                plan.leased_host_bytes,
+                std::thread::current().id(),
+            ),
+        );
+    Ok(TranscriptionLease {
+        id,
+        plan: Some(plan),
+    })
+}
+
+fn transcription_decode_cap_from_budget(
+    budget: &Yue2Budget,
+    live_device: u64,
+    live_host: u64,
+) -> Result<u64, WorkerError> {
+    let available = match *budget {
+        Yue2Budget::Unified {
+            capacity_bytes,
+            resident_bytes,
+            ..
+        } => capacity_bytes
+            .saturating_sub(resident_bytes)
+            .saturating_sub(live_device)
+            .saturating_sub(live_host),
+        Yue2Budget::Dedicated {
+            host_available_bytes,
+            ..
+        } => host_available_bytes
+            .ok_or_else(|| {
+                crate::admission::memory_probe_refusal(
+                    crate::admission::BudgetDomain::HostRam,
+                    "recording_decode",
+                    "yue2: host MemAvailable is unavailable for compressed recording admission",
+                )
+            })?
+            // Dedicated VRAM leases live in the discrete GPU pool and must never be subtracted
+            // from host RAM headroom.
+            .saturating_sub(live_host),
+    };
+    let cap = available / 2;
+    if cap < (2 << 20) {
+        return Err(crate::admission::memory_refusal(
+            crate::admission::BudgetDomain::HostRam,
+            "recording_decode",
+            (2 << 20) * 2,
+            available,
+            "yue2: host memory budget cannot admit decoded recording buffers",
+        ));
+    }
+    Ok(cap)
 }
 
 /// A compressed source has no trustworthy frame count until ffmpeg decodes it. Reserve the model
@@ -2263,40 +2879,14 @@ pub(crate) async fn check_transcription(
 /// samples. The decoded format is re-priced before either allocation, including resampling.
 pub(crate) async fn transcription_unknown_decode_cap(gpu_id: &str) -> Result<u64, WorkerError> {
     let budget = live_budget(gpu_id).await.ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "yue2: host memory budget is unavailable for compressed recording admission".into(),
+        crate::admission::memory_probe_refusal(
+            crate::admission::BudgetDomain::HostRam,
+            "recording_decode",
+            "yue2: host memory budget is unavailable for compressed recording admission",
         )
     })?;
     let (device, host) = live_residency_bytes();
-    let available = match budget {
-        Yue2Budget::Unified {
-            capacity_bytes,
-            resident_bytes,
-            ..
-        } => capacity_bytes
-            .saturating_sub(resident_bytes)
-            .saturating_sub(device)
-            .saturating_sub(host),
-        Yue2Budget::Dedicated {
-            host_available_bytes,
-            ..
-        } => host_available_bytes
-            .ok_or_else(|| {
-                WorkerError::InvalidPayload(
-                    "yue2: host MemAvailable is unavailable for compressed recording admission"
-                        .into(),
-                )
-            })?
-            .saturating_sub(device)
-            .saturating_sub(host),
-    };
-    let cap = available / 2;
-    if cap < (2 << 20) {
-        return Err(WorkerError::InvalidPayload(
-            "yue2: host memory budget cannot admit decoded recording buffers".into(),
-        ));
-    }
-    Ok(cap)
+    transcription_decode_cap_from_budget(&budget, device, host)
 }
 
 /// `ReviewArtifact::open` replays persisted F32 model input. It reads raw bytes and constructs an
@@ -2310,16 +2900,22 @@ pub(crate) async fn check_transcription_replay(
         .saturating_mul(3)
         .saturating_add(16 << 20);
     let budget = live_budget(gpu_id).await.ok_or_else(|| {
-        WorkerError::InvalidPayload(
-            "yue2: host memory budget is unavailable for transcription replay".into(),
+        crate::admission::memory_probe_refusal(
+            crate::admission::BudgetDomain::HostRam,
+            "transcription_replay",
+            "yue2: host memory budget is unavailable for transcription replay",
         )
     })?;
     let (other_device, other_host) = live_residency_bytes();
-    if !transcription_host_fit(needed, &budget, other_device + other_host) {
-        return Err(WorkerError::InvalidPayload(format!(
+    let other_host_pool = match budget {
+        Yue2Budget::Unified { .. } => other_device.saturating_add(other_host),
+        Yue2Budget::Dedicated { .. } => other_host,
+    };
+    if let Err(refusal) = transcription_host_fit(needed, &budget, other_host_pool) {
+        return Err(crate::admission::refusal_to_worker_error((*refusal).with_message(format!(
             "yue2: transcription replay needs {:.2} GiB of host memory; the host pool cannot admit it",
             gb(needed)
-        )));
+        ))));
     }
     static NEXT: AtomicU64 = AtomicU64::new(1 << 62);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -2327,7 +2923,7 @@ pub(crate) async fn check_transcription_replay(
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .insert(id, (0, needed, std::thread::current().id()));
-    Ok(TranscriptionLease { id })
+    Ok(TranscriptionLease { id, plan: None })
 }
 
 /// The admitted residency of one render, held from admission until the render's generator is
@@ -2623,30 +3219,22 @@ async fn live_budget(gpu_id: &str) -> Option<Yue2Budget> {
 
 #[cfg(target_os = "macos")]
 async fn probe_budget(_gpu_id: &str) -> Option<Yue2Budget> {
-    let capacity_bytes = crate::fit_gate::working_set_capacity_bytes(
-        working_set_ceiling_bytes(),
-        || {
-            crate::mlx_fit_gate::probe_total_unified_memory_bytes()
-                .map(crate::fit_gate::unified_available_bytes)
-        },
-        crate::mlx_fit_gate::mlx_memory_cap_gb(),
-    )?;
-    // The rest of this process shares the working set: the MLX allocator's live and cached bytes —
-    // the image generator the cache keeps warm for 300 s after an image job, the refine model.
-    // Evicting the cached generator frees its own load's bytes; clearing the MLX cache frees the
-    // cached ones. Anything else MLX holds stays charged.
-    let active = mlx_rs::memory::get_active_memory() as u64;
-    let cached = mlx_rs::memory::get_cache_memory() as u64;
     let generator = crate::generator_cache::cached_generator_resident_bytes()
         .await
         .unwrap_or(None)
         .unwrap_or(0);
-    Some(unified_budget(capacity_bytes, active, cached, generator))
+    let domain = crate::admission::budget::probe_mlx_working_set_components(generator).ok()?;
+    Some(Yue2Budget::Unified {
+        backend: Yue2Backend::Metal,
+        capacity_bytes: domain.total_bytes,
+        resident_bytes: domain.committed_bytes,
+        reclaimable_bytes: domain.reclaimable_bytes,
+    })
 }
 
 /// A Metal budget from the working set and what the MLX allocator holds (`active`, `cached`), of
 /// which `cached_generator` bytes belong to the generator the cache keeps resident.
-#[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn unified_budget(
     capacity_bytes: u64,
     active: u64,
@@ -2662,16 +3250,11 @@ pub(crate) fn unified_budget(
     }
 }
 
-/// The GPU's recommended working set. Read in test builds too (the profile capture admits against
-/// the real ceiling); reading it runs no workload.
-#[cfg(target_os = "macos")]
-fn working_set_ceiling_bytes() -> Option<u64> {
-    crate::fit_gate::working_set_ceiling_bytes()
-}
-
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 async fn probe_budget(gpu_id: &str) -> Option<Yue2Budget> {
-    let budget = crate::vram_gate::live_capped_budget(gpu_id).await?;
+    let budget = crate::admission::budget::probe_candle_vram_budget(gpu_id)
+        .await
+        .ok()?;
     let bytes = |gib: f64| (gib.max(0.0) * BYTES_PER_GIB) as u64;
     let compute_cap = crate::gpu::cached_compute_cap();
     #[cfg(test)]
@@ -2679,8 +3262,8 @@ async fn probe_budget(gpu_id: &str) -> Option<Yue2Budget> {
     Some(Yue2Budget::Dedicated {
         free_bytes: bytes(budget.free_gb),
         total_bytes: bytes(budget.total_gb),
-        reclaimable_bytes: bytes(crate::vram_gate::reclaimable_pool_gb(gpu_id)),
-        host_available_bytes: host_available_bytes().await,
+        reclaimable_bytes: bytes(crate::admission::budget::reclaimable_pool_gb(gpu_id)),
+        host_available_bytes: crate::admission::budget::probe_host_available_bytes().await,
         gpu_id: gpu_id.to_owned(),
         compute_cap,
     })
@@ -2691,61 +3274,10 @@ async fn probe_budget(_gpu_id: &str) -> Option<Yue2Budget> {
     None
 }
 
-/// Host RAM available right now: `MemAvailable` on Linux, `FreePhysicalMemory` on Windows. `None`
-/// when it cannot be read (the host pool is then not checked).
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-pub(crate) async fn host_available_bytes() -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    {
-        let meminfo = tokio::fs::read_to_string("/proc/meminfo").await.ok()?;
-        parse_meminfo_available(&meminfo)
-    }
-    #[cfg(windows)]
-    {
-        let output = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            tokio::process::Command::new("powershell.exe")
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory",
-                ])
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        .ok()?
-        .ok()?;
-        output
-            .status
-            .success()
-            .then(|| {
-                String::from_utf8_lossy(&output.stdout)
-                    .trim()
-                    .parse::<u64>()
-                    .ok()
-            })
-            .flatten()
-            .map(|kib| kib * 1024)
-    }
-    #[cfg(not(any(target_os = "linux", windows)))]
-    {
-        None
-    }
-}
-
-/// `MemAvailable` (kB) of a `/proc/meminfo` body, in bytes.
-#[cfg_attr(
-    not(all(target_os = "linux", feature = "backend-candle")),
-    allow(dead_code)
-)]
+/// `MemAvailable` (kB) of a `/proc/meminfo` body, in bytes (delegates to `admission::budget`).
+#[cfg(test)]
 fn parse_meminfo_available(meminfo: &str) -> Option<u64> {
-    meminfo.lines().find_map(|line| {
-        let rest = line.strip_prefix("MemAvailable:")?;
-        let kib: u64 = rest.trim().trim_end_matches("kB").trim().parse().ok()?;
-        Some(kib * 1024)
-    })
+    crate::admission::budget::parse_meminfo_available_bytes(meminfo)
 }
 
 /// A render the gate admitted: the controls to send and the lease that holds its residency.
@@ -2777,11 +3309,94 @@ async fn evict_for_admission(gpu_id: &str) -> Result<(), WorkerError> {
     Ok(())
 }
 
+/// Derive the canonical `(mode, tokens, batch)` anchor lookup key for a YuE2 render request
+/// (`SW-7423`). Aligns identically with [`sceneworks_core::admission::yue2_anchor_mode`] so
+/// `"create"`, `"cover"`, `"from_plan"`, `"render_version"`, `"plan"`, and `"decode"` match
+/// between pre-guard minimum computation and post-guard [`check`].
+pub(crate) fn anchor_lookup_params(
+    request: &GenerationRequest,
+    shape: &Yue2Shape,
+    explicit_kind: Option<sceneworks_core::yue2_score::jobs::Yue2JobKind>,
+) -> (&'static str, u64, u32) {
+    let song = request.audio.as_ref().and_then(|a| a.song.as_ref());
+    match shape.work {
+        Yue2Work::PlanOnly { planning } => {
+            let max_t = match planning {
+                Yue2Planning::Sample { max_tokens } => max_tokens,
+                Yue2Planning::Supplied { abc_tokens } => abc_tokens,
+                Yue2Planning::Off => 0,
+            };
+            let mode = explicit_kind
+                .map(sceneworks_core::admission::yue2_anchor_mode)
+                .unwrap_or("plan");
+            (mode, (shape.text_tokens + max_t).clamp(1, CONTEXT), 1u32)
+        }
+        Yue2Work::DecodeCached { frames } => {
+            let mode = explicit_kind
+                .map(sceneworks_core::admission::yue2_anchor_mode)
+                .unwrap_or("decode");
+            (mode, frames.clamp(1, CONTEXT), 1u32)
+        }
+        Yue2Work::Generate {
+            planning,
+            semantic_max_tokens,
+            cfg,
+        } => {
+            let mode = explicit_kind
+                .map(sceneworks_core::admission::yue2_anchor_mode)
+                .unwrap_or_else(|| {
+                    if song.is_some_and(|s| s.cover.is_some()) {
+                        "cover"
+                    } else if song.is_some_and(|s| s.plan.is_some()) {
+                        "from_plan"
+                    } else if song.is_some_and(|s| s.score.is_some()) {
+                        "render_version"
+                    } else {
+                        "create"
+                    }
+                });
+            (
+                mode,
+                (shape.semantic_prefix(planning) + semantic_max_tokens).clamp(1, CONTEXT),
+                if cfg { 2 } else { 1 },
+            )
+        }
+    }
+}
+
+/// Look up and scale the measured optimized audio anchor for a YuE2 render request (`SW-7423`).
+pub(crate) fn measured_minimum_for_request(
+    store: &sceneworks_core::memory_anchor::MemoryAnchorStore,
+    model: &str,
+    backend: Yue2Backend,
+    request: &GenerationRequest,
+    shape: &Yue2Shape,
+    explicit_kind: Option<sceneworks_core::yue2_score::jobs::Yue2JobKind>,
+) -> Option<u64> {
+    let anchor_backend = match backend {
+        Yue2Backend::Metal => sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+        Yue2Backend::Cuda | Yue2Backend::Cpu => {
+            sceneworks_core::memory_anchor::AnchorBackend::Candle
+        }
+    };
+    let (mode, tokens, batch) = anchor_lookup_params(request, shape, explicit_kind);
+    let anchors = store.audio_anchors_for(&sceneworks_core::memory_anchor::AudioAnchorKey::new(
+        model,
+        anchor_backend,
+        shape.tier.key(),
+        Some(mode),
+    ));
+    let req =
+        sceneworks_core::memory_anchor::OptimizedAudioScaleRequest::new(tokens).with_batch(batch);
+    anchors.optimized?.scale_optimized_peak(&req)
+}
+
 /// The pre-load gate a YuE2 job runs: price `request` as `load` will run it, choose the memory
 /// controls the request leaves free against the live budget, and refuse before anything loads when
 /// it cannot fit. A render that fits only once the cached generator is evicted evicts it first (on
 /// Metal and on CUDA). Call it with the exact request the job will send, the exact load it will
 /// make, and — when the job knows which memory controls its user set — those as `pins`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn check(
     model: &str,
     manifest_entry: &Value,
@@ -2789,6 +3404,20 @@ pub(crate) async fn check(
     load: Yue2LoadFacts,
     pins: Option<Yue2Pins>,
     gpu_id: &str,
+) -> Result<Yue2Admitted, WorkerError> {
+    check_with_kind(model, manifest_entry, request, load, pins, gpu_id, None).await
+}
+
+/// Same as [`check`], carrying the job's explicit [`sceneworks_core::yue2_score::jobs::Yue2JobKind`]
+/// so mode-specific measured audio anchors match `compute_yue2_minimum` identically (`SW-7423`).
+pub(crate) async fn check_with_kind(
+    model: &str,
+    manifest_entry: &Value,
+    request: &GenerationRequest,
+    load: Yue2LoadFacts,
+    pins: Option<Yue2Pins>,
+    gpu_id: &str,
+    explicit_kind: Option<sceneworks_core::yue2_score::jobs::Yue2JobKind>,
 ) -> Result<Yue2Admitted, WorkerError> {
     // A request that cannot be priced fails closed BEFORE the hardware is probed.
     let shape = shape_of(manifest_entry, request, load, pins, load.ar).map_err(|why| {
@@ -2799,7 +3428,17 @@ pub(crate) async fn check(
     })?;
     let budget = live_budget(gpu_id).await;
     let (other_device, other_host) = live_residency_bytes();
-    let estimate = match decide(model, &shape, budget.as_ref(), other_device + other_host) {
+    let measured_minimum_bytes = budget.as_ref().and_then(|b| {
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors()?;
+        measured_minimum_for_request(store, model, b.backend(), request, &shape, explicit_kind)
+    });
+    let estimate = match decide_with_minimum(
+        model,
+        &shape,
+        budget.as_ref(),
+        other_device + other_host,
+        measured_minimum_bytes,
+    ) {
         Yue2Admission::Admit(estimate) => estimate,
         Yue2Admission::AdmitAfterEvict(estimate) => {
             evict_for_admission(gpu_id).await?;

@@ -1,12 +1,15 @@
 import { useMediaTicket } from "../../hooks/useMediaTicket.js";
 import React from "react";
 import { MossImageEditControls } from "../../components/MossImageEditControls.jsx";
+import { isIdeogram46 } from "../../ideogram46.js";
+import { Ideogram46Controls } from "../../components/lazyIdeogram46Controls.js";
 import { MossReferencePicker } from "../../components/MossReferencePicker.jsx";
 import { EditPromptTemplates } from "../../components/EditPromptTemplates.jsx";
 import { assetDisplayUrl } from "../../components/assetMedia.jsx";
 import { moveReference, referenceOrdinalLabel } from "../../imageReferenceLimits.js";
 import { TRANSPARENCY_PROMPT_HINT, showTransparencyToggle, transparencyPromptSuggestion } from "../../qwenAlpha.js";
 import { UPSCALE_ENGINE_DESC } from "./metadata.jsx";
+import { HelpLink } from "../../help/HelpLink.jsx";
 
 import { CROP_RATIOS, EDIT_OUTPUT_ASPECTS } from "./geometry.js";
 import { FitModeControl, effectiveFitMode } from "../../components/FitModeControl.jsx";
@@ -20,6 +23,7 @@ import { COLOR_ADJUSTMENTS } from "./colorGradeMath.js";
 import { BOX_PALETTE, MAX_BOX_PALETTE, addPaletteColor, boxMetadataGaps, removePaletteColor } from "./boxGeometry.js";
 import { maskHasContent } from "./maskShared.js";
 import { EditorLoraPanel } from "./EditorLoraPanel.jsx";
+import { EditorDeAiPanel } from "./EditorDeAiPanel.jsx";
 
 let renderObserverForTests = null;
 export function setImageEditorToolPanelRenderObserverForTests(observer) { renderObserverForTests = observer; }
@@ -399,7 +403,9 @@ function EditorDetailPanel({
 
   return (detailModels.length === 0 ? (
           <div className="ie-section">
-            <p className="ie-note">No detail-capable models installed.</p>
+            <p className="ie-note">
+              No detail-capable models installed. <HelpLink anchor="detail" topic="image-editor" />
+            </p>
           </div>
         ) : (
           <>
@@ -872,7 +878,9 @@ export const ImageEditorEditPanel = React.memo(function ImageEditorEditPanel(pro
     if (editModels.length === 0) {
       return (
         <div className="ie-section">
-          <p className="ie-note">No edit-capable models installed.</p>
+          <p className="ie-note">
+            No edit-capable models installed. <HelpLink anchor="ai-edit" topic="image-editor" />
+          </p>
         </div>
       );
     }
@@ -983,6 +991,10 @@ export const ImageEditorEditPanel = React.memo(function ImageEditorEditPanel(pro
           )
         ) : null}
 
+        {isIdeogram46(editModel) && <>
+          <Ideogram46Controls edit tiers={props.devTiers} options={props.ideogram46} onChange={props.setIdeogram46} />
+          <MossReferencePicker legend="Additional reference images" assets={imageAssets} characters={props.characters} projectId={props.projectId} importAsset={props.importTensorAsset} assetIds={refAssetIds} onChange={setRefAssetIds} max={Infinity} firstOrdinal={2} />
+        </>}
         {mossEdit ? <>
           <MossImageEditControls model={selectedEditModel} token={token} jobs={jobs} options={mossImageEdit} onChange={setMossImageEdit} generation={mossEditSettings} sharedGuidance onGenerationChange={setMossEditSettings} advanced={mossEditSettings.mossImageAdvanced} onAdvancedChange={(value) => setMossEditSettings({ ...mossEditSettings, mossImageAdvanced: value })} assets={props.tensorAssets} importAsset={props.importTensorAsset} promptBatch={mossEditSettings.promptBatch} onPromptBatchChange={(batch) => { setMossEditSettings({ ...mossEditSettings, promptBatch: batch }); if (batch.length) setEditPrompt(batch[0]); }} />
           <p>The working image is Image 1. Additional slots follow it in order.</p>
@@ -1177,7 +1189,7 @@ export const ImageEditorEditPanel = React.memo(function ImageEditorEditPanel(pro
           </div>
         ) : null}
 
-        {multiRefCapable && !mossEdit ? (
+        {multiRefCapable && !mossEdit && !isIdeogram46(editModel) ? (
           <div className="ie-section">
             <div className="ie-sec-title">Reference images</div>
             {/* sc-24113 — the reference list is ORDERED, and the order is semantic. The engine's
@@ -1451,7 +1463,11 @@ export const ImageEditorBoxesPanel = React.memo(function ImageEditorBoxesPanel(p
       {boxes.length ? (
         <div className="ie-section">
           <div className="ie-sec-title">Generate</div>
-          {mossEdit ? <>
+          {isIdeogram46(editModel) && <>
+          <Ideogram46Controls edit tiers={props.devTiers} options={props.ideogram46} onChange={props.setIdeogram46} />
+          <MossReferencePicker legend="Additional reference images" assets={imageAssets} characters={props.characters} projectId={props.projectId} importAsset={props.importTensorAsset} assetIds={refAssetIds} onChange={setRefAssetIds} max={Infinity} firstOrdinal={2} />
+        </>}
+        {mossEdit ? <>
             <MossImageEditControls model={selectedEditModel} token={token} jobs={jobs} options={mossImageEdit} onChange={setMossImageEdit} generation={mossEditSettings} onGenerationChange={setMossEditSettings} advanced={mossEditSettings.mossImageAdvanced} onAdvancedChange={(value) => setMossEditSettings({ ...mossEditSettings, mossImageAdvanced: value })} assets={props.tensorAssets} importAsset={props.importTensorAsset} promptBatch={mossEditSettings.promptBatch} onPromptBatchChange={(batch) => { setMossEditSettings({ ...mossEditSettings, promptBatch: batch }); if (batch.length) setEditPrompt(batch[0]); }} />
             <p>The baked working image is Image 1. Additional slots follow it in order.</p>
             <MossReferencePicker assets={imageAssets} characters={props.characters} projectId={props.projectId} importAsset={props.importTensorAsset} assetIds={refAssetIds} onChange={setRefAssetIds} max={maxEditReferences - 1} firstOrdinal={2} />
@@ -1487,7 +1503,9 @@ export const ImageEditorBoxesPanel = React.memo(function ImageEditorBoxesPanel(p
               </div>
             </>
           ) : (
-            <p className="ie-note">No edit-capable models installed.</p>
+            <p className="ie-note">
+              No edit-capable models installed. <HelpLink anchor="boxes" topic="image-editor" />
+            </p>
           )}
         </div>
       ) : null}
@@ -1503,6 +1521,7 @@ const toolPanels = {
   upscale: EditorUpscalePanel,
   detail: EditorDetailPanel,
   color: EditorColorPanel,
+  deai: EditorDeAiPanel,
   cutout: EditorCutoutPanel,
   edit: ImageEditorEditPanel,
   boxes: ImageEditorBoxesPanel

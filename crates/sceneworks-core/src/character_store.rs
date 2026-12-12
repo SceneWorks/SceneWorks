@@ -16,9 +16,10 @@ use crate::project_store::{
     connect_project_db_migrated, record_asset_list_filesystem_operation, AssetIndexMutation,
     AssetListFilesystemOperation, ProjectStoreError, ProjectStoreResult,
 };
+use crate::store_util::copy_dir_recursive;
 use crate::store_util::{
     atomic_write, is_safe_id, optional_bool, optional_f64, optional_str, random_hex, read_json,
-    relative_string, write_json,
+    relative_string, unsigned_int, write_json,
 };
 use crate::time::utc_now;
 
@@ -464,8 +465,37 @@ impl<'a> CharacterStore<'a> {
     }
 
     pub fn remove_asset_references(&self, asset_id: &str) -> ProjectStoreResult<u32> {
-        validate_required_text(asset_id, "assetId")?;
+        self.remove_assets_references(&[asset_id])
+    }
+
+    /// Drop every character reference to any of `asset_ids`, reading and rewriting
+    /// each character sidecar at most once (a batch purge would otherwise scan every
+    /// character once per asset).
+    pub fn remove_assets_references(&self, asset_ids: &[&str]) -> ProjectStoreResult<u32> {
+        for asset_id in asset_ids {
+            validate_required_text(asset_id, "assetId")?;
+        }
+        if asset_ids.is_empty() {
+            return Ok(0);
+        }
+        let asset_ids: std::collections::HashSet<&str> = asset_ids.iter().copied().collect();
+        // Every purge and every move runs this. The index mirrors each sidecar's
+        // references and looks, so when every sidecar provably matches its row and none
+        // of them mentions these assets, nothing would change: skip reading and parsing
+        // every character sidecar (with the project lock and the write lock held).
+        //
+        // The shortcut must never become a prerequisite: a purge reaches here after its
+        // media and sidecars are gone. Reconciling the index (which can fail on a
+        // character the sweep would never touch) or checking it failing just means
+        // sweeping the sidecars, as before.
+        let _ = ensure_character_index(&self.project_path);
         let mut connection = connect_project_db_migrated(&self.project_path)?;
+        let nothing_to_remove = character_index_is_fresh(&connection, &self.project_path)
+            .unwrap_or(false)
+            && !character_index_mentions_any(&connection, &asset_ids).unwrap_or(true);
+        if nothing_to_remove {
+            return Ok(0);
+        }
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut changed_count = 0;
 
@@ -473,7 +503,7 @@ impl<'a> CharacterStore<'a> {
             let Ok(mut character) = read_json(&sidecar_path) else {
                 continue;
             };
-            if !remove_asset_references_from_character(&mut character, asset_id)? {
+            if !remove_asset_references_from_character(&mut character, &asset_ids)? {
                 continue;
             }
             value_object_mut(&mut character, "Character sidecar")?
@@ -785,7 +815,25 @@ pub fn apply_character_migrations(connection: &Connection) -> ProjectStoreResult
           created_at text not null,
           updated_at text not null
         );
+        create index if not exists idx_character_references_asset
+          on character_references(asset_id);
+        create index if not exists idx_character_looks_character
+          on character_looks(character_id);
+        create index if not exists idx_character_loras_character
+          on character_loras(character_id);
         ",
+    )?;
+    // The size and mtime of the sidecar each row was indexed from (`character_sidecar_stamp`):
+    // per-sidecar proof the row is current, which the purge/move reference pre-check needs and
+    // the project-wide fingerprint cannot give (a store write re-stamps that fingerprint over
+    // every sidecar, including one changed on disk that the write never indexed).
+    crate::store_util::ensure_column(connection, "characters", "sidecar_stamp", "text")?;
+    // Rows indexed before the column existed carry no stamp. Dropping the stored fingerprint
+    // makes the next reconcile re-index every sidecar, stamping each row.
+    connection.execute(
+        "delete from project_metadata
+          where key = ?1 and exists (select 1 from characters where sidecar_stamp is null)",
+        params![CHARACTER_INDEX_FINGERPRINT_KEY],
     )?;
     Ok(())
 }
@@ -840,7 +888,7 @@ fn ensure_character_index(project_path: &Path) -> ProjectStoreResult<()> {
     let mut connection = connect_project_db_migrated(project_path)?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let indexed_count = transaction.query_row("select count(*) from characters", [], |row| {
-        row.get::<_, u64>(0)
+        Ok(unsigned_int(row.get::<_, i64>(0)?))
     })?;
     let stored_fingerprint = transaction
         .query_row(
@@ -862,6 +910,75 @@ fn ensure_character_index(project_path: &Path) -> ProjectStoreResult<()> {
     Ok(())
 }
 
+/// Whether every character sidecar on disk has an index row stamped from its current size and
+/// mtime, so the rows can stand in for reading the sidecars. A sidecar the index left out
+/// (unreadable, or with no id), one changed since it was indexed, or a row whose sidecar is gone
+/// all answer `false`.
+fn character_index_is_fresh(
+    connection: &Connection,
+    project_path: &Path,
+) -> ProjectStoreResult<bool> {
+    let mut statement = connection.prepare("select sidecar_path, sidecar_stamp from characters")?;
+    let indexed = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?
+        .collect::<Result<HashMap<_, _>, _>>()?;
+    let sidecars = character_sidecars(project_path)?;
+    if sidecars.len() != indexed.len() {
+        return Ok(false);
+    }
+    for sidecar_path in sidecars {
+        let Some(Some(stamp)) = indexed.get(&relative_string(project_path, &sidecar_path)?) else {
+            return Ok(false);
+        };
+        if *stamp != character_sidecar_stamp(&sidecar_path)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// A sidecar's size and modification time, the per-file half of [`character_index_fingerprint`].
+fn character_sidecar_stamp(sidecar_path: &Path) -> ProjectStoreResult<String> {
+    let metadata = fs::metadata(sidecar_path)?;
+    let modified_ns = metadata
+        .modified()
+        .ok()
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    Ok(format!("{}:{modified_ns}", metadata.len()))
+}
+
+/// Whether the (complete) character index records any character referencing one
+/// of `asset_ids`, as a reference or as a look's approved reference. Invalid look
+/// JSON counts as a possible mention, so the caller falls back to the sidecars.
+fn character_index_mentions_any(
+    connection: &Connection,
+    asset_ids: &std::collections::HashSet<&str>,
+) -> ProjectStoreResult<bool> {
+    let mut statement = connection.prepare(
+        "
+        select exists(select 1 from character_references where asset_id = ?1)
+            or exists(select 1 from character_looks where not json_valid(approved_reference_ids))
+            or exists(
+                 select 1
+                   from character_looks,
+                        json_each(case when json_valid(approved_reference_ids)
+                                       then approved_reference_ids else '[]' end) ids
+                  where ids.value = ?1
+               )
+        ",
+    )?;
+    for asset_id in asset_ids {
+        if statement.query_row(params![asset_id], |row| row.get::<_, bool>(0))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn store_character_index_fingerprint(
     connection: &Connection,
     project_path: &Path,
@@ -877,18 +994,10 @@ fn store_character_index_fingerprint(
 fn character_index_fingerprint(project_path: &Path) -> ProjectStoreResult<(String, u64)> {
     let mut entries = Vec::new();
     for path in character_sidecars(project_path)? {
-        let metadata = fs::metadata(&path)?;
-        let modified_ns = metadata
-            .modified()
-            .ok()
-            .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0);
         entries.push(format!(
-            "{}:{}:{}",
+            "{}:{}",
             relative_string(project_path, &path)?,
-            metadata.len(),
-            modified_ns
+            character_sidecar_stamp(&path)?
         ));
     }
     entries.sort();
@@ -916,8 +1025,9 @@ fn index_character_sidecar_on_connection(
     connection.execute(
         "
         insert or replace into characters (
-          id, project_id, name, type, description, sidecar_path, created_at, updated_at, archived
-        ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+          id, project_id, name, type, description, sidecar_path, created_at, updated_at, archived,
+          sidecar_stamp
+        ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
         ",
         params![
             character_id,
@@ -932,6 +1042,9 @@ fn index_character_sidecar_on_connection(
                 .unwrap_or(""),
             optional_bool(character.get("status").unwrap_or(&Value::Null), "archived")
                 .unwrap_or(false),
+            // Stamped after the sidecar was written. A row that cannot be stamped is simply
+            // never fresh, which costs only the reference pre-check its shortcut.
+            character_sidecar_stamp(sidecar_path).ok(),
         ],
     )?;
 
@@ -1312,7 +1425,7 @@ fn update_asset_character_link(
 
 fn remove_asset_references_from_character(
     character: &mut Value,
-    asset_id: &str,
+    asset_ids: &std::collections::HashSet<&str>,
 ) -> ProjectStoreResult<bool> {
     let object = value_object_mut(character, "Character sidecar")?;
     let mut changed = false;
@@ -1322,7 +1435,12 @@ fn remove_asset_references_from_character(
             ProjectStoreError::BadRequest("Character references must be an array".to_owned())
         })?;
         let before = references.len();
-        references.retain(|item| item.get("assetId").and_then(Value::as_str) != Some(asset_id));
+        references.retain(|item| {
+            !item
+                .get("assetId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| asset_ids.contains(id))
+        });
         changed |= references.len() != before;
     }
 
@@ -1340,7 +1458,7 @@ fn remove_asset_references_from_character(
                 )
             })?;
             let before = reference_ids.len();
-            reference_ids.retain(|item| item.as_str() != Some(asset_id));
+            reference_ids.retain(|item| !item.as_str().is_some_and(|id| asset_ids.contains(id)));
             changed |= reference_ids.len() != before;
         }
     }
@@ -1429,45 +1547,6 @@ fn assert_allowed_lora_source(
         "LoRA source path must be inside the app-managed data/loras or project/loras folders"
             .to_owned(),
     ))
-}
-
-fn copy_dir_recursive(source: &Path, destination: &Path) -> ProjectStoreResult<()> {
-    if fs::symlink_metadata(destination)
-        .is_ok_and(|metadata| crate::safe_path::is_link_or_reparse_point(&metadata))
-    {
-        return Err(ProjectStoreError::BadRequest(
-            "LoRA destination must not be a symlink".to_owned(),
-        ));
-    }
-    fs::create_dir_all(destination)?;
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let source_path = entry.path();
-        let destination_path = destination.join(entry.file_name());
-        if fs::symlink_metadata(&destination_path)
-            .is_ok_and(|metadata| crate::safe_path::is_link_or_reparse_point(&metadata))
-        {
-            return Err(ProjectStoreError::BadRequest(
-                "LoRA destination contains a symlink".to_owned(),
-            ));
-        }
-        let metadata = fs::symlink_metadata(&source_path)?;
-        if crate::safe_path::is_link_or_reparse_point(&metadata) {
-            return Err(ProjectStoreError::BadRequest(
-                "LoRA source contains a symlink".to_owned(),
-            ));
-        }
-        if metadata.is_dir() {
-            copy_dir_recursive(&source_path, &destination_path)?;
-        } else if metadata.is_file() {
-            fs::copy(&source_path, &destination_path)?;
-        } else {
-            return Err(ProjectStoreError::BadRequest(
-                "LoRA source must contain regular files".to_owned(),
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn prepend_array_field(payload: &mut Value, field: &str, item: Value) -> ProjectStoreResult<()> {
@@ -1672,6 +1751,204 @@ mod tests {
     }
 
     use super::*;
+
+    /// [`sample_character`] as `id`, with `references` and `looks` replaced.
+    fn character_fixture(id: &str, references: Value, looks: Value) -> Value {
+        let mut character = sample_character();
+        character["id"] = json!(id);
+        character["references"] = references;
+        character["looks"] = looks;
+        character
+    }
+
+    fn reference(asset_id: &str) -> Value {
+        json!({
+            "assetId": asset_id, "approved": false, "role": "reference", "notes": "",
+            "addedAt": "2026-12-09T00:00:00Z", "approvedAt": null,
+        })
+    }
+
+    fn look(id: &str, approved_reference_ids: &[&str]) -> Value {
+        json!({
+            "id": id, "name": id, "description": "",
+            "approvedReferenceIds": approved_reference_ids, "recipeSettings": {},
+            "createdAt": "2026-12-09T00:00:00Z", "updatedAt": "2026-12-09T00:00:00Z",
+        })
+    }
+
+    fn write_character_fixture(project: &Path, character: &Value) -> PathBuf {
+        let path = character_file(project, required_str(character, "id").unwrap()).unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, serde_json::to_vec_pretty(character).unwrap()).unwrap();
+        path
+    }
+
+    /// Every asset id a character sidecar mentions: references, then approved look ids.
+    fn referenced_ids(path: &Path) -> Vec<String> {
+        let character = read_json(path).unwrap();
+        let mut ids: Vec<String> = character["references"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|reference| reference["assetId"].as_str().map(str::to_owned))
+            .collect();
+        for look in character["looks"].as_array().into_iter().flatten() {
+            ids.extend(
+                look["approvedReferenceIds"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| id.as_str().map(str::to_owned)),
+            );
+        }
+        ids
+    }
+
+    #[test]
+    fn character_index_mention_query_covers_references_looks_and_invalid_json() {
+        let temp = tempfile::tempdir().unwrap();
+        let connection = connect_project_db_migrated(temp.path()).unwrap();
+        let character = character_fixture(
+            "character_a",
+            json!([reference("referenced")]),
+            json!([look("look_a", &["approved"])]),
+        );
+        let sidecar = write_character_fixture(temp.path(), &character);
+        index_character_sidecar_on_connection(&connection, temp.path(), &sidecar, &character)
+            .unwrap();
+        let mentions = |ids: &[&str]| {
+            character_index_mentions_any(&connection, &ids.iter().copied().collect()).unwrap()
+        };
+        assert!(mentions(&["referenced"]));
+        assert!(mentions(&["approved"]));
+        assert!(mentions(&["unrelated", "approved"]));
+        assert!(!mentions(&["unrelated"]));
+
+        connection
+            .execute(
+                "update character_looks set approved_reference_ids = 'not json'",
+                [],
+            )
+            .unwrap();
+        assert!(
+            mentions(&["unrelated"]),
+            "an unreadable look must send the caller to the sidecars"
+        );
+    }
+
+    /// Every purge and move sweeps the character sidecars for references to the asset.
+    /// When the index proves no character mentions it, the sweep must not run: a
+    /// sidecar whose `references` is not an array indexes (it holds none) but the sweep
+    /// refuses it, so `Ok(0)` for an unmentioned asset proves no sidecar was read.
+    #[test]
+    fn reference_sweep_skips_the_sidecars_when_the_index_shows_no_mention() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let store = CharacterStore::new(&data_dir, temp.path().to_path_buf());
+        let referencing = write_character_fixture(
+            temp.path(),
+            &character_fixture(
+                "character_a",
+                json!([reference("kept"), reference("purged")]),
+                json!([look("look_a", &["purged", "kept"])]),
+            ),
+        );
+        assert_eq!(store.remove_assets_references(&["purged"]).unwrap(), 1);
+        assert_eq!(referenced_ids(&referencing), ["kept", "kept"]);
+
+        write_character_fixture(
+            temp.path(),
+            &character_fixture("character_b", json!("legacy"), json!([])),
+        );
+        assert_eq!(
+            store.remove_assets_references(&["unreferenced"]).unwrap(),
+            0,
+            "no character mentions the asset, so no sidecar is read"
+        );
+        assert!(
+            store.remove_assets_references(&["kept"]).is_err(),
+            "a mentioned asset still sweeps every sidecar, so the malformed one is read"
+        );
+    }
+
+    /// The pre-check reads the index, so it must first catch up with sidecars changed
+    /// behind its back (edited on disk, or a write whose index commit failed).
+    #[test]
+    fn reference_sweep_sees_a_reference_added_to_a_sidecar_behind_the_index() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let store = CharacterStore::new(&data_dir, temp.path().to_path_buf());
+        let character = character_fixture("character_a", json!([reference("kept")]), json!([]));
+        let sidecar = write_character_fixture(temp.path(), &character);
+        assert_eq!(store.remove_assets_references(&["later"]).unwrap(), 0);
+
+        let mut edited = character;
+        edited["references"]
+            .as_array_mut()
+            .unwrap()
+            .push(reference("later"));
+        write_character_fixture(temp.path(), &edited);
+        assert_eq!(store.remove_assets_references(&["later"]).unwrap(), 1);
+        assert_eq!(referenced_ids(&sidecar), ["kept"]);
+    }
+
+    /// A store write re-stamps the project-wide fingerprint over every sidecar, including one
+    /// changed on disk that the write never indexed, so that fingerprint cannot vouch for the
+    /// rows. The shortcut must judge each sidecar against its own row.
+    #[test]
+    fn reference_sweep_sees_an_on_disk_edit_hidden_by_another_characters_store_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let store = CharacterStore::new(&data_dir, temp.path().to_path_buf());
+        let character = character_fixture("character_a", json!([reference("kept")]), json!([]));
+        let sidecar = write_character_fixture(temp.path(), &character);
+        assert_eq!(store.remove_assets_references(&["unrelated"]).unwrap(), 0);
+
+        let mut edited = character;
+        edited["references"]
+            .as_array_mut()
+            .unwrap()
+            .push(reference("later"));
+        write_character_fixture(temp.path(), &edited);
+        store
+            .create_character(
+                "project",
+                CharacterCreateInput {
+                    name: "Other".into(),
+                    character_type: "person".into(),
+                    description: String::new(),
+                },
+            )
+            .unwrap();
+
+        assert_eq!(store.remove_assets_references(&["later"]).unwrap(), 1);
+        assert_eq!(referenced_ids(&sidecar), ["kept"]);
+    }
+
+    /// A purge reaches the reference cleanup after its media and sidecars are gone, so a
+    /// character the index cannot hold (here a LoRA without its required name) must not fail
+    /// it: the cleanup falls back to the sweep, which never reads LoRA fields.
+    #[test]
+    fn reference_sweep_survives_an_unindexable_unrelated_character() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let store = CharacterStore::new(&data_dir, temp.path().to_path_buf());
+        let referencing = write_character_fixture(
+            temp.path(),
+            &character_fixture(
+                "character_a",
+                json!([reference("kept"), reference("purged")]),
+                json!([]),
+            ),
+        );
+        let mut unindexable = character_fixture("character_b", json!([]), json!([]));
+        unindexable["loras"] = json!([{ "id": "clora_nameless" }]);
+        write_character_fixture(temp.path(), &unindexable);
+
+        assert_eq!(store.remove_assets_references(&["unrelated"]).unwrap(), 0);
+        assert_eq!(store.remove_assets_references(&["purged"]).unwrap(), 1);
+        assert_eq!(referenced_ids(&referencing), ["kept"]);
+    }
 
     /// A representative, fully populated character sidecar: nested `status`,
     /// populated `references` / `looks` / `loras` (including optional fields such

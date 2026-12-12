@@ -12,7 +12,7 @@
 
 # Immutable CUDA worker base for the RunPod target. Its source inputs are
 # checked by scripts/check-runpod-prebuilt-inputs.mjs before publication.
-ARG RUNPOD_PREBUILT_CANDLE_IMAGE=ghcr.io/sceneworks/sceneworks-runpod@sha256:36e0a3fc5bf6a25eb4eaead33e3d07cfb3c10c1db969ecf5955be9737d664d44
+ARG RUNPOD_PREBUILT_CANDLE_IMAGE=ghcr.io/sceneworks/sceneworks-runpod@sha256:cab97ba4931374744f48ee41f6d1c9614b8310915bbcf1bb49c903775f408ee4
 
 # Production SPA bundle for the opt-in rust-api-embed target. The plain rust-api
 # target has no dependency on this stage, so it neither installs Node packages nor
@@ -28,8 +28,10 @@ COPY apps/desktop/licenses ./apps/desktop/licenses
 COPY scripts ./scripts
 COPY config ./config
 COPY packages/schemas ./packages/schemas
-# The editor-guides Vite plugin bundles these first-party documents.
-COPY docs/film-script-writing.md docs/film-editor.md ./docs/
+# The editor-guides Vite plugin bundles these first-party documents, and the help topics
+# under docs/help (including the sidecar that makes the three guides topics).
+COPY docs/film-script-writing.md docs/film-editor.md docs/refmods.md ./docs/
+COPY docs/help ./docs/help
 # Explicit empty (not unset): apps/web/src/api.js maps this to window.location.origin.
 ENV VITE_API_BASE_URL=""
 # Guard the built artifact, not just the Dockerfile environment declaration:
@@ -50,6 +52,8 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml ./
 COPY vendor ./vendor
 COPY .cargo/config.toml ./.cargo/config.toml
 COPY crates/sceneworks-core/Cargo.toml ./crates/sceneworks-core/Cargo.toml
+COPY crates/sceneworks-options/Cargo.toml ./crates/sceneworks-options/Cargo.toml
+COPY crates/sceneworks-options-wasm/Cargo.toml ./crates/sceneworks-options-wasm/Cargo.toml
 COPY crates/sceneworks-worker/Cargo.toml ./crates/sceneworks-worker/Cargo.toml
 COPY crates/sceneworks-image-quality/Cargo.toml ./crates/sceneworks-image-quality/Cargo.toml
 COPY crates/sceneworks-memory-adapter/Cargo.toml ./crates/sceneworks-memory-adapter/Cargo.toml
@@ -63,6 +67,8 @@ RUN mkdir -p \
       apps/rust-api/src \
       apps/rust-worker/src \
       crates/sceneworks-core/src \
+      crates/sceneworks-options/src \
+      crates/sceneworks-options-wasm/src \
       crates/sceneworks-worker/src \
       crates/sceneworks-image-quality/src \
       crates/sceneworks-memory-adapter/src/bin \
@@ -70,7 +76,7 @@ RUN mkdir -p \
     && printf 'fn main() {}\n' > apps/desktop/src/main.rs \
     && printf 'fn main() {}\n' > apps/rust-api/src/main.rs \
     && printf 'fn main() {}\n' > apps/rust-worker/src/main.rs \
-    && touch crates/sceneworks-core/src/lib.rs crates/sceneworks-worker/src/lib.rs crates/sceneworks-image-quality/src/lib.rs crates/sceneworks-mcp/src/lib.rs \
+    && touch crates/sceneworks-options/src/lib.rs crates/sceneworks-options-wasm/src/lib.rs crates/sceneworks-core/src/lib.rs crates/sceneworks-worker/src/lib.rs crates/sceneworks-image-quality/src/lib.rs crates/sceneworks-mcp/src/lib.rs \
       crates/sceneworks-memory-adapter/src/lib.rs \
       crates/sceneworks-memory-adapter/src/bin/candle.rs \
       crates/sceneworks-memory-adapter/src/bin/mlx.rs
@@ -82,10 +88,6 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 COPY crates ./crates
 COPY apps/rust-api ./apps/rust-api
 COPY apps/rust-worker ./apps/rust-worker
-# `sceneworks-core::jobs_store::routing::matrix` mechanically digests the owning web request/gate
-# sources with production `include_str!`s. Copy the source root (not a hand-maintained file list) so a
-# newly added authoritative seam cannot compile in a checkout but disappear from Docker builds.
-COPY apps/web/src ./apps/web/src
 COPY apps/web/content-security-policy.txt ./apps/web/content-security-policy.txt
 # Copied purely to satisfy workspace membership (the desktop crate is in the
 # workspace but is not built into either image).
@@ -95,15 +97,17 @@ COPY apps/desktop/build.rs ./apps/desktop/build.rs
 # so the API can seed an empty config dir, which means they must exist in the
 # build context (not just the runtime bind mount) or the compile can't read them.
 COPY config ./config
+# `crates/sceneworks-core/build.rs` validates the product manifest against the
+# JSON Schema at compile time, so the schema tree must be in the Rust build
+# context just like `config` above.
+COPY packages/schemas ./packages/schemas
 # Same constraint, second source (sc-16080): `sceneworks-core` embeds generated calibration
 # evidence and video-curve inputs via `include_str!`, and those embeds are NOT test-gated, so a
 # release build of the API cannot compile without them.
 #
 # Deliberately the two singleton embeds plus the LTX evidence family rather than
-# `docs/generated`: that directory also holds
-# `memory-matrix.json`, which is regenerated and re-hashed by any change to the selector's source,
-# so copying the directory would invalidate this layer and rebuild the whole Rust graph on edits
-# the image does not depend on.
+# copying all of `docs/generated`: that directory may hold non-embedded generated reports,
+# so copying only the embedded files avoids invalidating this layer on unrelated edits.
 #
 # Every `include_str!`/`include_bytes!` that reaches outside its crate needs a line
 # here, or the Docker build breaks while `cargo build` on a checkout stays green — the
@@ -111,8 +115,7 @@ COPY config ./config
 # `--release` without tests.
 #
 # `docs/calibration/<campaign>/` is copied as a DIRECTORY, one line per campaign — unlike
-# `docs/generated/`, whose per-file lines exist to keep the churning `memory-matrix.json` out of the
-# layer. A campaign directory is append-only immutable evidence, so nothing in it invalidates this
+# `docs/generated/`, whose per-file lines copy only the compiled-in calibration artifacts. A campaign directory is append-only immutable evidence, so nothing in it invalidates this
 # layer that the image does not already depend on. It used to be one COPY per corpus, and the
 # sc-22738 campaign's 112 anchors pushed this stage past Docker's overlay layer limit (~125): the
 # `parity-docker` lane died with `max depth exceeded` on layer 126/143 rather than any build error.
@@ -127,6 +130,13 @@ COPY docs/calibration/sc-24114/ ./docs/calibration/sc-24114/
 COPY docs/calibration/sc-25690/ ./docs/calibration/sc-25690/
 COPY docs/calibration/sc-25909/ ./docs/calibration/sc-25909/
 COPY docs/calibration/sc-24217/ ./docs/calibration/sc-24217/
+COPY docs/calibration/sw-f363-candle/ ./docs/calibration/sw-f363-candle/
+COPY docs/calibration/sw-f363-q8/ ./docs/calibration/sw-f363-q8/
+COPY docs/calibration/sw-f363/ ./docs/calibration/sw-f363/
+COPY docs/calibration/sw-f287/ ./docs/calibration/sw-f287/
+COPY docs/calibration/sw-f398/ ./docs/calibration/sw-f398/
+COPY docs/calibration/sw-7490/ ./docs/calibration/sw-7490/
+COPY docs/calibration/sw-resident-large/ ./docs/calibration/sw-resident-large/
 COPY docs/generated/krea-candle-five-rung-sc-11045.json ./docs/generated/
 COPY docs/generated/qwen-candle-five-rung-sc-15817.json ./docs/generated/
 
@@ -215,7 +225,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # — the Windows host build uses schannel instead, so this only surfaces here.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates curl git build-essential pkg-config libssl-dev procps \
+        ca-certificates curl git build-essential pkg-config libssl-dev procps python3 \
     && rm -rf /var/lib/apt/lists/*
 # Rust toolchain. The default rustup profile ships rustfmt+clippy; the COPY'd
 # rust-toolchain.toml (a pinned concrete version + those components) is what any
@@ -244,6 +254,8 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml ./
 COPY vendor ./vendor
 COPY .cargo/config.toml ./.cargo/config.toml
 COPY crates/sceneworks-core/Cargo.toml ./crates/sceneworks-core/Cargo.toml
+COPY crates/sceneworks-options/Cargo.toml ./crates/sceneworks-options/Cargo.toml
+COPY crates/sceneworks-options-wasm/Cargo.toml ./crates/sceneworks-options-wasm/Cargo.toml
 COPY crates/sceneworks-worker/Cargo.toml ./crates/sceneworks-worker/Cargo.toml
 COPY crates/sceneworks-image-quality/Cargo.toml ./crates/sceneworks-image-quality/Cargo.toml
 COPY crates/sceneworks-memory-adapter/Cargo.toml ./crates/sceneworks-memory-adapter/Cargo.toml
@@ -253,12 +265,12 @@ COPY apps/rust-worker/Cargo.toml ./apps/rust-worker/Cargo.toml
 COPY apps/desktop/Cargo.toml ./apps/desktop/Cargo.toml
 RUN mkdir -p \
       apps/desktop/src apps/rust-api/src apps/rust-worker/src \
-      crates/sceneworks-core/src crates/sceneworks-worker/src crates/sceneworks-image-quality/src \
+      crates/sceneworks-core/src crates/sceneworks-options/src crates/sceneworks-options-wasm/src crates/sceneworks-worker/src crates/sceneworks-image-quality/src \
       crates/sceneworks-memory-adapter/src/bin crates/sceneworks-mcp/src \
     && printf 'fn main() {}\n' > apps/desktop/src/main.rs \
     && printf 'fn main() {}\n' > apps/rust-api/src/main.rs \
     && printf 'fn main() {}\n' > apps/rust-worker/src/main.rs \
-    && touch crates/sceneworks-core/src/lib.rs crates/sceneworks-worker/src/lib.rs crates/sceneworks-image-quality/src/lib.rs crates/sceneworks-mcp/src/lib.rs \
+    && touch crates/sceneworks-options/src/lib.rs crates/sceneworks-options-wasm/src/lib.rs crates/sceneworks-core/src/lib.rs crates/sceneworks-worker/src/lib.rs crates/sceneworks-image-quality/src/lib.rs crates/sceneworks-mcp/src/lib.rs \
       crates/sceneworks-memory-adapter/src/lib.rs \
       crates/sceneworks-memory-adapter/src/bin/candle.rs \
       crates/sceneworks-memory-adapter/src/bin/mlx.rs
@@ -267,16 +279,16 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo fetch --locked
 
 COPY crates ./crates
+COPY scripts/fetch-flash-prebuilt.py ./scripts/fetch-flash-prebuilt.py
 COPY apps/rust-api ./apps/rust-api
 COPY apps/rust-worker ./apps/rust-worker
-# Keep the Candle builder on the same fail-closed compile-time matrix inputs as the plain builder.
-COPY apps/web/src ./apps/web/src
 COPY apps/web/content-security-policy.txt ./apps/web/content-security-policy.txt
 # Workspace-membership only (not built into this image).
 COPY apps/desktop/Cargo.toml ./apps/desktop/Cargo.toml
 COPY apps/desktop/build.rs ./apps/desktop/build.rs
 # The builtin catalog, embedded via include_str! by sceneworks-core (see above).
 COPY config ./config
+COPY packages/schemas ./packages/schemas
 # Generated calibration inputs embedded by sceneworks-core (see the ordinary builder above, which
 # also records why `docs/calibration/<campaign>/` is a directory COPY and `docs/generated/` is not).
 COPY docs/generated/memory-calibration-evidence.json ./docs/generated/
@@ -289,10 +301,18 @@ COPY docs/calibration/sc-24114/ ./docs/calibration/sc-24114/
 COPY docs/calibration/sc-25690/ ./docs/calibration/sc-25690/
 COPY docs/calibration/sc-25909/ ./docs/calibration/sc-25909/
 COPY docs/calibration/sc-24217/ ./docs/calibration/sc-24217/
+COPY docs/calibration/sw-f363-candle/ ./docs/calibration/sw-f363-candle/
+COPY docs/calibration/sw-f363-q8/ ./docs/calibration/sw-f363-q8/
+COPY docs/calibration/sw-f363/ ./docs/calibration/sw-f363/
+COPY docs/calibration/sw-f287/ ./docs/calibration/sw-f287/
+COPY docs/calibration/sw-f398/ ./docs/calibration/sw-f398/
+COPY docs/calibration/sw-7490/ ./docs/calibration/sw-7490/
+COPY docs/calibration/sw-resident-large/ ./docs/calibration/sw-resident-large/
 COPY docs/generated/krea-candle-five-rung-sc-11045.json ./docs/generated/
 COPY docs/generated/qwen-candle-five-rung-sc-15817.json ./docs/generated/
 
-# nvcc compiles every candle provider's CUDA kernels here (compiling needs no GPU).
+# nvcc compiles the other candle providers' CUDA kernels here (compiling needs no GPU);
+# FlashAttention links the verified Linux archive when the exact source/toolchain matches.
 # The general Candle kernels retain compute_80 PTX, but the GGUF/MoE kernels in
 # libmoe.a need explicit cubins. Inspect the exact executable copied to /out
 # (rather than a Cargo build-directory candidate) so a stale cache entry cannot
@@ -302,6 +322,7 @@ COPY docs/generated/qwen-candle-five-rung-sc-15817.json ./docs/generated/
 # apps/desktop/scripts/build-sidecar.mjs).
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/root/.cache/sceneworks/flash-attn \
     --mount=type=cache,target=/app/target \
     set -eu; \
     (while sleep 120; do \
@@ -310,6 +331,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     done) & monitor=$!; \
     trap 'kill "$monitor" 2>/dev/null || true' EXIT; \
     cargo fetch --locked \
+    && flash_dir="$(python3 scripts/fetch-flash-prebuilt.py)" \
+    && if [ -n "$flash_dir" ]; then export CANDLE_FLASH_ATTN_PREBUILT_DIR="$flash_dir"; fi \
     && cargo build --locked --offline -p sceneworks-rust-worker --release \
         --features sceneworks-worker/backend-candle \
     && mkdir -p /out \

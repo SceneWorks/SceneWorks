@@ -1,7 +1,18 @@
 import { useAppDomainValue } from "../context/useAppDomainValue.js";
 import { assetsApi } from "../api/assetsResources.js";
-import { useCallback, useLayoutEffect } from "react";
-import { appConfirm } from "../appConfirm.jsx";
+import { useCallback, useLayoutEffect, useMemo } from "react";
+import { trackedLazyImport } from "../components/LazyScreen.jsx";
+import { trackLazyWork } from "../lazyWork.js";
+
+let purgeImport = null;
+
+function importAssetPurge() {
+  purgeImport ??= trackedLazyImport(() => import("./assetPurge.js")).catch((error) => {
+    purgeImport = null;
+    throw error;
+  });
+  return purgeImport;
+}
 
 // F-189: extracted from App along its existing concern boundary.
 export function useAssetActions({
@@ -24,7 +35,7 @@ export function useAssetActions({
   );
 
   const updateAssetTags = useCallback(
-    async (asset, tags) => {
+    async (asset, tags, { throwOnError = false } = {}) => {
       try {
         const updated = await assetsApi.tags(asset.projectId, asset.id, token, {
           method: "PATCH",
@@ -32,8 +43,11 @@ export function useAssetActions({
         });
         setAssets((items) => items.map((item) => (item.id === updated.id ? updated : item)));
         setError("");
+        return updated;
       } catch (err) {
         setError(err.message);
+        if (throwOnError) throw err;
+        return null;
       }
     },
     [setAssets, setError, token],
@@ -102,6 +116,10 @@ export function useAssetActions({
             item.id === asset.id ? { ...item, status: { ...item.status, trashed: true } } : item,
           ),
         );
+        // Discard moves the media into trash/<id> on disk. Read the normalized
+        // record so Trashcan thumbnails and previews use its new file URL.
+        const updated = await assetsApi.item(asset.projectId, asset.id, token);
+        setAssets((items) => items.map((item) => (item.id === updated.id ? updated : item)));
         setError("");
       } catch (err) {
         setError(err.message);
@@ -110,35 +128,25 @@ export function useAssetActions({
     [setAssets, setError, token],
   );
 
-  const purgeAsset = useCallback(
-    async (asset) => {
-      try {
-        let result = await assetsApi.purge(asset.projectId, asset.id, token, { method: "DELETE" });
-        // The purge first tries the OS trash (recoverable). If that fails nothing was
-        // removed; confirm before falling back to a permanent delete. Routed through the
-        // desktop-safe appConfirm (sc-12068) — window.confirm no-ops in the Tauri WebView.
-        if (result?.status === "trash_unavailable") {
-          const proceed = await appConfirm({
-            title: "Move to trash failed",
-            message: "Cannot move to trash. Continue to permanently delete.",
-            confirmLabel: "Delete permanently",
-            cancelLabel: "Cancel",
-            tone: "danger",
-          });
-          if (!proceed) {
-            setError("");
-            return;
-          }
-          result = await assetsApi.purgePermanently(asset.projectId, asset.id, token, { method: "DELETE" });
-        }
-        setAssets((items) => items.filter((item) => item.id !== asset.id));
-        setSelectedAssetId((current) => (current === asset.id ? null : current));
-        setError("");
-      } catch (err) {
-        setError(err.message);
-      }
-    },
+  // The purges load with assetPurge.js on first use. A chunk that fails to load is reported like a
+  // failed purge, and the next purge retries the load.
+  const purgeDeps = useMemo(
+    () => ({ token, setAssets, setError, setSelectedAssetId }),
     [setAssets, setError, setSelectedAssetId, token],
+  );
+  const purgeAsset = useCallback(
+    (asset) => trackLazyWork("assetPurge.purgeAsset", importAssetPurge().then((purge) => purge.purgeAsset(purgeDeps, asset), (err) => {
+      setError(err.message);
+      return false;
+    })),
+    [purgeDeps, setError],
+  );
+  const purgeAssets = useCallback(
+    (assets, options) => trackLazyWork("assetPurge.purgeAssets", importAssetPurge().then((purge) => purge.purgeAssets(purgeDeps, assets, options), (err) => {
+      setError(err.message);
+      return false;
+    })),
+    [purgeDeps, setError],
   );
 
   const deletePreviewAsset = useCallback(
@@ -237,6 +245,7 @@ export function useAssetActions({
     moveAssetToCharacter,
     deleteAsset,
     purgeAsset,
+    purgeAssets,
     importAsset
   });
   return { ...context, deletePreviewAsset, previewAssetInDirection, purgePreviewAsset, context };

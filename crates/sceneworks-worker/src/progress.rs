@@ -38,29 +38,28 @@ pub(crate) const CANCEL_JOIN_ABANDON: std::time::Duration = std::time::Duration:
 /// [`Self::into_handle`] to reclaim the raw handle and `.await` it normally — the guard is then
 /// inert (its `Drop` is a no-op), so a clean completion never aborts anything.
 ///
-/// A cooperative cancel flag the guard can trip on drop. Implemented for BOTH cancel-flag types the
-/// worker threads through its blocking tasks — `gen_core::CancelFlag` (image/video/training/analysis)
-/// and `gen_core::core_llm::CancelFlag` (prompt-refine LLM), which are distinct types with the same
-/// `cancel()` surface — so one guard covers every streaming consumer regardless of which flag it holds.
+/// A cooperative cancel flag the guard can trip on drop. `gen_core::CancelFlag` and
+/// `gen_core::core_llm::CancelFlag` are the same unified type, so one trait impl covers every
+/// streaming consumer (image/video/training/analysis/LLM) without duplicate wrappers.
 #[cfg_attr(not(native_lane), allow(dead_code))]
 pub(crate) trait CancelHandle {
     fn cancel(&self);
+
+    /// Return the underlying [`gen_core::CancelFlag`] when backed by one, so
+    /// [`StreamSupervisor`] and [`CancelJoinGuard`] can register it with the active MLX memory
+    /// guard (SW-7426 / E12) for immediate cooperative cancellation on critical pressure.
+    fn as_cancel_flag(&self) -> Option<&gen_core::CancelFlag> {
+        None
+    }
 }
 
 impl CancelHandle for gen_core::CancelFlag {
     fn cancel(&self) {
         gen_core::CancelFlag::cancel(self)
     }
-}
 
-// `gen_core::core_llm::CancelFlag` is a DIFFERENT type from `gen_core::CancelFlag` (the LLM stack's
-// own flag, re-exported through core_llm); it exposes the same `cancel()`. Implemented separately so
-// the prompt-refine consumer can use the same guard. On the plain-Linux parity build core_llm may
-// not link, but the guard is unused there anyway; guard the impl behind the same gate as the callers.
-#[cfg(native_lane)]
-impl CancelHandle for gen_core::core_llm::CancelFlag {
-    fn cancel(&self) {
-        gen_core::core_llm::CancelFlag::cancel(self)
+    fn as_cancel_flag(&self) -> Option<&gen_core::CancelFlag> {
+        Some(self)
     }
 }
 
@@ -91,14 +90,19 @@ impl<C: CancelHandle, R> CancelJoinGuard<C, R> {
     /// cancel flag, and the worker-side pose loops (DWPose batch detect + skeleton render) check a
     /// real flag between images/persons.
     pub(crate) fn new(cancel: impl Into<Option<C>>, handle: tokio::task::JoinHandle<R>) -> Self {
+        let cancel = cancel.into();
+        if let Some(flag) = cancel.as_ref().and_then(CancelHandle::as_cancel_flag) {
+            crate::memory_guard::register_active_cancel_flag(flag);
+        }
         Self {
-            cancel: cancel.into(),
+            cancel,
             handle: Some(handle),
         }
     }
 
     /// Reclaim the raw [`JoinHandle`] on the success path so the caller can `.await` it. This
     /// disarms the guard — its `Drop` becomes a no-op — so a clean completion never aborts the task.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn into_handle(mut self) -> tokio::task::JoinHandle<R> {
         // Disarm the guard: clear the cancel flag too so the ensuing `Drop` is a total no-op — a
         // clean completion must neither cancel nor abort the reclaimed task.
@@ -137,25 +141,28 @@ impl<C: CancelHandle, R> CancelJoinGuard<C, R> {
     /// Must be called on EVERY error path — the `?` on a progress/heartbeat POST failure and the
     /// channel-close path alike — before the error propagates out of the job function.
     pub(crate) async fn cancel_and_join(&mut self) {
+        let _ = self.cancel_and_join_result().await;
+    }
+
+    /// The same bounded teardown, retaining a completed task result for consumers that must
+    /// distinguish a fatal owner fault from the error that initiated cancellation.
+    pub(crate) async fn cancel_and_join_result(
+        &mut self,
+    ) -> Option<Result<R, tokio::task::JoinError>> {
         if let Some(cancel) = self.cancel.take() {
             cancel.cancel();
         }
-        let Some(mut handle) = self.handle.take() else {
-            return;
-        };
+        let mut handle = self.handle.take()?;
         // Bounded cooperative wind-down: await the task itself so the consumer does not return while
         // the GPU work is still live. A between-steps cancel poll resolves the handle here.
-        if tokio::time::timeout(CANCEL_JOIN_GRACE, &mut handle)
-            .await
-            .is_ok()
-        {
-            return;
+        if let Ok(result) = tokio::time::timeout(CANCEL_JOIN_GRACE, &mut handle).await {
+            return Some(result);
         }
         // Grace exceeded — the op did not reach a cancel checkpoint in time. `abort()` (inert on a
         // running blocking task, effective on a cooperative async one), then give the runtime a
         // bounded window to reap it before we abandon the wait and let the worker proceed.
         handle.abort();
-        let _ = tokio::time::timeout(CANCEL_JOIN_ABANDON, handle).await;
+        tokio::time::timeout(CANCEL_JOIN_ABANDON, handle).await.ok()
     }
 }
 
@@ -197,6 +204,9 @@ pub(crate) async fn fail_job(
 }
 
 pub(crate) async fn check_cancel(api: &ApiClient, job_id: &str, message: &str) -> WorkerResult<()> {
+    if let Some(oom) = crate::memory_guard::intercept_oom_cancel_for_job(job_id) {
+        return Err(WorkerError::OutOfMemory(oom));
+    }
     let job: JobSnapshot = api.get_json(&format!("/api/v1/jobs/{job_id}")).await?;
     if job.cancel_requested {
         mark_job_canceled(api, job_id, message).await?;
@@ -398,7 +408,9 @@ where
                     return Err(WorkerError::Canceled(message));
                 }
                 let value = value?;
-                if canceled && !keep_ok_after_cancel {
+                if (canceled || crate::memory_guard::oom_cancel_requested())
+                    && !keep_ok_after_cancel
+                {
                     mark_job_canceled(api, job_id, cancel_message).await?;
                     return Err(WorkerError::Canceled(cancel_message.to_owned()));
                 }
@@ -417,7 +429,11 @@ where
                     // sc-9618: a process shutdown is a cancel checkpoint too — short-circuit the API
                     // poll (a local flag read) so a quit trips the blocking task's engine cancel at the
                     // next heartbeat tick instead of winding down only at the loop grace window.
-                    if !canceled && (shutdown_requested() || cancel_requested_peek(api, job_id).await) {
+                    if !canceled
+                        && (shutdown_requested()
+                            || crate::memory_guard::oom_cancel_requested()
+                            || cancel_requested_peek(api, job_id).await)
+                    {
                         // sc-22999: the task can resolve while this arm awaits its heartbeat POST and
                         // cancel peek. A cancel observed after that raced a finished task: leave the
                         // flag and `canceled` alone so the next iteration returns its result.
@@ -475,11 +491,18 @@ pub(crate) async fn heartbeat_while_blocking<R: Send + 'static>(
     task: tokio::task::JoinHandle<WorkerResult<R>>,
 ) -> WorkerResult<R> {
     let mut task = task;
-    let mut interval = tokio::time::interval(progress_report_interval(settings));
+    let period = progress_report_interval(settings);
+    let now = tokio::time::Instant::now();
+    // Schedule the first beat one period after the worker's LAST heartbeat, not one period after
+    // this call. Callers run this in loops — one call per shard when verifying a resumed
+    // multi-shard download — and a per-call clock that each sub-interval hash resets never fires:
+    // a Wan2.2 14B verify of ~3s shards posted progress every 3s yet sent no heartbeat, and the
+    // sweep interrupted it exactly 90s after its claim. An overdue beat fires immediately; a
+    // recent one is not repeated, so a lone fast hash still costs no redundant POST.
+    let first = crate::last_heartbeat_sent(&settings.worker_id)
+        .map_or(now + period, |sent| (sent + period).max(now));
+    let mut interval = tokio::time::interval_at(first, period);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // A tokio interval's first tick is immediate; consume it so a sub-interval task (a small
-    // file's fast hash) resolves without firing a redundant heartbeat POST.
-    interval.tick().await;
     loop {
         tokio::select! {
             result = &mut task => {
@@ -526,16 +549,36 @@ pub(crate) struct HeartbeatPump {
 
 impl HeartbeatPump {
     pub(crate) fn start(api: &ApiClient, settings: &Settings, job_id: &str) -> Self {
+        // The caller has just posted a Busy heartbeat of its own alongside the status update
+        // this guard is scoped from, so an immediate first beat would be a redundant POST.
+        let first = tokio::time::Instant::now() + progress_report_interval(settings);
+        Self::start_at(api, settings, job_id, first)
+    }
+
+    /// Like [`Self::start`], but schedules the first beat one period after the worker's LAST
+    /// heartbeat (immediately when that is already overdue), as [`heartbeat_while_blocking`] does.
+    /// For a region entered after an unknown stretch without one, such as a terminal commit.
+    pub(crate) fn start_overdue(api: &ApiClient, settings: &Settings, job_id: &str) -> Self {
+        let now = tokio::time::Instant::now();
+        let period = progress_report_interval(settings);
+        let first = crate::last_heartbeat_sent(&settings.worker_id)
+            .map_or(now + period, |sent| (sent + period).max(now));
+        Self::start_at(api, settings, job_id, first)
+    }
+
+    fn start_at(
+        api: &ApiClient,
+        settings: &Settings,
+        job_id: &str,
+        first: tokio::time::Instant,
+    ) -> Self {
         let api = api.clone();
         let settings = settings.clone();
         let job_id = job_id.to_owned();
         let period = progress_report_interval(&settings);
         let handle = crate::load_progress::spawn(async move {
-            let mut interval = tokio::time::interval(period);
+            let mut interval = tokio::time::interval_at(first, period);
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            // The caller has just posted a Busy heartbeat of its own alongside the status update
-            // this guard is scoped from, so the immediate first tick would be a redundant POST.
-            interval.tick().await;
             loop {
                 interval.tick().await;
                 if let Err(error) =
@@ -619,6 +662,116 @@ tokio::task_local! {
     /// the scope reaches every checkpoint. Unset outside a job (e.g. unit tests) ⇒ [`shutdown_requested`]
     /// reads `false`.
     pub(crate) static SHUTDOWN_FLAG: gen_core::CancelFlag;
+    /// The private capability minted by the accepted claim. It is scoped to one
+    /// job future and leaves the worker only on that job's terminal progress POST.
+    pub(crate) static EXECUTION_CLAIM_CAPABILITY: Option<String>;
+    /// Immutable receipt supplied only by the exact-replay claim. Route
+    /// preflight compares this with the chosen plan before inference starts.
+    pub(crate) static EXACT_REPLAY_EXPECTED: Option<sceneworks_core::execution_receipt::TrustedExecutionReceipt>;
+    /// Project root resolved by the worker rather than an output fact.
+    pub(crate) static EXECUTION_PROJECT_ROOT: Option<PathBuf>;
+    /// Active server-minted attempt identity, private token, and idempotent finalization key
+    /// (`SW-7059` / APP-5 / §4.4). Scoped to one claimed job future.
+    pub(crate) static ACTIVE_ATTEMPT: Option<crate::generation_lane::staging::AttemptContext>;
+    /// Active attempt-owned output stager scoped across one generation job (`SW-7059`).
+    pub(crate) static ACTIVE_ATTEMPT_STAGER: Option<crate::generation_lane::staging::SharedAttemptStager>;
+    /// The settings of the worker running the claimed job, scoped by `run_job_with_shutdown`, so a
+    /// terminal commit reached through `update_job_terminal_with_redelivery` (which carries only an
+    /// [`ApiClient`]) can keep the worker's heartbeat alive while it redelivers.
+    pub(crate) static JOB_SETTINGS: Settings;
+}
+
+/// Run one claimed job with [`JOB_SETTINGS`] bound for the whole dispatch.
+pub(crate) async fn with_job_settings<F>(settings: Settings, future: F) -> F::Output
+where
+    F: std::future::Future,
+{
+    JOB_SETTINGS.scope(settings, future).await
+}
+
+thread_local! {
+    /// Per-poll / blocking-thread fallback for [`ACTIVE_ATTEMPT`], installed by
+    /// [`crate::load_progress::Context::install`] so spawned forwarders and blocking helpers retain
+    /// the claiming attempt's `(attemptId, attemptToken)` credentials alongside the load observer.
+    static THREAD_ACTIVE_ATTEMPT: std::cell::RefCell<Option<crate::generation_lane::staging::AttemptContext>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) struct ThreadActiveAttemptGuard {
+    previous: Option<crate::generation_lane::staging::AttemptContext>,
+}
+
+impl Drop for ThreadActiveAttemptGuard {
+    fn drop(&mut self) {
+        THREAD_ACTIVE_ATTEMPT.with(|slot| *slot.borrow_mut() = self.previous.take());
+    }
+}
+
+pub(crate) fn install_thread_active_attempt(
+    attempt: Option<crate::generation_lane::staging::AttemptContext>,
+) -> ThreadActiveAttemptGuard {
+    ThreadActiveAttemptGuard {
+        previous: THREAD_ACTIVE_ATTEMPT.with(|slot| slot.replace(attempt)),
+    }
+}
+
+pub(crate) async fn with_active_attempt<F>(
+    attempt: Option<crate::generation_lane::staging::AttemptContext>,
+    future: F,
+) -> F::Output
+where
+    F: std::future::Future,
+{
+    ACTIVE_ATTEMPT.scope(attempt, future).await
+}
+
+pub(crate) fn current_attempt_context() -> Option<crate::generation_lane::staging::AttemptContext> {
+    match ACTIVE_ATTEMPT.try_with(Clone::clone) {
+        Ok(attempt) => attempt,
+        Err(_) => THREAD_ACTIVE_ATTEMPT.with(|slot| slot.borrow().clone()),
+    }
+}
+
+pub(crate) async fn with_active_attempt_stager<F>(
+    stager: Option<crate::generation_lane::staging::SharedAttemptStager>,
+    future: F,
+) -> F::Output
+where
+    F: std::future::Future,
+{
+    ACTIVE_ATTEMPT_STAGER.scope(stager, future).await
+}
+
+pub(crate) fn current_attempt_stager(
+) -> Option<crate::generation_lane::staging::SharedAttemptStager> {
+    ACTIVE_ATTEMPT_STAGER.try_with(Clone::clone).ok().flatten()
+}
+
+pub(crate) async fn with_execution_project_root<F>(root: Option<PathBuf>, future: F) -> F::Output
+where
+    F: std::future::Future,
+{
+    EXECUTION_PROJECT_ROOT.scope(root, future).await
+}
+
+pub(crate) async fn with_exact_replay_expected<F>(
+    expected: Option<sceneworks_core::execution_receipt::TrustedExecutionReceipt>,
+    future: F,
+) -> F::Output
+where
+    F: std::future::Future,
+{
+    EXACT_REPLAY_EXPECTED.scope(expected, future).await
+}
+
+pub(crate) async fn with_execution_claim_capability<F>(
+    capability: Option<String>,
+    future: F,
+) -> F::Output
+where
+    F: std::future::Future,
+{
+    EXECUTION_CLAIM_CAPABILITY.scope(capability, future).await
 }
 
 /// Run `future` with the process-shutdown [`SHUTDOWN_FLAG`] task-local bound to `shutdown`, so every
@@ -649,10 +802,34 @@ pub(crate) async fn update_job(
     job_id: &str,
     payload: ProgressRequest,
 ) -> WorkerResult<JobSnapshot> {
+    if payload.status == JobStatus::Canceled {
+        if let Some(oom) = crate::memory_guard::intercept_oom_cancel_for_job(job_id) {
+            return Err(WorkerError::OutOfMemory(oom));
+        }
+    }
     if let Some(session) = crate::load_progress::current(job_id) {
         return session.post(api, payload).await;
     }
     post_job_progress(api, job_id, payload).await
+}
+
+/// Commit a terminal progress report with idempotent redelivery over transient transport / 5xx /
+/// lost-ack failures using the active attempt's `(attempt_id, attempt_token, finalization_key)`
+/// (`SW-7059` / AC2). Serializes behind `load_progress::Session` when active.
+pub(crate) async fn update_job_terminal_with_redelivery(
+    api: &ApiClient,
+    job_id: &str,
+    payload: ProgressRequest,
+) -> WorkerResult<JobSnapshot> {
+    if payload.status == JobStatus::Canceled {
+        if let Some(oom) = crate::memory_guard::intercept_oom_cancel_for_job(job_id) {
+            return Err(WorkerError::OutOfMemory(oom));
+        }
+    }
+    if let Some(session) = crate::load_progress::current(job_id) {
+        return session.post_terminal(api, payload).await;
+    }
+    post_job_terminal_with_redelivery(api, job_id, payload).await
 }
 
 /// Post a nonterminal cancellation acknowledgement with precedence over later phase reports.
@@ -669,18 +846,435 @@ pub(crate) async fn update_job_cancelling(
     post_job_progress(api, job_id, payload).await
 }
 
-pub(crate) async fn post_job_progress(
+async fn prepare_job_progress_payload(
     api: &ApiClient,
-    job_id: &str,
     mut payload: ProgressRequest,
-) -> WorkerResult<JobSnapshot> {
+) -> WorkerResult<ProgressRequest> {
     // Stamp the reporting worker so the server can reject the write if this
     // worker no longer owns the job (swept stale / canceled / reclaimed). The
     // resulting 409 propagates as WorkerError::Api and aborts the local job
     // handling — i.e. the worker abandons the job (sc-4172).
     payload.worker_id = Some(api.worker_id.clone());
+    let is_terminal = JobStatus::terminal_statuses().contains(&payload.status.as_str());
+    if let Some(attempt) = current_attempt_context() {
+        attempt.stamp_progress_request(&mut payload, is_terminal);
+    }
+    if is_terminal {
+        if let Some(capability) = EXECUTION_CLAIM_CAPABILITY
+            .try_with(Clone::clone)
+            .ok()
+            .flatten()
+        {
+            payload.extra.insert(
+                "executionClaimCapability".to_owned(),
+                Value::String(capability),
+            );
+            if payload.status == JobStatus::Completed
+                && !payload.extra.contains_key("executionReceipt")
+            {
+                if let Some(result) = payload.result.clone() {
+                    let root = EXECUTION_PROJECT_ROOT.try_with(Clone::clone).ok().flatten();
+                    let receipt = crate::load_progress::spawn_blocking(move || {
+                        unavailable_completed_receipt(&result, root.as_deref())
+                    })
+                    .await
+                    .map_err(|error| crate::task_join_error("completed media receipt", error))??;
+                    if let Some(receipt) = receipt {
+                        payload.extra.insert("executionReceipt".to_owned(), receipt);
+                    }
+                }
+            }
+        }
+    }
+    Ok(payload)
+}
+
+pub(crate) async fn post_job_progress(
+    api: &ApiClient,
+    job_id: &str,
+    payload: ProgressRequest,
+) -> WorkerResult<JobSnapshot> {
+    let payload = prepare_job_progress_payload(api, payload).await?;
     api.post_json(&format!("/api/v1/jobs/{job_id}/progress"), &payload)
         .await
+}
+
+pub(crate) async fn post_job_terminal_with_redelivery(
+    api: &ApiClient,
+    job_id: &str,
+    payload: ProgressRequest,
+) -> WorkerResult<JobSnapshot> {
+    let payload = prepare_job_progress_payload(api, payload).await?;
+    let attempt = current_attempt_context();
+    // A terminal commit can outlast the 90s stale-worker sweep: the API promotes and indexes the
+    // job's assets before it answers, and redelivery retries up to five 30s timeouts. A worker that
+    // sends no heartbeat meanwhile is marked offline, and the stranded-job sweep then fails every
+    // queued candle job (`candle_unavailable`) although the worker is alive and about to claim them.
+    let _heartbeat = JOB_SETTINGS
+        .try_with(|settings| HeartbeatPump::start_overdue(api, settings, job_id))
+        .ok();
+    let transport = crate::generation_lane::staging::ApiTerminalTransport::new(api);
+    crate::generation_lane::staging::commit_terminal_with_redelivery(
+        &transport,
+        job_id,
+        payload,
+        attempt.as_ref().map(|a| a.attempt_id.as_str()),
+        attempt.as_ref().and_then(|a| a.attempt_token.as_deref()),
+        attempt.as_ref().map(|a| a.finalization_key.as_str()),
+        crate::generation_lane::staging::TerminalCommitPolicy::default(),
+    )
+    .await
+}
+
+/// A completed route without the provider's report still records its claimed
+/// attempt and output association. It cannot qualify for exact replay. Native
+/// routes replace this with their actual completed provider report and file
+/// digests at their terminal boundary.
+fn unavailable_completed_receipt(
+    result: &JsonObject,
+    project_root: Option<&Path>,
+) -> WorkerResult<Option<Value>> {
+    use sceneworks_core::execution_receipt::{OutputExecutionBinding, WorkerExecutionReceipt};
+    use std::io::Read;
+    let writes = result
+        .get("assetWrites")
+        .or_else(|| result.get("datasetWrites"))
+        .and_then(Value::as_array);
+    let expected_count = result
+        .get("expectedCount")
+        .and_then(Value::as_u64)
+        .and_then(|count| usize::try_from(count).ok())
+        .or_else(|| writes.map(|writes| writes.len()))
+        .unwrap_or(1);
+    let output_count = writes
+        .filter(|writes| !writes.is_empty())
+        .and_then(|writes| {
+            writes
+                .iter()
+                .map(|write| {
+                    write
+                        .get("index")
+                        .and_then(Value::as_u64)
+                        .and_then(|index| usize::try_from(index).ok())
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .and_then(|indices| indices.into_iter().max()?.checked_add(1))
+        .unwrap_or(expected_count);
+    if output_count == 0 || output_count > 10_000 {
+        return Ok(None);
+    }
+    let mut outputs = (0..output_count)
+        .map(|output_index| OutputExecutionBinding {
+            output_index,
+            execution: None,
+            artifact_ids: Vec::new(),
+            artifact_sha256: Vec::new(),
+            stages: Vec::new(),
+        })
+        .collect::<Vec<_>>();
+    if let Some(writes) = writes {
+        let confined_root = project_root.map(Path::canonicalize).transpose()?;
+        for (position, fact) in writes.iter().enumerate() {
+            let Some(id) = fact.get("assetId").and_then(Value::as_str) else {
+                return Ok(None);
+            };
+            let output_index = fact
+                .get("index")
+                .and_then(Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok())
+                .unwrap_or(position);
+            let Some(output) = outputs.get_mut(output_index) else {
+                return Ok(None);
+            };
+            output.artifact_ids.push(id.to_owned());
+            if let Some(report) = fact.get("workerExecutionReport") {
+                if output
+                    .execution
+                    .as_ref()
+                    .is_some_and(|previous| previous != report)
+                {
+                    return Err(WorkerError::InvalidPayload(
+                        "completed output has conflicting provider reports".into(),
+                    ));
+                }
+                output.execution = Some(report.clone());
+            }
+            if let Some(stages) = fact.get("workerExecutionStages") {
+                let stages: Vec<sceneworks_core::execution_receipt::ExecutionStageBinding> =
+                    serde_json::from_value(stages.clone()).map_err(WorkerError::Json)?;
+                if !output.stages.is_empty() && output.stages != stages {
+                    return Err(WorkerError::InvalidPayload(
+                        "completed output has conflicting provider stages".into(),
+                    ));
+                }
+                output.stages = stages;
+            }
+            if let Some(relative) = fact
+                .get(sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY)
+                .or_else(|| fact.get("mediaPath"))
+                .and_then(Value::as_str)
+            {
+                let root = confined_root.as_ref().ok_or_else(|| {
+                    WorkerError::InvalidPayload("completed media has no project root".into())
+                })?;
+                let path = root.join(relative).canonicalize()?;
+                if !path.starts_with(root) || !path.is_file() {
+                    return Err(WorkerError::InvalidPayload(
+                        "completed media escapes the project".into(),
+                    ));
+                }
+                let mut file = std::fs::File::open(path)?;
+                let mut digest = Sha256::new();
+                let mut buffer = [0u8; 64 * 1024];
+                loop {
+                    let count = file.read(&mut buffer)?;
+                    if count == 0 {
+                        break;
+                    }
+                    digest.update(&buffer[..count]);
+                }
+                output
+                    .artifact_sha256
+                    .push(sceneworks_core::hashing::hex(&digest.finalize()));
+            }
+        }
+    }
+    for output in &mut outputs {
+        if output.artifact_sha256.len() != output.artifact_ids.len() {
+            output.artifact_sha256.clear();
+        }
+    }
+    let receipt = WorkerExecutionReceipt {
+        version: sceneworks_core::execution_receipt::EXECUTION_RECEIPT_VERSION,
+        execution: result
+            .get("workerExecutionReport")
+            .cloned()
+            .unwrap_or_else(|| {
+                serde_json::json!({
+                    "state":"unavailable",
+                    "reason":{
+                        "code":"provider_report_unavailable",
+                        "detail":"completed route did not publish a provider execution report",
+                        "missing_facts":["provider_resolved_execution"]
+                    }
+                })
+            }),
+        outputs,
+        stages: result
+            .get("workerExecutionStages")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(WorkerError::Json)?
+            .unwrap_or_default(),
+        low_res_start: crate::image_jobs::extract_low_res_start_receipt_value(
+            &serde_json::Value::Object(result.clone()),
+        )
+        .or_else(|| {
+            writes
+                .and_then(|w| w.first())
+                .and_then(crate::image_jobs::extract_low_res_start_receipt_value)
+        })
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(WorkerError::Json)?,
+        chained_denoise_passes: crate::image_jobs::extract_chained_denoise_passes_receipt_value(
+            &serde_json::Value::Object(result.clone()),
+        )
+        .or_else(|| {
+            writes
+                .and_then(|w| w.first())
+                .and_then(crate::image_jobs::extract_chained_denoise_passes_receipt_value)
+        })
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(WorkerError::Json)?,
+    };
+    if sceneworks_core::execution_receipt::validate_worker_receipt(&receipt, result).is_err() {
+        return Ok(None);
+    }
+    Ok(serde_json::to_value(receipt).ok())
+}
+
+#[cfg(test)]
+#[test]
+fn unavailable_receipt_keeps_each_completed_output_association() {
+    let result = serde_json::json!({
+        "expectedCount":3,
+        "assetWrites":[
+            {"assetId":"base-a","index":0},
+            {"assetId":"base-b","index":1},
+            {"assetId":"variant-a","index":0}
+        ]
+    });
+    let receipt = unavailable_completed_receipt(result.as_object().unwrap(), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt["execution"]["state"], "unavailable");
+    assert_eq!(
+        receipt["outputs"][0]["artifactIds"],
+        serde_json::json!(["base-a", "variant-a"])
+    );
+    assert_eq!(
+        receipt["outputs"][1]["artifactIds"],
+        serde_json::json!(["base-b"])
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn completed_media_receipt_keeps_the_provider_report_with_its_asset() {
+    let report =
+        serde_json::to_value(gen_core::generator::ExecutionIdentity::provider_default()).unwrap();
+    let result = serde_json::json!({
+        "expectedCount":1,
+        "assetWrites":[{"assetId":"svg","index":0,"workerExecutionReport":report}]
+    });
+    let receipt = unavailable_completed_receipt(result.as_object().unwrap(), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt["outputs"][0]["execution"], report);
+    let answer = serde_json::json!({"answer":"yes","workerExecutionReport":report});
+    let answer_receipt = unavailable_completed_receipt(answer.as_object().unwrap(), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(answer_receipt["execution"], report);
+}
+
+#[cfg(test)]
+#[test]
+fn terminal_media_receipt_hashes_audio_video_vector_and_document_files() {
+    let project = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let names = ["clip.mp4", "track.wav", "vector.svg", "document.json"];
+    for name in names {
+        std::fs::write(project.path().join(name), name.as_bytes()).unwrap();
+    }
+    std::fs::write(outside.path().join("elsewhere.mp4"), b"escape").unwrap();
+    let writes = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            serde_json::json!({
+                "assetId":format!("asset-{index}"), "index":index, "mediaPath":name
+            })
+        })
+        .collect::<Vec<_>>();
+    let result = serde_json::json!({"expectedCount":4,"assetWrites":writes});
+    let receipt = unavailable_completed_receipt(result.as_object().unwrap(), Some(project.path()))
+        .unwrap()
+        .unwrap();
+    for (index, name) in names.iter().enumerate() {
+        assert_eq!(
+            receipt["outputs"][index]["artifactSha256"][0],
+            sceneworks_core::hashing::hex(&Sha256::digest(name.as_bytes()))
+        );
+    }
+    let escaped = serde_json::json!({"expectedCount":1,"assetWrites":[{
+        "assetId":"escape", "index":0, "mediaPath":outside.path().join("elsewhere.mp4")
+    }]});
+    assert!(
+        unavailable_completed_receipt(escaped.as_object().unwrap(), Some(project.path())).is_err()
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn seedvr2_upscale_receipt_binds_window_order_and_final_mp4_bytes() {
+    let project = tempfile::tempdir().unwrap();
+    let bytes = b"final encoded and muxed clip";
+    std::fs::write(project.path().join("upscaled.mp4"), bytes).unwrap();
+    let report =
+        serde_json::to_value(gen_core::generator::ExecutionIdentity::provider_default()).unwrap();
+    let stages = [0, 1]
+        .into_iter()
+        .map(|index| {
+            serde_json::json!({"stage":format!("seedvr2_window_{index}"),"execution":report.clone()})
+        })
+        .collect::<Vec<_>>();
+    let result = serde_json::json!({
+        "expectedCount":1,
+        "generationSet":{"mode":"video_upscale"},
+        "assetWrites":[{"assetId":"upscaled","index":0,"mediaPath":"upscaled.mp4"}],
+        "workerExecutionStages":stages,
+    });
+    let receipt = unavailable_completed_receipt(result.as_object().unwrap(), Some(project.path()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt["stages"], result["workerExecutionStages"]);
+    assert_eq!(receipt["outputs"][0]["artifactIds"][0], "upscaled");
+    assert_eq!(
+        receipt["outputs"][0]["artifactSha256"][0],
+        sceneworks_core::hashing::hex(&Sha256::digest(bytes))
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn detail_receipt_binds_tile_order_and_final_composite_png() {
+    let project = tempfile::tempdir().unwrap();
+    let bytes = b"encoded detail composite";
+    std::fs::write(project.path().join("detail.png"), bytes).unwrap();
+    let report =
+        serde_json::to_value(gen_core::generator::ExecutionIdentity::provider_default()).unwrap();
+    let stages = [0, 1]
+        .into_iter()
+        .map(|index| {
+            serde_json::json!({"stage":format!("detail_tile_{index}"),"execution":report.clone()})
+        })
+        .collect::<Vec<_>>();
+    let result = serde_json::json!({
+        "expectedCount":1,
+        "generationSet":{"mode":"image_detail"},
+        "assetWrites":[{"assetId":"detail","index":0,"mediaPath":"detail.png",
+            "rawAdapterSettings":{"detail":{"tiles":2}}}],
+        "workerExecutionStages":stages,
+    });
+    let receipt = unavailable_completed_receipt(result.as_object().unwrap(), Some(project.path()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt["stages"], result["workerExecutionStages"]);
+    assert_eq!(
+        receipt["outputs"][0]["artifactSha256"][0],
+        sceneworks_core::hashing::hex(&Sha256::digest(bytes))
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn dataset_upscale_receipt_hashes_ordered_derivatives_without_gallery_writes() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(project.path().join("a.png"), b"first dataset png").unwrap();
+    std::fs::write(project.path().join("b.png"), b"second dataset png").unwrap();
+    let result = serde_json::json!({
+        "expectedCount":2,
+        "datasetWrites":[
+            {"assetId":"dataset:d:a","index":0,"mediaPath":"a.png"},
+            {"assetId":"dataset:d:b","index":1,"mediaPath":"b.png"}
+        ],
+        "workerExecutionReport":gen_core::generator::ExecutionIdentity::provider_default(),
+    });
+    let receipt = unavailable_completed_receipt(result.as_object().unwrap(), Some(project.path()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        receipt["outputs"][0]["artifactIds"],
+        serde_json::json!(["dataset:d:a"])
+    );
+    assert_eq!(
+        receipt["outputs"][1]["artifactIds"],
+        serde_json::json!(["dataset:d:b"])
+    );
+    assert_eq!(
+        receipt["outputs"][1]["artifactSha256"][0],
+        sceneworks_core::hashing::hex(&Sha256::digest(b"second dataset png"))
+    );
+    let mut missing = result;
+    missing["datasetWrites"][1]["mediaPath"] = serde_json::json!("missing.png");
+    assert!(
+        unavailable_completed_receipt(missing.as_object().unwrap(), Some(project.path())).is_err()
+    );
 }
 
 pub(crate) fn progress_payload(
@@ -709,6 +1303,7 @@ pub(crate) fn progress_payload(
         backend: Some("cpu".to_owned()),
         // Stamped by update_job before posting (sc-4172).
         worker_id: None,
+        memory_warning: None,
         extra: BTreeMap::new(),
     }
 }
@@ -725,6 +1320,55 @@ pub(crate) fn progress_payload_for_backend(
     let mut payload = progress_payload(status, stage, progress, message, None, result, None);
     payload.backend = Some(backend.to_owned());
     payload
+}
+
+/// Report a below-minimum [`sceneworks_core::admission::MemoryWarning`] to the API so it persists
+/// on the job record outside `payload` and broadcasts to UI job cards (`SW-7417`, `E5`).
+pub(crate) async fn report_memory_warning(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    warning: &sceneworks_core::admission::MemoryWarning,
+) {
+    let backend = crate::portable_runtime_backend(settings);
+    let mut payload = progress_payload_for_backend(
+        JobStatus::Running,
+        ProgressStage::Preparing,
+        0.0,
+        "Checking memory requirements",
+        None,
+        backend,
+    );
+    payload.memory_warning = Some(warning.clone());
+    if let Err(error) = update_job(api, job_id, payload).await {
+        tracing::warn!(
+            event = "memory_warning_report_failed",
+            job_id,
+            phase = warning.phase.as_key(),
+            error = %error,
+            "failed to report below-minimum memory warning to API"
+        );
+    }
+}
+
+/// Non-blocking spawn helper for reporting a `Run`-phase [`sceneworks_core::admission::MemoryWarning`]
+/// from inside a synchronous generator-cache closure (`SW-7419`, `E5`).
+///
+/// Captures and scopes the caller's [`crate::load_progress::Context`] so active attempt
+/// credentials (`attemptId` / `attemptToken`) and load-progress state propagate into the spawned
+/// progress request instead of being rejected with `attempt_credentials_required`.
+#[cfg_attr(not(native_lane), allow(dead_code))]
+pub(crate) fn spawn_report_memory_warning(
+    runtime: &tokio::runtime::Handle,
+    api: ApiClient,
+    settings: Settings,
+    job_id: String,
+    warning: sceneworks_core::admission::MemoryWarning,
+) {
+    let context = crate::load_progress::Context::capture();
+    runtime.spawn(context.scope(async move {
+        report_memory_warning(&api, &settings, &job_id, &warning).await;
+    }));
 }
 
 pub(crate) fn number_from_f64(value: f64) -> ContractNumber {
@@ -815,5 +1459,372 @@ mod shutdown_flag_tests {
             assert!(engine_cancel.is_cancelled());
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn heartbeat_until_resolved_rejects_partial_ok_after_oom_cancel_before_heartbeat_tick() {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        use std::sync::Arc;
+
+        use sceneworks_core::memory_guard::{MemoryPressureLevel, MemoryProbe, MemorySample};
+
+        struct FlipProbe {
+            pressure: AtomicU8,
+            footprint_bytes: u64,
+        }
+        impl MemoryProbe for FlipProbe {
+            fn sample(&self) -> MemorySample {
+                let pressure = match self.pressure.load(Ordering::SeqCst) {
+                    2 => MemoryPressureLevel::Critical,
+                    1 => MemoryPressureLevel::Warning,
+                    _ => MemoryPressureLevel::Normal,
+                };
+                MemorySample {
+                    pressure,
+                    footprint_bytes: self.footprint_bytes,
+                }
+            }
+        }
+
+        let gib = 1_u64 << 30;
+        let (base_url, posts) = crate::tests::spawn_no_user_cancel_capture_stub().await;
+        let mut settings = crate::tests::test_settings(base_url, None);
+        // Very long heartbeat interval so the blocking task observes the guard's direct CancelFlag
+        // trip and returns `Ok(partial)` BEFORE the next heartbeat tick sets local `canceled`.
+        settings.heartbeat_seconds = 15;
+        let api = ApiClient::new(&settings);
+
+        let probe = Arc::new(FlipProbe {
+            pressure: AtomicU8::new(0),
+            footprint_bytes: 72 * gib,
+        });
+        let session = crate::memory_guard::MlxMemoryGuardSession::start(
+            "job-hb-oom",
+            "mlx-worker-1",
+            crate::memory_guard::JobMemoryContext {
+                minimum_bytes: Some(60 * gib),
+                budget_bytes: Some(48 * gib),
+            },
+            Arc::clone(&probe) as Arc<dyn MemoryProbe>,
+            Duration::from_millis(5),
+            None,
+        );
+        let handle = session.handle();
+
+        let probe_for_flip = Arc::clone(&probe);
+        let settings_first = settings.clone();
+        let outcome = crate::memory_guard::with_active_memory_guard(Some(handle), async move {
+            let cancel = gen_core::CancelFlag::new();
+            let task_cancel = cancel.clone();
+            let task = tokio::task::spawn_blocking(move || -> WorkerResult<&'static str> {
+                // Trigger critical pressure after a short beat so the memory guard trips `cancel`
+                // directly, then return `Ok("partial")` immediately before any heartbeat tick.
+                std::thread::sleep(Duration::from_millis(10));
+                probe_for_flip.pressure.store(2, Ordering::SeqCst);
+                for _ in 0..100 {
+                    if task_cancel.is_cancelled() {
+                        return Ok("partial");
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Ok("completed_without_cancel")
+            });
+            run_blocking_with_heartbeat(
+                &api,
+                &settings_first,
+                "job-hb-oom",
+                Some(cancel),
+                "Canceled.",
+                "oom partial test",
+                no_cancel_ack(),
+                task,
+            )
+            .await
+        })
+        .await;
+
+        let err = outcome.expect_err("Ok(partial) after OOM cancel must fail, not succeed");
+        assert!(
+            matches!(err, WorkerError::OutOfMemory(ref oom) if oom.peak_footprint_bytes == 72 * gib),
+            "expected intercepted WorkerError::OutOfMemory, got: {err:?}"
+        );
+        assert!(
+            posts.lock().expect("posts lock").iter().all(|body| body
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                != Some("canceled")),
+            "OOM cancel interception must not post JobStatus::Canceled"
+        );
+        let (oom, intercepted) = session.finish();
+        assert!(oom.is_some());
+        assert!(intercepted);
+
+        // Companion check: `run_blocking_with_heartbeat_keeping_ok` still preserves `Ok` when
+        // `keep_ok_after_cancel` is true.
+        let session_keep = crate::memory_guard::MlxMemoryGuardSession::start(
+            "job-hb-keep",
+            "mlx-worker-1",
+            crate::memory_guard::JobMemoryContext::default(),
+            Arc::new(FlipProbe {
+                pressure: AtomicU8::new(2),
+                footprint_bytes: 72 * gib,
+            }),
+            Duration::from_millis(5),
+            None,
+        );
+        let handle_keep = session_keep.handle();
+        for _ in 0..40 {
+            if handle_keep.is_oom_triggered() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let api_keep = ApiClient::new(&settings);
+        let keep_res =
+            crate::memory_guard::with_active_memory_guard(Some(handle_keep), async move {
+                let cancel = gen_core::CancelFlag::new();
+                let task = tokio::task::spawn_blocking(move || Ok::<_, WorkerError>("finished"));
+                run_blocking_with_heartbeat_keeping_ok(
+                    &api_keep,
+                    &settings,
+                    "job-hb-keep",
+                    Some(cancel),
+                    "Canceled.",
+                    "oom keep-ok test",
+                    no_cancel_ack(),
+                    task,
+                )
+                .await
+            })
+            .await;
+        assert_eq!(keep_res.expect("keep_ok preserves Ok"), "finished");
+        let _ = session_keep.finish();
+    }
+
+    #[tokio::test]
+    async fn spawn_report_memory_warning_propagates_active_attempt_credentials() {
+        use axum::{
+            extract::{Path, State},
+            http::StatusCode,
+            response::IntoResponse,
+            routing::post,
+            Json, Router,
+        };
+        use sceneworks_core::admission::{
+            BudgetDomain, EvidenceBasis, MemoryWarning, MemoryWarningPhase,
+        };
+        use sceneworks_core::attempt_staging::{
+            ATTEMPT_ID_KEY, ATTEMPT_TOKEN_KEY, FINALIZATION_KEY_KEY,
+        };
+        use sceneworks_core::contracts::{ProgressRequest, WorkerCapability};
+        use sceneworks_core::jobs_store::{
+            AttemptProgressBinding, CreateJob, JobsStore, ProgressUpdate, RegisterWorker,
+        };
+        use std::sync::{Arc, Mutex};
+        use tokio::sync::Notify;
+
+        #[derive(Clone)]
+        struct WarningApiState {
+            store: Arc<JobsStore>,
+            posts: Arc<Mutex<Vec<(StatusCode, serde_json::Value)>>>,
+            changed: Arc<Notify>,
+        }
+
+        async fn claimed_progress(
+            State(state): State<WarningApiState>,
+            Path(job_id): Path<String>,
+            Json(body): Json<serde_json::Value>,
+        ) -> impl IntoResponse {
+            let parsed: ProgressRequest =
+                serde_json::from_value(body.clone()).expect("valid progress request");
+            let attempt_id = parsed.extra.get(ATTEMPT_ID_KEY).and_then(Value::as_str);
+            let attempt_token = parsed.extra.get(ATTEMPT_TOKEN_KEY).and_then(Value::as_str);
+            let finalization_key = parsed
+                .extra
+                .get(FINALIZATION_KEY_KEY)
+                .and_then(Value::as_str);
+            let binding = AttemptProgressBinding {
+                attempt_id,
+                attempt_token,
+                finalization_key,
+            };
+            let update = ProgressUpdate {
+                status: parsed.status,
+                stage: parsed.stage,
+                progress: parsed.progress.as_f64().unwrap_or(0.0),
+                message: parsed.message,
+                error: parsed.error,
+                result: parsed.result,
+                eta_seconds: parsed.eta_seconds.as_ref().and_then(|n| n.as_f64()),
+                peak_gpu_memory_pct: parsed.peak_gpu_memory_pct.as_ref().and_then(|n| n.as_f64()),
+                peak_gpu_load_pct: parsed.peak_gpu_load_pct.as_ref().and_then(|n| n.as_f64()),
+                backend: parsed.backend,
+                worker_id: parsed.worker_id,
+            };
+            let response = match state
+                .store
+                .update_job_progress_for_attempt_with_memory_warning(
+                    &job_id,
+                    update,
+                    Some(&binding),
+                    None,
+                    None,
+                    parsed.memory_warning.as_ref(),
+                ) {
+                Ok(outcome) => (
+                    StatusCode::OK,
+                    Json(serde_json::to_value(&outcome.job).unwrap()),
+                ),
+                Err(error) => (
+                    StatusCode::CONFLICT,
+                    Json(serde_json::json!({ "error": error.to_string() })),
+                ),
+            };
+            state.posts.lock().unwrap().push((response.0, body));
+            state.changed.notify_waiters();
+            response
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let store = Arc::new(JobsStore::new(temp.path().join("jobs.sqlite")));
+        store.initialize().unwrap();
+        store
+            .register_worker(RegisterWorker {
+                worker_id: "worker-warning-test".into(),
+                gpu_id: "cpu".into(),
+                gpu_name: None,
+                capabilities: vec![WorkerCapability::ModelImport],
+                loaded_models: vec![],
+                utilization: None,
+            })
+            .unwrap();
+        let created = store
+            .create_job(CreateJob {
+                job_type: JobType::ModelImport,
+                project_id: None,
+                project_name: None,
+                payload: serde_json::json!({ "modelId": "z_image" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                requested_gpu: "auto".into(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: None,
+            })
+            .unwrap();
+        let claimed = store
+            .claim_next_job("worker-warning-test")
+            .unwrap()
+            .expect("worker claims queued job");
+        assert_eq!(claimed.id, created.id);
+        let attempt_claim = store
+            .active_attempt_claim(&claimed.id, "worker-warning-test")
+            .unwrap()
+            .expect("claimed job must hold attemptId and attemptToken");
+
+        let state = WarningApiState {
+            store: store.clone(),
+            posts: Arc::new(Mutex::new(Vec::new())),
+            changed: Arc::new(Notify::new()),
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = Router::new()
+            .route("/api/v1/jobs/:job_id/progress", post(claimed_progress))
+            .with_state(state.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let mut settings = crate::tests::test_settings("http://unused".to_owned(), None);
+        settings.api_url = format!("http://{addr}");
+        settings.worker_id = "worker-warning-test".to_owned();
+        let api = ApiClient::new(&settings);
+        let job_id = claimed.id.clone();
+        let warning = MemoryWarning::below_minimum(
+            Some("z_image".to_owned()),
+            Some("q4".to_owned()),
+            Some("mlx".to_owned()),
+            BudgetDomain::UnifiedMemory,
+            12 * (1_u64 << 30),
+            EvidenceBasis::Measured,
+            8 * (1_u64 << 30),
+            MemoryWarningPhase::Run,
+        );
+
+        let attempt_ctx = crate::generation_lane::staging::AttemptContext::from_claim(
+            Some(attempt_claim.attempt_id.clone()),
+            Some(attempt_claim.attempt_token.clone()),
+        );
+        let runtime = tokio::runtime::Handle::current();
+        with_active_attempt(Some(attempt_ctx), async {
+            let api_for_blocking = api.clone();
+            let settings_for_blocking = settings.clone();
+            let job_id_for_blocking = job_id.clone();
+            let warning_for_blocking = warning.clone();
+            // Simulate a synchronous generator-cache closure running on a blocking thread with
+            // `load_progress::spawn_blocking` (which propagates `load_progress::Context`).
+            crate::load_progress::spawn_blocking(move || {
+                spawn_report_memory_warning(
+                    &runtime,
+                    api_for_blocking,
+                    settings_for_blocking,
+                    job_id_for_blocking,
+                    warning_for_blocking,
+                );
+            })
+            .await
+            .expect("blocking closure completed");
+
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let notified = state.changed.notified();
+                    if !state.posts.lock().unwrap().is_empty() {
+                        break;
+                    }
+                    notified.await;
+                }
+            })
+            .await
+            .expect("warning progress post observed");
+        })
+        .await;
+
+        {
+            let posts = state.posts.lock().unwrap();
+            assert_eq!(posts.len(), 1);
+            assert_eq!(
+                posts[0].0,
+                StatusCode::OK,
+                "token-bound claimed job must accept Run-phase warning update: {:?}",
+                posts[0].1
+            );
+            assert_eq!(
+                posts[0].1.get(ATTEMPT_ID_KEY).and_then(Value::as_str),
+                Some(attempt_claim.attempt_id.as_str())
+            );
+            assert_eq!(
+                posts[0].1.get(ATTEMPT_TOKEN_KEY).and_then(Value::as_str),
+                Some(attempt_claim.attempt_token.as_str())
+            );
+            assert_eq!(
+                posts[0]
+                    .1
+                    .pointer("/memoryWarning/phase")
+                    .and_then(Value::as_str),
+                Some("run")
+            );
+        }
+
+        let persisted = store.get_job(&job_id).expect("persisted job");
+        let saved_warning = persisted
+            .memory_warning
+            .expect("Run-phase memory_warning must be persisted on claimed job");
+        assert_eq!(saved_warning.phase, MemoryWarningPhase::Run);
+        assert_eq!(saved_warning.minimum_bytes, 12 * (1_u64 << 30));
+        assert_eq!(saved_warning.budget_bytes, 8 * (1_u64 << 30));
+
+        server.abort();
     }
 }

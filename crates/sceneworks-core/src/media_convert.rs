@@ -197,6 +197,15 @@ pub fn image_dimensions(path: &Path) -> Option<(u32, u32)> {
     ))
 }
 
+/// Dimensions of an editable raster, including legacy formats without a supported header reader.
+pub fn raster_dimensions(path: &Path) -> Option<(u32, u32)> {
+    image_dimensions(path).or_else(|| {
+        crate::image_decode::decode_image_any(path)
+            .ok()
+            .map(|image| (image.width(), image.height()))
+    })
+}
+
 /// SHA-256 of a file's raw bytes, lowercase hex (sc-6531). The stable content identity of a
 /// stored dataset image: the exact-duplicate key for Tier-0 and the cache key that
 /// invalidates a Tier-1 embedding exactly when the image bytes change (epic 6529 §6.3).

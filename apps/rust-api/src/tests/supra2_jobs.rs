@@ -78,16 +78,33 @@ async fn supra2_accepts_the_published_controls_and_refuses_the_rest_before_enque
         "/api/v1/image/jobs",
         job(json!({
             "width": 256, "height": 256, "count": 8, "seed": 7,
-            "advanced": { "steps": 100_000, "guidanceScale": 1.0 }
+            "advanced": { "steps": 2_048, "guidanceScale": 1.0 }
         })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{full}");
     assert_eq!(full["payload"]["count"], 8, "{full}");
     assert_eq!(full["payload"]["seed"], 7, "{full}");
-    // The declared ceiling (gen-core's sanity cap) is accepted as-is, never clamped to 80.
-    assert_eq!(full["payload"]["advanced"]["steps"], 100_000, "{full}");
+    // Whole-job work ceiling (8 * 2_048 = 16_384 outer steps) is accepted as-is, never clamped to 80.
+    assert_eq!(full["payload"]["advanced"]["steps"], 2_048, "{full}");
     assert_eq!(full["payload"]["advanced"]["guidanceScale"], 1.0, "{full}");
+
+    // Above WholeJobWorkLimits::v1 (8 * 100_000 > 16_384) fails closed with typed work refusal.
+    let (status, over_work) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/jobs",
+        job(json!({
+            "width": 256, "height": 256, "count": 8, "seed": 7,
+            "advanced": { "steps": 100_000, "guidanceScale": 1.0 }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{over_work}");
+    assert_eq!(
+        over_work["code"], "whole_job_executed_steps_exceeded",
+        "{over_work}"
+    );
 
     for (extra, needle) in [
         (json!({ "width": 512, "height": 512 }), "256"),
@@ -117,8 +134,8 @@ async fn supra2_accepts_the_published_controls_and_refuses_the_rest_before_enque
         assert_eq!(status, StatusCode::BAD_REQUEST, "{extra}: {body}");
         assert!(body.to_string().contains(needle), "{extra}: {body}");
     }
-    // Retry/duplicate skip the typed route's blanket 1..=8 check, so the Supra2 boundary itself
-    // refuses a count the worker would otherwise clamp to 8 and silently under-render.
+    // Replay validates the merged request through the shared admission rules, so an oversized
+    // count is refused before the worker could clamp it to 8 and silently under-render.
     let duplicate = format!("/api/v1/jobs/{}/duplicate", full["id"].as_str().unwrap());
     let (status, body) = request(
         app.clone(),
@@ -128,7 +145,18 @@ async fn supra2_accepts_the_published_controls_and_refuses_the_rest_before_enque
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(body.to_string().contains("exceeds the 8 images"), "{body}");
+    assert_eq!(body["code"], "invalid_generation_option", "{body}");
+    assert_eq!(body["field"], "count", "{body}");
+    assert_eq!(
+        body["context"],
+        json!({
+            "kind": "image",
+            "model": "supra2_img",
+            "mode": "text_to_image",
+            "field": "count",
+        }),
+        "{body}"
+    );
     let (_, jobs) = request(app.clone(), "GET", "/api/v1/jobs", Value::Null).await;
     assert_eq!(
         jobs.as_array().unwrap().len(),

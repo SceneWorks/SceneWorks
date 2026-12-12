@@ -9,8 +9,8 @@ the SceneWorks API and runs generation on a native, platform-specific engine:
 - **Windows** runs on the native **candle / CUDA** engine (NVIDIA only).
 - **Linux** runs on the native **candle / CUDA** engine (NVIDIA x86_64 only).
 
-There is **no Python virtual environment** on any platform — the generation engine
-is linked into the app, so first run starts straight on the native engine.
+There is **no Python virtual environment**. Windows and Linux include a portable
+API so the workspace can open without NVIDIA libraries when GPU setup fails.
 
 > **Looking to run SceneWorks as a server instead?** See
 > [Desktop vs. server](#desktop-vs-server) below and the root
@@ -26,6 +26,7 @@ is linked into the app, so first run starts straight on the native engine.
 - [Where your files live](#where-your-files-live)
 - [Keeping models on an external drive](#keeping-models-on-an-external-drive)
 - [GPU memory tuning (macOS)](#gpu-memory-tuning-macos)
+- [DLSS 5 in the Image Editor (Windows, experimental)](#dlss-5-in-the-image-editor-windows-experimental)
 - [Supported features & known limitations](#supported-features--known-limitations)
 - [Desktop vs. server](#desktop-vs-server)
 - [Troubleshooting](#troubleshooting)
@@ -43,8 +44,8 @@ tracked separately in Shortcut epic 10386.
 | Requirement | Detail |
 | --- | --- |
 | OS | Windows 10 or 11 (64-bit) |
-| GPU | NVIDIA, CUDA-capable |
-| Driver | **576.02 or newer** (checked at first run; older drivers are blocked with a clear message) |
+| GPU for generation | NVIDIA, CUDA-capable |
+| Driver for generation | **576.02 or newer** |
 | VRAM | Per model class — see [VRAM by model](#vram-by-model). 12 GB runs most images; video and the larger image models want 24 GB+ |
 | Disk | ~3 GB for the bundled GPU runtime downloaded on first run, plus model weights (tens of GB depending on what you pull) |
 
@@ -59,7 +60,7 @@ older PTX, so recent NVIDIA architectures work with a current driver.
 | Supported distro baseline | **Ubuntu 22.04 LTS or Ubuntu 24.04 LTS** |
 | Best-effort distros | Fedora and Arch Linux (not release-gated; package names and WebKitGTK integration may differ) |
 | Webview | **WebKitGTK 4.1** (`libwebkit2gtk-4.1-0` on Ubuntu) with GTK 3 |
-| GPU | **NVIDIA/CUDA only** for v1; Ampere (sm_80) through Blackwell (sm_120) |
+| GPU for generation | **NVIDIA/CUDA only** for v1, Ampere (sm_80) through Blackwell (sm_120) |
 | CUDA build baseline | `CUDA_COMPUTE_CAP=80`; packaged kernels provide the forward-compatible coverage used through Blackwell. Turing (sm_75) is not built or validated |
 | Driver | **575.51.03 or newer** (checked before the first-run download) |
 | Host packages | WebKitGTK 4.1, GTK 3, GStreamer libav, and **FFmpeg** (required for generated-video finalization) |
@@ -94,7 +95,7 @@ catalog (`config/manifests/builtin.models.jsonc`, `limits.minMemoryGb`). As a
 rough guide:
 
 - **Images** range from lightweight SDXL-class models up to ~30–60 GB for the
-  largest models (e.g. Lens, SenseNova U1 — the latter wants 96 GB+ unified
+  largest models (SenseNova U1 wants 96 GB+ unified
   memory on Apple Silicon).
 - **Video** (LTX-2.3, Wan 2.2) is the most demanding path; budget 24 GB+ VRAM on
   Windows and 96 GB+ unified memory on Mac for comfortable headroom.
@@ -216,52 +217,34 @@ dpkg-deb -f target/release/bundle/deb/*.deb Depends
 
 ## First run
 
-On first launch a setup screen reports progress. What happens differs by platform.
+On first launch, choose your workspace paths. SceneWorks checks the GPU and
+prepares the generation worker before opening the workspace. If GPU setup fails,
+SceneWorks opens the workspace with local CPU tools and shows the reason GPU
+features are unavailable.
 
-### Windows (first run only)
+### Windows
 
-1. **GPU preflight.** SceneWorks probes `nvidia-smi` for an NVIDIA GPU and driver
-   version. With no GPU, or a driver below 576.02, setup stops here with a clear
-   message — nothing is downloaded.
-2. **GPU runtime download (~2.7 GB, once).** SceneWorks downloads the CUDA 12.9
-   runtime, cuDNN, and the ONNX Runtime GPU provider into
-   `%APPDATA%\SceneWorks\gpu-runtime`. Progress is shown per component. This is
-   cached and version-marked, so later launches skip it. Time depends on your
-   connection (typically a few minutes on a fast link).
-3. **Engine starts.** The API starts and the candle/CUDA worker registers.
+For generation, SceneWorks checks for a supported NVIDIA GPU and driver 576.02 or
+newer. On the first successful check, it downloads the CUDA 12.9 runtime, cuDNN,
+and ONNX Runtime GPU provider (~2.7 GB) to `%APPDATA%\SceneWorks\gpu-runtime`.
+Later launches reuse a complete, version-matched installation.
 
-> **No internet on the target machine?** The GPU runtime can be pre-staged so first
-> run completes fully offline — copy an already-provisioned machine's
-> `%APPDATA%\SceneWorks\gpu-runtime` folder across, or stage the redist and point
-> `SCENEWORKS_GPU_RUNTIME_DIR` at it. See
-> [Offline / air-gapped install](docs/offline-install.md). (Model weights are a
-> separate download — that guide covers seeding them too.)
+### Linux
 
-### Linux (first run only)
+For generation, SceneWorks checks for a supported NVIDIA GPU and driver 575.51.03
+or newer. The first successful check downloads the pinned Linux CUDA 12.9, cuDNN
+9, cuFFT, nvJitLink, NVRTC and ONNX Runtime GPU files (~1.9 GB) to
+`$XDG_DATA_HOME/SceneWorks/gpu-runtime` (default
+`~/.local/share/SceneWorks/gpu-runtime`). Later launches reuse a complete installation.
 
-1. **GPU preflight.** SceneWorks checks `nvidia-smi` for an NVIDIA GPU and a
-   575.51.03-or-newer driver. A missing command, non-NVIDIA device, unverifiable
-   driver, or older driver stops startup with an actionable message explaining
-   that Linux v1 has no AMD/ROCm or CPU-only fallback. It does not download the
-   runtime, launch a CPU generation path, or start a retrying worker.
-2. **GPU runtime download (~1.9 GB, once).** Pinned, SHA-256-verified Linux
-   x86_64 wheels provide CUDA 12.9, cuDNN 9, cuFFT, nvJitLink, NVRTC, and
-   ONNX Runtime GPU under `$XDG_DATA_HOME/SceneWorks/gpu-runtime` (default
-   `~/.local/share/SceneWorks/gpu-runtime`).
-3. **Engine starts.** The runtime marker and full shared-library sentinel set
-   are rechecked on relaunch; complete installs skip the network and start the
-   candle worker.
+To enable GPU generation on a disconnected Windows or Linux machine, pre-stage
+the runtime for that platform. See [Offline / air-gapped install](docs/offline-install.md).
 
-For an offline Linux machine, copy a provisioned Linux `gpu-runtime` directory
-or point `SCENEWORKS_GPU_RUNTIME_DIR` at one before launching. See
-[Offline / air-gapped install](docs/offline-install.md).
+### macOS
 
-### macOS (first run)
+SceneWorks checks Metal before starting the included MLX worker.
 
-There is no runtime download. The MLX engine is linked into the app, so it starts
-the API and the MLX worker straight away — typically seconds.
-
-### Both platforms
+### All platforms
 
 - The first-run splash lets you pick where your **data**, **config**, and
   **model cache** live (or accept the defaults below).
@@ -416,6 +399,32 @@ starting point is ~85–90% of total unified memory:
 
 ---
 
+## DLSS 5 in the Image Editor (Windows, experimental)
+
+The Image Editor can run NVIDIA's DLSS 5 Neural Rendering over a picture. It adds
+light, material and skin detail, and the result is a new layer.
+
+SceneWorks does not include or download the tool. Put these three files in one
+folder of your own:
+
+- `video2dlssnr.exe` and `nvngx.dll_dlssnr.dll`, from the video2dlssnr project
+- `nvngx_dlssnr.dll`, an unmodified copy signed by NVIDIA
+
+You also need an RTX 50-series or RTX PRO Blackwell card and NVIDIA driver 616.56 or
+newer.
+
+1. Open **Settings → Device → DLSS 5**, click **Choose…** and pick the folder.
+2. Click **Check**. It starts the tool on each supported card and says what is wrong
+   if it can't run.
+3. Restart the inference worker when asked.
+4. In the Image Editor, open the **DLSS 5** tool, pick a style and click **Apply
+   DLSS 5**.
+
+Pictures must be at least 256 pixels on each side. The folder can be chosen only in
+the desktop app. Browsers on your network can use the tool but can't change it.
+
+---
+
 ## Supported features & known limitations
 
 SceneWorks advertises capabilities per device, so the UI only offers what the
@@ -435,6 +444,7 @@ capability set.
 | Person-track **segmentation** (replace masks) | ✅ (MLX SAM3, SAM2 opt-in) | ✅ (candle SAM3) |
 | Image / video upscale | ✅ | ✅ |
 | Standalone **image segmentation** (`image_segment`) | ✅ | ⏳ not yet ported off-Mac |
+| DLSS 5 in the Image Editor (your own tool) | — | Windows with an RTX 50-series or RTX PRO Blackwell card |
 | LoRA training (image & video) | ✅ | ✅ (see Training Quickstart) |
 
 Notes:
@@ -507,9 +517,9 @@ in-app on the **Logs** screen.
 
 ### Common issues
 
-**Windows: "SceneWorks on Windows requires an NVIDIA (CUDA) GPU."**
-No NVIDIA GPU was detected. SceneWorks generation is CUDA-only on Windows — there
-is no CPU or AMD fallback. A supported NVIDIA GPU is required.
+**Windows: "GPU features on Windows require an NVIDIA (CUDA) GPU."**
+No supported NVIDIA GPU was detected. The local workspace remains available.
+Generation on Windows requires a supported NVIDIA GPU.
 
 **Windows: "requires NVIDIA driver 576.02 or newer."**
 Your driver is below the floor for the bundled CUDA 12.9 runtime. Update your
@@ -517,7 +527,7 @@ NVIDIA driver from the GeForce/Studio app or nvidia.com, then relaunch.
 
 **Windows: "GPU runtime setup failed."**
 The first-run CUDA runtime download did not complete (network/disk). Check your
-connection and free space, then retry from the setup screen. The download resumes
+connection and free space, then restart SceneWorks. The download resumes
 into `%APPDATA%\SceneWorks\gpu-runtime`. On a machine with no internet access, pre-stage
 the runtime instead — see [Offline / air-gapped install](docs/offline-install.md).
 
@@ -536,7 +546,7 @@ package, so install or update the driver and reboot instead. Offline machines ca
 copy a provisioned Linux runtime as described in
 [Offline / air-gapped install](docs/offline-install.md).
 
-**Linux: "requires an NVIDIA (CUDA) GPU."**
+**Linux: "GPU features on Linux require an NVIDIA (CUDA) GPU."**
 Linux v1 supports NVIDIA GPUs from Ampere through Blackwell with driver
 575.51.03 or newer. If `nvidia-smi` is missing or does not list the GPU, install
 or update the NVIDIA driver and restart SceneWorks. AMD/ROCm (epic 10386),

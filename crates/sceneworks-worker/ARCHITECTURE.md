@@ -55,7 +55,7 @@ Routing is by **capability advertisement**, not by queue or static config:
    `sceneworks_core::jobs_store::NON_GPU_JOB_TYPES` by the documentation drift test.
 
    <!-- non-gpu-job-types:start -->
-   `model_download`, `model_import`, `model_convert`, `lora_import`, `lora_download`, `dataset_parquet_import`
+   `model_download`, `model_import`, `model_convert`, `lora_import`, `lora_download`, `dataset_parquet_import`, `image_ai_analysis`, `ref_mod_import`
    <!-- non-gpu-job-types:end -->
 5. Route decisions are logged (`RouteDecision`:
    `deferred_to_mlx | claimed_by_mlx | claimed_by_candle | claimed_by_gpu | explicit_gpu`).
@@ -85,6 +85,7 @@ conditional/partial.
 | `image_generate` | ⚠️ MLX / candle, eligible models and modes only | `run_utility_job` → `run_image_generate_job`; `job_is_mlx_eligible`; `image_job_is_candle_eligible` |
 | `image_edit` | ⚠️ MLX / candle, eligible edit models only | `run_utility_job` → `run_image_generate_job`; `job_is_mlx_eligible`; `image_job_is_candle_eligible` |
 | `image_vqa` | ⚠️ MLX / candle, SenseNova-U1 only | `run_utility_job` → `run_vqa_job`; `understanding_job_is_mlx_eligible` |
+| `image_ai_analysis` | ✅ API-local CPU utility, scores decoded pixels with the installed ONNX detector and generates diagnostic images | `register_worker`, `run_utility_job` → `image_ai_analysis::run_job` |
 | `image_interleave` | ⚠️ MLX / candle, SenseNova-U1 only | `run_utility_job` → `run_interleave_job`; `understanding_job_is_mlx_eligible` |
 | `vector_generate` | ✅ CPU utility, fixture-backed `image_to_svg` only | `run_utility_job` → `run_image_to_svg_job`; `vector_jobs::run_image_to_svg_job` |
 | `video_generate` | ⚠️ MLX / candle, eligible models and modes only | `run_utility_job` → `run_video_generate_job`; `video_job_is_mlx_eligible`; `video_job_is_candle_eligible` |
@@ -100,6 +101,7 @@ conditional/partial.
 | `image_detail` | ✅ MLX + Candle, SDXL/RealVisXL detail models only | `run_utility_job` → `run_image_detail_job`; native route predicates; GPU capabilities |
 | `image_segment` | ✅ MLX + Candle SAM3 box segmentation | `run_utility_job` → `run_image_segment_job`; native route predicates; GPU capabilities |
 | `image_depth` | ✅ MLX + Candle Iris-3B depth (raw `.npy` + preview asset) | `run_utility_job` → `depth_jobs::run_image_depth_job`; GPU capabilities |
+| `image_dlss5` | ⚠️ Windows Candle workers on an RTX 50-series (Blackwell) card, only when the desktop app passes a checked tool folder; runs the user's own `video2dlssnr` as a child process (SW-F396) | `run_utility_job` → `dlss5_jobs::run_image_dlss5_job`; `Dlss5Tool::for_gpu`; GPU capabilities |
 | `video_upscale` | ⚠️ MLX on Mac / candle off-Mac, SeedVR2 only | `run_utility_job` → `run_video_upscale_job`; `video_upscale_job_is_mlx_eligible`; `video_upscale_job_is_candle_eligible` |
 | `frame_extract` | ✅ CPU utility (FFmpeg) | `run_utility_job` → `run_frame_extract_job`; `cpu_gpu` |
 | `timeline_export` | ✅ CPU utility (FFmpeg MP4) | `run_utility_job` → `run_timeline_export_job`; `cpu_gpu` |
@@ -107,6 +109,7 @@ conditional/partial.
 | `model_import` | ✅ CPU utility | `run_utility_job` → `run_model_import_job`; `cpu_gpu` |
 | `model_convert` | ✅ CPU utility | `run_utility_job` → `run_model_convert_job`; `cpu_gpu` |
 | `lora_import` | ✅ CPU utility | `run_utility_job` → `run_lora_import_job`; `cpu_gpu` |
+| `ref_mod_import` | ✅ CPU utility: download explicit Hugging Face RefMod files or a URL through the shared LoRA/model downloader, validate each with the inference RefMod reader and publish it atomically into the job's global or project RefMod library; the API registrar catalogs them (SW-6058). No model loads. | `run_utility_job` → `run_ref_mod_import_job`; `cpu_gpu`; `mac_rust_supported`; `candle_supported` |
 | `lora_download` | ✅ CPU utility | `run_utility_job` → `run_lora_download_job`; `cpu_gpu` |
 | `lora_train` | ⚠️ MLX / candle, native trainable families only | `run_utility_job` → `run_lora_train_job`; `training_job_is_mlx_eligible`; `training_job_is_candle_eligible` |
 | `control_training` | ⚠️ candle ControlNet trainer only | `run_utility_job` → `run_control_training_job`; `required_capability`; `is_real_training_job`; `training_job_is_candle_eligible` |
@@ -117,7 +120,10 @@ conditional/partial.
 | `dataset_upscale` | ✅ MLX/CoreML on Mac / candle/CUDA off-Mac | `run_utility_job` → `run_dataset_upscale_job`; `mlx_gpu`; `with_candle_capabilities` |
 | `dataset_face_analysis` | ✅ MLX face stack on Mac / candle face stack off-Mac | `run_utility_job` → `run_dataset_face_analysis_job`; `mlx_gpu`; `with_candle_capabilities` |
 | `dataset_subject_mask` | ✅ MLX SAM3 on Mac / Candle SAM3 off-Mac (person masks for training) | `run_utility_job` → `run_dataset_subject_mask_job`; routes by the `image_segment` capability (no capability of its own) |
+| `dataset_batch_describe` | ✅ Vision Captioner (Qwen3-VL) on the native TextLlm provider, or JoyCaption on the `training_caption` captioner (SW-7083), MLX on Mac / Candle off-Mac (prompt-batch descriptions of a training dataset, SW-7082) | `run_utility_job` → `run_dataset_batch_describe_job`; routes by the capability of its `model` (`prompt_refine` for the Vision Captioner, `training_caption` for JoyCaption; no capability of its own) |
 | `face_likeness_compare` | ✅ MLX face stack on Mac / candle face stack off-Mac | `run_utility_job` → `run_face_likeness_compare_job`; `mlx_gpu`; `with_candle_capabilities` |
+| `ref_mod_create` | ✅ MLX on Mac / Candle off-Mac: the inference `minimax_h3_refmod` VAE-only extractor (H3 VAE encode from MiniMax-H3 or MiniMax-H3-Image, no DiT/text encoder) after a VAE + encode working-set memory admission (SW-6056) | `run_utility_job` → `run_ref_mod_create_job` (`refmod_engine`); `registry_capabilities` (advertised with the `minimax_h3` video provider); `mac_rust_supported`; `candle_supported` |
+| `ref_mod_batch_create` | ✅ the `ref_mod_create` extraction once per training dataset (SW-6061): per-item records in the job's result items (each registered by the API as it finishes), items an earlier attempt finished with an unchanged fingerprint kept on retry, one extractor session on one thread for compatible items, every item admitted at the resident VAE plus its own working set against one budget | `run_utility_job` → `run_ref_mod_batch_job` (`refmod_batch_jobs`); routed by the `ref_mod_create` capability |
 | `prompt_refine` | ⚠️ native TextLlm provider when its registry lane is linked | `run_utility_job` → `run_prompt_refine_job`; `registry_capabilities`; `mac_rust_supported`; `candle_supported` |
 <!-- job-matrix:end -->
 
@@ -131,7 +137,7 @@ conditional/partial.
 
 - **Utility family (CPU, any platform):** `placeholder`, `model_download`,
   `model_import`, `model_convert`, `lora_import`, `lora_download`,
-  `frame_extract`, `timeline_export` — served by the Rust CPU utility worker.
+  `ref_mod_import`, `frame_extract`, `timeline_export` — served by the Rust CPU utility worker.
 - **Platform-specific:** `image_segment` uses MLX SAM3 on Mac and Candle SAM3 off-Mac. `video_upscale` is
   SeedVR2 on both native GPU lanes: MLX on Mac and candle/CUDA off-Mac.
 - **Generation kinds:** each ⚠️ row serves the MLX/candle-eligible subset of its

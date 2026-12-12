@@ -11,14 +11,15 @@ import { fileURLToPath } from "node:url";
 import JSON5 from "json5";
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_MAX_REF_MODS,
   DEFAULT_MAX_REFERENCE_ASSETS,
   DEFAULT_MAX_REFERENCE_AUDIO_ASSETS,
   DEFAULT_MAX_SOURCE_CLIP_ASSETS,
   formatDurationOption,
   formatDurationSeconds,
   minStepsForModel,
+  normalizeRefModSelections,
   referenceCaps,
-  referenceLimitError,
 } from "./videoModelLimits.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -36,6 +37,7 @@ describe("referenceCaps", () => {
       audio: DEFAULT_MAX_REFERENCE_AUDIO_ASSETS,
       combined: null,
       clipsDeclared: false,
+      refMods: DEFAULT_MAX_REF_MODS,
     });
     // Audio is the one that must be ZERO: it is surface no engine before MiniMax-H3 consumed, so
     // the picker stays hidden until a model declares it rather than offering a silent no-op.
@@ -51,6 +53,7 @@ describe("referenceCaps", () => {
       audio: minimaxH3Ref.limits.maxReferenceAudioAssets,
       combined: minimaxH3Ref.limits.maxCombinedReferenceAssets,
       clipsDeclared: true,
+      refMods: minimaxH3Ref.limits.maxRefMods,
     });
     // The shape that makes the combined cap irreducible: the per-list caps sum PAST it, so a
     // selection can satisfy all three pickers and still be refused.
@@ -80,63 +83,6 @@ describe("referenceCaps", () => {
   });
 });
 
-describe("referenceLimitError", () => {
-  const caps = referenceCaps(minimaxH3Ref);
-  const modelName = minimaxH3Ref.name;
-
-  it("admits a selection inside every cap", () => {
-    expect(referenceLimitError({ modelName, caps, images: 9, clips: 2, audio: 1 })).toBeNull();
-    expect(referenceLimitError({ modelName, caps })).toBeNull();
-  });
-
-  it("names the list that is over its own cap", () => {
-    const message = referenceLimitError({ modelName, caps, images: caps.images + 1 });
-    expect(message).toContain(modelName);
-    expect(message).toContain("reference images");
-    expect(message).toContain(String(caps.images));
-    expect(message).toContain("Remove 1.");
-  });
-
-  it("refuses a kind the model takes none of, naming the kind", () => {
-    const t2v = referenceCaps(minimaxH3);
-    const message = referenceLimitError({ modelName: minimaxH3.name, caps: t2v, audio: 1 });
-    expect(message).toContain("takes no reference audio clips");
-  });
-
-  it("agrees in number: a single over-cap selection reads as singular", () => {
-    // Audio caps at 3 (and t2v at 0), so one selected file is an ordinary path — the refusal must
-    // not read "1 are selected. Remove them" (sc-17137 review B2).
-    const t2v = referenceCaps(minimaxH3);
-    const singular = referenceLimitError({ modelName: minimaxH3.name, caps: t2v, audio: 1 });
-    expect(singular).toContain("but 1 is selected. Remove it,");
-    expect(singular).not.toContain("are selected");
-    const plural = referenceLimitError({ modelName: minimaxH3.name, caps: t2v, audio: 2 });
-    expect(plural).toContain("but 2 are selected. Remove them,");
-    const overCap = referenceLimitError({ modelName, caps, images: caps.images + 2 });
-    expect(overCap).toContain(`but ${caps.images + 2} are selected. Remove 2.`);
-  });
-
-  it("refuses a combined over-selection in which every individual list fits", () => {
-    // 9 + 3 + 3 = 15 files: each picker is exactly at its own cap, and only the combined ceiling
-    // can refuse it. This is the assertion the per-list checks structurally cannot make.
-    const message = referenceLimitError({
-      modelName,
-      caps,
-      images: caps.images,
-      clips: caps.clips,
-      audio: caps.audio,
-    });
-    expect(message).not.toBeNull();
-    expect(message).toContain(`up to ${caps.combined} reference files in total`);
-    expect(message).toContain(`Remove ${caps.images + caps.clips + caps.audio - caps.combined}.`);
-  });
-
-  it("does not invent a combined ceiling for a model that declares none", () => {
-    const open = referenceCaps({ limits: {} });
-    expect(referenceLimitError({ modelName: "Bernini", caps: open, images: 8, clips: 8 })).toBeNull();
-  });
-});
-
 describe("minStepsForModel", () => {
   it("reads the declared floor for both MiniMax-H3 partitions", () => {
     expect(minStepsForModel(minimaxH3)).toBe(minimaxH3.limits.hardMinSteps);
@@ -153,12 +99,12 @@ describe("minStepsForModel", () => {
 });
 
 describe("duration labels", () => {
-  it("renders the fourteen shipped MiniMax-H3 rungs as 2dp seconds plus their frame count", () => {
+  it("renders the twenty-two shipped MiniMax-H3 rungs as 2dp seconds plus their frame count", () => {
     const fps = minimaxH3.defaults.fps;
     const labels = minimaxH3.limits.durations.map((value) => formatDurationOption(value, fps));
-    expect(labels).toHaveLength(14);
+    expect(labels).toHaveLength(22);
     expect(labels[0]).toBe("5.17s · 124 frames");
-    expect(labels.at(-1)).toBe("14.38s · 345 frames");
+    expect(labels.at(-1)).toBe("20.04s · 481 frames");
     // Every rung's frame count must land on the 17n+5 lattice — this is what makes the menu a
     // lattice rather than a rounded slider, and it is derived from the shipped seconds.
     for (const [index, duration] of minimaxH3.limits.durations.entries()) {
@@ -167,15 +113,16 @@ describe("duration labels", () => {
     }
   });
 
-  it("never labels a duration the model does not offer, including the advertised 15s", () => {
-    // MiniMax's own docs advertise 15.0s; the next lattice rung is 362 frames = 15.083s, so 15s
-    // is refused rather than delivered as 14.375s. It must therefore not appear in the menu.
+  it("labels only the offered rungs, including the extended ceiling", () => {
+    // An exact 15-second rung does not exist; the next supported count is 362 frames.
     expect(minimaxH3.limits.durations).not.toContain(15);
     expect(minimaxH3.limits.hardMaxDuration).toBe(Math.max(...minimaxH3.limits.durations));
     const labels = minimaxH3.limits.durations.map((value) =>
       formatDurationOption(value, minimaxH3.defaults.fps),
     );
-    expect(labels.some((label) => label.startsWith("15"))).toBe(false);
+    expect(labels).toContain("15.08s · 362 frames");
+    expect(labels).toContain("20.04s · 481 frames");
+    expect(labels.some((label) => label.startsWith("21"))).toBe(false);
   });
 
   it("leaves integral durations alone and degrades without an fps", () => {
@@ -185,5 +132,52 @@ describe("duration labels", () => {
     expect(formatDurationOption(6, undefined)).toBe("6s");
     expect(formatDurationOption(6, 0)).toBe("6s");
     expect(formatDurationSeconds("nope")).toBe("");
+  });
+});
+
+// SW-6056 — saved RefMods: a declared cap (zero when undeclared, like audio) and the canonical
+// selection shape restored drafts and recipes are normalized to.
+describe("RefMod caps and selections", () => {
+  it("offers RefMods only on the model that declares limits.maxRefMods", () => {
+    expect(DEFAULT_MAX_REF_MODS).toBe(0);
+    expect(referenceCaps({ limits: {} }).refMods).toBe(0);
+    // SW-6060: both MiniMax-H3 entries take RefMods on their own checkpoint.
+    expect(referenceCaps(minimaxH3).refMods).toBe(minimaxH3.limits.maxRefMods);
+    expect(minimaxH3.limits.maxRefMods).toBeGreaterThan(0);
+    expect(minimaxH3Ref.limits.maxRefMods).toBeGreaterThan(0);
+    expect(referenceCaps(minimaxH3Ref).refMods).toBe(minimaxH3Ref.limits.maxRefMods);
+    expect(referenceCaps({ limits: { maxRefMods: 2.5 } }).refMods).toBe(0);
+  });
+
+  it("normalizes restored selections to unique ids with strengths in 0..1", () => {
+    expect(normalizeRefModSelections(undefined)).toEqual([]);
+    expect(normalizeRefModSelections("refmod_a")).toEqual([]);
+    expect(
+      normalizeRefModSelections([
+        { id: " refmod_a ", strength: 0.5 },
+        { id: "refmod_a", strength: 1 },
+        { id: "refmod_b" },
+        { id: "refmod_c", strength: 7 },
+        { id: "refmod_d", strength: -1 },
+        { id: "refmod_e", strength: null },
+        { id: "refmod_f", strength: "0.3" },
+        { id: "" },
+        null,
+      ]),
+    ).toEqual([
+      { id: "refmod_a", strength: 0.5 },
+      { id: "refmod_b", strength: 1 },
+      { id: "refmod_c", strength: 1 },
+      { id: "refmod_d", strength: 0 },
+      // A null or non-numeric strength is absent, not zero.
+      { id: "refmod_e", strength: 1 },
+      { id: "refmod_f", strength: 1 },
+    ]);
+  });
+
+  it("keeps every selection past the model's cap, which the studios refuse by count", () => {
+    const many = Array.from({ length: minimaxH3Ref.limits.maxRefMods + 2 }, (_, index) => ({ id: `refmod_${index}`, strength: 1 }));
+    expect(normalizeRefModSelections(many)).toEqual(many);
+    expect(normalizeRefModSelections(many, { editing: true })).toEqual(many);
   });
 });

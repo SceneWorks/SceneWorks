@@ -8,7 +8,7 @@ use super::artifact_resolution::resolve_weights_dir;
 use super::artifact_resolution::FLUX_IP_SCALE;
 #[cfg(target_os = "macos")]
 use super::artifact_resolution::FLUX_IP_TRUE_CFG;
-use super::geometry::fit_engine_image;
+use super::geometry::{fit_engine_image, fit_reference_image, fit_rgba_reference};
 use super::instantid::ensure_face_stack_dir;
 #[cfg(target_os = "macos")]
 use super::kolors::resolve_kolors_edit_init;
@@ -24,7 +24,6 @@ use super::zimage::CHARACTER_ANGLE_SET_ORDER;
 use super::Conditioning;
 use super::Image;
 use super::ImageRequest;
-use crate::advanced;
 use crate::ApiClient;
 use crate::JobSnapshot;
 use crate::Path;
@@ -37,7 +36,7 @@ use crate::WorkerResult;
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn candle_conditioned_angle_set(request: &ImageRequest) -> bool {
     request.mode == "character_image"
-        && advanced::flag(&request.advanced, "angleSet")
+        && request.advanced_bool("angleSet").unwrap_or(false)
         && pose_entries(request).is_empty()
 }
 
@@ -121,14 +120,8 @@ pub(super) fn resolve_sensenova_candle_true_cfg(request: &ImageRequest) -> f32 {
         1.0
     };
     request
-        .advanced
-        .get("trueCfgScale")
-        .or_else(|| request.advanced.get("imageGuidanceScale"))
-        .and_then(|value| {
-            value
-                .as_f64()
-                .or_else(|| value.as_str()?.trim().parse().ok())
-        })
+        .authored_advanced_f64("trueCfgScale")
+        .or_else(|| request.authored_advanced_f64("imageGuidanceScale"))
         .map(|value| value as f32)
         .unwrap_or(default)
         .clamp(1.0, 10.0)
@@ -161,7 +154,7 @@ pub(super) fn resolve_candle_kolors_edit_init(
     };
     Ok(Some((
         image,
-        advanced::f32_clamped(&request.advanced, "strength", 0.6, 0.05..=1.0),
+        super::sampling::resolved_f32_clamped(request, "strength", 0.6, 0.05..=1.0),
     )))
 }
 
@@ -212,14 +205,23 @@ pub(super) enum EditGrouping {
 /// check. Shared by the FLUX.2 / Qwen-Edit / SenseNova-U1 edit lanes (sc-8946 moved it from flux2.rs).
 #[cfg(target_os = "macos")]
 pub(super) fn edit_grouping(request: &ImageRequest) -> EditGrouping {
+    edit_grouping_with_pose_count(request, pose_entries(request).len())
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn edit_grouping_resolved(execution: &ResolvedImageExecution) -> EditGrouping {
+    edit_grouping_with_pose_count(execution, execution.poses().len())
+}
+
+#[cfg(target_os = "macos")]
+fn edit_grouping_with_pose_count(request: &ImageRequest, poses: usize) -> EditGrouping {
     if request.mode != "character_image" {
         return EditGrouping::Plain;
     }
-    let poses = pose_entries(request).len();
     if poses > 0 {
         return EditGrouping::Poses(poses);
     }
-    if advanced::flag(&request.advanced, "angleSet") {
+    if request.advanced_bool("angleSet").unwrap_or(false) {
         return EditGrouping::Angles;
     }
     EditGrouping::Plain
@@ -368,7 +370,10 @@ pub(crate) fn load_reference_image_with(
     // sidecar from reading an arbitrary file as the reference (sc-4278 / F-MLXW-14).
     let path = crate::safe_project_path(project_path, rel)?;
     let decoded = crate::image_decode::decode_image_any(&path).map_err(|error| {
-        WorkerError::InvalidPayload(format!("reference image {}: {error}", path.display()))
+        WorkerError::InvalidPayload(format!(
+            "reference asset {asset_id}: could not read image {}: {error}",
+            path.display()
+        ))
     })?;
     // sc-24113: how an alpha-carrying reference is flattened is the CALLER's choice, and the
     // default is upstream-parity truncation. See [`FlattenPolicy`] for why both answers are
@@ -440,7 +445,10 @@ pub(crate) fn load_reference_alpha(
         })?;
     let path = crate::safe_project_path(project_path, rel)?;
     let decoded = crate::image_decode::decode_image_any(&path).map_err(|error| {
-        WorkerError::InvalidPayload(format!("reference image {}: {error}", path.display()))
+        WorkerError::InvalidPayload(format!(
+            "reference asset {asset_id}: could not read image {}: {error}",
+            path.display()
+        ))
     })?;
     Ok(split_alpha(&decoded).1)
 }
@@ -457,13 +465,7 @@ pub(crate) fn load_reference_alpha(
 #[cfg(target_os = "macos")]
 pub(super) fn identity_strength(request: &ImageRequest) -> Option<f32> {
     let strength = request
-        .advanced
-        .get("referenceStrength")
-        .and_then(|value| {
-            value
-                .as_f64()
-                .or_else(|| value.as_str()?.trim().parse().ok())
-        })
+        .advanced_f64("referenceStrength")
         .filter(|strength| *strength > 0.0)?;
     let has_asset = request
         .reference_asset_id
@@ -502,6 +504,7 @@ pub(super) fn resolve_identity_init(
         asset_id,
         project_path,
     )?;
+    let image = fit_reference_image(image, request.width, request.height, &request.fit_mode)?;
     Ok(Some((image, strength)))
 }
 
@@ -510,11 +513,7 @@ pub(super) fn resolve_identity_init(
 /// lane then falls back to plain txt2img). `strength` is the full-range 0.0–1.0 reference-fidelity
 /// slider (default 0.5); the worker does NOT clamp beyond `[0, 1]` — the usable band is model-specific
 /// (A0/sc-8589 mapped Krea Turbo's sweet spot at ~0.35–0.65, but that is guidance, not a hard clamp).
-/// The single `Conditioning::Reference` this produces is routed by the engine to
-/// `generate_turbo_img2img` (sc-10135), whose `preprocess_init_image` LANCZOS-resizes the reference to
-/// the output W×H — so, like Z-Image's [`resolve_identity_init`], the reference is fed raw (the
-/// `edit_image`-only [`should_fit_edit_source`] crop/pad-fit never applies to Krea Turbo's
-/// reference-guided img2img surface).
+/// Caller framing is applied before the engine's model-specific img2img resize.
 ///
 /// Available to the candle lane too (sc-10134): the candle `generate_candle_stream` calls this to
 /// resolve the img2img init off-Mac for every model the candle router admits on a generic img2img
@@ -548,7 +547,8 @@ pub(super) fn resolve_img2img_init_generic(
         asset_id,
         project_path,
     )?;
-    let strength = advanced::f32_clamped(&request.advanced, "strength", 0.5, 0.0..=1.0);
+    let image = fit_reference_image(image, request.width, request.height, &request.fit_mode)?;
+    let strength = super::sampling::resolved_f32_clamped(request, "strength", 0.5, 0.0..=1.0);
     Ok(Some((image, strength)))
 }
 
@@ -606,7 +606,7 @@ pub(super) fn resolve_text_style_gain(request: &ImageRequest) -> Option<f32> {
         .get("ui")
         .and_then(|ui| ui.get("textStyleGain"))
         .is_some()
-        .then(|| advanced::f32_clamped(&request.advanced, "textStyleGain", 1.0, 0.25..=1.75))
+        .then(|| super::sampling::resolved_f32_clamped(request, "textStyleGain", 1.0, 0.25..=1.75))
 }
 
 /// Whether a Z-Image t2i request should take the generic `ui.img2img` reference-guided latent-init
@@ -717,7 +717,7 @@ pub(super) fn character_image_likeness_requested(request: &ImageRequest) -> bool
             .is_some_and(|id| !id.trim().is_empty())
         // Angle / pose sets are already scored by sc-4409 / sc-4410 through the shared seam.
         && pose_entries(request).is_empty()
-        && !advanced::flag(&request.advanced, "angleSet")
+        && !request.advanced_bool("angleSet").unwrap_or(false)
 }
 
 /// img2img (Remix) strength for a plain Ideogram 4 edit with no mask — mirrors the sdxl/z-image 0.6
@@ -730,12 +730,22 @@ const IDEOGRAM_EDIT_STRENGTH: f32 = 0.6;
 #[cfg(native_lane)]
 const IDEOGRAM_INPAINT_STRENGTH: f32 = 0.85;
 
-/// Upper bound on reference images for a Boogu instruction edit (sc-7645). The DiT's
-/// `image_index_embedding` carries 5 per-image index slots (OmniGen2 lineage), so `N ∈ [1, 5]`
-/// references can be packed into one edit (e.g. subject-from-A composed into scene-from-B); a plural
-/// picker beyond that is capped here. Matches the `mlx-gen-boogu` / `candle-gen-boogu` `MAX_EDIT_REFS`.
 #[cfg(native_lane)]
-pub(super) const BOOGU_MAX_EDIT_REFERENCES: usize = 5;
+pub(super) fn ideogram_edit_strength(
+    request: &ImageRequest,
+    is_outpaint: bool,
+    has_user_mask: bool,
+) -> f32 {
+    request
+        .authored_advanced_f64("strength")
+        .map(|value| value as f32)
+        .unwrap_or(if is_outpaint || has_user_mask {
+            IDEOGRAM_INPAINT_STRENGTH
+        } else {
+            IDEOGRAM_EDIT_STRENGTH
+        })
+        .clamp(0.05, 1.0)
+}
 
 /// One `Conditioning::Reference` (a single reference) or one `Conditioning::MultiReference` (2–5) from
 /// the resolved Boogu edit references (cloned per output). Empty references → empty (T2I fallback).
@@ -846,61 +856,6 @@ fn split_rgba_reference(image: &gen_core::RgbaImage) -> WorkerResult<(Image, ima
     ))
 }
 
-/// Reference asset ids for a Boogu instruction edit, in order. The multi-image picker sends the plural
-/// `referenceAssetIds` — take all of them, capped at [`BOOGU_MAX_EDIT_REFERENCES`]; with no plural list
-/// it falls back to the single Image-Edit `sourceAssetId` (`edit_image` mode). Mirrors
-/// `edit_reference_ids`.
-#[cfg(native_lane)]
-pub(super) fn boogu_edit_reference_ids(request: &ImageRequest) -> Vec<String> {
-    if !request.reference_asset_ids.is_empty() {
-        // The parsed list is already trimmed + non-empty (sceneworks-core `string_list`).
-        return request
-            .reference_asset_ids
-            .iter()
-            .take(BOOGU_MAX_EDIT_REFERENCES)
-            .cloned()
-            .collect();
-    }
-    if let Some(id) = request
-        .source_asset_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-    {
-        return vec![id.to_owned()];
-    }
-    Vec::new()
-}
-
-/// Mage Edit always conditions on the required primary source first, followed by the optional
-/// `referenceAssetIds` exactly in client order.
-#[cfg(native_lane)]
-pub(super) fn mage_edit_reference_ids(request: &ImageRequest) -> Vec<String> {
-    if request.mode != "edit_image" {
-        return Vec::new();
-    }
-    let Some(source) = request
-        .source_asset_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-    else {
-        return Vec::new();
-    };
-    let mut ids = Vec::with_capacity(1 + request.reference_asset_ids.len());
-    ids.push(source.to_owned());
-    ids.extend(request.reference_asset_ids.iter().cloned());
-    ids
-}
-
-#[cfg(native_lane)]
-pub(super) fn is_mage_edit_model(model: &str) -> bool {
-    matches!(
-        model,
-        "mage_flow_edit_base" | "mage_flow_edit" | "mage_flow_edit_turbo"
-    )
-}
-
 /// One resolved Qwen-Image 2.1 condition image, with the alpha plane it arrived with (sc-24110).
 ///
 /// The plane travels BESIDE the engine image rather than inside it because `gen_core::Image` is a
@@ -959,6 +914,85 @@ pub(super) fn qwen_image_2_1_reference_ids(request: &ImageRequest) -> Vec<String
     if !sceneworks_core::jobs_store::is_qwen_image_2_1_model(&request.model) {
         return Vec::new();
     }
+    ordered_reference_ids(request)
+}
+
+#[cfg(native_lane)]
+pub(super) struct Ideogram46Inputs {
+    pub(super) images: Vec<Image>,
+    pub(super) geometry: sceneworks_core::memory_anchor::ideogram46::RequestGeometry,
+}
+
+#[cfg(native_lane)]
+impl Ideogram46Inputs {
+    pub(super) fn reference_resources(&self) -> Option<gen_core::MemoryReferenceResourceFacts> {
+        self.geometry.reference_resources()
+    }
+}
+
+#[cfg(native_lane)]
+pub(super) async fn ideogram46_inputs(
+    settings: &Settings,
+    job: &JobSnapshot,
+    request: &ImageRequest,
+    project_path: &Path,
+) -> WorkerResult<Option<Ideogram46Inputs>> {
+    use sceneworks_core::image_request::ideogram46;
+
+    if request.model != ideogram46::ID {
+        return Ok(None);
+    }
+    let ids = ideogram46::reference_ids(&job.payload).map_err(WorkerError::InvalidPayload)?;
+    let data_dir = settings.data_dir.clone();
+    let project_id = request.project_id.clone();
+    let project_path = project_path.to_path_buf();
+    let requested_size = (request.width, request.height);
+    let snapback = request
+        .resolved_advanced
+        .as_ref()
+        .and_then(|options| options.ideogram46.as_ref())
+        .and_then(|option| option.value.snapback)
+        .unwrap_or(true);
+    crate::load_progress::spawn_blocking(move || {
+        let store = ProjectStore::new(data_dir.clone(), "worker");
+        let sizes = ids
+            .iter()
+            .map(|id| {
+                let path = store.resolve_asset_media_path(&project_id, id).map_err(|error| {
+                    WorkerError::InvalidPayload(format!("Reference {id}: {error}"))
+                })?;
+                sceneworks_core::media_convert::raster_dimensions(&path).ok_or_else(|| {
+                    WorkerError::InvalidPayload(format!("Cannot read dimensions of reference {id}"))
+                })
+            })
+            .collect::<WorkerResult<Vec<_>>>()?;
+        let geometry = sceneworks_core::memory_anchor::ideogram46::RequestGeometry::from_request(
+            requested_size,
+            &sizes,
+            snapback,
+        )
+        .map_err(WorkerError::InvalidPayload)?;
+        let images = ids.into_iter().zip(sizes).map(|(id, expected)| {
+            let image = load_reference_image(&data_dir, &project_id, &id, &project_path)?;
+            if (image.width, image.height) != expected {
+                return Err(WorkerError::InvalidPayload(format!(
+                    "Ideogram 4.6 reference {id} changed during preparation. Reselect it before retrying."
+                )));
+            }
+            Ok(image)
+        }).collect::<WorkerResult<Vec<_>>>()?;
+        Ok(Some(Ideogram46Inputs { images, geometry }))
+    })
+    .await
+    .map_err(|error| WorkerError::Engine(format!("Ideogram 4.6 reference preparation failed: {error}")))?
+}
+
+/// The ordered, first-occurrence-deduped reference list of [`qwen_image_2_1_reference_ids`] for
+/// any model: `sourceAssetId`, `maskAssetId`, every `referenceAssetIds` entry, `referenceAssetId`.
+/// The worker twin of `sceneworks_core::jobs_store::qwen_image_2_1_reference_ids`, which the API's
+/// `limits.maxReferenceAssets` gate counts for every model declaring that cap.
+#[cfg(native_lane)]
+fn ordered_reference_ids(request: &ImageRequest) -> Vec<String> {
     let scalar = |value: &Option<String>| -> Option<String> {
         value
             .as_deref()
@@ -976,15 +1010,44 @@ pub(super) fn qwen_image_2_1_reference_ids(request: &ImageRequest) -> Vec<String
     ids
 }
 
-/// Resolve those ids into engine images at their NATIVE geometry, each with the alpha plane its
-/// asset carried (same geometry as the RGB it belongs to).
-///
-/// Unlike the other registry editors, NOTHING here fits a reference to the output W×H (sc-24114).
-/// Upstream never crops or letterboxes a condition image: the engine fits each reference itself,
-/// aspect-preserved, onto its ~1024²-area 32-px grid (S3 contract), and that one resize feeds both
-/// the vision tower and the VAE. A worker-side `fit_engine_image` to the OUTPUT aspect ran first
-/// and so centre-cropped (default `fitMode: "crop"`) or black-letterboxed every portrait reference
-/// in a landscape request before the engine ever saw it — a different request from upstream's.
+/// Is this a MiniMax-H3-Image edit (SW-7101)? The model's one engine call is text-to-image with an
+/// empty ordered reference list and the edit with 1..=16 references, so — as for Qwen-Image 2.1 —
+/// the list, not the mode, decides.
+#[cfg(native_lane)]
+pub(super) fn is_minimax_h3_image_edit(request: &ImageRequest) -> bool {
+    super::minimax_h3_image::is_model(&request.model) && !ordered_reference_ids(request).is_empty()
+}
+
+/// Ordered H3 references use caller framing before the engine sizes its vision/VAE inputs.
+/// The manifest's reference ceiling is enforced without silently truncating attachments.
+#[cfg(native_lane)]
+pub(super) fn resolve_minimax_h3_image_edit(
+    request: &ImageRequest,
+    settings: &Settings,
+    project_path: &Path,
+) -> WorkerResult<Vec<Image>> {
+    let ids = ordered_reference_ids(request);
+    if let Some(cap) =
+        sceneworks_core::video_request::image_max_reference_assets(&request.model_manifest_entry)
+    {
+        if ids.len() > cap {
+            return Err(WorkerError::InvalidPayload(format!(
+                "{}: {} reference images were supplied; it edits from at most {cap}",
+                request.model,
+                ids.len()
+            )));
+        }
+    }
+    ids.iter()
+        .map(|id| {
+            let image =
+                load_reference_image(&settings.data_dir, &request.project_id, id, project_path)?;
+            fit_reference_image(image, request.width, request.height, &request.fit_mode)
+        })
+        .collect()
+}
+
+/// Fit Qwen 2.1 RGB and alpha together before its shared vision/VAE resize.
 #[cfg(native_lane)]
 pub(super) fn resolve_qwen_image_2_1_edit(
     request: &ImageRequest,
@@ -1027,10 +1090,25 @@ pub(super) fn resolve_qwen_image_2_1_edit(
             FlattenPolicy::Truncate,
         )?;
         // sc-24111's lane, reused verbatim: the same asset, read through the same
-        // `safe_project_path` confinement, for its alpha plane alone. Neither half is resampled,
-        // so the plane is aligned with the RGB by construction (both are the decoded asset).
+        // `safe_project_path` confinement, for its alpha plane. Fit the interleaved RGBA carrier
+        // below so resampling and crop/pad placement cannot separate the colour and matte.
         let alpha =
             load_reference_alpha(&settings.data_dir, &request.project_id, id, project_path)?;
+        let (source, alpha) = if let Some(plane) = alpha {
+            let fitted = fit_rgba_reference(
+                rgba_reference(&source, &plane),
+                request.width,
+                request.height,
+                &request.fit_mode,
+            )?;
+            let (image, plane) = split_rgba_reference(&fitted)?;
+            (image, Some(plane))
+        } else {
+            (
+                fit_reference_image(source, request.width, request.height, &request.fit_mode)?,
+                None,
+            )
+        };
         references.push(QwenImage21Reference {
             image: source,
             alpha,
@@ -1134,7 +1212,7 @@ pub(super) fn resolve_qwen_image_2_1_edit_images(
                 return Err(WorkerError::InvalidPayload(format!(
                     "qwen_image_2_1: the ordered conditioning list may carry only strength-less \
                      reference images, but the builder produced {other:?}"
-                )))
+                )));
             }
         }
     }
@@ -1162,16 +1240,9 @@ pub(super) fn resolve_generic_lane_inputs(
     // values as the historical inline 5-way match, table-ized into one resolver (sc-8828, F-026).
     // The strict-pose ControlNet / edit tiers divert earlier in `resolve_image_route`.
     let lane = resolve_generic_lane_conditioning(request, settings, project_path, has_reference)?;
-    // Registry instruction edits: Boogu resolves 1..5 sources; Mage resolves its required primary
-    // source followed by every optional reference in client order. Both thread through
-    // `generate_one` as `Reference` (one) / `MultiReference` (many), never the img2img-init slot.
-    // The alpha plane of each `edit_refs` entry — only Qwen-Image 2.1 ever fills it (S4 contract).
+    // Ordered edit references and their per-image alpha planes.
     let mut edit_ref_alpha: Vec<Option<image::GrayImage>> = Vec::new();
-    let edit_refs: Vec<Image> = if request.model == "boogu_image_edit" {
-        resolve_boogu_edit(request, settings, project_path)?
-    } else if is_mage_edit_model(&request.model) {
-        resolve_mage_edit(request, settings, project_path)?
-    } else if is_qwen_image_2_1_edit(request) {
+    let edit_refs: Vec<Image> = if is_qwen_image_2_1_edit(request) {
         // Qwen-Image 2.1 reference / local editing (sc-24110): ONE ordered list of 1..=10 condition
         // images, source → mask → submitted references. No `ImageRoute` variant of its own — the id
         // is in MODEL_TABLE, so an edit lands on the generic `Mlx` arm exactly as Mage Edit does,
@@ -1179,6 +1250,10 @@ pub(super) fn resolve_generic_lane_inputs(
         let (images, alpha) = resolve_qwen_image_2_1_edit_images(request, settings, project_path)?;
         edit_ref_alpha = alpha;
         images
+    } else if is_minimax_h3_image_edit(request) {
+        // MiniMax-H3-Image edit (SW-7101): 1..=16 ordered references on the generic `Mlx` arm,
+        // sent as `Reference` (one) / `MultiReference` (many).
+        resolve_minimax_h3_image_edit(request, settings, project_path)?
     } else {
         Vec::new()
     };
@@ -1238,61 +1313,6 @@ pub(super) fn guard_qwen_image_2_1_lane_slots(
     Ok(())
 }
 
-/// Resolve the Boogu instruction-edit sources: the `N ∈ [1, 5]` reference images (plural
-/// `referenceAssetIds`, else the single `sourceAssetId` — [`boogu_edit_reference_ids`]), each fit to the
-/// output W×H (so it satisfies the engine's multiple-of-16 guard and aligns to the target aspect).
-/// Returns the references in order; **empty** when not an edit / no source. The engine treats one
-/// reference as `Conditioning::Reference` and 2–5 as `Conditioning::MultiReference` (each read by the
-/// Qwen3-VL vision tower + VAE-encoded into the DiT spatial sequence). The per-reference strength is
-/// inert for Boogu (the edit is structural — the engine ignores `Conditioning::Reference.strength`). No
-/// mask / outpaint path (the descriptor accepts only `Reference` / `MultiReference`).
-///
-/// Shared by the macOS MLX `generate_stream` and the off-Mac candle `generate_candle_stream` (sc-7524):
-/// Boogu is the same engine family for T2I and edit on both backends (the registered `boogu_image_edit`
-/// resolves the source `Reference`(s) in-lane, like Ideogram), so both lanes resolve the edit sources the
-/// same way. Its deps (`load_reference_image`, `fit_engine_image`) already compile off-Mac under
-/// `backend-candle` (the Ideogram edit path uses them too).
-#[cfg(native_lane)]
-pub(super) fn resolve_boogu_edit(
-    request: &ImageRequest,
-    settings: &Settings,
-    project_path: &Path,
-) -> WorkerResult<Vec<Image>> {
-    if request.mode != "edit_image" {
-        return Ok(Vec::new());
-    }
-    let ids = boogu_edit_reference_ids(request);
-    let mut references = Vec::with_capacity(ids.len());
-    for id in &ids {
-        let source =
-            load_reference_image(&settings.data_dir, &request.project_id, id, project_path)?;
-        let source = fit_engine_image(source, request.width, request.height, &request.fit_mode)?;
-        references.push(source);
-    }
-    Ok(references)
-}
-
-#[cfg(native_lane)]
-pub(super) fn resolve_mage_edit(
-    request: &ImageRequest,
-    settings: &Settings,
-    project_path: &Path,
-) -> WorkerResult<Vec<Image>> {
-    let ids = mage_edit_reference_ids(request);
-    let mut references = Vec::with_capacity(ids.len());
-    for id in &ids {
-        let source =
-            load_reference_image(&settings.data_dir, &request.project_id, id, project_path)?;
-        references.push(fit_engine_image(
-            source,
-            request.width,
-            request.height,
-            &request.fit_mode,
-        )?);
-    }
-    Ok(references)
-}
-
 /// Resolve the Ideogram 4 `edit_image` conditioning (sc-6303) into the base MLX path's
 /// `(source, strength, optional-mask)` shape (→ the engine's `Conditioning::Reference` +
 /// `Conditioning::Mask`). Three sub-shapes, mirroring the sdxl edit classification:
@@ -1335,16 +1355,7 @@ pub(super) fn resolve_ideogram_edit(
     )?;
     let is_outpaint = request.fit_mode == "outpaint";
     let has_user_mask = non_empty(&request.mask_asset_id);
-    let strength = advanced::f32_clamped(
-        &request.advanced,
-        "strength",
-        if is_outpaint || has_user_mask {
-            IDEOGRAM_INPAINT_STRENGTH
-        } else {
-            IDEOGRAM_EDIT_STRENGTH
-        },
-        0.05..=1.0,
-    );
+    let strength = ideogram_edit_strength(request, is_outpaint, has_user_mask);
 
     if is_outpaint {
         // Pad the source onto the target canvas (contain) and regenerate the border. The border mask
@@ -1364,7 +1375,7 @@ pub(super) fn resolve_ideogram_edit(
             )?;
             let user_mask = fit_engine_image(user_mask, request.width, request.height, "pad")?;
             mask = gen_core::imageops::union_masks(&mask, &user_mask).map_err(|error| {
-                WorkerError::Engine(format!("ideogram outpaint mask union failed: {error}"))
+                crate::generation_error("ideogram outpaint mask union failed", error)
             })?;
         }
         return Ok(Some((canvas, strength, Some(mask))));
@@ -1413,9 +1424,12 @@ pub(super) fn non_empty(value: &Option<String>) -> bool {
 #[cfg(native_lane)]
 pub(super) fn pose_entries(request: &ImageRequest) -> Vec<&Value> {
     request
-        .advanced
-        .get("poses")
-        .and_then(Value::as_array)
+        .resolved_advanced
+        .as_ref()
+        .expect("image options must be resolved")
+        .poses
+        .as_ref()
+        .map(|bound| &bound.value)
         .map(|poses| poses.iter().filter(|pose| pose.is_object()).collect())
         .unwrap_or_default()
 }
@@ -1423,10 +1437,131 @@ pub(super) fn pose_entries(request: &ImageRequest) -> Vec<&Value> {
 /// A pose's parsed keypoints, ready for [`crate::openpose_skeleton::draw_wholebody`].
 // Shared strict-control preprocessing reads the whole body on both native backends.
 #[cfg(native_lane)]
+#[derive(Clone)]
 pub(super) struct PoseInput {
     pub(super) keypoints: Vec<crate::openpose_skeleton::Keypoint>,
     pub(super) hands: Option<Vec<crate::openpose_skeleton::Hand>>,
     pub(super) face: Option<Vec<crate::openpose_skeleton::Keypoint>>,
+}
+
+/// Image options lowered once at the worker boundary, before selecting a provider.
+/// The authored map remains on the request for persistence, but route decisions use these
+/// parsed values and the request's resolved scalar fields.
+#[derive(Clone)]
+pub(super) struct ResolvedImageExecution {
+    request: std::sync::Arc<ImageRequest>,
+    poses: std::sync::Arc<Vec<PoseInput>>,
+    invalid_pose_entries: std::sync::Arc<Vec<usize>>,
+    phases: Option<std::sync::Arc<Vec<super::krea_multiphase::MultiPhaseSpec>>>,
+}
+
+impl ResolvedImageExecution {
+    pub(super) fn new(request: &ImageRequest) -> WorkerResult<Self> {
+        let invalid_pose_entries = request
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .poses
+            .as_ref()
+            .map(|bound| {
+                bound
+                    .value
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, entry)| (!entry.is_object()).then_some(index))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let poses = parse_poses(request);
+        let phases = if (request.model == "krea_2_raw"
+            || request
+                .model_manifest_entry
+                .get("family")
+                .and_then(Value::as_str)
+                == Some("krea_2"))
+            && super::krea_multiphase::request_has_multiphase(request)
+        {
+            Some(super::krea_multiphase::parse_multiphase_specs(request)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            request: std::sync::Arc::new(request.clone()),
+            poses: std::sync::Arc::new(poses),
+            invalid_pose_entries: std::sync::Arc::new(invalid_pose_entries),
+            phases: phases.map(std::sync::Arc::new),
+        })
+    }
+
+    pub(super) fn poses(&self) -> &[PoseInput] {
+        &self.poses
+    }
+
+    pub(super) fn has_pose_source(&self) -> bool {
+        self.request
+            .resolved_advanced
+            .as_ref()
+            .expect("image options must be resolved")
+            .poses
+            .is_some()
+    }
+
+    pub(super) fn pose_source_count(&self) -> usize {
+        self.poses.len() + self.invalid_pose_entries.len()
+    }
+
+    pub(super) fn invalid_pose_entries(&self) -> &[usize] {
+        &self.invalid_pose_entries
+    }
+
+    pub(super) fn phases(&self) -> Option<&[super::krea_multiphase::MultiPhaseSpec]> {
+        self.phases.as_ref().map(|phases| phases.as_slice())
+    }
+}
+
+impl std::ops::Deref for ResolvedImageExecution {
+    type Target = ImageRequest;
+
+    fn deref(&self) -> &Self::Target {
+        self.request.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod resolved_execution_tests {
+    use super::*;
+
+    #[test]
+    fn preflight_lowers_effective_poses_once() {
+        let authored = serde_json::json!({"advanced": {"poses": [null, {"keypoints": []}]}});
+        let effective = authored.clone();
+        let request = ImageRequest::from_resolved(
+            authored.as_object().unwrap(),
+            effective.as_object().unwrap(),
+        )
+        .unwrap();
+        let execution = ResolvedImageExecution::new(&request).unwrap();
+        assert_eq!(execution.poses().len(), 1);
+        assert!(execution.has_pose_source());
+        assert_eq!(execution.pose_source_count(), 2);
+        assert_eq!(execution.invalid_pose_entries(), &[0]);
+        assert_eq!(execution.poses()[0].keypoints.len(), 18);
+        assert!(execution.phases().is_none());
+    }
+
+    #[test]
+    fn preflight_lowers_imported_krea_phases() {
+        let payload = serde_json::json!({
+            "model": "imported_krea_test",
+            "modelManifestEntry": {"family": "krea_2"},
+            "advanced": {"phases": [{"steps": 2}]}
+        });
+        let request =
+            ImageRequest::from_resolved(payload.as_object().unwrap(), payload.as_object().unwrap())
+                .unwrap();
+        let execution = ResolvedImageExecution::new(&request).unwrap();
+        assert_eq!(execution.phases().unwrap()[0].steps, 2);
+    }
 }
 
 #[cfg(native_lane)]
@@ -1458,13 +1593,14 @@ pub(super) async fn stage_likeness(
     api: &ApiClient,
     settings: &Settings,
     job: &JobSnapshot,
+    portable_aux: &sceneworks_core::portable_aux_bindings::PortableAuxBindings,
     should_stage: bool,
     warn_message: &'static str,
 ) -> Option<PathBuf> {
     if !should_stage {
         return None;
     }
-    match ensure_face_stack_dir(api, settings, job).await {
+    match ensure_face_stack_dir(api, settings, job, portable_aux).await {
         Ok(dir) => Some(dir),
         Err(error) => {
             tracing::warn!(error = %error, "{warn_message}");
@@ -1578,7 +1714,7 @@ pub(super) fn resolve_zimage_edit_init(
     } else {
         source
     };
-    let strength = advanced::f32_clamped(&request.advanced, "strength", 0.6, 0.05..=1.0);
+    let strength = super::sampling::resolved_f32_clamped(request, "strength", 0.6, 0.05..=1.0);
     Ok(Some((image, strength)))
 }
 
@@ -1591,7 +1727,7 @@ pub(super) fn resolve_zimage_edit_init(
 ///    `trueCfgScale` on dev),
 ///  • Kolors img2img (sc-4765) + IP-Adapter-Plus reference (sc-4767), and
 ///  • Ideogram 4 img2img (Remix) + mask inpaint/outpaint (sc-6303).
-/// Every other family (plain t2i, Boogu multi-reference) resolves to the all-`None`/`Vec::new` default.
+/// Plain text-to-image requests use the default empty conditioning.
 #[cfg(target_os = "macos")]
 #[derive(Default)]
 pub(super) struct LaneConditioning {
@@ -1607,6 +1743,49 @@ pub(super) struct LaneConditioning {
     /// Ideogram 4 inpaint/outpaint mask (white = repaint) threaded to `generate_one` as
     /// `Conditioning::Mask`. `None` for every other family / plain img2img.
     pub(super) ideogram_edit_mask: Option<Image>,
+    /// Ordinary img2img input for providers that consume `GenerationRequest::source_image`.
+    pub(super) flux_source_image: Option<(Image, f32)>,
+}
+
+/// These base providers accept a plain img2img source in the single-reference slot.
+#[cfg(native_lane)]
+pub(super) fn ordinary_img2img_uses_reference_slot(model: &str) -> bool {
+    matches!(model, "sana_1600m")
+}
+
+/// Resolve an ordinary single-source img2img input supplied as `sourceAssetId`.
+#[cfg(native_lane)]
+pub(super) fn resolve_ordinary_img2img_source(
+    request: &ImageRequest,
+    settings: &Settings,
+    project_path: &Path,
+) -> WorkerResult<Option<(Image, f32)>> {
+    if !sceneworks_core::options::low_res_start::route_admits_source_asset_for_plain_img2img(
+        &request.model,
+    ) || !matches!(request.mode.as_str(), "text_to_image" | "image_generation")
+    {
+        return Ok(None);
+    }
+    let Some(source_id) = request
+        .source_asset_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    else {
+        return Ok(None);
+    };
+    let image = load_reference_image(
+        &settings.data_dir,
+        &request.project_id,
+        source_id,
+        project_path,
+    )?;
+    let image = fit_reference_image(image, request.width, request.height, &request.fit_mode)?;
+    let strength = request
+        .resolved_authored_img2img_strength()
+        .map_err(WorkerError::InvalidPayload)?
+        .unwrap_or(0.5);
+    Ok(Some((image, strength as f32)))
 }
 
 /// Resolve the [`LaneConditioning`] for `request` on the generic MLX lane. Mirrors the historical
@@ -1639,8 +1818,15 @@ pub(super) fn resolve_generic_lane_conditioning(
         } else {
             resolve_identity_init(request, settings, project_path)?
         };
+        let flux_source_image = if init.is_none() && !has_reference && request.mode != "edit_image"
+        {
+            resolve_ordinary_img2img_source(request, settings, project_path)?
+        } else {
+            None
+        };
         Ok(LaneConditioning {
             identity_init: init,
+            flux_source_image,
             ..Default::default()
         })
     } else if is_flux_model(&request.model) && has_reference && request.mode != "edit_image" {
@@ -1656,8 +1842,8 @@ pub(super) fn resolve_generic_lane_conditioning(
             &reference_id,
             project_path,
         )?;
-        let scale = advanced::f32_clamped(
-            &request.advanced,
+        let scale = super::sampling::resolved_f32_clamped(
+            request,
             "ipAdapterScale",
             FLUX_IP_SCALE,
             0.0..=1.0,
@@ -1665,8 +1851,8 @@ pub(super) fn resolve_generic_lane_conditioning(
         let ip_dir = resolve_flux_ip_adapter_dir(settings)?;
         // Real CFG only on dev (schnell is distilled — no CFG).
         let true_cfg = (request.model == "flux_dev").then(|| {
-            advanced::f32_clamped(
-                &request.advanced,
+            super::sampling::resolved_f32_clamped(
+                request,
                 "trueCfgScale",
                 FLUX_IP_TRUE_CFG,
                 1.0..=10.0,
@@ -1677,6 +1863,25 @@ pub(super) fn resolve_generic_lane_conditioning(
             flux_ip_dir: Some(ip_dir),
             flux_true_cfg: true_cfg,
             ideogram_edit_mask: None,
+            flux_source_image: None,
+        })
+    } else if sceneworks_core::options::low_res_start::route_admits_source_asset_for_plain_img2img(
+        &request.model,
+    ) && !has_reference
+        && non_empty(&request.source_asset_id)
+        && matches!(request.mode.as_str(), "text_to_image" | "image_generation")
+    {
+        let source = resolve_ordinary_img2img_source(request, settings, project_path)?;
+        let (identity_init, flux_source_image) =
+            if ordinary_img2img_uses_reference_slot(&request.model) {
+                (source, None)
+            } else {
+                (None, source)
+            };
+        Ok(LaneConditioning {
+            identity_init,
+            flux_source_image,
+            ..Default::default()
         })
     } else if request.model == "kolors" && request.mode == "edit_image" {
         // Kolors img2img (sc-4765): `sourceAssetId` + `strength` → the engine's `Reference`
@@ -1698,6 +1903,7 @@ pub(super) fn resolve_generic_lane_conditioning(
             flux_ip_dir: Some(ip_dir),
             flux_true_cfg: None,
             ideogram_edit_mask: None,
+            flux_source_image: None,
         })
     } else if matches!(request.model.as_str(), "ideogram_4" | "ideogram_4_turbo")
         && request.mode == "edit_image"
@@ -1712,6 +1918,7 @@ pub(super) fn resolve_generic_lane_conditioning(
                 flux_ip_dir: None,
                 flux_true_cfg: None,
                 ideogram_edit_mask: mask,
+                flux_source_image: None,
             }),
             None => Ok(LaneConditioning::default()),
         }

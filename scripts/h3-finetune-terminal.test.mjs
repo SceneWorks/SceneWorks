@@ -659,10 +659,25 @@ test('the terminal lane reads weights from the HF hub and writes only under the 
   // The Python root uses the shared link-resolving guard, never a text match that \\.\E: or a junction evades.
   assert.doesNotMatch(workflow, /-like 'E:\*'/);
   assert.match(workflow, /\$guard = 'import \{assertWritePathOffWeights\} from ''\.\/scripts\/h3-finetune-terminal-stage\.mjs''; assertWritePathOffWeights\(process\.env\.H3_WORK_ROOT, \{what: ''Python work root''\}\);'\n\s+node --input-type=module -e \$guard\n\s+if \(\$LASTEXITCODE -ne 0\) \{ throw "H3_WRITE_ON_WEIGHTS_VOLUME/);
-  // No code path names a location on the weights volume any more (comments may still explain it).
+  // Windows names the shared cache for reads/downloads; generated work stays off that volume.
   const code = workflow.split('\n').filter(line => !/^\s*(#|\/\/)/.test(line)).join('\n');
-  assert.doesNotMatch(code, /E:\\\\?huggingface/);
+  assert.match(code, /resolved\.HF_HOME = "E:\\\\huggingface"/);
+  assert.match(code, /resolved\.HF_HUB_CACHE = "E:\\\\huggingface\\\\hub"/);
+  assert.match(code, /workRoot \|\|= path\.join\(env\.DEV_HOST_JOB_ROOT, "h3"\)/);
   assert.doesNotMatch(code, /path\.join\(hfHome, "sc26691-private"\)/);
+});
+
+test('assembled Windows campaign setup confines writes to its registered job and keeps model downloads on E', {skip: process.platform !== 'win32'}, async t => {
+  const workflow = await readFile(new URL('../.github/workflows/h3-finetune-terminal.yml', import.meta.url), 'utf8');
+  const block = workflow.slice(workflow.indexOf('      - name: Resolve the campaign work root'), workflow.indexOf('      - name: Fail fast when the adaptive matrix'));
+  const code = /node --input-type=module <<'NODE'\n([\s\S]*?)\n          NODE/.exec(block)?.[1]; assert.ok(code);
+  const root = await mkdtemp(path.join(os.tmpdir(), 'h3-managed-storage-')); t.after(() => rm(root, {recursive:true, force:true}));
+  const work = path.join(root, 'owned'); await mkdir(work);
+  const env = {...process.env, DEV_HOST_JOB_ROOT:work, GITHUB_ENV:path.join(root,'environment'), RUNNER_NAME:'cuda-windows', H3_EXPECTED_RUNNER:'cuda-windows', H3_STAGE_BACKEND:'cuda', H3_STAGE_REQUEST:'{}'};
+  const run = changed => spawnSync(process.execPath,['--input-type=module','-e',code],{cwd:new URL('..',import.meta.url),env:{...env,...changed},encoding:'utf8'});
+  const result = run({}); assert.equal(result.status,0,result.stderr);
+  const exported = await readFile(env.GITHUB_ENV,'utf8'); assert.ok(exported.includes(`H3_WORK_ROOT=${path.join(work,'h3')}`)); assert.ok(exported.includes('HF_HOME=E:\\huggingface'));
+  for (const changed of [{DEV_HOST_JOB_ROOT:''},{H3_STAGE_REQUEST:JSON.stringify({work_root:path.join(root,'escaped')})},{H3_STAGE_REQUEST:JSON.stringify({work_root:'E:\\huggingface\\work'})}]) assert.notEqual(run(changed).status,0);
 });
 
 test('manual workflow is execution-only and uses existing runner/token infrastructure without global locks', async () => {
@@ -677,7 +692,7 @@ const workflowJob = (text, name) => {
   const next=text.slice(start+1).search(/\n  [a-z][\w-]*:\n/); return text.slice(start,next<0?undefined:start+1+next);
 };
 const workflowExpression = (expression, inputs, github={}) => runInNewContext(expression.trim().replace(/^\$\{\{\s*|\s*\}\}$/g,''),{
-  inputs,github:{event_name:'workflow_dispatch',run_id:'unit_fake_101',run_attempt:'1',ref:'refs/heads/unit_fake',...github},fromJSON:JSON.parse,toJSON:JSON.stringify,format:(template,...values)=>template.replace(/\{(\d+)\}/g,(_,n)=>String(values[Number(n)])),
+  inputs,github:{event_name:'workflow_dispatch',run_id:'unit_fake_101',run_attempt:'1',ref:'refs/heads/unit_fake',...github},fromJSON:JSON.parse,toJSON:JSON.stringify,startsWith:(value,prefix)=>String(value??'').toLowerCase().startsWith(prefix.toLowerCase()),format:(template,...values)=>template.replace(/\{(\d+)\}/g,(_,n)=>String(values[Number(n)])),
 },{timeout:100});
 test('registered Candle entrypoint positively routes only explicit H3 selections to the same-ref reusable job',async()=>{
   const router=await readFile(new URL('../.github/workflows/server-candle-linux.yml',import.meta.url),'utf8');
@@ -785,7 +800,7 @@ test('CPU bridge provisions its pinned private interpreter before model assets a
 test('asset staging is folded into the terminal delivery and runs the reduced 25/backend inventory',async()=>{
   const router=await readFile(new URL('../.github/workflows/server-candle-linux.yml',import.meta.url),'utf8'),callee=await readFile(new URL('../.github/workflows/h3-finetune-terminal.yml',import.meta.url),'utf8');
   const choices=/starvector_terminal_operation:[\s\S]*?options: \[([^\]]+)\]/.exec(router)[1].split(',').map(v=>v.trim());
-  assert.deepEqual(choices,['standard','source','provision','readiness','campaign','diagnostic-candle-1b','h3-import-mlx','h3-import-cuda','h3-import-both','h3-admission-proof','h3-ui-proof','h3-terminal-mlx','h3-terminal-cuda','h3-cuda-memory']);
+  assert.deepEqual(choices,['standard','source','provision','readiness','campaign','diagnostic-candle-1b','h3-import-mlx','h3-import-cuda','h3-import-both','h3-admission-proof','h3-ui-proof','h3-terminal-mlx','h3-terminal-cuda','h3-cuda-memory','h3-refmod-mlx','h3-refmod-cuda','h3-refmod-comfy','h3-refmod-image-mlx','h3-refmod-image-cuda']);
   for(const value of ['h3-stage-mlx','h3-stage-cuda'])assert.equal(choices.filter(v=>v===value).length,0,`${value} selector removed`);
   assert.doesNotMatch(router,/\n  h3-stage:\n/);assert.doesNotMatch(router,/h3-assets-stage-/);
   const caller=workflowJob(router,'h3-terminal');assert.ok(caller.includes('campaign_request: ${{ inputs.campaign_run_id }}'));

@@ -2,6 +2,83 @@
 use super::support::*;
 
 #[tokio::test]
+async fn prompt_batch_tags_validate_and_clear() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = create_app(test_settings(&temp)).unwrap();
+    for tags in [
+        json!("portrait"),
+        json!([42]),
+        json!(["x".repeat(41)]),
+        json!((0..25).map(|n| format!("tag-{n}")).collect::<Vec<_>>()),
+    ] {
+        let (status, _) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/prompt-batches",
+            json!({"name":"Tagged", "prompts":["portrait"], "tags":tags}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, _) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/prompt-batches",
+        json!({"name":"Tagged", "prompts":["portrait"], "tags":["portrait"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, cleared) = request(
+        app,
+        "PATCH",
+        "/api/v1/prompt-batches/tagged",
+        json!({"tags":[]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cleared["tags"], json!([]));
+}
+
+#[tokio::test]
+async fn prompt_batch_negative_prompts_validate_and_round_trip() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = create_app(test_settings(&temp)).unwrap();
+    for negative_prompts in [json!(["beard"]), json!({"a man": 3}), json!("beard")] {
+        let (status, _) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/prompt-batches",
+            json!({"name":"Rolled", "prompts":["a man"], "negativePrompts":negative_prompts}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let negative_prompts = json!({"a clean-shaven man": "beard, stubble"});
+    let (status, created) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/prompt-batches",
+        json!({
+            "name":"Rolled",
+            "prompts":["a clean-shaven man", "a bearded man"],
+            "negativePrompts":negative_prompts,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(created["negativePrompts"], negative_prompts);
+    let (status, listed) = request(app, "GET", "/api/v1/prompt-batches", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let saved = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|batch| batch["name"] == "Rolled")
+        .unwrap();
+    assert_eq!(saved["negativePrompts"], negative_prompts);
+}
+
+#[tokio::test]
 async fn prompt_batch_crud_routes_persist_global_and_project_batches() {
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let app = create_app(test_settings(&temp_dir)).expect("app creates");
@@ -13,6 +90,7 @@ async fn prompt_batch_crud_routes_persist_global_and_project_batches() {
         "/api/v1/prompt-batches",
         json!({
             "name": "Character Turnaround",
+            "tags": [" Portrait ", "portrait", "Reference"],
             "prompts": [
                 "{{name}} with {{hair}} hair, front view",
                 "{{name}} with {{hair}} hair, profile"
@@ -28,6 +106,7 @@ async fn prompt_batch_crud_routes_persist_global_and_project_batches() {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(created["id"], "character_turnaround");
     assert_eq!(created["scope"], "global");
+    assert_eq!(created["tags"], json!(["portrait", "reference"]));
     assert_eq!(
         created["prompts"][0],
         "{{name}} with {{hair}} hair, front view"
@@ -50,6 +129,7 @@ async fn prompt_batch_crud_routes_persist_global_and_project_batches() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(fetched["name"], "Character Turnaround");
+    assert_eq!(fetched["tags"], created["tags"]);
 
     // Patch replaces prompts + variables and stamps updatedAt.
     let (status, updated) = request(
@@ -78,6 +158,7 @@ async fn prompt_batch_crud_routes_persist_global_and_project_batches() {
     assert_eq!(duplicated["id"], "character_turnaround_copy");
     assert_eq!(duplicated["name"], "Character Turnaround Copy");
     assert_eq!(duplicated["prompts"][0], "{{name}} smiling");
+    assert_eq!(duplicated["tags"], created["tags"]);
 
     // Non-string variable values are rejected.
     let (status, bad) = request(
@@ -162,4 +243,54 @@ async fn prompt_batch_crud_routes_persist_global_and_project_batches() {
         .collect();
     assert!(!remaining.contains(&"character_turnaround"));
     assert!(remaining.contains(&"character_turnaround_copy"));
+}
+
+#[tokio::test]
+async fn deleted_prompt_batch_name_can_be_saved_again() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let app = create_app(test_settings(&temp_dir)).expect("app creates");
+    let create = |prompt: &'static str| {
+        request(
+            app.clone(),
+            "POST",
+            "/api/v1/prompt-batches",
+            json!({ "name": "Reused Name", "prompts": [prompt] }),
+        )
+    };
+
+    let (status, _) = create("first").await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // A live batch with the name still conflicts.
+    let (status, conflict) = create("clash").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(conflict["detail"], "Prompt batch already exists");
+
+    let (status, _) = request(
+        app.clone(),
+        "DELETE",
+        "/api/v1/prompt-batches/reused_name",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Once deleted, the name is free: the new batch replaces the archived entry.
+    let (status, recreated) = create("second").await;
+    assert_eq!(status, StatusCode::CREATED, "{recreated}");
+    assert_eq!(recreated["id"], "reused_name");
+    assert_eq!(recreated["prompts"][0], "second");
+    assert!(recreated.get("archived").is_none(), "{recreated}");
+
+    let (status, list) = request(
+        app.clone(),
+        "GET",
+        "/api/v1/prompt-batches?include_archived=true",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let list = list.as_array().expect("list array");
+    assert_eq!(list.len(), 1, "the archived entry is replaced, not kept");
+    assert_eq!(list[0]["prompts"][0], "second");
 }

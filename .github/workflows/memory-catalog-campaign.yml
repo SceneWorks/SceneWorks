@@ -25,6 +25,20 @@
 # CI_IMPACT: manual only, two real renders, 60 minutes each; 180-minute job ceiling includes
 # the existing native CUDA build. Normal CI adds only a small pure metadata test.
 #
+# The SW-7481 prompt-builder-tiles profile calls prompt-builder-tiles.yml at this dispatch's exact
+# commit (`ref` = that 40-hex SHA): it renders and measures Prompt Builder preview tiles with
+# `backend` mlx on nax-macos-2 (flux3_app_runner_target `secondary`, the default) or, only when the
+# dispatch names `primary`, on the dev Mac nax-macos (Michael's explicit loan), or with `backend` candle on the Windows
+# real-weights CUDA listeners (the tile workflow's cuda backend), with the tile selection as JSON in moss_options_json,
+# e.g. {"sample":20,"projected_tiles_by_step":{"subject":700}}. No catalog job, branch, commit or
+# PR; artifact only.
+#
+# The SW-7033 tier2-ab profile calls tier2-ab.yml: one job per `backend` checks out the base and
+# head SHAs named in moss_options_json, builds both release API/workers and compares the same fixed
+# requests through the production API/worker path (base#1, head, base#2 only if head differs).
+# preflight_only defaults to true. It writes an evidence artifact only: no branch, commit or PR.
+# CI_IMPACT: manual only; normal CI adds only scripts/tier2-ab.test.mjs (no build, model or GPU).
+#
 # WHAT IT PRODUCES. A NEW branch `story/<campaign>-<backend>-campaign-<run_id>` carrying one commit
 # per measured anchor, pushed as the walk proceeds (never only at the end), plus a work-dir artifact
 # with the summary JSON, the per-anchor logs and the retained raw bundles. The last step opens a PR
@@ -78,7 +92,7 @@ on:
         type: string
         default: "{}"
       profile:
-        description: "Catalog by default; Qwen/FLUX3 app lifecycle profiles run only their reusable app proof, with no catalog walk or publication."
+        description: "Catalog by default; app/worker proof profiles run only their reusable proof, with no catalog walk or publication."
         required: false
         type: choice
         options:
@@ -86,12 +100,15 @@ on:
           - load-progress-acceptance
           - qwen-image-2-1-app-lifecycle
           - flux3-image-klein-app-lifecycle
+          - flux1-owner-worker-proof
           - flux3-image-klein-terminal-host
           - flux3-image-klein-terminal-queue
           - iris-mlx-real-weights
           - supra2-mlx-real-weights
           - sdxl-cuda-endpoints
           - sdxl-cuda-admitted-replay
+          - tier2-ab
+          - prompt-builder-tiles
         default: catalog
       inference_sha:
         description: "App lifecycle only: exact final inference pin (40 hex). The dispatched branch/tag must resolve to the exact source SHA supplied as ref."
@@ -107,7 +124,7 @@ on:
           - secondary
         default: primary
       flux3_app_runner_target:
-        description: "FLUX3 app smoke only: secondary=rw-mage; primary=rw-starvector. Reserve an idle physical Mac before dispatch."
+        description: "FLUX3 app, FLUX.1 owner proof or prompt-builder-tiles: secondary=rw-mage; primary=rw-starvector (prompt-builder-tiles: secondary = nax-macos-2, primary = the dev Mac nax-macos only on an explicit loan). Reserve an idle physical Mac before dispatch."
         required: false
         type: choice
         options:
@@ -190,7 +207,12 @@ on:
           Fetch the pinned snapshots of anchors that would otherwise plan as weights_missing
           (--download-missing). They land in the FIRST hub root above through the Hugging Face CLI
           at the manifest's pinned revision, one at a time; a gated repo needs $HF_TOKEN on the
-          runner. Off by default: leave it off when the box already holds its weights.
+          runner. Ideogram 4.6 Q4/Q8 can be derived on CPU from an installed BF16 snapshot with
+          downloads disabled.
+          Tier 2 A/B accepts this only for explicit Wan A14B or SCAIL-2 routes, staging into
+          the first moss_options_json.hubs entry (or the default hub) before the comparison.
+          MLX PAG/NAG executions stage missing public snapshots by default. Set the suite option
+          stage_missing=false for cache-only execution. Preflight reads the local caches.
         required: false
         type: boolean
         default: false
@@ -211,10 +233,8 @@ on:
         default: feature/sc-22723-memory-anchor-measurability
       runner_label:
         description: >-
-          Which Mac the mlx lane runs on (ignored for candle). `rw-krea` is the SECOND Mac
-          (nax-macos-2); `nax` is Michael's dev Mac (nax-macos), which is also the app repo's
-          ordinary PR runner. Both label sets were verified against the runners that actually served
-          recent jobs -- see the runbook note before changing either.
+          MLX runner target (ignored for candle). The rw-krea choice requires cv-validation so it
+          targets nax-macos-2 exclusively; the nax choice selects rw-starvector.
         required: true
         type: choice
         options:
@@ -222,7 +242,7 @@ on:
           - "nax (nax-macos, the dev Mac)"
         default: "rw-krea (nax-macos-2, the second Mac)"
       push_every:
-        description: "Push the campaign branch once this many new anchor commits have landed. 1 pushes after every anchor."
+        description: "Push after this many anchor commits (default 1), or enter artifact-only to upload receipts without branch or PR publication."
         required: false
         type: string
         default: "1"
@@ -280,6 +300,7 @@ env:
   SKIP_CURRENT: ${{ inputs.skip_current }}
   HF_CACHE_INPUT: ${{ inputs.hf_cache_roots }}
   DOWNLOAD_MISSING: ${{ inputs.download_missing }}
+  ARTIFACT_ONLY: ${{ inputs.push_every == 'artifact-only' && (inputs.profile == '' || inputs.profile == 'catalog') }}
   # The per-lane wall-clock budget, straight through to `--probe-budget-minutes` (sc-22738 review).
   # It is a dispatch input rather than a constant so a cell that needs longer than its lane's
   # default can be re-measured without a source edit and a PR.
@@ -320,6 +341,13 @@ jobs:
           const emit = (key, value) => appendFileSync(process.env.GITHUB_OUTPUT, key + '=' + value + '\n');
           // The existing options input is profile-specific; keep all 25 registered inputs.
           if (i.profile === 'load-progress-acceptance') { emit('enabled','false'); process.exit(0); }
+          if (i.profile === 'tier2-ab') { emit('enabled','false'); process.exit(0); }
+          if (i.profile === 'prompt-builder-tiles') {
+            // SW-7481 renders on nax-macos-2 (secondary, the default). primary = the dev Mac, only when
+            // the dispatch names it (Michael's explicit loan); anything else is refused.
+            if (!['secondary','primary'].includes(i.flux3_app_runner_target || 'secondary')) { console.error('prompt-builder-tiles runs on nax-macos-2 (secondary) or, named explicitly, nax-macos (primary)'); process.exit(1); }
+            emit('enabled','false'); process.exit(0);
+          }
           let m;
           try { m = JSON.parse(i.moss_options_json || '{}'); } catch { throw new Error('moss_options_json must be a JSON object'); }
           if (m === null || typeof m !== 'object' || Array.isArray(m)) throw new Error('moss_options_json must be a JSON object');
@@ -380,7 +408,7 @@ jobs:
         run: python3 -I scripts/ci/moss-training-acceptance/prepare_dataset.py --manifest scripts/ci/moss-training-acceptance/campaign.json --output "${{ runner.temp }}/moss-${{ github.run_id }}-${{ github.run_attempt }}/dataset"
       - name: Preserve fixed dataset bytes shared by all eight cells
         if: ${{ always() && steps.select.outputs.enabled == 'true' && (steps.select.outputs.phase == 'capture' || steps.select.outputs.phase == 'bounded-product') }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: moss-dataset
           path: ${{ runner.temp }}/moss-${{ github.run_id }}-${{ github.run_attempt }}/dataset/
@@ -410,6 +438,16 @@ jobs:
     # One ordinary installed-model/API/worker/saved-asset smoke. No catalog jobs,
     # measurements, pin edits, branch publication or PR. Relative call = exact SHA.
     uses: ./.github/workflows/flux3-image-klein-app-lifecycle.yml
+    with:
+      source_sha: ${{ inputs.ref }}
+      inference_sha: ${{ inputs.inference_sha }}
+      runner_target: ${{ inputs.flux3_app_runner_target }}
+  flux1-owner-worker-proof:
+    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.profile == 'flux1-owner-worker-proof' }}
+    needs: moss-selector-preflight
+    permissions:
+      contents: read
+    uses: ./.github/workflows/flux1-owner-worker-proof.yml
     with:
       source_sha: ${{ inputs.ref }}
       inference_sha: ${{ inputs.inference_sha }}
@@ -485,6 +523,90 @@ jobs:
       hf_hub_cache: ${{ fromJSON(needs.load-progress-selector.outputs.options).hf_hub_cache }}
       build_only: ${{ fromJSON(needs.load-progress-selector.outputs.options).build_only }}
       mac_go: ${{ fromJSON(needs.load-progress-selector.outputs.options).mac_go }}
+  tier2-ab-selector:
+    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.profile == 'tier2-ab' }}
+    needs: moss-selector-preflight
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      suite: ${{ steps.select.outputs.suite }}
+      options: ${{ steps.select.outputs.options }}
+      pag_options: ${{ steps.select.outputs.pag_options }}
+    steps:
+      # Full history of every branch, commits only (treeless), so the trusted-ref rule can ask
+      # `git merge-base --is-ancestor` without downloading trees or blobs.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          filter: tree:0
+          persist-credentials: false
+      - name: Validate the SW-7033 Tier 2 A/B selector and require trusted base/head SHAs
+        id: select
+        env:
+          SELECTORS: ${{ toJSON(inputs) }}
+          DISPATCH_SHA: ${{ github.sha }}
+        run: |
+          node --input-type=module <<'JS'
+          import {appendFileSync} from 'node:fs';
+          import {assertTrustedShas,dispatchOptions} from './scripts/tier2-ab.mjs';
+          import {dispatchPagAcceptanceOptions} from './scripts/pag-acceptance.mjs';
+          const parsed=JSON.parse(process.env.SELECTORS);
+          const rawOpts=JSON.parse(parsed.moss_options_json || '{}');
+          if (rawOpts && typeof rawOpts === 'object' && !Array.isArray(rawOpts) && ['pag-acceptance','nag-acceptance'].includes(rawOpts.suite)) {
+            const pagOptions=dispatchPagAcceptanceOptions(parsed,process.env.DISPATCH_SHA);
+            console.log(JSON.stringify(assertTrustedShas({source_sha:pagOptions.source_sha},{cwd:process.cwd()})));
+            const inert={base_sha:'',head_sha:'',backend:'none',routes:'',hubs:'',inference_sha:'',preflight_only:true};
+            appendFileSync(process.env.GITHUB_OUTPUT,'suite='+pagOptions.suite+'\noptions='+JSON.stringify(inert)+'\npag_options='+JSON.stringify(pagOptions)+'\n');
+          } else {
+            const options=dispatchOptions(parsed,process.env.DISPATCH_SHA);
+            console.log(JSON.stringify(assertTrustedShas({base_sha:options.base_sha,head_sha:options.head_sha},{cwd:process.cwd()})));
+            appendFileSync(process.env.GITHUB_OUTPUT,'suite=tier2-ab\noptions='+JSON.stringify(options)+'\npag_options={}\n');
+          }
+          JS
+  tier2-ab:
+    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.profile == 'tier2-ab' }}
+    needs: [moss-selector-preflight, tier2-ab-selector]
+    permissions:
+      contents: read
+    # SW-7033: base/head A/B over the production API/worker path. options come from
+    # moss_options_json ({"base_sha","head_sha","routes","hubs","preflight_only"}; preflight_only
+    # defaults to true). Optional cuda_physical_index "0" targets the registered GPU0 for explicit
+    # SCAIL and Wan A14B CUDA routes. All other runs keep their default physical device.
+    # Passes no credentials: the compared builds come from operator-chosen commits and need none.
+    uses: ./.github/workflows/tier2-ab.yml
+    with:
+      download_missing: ${{ inputs.download_missing }}
+      base_sha: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).base_sha }}
+      head_sha: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).head_sha }}
+      backend: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).backend }}
+      cuda_physical_index: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).cuda_physical_index }}
+      suite: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).suite || '' }}
+      krea_performance: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).krea_performance == true }}
+      krea_allocation: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).krea_allocation == true }}
+      routes: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).routes }}
+      hubs: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).hubs }}
+      inference_sha: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).inference_sha }}
+      preflight_only: ${{ fromJSON(needs.tier2-ab-selector.outputs.options).preflight_only }}
+  pag-acceptance:
+    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.profile == 'tier2-ab' && (needs.tier2-ab-selector.outputs.suite == 'pag-acceptance' || needs.tier2-ab-selector.outputs.suite == 'nag-acceptance') }}
+    needs: [moss-selector-preflight, tier2-ab-selector]
+    permissions:
+      contents: read
+    # SW-7182 (feature SW-F371): end-to-end 6-family PAG real-weight acceptance over the production
+    # API/worker path. Evidence artifact only: no catalog walk, branch, push or PR.
+    uses: ./.github/workflows/pag-acceptance.yml
+    with:
+      suite: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).suite }}
+      source_sha: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).source_sha }}
+      backend: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).backend }}
+      routes: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).routes }}
+      hubs: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).hubs }}
+      inference_sha: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).inference_sha }}
+      preflight_only: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).preflight_only }}
+      stage_missing: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).stage_missing }}
+      runner_target: ${{ fromJSON(needs.tier2-ab-selector.outputs.pag_options).runner_target }}
   qwen-app-lifecycle:
     if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.profile == 'qwen-image-2-1-app-lifecycle' }}
     needs: moss-selector-preflight
@@ -520,15 +642,30 @@ jobs:
     uses: ./.github/workflows/supra2-mlx-real-weights.yml
     with:
       source_sha: ${{ inputs.ref }}
+  prompt-builder-tiles:
+    if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && inputs.profile == 'prompt-builder-tiles' }}
+    needs: moss-selector-preflight
+    permissions:
+      contents: read
+      # resume_from_run downloads an earlier run's tiles artifact.
+      actions: read
+    # SW-7481: Prompt Builder preview tiles + size/time measurement on one host; artifact only.
+    # moss_options_json carries the tile selection for this profile (see the header). backend
+    # candle renders on the Windows CUDA listeners, mlx on nax-macos-2, or on the dev Mac nax-macos
+    # only when flux3_app_runner_target names primary (default secondary).
+    uses: ./.github/workflows/prompt-builder-tiles.yml
+    with:
+      source_sha: ${{ inputs.ref }}
+      runner_target: ${{ inputs.flux3_app_runner_target == 'primary' && 'primary' || 'secondary' }}
+      backend: ${{ inputs.backend == 'candle' && 'cuda' || 'mlx' }}
+      options_json: ${{ inputs.moss_options_json }}
   mlx:
     if: ${{ needs.moss-selector-preflight.outputs.enabled != 'true' && (inputs.profile == '' || inputs.profile == 'catalog') && inputs.backend == 'mlx' }}
     needs: moss-selector-preflight
     name: mlx catalog campaign
-    # `rw-krea` and `nax` are the two macOS label sets verified as carried by a live runner
-    # (nax-macos-2 and nax-macos respectively). A label NO runner carries does not fail the
-    # dispatch -- the job queues silently until the run is cancelled -- so this is a closed choice
-    # rather than a free-text label.
-    runs-on: ${{ startsWith(inputs.runner_label, 'nax') && fromJSON('["self-hosted","macOS","ARM64","nax"]') || fromJSON('["self-hosted","macOS","ARM64","rw-krea"]') }}
+    # `cv-validation` is advertised only by `nax-macos-2`, so the secondary-Mac choice cannot
+    # spill onto the developer Mac (`nax-macos`) even though both provisioned Macs carry `rw-krea`.
+    runs-on: ${{ startsWith(inputs.runner_label, 'nax') && fromJSON('["self-hosted","macOS","ARM64","rw-starvector"]') || fromJSON('["self-hosted","macOS","ARM64","rw-krea","cv-validation"]') }}
     concurrency:
       group: memory-catalog-campaign-mlx-${{ github.run_id }}-${{ github.run_attempt }}
       cancel-in-progress: false
@@ -550,7 +687,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.push_every == 'artifact-only' && github.sha || inputs.ref }}
           # The job only ever needs the tip of `ref`: branch.sh cuts a brand-new branch from HEAD
           # (`git switch -c`), the harness commits per anchor on top of that, and push.sh pushes
           # that new branch -- a new branch whose base commit already exists on the remote pushes
@@ -561,11 +698,11 @@ jobs:
           # runner vs 8 seconds shallow -- for no benefit.
           fetch-depth: 1
 
-      - name: Cut the campaign branch
+      - name: Prepare the catalog campaign
         id: branch
         run: bash scripts/ci/memory-catalog/branch.sh
 
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       # No `npm ci`: every script this campaign runs imports only node built-ins and sibling
@@ -649,6 +786,26 @@ jobs:
         if: ${{ inputs.qwen_persistent_weights }}
         run: node scripts/ci/memory-catalog/bind-qwen-persistent-cache.mjs
 
+      - name: Provide a Hugging Face CLI for --download-missing
+        # The walk probes `hf` then `huggingface-cli` once and, finding neither, fetches nothing
+        # (run 43975075897 on nax-macos; nax-macos-2 happens to have `hf`). When neither is on PATH,
+        # install the repo's pinned client into a job-private venv under $RUNNER_TEMP -- never the
+        # runner user's Python or Homebrew -- and put its bin on PATH for the later steps. Same
+        # python3.12 + requirements-hf.txt pattern as macos-mlx.yml's provisioning steps.
+        if: ${{ inputs.download_missing }}
+        run: |
+          if command -v hf >/dev/null || command -v huggingface-cli >/dev/null; then
+            echo "Hugging Face CLI already on PATH; not installing one"
+            exit 0
+          fi
+          command -v python3.12 >/dev/null
+          python3.12 --version | grep -E '^Python 3\.12\.'
+          python3.12 -m venv "$RUNNER_TEMP/hf-cli-venv"
+          "$RUNNER_TEMP/hf-cli-venv/bin/python" -m pip install \
+            --disable-pip-version-check --no-input -r .github/requirements-hf.txt
+          "$RUNNER_TEMP/hf-cli-venv/bin/hf" version
+          echo "$RUNNER_TEMP/hf-cli-venv/bin" >> "$GITHUB_PATH"
+
       - name: Plan the walk
         run: bash scripts/ci/memory-catalog/plan.sh
 
@@ -663,20 +820,20 @@ jobs:
       - name: Push whatever landed
         # ALWAYS. A cancelled or timed-out walk has already committed every anchor it finished; this
         # is the step that makes sure those commits leave the box.
-        if: ${{ always() }}
+        if: ${{ always() && inputs.push_every != 'artifact-only' }}
         run: bash scripts/ci/memory-catalog/push.sh
 
       - name: Upload the campaign work dir
         if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.campaign }}-mlx-campaign-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/memory-catalog-${{ inputs.campaign }}-${{ github.run_id }}/
+          path: ${{ env.WORK_DIR_NATIVE }}
           if-no-files-found: warn
           retention-days: 30
 
       - name: Open the results PR
-        if: ${{ always() }}
+        if: ${{ always() && inputs.push_every != 'artifact-only' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/memory-catalog/pr.sh
@@ -705,16 +862,38 @@ jobs:
       BACKEND: candle
       MEMORY_CAMPAIGN_PROFILE: ${{ inputs.profile || 'catalog' }}
       DEFAULT_HF_CACHE: 'E:\huggingface\hub'
-      # The persistent inference clone, on the drive this runner already keeps its per-runner caches
-      # on. Deliberately NOT under $GITHUB_WORKSPACE or $RUNNER_TEMP: both are wiped between jobs,
-      # which is what made every dispatch re-pull ~650 MB over this box's slow link.
-      INFERENCE_CLONE_DIR: 'D:\memory-catalog-inference'
+      # The persistent inference object cache is resolved below under DEV_HOST_ROOT/cache,
+      # outside disposable job work, so completed jobs do not force another full fetch.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.push_every == 'artifact-only' && (inputs.profile == '' || inputs.profile == 'catalog') && github.sha || inputs.ref }}
           # See the mlx job's checkout step for why a shallow clone is sufficient here too.
           fetch-depth: 1
+
+      - name: Keep workflow tooling outside product source checks
+        shell: powershell
+        run: |
+          $exclude = & git rev-parse --git-path info/exclude
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot locate checkout-local excludes' }
+          [IO.File]::AppendAllText($exclude, "`n/runner-storage-tooling/`n", [Text.UTF8Encoding]::new($false))
+      - name: Check out workflow-owned storage tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: runner-storage-tooling
+          sparse-checkout: .github/actions/cleanup-runner-storage
+          persist-credentials: false
+      - name: Own disposable Windows campaign storage
+        uses: ./runner-storage-tooling/.github/actions/cleanup-runner-storage
+        with:
+          dev-host: 'true'
+      - name: Resolve managed build and object-cache paths
+        shell: powershell
+        run: |
+          if (-not $env:DEV_HOST_JOB_ROOT -or -not $env:DEV_HOST_ROOT) { throw 'Missing managed job storage' }
+          "CARGO_TARGET_DIR=$env:DEV_HOST_JOB_ROOT\target" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "INFERENCE_CLONE_DIR=$env:DEV_HOST_ROOT\cache\memory-catalog-inference" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       # WHY THIS STEP EXISTS: `bash` ON THIS BOX IS THE WSL RELAY, NOT GIT BASH.
       # ------------------------------------------------------------------------------------------
@@ -788,12 +967,12 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $binDir
           Write-Host "bash for this job: $bash"
 
-      - name: Cut the campaign branch
+      - name: Prepare the catalog campaign
         if: ${{ !startsWith(inputs.profile, 'sdxl-cuda-') }}
         id: branch
         run: bash scripts/ci/memory-catalog/branch.sh
 
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
 
@@ -879,13 +1058,13 @@ jobs:
           set NVCC_CCBIN=%VCToolsInstallDir%bin\Hostx64\x64
           cargo build --release --locked -p sceneworks-memory-adapter --features candle --bin memory-candle-adapter
           if errorlevel 1 exit /b 1
-          rem CI_IMPACT: manual SDXL profiles only; three pure binding/clock contracts, no GPU or model calls.
+          rem CI_IMPACT: manual endpoint profiles only; three pure binding/clock contracts, no GPU or model calls.
           if "%MEMORY_CAMPAIGN_PROFILE:~0,10%"=="sdxl-cuda-" (
-            cargo test --release --locked -p sceneworks-memory-adapter --features candle --bin memory-candle-adapter sdxl_endpoint_ -- --nocapture
+            cargo test --release --locked -p sceneworks-memory-adapter --features candle --bin memory-candle-adapter endpoint_ -- --nocapture
             if errorlevel 1 exit /b 1
           )
           rem Workspace target belongs to this runner service, which schedules one job at a time.
-          echo ADAPTER=%GITHUB_WORKSPACE%\target\release\memory-candle-adapter.exe>>%GITHUB_ENV%
+          echo ADAPTER=%CARGO_TARGET_DIR%\release\memory-candle-adapter.exe>>%GITHUB_ENV%
 
       # CI_IMPACT: explicit replay only. Reuses this job's native CUDA toolchain and caches,
       # runs the new pure gate contracts and strict worker Clippy, then builds the real app/worker.
@@ -907,12 +1086,9 @@ jobs:
           if errorlevel 1 exit /b 1
           cargo clippy --release --locked -p sceneworks-worker --features backend-candle --lib -- -D warnings
           if errorlevel 1 exit /b 1
-          rem Preserve linked capability output from this already-required worker build; no weights or inference.
-          cargo run --release --locked -p sceneworks-worker --no-default-features --features backend-candle --bin dump-engine-capabilities -- "%RUNNER_TEMP%\memory-catalog-%CAMPAIGN%-%GITHUB_RUN_ID%\engine-capability-facts"
-          if errorlevel 1 exit /b 1
           cargo build --release --locked -p sceneworks-rust-api --features backend-candle --bin sceneworks-rust-api
           if errorlevel 1 exit /b 1
-          echo SDXL_REPLAY_API=%GITHUB_WORKSPACE%\target\release\sceneworks-rust-api.exe>>%GITHUB_ENV%
+          echo SDXL_REPLAY_API=%CARGO_TARGET_DIR%\release\sceneworks-rust-api.exe>>%GITHUB_ENV%
 
       # The owned UUID guard below supplies trusted inventory and idle/post-idle checks without
       # the former name-based process reap or CUDA-ordinal-as-NVML-index ambiguity.
@@ -939,25 +1115,46 @@ jobs:
         shell: powershell
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          # The catalog measures on physical GPU1 whichever listener runs the job: PCI bus order makes
+          # CUDA_VISIBLE_DEVICES=1 (job env) mean nvidia-smi index 1, and --require-physical-index 1
+          # refuses before launch if the bound card is anything else.
+          CUDA_DEVICE_ORDER: PCI_BUS_ID
+          NVIDIA_VISIBLE_DEVICES: "1"
         run: |
-          python -I scripts/ci/windows_cuda_execution.py --actor memory-catalog-candle --budget-minutes 1440 --cuda-ordinals 0 -- bash scripts/ci/memory-catalog/run.sh
-          if ($LASTEXITCODE -ne 0) { throw 'owned CUDA catalog walk failed' }
+          # The wrapper launches its child with CreateProcess, which searches System32 BEFORE PATH, so a
+          # bare `bash` is the WSL relay there (run 44078338103: "execvpe(/bin/bash) failed"). PowerShell
+          # resolves through PATH, where the Git Bash step above put Git's bin first: pass that path.
+          $gitBash = (Get-Command bash.exe -CommandType Application | Select-Object -First 1).Source
+          if ($gitBash -like "$env:SystemRoot*") { Write-Host "::error title=WSL bash::bash resolves to the WSL relay ($gitBash), not Git Bash"; exit 1 }
+          python -I scripts/ci/windows_cuda_execution.py --actor memory-catalog-candle --budget-minutes 1440 --cuda-ordinals 0 --require-physical-index 1 -- $gitBash scripts/ci/memory-catalog/run.sh
+          $walkStatus = $LASTEXITCODE
+          if ($walkStatus -ne 0) {
+            # The wrapper prints one JSON line; its receipt (error, child exit) and the walk's own
+            # log and failing cases are printed here, and the receipt is copied into the work dir.
+            node scripts/ci/memory-catalog/walk-report.mjs --work-dir "$env:WORK_DIR_NATIVE" --receipt "$env:RUNNER_TEMP\sceneworks-cuda-execution-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-memory-catalog-candle\resource-receipt.json"
+            throw "owned CUDA catalog walk failed (exit $walkStatus)"
+          }
 
       - name: Push whatever landed
-        if: ${{ always() && !startsWith(inputs.profile, 'sdxl-cuda-') }}
+        if: ${{ always() && inputs.push_every != 'artifact-only' && !startsWith(inputs.profile, 'sdxl-cuda-') }}
         run: bash scripts/ci/memory-catalog/push.sh
 
       - name: Upload the campaign work dir
+        id: campaign_artifact
         if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.campaign }}-candle-campaign-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/memory-catalog-${{ inputs.campaign }}-${{ github.run_id }}/
+          path: ${{ env.WORK_DIR_NATIVE }}
           if-no-files-found: warn
           retention-days: 30
 
       - name: Open the results PR
-        if: ${{ always() && !startsWith(inputs.profile, 'sdxl-cuda-') }}
+        if: ${{ always() && inputs.push_every != 'artifact-only' && !startsWith(inputs.profile, 'sdxl-cuda-') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/memory-catalog/pr.sh
+      - name: Confirm evidence is published before disposable cleanup
+        if: ${{ always() && steps.campaign_artifact.outcome == 'success' }}
+        shell: powershell
+        run: '"DEV_HOST_WORK_UPLOADS_COMPLETE=true" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append'

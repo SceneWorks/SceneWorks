@@ -20,8 +20,9 @@ vi.mock("../api.js", async (importOriginal) => {
 
 import { AppContext } from "../context/AppContext.js";
 import { AudioStudio } from "./AudioStudio.jsx";
-import { KEEP_ALIVE_VIEWS, navSections, viewTitles } from "../App.jsx";
+import { navSections, viewTitles } from "../App.jsx";
 import { PROMPT_REFINE_MODEL_ID } from "../constants.js";
+import { withoutInfoTips } from "../components/InfoTip.jsx";
 
 beforeEach(() => {
   appConfirmMock.mockReset();
@@ -478,6 +479,7 @@ describe("AudioStudio prompt guides and refinement (sc-14353)", () => {
     await click(modeTab(container, "Music"));
     const promptInput = container.querySelector('textarea[aria-label="Prompt"]');
     await setTextareaValue(promptInput, "dreamy pop");
+    await vi.waitFor(() => expect(buttonWithText(container, "Refine my prompt").disabled).toBe(false));
     await click(buttonWithText(container, "Refine my prompt"));
     await settle({ microtasks: 8 });
 
@@ -1058,6 +1060,29 @@ describe("AudioStudio Sound FX generation (sc-13409)", () => {
     expect(generateButton(container).disabled).toBe(false);
   });
 
+  it("submits on Cmd+Enter or Ctrl+Enter in the prompt, and the hint names this platform's key", async () => {
+    const createAudioJob = vi.fn(async () => ({ id: "sfx-key", type: "audio_generate", status: "queued" }));
+    await render(baseContext({ createAudioJob, rememberLocalGenerationJob: vi.fn() }));
+    await click(modeTab(container, "Sound FX"));
+    const prompt = container.querySelector(".prompt-input");
+    await setTextarea(prompt, "a heavy wooden door creaking open");
+
+    await act(async () => {
+      prompt.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(createAudioJob).not.toHaveBeenCalled();
+    await act(async () => {
+      prompt.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(createAudioJob).toHaveBeenCalledTimes(1);
+
+    const hint = [...container.querySelectorAll(".kbd-hint kbd")].map((key) => key.textContent).join(" ");
+    expect([["⌘ ↵", "Meta+Enter"], ["Ctrl ↵", "Control+Enter"]]).toContainEqual([
+      hint,
+      generateButton(container).getAttribute("aria-keyshortcuts"),
+    ]);
+  });
+
   it("surfaces the CFG guidance + steps sampling knobs only on the Sound FX tab, not on Speech", async () => {
     await render(baseContext({ createAudioJob: vi.fn() }));
     // Speech (Kokoro) is not a diffusion model — no guidance/steps knobs.
@@ -1388,10 +1413,13 @@ describe("AudioStudio Music generation (sc-13410)", () => {
     expect(payload.editRegionStartSecs).toBeUndefined();
   });
 
-  it("rides an inpaint edit through with a bounded region + strength", async () => {
+  // SW-7506: the inpaint rides through on its region alone. ACE-Step (the only engine with edit
+  // modes) never reads an edit strength, so the studio offers none and a strength saved by an older
+  // build stays off the request.
+  it("rides an inpaint edit through with a bounded region and no edit strength", async () => {
     window.localStorage.setItem(
       "sceneworks-studio-audio-project_1",
-      JSON.stringify({ sourceAudioAssetId: "audio-src-1" }),
+      JSON.stringify({ sourceAudioAssetId: "audio-src-1", editStrength: 0.7 }),
     );
     const sourceAsset = { id: "audio-src-1", type: "audio", displayName: "Base loop" };
     const createAudioJob = vi.fn(async () => ({ id: "inpaint-1" }));
@@ -1407,7 +1435,7 @@ describe("AudioStudio Music generation (sc-13410)", () => {
     // editMode defaults to the first advertised op ("inpaint") — which reveals the region window.
     await setNumber(container.querySelector(".settings-field-region-start input"), "2");
     await setNumber(container.querySelector(".settings-field-region-end input"), "5");
-    await setNumber(container.querySelector(".settings-field-edit-strength input"), "0.7");
+    expect(container.querySelector(".settings-field-edit-strength")).toBeNull();
     await submitForm();
 
     const payload = createAudioJob.mock.calls[0][0];
@@ -1415,7 +1443,7 @@ describe("AudioStudio Music generation (sc-13410)", () => {
     expect(payload.editMode).toBe("inpaint");
     expect(payload.editRegionStartSecs).toBe(2);
     expect(payload.editRegionEndSecs).toBe(5);
-    expect(payload.editStrength).toBe(0.7);
+    expect(payload).not.toHaveProperty("editStrength");
   });
 
   it("rides a cover restyle through as a whole-clip AudioEdit: source + editMode=cover, no region (sc-13821)", async () => {
@@ -2033,9 +2061,6 @@ describe("AudioStudio multi-speaker reveal (sc-13676)", () => {
 });
 
 describe("Audio nav registration (sc-13407)", () => {
-  it("registers Audio in KEEP_ALIVE_VIEWS", () => {
-    expect(KEEP_ALIVE_VIEWS.has("Audio")).toBe(true);
-  });
 
   it("registers an Audio view title + blurb", () => {
     expect(viewTitles.Audio).toBeTruthy();
@@ -2152,7 +2177,7 @@ describe("AudioStudio YuE lyrics-to-song (sc-19385)", () => {
         .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
     });
   };
-  const caption = (label) => label.childNodes[0].textContent.trim();
+  const caption = (label) => withoutInfoTips(label.childNodes[0]).trim();
   const settingsCaptions = () => [...container.querySelectorAll(".settings-bar label")].map(caption);
   const advancedCaptions = () => [...container.querySelectorAll(".advanced-panel label")].map(caption);
   const advancedField = (text) =>

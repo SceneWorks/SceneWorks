@@ -1,20 +1,5 @@
 import { resolveJobResultAssets } from "../../jobResultAssets.js";
-import { SCAIL2_MODEL_ID } from "../../videoStudioValidation.js";
 import { tierLabel } from "../../quantTier.js";
-
-export const MOTIONS = [
-  "static",
-  "slow push-in",
-  "pull out",
-  "pan left",
-  "pan right",
-  "tilt up",
-  "tilt down",
-  "handheld",
-];
-
-// Named so the initial state and the recipe replay's "absent → default" reset can't drift apart.
-export const DEFAULT_MOTION = "slow push-in";
 
 // Resolve a video job's result assets against the live catalog so the
 // WorkerProgressCard video-player variant can play the finished clip (sc-2089).
@@ -33,30 +18,43 @@ export function humanizedNumberMenu(menu) {
   return `${menu.slice(0, -1).join(", ")}, or ${menu[menu.length - 1]}`;
 }
 
-export const ltxVideoModelId = "ltx_2_3";
+// Served ModelSpec predicates for LTX video generations (OPT-2 / APP-3): derived strictly from
+// served product family, type, loraCompatibility generation, and resource metadata rather than
+// model-id literals.
+export function isLtx25VideoModel(model) {
+  return (
+    model?.family === "ltx-video" &&
+    model?.type === "video" &&
+    model?.loraCompatibility?.generation === "2.5"
+  );
+}
 
-export const ltx25VideoModelId = "ltx_2_5";
+export function isLtx23PipelineModel(model) {
+  return (
+    model?.family === "ltx-video" &&
+    model?.type === "video" &&
+    model?.loraCompatibility?.generation === "2.3" &&
+    Boolean(model?.resources?.distilledCheckpoint?.variants)
+  );
+}
+
+// Default video route: prefer the catalog-recommended video model (LTX-2.3 ships `recommended: true`
+// while LTX-2.5 is opt-in `recommended: false`), falling back to the legacy LTX-2.3 pipeline entry
+// or the first available video model.
+export function defaultVideoModelIdFor(videoModels = []) {
+  return (
+    videoModels.find((item) => item?.recommended === true)?.id ??
+    videoModels.find((item) => isLtx23PipelineModel(item))?.id ??
+    videoModels[0]?.id ??
+    ""
+  );
+}
 
 export const LTX25_AUTO_DURATION_MIN_SECONDS = 4;
 
 export const LTX25_AUTO_DURATION_MAX_SECONDS = 15;
 
 export const LTX25_TEMPORAL_UPSAMPLE_MAX_ROUNDS = 2;
-
-export const ltxIcLoraModelIds = new Set([ltxVideoModelId, "ltx_2_3_eros", ltx25VideoModelId]);
-
-// Keep this list to native Candle engines that publish a real Model Manager variant matrix. The
-// picker only enables entries whose individual install is complete (`installedTiers`); in particular,
-// adding SCAIL-2 here never fabricates q4/q8 for a dense-only or partial local snapshot.
-export const candleTierModelIds = new Set([
-  "wan_2_2",
-  "wan_2_2_t2v_14b",
-  "wan_2_2_i2v_14b",
-  "scail2_14b",
-  "minimax_h3",
-  "minimax_h3_ref",
-  ltx25VideoModelId,
-]);
 
 // sc-20969 terminal acceptance admits exactly SCAIL-2's shipped q4/q8/bf16 Candle packages. Keep
 // this execution allowlist literal and local so an unrelated future catalog tier cannot become
@@ -72,17 +70,15 @@ export const legacyDefaultTextEncoderId = "default";
 
 export const amoralTextEncoderId = "ltx_amoral_gemma_3_12b";
 
-export const ltxIcLoraRequiredModes = new Set(["extend_clip", "video_bridge", "replace_person"]);
-
 export const TIER_SCREEN = "video";
 
 export const MAX_SCAIL2_REFERENCE_CHARACTERS = 6;
 
 export function videoExecutionTierModel(model, backend) {
   const acceptedTiers =
-    model?.id === SCAIL2_MODEL_ID
+    model?.family === "scail2" && model?.type === "video"
       ? SCAIL2_CANDLE_PRODUCT_TIERS
-      : model?.id === ltx25VideoModelId
+      : isLtx25VideoModel(model)
         ? LTX25_CANDLE_PRODUCT_TIERS
         : null;
   if (backend !== "candle" || acceptedTiers === null) {
@@ -125,7 +121,7 @@ export function unavailableRecipeTierMessage(model, backend, tier) {
   const recorded = tierLabel(tier);
   if (
     backend === "candle" &&
-    model?.id === SCAIL2_MODEL_ID &&
+    model?.family === "scail2" && model?.type === "video" &&
     !SCAIL2_CANDLE_PRODUCT_TIERS.includes(tier)
   ) {
     return `This recipe was recorded at ${recorded}, which is not enabled for SCAIL-2 Candle generation. Replay it on MLX, or install an admitted SCAIL-2 tier in Model Manager before starting a new generation.`;
@@ -135,4 +131,5 @@ export function unavailableRecipeTierMessage(model, backend, tier) {
 
 // Video sub-modes that map onto a recipe workflow. extend_clip / replace_person
 // aren't recipe workflows, so "Save as Preset" is gated to these.
-export const VIDEO_PRESET_MODES = ["image_to_video", "text_to_video", "first_last_frame"];
+// SW-6059: Reference → Video presets carry a RefMod composition (and the H3 reference sizing).
+export const VIDEO_PRESET_MODES = ["image_to_video", "text_to_video", "first_last_frame", "reference_to_video"];

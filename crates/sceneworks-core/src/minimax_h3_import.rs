@@ -41,49 +41,7 @@ pub const MINIMAX_H3_RESIDENT_COMPONENTS: &[(&str, &str)] = &[
     ("transformer_ref", MINIMAX_H3_REFERENCE_PARTITION_MODEL),
 ];
 
-/// Task compatibility declared independently of architecture and tensor shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MiniMaxH3Partition {
-    Fl2va,
-    Ref2va,
-    Hybrid,
-}
-
-impl MiniMaxH3Partition {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Fl2va => "fl2va",
-            Self::Ref2va => "ref2va",
-            Self::Hybrid => "hybrid",
-        }
-    }
-
-    pub fn supports_base(self) -> bool {
-        matches!(self, Self::Fl2va | Self::Hybrid)
-    }
-
-    pub fn supports_references(self) -> bool {
-        matches!(self, Self::Ref2va | Self::Hybrid)
-    }
-
-    pub fn from_entry(entry: &Map<String, Value>) -> Result<Self, String> {
-        let partition = match entry_str(entry, "minimaxH3Partition") {
-            Some("fl2va") => Self::Fl2va,
-            Some("ref2va") => Self::Ref2va,
-            Some("hybrid") => Self::Hybrid,
-            _ => return Err("MiniMax-H3 task compatibility is ambiguous: explicitly declare minimaxH3Partition fl2va, ref2va, or hybrid; shapes and directory names do not prove compatibility".to_owned()),
-        };
-        let expected = if partition == Self::Ref2va {
-            MINIMAX_H3_REFERENCE_PARTITION_MODEL
-        } else {
-            MINIMAX_H3_BASE_PARTITION_MODEL
-        };
-        if entry_str(entry, "baseModel") != Some(expected) {
-            return Err(format!("MiniMax-H3 {} requires exact compatible baseModel {expected}; incompatible or missing base declaration", partition.as_str()));
-        }
-        Ok(partition)
-    }
-}
+pub use sceneworks_options::h3_import_facts::MiniMaxH3Partition;
 
 /// H3 compatibility is also an architecture constraint, even when `family` was omitted.
 pub fn entry_requires_minimax_h3_family(entry: &Map<String, Value>) -> bool {
@@ -174,6 +132,44 @@ pub fn entry_partition_model(
             partition.as_str()
         )),
     }
+}
+
+/// The builtin partition ids whose catalog-declared adapters (a LoRA's `modelIds`, sc-19563) an
+/// imported MiniMax-H3 finetune accepts, or `[]` for every entry that is not one.
+///
+/// A finetune keeps its own model id, so an exact-id `modelIds` gate alone refuses every
+/// partition-scoped adapter on it — lightx2v's turbo files included — even though the worker
+/// renders the finetune under that partition's semantics ([`entry_partition_model`]) and folds the
+/// adapter into the imported DiT. The partition the declaration names is the identity the gate is
+/// really asking about: `fl2va` answers for `minimax_h3`, `ref2va` for `minimax_h3_ref`.
+///
+/// `mode` narrows a `hybrid` import to the partition that request will actually run — the same
+/// `reference_to_video` split the worker applies — so an fl2v adapter on a reference render stays
+/// refused exactly as it is on the stock pair. With no mode (a preset, the picker) a hybrid answers
+/// for both partitions, because it serves both.
+pub fn entry_adapter_partition_models(
+    entry: &Map<String, Value>,
+    mode: Option<&str>,
+) -> Vec<&'static str> {
+    if !entry_is_imported_minimax_h3(entry) {
+        return Vec::new();
+    }
+    let Ok(partition) = MiniMaxH3Partition::from_entry(entry) else {
+        return Vec::new();
+    };
+    if let Some(mode) = mode {
+        return entry_partition_model(entry, mode.trim() == "reference_to_video")
+            .map(|model| vec![model])
+            .unwrap_or_default();
+    }
+    let mut models = Vec::new();
+    if partition.supports_base() {
+        models.push(MINIMAX_H3_BASE_PARTITION_MODEL);
+    }
+    if partition.supports_references() {
+        models.push(MINIMAX_H3_REFERENCE_PARTITION_MODEL);
+    }
+    models
 }
 
 /// A validated dense MiniMax-H3 import assembly — see the module docs.
@@ -271,7 +267,7 @@ impl MiniMaxH3ImportAssembly {
         let source_encoding = match plan.context.get("sourceEncoding") {
             None => None,
             Some(Value::String(value))
-                if matches!(value.as_str(), "convrot_int8" | "asym_w4a8_int8") =>
+                if crate::minimax_h3_codec::source_codec_id(value).is_some() =>
             {
                 Some(value.clone())
             }
@@ -375,18 +371,7 @@ pub fn entry_assembly(entry: &Map<String, Value>) -> Option<&Map<String, Value>>
 /// Keyed entirely on the entry, never on the model id: an imported checkpoint's id is the user's,
 /// and admitting a BUILTIN id here is refused separately by every caller (a builtin id names the
 /// shipped weights, so a plan riding under it would render one checkpoint under another's name).
-pub fn entry_is_imported_minimax_h3(entry: &Map<String, Value>) -> bool {
-    entry_str(entry, "family") == Some(MINIMAX_H3_IMPORT_FAMILY)
-        && entry_str(entry, "importSourceShape") == Some(MINIMAX_H3_IMPORT_SOURCE_SHAPE)
-        && crate::jobs_store::checkpoint_plan_checkpoint_id(entry).is_some()
-        && entry_assembly(entry).is_some_and(|assembly| {
-            assembly.get("schemaVersion").and_then(Value::as_u64)
-                == Some(MINIMAX_H3_ASSEMBLY_SCHEMA_VERSION)
-                && MiniMaxH3Partition::from_entry(entry).is_ok_and(|partition| {
-                    assembly.get("partition").and_then(Value::as_str) == Some(partition.as_str())
-                })
-        })
-}
+pub use sceneworks_options::h3_import_facts::entry_is_imported_minimax_h3;
 
 /// Re-derive the assembly from the plan the store resolved and require it to equal the binding the
 /// entry carries. The render-time half of the import's validation: a stamped binding that names a
@@ -811,6 +796,11 @@ pub fn apply_minimax_h3_studio_surface_defaults(entry: &mut Map<String, Value>) 
             entry.insert(key.to_owned(), value.clone());
         }
     }
+    // Imported checkpoints accept RefMod conditioning in their declared modes.
+    // The catalog entries' clip continuation remains outside those modes.
+    if let Some(capabilities) = entry.get_mut("capabilities").and_then(Value::as_array_mut) {
+        capabilities.retain(|mode| mode.as_str() != Some("extend_clip"));
+    }
     for key in [
         "candle",
         "requiresLicenseAcknowledgment",
@@ -1085,6 +1075,64 @@ mod tests {
     }
 
     #[test]
+    fn imported_finetunes_answer_for_their_declared_partition_adapters() {
+        let entry = |value: Value| value.as_object().unwrap().clone();
+        let import = |base: &str, partition: &str| {
+            entry(json!({
+                "id": "my_h3_finetune", "family": MINIMAX_H3_IMPORT_FAMILY,
+                "importSourceShape": MINIMAX_H3_IMPORT_SOURCE_SHAPE,
+                "baseModel": base, "minimaxH3Partition": partition,
+                "importPlan": {"checkpointId": "managed/my_h3_finetune", "assembly": {
+                    "schemaVersion": MINIMAX_H3_ASSEMBLY_SCHEMA_VERSION, "partition": partition
+                }}
+            }))
+        };
+        let fl2va = import("minimax_h3", "fl2va");
+        let ref2va = import("minimax_h3_ref", "ref2va");
+        let hybrid = import("minimax_h3", "hybrid");
+        assert_eq!(entry_adapter_partition_models(&fl2va, None), ["minimax_h3"]);
+        assert_eq!(
+            entry_adapter_partition_models(&ref2va, None),
+            ["minimax_h3_ref"]
+        );
+        assert_eq!(
+            entry_adapter_partition_models(&hybrid, None),
+            ["minimax_h3", "minimax_h3_ref"]
+        );
+        // A hybrid narrows to the partition the request runs, as the worker does.
+        assert_eq!(
+            entry_adapter_partition_models(&hybrid, Some("first_last_frame")),
+            ["minimax_h3"]
+        );
+        assert_eq!(
+            entry_adapter_partition_models(&hybrid, Some("reference_to_video")),
+            ["minimax_h3_ref"]
+        );
+        // A mode the partition cannot serve answers for nothing rather than a guess.
+        assert!(entry_adapter_partition_models(&fl2va, Some("reference_to_video")).is_empty());
+        // Stock entries, unverified plans, mismatched declarations and other families are not
+        // imports, so they keep exact-id gating.
+        let mut forged = fl2va.clone();
+        forged["importPlan"]["assembly"]["partition"] = json!("hybrid");
+        let mut planless = fl2va.clone();
+        planless.remove("importPlan");
+        let mut other_family = fl2va.clone();
+        other_family.insert("family".to_owned(), json!("wan-video"));
+        for other in [
+            entry(json!({"id":"minimax_h3","family":"minimax-h3"})),
+            import("minimax_h3", "ref2va"),
+            forged,
+            planless,
+            other_family,
+        ] {
+            assert!(
+                entry_adapter_partition_models(&other, None).is_empty(),
+                "{other:?}"
+            );
+        }
+    }
+
+    #[test]
     fn identical_weights_require_explicit_compatible_task_declarations() {
         let plan = dense_dit_plan();
         for invalid in [
@@ -1124,6 +1172,7 @@ mod tests {
             stamp_imported_minimax_h3_entry(&mut entry, &assembly);
             apply_minimax_h3_studio_surface_defaults(&mut entry);
             assert_eq!(entry["capabilities"], json!(operations));
+            assert_eq!(entry["limits"]["maxRefMods"], 8, "{partition}");
             assert_eq!(
                 entry_partition_model(&entry, false).is_ok(),
                 partition != "ref2va"
@@ -1407,15 +1456,19 @@ mod tests {
         // The residue an import request that guessed `type: "image"` leaves behind must not survive:
         // route-owned fields are the partition's, not the request's.
         entry.insert("capabilities".to_owned(), json!(["text_to_image"]));
-        entry.insert("limits".to_owned(), json!({ "resolutions": ["1024x1024"] }));
+        entry.insert("limits".to_owned(), json!({ "resolutions": ["1024x1024"], "hardMaxDuration": 14.375, "durations": [5.1667, 14.375] }));
         crate::lora_family::apply_model_manifest_defaults(
             &mut entry,
             "video",
             Some(MINIMAX_H3_IMPORT_FAMILY),
         );
         let base = builtin_base_partition_entry().expect("the shipped catalog carries minimax_h3");
-        assert_eq!(entry["capabilities"], base["capabilities"]);
         assert_eq!(entry["limits"], base["limits"]);
+        assert!(base["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("extend_clip")));
+        assert_eq!(entry["limits"]["hardMaxDuration"], 20.0417);
         assert_eq!(entry["defaults"], base["defaults"]);
         assert_eq!(
             entry["capabilities"],

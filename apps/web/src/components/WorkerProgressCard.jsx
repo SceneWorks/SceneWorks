@@ -1,6 +1,9 @@
+import { formatMemoryWarning } from "../api/jobs.js";
 import { useMediaTicket } from "../hooks/useMediaTicket.js";
+import { canContinueTraining, ContinueTrainingAction } from "./ContinueTrainingAction.jsx";
 import { AssetVedaOutcome, VedaOutcome } from "./VedaOutcome.jsx";
 import React, { useEffect, useMemo, useState } from "react";
+import { trackedLazy, trackedLazyImport } from "./LazyScreen.jsx";
 import { actionStatuses, terminalStatuses } from "../jobTypes.js";
 import { formatSeconds, liveElapsedSeconds, percent } from "../formatting.js";
 // m:ss transport clock — shared with the Audio Studio's take deck (epic 14361) so both
@@ -18,7 +21,12 @@ import { deriveWorkerHardware, findWorkerForJob, liveMeters } from "../workers.j
 import { AssetMedia, AssetThumbnail, assetUrl, posterUrl, suppressThumbnailContextMenu } from "./assetMedia.jsx";
 import { LikenessBadge } from "./LikenessBadge.jsx";
 import { AudioTrackBadge } from "./AudioTrackBadge.jsx";
+import { assetBatchIndex } from "../jobResultAssets.js";
 import { ModelAttribution } from "./ModelAttribution.jsx";
+// A failed job's link to the memory admission topic (SW-7505). It loads only for a card with an
+// error, which keeps the help link out of the initial bundle; a chunk that fails to load shows none.
+const MemoryRefusalHelp = React.lazy(() => trackedLazyImport(() => import("./MemoryRefusalHelp.jsx"))
+  .then((module) => ({ default: module.MemoryRefusalHelp }), () => ({ default: () => null })));
 // Keep chunk failures local to this optional result detail. A retry must create a new lazy
 // component: React.lazy caches rejected imports as well as successful ones.
 export class PrefixKvCacheDetailBoundary extends React.Component {
@@ -26,10 +34,7 @@ export class PrefixKvCacheDetailBoundary extends React.Component {
     return import("./PrefixKvCacheDetail.jsx");
   }
 
-  createDetail = () => React.lazy(() =>
-    PrefixKvCacheDetailBoundary.loadDetail()
-      .then((module) => ({ default: module.PrefixKvCacheDetail })),
-  );
+  createDetail = () => trackedLazy(() => PrefixKvCacheDetailBoundary.loadDetail(), "PrefixKvCacheDetail");
 
   state = { error: null, Detail: this.createDetail() };
 
@@ -61,13 +66,8 @@ export class PrefixKvCacheDetailBoundary extends React.Component {
 // sc-2093 cleanup deleted the legacy JobProgress.jsx that originally housed it.
 export function useLiveJobElapsedSeconds(job) {
   const active = !terminalStatuses.has(job.status) && Boolean(job.startedAt);
-  // sc-11961 (S2): this card renders inside kept-alive studios (Image/Video/Document/
-  // Training/Character). Under keep-alive a studio stays mounted while hidden, so its
-  // in-flight job cards would otherwise keep this 1s timer ticking in the background —
-  // and with several studios visited, several timers would run concurrently. Gate the
-  // interval on the screen being the foreground view. `useScreenActive()` defaults to
-  // true outside a KeepAlivePane, so the OUT screens that render this card (Queue, Model
-  // Manager, Setup Wizard) are unaffected.
+  // Page unmount disposes the timer. Also honor explicit visibility overrides
+  // when a card is embedded in a hidden panel within the active page.
   const screenActive = useScreenActive();
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -102,6 +102,7 @@ const JOB_TYPE_CHIP = {
   image_edit: "Generate Image",
   image_vqa: "Generate Image",
   image_interleave: "Generate Image",
+  image_ai_analysis: "Analyze for AI",
   video_generate: "Generate Video",
   video_extend: "Generate Video",
   video_bridge: "Generate Video",
@@ -109,6 +110,9 @@ const JOB_TYPE_CHIP = {
   audio_generate: "Generate Audio",
   person_replace: "Person Replace",
   lora_train: "Training Run",
+  ref_mod_create: "Create RefMod",
+  ref_mod_batch_create: "Create RefMods",
+  ref_mod_import: "Import RefMods",
   training_caption: "Dataset Captioning",
   model_download: "Model Import",
   model_import: "Model Import",
@@ -134,7 +138,7 @@ const STATUS_LABEL = {
   pending_workflow: "Creating source image",
   running: "Running",
   completed: "Complete",
-  canceled: "Cancelled",
+  canceled: "Canceled",
   failed: "Failed",
   interrupted: "Interrupted",
 };
@@ -216,14 +220,31 @@ function derivePromptJobTitle(job, truncate) {
 // Until then, derive client-side from payload fields per the design spec. The
 // fallbacks here intentionally mirror the table at docs/design/worker-progress-card.md
 // so behavior matches once the server-side enrichment ships.
-export function deriveJobTitle(job) {
-  if (job?.title) return job.title;
+export function deriveJobTitle(job, models = []) {
   const payload = job?.payload ?? {};
+  // Derive training titles even for saved runs whose server title predates the model label.
+  if (job?.type === "lora_train") {
+    const loraName = payload.loraName ?? payload.outputName ?? payload.targetName ?? payload.plan?.output?.loraId ?? payload.loraId ?? "(unnamed LoRA)";
+    const modelId = payload.plan?.target?.baseModel ?? payload.baseModel ?? payload.model ?? "(unknown model)";
+    return `Training Run - ${loraName} - ${models.find((model) => model.id === modelId)?.name ?? modelId}`;
+  }
+  if (job?.title) return job.title;
   const promptTitle = derivePromptJobTitle(job, true);
   if (promptTitle) return promptTitle;
   switch (job?.type) {
-    case "lora_train":
-      return `Training Run — ${payload.loraName ?? payload.outputName ?? payload.targetName ?? payload.plan?.output?.loraId ?? payload.loraId ?? "(unnamed LoRA)"}`;
+    case "ref_mod_create":
+      return `Create RefMod — ${payload.recipe?.name || "(unnamed RefMod)"}`;
+    case "ref_mod_batch_create": {
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      const first = items[0]?.recipe?.name || "(unnamed RefMod)";
+      return items.length > 1 ? `Create RefMods — ${first} and ${items.length - 1} more` : `Create RefMods — ${first}`;
+    }
+    case "ref_mod_import": {
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      const first = items[0]?.file ?? items[0]?.sourceUrl?.split("/").pop() ?? "";
+      if (!first) return "Import RefMod";
+      return items.length > 1 ? `Import RefMods — ${first} and ${items.length - 1} more` : `Import RefMod — ${first}`;
+    }
     case "training_caption":
       return `Dataset Captioning — ${payload.datasetName ?? payload.datasetId ?? "(unnamed dataset)"}`;
     case "model_download":
@@ -246,8 +267,8 @@ export function deriveJobTitle(job) {
 
 // Queue cards can opt into revealing the original prompt even when the server's
 // human-readable title has already been shortened.
-export function deriveFullJobTitle(job) {
-  return derivePromptJobTitle(job, false) ?? deriveJobTitle(job);
+export function deriveFullJobTitle(job, models = []) {
+  return derivePromptJobTitle(job, false) ?? deriveJobTitle(job, models);
 }
 
 function shortJobId(id) {
@@ -339,28 +360,42 @@ function ProgressBar({ status, progress }) {
 // ships interimAssets is just empty.
 const THUMBNAIL_VARIANTS = new Set(["image-grid", "video-player", "audio-player", "small-row", "hidden"]);
 
-// Live denoise preview (epic 16624, sc-16905). Image workers stream a single latent-resolution
-// frame of the developing render as `result.previewFrame` (sc-16904: `{imageIndex, current,
-// total, dataUrl}`, single slot, replaced per progress POST and dropped when the image's final
-// asset lands). Shim it into the sc-2085 interim-thumbnail seam so every screen that renders this
-// card gets the live preview without threading a prop. The stable id keeps the grid cell in place
-// across frames (the <img> src just updates), and can never collide with a real asset id, so the
-// finals-supersede-interims dedupe in mergeThumbnails is untouched. Terminal jobs never show a
-// frame even if a stale one survived in the record (e.g. a failure between POSTs). Engines that
-// don't emit previews simply never produce the field — the card looks exactly as before.
+// Workers stream one display-only frame at a time as `result.previewFrame`, including a
+// thumbnail when an image finishes. Retain frames per slot until the batch commits its assets;
+// terminal jobs never show stale previews, and real assets supersede their preview slots.
 export function livePreviewInterimAssets(job) {
   const frame = job?.result?.previewFrame;
   if (!frame?.dataUrl || terminalStatuses.has(job.status)) {
     return [];
   }
-  return [
-    {
-      id: "live-denoise-preview",
-      type: "image",
-      url: frame.dataUrl,
-      __interim: true,
-    },
-  ];
+  const index = frame.imageIndex ?? 0;
+  return [{
+    id: `live-denoise-preview-${index}`,
+    type: "image",
+    url: frame.dataUrl,
+    __interim: true,
+    batchIndex: index,
+  }];
+}
+
+// Private staged outputs are not catalog assets yet. Keep the latest thumbnail for each
+// batch slot across slim ticks and subsequent images, scoped to this job's current attempt.
+function useRetainedPreviewAssets(job) {
+  const scope = terminalStatuses.has(job.status) ? null :
+    JSON.stringify([job.id, job.attempts, job.workerId, job.startedAt]);
+  const [[cachedScope, assets], setCache] = useState([scope, []]);
+  // Reconcile during render so a new attempt cannot paint a previous attempt's frames.
+  if (cachedScope !== scope) {
+    setCache([scope, []]);
+    return [];
+  }
+  const incoming = livePreviewInterimAssets(job)[0];
+  if (incoming && assets[incoming.batchIndex]?.url !== incoming.url) {
+    const next = [...assets];
+    next[incoming.batchIndex] = incoming;
+    setCache([scope, next]);
+  }
+  return assets.filter(Boolean);
 }
 
 function mergeThumbnails(finalAssets, interimAssets) {
@@ -370,7 +405,9 @@ function mergeThumbnails(finalAssets, interimAssets) {
   if (finalArray.length === 0) return interimArray;
   // Dedupe by id; finals supersede interims.
   const finalIds = new Set(finalArray.map((asset) => asset?.id).filter(Boolean));
-  const survivingInterim = interimArray.filter((asset) => !finalIds.has(asset?.id));
+  const finalSlots = new Set(finalArray.map(assetBatchIndex));
+  const survivingInterim = interimArray.filter((asset) => !finalIds.has(asset?.id) &&
+    !finalSlots.has(asset.batchIndex));
   return [...finalArray, ...survivingInterim];
 }
 
@@ -406,7 +443,7 @@ function ThumbnailGrid({ assets, variant, onThumbnailClick, isRunning, expectedC
             </span>
           );
         }
-        const interactive = !!onThumbnailClick;
+        const interactive = !!onThumbnailClick && !asset.__interim;
         const inner = (
           <>
             <AssetThumbnail asset={asset} className="worker-progress-card__thumb-media" />
@@ -722,7 +759,10 @@ export function WorkerProgressCard({
   onRetry,
   onFreshRetry,
   onDuplicate,
+  onContinueTraining,
   onOpenQueue,
+  // Screen-specific actions appended after the card's own (Training Studio's saved-run removal).
+  extraActions = null,
   hideOpenQueue = false,
   allowTitleExpansion = false,
   className,
@@ -776,10 +816,8 @@ export function WorkerProgressCard({
   // The placeholder shares the interim-thumbnail seam with the real frame, so it lands in the same
   // grid cell the frame will occupy. Exactly one of the two is ever non-empty: `livePreviewState`
   // returns "live" the moment a frame exists and "pending" only when one does not.
-  const derivedInterimAssets = useMemo(() => {
-    const frame = livePreviewInterimAssets(job);
-    return frame.length > 0 ? frame : livePreviewPlaceholderAssets(previewState);
-  }, [job, previewState]);
+  const previewAssets = useRetainedPreviewAssets(job);
+  const derivedInterimAssets = previewAssets.length ? previewAssets : livePreviewPlaceholderAssets(previewState);
 
   const isTerminal = terminalStatuses.has(job.status);
   const attempts = job.attempts ?? 1;
@@ -811,11 +849,12 @@ export function WorkerProgressCard({
   const showOpenQueue = !!onOpenQueue && !hideOpenQueue;
 
   const chipLabel = getJobTypeChip(job.type);
-  const title = deriveJobTitle(job);
-  const fullTitle = allowTitleExpansion ? deriveFullJobTitle(job) : title;
+  const title = deriveJobTitle(job, models);
+  const fullTitle = allowTitleExpansion ? deriveFullJobTitle(job, models) : title;
   const canExpandTitle = allowTitleExpansion && fullTitle !== title;
   const displayedTitle = titleExpanded && canExpandTitle ? fullTitle : title;
   const idShort = shortJobId(job.id);
+  const memoryWarningText = formatMemoryWarning(job.memoryWarning);
 
   return (
     <article
@@ -912,8 +951,22 @@ export function WorkerProgressCard({
                 : "Exact seed is outside this browser's integer range; inspect the persisted plan via the API"}
         </p>
       ) : null}
+      {memoryWarningText ? (
+        <p
+          className="worker-progress-card__message warning"
+          data-memory-warning-phase={job.memoryWarning?.phase ?? ""}
+          role="status"
+        >
+          {memoryWarningText}
+        </p>
+      ) : null}
       {job.error ? (
         <p className="worker-progress-card__message error">{job.error}</p>
+      ) : null}
+      {job.error && job.result?.admissionRefusal ? (
+        <React.Suspense fallback={null}>
+          <MemoryRefusalHelp className="worker-progress-card__help" job={job} />
+        </React.Suspense>
       ) : null}
       {/* sc-25908: which prompt path the render ran (cached / prefill) for a provider that prices
           a prefix KV cache; renders nothing for every other job. */}
@@ -954,6 +1007,9 @@ export function WorkerProgressCard({
             Resume from step {resumeStep}
           </button>
         ) : null}
+        {onContinueTraining && canContinueTraining(job) ? (
+          <ContinueTrainingAction key={job.id} job={job} onContinue={onContinueTraining} />
+        ) : null}
         {canRetry ? (
           <button
             className="secondary-action"
@@ -991,7 +1047,15 @@ export function WorkerProgressCard({
         {showOpenQueue ? (
           <button className="secondary-action" onClick={() => onOpenQueue(job)} type="button">View in Queue</button>
         ) : null}
+        {/* Keep caller-supplied keys separate from the card's own action keys. */}
+        <React.Fragment>{extraActions}</React.Fragment>
       </div>
+      {typeof job.payload?.continuation?.sourceJobId === "string" && Number.isInteger(job.payload.continuation.initialStep) ? (
+        <p className="worker-progress-card__continuation">
+          Continues run <code>{job.payload.continuation.sourceJobId}</code> from step {job.payload.continuation.initialStep}.
+          {" "}Original LoRA preserved.
+        </p>
+      ) : null}
       {thumbnailAssets?.[0]?.recipe?.rawAdapterSettings?.vedaExecution ? (
         <AssetVedaOutcome asset={thumbnailAssets[0]} />
       ) : (

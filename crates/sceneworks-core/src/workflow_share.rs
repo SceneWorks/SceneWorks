@@ -118,7 +118,9 @@ pub const WORKFLOW_KINDS: &[&str] = &[WORKFLOW_KIND_IMAGE, WORKFLOW_KIND_VIDEO];
 /// The contract version. Bump ONLY on a breaking field change — an additive field does not
 /// need it (an older reader drops what it does not know). [`parse_workflow_share`] branches
 /// on this and on nothing else.
-pub const WORKFLOW_SHARE_SCHEMA_VERSION: u32 = 1;
+pub const WORKFLOW_SHARE_SCHEMA_VERSION: u32 = 2;
+/// Ordinary shares remain readable by released v1 readers.
+pub const WORKFLOW_SHARE_LEGACY_VERSION: u32 = 1;
 
 /// Producer name. Names the software, never the installation.
 pub const PRODUCER_NAME: &str = "SceneWorks";
@@ -192,6 +194,41 @@ pub const INPUT_KIND_REFERENCE_CLIP: &str = "referenceClip";
 /// for the same reason [`INPUT_KIND_SOURCE_CLIP`] is: "this recipe needs a voice or a piece of
 /// music" is a different ask of whoever replays it than "this recipe needs a picture".
 pub const INPUT_KIND_REFERENCE_AUDIO: &str = "referenceAudio";
+/// A saved MiniMax-H3 RefMod a run conditions on (`refModIds`, SW-6056; image runs since SW-7367).
+/// A RefMod is a local catalog artifact (a stored reference latent), so the envelope records how
+/// many the recipe needs and each file's digest ([`WorkflowRefMod`]), never their local ids.
+pub const INPUT_KIND_REF_MOD: &str = "refMod";
+
+/// A saved MiniMax-H3 RefMod a shared recipe composes (SW-6059), reduced to what another install
+/// can act on: never the local catalog id or the name the user gave it — only its content identity
+/// (the digests of the file and of the latent inside it, which a recipient can match against their
+/// own catalog; only the latent's survives an export and import, SW-7369), the strength and the
+/// per-RefMod composition options (copies, axis membership, frame curve), re-serialized from the
+/// engine's own type so a stranger's file cannot smuggle an unknown option through.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowRefMod {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_sha256"
+    )]
+    pub artifact_sha256: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_sha256"
+    )]
+    pub latent_sha256: Option<String>,
+    #[serde(default = "full_ref_mod_strength")]
+    pub strength: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<Value>,
+}
+
+fn full_ref_mod_strength() -> f64 {
+    crate::refmod::DEFAULT_REF_MOD_STRENGTH
+}
 
 /// A LoRA the run applied, reduced to what another install can act on: the display name, the
 /// weight, the Hugging Face repo id when the catalog entry resolved to one, and (only when the
@@ -319,6 +356,14 @@ pub struct WorkflowShare {
     /// Input images by shape, never by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<WorkflowInput>,
+    /// The RefMods the run composed (SW-6059, images SW-7369), in request order, by content
+    /// identity — see [`WorkflowRefMod`]. The `refMod` input count says how many the recipe needs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ref_mods: Vec<WorkflowRefMod>,
+    /// The request-level RefMod composition (SW-6059, images SW-7369) (retention, axes, scramble
+    /// seed, step curve), re-serialized from the engine's own type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_mod_composition: Option<Value>,
     /// The allow-listed subset of the request's `advanced` map. See [`ADVANCED_KEY_RULES`].
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub advanced: JsonObject,
@@ -331,6 +376,10 @@ pub struct WorkflowShare {
 // The omission marker
 // ---------------------------------------------------------------------------
 
+/// `advanced.lowResStart`, dropped when invalid or unsupported on the target route.
+pub const OMITTED_LOW_RES_START: &str = "advanced.lowResStart";
+/// `advanced.chainedDenoisePasses`, dropped when invalid or unsupported on the target route.
+pub const OMITTED_CHAINED_DENOISE_PASSES: &str = "advanced.chainedDenoisePasses";
 /// `loras`, dropped or thinned.
 pub const OMITTED_LORAS: &str = "loras";
 /// `inputs`, dropped or thinned.
@@ -341,13 +390,19 @@ pub const OMITTED_POSES: &str = "advanced.poses";
 pub const OMITTED_PHASES: &str = "advanced.phases";
 /// A phase's own `loras` schedule, dropped.
 pub const OMITTED_PHASE_LORAS: &str = "advanced.phases[].loras";
+/// `refMods` (SW-6059), dropped or thinned.
+pub const OMITTED_REF_MODS: &str = "refMods";
+/// `refModComposition` (SW-6059), dropped because the engine refuses it.
+pub const OMITTED_REF_MOD_COMPOSITION: &str = "refModComposition";
+
+pub use sceneworks_options::image_sampling_controls::sanitize_share_low_res_start;
 
 /// Every name [`WorkflowShare::omitted`] may hold, and nothing else.
 ///
 /// The marker exists because the drop-vs-truncate doctrine [`over_cap`] documents rested
 /// on a premise that is empirically false. It argued a reader "cannot tell a plausible subset from
 /// the real thing but can tell an absence" — and an absence is exactly what it cannot tell:
-/// `loras` carries `skip_serializing_if = "Vec::is_empty"`, so a 6-LoRA envelope whose LoRAs were
+/// `loras` carries `skip_serializing_if = "Vec::is_empty"`, so an over-cap LoRA envelope whose LoRAs were
 /// dropped over the cap and a genuinely LoRA-free one serialize BYTE-IDENTICALLY. Same for
 /// `advanced.poses` and `advanced.phases`, which are simply absent keys. sc-15952 would render "no
 /// LoRAs" and offer one-click "Use this recipe" for a recipe that had five.
@@ -371,11 +426,15 @@ pub const OMITTED_PHASE_LORAS: &str = "advanced.phases[].loras";
 /// declared nothing else — where an entry count over [`MAX_SHARE_LORAS`] is, because the recipe
 /// named LoRAs and the envelope records none of them.
 pub const OMITTED_FIELDS: &[&str] = &[
+    OMITTED_LOW_RES_START,
+    OMITTED_CHAINED_DENOISE_PASSES,
     OMITTED_LORAS,
     OMITTED_INPUTS,
     OMITTED_POSES,
     OMITTED_PHASES,
     OMITTED_PHASE_LORAS,
+    OMITTED_REF_MODS,
+    OMITTED_REF_MOD_COMPOSITION,
 ];
 
 /// The marker, reduced to the closed vocabulary: unknown names dropped, duplicates collapsed,
@@ -550,6 +609,12 @@ pub enum AdvancedKeySource {
     /// in `apps/rust-api/src/generation.rs`). Classified here for the record; the lint does
     /// not expect to find them in the JS, and no `tests/common/workflow_registry.rs::ADVANCED_BUILDERS` entry claims it.
     Server,
+    /// Keys older builds sent for controls SceneWorks has since removed (SW-7506). They stay
+    /// classified only so a schemaVersion 2 share written by one of those builds still loads:
+    /// v2 refuses an `advanced` key with no rule. Every retired rule is `Deny`, so the key is
+    /// dropped on read and never exported. Like [`Self::Server`], no builder emits them and no
+    /// `tests/common/workflow_registry.rs::ADVANCED_BUILDERS` entry claims the tag.
+    Retired,
 }
 
 impl AdvancedKeySource {
@@ -574,6 +639,7 @@ impl AdvancedKeySource {
         Self::SimpleVideoBuilder,
         Self::VideoUpscaleBuilder,
         Self::Server,
+        Self::Retired,
     ];
 }
 
@@ -582,6 +648,10 @@ impl AdvancedKeySource {
 /// smuggled under an allow-listed scalar key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdvancedShape {
+    /// Frozen low-res recipe v1 params, never a runtime receipt.
+    LowResStart,
+    /// Frozen versioned chained denoise pass specification (`ChainedDenoisePassesSpec`, v1).
+    ChainedDenoisePasses,
     /// Public catalog recipe IDs, without arbitrary nested metadata.
     Appearance,
     /// String, number or bool. Path-shaped strings are dropped (see [`is_path_shaped`]).
@@ -597,6 +667,22 @@ pub enum AdvancedShape {
     /// MiniMax-H3 Veda request controls, kept as the exact five-field wire object after the shared
     /// H3 validator refuses malformed values or unknown fields.
     H3VedaSettings,
+    /// MiniMax-H3-Image's sampler block (SW-7106), kept as the exact wire object after the shared
+    /// validator ([`crate::image_sampling_controls::requested_h3_image_sampler`]) accepts it.
+    H3ImageSampler,
+    /// Ideogram 4.6 sampler and Snapback request controls.
+    Ideogram46,
+    /// Perturbed-Attention Guidance request options (`{ scale, layers?, start?, stop?, adaptiveScale? }`),
+    /// validated through `sceneworks_options::pag`.
+    Pag,
+    /// Completed Perturbed-Attention Guidance provider execution receipt (`{ scale, adaptiveScale, layers, start, stop, activeSteps, totalSteps }`).
+    PagReport,
+    Nag,
+    NagReport,
+    /// Explicit user opt-in diffusion step caching (`advanced.stepCache`, SW-7444).
+    StepCache,
+    /// Completed diffusion step-cache execution telemetry receipt (`{ strategy, threshold, skippedSteps, evaluatedSteps }`).
+    StepCacheReport,
     /// Canonical MOSS request options, validated by gen-core.
     MossImageOptions,
     /// Provider receipt with local adapter paths reduced to their frozen relative filename.
@@ -689,6 +775,19 @@ const fn deny_server(key: &'static str, reason: &'static str) -> AdvancedKeyRule
     }
 }
 
+/// A key an older build sent for a control SceneWorks no longer offers (see
+/// [`AdvancedKeySource::Retired`]): recognized so an older v2 share loads, dropped on read.
+const fn retired(key: &'static str) -> AdvancedKeyRule {
+    AdvancedKeyRule {
+        key,
+        disposition: AdvancedDisposition::Deny,
+        shape: AdvancedShape::Scalar,
+        source: AdvancedKeySource::Retired,
+        reason: "Retired in SW-7506: no engine read this control, so the studio removed it. Kept \
+                 so a schemaVersion 2 share from an older build still loads; dropped on read.",
+    }
+}
+
 /// Every `advanced` key, classified.
 ///
 /// The load-bearing table. `crates/sceneworks-core/tests/workflow_share.rs` parses every builder
@@ -698,6 +797,8 @@ const fn deny_server(key: &'static str, reason: &'static str) -> AdvancedKeyRule
 /// The rule of thumb when classifying a new key: does it describe **what to make** (travels)
 /// or **what this machine can afford to make it with** (does not)?
 pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
+    allow("lowResStart", AdvancedShape::LowResStart, "Versioned low-res recipe params; requires outer share v2. Execution availability is checked separately."),
+    allow("chainedDenoisePasses", AdvancedShape::ChainedDenoisePasses, "Versioned chained denoise pass specification (ChainedDenoisePassesSpec v1); requires outer share v2. Execution availability and WholeJobWorkLimits::v1 are checked separately."),
     allow("flux3_layout", AdvancedShape::Flux3Layout, "Authored FLUX.3 soft-guidance boxes; public row fields only, never worker provenance."),
     allow("flux3_reference_ids", AdvancedShape::StringList, "Ordered attachment-instance identities for FLUX.3 layout replay; not asset paths."),
     allow("mossImageEdit", AdvancedShape::MossImageEditOptions, "Authored native edit reference edge and cache policy, emitted and restored by Studio."),
@@ -735,6 +836,53 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         "Authored classifier-free-guidance interval [start, end] in model time (sc-25681, \
          Iris-3B): which denoise steps guidance runs on — changes the picture, names nothing local.",
     ),
+    allow("ideogram46", AdvancedShape::Ideogram46, "Ideogram 4.6 sampler and Snapback settings."),
+    allow(
+        "h3ImageSampler",
+        AdvancedShape::H3ImageSampler,
+        "Authored MiniMax-H3-Image sampler (SW-7106, SW-7224): Euler, Euler ancestral, or LCM \
+         with its noise-scale ramp and clip. It changes the denoising recipe and names nothing local; a malformed or unknown \
+         member drops the whole block rather than replaying a different sampler.",
+    ),
+    allow(
+        "nag",
+        AdvancedShape::Nag,
+        "Authored Normalized Attention Guidance negative prompt and phi/tau/alpha controls (SW-F388). The negative prompt is shared prose.",
+    ),
+    allow_from(
+        "nagExecutionReport",
+        AdvancedShape::NagReport,
+        AdvancedKeySource::Server,
+        "Completed NAG execution receipt; display provenance only and scrubbed before new execution.",
+    ),
+    allow(
+        "pag",
+        AdvancedShape::Pag,
+        "Authored Perturbed-Attention Guidance controls (SW-7180): scale, zero-based block indices, \
+         normalized [start, stop) window, and adaptiveScale decay. Changes the denoising trajectory \
+         and names nothing local.",
+    ),
+    allow_from(
+        "pagExecutionReport",
+        AdvancedShape::PagReport,
+        AdvancedKeySource::Server,
+        "Completed provider Perturbed-Attention Guidance execution receipt; display provenance only, \
+         scrubbed before a new execution.",
+    ),
+    allow(
+        "stepCache",
+        AdvancedShape::StepCache,
+        "Explicit user opt-in diffusion step caching (SW-7444 / OPT-17): First-Block Cache or \
+         TeaCache strategy, threshold, and protected step bounds. Changes output trajectory and \
+         names nothing local.",
+    ),
+    allow_from(
+        "stepCacheExecutionReport",
+        AdvancedShape::StepCacheReport,
+        AdvancedKeySource::Server,
+        "Completed provider diffusion step-cache telemetry receipt (skipped/evaluated step counts); \
+         display provenance only, scrubbed before a new execution.",
+    ),
     allow(
         "captionOverflow",
         AdvancedShape::Scalar,
@@ -761,6 +909,8 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         AdvancedShape::Scalar,
         "Authored caption-upsampling opt-in — changes the prompt the model sees.",
     ),
+    allow("enhanceMaxTokens", AdvancedShape::Scalar, "Authored Magic Prompt output token limit."),
+    allow("enhanceTemperature", AdvancedShape::Scalar, "Authored Magic Prompt sampling temperature."),
     allow(
         "transparentBackground",
         AdvancedShape::Scalar,
@@ -904,6 +1054,12 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
          not what to make.",
     ),
     deny(
+        "lossyAttention",
+        "The lossy CUDA attention opt-in (SW-6132, INT8 QK / Sol-Attn): a backend kernel choice \
+         for THIS install's GPU, the same class as `flashAttn`. A receiving install without CUDA \
+         would refuse the shared recipe outright.",
+    ),
+    deny(
         "mlxQuantize",
         "Quant tier: a memory accommodation for THIS machine. The receiving install picks \
          its own.",
@@ -919,6 +1075,11 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
     deny(
         "quantTier",
         "Named out explicitly by sc-15946: install-specific and fingerprinting.",
+    ),
+    deny(
+        "imageReference",
+        "Diagnostic context for a local image reference: project/asset ids, display name and \
+         media path. Reference requirements travel in inputs, not this machine's labels or paths.",
     ),
     deny(
         "controlImage",
@@ -937,6 +1098,21 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         "Local LoRA ids the API could not resolve on THIS install.",
     ),
     // -----------------------------------------------------------------------
+    // Retired keys (SW-7506)
+    // -----------------------------------------------------------------------
+    //
+    // Video Studio controls no engine read: the camera-motion preset, the legacy LTX-2.3
+    // pipeline / checkpoint / precision / guider knobs and the torch quantization choice.
+    // Older builds wrote the first six into shares; none is written or applied any more.
+    retired("motion"),
+    retired("ltxPipeline"),
+    retired("distilledVariant"),
+    retired("videoCfgGuidanceScale"),
+    retired("videoStgGuidanceScale"),
+    retired("videoRescaleScale"),
+    retired("precision"),
+    retired("quantization"),
+    // -----------------------------------------------------------------------
     // The VIDEO arm (sc-15956)
     // -----------------------------------------------------------------------
     //
@@ -944,28 +1120,6 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
     // ask: a video knob can be neither generation intent nor a hardware budget, but a disclosure
     // about a PERSON. `selectedPersonTrack` and `replacementModeLabel` are that, and they are
     // denied for a reason the other denials do not carry.
-    allow_from(
-        "motion",
-        AdvancedShape::Scalar,
-        AdvancedKeySource::VideoStudioBuilder,
-        "Authored camera-motion preset (`static`, `slow push-in`, `handheld`) off a closed menu. \
-         It conditions the generation, so it decides what is made.",
-    ),
-    allow_from(
-        "ltxPipeline",
-        AdvancedShape::Scalar,
-        AdvancedKeySource::VideoStudioBuilder,
-        "Authored LTX pipeline selector. It picks which denoise path runs, so two values produce \
-         two different clips from one prompt — output, not budget.",
-    ),
-    allow_from(
-        "distilledVariant",
-        AdvancedShape::Scalar,
-        AdvancedKeySource::VideoStudioBuilder,
-        "Authored LTX distilled-checkpoint variant. A different checkpoint is a different model \
-         for replay purposes — the same class as `usePid`, which is also a decoder choice that \
-         changes the output rather than a memory accommodation.",
-    ),
     allow_from(
         "transformerVariant",
         AdvancedShape::Scalar,
@@ -1026,24 +1180,6 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
          not a tier this machine could afford.",
     ),
     allow_from(
-        "videoCfgGuidanceScale",
-        AdvancedShape::Scalar,
-        AdvancedKeySource::VideoStudioBuilder,
-        "Authored LTX native CFG scale — the video lane's `guidanceScale`.",
-    ),
-    allow_from(
-        "videoStgGuidanceScale",
-        AdvancedShape::Scalar,
-        AdvancedKeySource::VideoStudioBuilder,
-        "Authored LTX spatiotemporal-guidance scale.",
-    ),
-    allow_from(
-        "videoRescaleScale",
-        AdvancedShape::Scalar,
-        AdvancedKeySource::VideoStudioBuilder,
-        "Authored LTX guidance-rescale factor.",
-    ),
-    allow_from(
         "videoConditioningStrength",
         AdvancedShape::Scalar,
         AdvancedKeySource::VideoStudioBuilder,
@@ -1056,6 +1192,21 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
         AdvancedKeySource::VideoStudioBuilder,
         "Authored right-clip conditioning strength for a bridge — the sibling of \
          `videoConditioningStrength`, and dropping it would make a shared bridge replay lopsided.",
+    ),
+    allow_from(
+        "motionAnchorFrames",
+        AdvancedShape::Scalar,
+        AdvancedKeySource::VideoStudioBuilder,
+        "Authored continuation guide length (SW-6060): how many of the source clip's last frames \
+         and their soundtrack guide a MiniMax-H3 continuation. It changes the render, so a shared \
+         continuation replays with the same motion context.",
+    ),
+    allow_from(
+        "trimOverlap",
+        AdvancedShape::Scalar,
+        AdvancedKeySource::VideoStudioBuilder,
+        "Authored continuation overlap trim (SW-6060): whether the guided frames and their audio \
+         are dropped from the output. It changes the clip's length and content.",
     ),
     allow_from(
         "veda",
@@ -1081,19 +1232,6 @@ pub const ADVANCED_KEY_RULES: &[AdvancedKeyRule] = &[
          less.\"), not a knob anybody set. It is not intent and it is not a value the run used — \
          the receiving install renders its own from its own catalog, and a stale hint from someone \
          else's build would be worse than none.",
-    ),
-    deny_from(
-        "precision",
-        AdvancedKeySource::VideoStudioBuilder,
-        "LTX weight precision (`fp8` / `bf16`): what THIS machine can afford to hold the weights \
-         in. The same hardware-budget class as `mlxQuantize`, and the receiving install picks its \
-         own.",
-    ),
-    deny_from(
-        "quantization",
-        AdvancedKeySource::VideoStudioBuilder,
-        "The torch lane's quant tier — `mlxQuantize` for a different backend, and denied for the \
-         identical reason.",
     ),
     deny_from(
         "selectedPersonTrack",
@@ -1346,11 +1484,16 @@ fn shareable_label(value: &str) -> Option<String> {
 ///
 /// 16 KiB is the widest UTF-8 encoding of the API's own ceiling on this field class:
 /// `MAX_PROMPT_CHARS` in `apps/rust-api/src/lib.rs` rejects a `prompt` or `negativePrompt` over
-/// 4,000 characters, and 4,000 characters is at most 16,000 bytes. So a prompt this app accepted
-/// cannot be truncated here, in any script — but a non-Latin prompt does get fewer CHARACTERS than a
-/// Latin one out of the same allowance (5,461 for 3-byte CJK, 4,096 for 4-byte scalars), which is
-/// the cost of bounding the thing that is actually persisted. All four are above the API's own
-/// 4,000, so the bound the user can hit is still the API's, not this one.
+/// 4,000 characters, and 4,000 characters is at most 16,000 bytes. So such a prompt cannot be
+/// truncated here, in any script — but a non-Latin prompt does get fewer CHARACTERS than a Latin
+/// one out of the same allowance (5,461 for 3-byte CJK, 4,096 for 4-byte scalars), which is the
+/// cost of bounding the thing that is actually persisted.
+///
+/// The one wider field is an image `prompt` for a model that declares a long encoder window
+/// (`image_prompt_char_limit`, up to `MAX_IMAGE_PROMPT_CHARS` = 16,384 for MiniMax-H3-Image's
+/// 4,096 tokens). Every ASCII prompt at that ceiling still fits byte for byte; a non-ASCII prompt
+/// longer than this allowance is shortened at a character boundary in the share (the generation
+/// itself is unaffected), rather than growing the envelope that older readers cap.
 ///
 /// The four `advanced` slots have no per-field validator of their own — they are bounded only by
 /// `MAX_ADVANCED_JSON_BYTES`, the API's 64 KiB ceiling on the whole serialized `advanced` map — so
@@ -1654,6 +1797,15 @@ fn build_share_of_kind(
         .filter(|intent| !intent.asset_ids.is_empty());
     let (width, height) = match reference_output {
         Some(intent) => (intent.width, intent.height),
+        None if model == crate::image_request::ideogram46::ID
+            && crate::image_request::ideogram46::reference_ids(job_payload)
+                .is_ok_and(|ids| !ids.is_empty()) =>
+        {
+            crate::image_request::ideogram46::requested_size(job_payload)
+                .ok()
+                .flatten()
+                .map_or((None, None), |(w, h)| (Some(w), Some(h)))
+        }
         None => (
             u32_field("width").or(facts.width),
             u32_field("height").or(facts.height),
@@ -1665,10 +1817,28 @@ fn build_share_of_kind(
             .is_ok_and(|ids| ids.is_empty() || ids.len() > 4);
     let invalid_moss_references = invalid_moss_references
         || (moss_edit && crate::moss_image::edit_reference_slots(job_payload).is_err());
-    let inputs = describe_inputs(job_payload, moss_edit);
+    let inputs = describe_inputs(
+        job_payload,
+        moss_edit,
+        model == crate::image_request::ideogram46::ID,
+    );
+    // SW-6062: a `refModIds` entry the run's typed parse could not read is not carried silently
+    // as a shorter list; the share says RefMods were omitted.
+    let unreadable_ref_mods = crate::refmod::ref_mod_ids_payload_error(job_payload).is_some();
+    let mut omitted = Vec::new();
+    if invalid_moss_references {
+        omitted.push(OMITTED_INPUTS.to_owned());
+    }
+    if unreadable_ref_mods {
+        omitted.push(OMITTED_REF_MODS.to_owned());
+    }
     reduce_workflow_share(WorkflowShare {
         kind: kind.to_owned(),
-        schema_version: WORKFLOW_SHARE_SCHEMA_VERSION,
+        schema_version: if requires_share_v2(&advanced) {
+            WORKFLOW_SHARE_SCHEMA_VERSION
+        } else {
+            WORKFLOW_SHARE_LEGACY_VERSION
+        },
         producer: WorkflowProducer::default(),
         mode,
         model,
@@ -1695,14 +1865,15 @@ fn build_share_of_kind(
         upscale: sanitize_upscale(job_payload.get("upscale")),
         loras: sanitize_loras(job_payload.get("loras")),
         inputs,
+        ref_mods: share_ref_mods(job_payload.get("refModIds")),
+        ref_mod_composition: job_payload
+            .get("refModComposition")
+            .cloned()
+            .filter(|value| !value.is_null()),
         advanced,
         // Nothing to carry in: the marker is derived by `reduce_workflow_share` from what the
         // sanitizer actually dropped, in this direction exactly as in the other.
-        omitted: if invalid_moss_references {
-            vec![OMITTED_INPUTS.to_owned()]
-        } else {
-            Vec::new()
-        },
+        omitted,
     })
 }
 
@@ -1747,7 +1918,11 @@ pub fn embeddable_video_workflow_share(
 }
 
 /// Input images by shape. Reads the ids only to count them; no id ever reaches the envelope.
-fn describe_inputs(job_payload: &JsonObject, moss_edit: bool) -> Vec<WorkflowInput> {
+fn describe_inputs(
+    job_payload: &JsonObject,
+    moss_edit: bool,
+    ideogram46: bool,
+) -> Vec<WorkflowInput> {
     let has_id = |key: &str| {
         job_payload
             .get(key)
@@ -1771,7 +1946,7 @@ fn describe_inputs(job_payload: &JsonObject, moss_edit: bool) -> Vec<WorkflowInp
     // `lastFrameAssetId` is the video lane's end-frame target: a STILL, like `sourceAssetId`, so it
     // counts here rather than as a clip. An image payload never carries it, so this is a no-op for
     // the image lane.
-    let sources = usize::from(!moss_edit && has_id("sourceAssetId"))
+    let sources = usize::from(!moss_edit && !ideogram46 && has_id("sourceAssetId"))
         + usize::from(has_id("lastFrameAssetId"));
     if sources > 0 {
         inputs.push(WorkflowInput {
@@ -1780,7 +1955,9 @@ fn describe_inputs(job_payload: &JsonObject, moss_edit: bool) -> Vec<WorkflowInp
             control_mode: None,
         });
     }
-    let references = if moss_edit {
+    let references = if ideogram46 {
+        crate::image_request::ideogram46::reference_ids(job_payload).map_or(0, |ids| ids.len())
+    } else if moss_edit {
         crate::moss_image::edit_reference_slots(job_payload).map_or(0, |ids| ids.len())
     } else {
         usize::from(has_id("referenceAssetId")) + id_list_len("referenceAssetIds")
@@ -1831,16 +2008,40 @@ fn describe_inputs(job_payload: &JsonObject, moss_edit: bool) -> Vec<WorkflowInp
             control_mode: None,
         });
     }
-    let advanced = job_payload.get("advanced").and_then(Value::as_object);
-    let control_image = advanced
-        .and_then(|advanced| advanced.get("controlImage"))
-        .and_then(Value::as_str)
-        .is_some_and(|value| !value.trim().is_empty());
+    // SW-6056: RefMods are counted by entry (each is a `{ id, strength }` object, not an id
+    // string), with their own kind for the same reason as the audio references above.
+    let ref_mods = job_payload
+        .get("refModIds")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter(|entry| {
+                    entry
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| !id.trim().is_empty())
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    if ref_mods > 0 {
+        inputs.push(WorkflowInput {
+            kind: INPUT_KIND_REF_MOD.to_owned(),
+            count: u32::try_from(ref_mods).unwrap_or(u32::MAX),
+            control_mode: None,
+        });
+    }
+    let route_options = crate::resolved_options::RouteOptionFacts::from_payload_syntax(job_payload);
+    let control_image = matches!(
+        &route_options.control_image,
+        crate::resolved_options::RouteField::Valid(value) if !value.trim().is_empty()
+    );
     if control_image {
-        let control_mode = advanced
-            .and_then(|advanced| advanced.get("controlMode"))
-            .and_then(Value::as_str)
-            .and_then(shareable_label);
+        let control_mode = match &route_options.control_mode {
+            crate::resolved_options::RouteField::Valid(value) => shareable_label(value),
+            _ => None,
+        };
         inputs.push(WorkflowInput {
             kind: INPUT_KIND_CONTROL.to_owned(),
             count: 1,
@@ -1937,6 +2138,7 @@ pub const INPUT_KINDS: &[&str] = &[
     INPUT_KIND_SOURCE_CLIP,
     INPUT_KIND_REFERENCE_CLIP,
     INPUT_KIND_REFERENCE_AUDIO,
+    INPUT_KIND_REF_MOD,
 ];
 
 // ---------------------------------------------------------------------------
@@ -1974,7 +2176,7 @@ pub const INPUT_KINDS: &[&str] = &[
 ///
 /// Not a chosen number: it is the hard per-job total the generation path REJECTS above
 /// (`apps/rust-api/src/lib.rs`, the worker's `image_jobs` guard) and the recipe-preset
-/// normalizer's own cap ("Recipe presets can include at most 5 LoRAs"). A run that applied more
+/// normalizer's own cap ("Recipe presets can include at most 10 LoRAs"). A run that applied more
 /// than this could not have happened here, so an envelope claiming it did not come from us.
 const MAX_SHARE_LORAS: usize = crate::lora_family::MAX_JOB_LORAS;
 
@@ -2041,11 +2243,11 @@ const MAX_SHARE_POSE_SLOTS: usize = 16 * (18 + 42 + 68) * 3;
 /// |------|-------|---------------------|
 /// | `prompt` + `negativePrompt` | 32,000 | `MAX_PROMPT_CHARS` (4,000) x 4 bytes, twice |
 /// | `advanced` | 65,536 | `MAX_ADVANCED_JSON_BYTES`, the API's ceiling on the serialized map |
-/// | `loras` | 8,250 | [`MAX_SHARE_LORAS`] x (name + repo at [`LABEL_MAX_CHARS`] x 4 + weight) |
+/// | `loras` | 16,500 | [`MAX_SHARE_LORAS`] x (name + repo at [`LABEL_MAX_CHARS`] x 4 + weight) |
 /// | labels + `upscale` + `producer` + scalars | ~15,000 | [`LABEL_MAX_CHARS`] x 4, per field |
-/// | | **~113,900** | |
+/// | | **~122,200** | |
 ///
-/// 160 KiB leaves 44% headroom over that, which the measured real cases make look enormous: the
+/// 160 KiB leaves 34% headroom over that, which the measured real cases make look enormous: the
 /// golden fixture is 1,239 bytes, a Krea multi-phase recipe at the validators' own ceiling is
 /// ~2 kB, and a long CJK prompt is ~2 kB — all two orders of magnitude under. What the ceiling
 /// refuses is the composition the caps could not: the sanitizer's own per-field bounds still admit
@@ -2134,6 +2336,8 @@ fn reduce_workflow_share(share: WorkflowShare) -> WorkflowShare {
         upscale,
         loras,
         inputs,
+        ref_mods,
+        ref_mod_composition,
         advanced,
         omitted,
     } = share;
@@ -2167,6 +2371,38 @@ fn reduce_workflow_share(share: WorkflowShare) -> WorkflowShare {
         lost.push(OMITTED_INPUTS.to_owned());
     }
     lost.extend(advanced_omissions(&advanced, &sanitized_advanced));
+    // SW-6059: RefMods and their composition, typed by the engine on the way in and out.
+    let declared_ref_mods = ref_mods.len();
+    let ref_mods: Vec<WorkflowRefMod> = if over_cap(declared_ref_mods, MAX_SHARE_REF_MODS) {
+        Vec::new()
+    } else {
+        ref_mods.into_iter().filter_map(reduce_ref_mod).collect()
+    };
+    if ref_mods.len() < declared_ref_mods {
+        lost.push(OMITTED_REF_MODS.to_owned());
+    }
+    let declared_composition = ref_mod_composition.is_some();
+    let ref_mod_composition = ref_mod_composition.and_then(reduce_ref_mod_composition);
+    if declared_composition && ref_mod_composition.is_none() {
+        lost.push(OMITTED_REF_MOD_COMPOSITION.to_owned());
+    }
+    if low_res_active(advanced.get("lowResStart"))
+        && !sanitized_advanced.contains_key("lowResStart")
+    {
+        lost.push(OMITTED_LOW_RES_START.to_owned());
+    }
+    if chained_denoise_passes_active(advanced.get("chainedDenoisePasses"))
+        && !sanitized_advanced.contains_key("chainedDenoisePasses")
+    {
+        lost.push(OMITTED_CHAINED_DENOISE_PASSES.to_owned());
+    }
+    let schema_version = if requires_share_v2(&sanitized_advanced) {
+        WORKFLOW_SHARE_SCHEMA_VERSION
+    } else if requires_share_v2(&advanced) {
+        WORKFLOW_SHARE_LEGACY_VERSION
+    } else {
+        schema_version
+    };
 
     WorkflowShare {
         kind,
@@ -2210,9 +2446,102 @@ fn reduce_workflow_share(share: WorkflowShare) -> WorkflowShare {
         }),
         loras,
         inputs,
+        ref_mods,
+        ref_mod_composition,
         advanced: sanitized_advanced,
         omitted: reduce_omitted(lost),
     }
+}
+
+/// The most RefMods a shared recipe may declare — the request's payload-sanity ceiling.
+pub const MAX_SHARE_REF_MODS: usize = crate::refmod::MAX_VIDEO_REF_MODS;
+
+/// The request's `refModIds` as shared RefMods, in order (SW-6059). Ids never travel.
+fn share_ref_mods(value: Option<&Value>) -> Vec<WorkflowRefMod> {
+    value
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(Value::as_object)
+                .filter(|entry| {
+                    entry
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| !id.trim().is_empty())
+                })
+                .map(|entry| WorkflowRefMod {
+                    artifact_sha256: entry
+                        .get("artifactSha256")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    latent_sha256: entry
+                        .get("latentSha256")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    strength: entry
+                        .get("strength")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(crate::refmod::DEFAULT_REF_MOD_STRENGTH),
+                    options: entry
+                        .get("options")
+                        .cloned()
+                        .filter(|value| !value.is_null()),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A serde value re-read from its JSON text: `f32` fields keep their shortest round-trip spelling
+/// (`0.4`, not the widened `0.4000000059604645` `serde_json::to_value` produces).
+fn canonical_json<T: Serialize>(value: &T) -> Option<Value> {
+    serde_json::to_string(value)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+}
+
+/// One shared RefMod, kept only when its strength is in range and its options parse as the
+/// engine's `RefModEntryOptions` (re-serialized canonically; identity options are omitted).
+fn reduce_ref_mod(ref_mod: WorkflowRefMod) -> Option<WorkflowRefMod> {
+    if !ref_mod.strength.is_finite() || !(0.0..=1.0).contains(&ref_mod.strength) {
+        return None;
+    }
+    let options = match ref_mod.options {
+        None => None,
+        Some(value) => {
+            let typed: crate::refmod::compose::RefModEntryOptions =
+                serde_json::from_value(value).ok()?;
+            typed
+                .frame_curve
+                .as_ref()
+                .map_or(Ok(()), |curve| curve.validate())
+                .ok()?;
+            (typed != crate::refmod::compose::RefModEntryOptions::default())
+                .then(|| canonical_json(&typed))
+                .flatten()
+        }
+    };
+    Some(WorkflowRefMod {
+        artifact_sha256: ref_mod
+            .artifact_sha256
+            .as_deref()
+            .and_then(normalize_sha256),
+        latent_sha256: ref_mod.latent_sha256.as_deref().and_then(normalize_sha256),
+        strength: ref_mod.strength,
+        options,
+    })
+}
+
+/// The shared composition, kept only when the engine's `RefModComposition` accepts it.
+fn reduce_ref_mod_composition(value: Value) -> Option<Value> {
+    let Value::Object(object) = value else {
+        return None;
+    };
+    crate::refmod::compose::request_composition(Some(&object))
+        .ok()
+        .flatten()
+        .and_then(|typed| canonical_json(&typed))
 }
 
 /// Which `advanced` collections went missing between the raw map and the sanitized one.
@@ -2362,6 +2691,74 @@ fn is_strict_semver(value: &str) -> bool {
 /// Unclassified keys are dropped, not passed through — that is the whole design (see
 /// [`ADVANCED_KEY_RULES`]).
 #[must_use]
+fn low_res_active(value: Option<&Value>) -> bool {
+    value.is_some_and(|value| !value.is_null() && value != &Value::Bool(false))
+}
+
+#[must_use]
+fn chained_denoise_passes_active(value: Option<&Value>) -> bool {
+    value.is_some_and(|value| !value.is_null() && value != &Value::Bool(false))
+}
+
+#[must_use]
+fn requires_share_v2(advanced: &JsonObject) -> bool {
+    low_res_active(advanced.get("lowResStart"))
+        || chained_denoise_passes_active(advanced.get("chainedDenoisePasses"))
+}
+
+fn validate_chained_denoise_passes(value: &Value) -> Result<(), String> {
+    if value.is_null() || value == &Value::Bool(false) {
+        return Ok(());
+    }
+    sceneworks_options::chained_denoise_passes::parse_chained_denoise_passes_wire_value(value)
+        .map(|_| ())
+        .map_err(|err| err.detail)
+}
+
+/// Frozen SGA §6.1 params. No arbitrary extension bag: additional recipe identity belongs
+/// to its versioned contract. ENG-16 owns the future chained-pass schema after APP-2.
+fn validate_low_res_start(value: &Value) -> Result<(), String> {
+    if value.is_null() || value == &Value::Bool(false) {
+        return Ok(());
+    }
+    let object = value.as_object().ok_or("expected low-res recipe object")?;
+    if object.get("version").and_then(Value::as_u64) != Some(1) {
+        return Err("unsupported low-res recipe version; supported version is 1".into());
+    }
+    if object
+        .keys()
+        .any(|key| !["version", "k", "scale"].contains(&key.as_str()))
+    {
+        return Err("unknown low-res recipe identity field".into());
+    }
+    if !object
+        .get("k")
+        .and_then(Value::as_u64)
+        .is_some_and(|k| k > 0)
+    {
+        return Err(
+            "k must be a positive integer; route validation also requires k below executed steps"
+                .into(),
+        );
+    }
+    if !object
+        .get("scale")
+        .and_then(Value::as_f64)
+        .is_some_and(|s| (0.25..=0.9).contains(&s))
+    {
+        return Err("scale must be between 0.25 and 0.9".into());
+    }
+    Ok(())
+}
+
+fn sanitize_nag_settings(value: &Value) -> Option<Value> {
+    let mut nag = sceneworks_options::nag::parse_nag_wire_value(value).ok()?;
+    nag.negative_prompt = shareable_prose(&nag.negative_prompt);
+    // Prose reduction can empty an active prompt. Reuse the portable validity rules.
+    nag.to_policy_config().ok()?;
+    serde_json::to_value(nag).ok()
+}
+
 pub fn sanitize_advanced(advanced: &JsonObject) -> JsonObject {
     let mut out = JsonObject::new();
     for (key, value) in advanced {
@@ -2372,12 +2769,34 @@ pub fn sanitize_advanced(advanced: &JsonObject) -> JsonObject {
             continue;
         }
         let sanitized = match rule.shape {
+            AdvancedShape::LowResStart => sanitize_share_low_res_start(value),
+            AdvancedShape::ChainedDenoisePasses => {
+                sceneworks_options::chained_denoise_passes::sanitize_share_chained_denoise_passes(
+                    value,
+                )
+            }
             AdvancedShape::Scalar => sanitize_scalar(key, value),
             AdvancedShape::StructuredPrompt => sanitize_structured_prompt(value),
             AdvancedShape::Appearance => sanitize_appearance(value),
             AdvancedShape::Poses => sanitize_poses(value),
             AdvancedShape::Phases => sanitize_phases(value),
             AdvancedShape::H3VedaSettings => sanitize_h3_veda_settings(value),
+            AdvancedShape::Ideogram46 => {
+                serde_json::from_value::<gen_core::Ideogram46Extension>(value.clone())
+                    .ok()
+                    .map(|_| value.clone())
+            }
+            AdvancedShape::H3ImageSampler => sanitize_h3_image_sampler(value),
+            AdvancedShape::Pag => sceneworks_options::pag::sanitize_share_pag(value),
+            AdvancedShape::PagReport => sceneworks_options::pag::sanitize_share_pag_report(value),
+            AdvancedShape::StepCache => {
+                sceneworks_options::step_cache::sanitize_share_step_cache(value)
+            }
+            AdvancedShape::StepCacheReport => {
+                sceneworks_options::step_cache::sanitize_share_step_cache_report(value)
+            }
+            AdvancedShape::Nag => sanitize_nag_settings(value),
+            AdvancedShape::NagReport => sceneworks_options::nag::sanitize_share_nag_report(value),
             AdvancedShape::MossImageOptions => sanitize_moss_options(value),
             AdvancedShape::MossImageReport => sanitize_moss_execution_report(value),
             AdvancedShape::MossImageEditOptions => {
@@ -2481,14 +2900,9 @@ fn sanitize_flux3_layout(value: &Value) -> Option<Value> {
 fn sanitize_moss_options(value: &Value) -> Option<Value> {
     use gen_core::moss_image::{MossImageOptions, MossImageResolved, MossImageVariant};
     let options: MossImageOptions = serde_json::from_value(value.clone()).ok()?;
-    MossImageResolved::resolve(
-        MossImageVariant::Sft,
-        &gen_core::GenerationRequest {
-            moss_image: Some(options.clone()),
-            ..Default::default()
-        },
-    )
-    .ok()?;
+    let mut req = gen_core::GenerationRequest::default();
+    req.extensions.moss_image = Some(gen_core::MossImageExtension::from_options(options.clone()));
+    MossImageResolved::resolve(MossImageVariant::Sft, &req).ok()?;
     serde_json::to_value(options).ok()
 }
 /// Keep the native validated receipt while excluding this machine's optional adapter location.
@@ -2532,6 +2946,18 @@ fn sanitize_h3_veda_settings(value: &Value) -> Option<Value> {
     advanced.insert("veda".to_owned(), value.clone());
     crate::h3_veda::requested_h3_veda("minimax_h3", &advanced, MAX_H3_STEPS).ok()?;
     Some(Value::Object(object.clone()))
+}
+
+fn sanitize_h3_image_sampler(value: &Value) -> Option<Value> {
+    let mut advanced = JsonObject::new();
+    advanced.insert(
+        crate::image_sampling_controls::H3_IMAGE_SAMPLER_KEY.to_owned(),
+        value.clone(),
+    );
+    crate::image_sampling_controls::requested_h3_image_sampler(&advanced)
+        .ok()
+        .flatten()?;
+    Some(value.clone())
 }
 
 /// The prose keys inside a sanitized value that are what the user typed, and so are exempt
@@ -2813,8 +3239,56 @@ pub fn parse_workflow_share(value: &Value) -> Result<WorkflowShare, WorkflowShar
         });
     }
 
+    if schema_version == 2 {
+        // A future active recipe may also require v2. Unlike ordinary v1 additive metadata,
+        // an unknown v2 option cannot be discarded while pretending the recipe was understood.
+        if let Some(advanced) = object.get("advanced").and_then(Value::as_object) {
+            if let Some(key) = advanced.keys().find(|key| advanced_key_rule(key).is_none()) {
+                return Err(WorkflowShareError::Malformed {
+                    field: format!("advanced.{key}"),
+                    detail: "unknown v2 recipe setting; update SceneWorks to read this recipe"
+                        .to_owned(),
+                });
+            }
+        }
+    }
+    let value =
+        crate::options::upgrade::upgrade(value, crate::options::upgrade::Carrier::ShareEnvelope)
+            .map_err(|error| WorkflowShareError::Malformed {
+                field: error.field.clone(),
+                detail: format!("{}: {}", error.code, error.message),
+            })?;
+    if let Some(recipe) = object.get("advanced").and_then(|a| a.get("lowResStart")) {
+        validate_low_res_start(recipe).map_err(|detail| WorkflowShareError::Malformed {
+            field: "advanced.lowResStart".to_owned(),
+            detail,
+        })?;
+        if low_res_active(Some(recipe)) && schema_version < 2 {
+            return Err(WorkflowShareError::Malformed {
+                field: "schemaVersion".to_owned(),
+                detail: "active lowResStart requires schemaVersion 2".to_owned(),
+            });
+        }
+    }
+    if let Some(recipe) = object
+        .get("advanced")
+        .and_then(|a| a.get("chainedDenoisePasses"))
+    {
+        validate_chained_denoise_passes(recipe).map_err(|detail| {
+            WorkflowShareError::Malformed {
+                field: "advanced.chainedDenoisePasses".to_owned(),
+                detail,
+            }
+        })?;
+        if chained_denoise_passes_active(Some(recipe)) && schema_version < 2 {
+            return Err(WorkflowShareError::Malformed {
+                field: "schemaVersion".to_owned(),
+                detail: "active chainedDenoisePasses requires schemaVersion 2".to_owned(),
+            });
+        }
+    }
     let share: WorkflowShare =
-        serde_json::from_value(value.clone()).map_err(|error| WorkflowShareError::Malformed {
+        serde_json::from_value(value).map_err(|error| WorkflowShareError::Malformed {
             field: field_from_serde_error(&error),
             detail: error.to_string(),
         })?;
@@ -2830,6 +3304,124 @@ pub fn parse_workflow_share(value: &Value) -> Result<WorkflowShare, WorkflowShar
     Ok(reduced)
 }
 
+/// Revalidate a portable [`WorkflowShare`] against the receiving install's `model_entry`
+/// (`OPT-6`, `ADM-3`, `FEAT-1`, `M2`, `E6`).
+///
+/// When `advanced.lowResStart` is active on a share imported onto a model/backend route that does
+/// not support `features.low_res_start` or whose local step/scale/dimension bounds reject the
+/// recipe, the active recipe is stripped from `advanced`, `"advanced.lowResStart"` is recorded in
+/// `omitted`, and the outer share `schema_version` is downgraded to `1` (`WORKFLOW_SHARE_LEGACY_VERSION`).
+#[must_use]
+pub fn revalidate_portable_import(
+    share: &WorkflowShare,
+    model_entry: &JsonObject,
+) -> WorkflowShare {
+    let WorkflowShare {
+        width,
+        height,
+        advanced: mut share_options,
+        mut omitted,
+        ..
+    } = share.clone();
+
+    if low_res_active(share_options.get("lowResStart")) {
+        let valid_cfg = sceneworks_options::image_sampling_controls::requested_low_res_start(
+            &share_options,
+            model_entry,
+        )
+        .ok()
+        .flatten();
+        let dimensions_valid = match (valid_cfg, width, height) {
+            (Some(cfg), Some(w), Some(h)) => {
+                let quantum = model_entry
+                    .get("resolution")
+                    .and_then(|res| res.get("multipleOf"))
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok())
+                    .filter(|v| *v > 0)
+                    .unwrap_or(sceneworks_options::low_res_start::LOW_RES_START_QUANTUM);
+                let min_dim = model_entry
+                    .get("resolution")
+                    .and_then(|res| res.get("minDimension"))
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok())
+                    .filter(|v| *v > 0)
+                    .unwrap_or(sceneworks_options::low_res_start::LOW_RES_START_MIN_DIM);
+                let pid_active = sceneworks_options::low_res_start::pid_bound_in_payload(
+                    &share_options,
+                    model_entry,
+                );
+                let (eff_w, eff_h) =
+                    sceneworks_options::low_res_start::effective_base_dimensions_for_low_res_start(
+                        &share.model,
+                        w,
+                        h,
+                        &share_options,
+                        pid_active,
+                    );
+                sceneworks_options::low_res_start::quantize_low_res_dimensions(
+                    eff_w, eff_h, cfg.scale, quantum, min_dim,
+                )
+                .is_ok()
+            }
+            (Some(_), _, _) => true,
+            (None, _, _) => false,
+        };
+        if !dimensions_valid {
+            share_options.remove("lowResStart");
+            omitted.push(OMITTED_LOW_RES_START.to_owned());
+            omitted = reduce_omitted(omitted);
+        }
+    } else {
+        share_options.remove("lowResStart");
+    }
+
+    if chained_denoise_passes_active(share_options.get("chainedDenoisePasses")) {
+        let mut validation_payload = JsonObject::new();
+        validation_payload.insert("model".to_owned(), Value::String(share.model.clone()));
+        validation_payload.insert("mode".to_owned(), Value::String(share.mode.clone()));
+        if let Some(w) = width {
+            validation_payload.insert("width".to_owned(), Value::from(w));
+        }
+        if let Some(h) = height {
+            validation_payload.insert("height".to_owned(), Value::from(h));
+        }
+        if let Some(count) = share.count {
+            validation_payload.insert("count".to_owned(), Value::from(count));
+        }
+        validation_payload.insert("advanced".to_owned(), Value::Object(share_options.clone()));
+        let chained_valid =
+            sceneworks_options::chained_denoise_passes::requested_chained_denoise_passes(
+                &share.kind,
+                &share.model,
+                &validation_payload,
+                &share_options,
+                model_entry,
+            )
+            .is_ok();
+        if !chained_valid {
+            share_options.remove("chainedDenoisePasses");
+            omitted.push(OMITTED_CHAINED_DENOISE_PASSES.to_owned());
+            omitted = reduce_omitted(omitted);
+        }
+    } else {
+        share_options.remove("chainedDenoisePasses");
+    }
+
+    let schema_version = if requires_share_v2(&share_options) {
+        WORKFLOW_SHARE_SCHEMA_VERSION
+    } else {
+        WORKFLOW_SHARE_LEGACY_VERSION
+    };
+
+    WorkflowShare {
+        schema_version,
+        advanced: share_options,
+        omitted,
+        ..share.clone()
+    }
+}
+
 /// Best-effort field name out of a serde error, so the message names something the user can
 /// look for rather than only a byte offset.
 fn field_from_serde_error(error: &serde_json::Error) -> String {
@@ -2843,6 +3435,126 @@ fn field_from_serde_error(error: &serde_json::Error) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn video_facts() -> WorkflowAssetFacts {
+        WorkflowAssetFacts {
+            mode: "reference_to_video".to_owned(),
+            model: "minimax_h3_ref".to_owned(),
+            prompt: "a cellist on a rooftop".to_owned(),
+            negative_prompt: String::new(),
+            seed: 7,
+            width: Some(1344),
+            height: Some(768),
+        }
+    }
+
+    /// SW-6062: a run whose `refModIds` held an unreadable entry shares as "RefMods omitted",
+    /// never as a silently shorter RefMod list.
+    #[test]
+    fn a_share_of_a_run_with_an_unreadable_ref_mod_entry_marks_ref_mods_omitted() {
+        let payload = json!({
+            "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "rain",
+            "refModIds": [{"id": "refmod_local_a"}, {"id": "refmod_local_b", "strength": "x"}],
+        });
+        let share = build_video_workflow_share_from(&video_facts(), payload.as_object().unwrap());
+        assert!(
+            share
+                .omitted
+                .iter()
+                .any(|marker| marker == OMITTED_REF_MODS),
+            "{:?}",
+            share.omitted
+        );
+        let clean = json!({
+            "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "rain",
+            "refModIds": [{"id": "refmod_local_a"}],
+        });
+        let share = build_video_workflow_share_from(&video_facts(), clean.as_object().unwrap());
+        assert!(!share
+            .omitted
+            .iter()
+            .any(|marker| marker == OMITTED_REF_MODS));
+    }
+
+    /// SW-6059, SW-7369: a shared image or video recipe carries every RefMod's strength, composition options and
+    /// content identity (never its local id or name) and the request-level composition — re-serialized from
+    /// the engine types, so it survives a parse round trip unchanged.
+    #[test]
+    fn shares_carry_ref_mod_composition_by_content_identity() {
+        let sha = "ab".repeat(32);
+        let latent = "cd".repeat(32);
+        let payload = json!({
+            "model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "rain",
+            "refModIds": [
+                {"id": "refmod_local_a", "name": "Private label", "strength": 0.5, "artifactSha256": sha,
+                 "latentSha256": latent,
+                 "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}}},
+                {"id": "refmod_local_b"}
+            ],
+            "refModComposition": {"retention": "attribute_transfer", "axes": [{"id": "mood", "value": -0.4}],
+                                  "scrambleSeed": -1,
+                                  "stepCurve": {"direction": "concept_at_end", "shape": "ease", "value": 1}}
+        });
+        let share = build_video_workflow_share_from(&video_facts(), payload.as_object().unwrap());
+        assert_eq!(
+            serde_json::to_value(&share.ref_mods).unwrap(),
+            json!([
+                {"artifactSha256": sha, "latentSha256": latent, "strength": 0.5,
+                 "options": {"copies": 2, "axis": {"axis": "mood", "side": "a"}}},
+                {"strength": 1.0}
+            ])
+        );
+        // Legacy preset names and the "off" seed are normalized to the engine's effective form.
+        assert_eq!(
+            share.ref_mod_composition,
+            Some(
+                json!({"retention": 0.4, "axes": [{"id": "mood", "value": -0.4}],
+                        "stepCurve": {"direction": "concept_at_end", "shape": "ease", "value": 1.0}})
+            )
+        );
+        let text = serde_json::to_string(&share).unwrap();
+        assert!(
+            !text.contains("refmod_local") && !text.contains("Private label"),
+            "local ids and names never travel: {text}"
+        );
+        assert_eq!(parse_workflow_share_json(&text).unwrap(), share);
+        // An image share carries the same two fields, reduced the same way.
+        let image = build_workflow_share_from(&video_facts(), payload.as_object().unwrap());
+        assert_eq!(image.kind, WORKFLOW_KIND_IMAGE);
+        assert_eq!(image.ref_mods, share.ref_mods);
+        assert_eq!(image.ref_mod_composition, share.ref_mod_composition);
+        let text = serde_json::to_string(&image).unwrap();
+        assert!(
+            !text.contains("refmod_local") && !text.contains("Private label"),
+            "{text}"
+        );
+        assert_eq!(parse_workflow_share_json(&text).unwrap(), image);
+    }
+
+    /// A stranger's envelope cannot smuggle an unknown option or an out-of-range composition: the
+    /// engine type refuses it and the loss is recorded.
+    #[test]
+    fn invalid_shared_ref_mod_settings_are_dropped_and_marked() {
+        let base =
+            json!({"model": "minimax_h3_ref", "mode": "reference_to_video", "prompt": "rain"});
+        let mut envelope = serde_json::to_value(build_video_workflow_share_from(
+            &video_facts(),
+            base.as_object().unwrap(),
+        ))
+        .unwrap();
+        envelope["refMods"] = json!([{"strength": 1, "options": {"weight": 3}}, {"strength": 0.3}]);
+        envelope["refModComposition"] = json!({"retention": 4});
+        let share = parse_workflow_share(&envelope).unwrap();
+        assert_eq!(
+            serde_json::to_value(&share.ref_mods).unwrap(),
+            json!([{"strength": 0.3}])
+        );
+        assert_eq!(share.ref_mod_composition, None);
+        assert!(share.omitted.contains(&OMITTED_REF_MODS.to_owned()));
+        assert!(share
+            .omitted
+            .contains(&OMITTED_REF_MOD_COMPOSITION.to_owned()));
+    }
 
     #[test]
     fn flux3_reference_shares_preserve_optional_sides_not_output_crops() {
@@ -3536,6 +4248,8 @@ mod tests {
         // prompt this app accepted cannot be truncated here in ANY script.
         assert_eq!(PROSE_MAX_BYTES, 16 * 1024);
         const _: () = assert!(PROSE_MAX_BYTES >= 4_000 * 4);
+        // Every ASCII image prompt at the widest model-aware ceiling survives byte for byte.
+        const _: () = assert!(PROSE_MAX_BYTES >= crate::MAX_IMAGE_PROMPT_CHARS);
         // And prose-sized rather than label-sized: the two must never be conflated.
         const _: () = assert!(PROSE_MAX_BYTES > LABEL_MAX_CHARS * 4);
     }
@@ -3687,6 +4401,54 @@ mod tests {
         assert!(message.contains(&(WORKFLOW_SHARE_SCHEMA_VERSION + 7).to_string()));
         assert!(message.contains(&WORKFLOW_SHARE_SCHEMA_VERSION.to_string()));
         assert!(message.contains("Update SceneWorks"));
+    }
+
+    /// SW-7506 retired eight Video Studio keys, and v2 refuses any `advanced` key without a rule.
+    /// A v2 share an older build wrote with them, plus an active v2-only recipe, must still load,
+    /// with the retired keys dropped and the recipe kept.
+    #[test]
+    fn an_older_v2_share_with_retired_keys_loads_and_drops_them() {
+        const RETIRED: [&str; 8] = [
+            "motion",
+            "ltxPipeline",
+            "distilledVariant",
+            "videoCfgGuidanceScale",
+            "videoStgGuidanceScale",
+            "videoRescaleScale",
+            "precision",
+            "quantization",
+        ];
+        let older = json!({
+            "sceneworksWorkflow": "image",
+            "schemaVersion": WORKFLOW_SHARE_SCHEMA_VERSION,
+            "producer": { "name": "SceneWorks", "url": PRODUCER_URL, "version": "0.11.0" },
+            "mode": "text_to_image",
+            "model": "z_image_turbo",
+            "prompt": "p",
+            "advanced": {
+                "lowResStart": { "version": 1, "k": 3, "scale": 0.5 },
+                "motion": "pan left",
+                "ltxPipeline": "two_stage",
+                "distilledVariant": "1.0",
+                "videoCfgGuidanceScale": 4.0,
+                "videoStgGuidanceScale": 1.0,
+                "videoRescaleScale": 0.7,
+                "precision": "bf16",
+                "quantization": "q4_k_m"
+            }
+        });
+        let share = parse_workflow_share(&older).expect("an older v2 share must still load");
+        assert_eq!(share.schema_version, WORKFLOW_SHARE_SCHEMA_VERSION);
+        assert_eq!(
+            share.advanced.get("lowResStart"),
+            Some(&json!({ "version": 1, "k": 3, "scale": 0.5 }))
+        );
+        for key in RETIRED {
+            assert!(
+                !share.advanced.contains_key(key),
+                "retired `{key}` must be dropped on read"
+            );
+        }
     }
 
     #[test]
@@ -3939,11 +4701,11 @@ mod tests {
     #[test]
     fn every_collection_cap_is_the_contract_it_came_from() {
         assert_eq!(MAX_SHARE_LORAS, crate::lora_family::MAX_JOB_LORAS);
-        assert_eq!(MAX_SHARE_LORAS, 5);
+        assert_eq!(MAX_SHARE_LORAS, 10);
         assert_eq!(MAX_SHARE_INPUTS, INPUT_KINDS.len());
         // Four image kinds, the video lane's two clip kinds (sc-15956), and the audio reference
-        // (sc-17160).
-        assert_eq!(MAX_SHARE_INPUTS, 7);
+        // (sc-17160), and the saved RefMod (SW-6056).
+        assert_eq!(MAX_SHARE_INPUTS, 8);
         // The worker's `MAX_MULTIPHASE_PHASES`; pinned against its source by
         // `the_phase_cap_matches_the_multi_phase_validators` in tests/workflow_share.rs, which can
         // read the file this crate cannot import.
@@ -4361,7 +5123,7 @@ mod tests {
     /// A dropped collection says so, in both directions.
     ///
     /// The premise the drop doctrine rested on — "a reader can tell an absence" — is false: `loras`
-    /// carries `skip_serializing_if = "Vec::is_empty"`, so this test starts by proving that a 6-LoRA
+    /// carries `skip_serializing_if = "Vec::is_empty"`, so this test starts by proving that an over-cap LoRA
     /// envelope whose LoRAs were dropped and a genuinely LoRA-free one would otherwise be BYTE
     /// IDENTICAL, and then that the marker is what tells them apart.
     #[test]
@@ -4373,7 +5135,7 @@ mod tests {
             "mode": "text_to_image",
             "model": "z_image_turbo",
             "prompt": "a lighthouse",
-            "loras": (0..6).map(|index| json!({ "name": format!("Lora {index}"), "weight": 0.5 })).collect::<Vec<Value>>(),
+            "loras": (0..MAX_SHARE_LORAS + 1).map(|index| json!({ "name": format!("Lora {index}"), "weight": 0.5 })).collect::<Vec<Value>>(),
         });
         let mut without_loras = with_loras.clone();
         without_loras
@@ -4478,7 +5240,7 @@ mod tests {
     fn an_over_cap_phase_lora_schedule_is_omitted_not_emptied() {
         let advanced = json!({
             "phases": [
-                { "steps": 4, "loras": (0..6).map(|index| json!({ "index": index, "weight": 0.5 })).collect::<Vec<Value>>() },
+                { "steps": 4, "loras": (0..MAX_SHARE_LORAS + 1).map(|index| json!({ "index": index, "weight": 0.5 })).collect::<Vec<Value>>() },
                 { "steps": 6, "loras": [{ "index": 0, "weight": 0.4 }] },
             ]
         })
@@ -4601,5 +5363,202 @@ mod tests {
         let envelope = serde_json::to_value(&built).expect("serializes");
         let parsed = parse_workflow_share(&envelope).expect("parses");
         assert_eq!(parsed.prompt.as_bytes(), real.as_bytes());
+    }
+
+    #[test]
+    fn nag_workflow_share_reduces_nested_prose_on_build_and_parse() {
+        let invisible = "\u{202e}\u{200b}\u{001b}\u{3164}";
+        let bounded = "界".repeat(PROSE_MAX_BYTES / '界'.len_utf8());
+        let oversized = format!("{bounded}🦉more");
+        let cases = [
+            (
+                "canonical prose",
+                json!({
+                    "negativePrompt": format!("  gla{invisible}sses\n\tframes  "),
+                    "phi": 3.0, "tau": 2.0, "alpha": 0.5,
+                }),
+                Some(json!({
+                    "negativePrompt": "glasses\n\tframes", "phi": 3.0, "tau": 2.0, "alpha": 0.5,
+                })),
+            ),
+            (
+                "legacy alias and UTF-8 bound",
+                json!({ "negative_prompt": oversized }),
+                Some(json!({
+                    "negativePrompt": bounded, "phi": 4.0, "tau": 2.5, "alpha": 0.25,
+                })),
+            ),
+            (
+                "blank active prompt",
+                json!({ "negativePrompt": invisible }),
+                None,
+            ),
+            (
+                "phi zero",
+                json!({ "negativePrompt": invisible, "phi": 0.0 }),
+                Some(json!({ "negativePrompt": "", "phi": 0.0, "tau": 2.5, "alpha": 0.25 })),
+            ),
+            (
+                "alpha zero",
+                json!({ "negative_prompt": invisible, "alpha": 0.0 }),
+                Some(json!({ "negativePrompt": "", "phi": 4.0, "tau": 2.5, "alpha": 0.0 })),
+            ),
+            (
+                "execution receipt field inside authored settings",
+                json!({ "negativePrompt": "glasses", "activeSteps": 8 }),
+                None,
+            ),
+        ];
+        for (label, nag, expected) in cases {
+            let mut payload = payload_fixture();
+            let advanced = json!({ "nag": nag });
+            payload.insert("advanced".to_owned(), advanced.clone());
+            let built = build_workflow_share(&asset_fixture(), &payload);
+            let mut incoming = serde_json::to_value(&built).expect("serializes");
+            incoming["advanced"] = advanced;
+            let parsed = parse_workflow_share(&incoming).expect("parses");
+            assert_eq!(
+                built.advanced.get("nag"),
+                expected.as_ref(),
+                "build: {label}"
+            );
+            assert_eq!(
+                parsed.advanced.get("nag"),
+                expected.as_ref(),
+                "parse: {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn pag_and_pag_execution_report_round_trip_and_drop_malformed_shapes() {
+        let mut payload = payload_fixture();
+        payload.insert(
+            "advanced".to_owned(),
+            json!({
+                "steps": 28,
+                "pag": {
+                    "scale": 1.5,
+                    "layers": [2, 5],
+                    "start": 0.1,
+                    "stop": 0.9,
+                    "adaptive_scale": 0.25
+                },
+                "pagExecutionReport": {
+                    "scale": 1.5,
+                    "adaptiveScale": 0.25,
+                    "layers": [5, 2, 5],
+                    "start": 0.1,
+                    "stop": 0.9,
+                    "activeSteps": 18,
+                    "totalSteps": 28
+                }
+            }),
+        );
+        let built = build_workflow_share(&asset_fixture(), &payload);
+        assert_eq!(
+            built.advanced.get("pag"),
+            Some(&json!({
+                "scale": 1.5,
+                "layers": [2, 5],
+                "start": 0.1,
+                "stop": 0.9,
+                "adaptiveScale": 0.25
+            }))
+        );
+        assert_eq!(
+            built.advanced.get("pagExecutionReport"),
+            Some(&json!({
+                "scale": 1.5,
+                "adaptiveScale": 0.25,
+                "layers": [2, 5],
+                "start": 0.1,
+                "stop": 0.9,
+                "activeSteps": 18,
+                "totalSteps": 28
+            }))
+        );
+        let envelope = serde_json::to_value(&built).expect("serializes");
+        assert_eq!(parse_workflow_share(&envelope).expect("parses"), built);
+
+        let mut hostile = payload_fixture();
+        hostile.insert(
+            "advanced".to_owned(),
+            json!({
+                "pag": { "scale": 1.5, "localPath": "/Users/secret" },
+                "pagExecutionReport": {
+                    "scale": 1.5,
+                    "adaptiveScale": 0.0,
+                    "layers": [2],
+                    "start": 0.0,
+                    "stop": 1.0,
+                    "activeSteps": 10,
+                    "totalSteps": 28,
+                    "weightsPath": "/Volumes/Models/secret"
+                }
+            }),
+        );
+        let sanitized = build_workflow_share(&asset_fixture(), &hostile);
+        assert!(!sanitized.advanced.contains_key("pag"));
+        assert!(!sanitized.advanced.contains_key("pagExecutionReport"));
+    }
+
+    #[test]
+    fn attached_low_res_start_without_pag_report_survives_png_workflow_chunk_round_trip() {
+        let mut share = build_workflow_share(&asset_fixture(), &payload_fixture());
+        assert_eq!(share.schema_version, WORKFLOW_SHARE_LEGACY_VERSION);
+        assert!(!share.advanced.contains_key("pagExecutionReport"));
+        assert!(!share.advanced.contains_key("lowResStart"));
+
+        let raw_settings = json!({
+            "steps": 9,
+            "lowResStart": { "version": 1, "k": 3, "scale": 0.5 }
+        });
+        let sanitized_low_res = raw_settings
+            .get("lowResStart")
+            .and_then(sanitize_share_low_res_start)
+            .expect("valid lowResStart sanitizes");
+        share
+            .advanced
+            .insert("lowResStart".to_owned(), sanitized_low_res);
+        share.schema_version = WORKFLOW_SHARE_SCHEMA_VERSION;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let png_path = dir.path().join("low_res_round_trip.png");
+        let img = image::RgbImage::from_pixel(16, 16, image::Rgb([12, 34, 56]));
+        crate::workflow_png::write_workflow_chunk(&img, &png_path, Some(&share))
+            .expect("writes workflow chunk");
+        let parsed = crate::workflow_png::read_workflow_chunk_file(&png_path)
+            .expect("reads workflow chunk")
+            .expect("workflow chunk present");
+        assert_eq!(parsed.schema_version, WORKFLOW_SHARE_SCHEMA_VERSION);
+        assert_eq!(
+            parsed.advanced.get("lowResStart"),
+            Some(&json!({ "version": 1, "k": 3, "scale": 0.5 }))
+        );
+
+        // Portable import rejects a 512x512 recipe with scale=0.25 (128x128 < canonical min_dim 256)
+        // when the model entry has no resolution override:
+        let mut share_512 = parsed.clone();
+        share_512.width = Some(512);
+        share_512.height = Some(512);
+        share_512.advanced.insert(
+            "lowResStart".to_owned(),
+            json!({ "version": 1, "k": 3, "scale": 0.25 }),
+        );
+        let flux_entry = json!({
+            "id": "flux_dev",
+            "defaults": { "steps": 28 },
+            "features": { "low_res_start": true }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let revalidated = revalidate_portable_import(&share_512, &flux_entry);
+        assert_eq!(revalidated.schema_version, WORKFLOW_SHARE_LEGACY_VERSION);
+        assert!(!revalidated.advanced.contains_key("lowResStart"));
+        assert!(revalidated
+            .omitted
+            .contains(&OMITTED_LOW_RES_START.to_owned()));
     }
 }

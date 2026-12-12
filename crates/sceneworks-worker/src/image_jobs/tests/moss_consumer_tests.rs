@@ -1,4 +1,3 @@
-use super::emit_moss_advanced_outputs;
 use super::huggingface_pinned_snapshot_dir;
 use super::lane_controls;
 use super::moss_admit;
@@ -38,12 +37,100 @@ use super::PathBuf;
 use super::Progress;
 use super::ProjectStore;
 use super::Settings;
+use super::{emit_moss_advanced_outputs, emit_moss_advanced_outputs_with_stager};
+use super::{moss_fitting_batch, moss_text_chunk};
+
 use super::Value;
 use super::WeightsSource;
 use super::WorkerError;
 use gen_core::moss_image::*;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
+
+pub(super) fn validate_native_moss_request(
+    variant: MossImageVariant,
+    request: &GenerationRequest,
+) -> gen_core::Result<()> {
+    let descriptor = crate::inference_runtime::media_descriptor(variant.provider_id())
+        .expect("MOSS provider is registered in the native catalog");
+    descriptor
+        .capabilities
+        .validate_request(descriptor.id, request)
+}
+
+#[test]
+fn native_chunks_preserve_prompt_major_order_seed_offsets_and_unsplit_shape() {
+    let request = GenerationRequest {
+        prompt_batch: vec!["first".into(), "second".into(), "third".into()],
+        width: 16,
+        height: 16,
+        count: 2,
+        seed: Some(u64::MAX - 2),
+        ..Default::default()
+    };
+    let full = moss_text_chunk(&request, 0, 6);
+    assert_eq!(full.prompt_batch, request.prompt_batch);
+    assert_eq!(full.count, 2);
+    let crossing = moss_text_chunk(&request, 1, 3);
+    assert_eq!(crossing.prompt_batch, vec!["first", "second", "second"]);
+    assert_eq!(crossing.count, 1);
+    let last = moss_text_chunk(&request, 5, 1);
+    assert_eq!(last.prompt_batch, vec!["third"]);
+    assert_eq!(last.seed, Some(2));
+    let ordinary = moss_text_chunk(
+        &GenerationRequest {
+            prompt: "ordinary prompt".into(),
+            width: 16,
+            height: 16,
+            count: 8,
+            ..Default::default()
+        },
+        0,
+        1,
+    );
+    assert_eq!(ordinary.count, 1);
+    assert_eq!(ordinary.prompt, "ordinary prompt");
+    assert!(ordinary.prompt_batch.is_empty());
+    let aligned = moss_text_chunk(&request, 2, 2);
+    assert_eq!(aligned.prompt_batch, vec!["second"]);
+    assert_eq!(aligned.count, 2);
+    for variant in [MossImageVariant::Base, MossImageVariant::Sft] {
+        for chunk in [&full, &aligned, &crossing, &last, &ordinary] {
+            // Use the production provider's shared request floor, rather than a permissive mock.
+            validate_native_moss_request(variant, chunk).unwrap();
+        }
+    }
+}
+
+#[test]
+fn batch_fit_credits_only_owned_residency_and_bounds_the_tail() {
+    let budget = gen_core::MemoryBudget {
+        total_bytes: 100,
+        committed_bytes: 30,
+        reclaimable_bytes: 0,
+        reserved_headroom_bytes: 10,
+    };
+    let peaks = [40, 60, 80, 100, 120, 140, 160];
+    assert_eq!(moss_fitting_batch(&peaks, 7, 20, budget).unwrap(), 3);
+    assert_eq!(moss_fitting_batch(&peaks, 2, 20, budget).unwrap(), 2);
+    assert_eq!(moss_fitting_batch(&peaks, 7, 0, budget).unwrap(), 2);
+    assert_eq!(moss_fitting_batch(&peaks, 7, u64::MAX, budget).unwrap(), 3);
+    let full = gen_core::MemoryBudget {
+        committed_bytes: 90,
+        ..budget
+    };
+    let error = moss_fitting_batch(&peaks, 7, 20, full)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("40 bytes")
+            && error.contains("20 bytes of this cached model already credited")
+    );
+}
+
+fn resolved_request(payload: &JsonObject) -> ImageRequest {
+    ImageRequest::from_resolved(payload, payload).expect("MOSS fixture options bind")
+}
 
 // Request metadata only: no model fixture, source payload, device, tensor or
 // native backend invocation. The tests below stop before backend header pricing.
@@ -84,7 +171,7 @@ fn checked_preload_refuses_cancellation_before_any_source_lookup() {
         .as_object()
         .unwrap()
         .clone();
-    let request = ImageRequest::from_payload(&payload);
+    let request = resolved_request(&payload);
     let mut checks = 0;
     let error = prepare_moss_preload_with_check(
         &settings,
@@ -116,7 +203,7 @@ fn prepared_preload_refuses_non_moss_before_source_lookup() {
         .as_object()
         .unwrap()
         .clone();
-    let request = ImageRequest::from_payload(&payload);
+    let request = resolved_request(&payload);
     let error = prepare_moss_preload(&settings, &payload, &request, &mut |_, _| {})
         .err()
         .expect("non-MOSS must fail before snapshot/backend preparation");
@@ -142,7 +229,7 @@ fn prepared_preload_preserves_base_dmd_refusal_before_source_lookup() {
     let settings = Settings::for_test(temp.path().join("data"));
     for mode in ["unmerged_bf16", "full_fp32"] {
         let payload = preload_payload_for_pure_test(MossImageVariant::Base, mode);
-        let request = ImageRequest::from_payload(&payload);
+        let request = resolved_request(&payload);
         let error = prepare_moss_preload(&settings, &payload, &request, &mut |_, _| {})
             .err()
             .expect("Base+DMD must fail before source/backend preparation");
@@ -176,6 +263,8 @@ fn prepared_preload_requires_exact_frozen_snapshot_for_each_admissible_mode() {
         (MossImageVariant::Sft, "off"),
         (MossImageVariant::Sft, "unmerged_bf16"),
         (MossImageVariant::Sft, "full_fp32"),
+        (MossImageVariant::Sft, "turbo4_bf16"),
+        (MossImageVariant::Sft, "turbo4_fp32"),
     ] {
         // An unrelated empty revision must not become a fallback. No model
         // file is created, and native/backend demand functions remain unreachable.
@@ -188,7 +277,7 @@ fn prepared_preload_requires_exact_frozen_snapshot_for_each_admissible_mode() {
             .join("0000000000000000000000000000000000000000");
         std::fs::create_dir_all(&wrong).unwrap();
         let payload = preload_payload_for_pure_test(variant, mode);
-        let request = ImageRequest::from_payload(&payload);
+        let request = resolved_request(&payload);
         let error = prepare_moss_preload(&settings, &payload, &request, &mut |_, _| {})
             .err()
             .expect("absent frozen snapshot must refuse before backend demand pricing");
@@ -205,6 +294,89 @@ fn prepared_preload_requires_exact_frozen_snapshot_for_each_admissible_mode() {
             0,
             "no model payload may be staged by a pre-load refusal"
         );
+    }
+}
+
+#[test]
+fn turbo4_preparation_binds_the_selected_optional_transformer() {
+    let temp = tempfile::tempdir().unwrap();
+    let hub = temp.path().join("hub");
+    let _env = crate::test_env::EnvVars::set(&[
+        ("HF_HUB_CACHE", hub.to_str().unwrap()),
+        ("HF_HOME", ""),
+        ("HUGGINGFACE_HUB_CACHE", ""),
+    ]);
+    let turbo = hub
+        .join(format!("models--{}", TURBO4_REPO.replace('/', "--")))
+        .join("snapshots")
+        .join(TURBO4_REVISION);
+    std::fs::create_dir_all(&turbo).unwrap();
+    let payload = preload_payload_for_pure_test(MossImageVariant::Sft, "turbo4_fp32");
+    let selected = sceneworks_core::moss_image::selected_components(
+        payload["modelManifestEntry"].as_object().unwrap(),
+        &MossImageOptions {
+            acceleration: MossImageAcceleration::Turbo4Fp32,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let spec = super::moss_bind_optional_components(
+        LoadSpec::new(WeightsSource::Dir(temp.path().join("ordinary"))),
+        &selected,
+        &Settings::for_test(temp.path().join("data")),
+        &resolved_request(&payload),
+    )
+    .unwrap();
+    assert!(
+        matches!(spec.components.get(TURBO4_TRANSFORMER_COMPONENT), Some(WeightsSource::Dir(path)) if path == &turbo)
+    );
+    assert!(!spec.components.contains_key(DMD_TRANSFORMER_COMPONENT));
+    assert!(!spec.components.contains_key(DMD_DATASPACE_COMPONENT));
+}
+
+#[test]
+fn turbo4_bf16_preparation_binds_only_the_four_step_lora_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let hub = temp.path().join("hub");
+    let _env = crate::test_env::EnvVars::set(&[
+        ("HF_HUB_CACHE", hub.to_str().unwrap()),
+        ("HF_HOME", ""),
+        ("HUGGINGFACE_HUB_CACHE", ""),
+    ]);
+    let turbo = hub
+        .join(format!("models--{}", TURBO4_REPO.replace('/', "--")))
+        .join("snapshots")
+        .join(TURBO4_REVISION);
+    std::fs::create_dir_all(&turbo).unwrap();
+    std::fs::write(turbo.join(TURBO4_LORA_FILE), b"lora").unwrap();
+    let payload = preload_payload_for_pure_test(MossImageVariant::Sft, "turbo4_bf16");
+    let selected = sceneworks_core::moss_image::selected_components(
+        payload["modelManifestEntry"].as_object().unwrap(),
+        &MossImageOptions {
+            acceleration: MossImageAcceleration::Turbo4Bf16,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let spec = super::moss_bind_optional_components(
+        LoadSpec::new(WeightsSource::Dir(temp.path().join("ordinary"))),
+        &selected,
+        &Settings::for_test(temp.path().join("data")),
+        &resolved_request(&payload),
+    )
+    .unwrap();
+    let source = spec.components.get(TURBO4_LORA_COMPONENT);
+    assert!(
+        matches!(source, Some(WeightsSource::File(path)) if path == &turbo.join(TURBO4_LORA_FILE)),
+        "{source:?}"
+    );
+    for other in [
+        TURBO4_TRANSFORMER_COMPONENT,
+        DMD_LORA_COMPONENT,
+        DMD_TIME_COMPONENT,
+        DMD_DATASPACE_COMPONENT,
+    ] {
+        assert!(!spec.components.contains_key(other), "{other}");
     }
 }
 
@@ -271,10 +443,15 @@ fn full_prepared_consumer_config_reaches_native_shared_preparation_without_ordin
         MossImageVariant::Sft,
         &spec,
         &GenerationRequest {
-            moss_image: Some(MossImageOptions {
-                acceleration: mode,
+            extensions: gen_core::FamilyExtensions {
+                moss_image: Some(gen_core::MossImageExtension::from_options(
+                    MossImageOptions {
+                        acceleration: mode,
+                        ..Default::default()
+                    },
+                )),
                 ..Default::default()
-            }),
+            },
             ..Default::default()
         },
         MossImageAdvancedInputs::default(),
@@ -306,7 +483,7 @@ fn moss_worker_persisted_batch_recipe_keeps_per_prompt_count_and_total_generatio
     .unwrap();
     let prompts = fixture["rawAdapterSettings"]["promptBatch"].clone();
     let payload = json!({"model":"moss_image_sft","mode":"text_to_image","prompt":prompts[0],"prompts":prompts,"count":2,"width":16,"height":16,"modelManifestEntry":{"limits":{"minDimension":16}},"advanced":{"mossImage":{"acceleration":"off"}}});
-    let request = ImageRequest::from_payload(payload.as_object().unwrap());
+    let request = resolved_request(payload.as_object().unwrap());
     let plan = ImagePlan::with_count_and_adapter(&request, 4, "mlx_moss_image_sft", None);
     assert_eq!(plan.generation_set["count"], 4);
     assert_eq!(streaming_result(&plan, &[])["expectedCount"], 4);
@@ -366,7 +543,7 @@ fn moss_edit_history_writer_persists_all_semantic_slots_and_authored_controls() 
     for ids in [json!(["a"]), json!(["a", "b", "a", "c"])] {
         let options = json!({"reference_max_edge":768,"use_kv_cache":false});
         let payload = json!({"model":"moss_image_sft","mode":"edit_image","prompt":"blue cup","referenceAssetIds":ids,"sourceAssetId":"a","referenceAssetId":"a","count":1,"width":512,"height":512,"advanced":{"mossImage":{"acceleration":"off","uncond_skip_layers":[]},"mossImageEdit":options,"steps":30,"guidanceScale":4,"schedulerShift":5,"referenceAssetIds":["forged-output"]}});
-        let request = ImageRequest::from_payload(payload.as_object().unwrap());
+        let request = resolved_request(payload.as_object().unwrap());
         let plan = ImagePlan::with_count_and_adapter(&request, 1, "mlx_moss_image_sft", None);
         let temp = tempfile::tempdir().unwrap();
         let store = ProjectStore::new(temp.path().to_path_buf(), "test");
@@ -422,7 +599,7 @@ fn moss_edit_history_writer_persists_all_semantic_slots_and_authored_controls() 
 #[test]
 fn moss_edit_history_writer_refuses_conflicting_scalar_alias_before_writing_output() {
     let payload = json!({"model":"moss_image_sft","mode":"edit_image","prompt":"blue cup","referenceAssetIds":["a","b","a","c"],"sourceAssetId":"different-source","width":16,"height":16,"advanced":{"mossImageEdit":{"reference_max_edge":512,"use_kv_cache":true},"referenceAssetIds":["forged-output"]}});
-    let request = ImageRequest::from_payload(payload.as_object().unwrap());
+    let request = resolved_request(payload.as_object().unwrap());
     let plan = ImagePlan::with_count_and_adapter(&request, 1, "mlx_moss_image_sft", None);
     let temp = tempfile::tempdir().unwrap();
     let store = ProjectStore::new(temp.path().to_path_buf(), "test");
@@ -588,6 +765,7 @@ fn completed_receipt_for(
     }
     MossImageExecutionReport::new(MossImageExecutionData {
         execution_device: MossImageExecutionDevice::Cpu,
+        selected_stream_device: None,
         resolved,
         assets,
         sampling,
@@ -604,6 +782,7 @@ fn completed_receipt_for(
         output_kind: MossImageOutputKind::Images,
         component_dtypes,
         adapter_reports,
+        pag: None,
     })
     .unwrap()
 }
@@ -615,19 +794,27 @@ fn moss_png_recipe_roundtrip_preserves_requested_mode_and_complete_actual_receip
         MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16),
         MossImageAcceleration::Dmd(MossDmdPrecision::FullFp32),
     ] {
-        let native = GenerationRequest {
+        let mut native = GenerationRequest {
             width: 16,
             height: 16,
-            moss_image: Some(MossImageOptions {
-                acceleration: mode,
-                ..Default::default()
-            }),
             ..Default::default()
         };
+        native.extensions.moss_image_mut().options = Some(MossImageOptions {
+            acceleration: mode,
+            ..Default::default()
+        });
         let report = completed_receipt(&native);
-        let options = serde_json::to_value(native.moss_image.unwrap()).unwrap();
+        let options = serde_json::to_value(
+            native
+                .extensions
+                .moss_image
+                .as_ref()
+                .and_then(|ext| ext.options.as_ref())
+                .unwrap(),
+        )
+        .unwrap();
         let payload=json!({"model":"moss_image_sft","mode":"text_to_image","prompt":"日本語 <tag> {\"items\":[]}","count":1,"width":16,"height":16,"modelManifestEntry":{"limits":{"minDimension":16}},"advanced":{"mossImage":options}}).as_object().unwrap().clone();
-        let request = ImageRequest::from_payload(&payload);
+        let request = resolved_request(&payload);
         let plan = ImagePlan::with_count_and_adapter(
             &request,
             1,
@@ -738,8 +925,8 @@ impl Probe {
         }
     }
 }
-impl Generator for Probe {
-    fn moss_image_edit_request_peak(
+impl Probe {
+    pub(super) fn edit_request_peak(
         &self,
         request: &GenerationRequest,
         inputs: gen_core::moss_image_edit::MossImageEditInputs<'_>,
@@ -787,7 +974,7 @@ impl Generator for Probe {
         );
         Ok(73)
     }
-    fn generate_moss_image_edit(
+    pub(super) fn run_edit(
         &self,
         req: &GenerationRequest,
         inputs: gen_core::moss_image_edit::MossImageEditInputs<'_>,
@@ -935,6 +1122,7 @@ impl Generator for Probe {
                 .collect(),
             reference_max_edge: inputs.reference_max_edge,
             use_kv_cache: inputs.use_kv_cache,
+            pag: None,
         });
         if advanced.output == MossImageOutputKind::Latents {
             Ok(MossImageAdvancedOutput::Latents {
@@ -953,11 +1141,34 @@ impl Generator for Probe {
             ))
         }
     }
-    fn moss_image_edit_execution_report(
+    pub(super) fn take_edit_report(
         &self,
     ) -> Option<gen_core::moss_image_edit::MossImageEditExecutionReport> {
         self.reads.set(self.reads.get() + 1);
         self.edit_report.borrow().clone()
+    }
+    pub(super) fn take_adapter_reports(&self) -> Vec<gen_core::AdapterApplyReport> {
+        self.adapter_report_reads
+            .set(self.adapter_report_reads.get() + 1);
+        self.adapter_reports.borrow().clone()
+    }
+    pub(super) fn take_report(&self) -> Option<MossImageExecutionReport> {
+        self.reads.set(self.reads.get() + 1);
+        self.report.borrow().clone()
+    }
+}
+impl Generator for Probe {
+    fn request_memory_peak(&self, request: &GenerationRequest) -> gen_core::Result<Option<u64>> {
+        let Some(edit_req) = request
+            .extensions
+            .moss_image
+            .as_ref()
+            .and_then(|ext| ext.edit.as_ref())
+        else {
+            return Ok(None);
+        };
+        self.edit_request_peak(request, edit_req.as_inputs())
+            .map(Some)
     }
     fn descriptor(&self) -> &gen_core::ModelDescriptor {
         &self.descriptor
@@ -965,17 +1176,39 @@ impl Generator for Probe {
     fn validate(&self, _: &GenerationRequest) -> gen_core::Result<()> {
         Ok(())
     }
-    fn moss_image_owned_weight_bytes(&self) -> Option<u64> {
+    fn retained_weight_bytes(&self) -> Option<u64> {
         Some(self.owned_weight_bytes.get())
     }
-    fn adapter_apply_reports(&self) -> Vec<gen_core::AdapterApplyReport> {
-        self.adapter_report_reads
-            .set(self.adapter_report_reads.get() + 1);
-        self.adapter_reports.borrow().clone()
-    }
-    fn moss_image_execution_report(&self) -> Option<MossImageExecutionReport> {
-        self.reads.set(self.reads.get() + 1);
-        self.report.borrow().clone()
+    fn generate_with_report(
+        &self,
+        req: &GenerationRequest,
+        progress: &mut dyn FnMut(Progress),
+    ) -> gen_core::Result<gen_core::GenerationReport> {
+        if let Some(edit_req) = req
+            .extensions
+            .moss_image
+            .as_ref()
+            .and_then(|ext| ext.edit.as_ref())
+        {
+            let output = self.run_edit(req, edit_req.as_inputs(), progress)?;
+            let mut report = gen_core::GenerationReport::from_output(output.into());
+            if !req.cancel.is_cancelled() {
+                report.family_report = self
+                    .take_edit_report()
+                    .map(|r| gen_core::FamilyExecutionReport::MossImageEdit(Box::new(r)));
+                report.adapter_apply_reports = self.take_adapter_reports();
+            }
+            return Ok(report);
+        }
+        let output = self.generate(req, progress)?;
+        let mut report = gen_core::GenerationReport::from_output(output);
+        if !req.cancel.is_cancelled() {
+            report.family_report = self
+                .take_report()
+                .map(|r| gen_core::FamilyExecutionReport::MossImage(Box::new(r)));
+            report.adapter_apply_reports = self.take_adapter_reports();
+        }
+        Ok(report)
     }
     fn generate(
         &self,
@@ -1006,7 +1239,7 @@ fn advanced_images_use_shared_image_events_and_preserve_explicit_noise_seed() {
     let temp = tempfile::tempdir().unwrap();
     let payload = json!({"model":"moss_image_sft","mode":"edit_image","prompt":"edit","referenceAssetIds":["rgb"],"width":16,"height":16,"count":1}).as_object().unwrap().clone();
     let plan = ImagePlan::with_count_and_adapter(
-        &ImageRequest::from_payload(&payload),
+        &resolved_request(&payload),
         1,
         "mlx_moss_image_sft",
         Some(Arc::new(payload)),
@@ -1038,6 +1271,7 @@ fn advanced_images_use_shared_image_events_and_preserve_explicit_noise_seed() {
         &mut |_| {},
     )
     .unwrap();
+    assert_eq!(facts["workerExecutionReport"]["state"], "unavailable");
     let (tx, mut rx) = tokio::sync::mpsc::channel(2);
     emit_moss_advanced_outputs(
         &tx,
@@ -1132,7 +1366,7 @@ fn advanced_edit_b2_count2_uses_identical_admission_render_views_and_persists_or
     let native = sceneworks_core::moss_image::native_request(&payload, &entry)
         .unwrap()
         .unwrap();
-    let request = ImageRequest::from_payload(&payload);
+    let request = ImageRequest::from_resolved(&payload, &payload).unwrap();
     let plan = ImagePlan::with_count_and_adapter(
         &request,
         4,
@@ -1187,6 +1421,7 @@ fn advanced_edit_b2_count2_uses_identical_admission_render_views_and_persists_or
     )
     .unwrap();
     drop(tx);
+    let mut receipt_facts = Vec::new();
     for index in 0..4 {
         let GenEvent::AssetWritten {
             index: actual_index,
@@ -1197,6 +1432,8 @@ fn advanced_edit_b2_count2_uses_identical_admission_render_views_and_persists_or
         };
         assert_eq!(actual_index, index);
         assert_eq!(fact["seed"], Value::Null);
+        assert_eq!(fact["index"], index);
+        receipt_facts.push(Value::Object(fact.clone()));
         let asset = store
             .persist_generated_asset(
                 &project.id,
@@ -1252,6 +1489,17 @@ fn advanced_edit_b2_count2_uses_identical_admission_render_views_and_persists_or
         );
     }
     assert!(rx.try_recv().is_err());
+    let receipt =
+        super::super::fixture_image_execution_receipt(Path::new(&project.path), &receipt_facts, 4)
+            .unwrap();
+    assert_eq!(
+        receipt
+            .outputs
+            .iter()
+            .map(|output| output.output_index)
+            .collect::<Vec<_>>(),
+        vec![0, 1, 2, 3]
+    );
     assert!(!Path::new(&project.path)
         .join(format!("assets/images/{}", plan.genset_id))
         .exists());
@@ -1305,7 +1553,13 @@ async fn direct_moss_edit_worker_refuses_invalid_controls_before_any_api_or_prov
                     "payload":payload,"result":{},"requestedGpu":"auto","progress":0,"stage":"queued","message":"","attempts":1,
                     "cancelRequested":false,"createdAt":"2026-10-23T00:00:00Z","updatedAt":"2026-10-23T00:00:00Z"})).unwrap();
             assert!(matches!(
-                run_image_generate_job_unexplained(&api, &settings, &job).await,
+                run_image_generate_job_unexplained(
+                    &api,
+                    &settings,
+                    &job,
+                    &sceneworks_core::portable_aux_bindings::PortableAuxBindings::default(),
+                )
+                .await,
                 Err(WorkerError::InvalidPayload(_))
             ));
         }
@@ -1343,13 +1597,24 @@ fn cold_edit_uses_native_typed_validation_before_provider_loading() {
             moss_edit_cold_peak(variant, &spec, &request, &[], options, Default::default())
                 .is_err()
         );
-        request.moss_image.as_mut().unwrap().acceleration =
-            MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16);
+        request
+            .extensions
+            .moss_image_mut()
+            .options
+            .as_mut()
+            .unwrap()
+            .acceleration = MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16);
         assert!(
             moss_edit_cold_peak(variant, &spec, &request, &refs, options, Default::default())
                 .is_err()
         );
-        request.moss_image.as_mut().unwrap().acceleration = MossImageAcceleration::Off;
+        request
+            .extensions
+            .moss_image_mut()
+            .options
+            .as_mut()
+            .unwrap()
+            .acceleration = MossImageAcceleration::Off;
     }
 }
 
@@ -1367,7 +1632,14 @@ fn edit_admission_and_typed_render_helpers_refuse_unsupported_providers() {
         Ok(Probe::new())
     };
     // The injected helper peak is 73 bytes; a smaller ordinary placeholder would fit.
-    assert!(moss_load_admitted(73, budget, load).is_err());
+    let Err(refused) = moss_load_admitted(73, budget, load) else {
+        panic!("a 73-byte peak must be refused before load");
+    };
+    let refused = crate::classify_engine_error("MOSS exact native load", refused);
+    assert!(
+        matches!(&refused, crate::WorkerError::AdmissionRefused(refusal) if refusal.reason_code == "insufficient_memory"),
+        "the cold-load refusal stays a typed memory refusal: {refused:?}"
+    );
     assert_eq!(
         loads.get(),
         0,
@@ -1644,6 +1916,7 @@ fn actual_provider_receipt_and_seed_reach_facts_and_failed_attempt_never_reads_s
         facts[sceneworks_core::moss_image::REPORT_KEY]["samples"][0]["seed"],
         173
     );
+    assert_eq!(facts["workerExecutionReport"]["state"], "unavailable");
     assert_eq!(progress, 1);
     probe.failure.set(true);
     assert!(moss_render(&probe, &req, &[], &mut |_| {}).is_err());
@@ -1766,6 +2039,10 @@ fn each_mode_prepares_exactly_its_frozen_execution_assets_and_selected_corruptio
     for variant in [MossImageVariant::Base, MossImageVariant::Sft] {
         for mode in [
             MossImageAcceleration::Off,
+            MossImageAcceleration::Turbo4Bf16,
+            MossImageAcceleration::Turbo4Fp32,
+            MossImageAcceleration::Turbo8Bf16,
+            MossImageAcceleration::Turbo8Fp32,
             MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16),
             MossImageAcceleration::Dmd(MossDmdPrecision::FullFp32),
         ] {
@@ -1808,11 +2085,28 @@ fn each_mode_prepares_exactly_its_frozen_execution_assets_and_selected_corruptio
                     if a.repository == SFT_REPO {
                         return !a.relative_path.starts_with("transformer/")
                             || (variant == MossImageVariant::Sft
-                                && mode != MossImageAcceleration::Dmd(MossDmdPrecision::FullFp32));
+                                && !mode.uses_replacement_transformer());
+                    }
+                    if a.repository == TURBO4_REPO {
+                        return match mode {
+                            MossImageAcceleration::Turbo4Bf16 => {
+                                a.relative_path == TURBO4_LORA_FILE
+                            }
+                            MossImageAcceleration::Turbo4Fp32 => {
+                                a.relative_path.starts_with("transformer/")
+                            }
+                            _ => false,
+                        };
                     }
                     if a.repository == DMD_REPO {
                         return match mode {
-                            MossImageAcceleration::Off => false,
+                            MossImageAcceleration::Off
+                            | MossImageAcceleration::Turbo4Bf16
+                            | MossImageAcceleration::Turbo4Fp32 => false,
+                            MossImageAcceleration::Turbo8Bf16
+                            | MossImageAcceleration::Turbo8Fp32 => {
+                                a.relative_path == "lora.safetensors"
+                            }
                             MossImageAcceleration::Dmd(MossDmdPrecision::UnmergedBf16) => [
                                 "lora.safetensors",
                                 "time_embedding.safetensors",
@@ -1928,6 +2222,14 @@ fn every_mode_and_content_change_has_an_independent_cache_identity() {
     assert_ne!(off, mixed);
     assert_ne!(mixed, full);
     std::fs::write(&file, b"other").unwrap();
+    // Rapid same-size writes can share a Windows metadata tick. Give this
+    // intentional content replacement a distinct observed file identity.
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_234_567_890))
+        .unwrap();
     let replaced =
         crate::generator_cache::LoadIdentity::try_from_load_spec("moss_image_sft", &make("off"))
             .unwrap();
@@ -2069,7 +2371,13 @@ async fn moss_real_native_product_worker_campaign() {
             crate::load_progress::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let api = ApiClient::new(&settings);
         let job: JobSnapshot = serde_json::from_value(job_value).unwrap();
-        let result = run_image_generate_job(&api, &settings, &job).await;
+        let result = run_image_generate_job(
+            &api,
+            &settings,
+            &job,
+            &sceneworks_core::portable_aux_bindings::PortableAuxBindings::default(),
+        )
+        .await;
         let events = posts.lock().unwrap().clone();
         server.abort();
         std::fs::write(
@@ -2139,6 +2447,204 @@ async fn moss_real_native_product_worker_campaign() {
         .unwrap();
     std::fs::write(output.join("case-summary.json"),serde_json::to_vec_pretty(&json!({"protocol":"sc-26325-product-worker-v1","backend":if cfg!(target_os="macos"){"mlx"}else{"candle"},"cases":rows})).unwrap()).unwrap();
 }
+/// SW-7059: MOSS-Image sampled latents and their workflow companions MUST stage under the active
+/// attempt's private staging directory with `STAGED_MEDIA_PATH_KEY` + `STAGED_COMPANIONS_KEY`,
+/// never leaking to public `assets/tensors/` before terminal promotion, and cleaning cleanly on
+/// abort/cancel/409.
+#[tokio::test]
+async fn staged_moss_latents_stage_npy_and_companion_promote_and_clean_on_abort() {
+    use sceneworks_core::attempt_staging::{
+        promote_asset_write_staged_files, StagedCompanionFile, STAGED_COMPANIONS_KEY,
+        STAGED_MEDIA_PATH_KEY,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let project_path = temp.path().to_path_buf();
+    let payload = json!({
+        "model": "moss_image_sft",
+        "mode": "edit_image",
+        "prompt": "edit latents",
+        "referenceAssetIds": ["rgb"],
+        "width": 16,
+        "height": 16,
+        "count": 1
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let plan = ImagePlan::with_count_and_adapter(
+        &resolved_request(&payload),
+        1,
+        "mlx_moss_image_sft",
+        Some(Arc::new(payload)),
+    );
+    let native = gen_core_moss_image::moss_image_edit::edit_request(&GenerationRequest {
+        prompt: "edit latents".into(),
+        width: 16,
+        height: 16,
+        seed: Some(42),
+        ..Default::default()
+    })
+    .unwrap();
+    let references = [Image {
+        width: 16,
+        height: 16,
+        pixels: vec![0; 768],
+    }];
+    let (_, facts) = moss_edit_render(
+        &Probe::new(),
+        &native,
+        &references,
+        sceneworks_core::moss_image::EditOptions::default(),
+        MossImageAdvancedInputs::default(),
+        &[],
+        &mut |_| {},
+    )
+    .unwrap();
+    let latent_values = vec![0.5f32; 128];
+    let latent_shape = [1, 128, 1, 1];
+
+    // 1. Staged emission + abort cleanup leaves zero public files.
+    let abort_stager = std::sync::Arc::new(std::sync::Mutex::new(
+        crate::generation_lane::staging::AttemptOutputStager::new(
+            project_path.clone(),
+            "job_moss_latent_abort",
+            "att_abort_1",
+            "worker-1",
+            "fin_abort_1",
+        ),
+    ));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+    let plan_abort = plan.clone();
+    let project_abort = project_path.clone();
+    let facts_abort = facts.clone();
+    let native_abort = native.clone();
+    let latent_abort = gen_core_moss_image::moss_image::MossImageAdvancedOutput::Latents {
+        values: latent_values.clone(),
+        shape: latent_shape,
+    };
+    crate::progress::with_active_attempt_stager(Some(abort_stager.clone()), async move {
+        let active = crate::progress::current_attempt_stager();
+        assert!(active.is_some());
+        tokio::task::spawn_blocking(move || {
+            emit_moss_advanced_outputs_with_stager(
+                &tx,
+                &plan_abort,
+                &project_abort,
+                latent_abort,
+                &facts_abort,
+                JsonObject::from_iter([("referenceAssetIds".into(), json!(["rgb"]))]),
+                &native_abort,
+                active.as_ref(),
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    })
+    .await;
+    let GenEvent::AssetWritten {
+        fact: abort_fact, ..
+    } = rx.try_recv().unwrap()
+    else {
+        panic!("expected staged AssetWritten");
+    };
+    let staged_media = abort_fact[STAGED_MEDIA_PATH_KEY]
+        .as_str()
+        .expect("stagedMediaPath set")
+        .to_owned();
+    let staged_companions: Vec<StagedCompanionFile> =
+        serde_json::from_value(abort_fact[STAGED_COMPANIONS_KEY].clone())
+            .expect("stagedCompanions set");
+    assert_eq!(staged_companions.len(), 1);
+    assert!(staged_media.starts_with(".staging/attempts/job_moss_latent_abort/att_abort_1/"));
+    assert!(staged_companions[0]
+        .staged_path
+        .starts_with(".staging/attempts/job_moss_latent_abort/att_abort_1/"));
+    assert!(project_path.join(&staged_media).is_file());
+    assert!(project_path
+        .join(&staged_companions[0].staged_path)
+        .is_file());
+    assert!(
+        !project_path.join("assets/tensors").exists(),
+        "public assets/tensors/ must remain untouched before terminal promotion"
+    );
+    // Manifest verification succeeds on the staged tensor + companion.
+    let verified = abort_stager
+        .lock()
+        .unwrap()
+        .verify_and_hash_manifest(&[Value::Object(abort_fact)])
+        .unwrap();
+    assert_eq!(verified.len(), 1);
+    // Abort cleanup deletes staged files with zero public leak.
+    abort_stager.lock().unwrap().cleanup().unwrap();
+    assert!(!project_path.join(&staged_media).exists());
+    assert!(!project_path
+        .join(&staged_companions[0].staged_path)
+        .exists());
+    assert!(!project_path.join("assets/tensors").exists());
+
+    // 2. Staged emission + API promotion atomically publishes both `.npy` and `.sceneworks-workflow.json`.
+    let commit_stager = std::sync::Arc::new(std::sync::Mutex::new(
+        crate::generation_lane::staging::AttemptOutputStager::new(
+            project_path.clone(),
+            "job_moss_latent_commit",
+            "att_commit_1",
+            "worker-1",
+            "fin_commit_1",
+        ),
+    ));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+    let plan_commit = plan.clone();
+    let project_commit = project_path.clone();
+    let latent_commit = gen_core_moss_image::moss_image::MossImageAdvancedOutput::Latents {
+        values: latent_values,
+        shape: latent_shape,
+    };
+    crate::progress::with_active_attempt_stager(Some(commit_stager.clone()), async move {
+        let active = crate::progress::current_attempt_stager();
+        tokio::task::spawn_blocking(move || {
+            emit_moss_advanced_outputs_with_stager(
+                &tx,
+                &plan_commit,
+                &project_commit,
+                latent_commit,
+                &facts,
+                JsonObject::from_iter([("referenceAssetIds".into(), json!(["rgb"]))]),
+                &native,
+                active.as_ref(),
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    })
+    .await;
+    commit_stager.lock().unwrap().mark_committed();
+    let GenEvent::AssetWritten { fact, .. } = rx.try_recv().unwrap() else {
+        panic!("expected staged AssetWritten");
+    };
+    let mut fact_val = Value::Object(fact);
+    let media_rel = fact_val["mediaPath"].as_str().unwrap().to_owned();
+    let companion_rel = fact_val["extra"]["workflowCompanion"]["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!project_path.join(&media_rel).exists());
+    assert!(!project_path.join(&companion_rel).exists());
+    let promoted = promote_asset_write_staged_files(
+        &project_path,
+        "job_moss_latent_commit",
+        Some("att_commit_1"),
+        &mut fact_val,
+    )
+    .unwrap();
+    assert_eq!(promoted.as_deref(), Some("att_commit_1"));
+    assert!(fact_val.get(STAGED_MEDIA_PATH_KEY).is_none());
+    assert!(fact_val.get(STAGED_COMPANIONS_KEY).is_none());
+    assert!(project_path.join(&media_rel).is_file());
+    assert!(project_path.join(&companion_rel).is_file());
+}
+
 #[cfg(test)]
 #[path = "moss_dispatch_tests.rs"]
 mod dispatch_transaction_tests;

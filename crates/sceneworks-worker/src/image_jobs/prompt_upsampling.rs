@@ -3,6 +3,7 @@
 
 #[cfg(all(test, native_lane))]
 use super::events::consume_gen_events;
+#[cfg(test)]
 use super::parse_prompt_enhancement_fields;
 #[cfg(all(test, native_lane))]
 use super::stream::GenEvent;
@@ -32,9 +33,21 @@ pub(crate) struct PromptEnhance {
 }
 
 impl PromptEnhance {
+    #[cfg(native_lane)]
+    pub(crate) fn from_resolved(request: &ImageRequest) -> WorkerResult<Self> {
+        let (enabled, temperature, max_tokens) =
+            super::resolved_prompt_enhancement_fields(request)?;
+        Ok(Self {
+            enabled,
+            temperature,
+            max_tokens,
+        })
+    }
+
     /// Resolve from a job request's `advanced` settings without truthy/string coercions. These
     /// values drive a native LLM sampler and therefore have one typed, bounded contract shared with
     /// the API and inference providers.
+    #[cfg(test)]
     pub(crate) fn from_advanced(
         model_id: &str,
         advanced: &serde_json::Map<String, Value>,
@@ -75,7 +88,7 @@ pub(super) fn attach_prompt_upsampler(
     settings: &Settings,
 ) -> WorkerResult<LoadSpec> {
     if !matches!(engine_id, "flux3_klein" | "flux3_klein_base")
-        || !parse_prompt_enhancement_fields(engine_id, &request.advanced)?.0
+        || !request.advanced_bool("enhancePrompt").unwrap_or(false)
     {
         return Ok(spec);
     }
@@ -101,13 +114,25 @@ pub(super) fn attach_prompt_upsampler(
             "FLUX 3 enhancement requires the pinned optional {UPSAMPLER_COMPONENT} component: {UPSAMPLER_REPO} @ {UPSAMPLER_REVISION}; refresh the model catalog"
         )));
     }
-    let dir = crate::model_jobs::flux3_prompt_upsampler_snapshot(&settings.data_dir)
-        .ok_or_else(|| WorkerError::InvalidPayload(format!(
-            "Install or reinstall FLUX 3 Prompt Upsampler ({UPSAMPLER_REPO} @ {UPSAMPLER_REVISION}) in Models: its exact receipt, complete inventory and contained files must verify before enabling Enhance prompt; or turn enhancement off"
-        )))?;
-    UpsamplePackage::check(&dir).map_err(|error| WorkerError::InvalidPayload(format!(
+    let dir = if request.portable_aux.has_paths() {
+        request
+            .portable_aux
+            .path(UPSAMPLER_COMPONENT)
+            .map(std::path::Path::to_path_buf)
+            .ok_or_else(|| {
+                WorkerError::InvalidPayload(
+                    "portable FLUX 3 prompt upsampler is not bound".to_owned(),
+                )
+            })?
+    } else {
+        crate::model_jobs::flux3_prompt_upsampler_snapshot(&settings.data_dir)
+            .ok_or_else(|| WorkerError::InvalidPayload(format!(
+                "Install or reinstall FLUX 3 Prompt Upsampler ({UPSAMPLER_REPO} @ {UPSAMPLER_REVISION}) in Models: its exact receipt, complete inventory and contained files must verify before enabling Enhance prompt; or turn enhancement off"
+            )))?
+    };
+    UpsamplePackage::check(&dir).map_err(|error| crate::provider_error(error, |error| WorkerError::InvalidPayload(format!(
         "FLUX 3 prompt_upsampler is incomplete or incompatible: {error}; reinstall FLUX 3 Prompt Upsampler or turn enhancement off"
-    )))?;
+    ))))?;
     Ok(spec.with_component(UPSAMPLER_COMPONENT, WeightsSource::Dir(dir)))
 }
 
@@ -119,7 +144,7 @@ pub(super) fn prompt_enhancement_fact(
     prompt_enhancement_fact_for_model(report, requested_prompt, "flux2_dev")
 }
 
-pub(super) fn prompt_enhancement_fact_for_model(
+pub(crate) fn prompt_enhancement_fact_for_model(
     report: gen_core::PromptEnhancementReport,
     requested_prompt: &str,
     model: &str,
@@ -202,6 +227,16 @@ pub(super) fn prompt_enhancement_fact_for_model(
                 })?;
             ("fallback", Some(reason.to_owned()))
         }
+        gen_core::PromptEnhancementOutcome::Absent
+            if model == sceneworks_core::image_request::ideogram46::ID
+                && report.effective_prompt == report.original_prompt
+                && report.original_prompt.trim_start().starts_with('{')
+                && report.fallback_reason.is_none()
+                && report.mode.is_none()
+                && report.locked_annotations.is_none() =>
+        {
+            ("absent", None)
+        }
         gen_core::PromptEnhancementOutcome::Absent => {
             return Err(WorkerError::Engine(
                 "enabled prompt enhancement reported an absent outcome".to_owned(),
@@ -215,7 +250,12 @@ pub(super) fn prompt_enhancement_fact_for_model(
         "fallbackReason": fallback_reason,
     });
     if let Some(mode) = report.mode {
-        if !matches!(mode.as_str(), "t2i" | "i2i" | "t2i_bbox" | "i2i_bbox") {
+        let allowed = if model == sceneworks_core::image_request::ideogram46::ID {
+            matches!(mode.as_str(), "text_to_image" | "image_to_image")
+        } else {
+            matches!(mode.as_str(), "t2i" | "i2i" | "t2i_bbox" | "i2i_bbox")
+        };
+        if !allowed {
             return Err(WorkerError::Engine(
                 "prompt-enhancement report carried an unknown mode".to_owned(),
             ));
@@ -238,9 +278,8 @@ pub(super) fn prompt_enhancement_fact_for_model(
 
 /// Coalesce per-token VLM callbacks before posting progress. The independent heartbeat/cancel
 /// interval remains active even between these updates; no diffusion step is synthesized.
-pub(super) fn publish_upsampling_progress(tokens: u32, max_tokens: u32) -> bool {
-    tokens == 0 || tokens.is_multiple_of(32) || (max_tokens > 0 && tokens >= max_tokens)
-}
+#[cfg(test)]
+pub(super) use crate::generation_lane::consumer::publish_upsampling_progress;
 
 #[cfg(test)]
 mod tests {
@@ -268,14 +307,16 @@ mod tests {
     }
 
     fn request(enabled: bool) -> ImageRequest {
-        ImageRequest::from_payload(json!({
+        let payload = json!({
             "model": "flux3_klein", "mode": "text_to_image", "prompt": "a fox",
             "advanced": { "enhancePrompt": enabled },
             "modelManifestEntry": { "downloads": [{
                 "provider": "huggingface", "repo": UPSAMPLER_REPO, "revision": UPSAMPLER_REVISION,
                 "coRequisite": true, "componentId": UPSAMPLER_COMPONENT, "required": "soft", "files": []
             }] }
-        }).as_object().unwrap())
+        });
+        let authored = payload.as_object().unwrap();
+        ImageRequest::from_resolved(authored, authored).unwrap()
     }
 
     fn spec() -> LoadSpec {
@@ -614,10 +655,12 @@ mod tests {
             ("flux3_klein_base", 3_584),
         ] {
             assert_eq!(crate::prompt_enhancement_max_tokens(model), limit);
-            assert_eq!(
-                u64::from(gen_core::generator::max_enhance_tokens_for_model(model)),
-                limit
-            );
+            let export_limit = sceneworks_core::sga_capabilities::macos_mlx()
+                .routes
+                .get(model)
+                .and_then(|route| route.capabilities.max_enhance_tokens)
+                .unwrap_or(gen_core::generator::MAX_ENHANCE_TOKENS);
+            assert_eq!(u64::from(export_limit), limit);
             for tokens in [0, 2_048, 2_049, 3_584, 3_585] {
                 let advanced = json!({"enhancePrompt": true, "enhanceMaxTokens": tokens});
                 let parsed = parse_prompt_enhancement_fields(model, advanced.as_object().unwrap());
@@ -748,9 +791,11 @@ mod tests {
         plan: &gen_core_flux3::pup::UpsamplePlan,
         raw: &str,
     ) -> WorkerResult<Value> {
-        let outcome = plan
-            .finish(raw)
-            .map_err(|error| WorkerError::InvalidPayload(error.to_string()))?;
+        let outcome = plan.finish(raw).map_err(|error| {
+            crate::provider_error(error, |error| {
+                WorkerError::InvalidPayload(error.to_string())
+            })
+        })?;
         prompt_enhancement_fact(outcome.report, &plan.original_prompt)
     }
 
@@ -846,7 +891,11 @@ mod tests {
                 let payload = json!({"projectId":"p", "model":model, "mode":"text_to_image",
                     "prompt":"a fox", "width":64, "height":64, "seed":17,
                     "advanced":{"enhancePrompt":true, "promptEnhancement":{"effectivePrompt":"forged"}}});
-                let request = ImageRequest::from_payload(payload.as_object().unwrap());
+                let request = ImageRequest::from_resolved(
+                    payload.as_object().unwrap(),
+                    payload.as_object().unwrap(),
+                )
+                .unwrap();
                 let plan = ImagePlan::with_count(&request, 1, None);
                 let (url, posts) = crate::tests::spawn_no_user_cancel_capture_stub().await;
                 let mut settings = crate::tests::test_settings(url.clone(), None);
@@ -981,7 +1030,11 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let payload = json!({"projectId":"p", "model":"flux3_klein", "mode":"edit_image",
                 "prompt":input.prompt, "advanced":{"enhancePrompt":true}});
-            let request = ImageRequest::from_payload(payload.as_object().unwrap());
+            let request = ImageRequest::from_resolved(
+                payload.as_object().unwrap(),
+                payload.as_object().unwrap(),
+            )
+            .unwrap();
             let plan = ImagePlan::with_count(&request, 1, None);
             let (url, _) = crate::tests::spawn_no_user_cancel_capture_stub().await;
             let mut settings = crate::tests::test_settings(url.clone(), None);
@@ -1068,7 +1121,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let payload = json!({"projectId":"p", "model":"flux3_klein", "mode":"text_to_image",
             "prompt":"a fox", "advanced":{"enhancePrompt":true}});
-        let request = ImageRequest::from_payload(payload.as_object().unwrap());
+        let request =
+            ImageRequest::from_resolved(payload.as_object().unwrap(), payload.as_object().unwrap())
+                .unwrap();
         let plan = ImagePlan::with_count(&request, 1, None);
         let (url, posts) = crate::tests::spawn_analysis_cancel_stub().await;
         let mut settings = crate::tests::test_settings(url.clone(), None);

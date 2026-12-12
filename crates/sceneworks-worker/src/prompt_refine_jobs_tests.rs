@@ -86,8 +86,10 @@ fn the_generate_closures_image_invariant_holds_for_every_task_and_image_combinat
         RefineTask::MagicPrompt,
         RefineTask::ImageCaption,
         RefineTask::ImageDescribe,
+        RefineTask::VideoMotionDescribe,
         RefineTask::FilmPlan,
         RefineTask::QwenImageRewrite,
+        RefineTask::MiniMaxH3ImageExpand,
     ] {
         let takes = task.takes_reference_images();
         // WITH images: legal exactly for a task that declares it takes them.
@@ -241,7 +243,7 @@ fn planner_result_keeps_thinking_separate_and_records_actual_execution_identity(
         "brief",
         "{\"shots\":[]}",
         Some("private reasoning"),
-        "Qwen/Qwen3.6-27B",
+        "huihui-ai/Huihui-Qwen3.8-27B-abliterated",
         "mlx",
         "enabled",
         Some(gen_core::core_llm::FinishReason::Stop),
@@ -255,7 +257,10 @@ fn planner_result_keeps_thinking_separate_and_records_actual_execution_identity(
     assert_eq!(result["refinedPrompt"], "{\"shots\":[]}");
     assert_eq!(result["thinking"], "private reasoning");
     assert_eq!(result["executionIdentity"]["provider"], "native");
-    assert_eq!(result["executionIdentity"]["model"], "Qwen/Qwen3.6-27B");
+    assert_eq!(
+        result["executionIdentity"]["model"],
+        "huihui-ai/Huihui-Qwen3.8-27B-abliterated"
+    );
     assert_eq!(result["executionIdentity"]["backend"], "mlx");
     assert_eq!(result["executionIdentity"]["thinkingMode"], "enabled");
     assert!(!result["refinedPrompt"]
@@ -311,7 +316,7 @@ fn a_refused_refine_generation_records_its_kv_cache_event() {
     let job_id = "prompt-refine-refused";
     let error = generate_refined(&RefusingLlm, &request, &mut |_| {}, job_id).unwrap_err();
     assert!(
-        matches!(&error, WorkerError::Engine(message) if message.contains("prompt-refine generation failed")),
+        matches!(&error, WorkerError::AdmissionRefused(refusal) if refusal.message.contains("prompt-refine generation failed")),
         "{error:?}"
     );
     let events = events_for(job_id);
@@ -401,13 +406,38 @@ fn the_refine_request_carries_the_job_kv_policy() {
     }
 }
 
+/// Both utility models with an MTP head ask for `auto` on every refine task; an unset option is
+/// plain decoding, which made a "Prompt from image" on the 27B outlive the UI's deadline.
+#[cfg(native_lane)]
+#[test]
+fn the_models_with_an_mtp_head_ask_for_speculative_auto() {
+    use gen_core::core_llm::Speculative;
+
+    for model in [
+        sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_REPO,
+        sceneworks_core::loop_utility::MODEL_REPO,
+    ] {
+        assert_eq!(
+            refine_speculation(model),
+            Some(Speculative::Auto),
+            "{model}"
+        );
+    }
+    for model in [
+        sceneworks_core::dataset_batch_describe::VISION_CAPTIONER_REPO,
+        "TheDrummer/Anubis-Mini-8B-v1",
+    ] {
+        assert_eq!(refine_speculation(model), None, "{model}");
+    }
+}
+
 #[test]
 fn empty_length_result_preserves_reasoning_usage_and_actionable_failure() {
     use gen_core::core_llm::{FinishReason, Usage};
 
     let result = refine_failure_result(
         Some("private bounded reasoning"),
-        "Qwen/Qwen3.6-27B",
+        "huihui-ai/Huihui-Qwen3.8-27B-abliterated",
         "mlx",
         "enabled",
         Some(FinishReason::Length),
@@ -423,7 +453,10 @@ fn empty_length_result_preserves_reasoning_usage_and_actionable_failure() {
     assert_eq!(result["generation"]["usage"]["promptTokens"], 2_048);
     assert_eq!(result["generation"]["usage"]["generatedTokens"], 4_096);
     assert_eq!(result["generation"]["maxNewTokens"], 4_096);
-    assert_eq!(result["executionIdentity"]["model"], "Qwen/Qwen3.6-27B");
+    assert_eq!(
+        result["executionIdentity"]["model"],
+        "huihui-ai/Huihui-Qwen3.8-27B-abliterated"
+    );
     assert_eq!(result["executionIdentity"]["thinkingMode"], "enabled");
     assert!(result.get("refinedPrompt").is_none());
 
@@ -462,21 +495,38 @@ fn empty_non_length_result_keeps_the_established_generic_failure() {
     );
 }
 
+/// A model advertising the given constraint kinds, with or without a thinking mode.
+fn llm_capabilities(
+    supports_thinking: bool,
+    constraints: &[gen_core::core_llm::ConstraintKind],
+) -> gen_core::core_llm::TextLlmCapabilities {
+    gen_core::core_llm::TextLlmCapabilities {
+        supports_thinking,
+        supported_constraints: constraints.to_vec(),
+        ..Default::default()
+    }
+}
+
 #[test]
 fn json_decode_constraint_yields_only_to_a_reasoning_capable_thinking_run() {
-    use gen_core::core_llm::{Constraint, ThinkingMode};
+    use gen_core::core_llm::{Constraint, ConstraintKind, ThinkingMode};
 
+    let both = [ConstraintKind::Json, ConstraintKind::JsonSchema];
+    let thinking = llm_capabilities(true, &both);
+    let answer_only = llm_capabilities(false, &both);
+    let schema = RefineTask::ImageCaption.reply_constraint();
+    assert!(matches!(schema, Some(Constraint::JsonSchema(_))));
     for mode in [ThinkingMode::Enabled, ThinkingMode::Auto] {
         assert_eq!(
-            json_decode_constraint(true, true, mode),
+            json_decode_constraint(schema.clone(), &thinking, mode),
             None,
             "a live thinking channel must be able to close before the JSON answer"
         );
     }
     assert_eq!(
-        json_decode_constraint(true, true, ThinkingMode::Disabled),
-        Some(Constraint::Json),
-        "Qwen no-think generation remains JSON constrained"
+        json_decode_constraint(schema.clone(), &thinking, ThinkingMode::Disabled),
+        schema,
+        "Qwen no-think generation keeps the reply schema"
     );
     for mode in [
         ThinkingMode::Enabled,
@@ -484,15 +534,101 @@ fn json_decode_constraint_yields_only_to_a_reasoning_capable_thinking_run() {
         ThinkingMode::Disabled,
     ] {
         assert_eq!(
-            json_decode_constraint(true, false, mode),
-            Some(Constraint::Json),
-            "a non-reasoning refiner such as Anubis keeps constrained JSON"
+            json_decode_constraint(schema.clone(), &answer_only, mode),
+            schema,
+            "a non-reasoning refiner such as Anubis keeps the reply schema"
         );
         assert_eq!(
-            json_decode_constraint(false, true, mode),
+            json_decode_constraint(None, &thinking, mode),
             None,
             "prose tasks remain unconstrained"
         );
+    }
+}
+
+/// SW-7403: model selection asks only for plain JSON, so a model that enforces JSON but not a
+/// schema decodes the reply under `Constraint::Json` instead of being refused the schema.
+#[test]
+fn a_model_without_schema_enforcement_falls_back_to_plain_json() {
+    use gen_core::core_llm::{Constraint, ConstraintKind, ThinkingMode};
+
+    let json_only = llm_capabilities(false, &[ConstraintKind::Json]);
+    let thinking_json_only = llm_capabilities(true, &[ConstraintKind::Json]);
+    let both = llm_capabilities(false, &[ConstraintKind::Json, ConstraintKind::JsonSchema]);
+    for task in [
+        RefineTask::MagicPrompt,
+        RefineTask::ImageCaption,
+        RefineTask::FilmPlan,
+        RefineTask::QwenImageRewrite,
+    ] {
+        let schema = task.reply_constraint();
+        assert!(
+            matches!(schema, Some(Constraint::JsonSchema(_))),
+            "{task:?}"
+        );
+        assert_eq!(
+            supported_reply_constraint(schema.clone(), &json_only),
+            Some(Constraint::Json),
+            "{task:?}"
+        );
+        assert_eq!(
+            json_decode_constraint(schema.clone(), &json_only, ThinkingMode::Disabled),
+            Some(Constraint::Json),
+            "{task:?}"
+        );
+        assert_eq!(
+            json_decode_constraint(schema.clone(), &thinking_json_only, ThinkingMode::Enabled),
+            None,
+            "{task:?}: a thinking run still drops the fallback"
+        );
+        assert_eq!(
+            supported_reply_constraint(schema.clone(), &both),
+            schema,
+            "{task:?}"
+        );
+    }
+    assert_eq!(
+        supported_reply_constraint(Some(Constraint::Json), &json_only),
+        Some(Constraint::Json)
+    );
+    assert_eq!(supported_reply_constraint(None, &json_only), None);
+}
+
+/// SW-7403: every JSON task decodes under its reply schema; the prose tasks stay unconstrained, and
+/// the MiniMax-H3 expansion (whose engine-built request carries its own schema) keeps plain JSON.
+#[test]
+fn each_json_refine_task_decodes_under_its_reply_schema() {
+    use gen_core::core_llm::Constraint;
+    use sceneworks_core::{film_planner, ideogram_caption};
+
+    for (task, schema) in [
+        (
+            RefineTask::MagicPrompt,
+            ideogram_caption::magic_prompt_reply_schema(),
+        ),
+        (
+            RefineTask::ImageCaption,
+            ideogram_caption::caption_reply_schema(),
+        ),
+        (RefineTask::FilmPlan, film_planner::planner_reply_schema()),
+        (
+            RefineTask::QwenImageRewrite,
+            crate::qwen_prompt_rewrite::reply_schema(),
+        ),
+    ] {
+        assert!(task.emits_json(), "{task:?}");
+        match task.reply_constraint() {
+            Some(Constraint::JsonSchema(compiled)) => assert_eq!(compiled.source(), &schema),
+            other => panic!("{task:?} sends {other:?}"),
+        }
+    }
+    assert_eq!(
+        RefineTask::MiniMaxH3ImageExpand.reply_constraint(),
+        Some(Constraint::Json)
+    );
+    for task in [RefineTask::Rewrite, RefineTask::ImageDescribe] {
+        assert!(!task.emits_json(), "{task:?}");
+        assert_eq!(task.reply_constraint(), None, "{task:?}");
     }
 }
 
@@ -628,7 +764,7 @@ fn resolve_max_new_tokens_defaults_and_override() {
     // The prose-describe task (epic 8203) gets the in-between default.
     assert_eq!(
         resolve_max_new_tokens(&obj(serde_json::json!({})), RefineTask::ImageDescribe, None),
-        1024
+        2048
     );
     // The free-text rewrite carries the per-shot film refine, whose output contract is
     // `MAX_PROMPT_CHARS` (sc-24029: 512 tokens cut a shot prompt off mid-sentence at 3026
@@ -1348,6 +1484,29 @@ fn build_image_describe_messages_returns_prose_system_and_user() {
     assert!(!user.contains("{{"));
 }
 
+#[test]
+fn single_image_description_covers_pose_and_scene_in_detail() {
+    let (system, _) = build_image_describe_messages(DescribeStyle::Prose, false);
+    for detail in [
+        "visible support points",
+        "both arms and both legs",
+        "finger configuration",
+        "## ENVIRONMENT",
+        "depth of field",
+        "viewpoint",
+        "## LIGHTING",
+        "## CLOTHING",
+        "## STYLE",
+        "## COLOR",
+    ] {
+        assert!(
+            system.contains(detail),
+            "missing detailed guidance: {detail}"
+        );
+    }
+    assert!(!system.contains("{{scene_observation}}"));
+    assert!(!system.contains("350–550"));
+}
 // ── sc-8205 (epic 8203): captionStyle="tags" describe variant ──
 
 #[test]
@@ -1471,7 +1630,7 @@ fn builtin_booru_model_declarations_select_the_tags_asset() {
         let (system, _) = build_image_describe_messages(style, false);
         assert_eq!(style, DescribeStyle::Prose);
         assert!(
-            system.contains("natural-language description"),
+            system.contains("Output ONLY flowing prose paragraphs"),
             "absent and explicit prose select the prose asset"
         );
         assert!(!system.contains("comma-separated booru"));
@@ -1582,19 +1741,36 @@ fn clean_json_output_unwraps_a_fenced_image_caption_keeping_bboxes() {
 fn image_caption_malformed_output_fails_is_caption() {
     // A non-caption JSON object (no `compositional_deconstruction`) is rejected — the worker's
     // malformed-output guard, mirroring how the magic-prompt path's non-captions fail downstream.
-    let not_a_caption: Value = serde_json::from_str(&clean_json_output(
-        "```json\n{\"high_level_description\": \"x\"}\n```",
-    ))
-    .expect("valid JSON");
-    assert!(!sceneworks_core::ideogram_caption::is_caption(
-        &not_a_caption
-    ));
+    let model = sceneworks_core::loop_utility::MODEL_REPO;
+    let not_a_caption = clean_json_output("```json\n{\"high_level_description\": \"x\"}\n```");
+    assert!(prepare_image_caption(not_a_caption, model).is_err());
 
     // Non-JSON / refusal text isolates nothing parseable as a caption.
     let refusal = clean_json_output("I cannot describe this image.");
-    assert!(!serde_json::from_str::<Value>(&refusal)
-        .map(|v| sceneworks_core::ideogram_caption::is_caption(&v))
-        .unwrap_or(false));
+    assert!(prepare_image_caption(refusal, model).is_err());
+}
+
+#[test]
+fn loop_image_caption_removes_only_the_generated_comment() {
+    let model = sceneworks_core::loop_utility::MODEL_REPO;
+    let raw = r##"{"high_level_description":"A centered red disc on white.",
+        "style_description":{"aesthetics":"flat graphic emblem","lighting":"even",
+            "medium":"vector illustration","art_style":"flat icon","color_palette":["#DE2910","#FFFFFF"]},
+        "compositional_deconstruction":{"background":"plain white",
+            "elements":[{"type":"obj","bbox":[145,145,855,855],"desc":"A solid red disc.",
+                "color_palette":["#DE2910"]}]},
+        "_comment":"The image resembles the Japanese flag."}"##;
+    let mut expected: Value = serde_json::from_str(raw).unwrap();
+    expected.as_object_mut().unwrap().remove("_comment");
+    let refined = prepare_image_caption(raw.to_owned(), model).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&refined).unwrap(), expected);
+
+    let clean = expected.to_string();
+    assert_eq!(prepare_image_caption(clean.clone(), model).unwrap(), clean);
+    assert_eq!(
+        prepare_image_caption(raw.to_owned(), "other-model").unwrap(),
+        raw
+    );
 }
 
 #[test]
@@ -1720,7 +1896,7 @@ fn image_caption_request_carries_image_for_generate_but_resolves_json_only() {
 
     // The worker's resolution requirements: the request's output constraint ONLY, no vision filter.
     let mut reqs = ModelRequirements::default();
-    for constraint in request.constraint.iter().copied() {
+    for constraint in request.constraint.iter().cloned() {
         reqs = reqs.with_constraint(constraint);
     }
     assert!(
@@ -2080,7 +2256,7 @@ fn image_caption_examines_reference_image() {
                                                // which derives `vision:true` from the image block and would fail `select` on a Qwen-VL snapshot
                                                // before any load). This exercises the real production resolution path the sc-8113 validator runs.
     let mut reqs = ModelRequirements::default();
-    for constraint in request.constraint.iter().copied() {
+    for constraint in request.constraint.iter().cloned() {
         reqs = reqs.with_constraint(constraint);
     }
     let captioner = crate::inference_runtime::load_for_model_with(
@@ -2152,7 +2328,7 @@ fn image_caption_examines_reference_image_candle() {
                                                // Production resolution path: request output-constraint ONLY (no vision filter), exactly like the
                                                // mlx twin — `ModelRequirements::from_request` would derive `vision:true` and fail `select`.
     let mut reqs = ModelRequirements::default();
-    for constraint in request.constraint.iter().copied() {
+    for constraint in request.constraint.iter().cloned() {
         reqs = reqs.with_constraint(constraint);
     }
     let captioner = crate::inference_runtime::load_for_model_with(
@@ -2813,4 +2989,1258 @@ fn magic_prompt_bakeoff() {
         100.0 * edgy_valid as f64 / edgy_runs.max(1) as f64
     );
     eprintln!("  avg_latency        {}ms", total_ms / runs.max(1) as u128);
+}
+
+/// SW-7102: MiniMax-H3-Image's expansion is its own task — text-driven, taking optional ordered
+/// references, emitting JSON (so its reply takes the JSON cleanup), and reviewed rather than
+/// applied. A raw reply with a reasoning block and a fence still parses to the expansion.
+#[test]
+fn the_h3_image_expansion_is_a_json_task_that_takes_references_and_is_reviewed() {
+    let task = RefineTask::from_payload(Some(
+        sceneworks_core::contracts::MINIMAX_H3_IMAGE_EXPAND_TASK,
+    ));
+    assert_eq!(task, RefineTask::MiniMaxH3ImageExpand);
+    assert!(task.emits_json());
+    assert!(task.takes_reference_images());
+    assert!(
+        !task.is_vision(),
+        "the prompt stays required; zero references is text-to-image"
+    );
+    assert!(!task.is_caption());
+    assert!(task.done_message().contains("review"));
+    // With no override the fallback is the caption ceiling, which the parse step replaces with the
+    // recipe's own budget; an override wins.
+    assert_eq!(
+        resolve_max_new_tokens(&serde_json::Map::new(), task, None),
+        DEFAULT_CAPTION_MAX_NEW_TOKENS
+    );
+    let payload = serde_json::json!({ "maxNewTokens": 512 });
+    assert_eq!(
+        resolve_max_new_tokens(payload.as_object().unwrap(), task, None),
+        512
+    );
+
+    let raw =
+        "<think>\nShort prompt, a vertical subject.\n</think>\n```json\n{\"expanded_caption\": \
+               \"A lighthouse on a basalt headland in sea fog.\", \"aspect_ratio\": \"9:16\"}\n```";
+    let expansion = crate::minimax_h3_image_prompt_expand::parse_reply(
+        &clean_json_output(raw),
+        crate::minimax_h3_image_prompt_expand::Workflow::TextToImage,
+        &["9:16".to_owned()],
+        &gen_core::core_llm::minimax_h3_image_pe::AspectSelection::Adaptive,
+    )
+    .expect("the cleaned reply parses");
+    assert_eq!(
+        expansion.expanded_caption,
+        "A lighthouse on a basalt headland in sea fog."
+    );
+    assert_eq!(expansion.aspect_ratio, "9:16");
+}
+
+/// SW-7208: an expansion runs the model its job names, and only under that model's own entry —
+/// never one model's weights under the other's name, and never a model that is not an expander.
+/// Refused while parsing, before any load.
+#[cfg(native_lane)]
+#[tokio::test]
+async fn an_expansion_runs_only_the_named_expander_model_under_its_own_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().to_path_buf();
+    // A private hub: HF_HOME / HF_HUB_CACHE would otherwise point the fixture at the host cache.
+    let _cache =
+        sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), data.join("hub"));
+    let settings = Settings::for_test(data.clone());
+    let job = |expander: Value, entry_id: &str| -> JobSnapshot {
+        serde_json::from_value(serde_json::json!({
+            "id": "job_h3_expand_model", "type": "prompt_refine", "status": "running",
+            "payload": {
+                "task": sceneworks_core::contracts::MINIMAX_H3_IMAGE_EXPAND_TASK,
+                "prompt": "a lighthouse",
+                "modelId": sceneworks_core::contracts::MINIMAX_H3_IMAGE_MODEL_ID,
+                "expanderModelId": expander,
+                "modelManifestEntry": crate::test_env::shipped_catalog_entry(entry_id),
+            },
+            "result": {}, "requestedGpu": "auto", "workerId": "w", "progress": 0,
+            "stage": "running", "message": "", "attempts": 1, "cancelRequested": false,
+            "createdAt": "2026-11-19T00:00:00Z", "updatedAt": "2026-11-19T00:00:00Z"
+        }))
+        .unwrap()
+    };
+    let describer = sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_MODEL_ID;
+    let pe = sceneworks_core::contracts::MINIMAX_H3_IMAGE_PE_MODEL_ID;
+    for (expander, entry) in [(describer, pe), (pe, describer)] {
+        let error = match parse::parse_refine_request(&settings, &job(expander.into(), entry)).await
+        {
+            Ok(_) => panic!("{expander} under {entry}'s entry was accepted"),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains("modelManifestEntry"), "{error}");
+    }
+    let error =
+        match parse::parse_refine_request(&settings, &job("vision_caption_qwen3vl_8b".into(), pe))
+            .await
+        {
+            Ok(_) => panic!("a non-expander model was accepted"),
+            Err(error) => error.to_string(),
+        };
+    assert!(
+        error.contains("not a MiniMax-H3-Image prompt expander model"),
+        "{error}"
+    );
+    // The describer's own entry without MiniMax's prompt co-requisite cannot run either, even with
+    // its tier installed: the worker never guesses where the licensed prompt files are.
+    let mut host = Value::Object(crate::test_env::shipped_catalog_entry(describer));
+    sceneworks_core::model_artifacts::artifact_selection::retain_downloads_for_os(
+        &mut host,
+        std::env::consts::OS,
+    );
+    let q4 = sceneworks_core::model_artifacts::artifact_selection::model_download_for_variant(
+        &host, "q4",
+    )
+    .expect("the describer's q4 row");
+    let folder = q4["files"][0]
+        .as_str()
+        .and_then(|file| file.split_once('/'))
+        .map(|(folder, _)| folder.to_owned())
+        .expect("the q4 row names a folder");
+    let tier = pinned_row_snapshot(&data, &q4).join(folder);
+    std::fs::create_dir_all(&tier).unwrap();
+    std::fs::write(tier.join("config.json"), "{}").unwrap();
+    let error =
+        match parse::parse_refine_request(&settings, &job(describer.into(), describer)).await {
+            Ok(_) => panic!("the describer ran without the prompt co-requisite"),
+            Err(error) => error.to_string(),
+        };
+    assert!(
+        error.contains("declares no `prompt` co-requisite"),
+        "{error}"
+    );
+}
+
+/// Stage every file the catalog row of `describer`'s `tier` pins for this platform (placeholders: no
+/// model can load from them), and return the folder the tier loads from.
+#[cfg(all(test, native_lane))]
+fn stage_describer_tier(
+    data: &Path,
+    describer: &sceneworks_core::dataset_batch_describe::TieredDescriber,
+    tier: &str,
+) -> std::path::PathBuf {
+    let repo = describer.tier_repo(std::env::consts::OS, tier).unwrap();
+    let row = serde_json::json!({
+        "repo": repo, "revision": describer.tier_revision(repo, tier).unwrap()
+    });
+    let snapshot = pinned_row_snapshot(data, &row);
+    for file in describer.tier_files(repo, tier) {
+        let path = snapshot.join(file.replace('*', "fixture"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let body = if file.ends_with("model.safetensors.index.json") {
+            r#"{"weight_map": {"w": "model-fixture.safetensors"}}"#
+        } else {
+            "{}"
+        };
+        std::fs::write(path, body).unwrap();
+    }
+    match describer.tier_dir(repo, tier) {
+        Some(dir) => snapshot.join(dir),
+        None => snapshot,
+    }
+}
+
+/// A "Prompt from image" job on `describer`'s `tier`, carrying its shipped catalog entry in the slot
+/// the API attaches it in.
+#[cfg(native_lane)]
+fn image_prompt_job(
+    data: &Path,
+    describer: &sceneworks_core::dataset_batch_describe::TieredDescriber,
+    tier: &str,
+    task: &str,
+) -> Value {
+    image::RgbImage::new(8, 8)
+        .save(data.join("image.png"))
+        .unwrap();
+    serde_json::json!({
+        "id": "job_image_prompt", "type": "prompt_refine", "status": "running",
+        "payload": {
+            "task": task, "model": describer.repo, "variant": tier, "prompt": "a lighthouse",
+            "imagePath": data.join("image.png"),
+            "modelManifestEntries": [crate::test_env::shipped_catalog_entry(describer.model_id)],
+        },
+        "result": {}, "requestedGpu": "auto", "workerId": "w", "progress": 0,
+        "stage": "running", "message": "", "attempts": 1, "cancelRequested": false,
+        "createdAt": "2026-12-04T00:00:00Z", "updatedAt": "2026-12-04T00:00:00Z"
+    })
+}
+
+#[test]
+fn video_motion_description_asks_for_visible_subject_and_camera_motion() {
+    let (system, user) = build_video_motion_describe_messages();
+    assert_eq!(user, VIDEO_MOTION_DESCRIBE_PROMPT);
+    assert!(system.contains("chronological frames from one shot"));
+    assert!(system.contains("subject moves or changes"));
+    assert!(system.contains("camera movement"));
+}
+
+#[cfg(native_lane)]
+#[tokio::test]
+async fn video_motion_description_loads_ordered_jpeg_samples_and_uses_the_temporal_prompt() {
+    use sceneworks_core::dataset_batch_describe::QWEN4_35B_A3B_DESCRIBER;
+    use sceneworks_core::request_validation::utility_validation::VIDEO_MOTION_FRAME_CACHE_DIR;
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().to_path_buf();
+    let _cache =
+        sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), data.join("hub"));
+    let settings = Settings::for_test(data.clone());
+    let describer = &QWEN4_35B_A3B_DESCRIBER;
+    let tier = describer.default_tier;
+    let weights = stage_describer_tier(&data, describer, tier);
+    let samples = data
+        .join("cache")
+        .join(VIDEO_MOTION_FRAME_CACHE_DIR)
+        .join("job");
+    std::fs::create_dir_all(&samples).unwrap();
+    let first = samples.join("z.jpg");
+    let second = samples.join("a.jpg");
+    image::RgbImage::from_pixel(8, 8, image::Rgb([240, 10, 10]))
+        .save(&first)
+        .unwrap();
+    image::RgbImage::from_pixel(8, 8, image::Rgb([10, 10, 240]))
+        .save(&second)
+        .unwrap();
+
+    let mut value = image_prompt_job(&data, describer, tier, VIDEO_MOTION_DESCRIBE_TASK);
+    let payload = value["payload"].as_object_mut().unwrap();
+    payload.remove("imagePath");
+    payload.insert("prompt".into(), json!(VIDEO_MOTION_DESCRIBE_PROMPT));
+    payload.insert("imagePaths".into(), json!([first, second]));
+    let job: JobSnapshot = serde_json::from_value(value).unwrap();
+    let request = parse::parse_refine_request(&settings, &job).await.unwrap();
+    assert_eq!(request.task, RefineTask::VideoMotionDescribe);
+    assert!(!request.task.emits_json());
+    assert_eq!(
+        (request.system, request.user_message),
+        build_video_motion_describe_messages()
+    );
+    assert_eq!(
+        request.weights_dir.canonicalize().unwrap(),
+        weights.canonicalize().unwrap()
+    );
+    assert_eq!(
+        request.thinking_mode,
+        gen_core::core_llm::ThinkingMode::Disabled
+    );
+    assert_eq!(request.image_reference_count, 2);
+    let first_pixels = &request.image_refs[0].pixels;
+    let second_pixels = &request.image_refs[1].pixels;
+    assert!(first_pixels[0] > first_pixels[2]);
+    assert!(second_pixels[2] > second_pixels[0]);
+
+    let outside = data.join("outside.jpg");
+    std::fs::copy(first, &outside).unwrap();
+    let false_jpeg = samples.join("png.jpg");
+    std::fs::copy(data.join("image.png"), &false_jpeg).unwrap();
+    #[cfg(unix)]
+    {
+        let symlink = samples.join("alias.jpg");
+        std::os::unix::fs::symlink(&outside, &symlink).unwrap();
+        let mut invalid = job.clone();
+        invalid
+            .payload
+            .insert("imagePaths".into(), json!([second, symlink]));
+        let Err(error) = parse::parse_refine_request(&settings, &invalid).await else {
+            panic!("linked catalog video sample was accepted");
+        };
+        assert!(
+            error.to_string().contains("Catalog video frame 2"),
+            "{error}"
+        );
+    }
+    for (untrusted, expected) in [
+        (outside, "must be inside the catalog video frame cache"),
+        (false_jpeg, "expected a JPEG sample"),
+    ] {
+        let mut invalid = job.clone();
+        invalid
+            .payload
+            .insert("imagePaths".into(), json!([second, untrusted]));
+        let Err(error) = parse::parse_refine_request(&settings, &invalid).await else {
+            panic!("invalid catalog video sample was accepted");
+        };
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+}
+
+/// "Prompt from image" and Ideogram's caption run the installed tier of every tiered describer: the
+/// prompt with thinking on (Qwen4's `high` level), the caption with thinking off, which its JSON
+/// constraint needs. Only a describer whose row says so has its memory floor checked here.
+#[cfg(native_lane)]
+#[tokio::test]
+async fn both_image_tasks_run_every_tiered_describers_installed_tier() {
+    use gen_core::core_llm::ThinkingMode;
+    use sceneworks_core::dataset_batch_describe::TIERED_DESCRIBERS;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().to_path_buf();
+    let _cache =
+        sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), data.join("hub"));
+    let settings = Settings::for_test(data.clone());
+    for describer in TIERED_DESCRIBERS {
+        for tier in describer.tiers {
+            let folder = stage_describer_tier(&data, describer, tier);
+            for (task, thinking) in [
+                ("image_describe", ThinkingMode::Enabled),
+                ("image_caption", ThinkingMode::Disabled),
+            ] {
+                let case = format!("{} {tier} {task}", describer.model_id);
+                let job =
+                    serde_json::from_value(image_prompt_job(&data, describer, tier, task)).unwrap();
+                let request = parse::parse_refine_request(&settings, &job)
+                    .await
+                    .unwrap_or_else(|error| panic!("{case}: {error}"));
+                assert_eq!(
+                    request.weights_dir.canonicalize().unwrap(),
+                    folder.canonicalize().unwrap(),
+                    "{case}"
+                );
+                assert_eq!(request.thinking_mode, thinking, "{case}");
+                assert_eq!(
+                    request.floor_check,
+                    describer
+                        .floor_checked_from_image
+                        .then_some((describer, *tier)),
+                    "{case}"
+                );
+                // The check before the source guard reads the same floor from the payload alone.
+                assert_eq!(
+                    vision_describer_floor_check(&job.payload),
+                    request.floor_check,
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+/// SW-F394: batch describe then "Prompt from image" (or Ideogram's caption) on the same tier of a
+/// tiered describer loads the tier once: the refine job asks the refine cache for the model batch
+/// describe left resident, on either backend. Another tier is a different model and loads anew.
+/// Stub models, no weights.
+#[cfg(native_lane)]
+#[tokio::test]
+async fn describe_then_prompt_from_image_on_one_tier_loads_it_once() {
+    use crate::batch_describe_jobs::{
+        tiered_describer_weights_dir, DescribeModel, VisionCaptionerDescriber,
+    };
+    use crate::refine_model_cache::tests::models_loaded_for;
+    use sceneworks_core::dataset_batch_describe::TIERED_DESCRIBERS;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().to_path_buf();
+    let _cache =
+        sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), data.join("hub"));
+    let settings = Settings::for_test(data.clone());
+    // The load batch describe makes for `tier`, built as its describer builds it.
+    let batch_load = |describer: &'static _, tier: &str| {
+        VisionCaptionerDescriber::new(
+            DescribeModel::Tiered(describer),
+            tiered_describer_weights_dir(&settings, describer, tier).unwrap(),
+            "job_batch_describe".into(),
+        )
+        .with_block_draft(crate::block_draft::installed_block_draft(
+            &settings.data_dir,
+            describer.model_id,
+            Some(tier),
+        ))
+        .load_key()
+    };
+    for describer in TIERED_DESCRIBERS {
+        for tier in describer.tiers {
+            stage_describer_tier(&data, describer, tier);
+        }
+        for tier in describer.tiers {
+            for task in ["image_describe", "image_caption"] {
+                let case = format!("{} {tier} {task}", describer.model_id);
+                let job: JobSnapshot =
+                    serde_json::from_value(image_prompt_job(&data, describer, tier, task)).unwrap();
+                let request = parse::parse_refine_request(&settings, &job)
+                    .await
+                    .unwrap_or_else(|error| panic!("{case}: {error}"));
+                let refine = refine_load(
+                    &request.weights_dir,
+                    request.describer_block_draft.as_ref(),
+                    request.describer_load,
+                    request.task.emits_json(),
+                    &settings.data_dir,
+                    &job.payload,
+                );
+                assert_eq!(
+                    models_loaded_for(vec![batch_load(describer, tier), refine.clone()]).await,
+                    1,
+                    "{case}"
+                );
+                if let Some(other) = describer.tiers.iter().find(|other| *other != tier) {
+                    assert_eq!(
+                        models_loaded_for(vec![batch_load(describer, other), refine]).await,
+                        2,
+                        "{case} after {other}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// SW-F394: the Vision Captioner and Loop load once across batch describe and the other features
+/// that load them: "Prompt from image", Ideogram's caption, and (for Loop) training caption. Stub
+/// models, no weights.
+#[cfg(all(test, native_lane))]
+#[tokio::test]
+async fn the_vision_captioner_and_loop_load_once_across_features() {
+    use crate::batch_describe_jobs::{DescribeModel, VisionCaptionerDescriber};
+    use crate::refine_model_cache::tests::models_loaded_for;
+    use sceneworks_core::dataset_batch_describe::VISION_CAPTIONER_REPO;
+    use sceneworks_core::loop_utility;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().to_path_buf();
+    let _cache =
+        sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), data.join("hub"));
+    let settings = Settings::for_test(data.clone());
+    image::RgbImage::new(8, 8)
+        .save(data.join("image.png"))
+        .unwrap();
+
+    // The Vision Captioner's cached snapshot, resolved as batch describe resolves it.
+    let snapshot = crate::huggingface_hub_cache_dir(&data)
+        .join(format!(
+            "models--{}",
+            VISION_CAPTIONER_REPO.replace('/', "--")
+        ))
+        .join("snapshots")
+        .join("b47a0690b22eaf1d9a63874d967a03781c90f9cf");
+    std::fs::create_dir_all(&snapshot).unwrap();
+    std::fs::write(snapshot.join("config.json"), "{}").unwrap();
+    let batch = VisionCaptionerDescriber::new(
+        DescribeModel::VisionCaptioner,
+        resolve_app_managed_model_dir(
+            &settings,
+            VISION_CAPTIONER_REPO,
+            "Vision Captioner model path",
+        )
+        .unwrap(),
+        "job_batch_describe".into(),
+    )
+    .load_key();
+    for task in ["image_describe", "image_caption"] {
+        let job: JobSnapshot = serde_json::from_value(serde_json::json!({
+            "id": "job_image_prompt", "type": "prompt_refine", "status": "running",
+            "payload": {
+                "task": task, "model": VISION_CAPTIONER_REPO, "prompt": "a lighthouse",
+                "imagePath": data.join("image.png"),
+            },
+            "result": {}, "requestedGpu": "auto", "workerId": "w", "progress": 0,
+            "stage": "running", "message": "", "attempts": 1, "cancelRequested": false,
+            "createdAt": "2026-12-06T00:00:00Z", "updatedAt": "2026-12-06T00:00:00Z"
+        }))
+        .unwrap();
+        let request = parse::parse_refine_request(&settings, &job)
+            .await
+            .unwrap_or_else(|error| panic!("Vision Captioner {task}: {error}"));
+        assert_eq!(
+            request.describer_load,
+            Some(DescribeModel::VisionCaptioner),
+            "{task}"
+        );
+        let refine = refine_load(
+            &request.weights_dir,
+            request.describer_block_draft.as_ref(),
+            request.describer_load,
+            request.task.emits_json(),
+            &settings.data_dir,
+            &job.payload,
+        );
+        assert_eq!(
+            models_loaded_for(vec![batch.clone(), refine]).await,
+            1,
+            "Vision Captioner {task}"
+        );
+    }
+
+    // Loop, with its companion MTP head installed so the load names it.
+    let entry = crate::test_env::shipped_catalog_entry(loop_utility::MODEL_ID);
+    let head = entry["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["componentId"] == "mtp_head")
+        .expect("Loop's catalog entry declares its MTP head");
+    let head_snapshot = pinned_row_snapshot(&data, head);
+    for file in head["files"].as_array().unwrap() {
+        let path = head_snapshot.join(file.as_str().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"head").unwrap();
+    }
+    let weights_dir = data.join("loop-tier");
+    std::fs::create_dir_all(&weights_dir).unwrap();
+    for tier in loop_utility::TIERS {
+        let payload = serde_json::json!({
+            "model": loop_utility::MODEL_REPO, "variant": tier,
+            "modelManifestEntries": [entry.clone()],
+        });
+        let payload = payload.as_object().unwrap();
+        let batch = VisionCaptionerDescriber::new(
+            DescribeModel::Loop,
+            weights_dir.clone(),
+            "job_batch_describe".into(),
+        )
+        .with_mtp_head_source(
+            crate::loop_utility::installed_mtp_head(&settings.data_dir, payload)
+                .map(|dir| dir.to_string_lossy().into_owned()),
+        )
+        .load_key();
+        assert!(batch.0.mtp_head_source.is_some(), "Loop {tier}");
+        let refines = [true, false].map(|emits_json| {
+            refine_load(
+                &weights_dir,
+                None,
+                Some(DescribeModel::Loop),
+                emits_json,
+                &settings.data_dir,
+                payload,
+            )
+        });
+        let caption = crate::loop_utility::load(&weights_dir, &settings.data_dir, payload);
+        let mut loads = vec![batch];
+        loads.extend(refines);
+        loads.push(caption);
+        assert_eq!(models_loaded_for(loads).await, 1, "Loop {tier}");
+    }
+}
+
+/// "Prompt from image" on a Mac emulated at 16 GB: every Qwen4 tier is refused by its catalog floor
+/// before its load. Qwen3.8-27B is not: it reaches its load, where only the engine decides (here it
+/// fails on the placeholder weights). No model runs.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn prompt_from_image_refuses_a_qwen4_tier_that_cannot_fit_and_leaves_qwen38_to_the_engine() {
+    use sceneworks_core::dataset_batch_describe::{QWEN38_27B_DESCRIBER, QWEN4_35B_A3B_DESCRIBER};
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().to_path_buf();
+    let _cache =
+        sceneworks_core::hf_home::test_support::CacheRootGuard::new(data.clone(), data.join("hub"));
+    let _env = crate::test_env::EnvVars::set(&[(crate::mlx_fit_gate::MLX_MEMORY_CAP_ENV, "16")]);
+    let app = crate::test_api_stub::routes(
+        |job: &Value, _, _| job.clone(),
+        |_, _, _| {},
+        |_, _| serde_json::json!({}),
+    );
+    for (describer, refused) in [
+        (&QWEN4_35B_A3B_DESCRIBER, true),
+        (&QWEN38_27B_DESCRIBER, false),
+    ] {
+        for tier in describer.tiers {
+            stage_describer_tier(&data, describer, tier);
+            for task in ["image_describe", "image_caption"] {
+                let job = image_prompt_job(&data, describer, tier, task);
+                let mut settings = crate::test_env::offline_settings();
+                settings.api_url =
+                    crate::test_api_stub::serve(app.clone().with_state(job.clone())).await;
+                settings.data_dir = data.clone();
+                let error = run_prompt_refine_job(
+                    &ApiClient::new(&settings),
+                    &settings,
+                    &serde_json::from_value(job).unwrap(),
+                )
+                .await
+                .expect_err("placeholder weights never load")
+                .to_string();
+                let floor_refusal =
+                    format!("The {tier} tier of the {} needs ", describer.display_name());
+                assert_eq!(
+                    error.contains(&floor_refusal) && error.contains("this worker has 16.0 GB"),
+                    refused,
+                    "{} {tier} {task}: {error}",
+                    describer.model_id
+                );
+                assert_eq!(
+                    error.contains("prompt-refine load failed"),
+                    !refused,
+                    "{} {tier} {task}: {error}",
+                    describer.model_id
+                );
+            }
+        }
+    }
+}
+
+/// The pinned snapshot of catalog download `row` (its repo at its revision) in `data`'s hub cache.
+/// Gated `cfg(all(test, native_lane))` like its only caller; the `test` predicate keeps the
+/// model-artifact inventory reading it as a test fixture rather than a production model root.
+#[cfg(all(test, native_lane))]
+fn pinned_row_snapshot(data: &Path, row: &Value) -> std::path::PathBuf {
+    crate::huggingface_hub_cache_dir(data)
+        .join(format!(
+            "models--{}",
+            row["repo"].as_str().unwrap().replace('/', "--")
+        ))
+        .join("snapshots")
+        .join(row["revision"].as_str().unwrap())
+}
+
+/// An expansion whose reasoning used up the budget is asked again on the same request with
+/// reasoning off — same messages, recipe, budget and reply schema — so the schema constraint
+/// applies from the first token and the whole budget goes to the caption.
+#[test]
+fn the_answer_only_retry_keeps_the_request_and_turns_reasoning_off() {
+    use gen_core::core_llm::{Constraint, JsonSchema, Message, TextLlmRequest, ThinkingMode};
+    let mut request = TextLlmRequest::new(vec![Message::user("a lighthouse")], 4096);
+    request.thinking = ThinkingMode::Enabled;
+    request.reasoning_effort = Some(gen_core::core_llm::ReasoningEffort::XHigh);
+    request.preserve_thinking = Some(true);
+    request.constraint = Some(Constraint::JsonSchema(
+        JsonSchema::compile(&json!({"type": "object", "additionalProperties": false})).unwrap(),
+    ));
+    let retry = answer_only_expansion_request(&request);
+    assert_eq!(retry.thinking, ThinkingMode::Disabled);
+    assert_eq!(retry.reasoning_effort, None);
+    assert_eq!(retry.max_new_tokens, 4096);
+    assert_eq!(retry.messages.len(), 1);
+    assert!(matches!(retry.constraint, Some(Constraint::JsonSchema(_))));
+    // The first attempt's request is untouched.
+    assert_eq!(request.thinking, ThinkingMode::Enabled);
+}
+
+#[test]
+fn expansion_budget_recovery_precedes_exclusion_editing_with_original_references() {
+    use crate::minimax_h3_image_prompt_expand::{Recovery, Workflow};
+    use gen_core::core_llm::minimax_h3_image_pe::AspectSelection;
+    use gen_core::core_llm::{
+        Constraint, Content, FinishReason, ImageRef, JsonSchema, Message, Role, TextLlmOutput,
+        TextLlmRequest, ThinkingMode,
+    };
+    use sceneworks_core::options::prompt_content::PromptExclusion::ClothingAndAccessories;
+    for (retry_text, retry_finish, expected_recovery) in [
+        (
+            r#"{"expanded_caption":"A person in boots kneels.","aspect_ratio":"9:16"}"#,
+            FinishReason::Stop,
+            Recovery::AnswerOnlyRetry,
+        ),
+        (
+            r#"{"expanded_caption":"A person in boots kneels. Another phrase"#,
+            FinishReason::Length,
+            Recovery::AnswerOnlyRetryWithPartial,
+        ),
+    ] {
+        let mut request = TextLlmRequest::new(
+            vec![
+                Message::system("Original reference and aspect-ratio instructions."),
+                Message {
+                    role: Role::User,
+                    content: vec![
+                        Content::Image(ImageRef::new(1, 1, vec![0, 0, 0]).unwrap()),
+                        Content::text("Use the original reference and ratio."),
+                    ],
+                    thinking: None,
+                    tool_calls: vec![],
+                },
+            ],
+            4096,
+        );
+        request.thinking = ThinkingMode::Enabled;
+        let original_schema = JsonSchema::compile(&json!({
+            "type": "object",
+            "properties": {
+                "expanded_caption": {"type": "string"},
+                "aspect_ratio": {"type": "string", "enum": ["9:16"]}
+            },
+            "required": ["expanded_caption", "aspect_ratio"],
+            "additionalProperties": false
+        }))
+        .unwrap();
+        request.constraint = Some(Constraint::JsonSchema(original_schema.clone()));
+        let ratios = vec!["9:16".to_owned()];
+        let aspect = AspectSelection::Adaptive;
+        let mut calls = 0;
+        let (output, recovery) = generate_refine_checked(
+            &mut request,
+            &[ClothingAndAccessories],
+            "fixture",
+            false,
+            None,
+            None,
+            Some(ExpansionContract {
+                workflow: Workflow::TextToImage,
+                allowed_ratios: &ratios,
+                aspect: &aspect,
+            }),
+            |r| {
+                calls += 1;
+                let image_count = r
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.content)
+                    .filter(|c| matches!(c, Content::Image(_)))
+                    .count();
+                if calls <= 2 {
+                    assert_eq!(image_count, 1);
+                    assert!(format!("{:?}", r.messages)
+                        .contains("Original reference and aspect-ratio instructions"));
+                    assert_eq!(r.max_new_tokens, 4096);
+                    assert_eq!(
+                        r.thinking,
+                        if calls == 1 {
+                            ThinkingMode::Enabled
+                        } else {
+                            ThinkingMode::Disabled
+                        }
+                    );
+                    return Ok(TextLlmOutput {
+                        text: if calls == 1 {
+                            r#"{"expanded_caption":"A person in boots"#
+                        } else {
+                            retry_text
+                        }
+                        .to_owned(),
+                        finish_reason: Some(if calls == 1 {
+                            FinishReason::Length
+                        } else {
+                            retry_finish
+                        }),
+                        ..Default::default()
+                    });
+                }
+                assert_eq!(calls, 3);
+                assert_eq!(image_count, 0);
+                assert_eq!(r.thinking, ThinkingMode::Disabled);
+                let text = if retry_finish == FinishReason::Length {
+                    r#"{"expanded_caption":"A person kneels."}"#
+                } else {
+                    r#"{"expanded_caption":"A person kneels.","aspect_ratio":"9:16"}"#
+                };
+                let Some(Constraint::JsonSchema(schema)) = &r.constraint else {
+                    panic!("the editor must keep a schema for the recovered fields");
+                };
+                assert!(schema.accepts(text));
+                if retry_finish == FinishReason::Length {
+                    assert!(!schema.accepts(
+                        r#"{"expanded_caption":"A person kneels.","aspect_ratio":"9:16"}"#
+                    ));
+                    assert!(!schema.source()["properties"]
+                        .as_object()
+                        .unwrap()
+                        .contains_key("aspect_ratio"));
+                } else {
+                    assert!(!schema.accepts(
+                        r#"{"expanded_caption":"A person kneels.","aspect_ratio":"1:1"}"#
+                    ));
+                }
+                Ok(TextLlmOutput {
+                    text: text.to_owned(),
+                    finish_reason: Some(FinishReason::Stop),
+                    ..Default::default()
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 3);
+        assert_eq!(recovery, expected_recovery);
+        assert_eq!(output.finish_reason, Some(FinishReason::Stop));
+        assert!(!output.text.contains("boots"));
+        assert_eq!(request.messages.len(), 2);
+        assert_eq!(request.thinking, ThinkingMode::Enabled);
+        assert_eq!(
+            request.constraint,
+            Some(Constraint::JsonSchema(original_schema))
+        );
+    }
+}
+
+#[test]
+fn expansion_cancellation_prevents_budget_retry_and_content_edit() {
+    use crate::minimax_h3_image_prompt_expand::Workflow;
+    use gen_core::core_llm::minimax_h3_image_pe::AspectSelection;
+    use gen_core::core_llm::{FinishReason, Message, TextLlmOutput, TextLlmRequest};
+    use sceneworks_core::options::prompt_content::PromptExclusion::Style;
+    let mut request = TextLlmRequest::new(vec![Message::user("Original expansion.")], 4096);
+    let aspect = AspectSelection::Adaptive;
+    let mut calls = 0;
+    let result = generate_refine_checked(
+        &mut request,
+        &[Style],
+        "fixture",
+        false,
+        None,
+        None,
+        Some(ExpansionContract {
+            workflow: Workflow::TextToImage,
+            allowed_ratios: &[],
+            aspect: &aspect,
+        }),
+        |r| {
+            calls += 1;
+            r.cancel.cancel();
+            Ok(TextLlmOutput {
+                text: r#"{"expanded_caption":"A person"#.to_owned(),
+                finish_reason: Some(FinishReason::Length),
+                ..Default::default()
+            })
+        },
+    );
+    assert!(matches!(result, Err(WorkerError::Canceled(_))));
+    assert_eq!(calls, 1);
+    assert_eq!(request.messages.len(), 1);
+}
+
+#[test]
+fn expansion_without_exclusions_keeps_the_existing_partial_sentence_path() {
+    use crate::minimax_h3_image_prompt_expand::{Recovery, Workflow};
+    use gen_core::core_llm::minimax_h3_image_pe::AspectSelection;
+    use gen_core::core_llm::{FinishReason, Message, TextLlmOutput, TextLlmRequest};
+    let mut request = TextLlmRequest::new(vec![Message::user("Original expansion.")], 4096);
+    let aspect = AspectSelection::Adaptive;
+    let raw = r#"{"expanded_caption":"A person kneels. A second unfinished"#;
+    let mut calls = 0;
+    let (output, recovery) = generate_refine_checked(
+        &mut request,
+        &[],
+        "fixture",
+        false,
+        None,
+        None,
+        Some(ExpansionContract {
+            workflow: Workflow::TextToImage,
+            allowed_ratios: &[],
+            aspect: &aspect,
+        }),
+        |_| {
+            calls += 1;
+            Ok(TextLlmOutput {
+                text: raw.to_owned(),
+                finish_reason: Some(FinishReason::Length),
+                ..Default::default()
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(calls, 1);
+    assert_eq!(output.text, raw);
+    assert_eq!(output.finish_reason, Some(FinishReason::Length));
+    assert_eq!(recovery, Recovery::None);
+}
+
+#[test]
+fn clothing_exclusion_rewrites_check_the_original_arm_relation() {
+    use gen_core::core_llm::{Message, TextLlmOutput, TextLlmRequest};
+    use sceneworks_core::options::prompt_content::PromptExclusion::ClothingAndAccessories;
+    let source = "An arm extends down behind the bag; the hand is on the table.";
+    let mut request = TextLlmRequest::new(vec![Message::user(source)], 512);
+    let mut calls = 0;
+    let (output, _) = generate_refine_checked(
+        &mut request,
+        &[ClothingAndAccessories],
+        "fixture",
+        false,
+        None,
+        Some(source),
+        None,
+        |_| {
+            calls += 1;
+            Ok(TextLlmOutput {
+                text: if calls == 1 {
+                    "The arm is down behind the back, hand on the table."
+                } else {
+                    "The arm extends down, hand on the table."
+                }
+                .to_owned(),
+                ..Default::default()
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(calls, 2);
+    assert_eq!(output.text, "The arm extends down, hand on the table.");
+    assert_eq!(request.messages, vec![Message::user(source)]);
+}
+
+/// SW-7403: every reply schema a refine task sends compiles at the pinned inference revision and
+/// accepts a realistic reply (indented or compact) that its parser also reads, and refuses a key
+/// the parser would not read.
+#[test]
+fn reply_schemas_compile_and_accept_a_realistic_reply() {
+    use gen_core::core_llm::Constraint;
+    let compiled = |task: RefineTask| match task.reply_constraint() {
+        Some(Constraint::JsonSchema(schema)) => schema,
+        other => panic!("{task:?} sends {other:?}"),
+    };
+
+    let caption = compiled(RefineTask::ImageCaption);
+    let photo = r##"{
+  "high_level_description": "A red fox standing in fresh snow at the edge of a pine forest.",
+  "style_description": {
+    "aesthetics": "quiet wildlife documentary",
+    "lighting": "soft overcast light",
+    "medium": "photograph",
+    "photo": "telephoto, shallow depth of field",
+    "color_palette": ["#F2F2F0", "#C4471B", "#2E3B2F"]
+  },
+  "compositional_deconstruction": {
+    "background": "Snow-covered ground and a dark line of pines.",
+    "elements": [
+      {"type": "obj", "bbox": [310, 220, 780, 640], "desc": "A red fox facing frame-left.", "color_palette": ["#C4471B", "#FFFFFF"]},
+      {"type": "text", "text": "NO HUNTING", "desc": "A small sign on a post."}
+    ]
+  }
+}"##;
+    assert!(caption.accepts(photo));
+    assert!(prepare_image_caption(photo.to_owned(), "any-model").is_ok());
+    let art = r#"{"style_description":{"medium":"watercolor","art_style":"loose wet-on-wet"},"compositional_deconstruction":{"background":"A meadow.","elements":[]}}"#;
+    assert!(caption.accepts(art));
+    for refused in [
+        r#"{"compositional_deconstruction": {"background": "b", "elements": []}, "aspect_ratio": "1:1"}"#,
+        r#"{"style_description": {"medium": "m", "photo": "p", "art_style": "a"}, "compositional_deconstruction": {"background": "b", "elements": []}}"#,
+        r#"{"compositional_deconstruction": {"background": "b", "elements": [{"type": "obj", "bbox": [1, 2, 3]}]}}"#,
+        r#"{"compositional_deconstruction": {"background": "b", "elements": [{"type": "obj", "color_palette": ["red"]}]}}"#,
+        r#"{"high_level_description": "no composition"}"#,
+    ] {
+        assert!(!caption.accepts(refused), "{refused}");
+    }
+
+    let magic = compiled(RefineTask::MagicPrompt);
+    let idea = r#"{"aspect_ratio":"16:9","high_level_description":"A lighthouse on a cliff at dusk.","compositional_deconstruction":{"background":"A stormy sea under an orange sky.","elements":[{"type":"obj","bbox":[100,600,900,800],"desc":"A white lighthouse with a red lamp room."},{"type":"text","text":"CAPE LIGHT","desc":"Title lettering."}]}}"#;
+    assert!(magic.accepts(idea));
+    let parsed: Value = serde_json::from_str(idea).expect("the reply parses");
+    assert!(sceneworks_core::ideogram_caption::serialize_magic_prompt_caption(&parsed).is_some());
+    assert!(!magic.accepts(
+        r#"{"aspect_ratio":"auto","compositional_deconstruction":{"background":"b","elements":[]}}"#
+    ));
+
+    let plan = compiled(RefineTask::FilmPlan);
+    let draft = r#"{
+  "loras": ["minimax_h3_turbo_4step_v01"],
+  "shots": [
+    {
+      "id": "SH010",
+      "beatId": "handover",
+      "beat": "The mechanic hands the key across the counter.",
+      "framing": "Medium two-shot, eye level, locked off",
+      "prompt": "A cramped garage office in hard noon light.",
+      "targetDurationSeconds": 5.1667,
+      "startState": "The key lies under the mechanic's palm.",
+      "endState": "The customer holds the key.",
+      "audio": "A key scraping across steel. No music.",
+      "conditioning": { "mode": "reference_to_video", "referenceRoles": ["mechanic", "customer"] },
+      "seed": 7,
+      "continuityRoles": ["mechanic", "customer"]
+    }
+  ]
+}"#;
+    assert!(plan.accepts(draft));
+    sceneworks_core::film_planner::parse_planner_output(draft)
+        .expect("the planner parser reads it");
+    for refused in [
+        // `startState` as an object: the sc-22713 smoke's failure.
+        draft.replace(
+            r#""startState": "The key lies under the mechanic's palm.""#,
+            r#""startState": {"mechanic": "holds the key"}"#,
+        ),
+        draft.replace(r#""audio": "A key scraping across steel. No music.","#, ""),
+        draft.replace(
+            r#""audio": "A key scraping across steel. No music.""#,
+            r#""audio": """#,
+        ),
+        draft.replace("reference_to_video", "video_to_video"),
+        draft.replace(r#""seed": 7"#, r#""seed": 7.5"#),
+        draft.replace(r#""seed": 7"#, r#""shotType": "wide""#),
+    ] {
+        assert!(!plan.accepts(&refused), "{refused}");
+    }
+
+    let rewrite = compiled(RefineTask::QwenImageRewrite);
+    for reply in [
+        r#"{"rewritten_prompt": "A wide harbour at dusk.", "wh_ratio": "16:9"}"#,
+        r#"{"rewritten_prompt": "Replace the sky.", "wh_ratio": "", "ratio_follow": "<image1>"}"#,
+    ] {
+        assert!(rewrite.accepts(reply), "{reply}");
+        crate::qwen_prompt_rewrite::parse_rewrite(reply).expect("the rewrite parser reads it");
+    }
+    for refused in [
+        r#"{"rewritten_prompt": "x", "wh_ratio": "3:2", "ratio_follow": "<image1>"}"#,
+        r#"{"rewritten_prompt": "", "wh_ratio": "1:1"}"#,
+        r#"{"wh_ratio": "1:1"}"#,
+    ] {
+        assert!(!rewrite.accepts(refused), "{refused}");
+        assert!(crate::qwen_prompt_rewrite::parse_rewrite(refused).is_err());
+    }
+}
+
+/// The keys a prompt's JSON template writes, in its order: every `"key":` in `template`.
+pub(crate) fn template_keys(template: &str) -> Vec<&str> {
+    let parts: Vec<&str> = template.split('"').collect();
+    (1..parts.len())
+        .step_by(2)
+        .filter(|&index| {
+            parts
+                .get(index + 1)
+                .is_some_and(|next| next.trim_start().starts_with(':'))
+        })
+        .map(|index| parts[index])
+        .collect()
+}
+
+/// A reply schema's keys in document order: each object's properties, each followed by its own
+/// properties and its list items' properties. `anyOf` branches are not entered.
+pub(crate) fn schema_keys(schema: &Value) -> Vec<String> {
+    let mut keys = Vec::new();
+    if let Some(properties) = schema["properties"].as_object() {
+        for (key, property) in properties {
+            keys.push(key.clone());
+            keys.extend(schema_keys(property));
+            keys.extend(schema_keys(&property["items"]));
+        }
+    }
+    keys
+}
+
+/// The first line of `prompt` that starts with `prefix`.
+fn prompt_line<'a>(prompt: &'a str, prefix: &str) -> &'a str {
+    prompt
+        .lines()
+        .find(|line| line.starts_with(prefix))
+        .unwrap_or_else(|| panic!("the prompt has a line starting {prefix}"))
+}
+
+/// SW-7403: the constrained decode fixes key order, so each Ideogram schema writes its keys in the
+/// order its prompt teaches: the contract line, each element line, and the `style_description`
+/// bullets with the discriminator right after `medium`.
+#[test]
+fn ideogram_reply_schemas_follow_their_prompts_key_order() {
+    use sceneworks_core::ideogram_caption::{caption_reply_schema, magic_prompt_reply_schema};
+
+    for (prompt, schema, contract, styled) in [
+        (
+            IMAGE_CAPTION_V1,
+            caption_reply_schema(),
+            r#"{"high_level_description""#,
+            true,
+        ),
+        (
+            IMAGE_CAPTION_MOODBOARD_V1,
+            caption_reply_schema(),
+            r#"{"high_level_description""#,
+            true,
+        ),
+        (
+            MAGIC_PROMPT_V1,
+            magic_prompt_reply_schema(),
+            r#"{"aspect_ratio""#,
+            false,
+        ),
+    ] {
+        let system = magic_section_from(prompt, "SYSTEM");
+        assert_eq!(
+            template_keys(prompt_line(&system, contract)),
+            schema_keys(&schema)
+        );
+        let elements = &schema["properties"]["compositional_deconstruction"]["properties"]
+            ["elements"]["items"]["anyOf"];
+        for kind in ["obj", "text"] {
+            let element = elements
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|branch| branch["properties"]["type"]["const"] == kind)
+                .unwrap_or_else(|| panic!("an {kind} element branch"));
+            let line = prompt_line(&system, &format!(r#"{{"type":"{kind}""#));
+            assert_eq!(template_keys(line), schema_keys(element), "{kind}");
+        }
+        let styles = &schema["properties"]["style_description"]["anyOf"];
+        if !styled {
+            assert!(styles.is_null());
+            continue;
+        }
+        let section = &system[system.find("## `style_description`").unwrap()..];
+        let section = &section[..section.find("\n### ").unwrap_or(section.len())];
+        let bullets: Vec<&str> = section
+            .lines()
+            .filter_map(|line| line.strip_prefix("- `")?.split_once("`:"))
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(system.matches("Place it right after `medium`.").count(), 2);
+        let medium = bullets.iter().position(|&key| key == "medium").unwrap() + 1;
+        for discriminator in ["photo", "art_style"] {
+            let mut taught = bullets.clone();
+            taught.insert(medium, discriminator);
+            let branch = styles
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|branch| branch["properties"].get(discriminator).is_some())
+                .unwrap_or_else(|| panic!("a {discriminator} style branch"));
+            assert_eq!(schema_keys(branch), taught, "{discriminator}");
+        }
+    }
+}
+
+/// SW-7403: the film-plan schema writes its keys in [`PLAN_JSON_CONTRACT`]'s order: the `loras`
+/// field placeholder before `shots`, the shot template's keys, and the conditioning slots in the
+/// order the contract's rules first name them. `negativePrompt` and `resolution` are not in the
+/// contract; they keep the draft type's positions.
+#[test]
+fn film_plan_reply_schema_follows_the_contract_key_order() {
+    use sceneworks_core::film_planner::{
+        planner_reply_schema, LORA_FIELD_PLACEHOLDER, PLAN_JSON_CONTRACT,
+    };
+
+    let template = &PLAN_JSON_CONTRACT[..PLAN_JSON_CONTRACT.find("\n\nRules:").unwrap()];
+    assert!(template.find(LORA_FIELD_PLACEHOLDER).unwrap() < template.find(r#""shots""#).unwrap());
+    let taught: Vec<&str> = std::iter::once("loras")
+        .chain(template_keys(template))
+        .collect();
+    let schema = planner_reply_schema();
+    let written: Vec<String> = schema_keys(&schema)
+        .into_iter()
+        .filter(|key| taught.contains(&key.as_str()))
+        .collect();
+    assert_eq!(written, taught);
+    for absent in ["negativePrompt", "resolution"] {
+        assert!(!PLAN_JSON_CONTRACT.contains(absent), "{absent}");
+    }
+
+    let conditioning = &schema["properties"]["shots"]["items"]["properties"]["conditioning"];
+    let slots = schema_keys(conditioning);
+    let mut named = slots.clone();
+    named.sort_by_key(|slot| PLAN_JSON_CONTRACT.find(slot.as_str()).unwrap());
+    assert_eq!(slots, named);
+}
+
+/// SW-7403: the rewrite schema names exactly the fields `parse_rewrite` reads, in template order.
+#[test]
+fn qwen_rewrite_reply_schema_names_exactly_the_parsed_fields() {
+    use crate::qwen_prompt_rewrite::{reply_schema, REPLY_FIELDS, REWRITTEN_PROMPT};
+    let schema = reply_schema();
+    let variants = schema["anyOf"].as_array().expect("two variants");
+    assert_eq!(variants.len(), 2);
+    for variant in variants {
+        let names: Vec<&str> = variant["properties"]
+            .as_object()
+            .expect("an object schema")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(names, REPLY_FIELDS);
+        assert_eq!(variant["required"], json!([REWRITTEN_PROMPT]));
+    }
+}
+
+/// SW-7415 (E11, D2): Prompt from image sets `image_soft_token_budget = Some(560)` on image-bearing
+/// requests for Gemma 4 31B and 26B-A4B, never on text-only calls or other models, and clears it
+/// during text-only content-edit passes while restoring it afterwards.
+#[test]
+fn gemma4_prompt_from_image_sets_560_budget_on_vision_passes_and_checks_floor() {
+    use gen_core::core_llm::gemma4::ImageSoftTokenBudget;
+    use gen_core::core_llm::{TextLlmOutput, TextLlmRequest};
+    use sceneworks_core::dataset_batch_describe::{
+        GEMMA4_26B_A4B_DESCRIBER, GEMMA4_31B_DESCRIBER, QWEN38_27B_DESCRIBER,
+        QWEN4_35B_A3B_DESCRIBER, VISION_CAPTIONER_REPO,
+    };
+    use sceneworks_core::options::prompt_content::PromptExclusion;
+
+    for describer in [&GEMMA4_31B_DESCRIBER, &GEMMA4_26B_A4B_DESCRIBER] {
+        assert_eq!(
+            refine_image_soft_token_budget(describer.repo, true),
+            Some(ImageSoftTokenBudget::B560)
+        );
+        assert_eq!(refine_image_soft_token_budget(describer.repo, false), None);
+
+        #[cfg(native_lane)]
+        for task in ["image_describe", "image_caption"] {
+            for tier in describer.tiers {
+                let payload = json!({
+                    "task": task,
+                    "model": describer.repo,
+                    "variant": tier,
+                    "imagePath": "ref.png",
+                });
+                let checked = vision_describer_floor_check(payload.as_object().unwrap());
+                assert_eq!(checked, Some((describer, *tier)), "{task} {tier}");
+            }
+        }
+    }
+
+    for other in [
+        QWEN38_27B_DESCRIBER.repo,
+        QWEN4_35B_A3B_DESCRIBER.repo,
+        VISION_CAPTIONER_REPO,
+        sceneworks_core::loop_utility::MODEL_REPO,
+    ] {
+        assert_eq!(refine_image_soft_token_budget(other, true), None, "{other}");
+        assert_eq!(
+            refine_image_soft_token_budget(other, false),
+            None,
+            "{other}"
+        );
+    }
+
+    // Content-guard text-only edit pass clears `image_soft_token_budget` while keeping it on the
+    // initial vision pass and restoring it on return.
+    let mut request = TextLlmRequest {
+        image_soft_token_budget: Some(ImageSoftTokenBudget::B560),
+        ..Default::default()
+    };
+    let mut seen_budgets = Vec::new();
+    let _ = crate::prompt_content_guard::generate_checked(
+        &mut request,
+        &[PromptExclusion::TextAndWatermarks],
+        "job_gemma4_budget",
+        false,
+        None,
+        |req| {
+            seen_budgets.push(req.image_soft_token_budget);
+            Ok(TextLlmOutput {
+                text: "A clean outdoor portrait.".to_owned(),
+                ..Default::default()
+            })
+        },
+    )
+    .expect("checked generation succeeds");
+    assert_eq!(
+        seen_budgets,
+        vec![Some(ImageSoftTokenBudget::B560), None],
+        "vision pass carries 560 budget; text-only content edit clears it"
+    );
+    assert_eq!(
+        request.image_soft_token_budget,
+        Some(ImageSoftTokenBudget::B560),
+        "request budget is restored after checked generation"
+    );
+
+    // With `review_pose = true` (single-image Prompt from image and default batch_describe),
+    // the image-bearing pose review pass must retain `Some(B560)` before the text-only
+    // content_edit clears it to `None`, then restore `Some(B560)` on exit.
+    let mut pose_seen_budgets = Vec::new();
+    let _ = crate::prompt_content_guard::generate_checked(
+        &mut request,
+        &[PromptExclusion::TextAndWatermarks],
+        "job_gemma4_budget_pose",
+        true,
+        None,
+        |req| {
+            pose_seen_budgets.push(req.image_soft_token_budget);
+            Ok(TextLlmOutput {
+                text: "A clean outdoor portrait.".to_owned(),
+                ..Default::default()
+            })
+        },
+    )
+    .expect("checked generation with pose review succeeds");
+    assert_eq!(
+        pose_seen_budgets,
+        vec![
+            Some(ImageSoftTokenBudget::B560),
+            Some(ImageSoftTokenBudget::B560),
+            None,
+        ],
+        "initial vision and image-bearing pose_review passes retain 560 budget; text-only content edit clears it"
+    );
+    assert_eq!(
+        request.image_soft_token_budget,
+        Some(ImageSoftTokenBudget::B560),
+        "request budget is restored after pose_review + content_edit"
+    );
 }

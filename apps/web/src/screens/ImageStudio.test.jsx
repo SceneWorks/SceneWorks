@@ -1,6 +1,6 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { click, mountRoot, setFileInput, setInput, setSelect, unmountRoot } from "../testUtils/dom.js";
+import { click, imageSize, mountRoot, setFileInput, setImageSize, setInput, setSelect, unmountRoot } from "../testUtils/dom.js";
 
 // Pose loaders fetch best-effort on mount; stub the API so render never touches
 // the network. The studio's own mutations go through context fns, not apiFetch.
@@ -11,10 +11,16 @@ vi.mock("../api.js", async (importOriginal) => {
     apiFetch: vi.fn(async () => ({})),
   };
 });
+vi.mock("../portableValidation.js", async (importOriginal) => ({
+  ...await importOriginal(),
+  validatePortableRequest: vi.fn(async () => ({ state: "valid" })),
+  validatePortableRequestNow: vi.fn(() => ({ state: "server-required" })),
+}));
 
 import { AppContext } from "../context/AppContext.js";
 import { apiFetch } from "../api.js";
 import { CREATE_JOB_DEFINITIONS, makeCreateJob } from "../createJob.js";
+import { BATCH_SUBMISSION_CONCURRENCY } from "../batchOps.js";
 import { createModelLibraryGate, setModelLibraryHandler, MODEL_LIBRARY_UNAVAILABLE_CODE } from "../modelLibrary.js";
 import {
   buildStructuredPromptRecipe,
@@ -23,6 +29,7 @@ import {
 } from "../ideogramCaption.js";
 import { MAX_LISTED_JOBS, PROMPT_REFINE_MODEL_ID, VISION_CAPTION_MODEL_ID } from "../constants.js";
 import { ImageStudio } from "./ImageStudio.jsx";
+import { generateButton as studioGenerateButton, openPromptTool, openSettingsTab, promptToolButton } from "./imageStudio/studioTestUtils.js";
 
 const Z_IMAGE = {
   id: "z_image_turbo",
@@ -87,6 +94,10 @@ const field = (container, labelText) => {
   );
   return label?.querySelector("input, select");
 };
+const clickReadyGenerate = async (button) => {
+  await vi.waitFor(() => expect(button().disabled).toBe(false));
+  await click(button());
+};
 
 describe("ImageStudio Save as Preset", () => {
   let container;
@@ -114,7 +125,54 @@ describe("ImageStudio Save as Preset", () => {
     await act(async () => {}); // flush mount effects (pose loaders, etc.)
   }
 
-  it("previews and submits ratio batches at the largest closest model bucket", async () => {
+  it("opens a launched prompt batch in Batch mode with one prompt per image (SW-7085)", async () => {
+    const blocks = [
+      "[3:4]\nDescription: A woman, {{woman_1}}, stands.\nStyle: 1960s print",
+      "[16:9]\nDescription: A man, {{man_1}}, sits.\nLighting: Window light",
+    ];
+    await render(baseContext({
+      studioLaunch: {
+        id: "batch-launch",
+        view: "Image",
+        promptBatch: {
+          id: "film_prints_prompts",
+          name: "Film prints prompts",
+          scope: "global",
+          prompts: blocks,
+          variables: [{ key: "woman_1", values: [] }, { key: "man_1", values: [] }],
+        },
+      },
+    }));
+    expect(container.querySelector(".batch-toggle")?.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector("textarea.batch-prompts")?.value).toBe(blocks.join("\n---\n"));
+    expect(container.textContent).toContain("2 prompts");
+  });
+
+  it("keeps a launched batch of ONE multi-line prompt as one prompt (SW-7085 review)", async () => {
+    // A one-image dataset (or a run canceled after one image) saves a single block.
+    const block = "[3:4]\nDescription: A woman, {{woman_1}}, stands.\nStyle: 1960s print\nLighting: Window light";
+    await render(baseContext({
+      studioLaunch: {
+        id: "single-batch-launch",
+        view: "Image",
+        promptBatch: {
+          id: "one_print_prompts",
+          name: "One print prompts",
+          scope: "global",
+          prompts: [block],
+          variables: [{ key: "woman_1", values: [] }],
+        },
+      },
+    }));
+    expect(container.querySelector("textarea.batch-prompts")?.value).toBe(`${block}\n---`);
+    expect(container.textContent).toContain("1 prompt");
+    expect(container.textContent).not.toContain("4 prompts");
+  });
+
+  // A [W:H] directive takes that exact shape at the model's largest size (the ratio + megapixel
+  // picker's ceiling: here the 1408x2048 preset's 2.75 MP, inside the 768..2048 preset sides), not
+  // the nearest preset bucket. [16:9] is bound by the 2048 edge; an exact [WxH] stays exact.
+  it("previews and submits ratio batches at the model's largest size for that ratio", async () => {
     window.localStorage.setItem("sceneworks-studio-image-project_1", JSON.stringify({
       model: Z_IMAGE.id, count: 1, batchMode: true,
       batchPromptsText: "[10:8] first prompt\n[16:9] second prompt\n[832x1216] exact prompt\n[3:4] large portrait",
@@ -124,32 +182,81 @@ describe("ImageStudio Save as Preset", () => {
     await render(baseContext({ createImageJob, imageModels: [{ ...Z_IMAGE, limits: {
       resolutions: ["1024x1024", "1280x1024", "1600x1280", "1920x1080", "768x1024", "896x1152", "1408x2048"],
     } }] }));
-    expect(container.querySelector(".batch-preview-res")?.textContent).toBe("1600×1280");
+    expect(container.querySelector(".batch-preview-res")?.textContent).toBe("1896×1520");
     expect(container.querySelector(".batch-preview-text")?.textContent).toBe("first prompt");
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
-    expect(createImageJob).toHaveBeenCalledTimes(4);
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(4));
     expect(createImageJob.mock.calls.map(([payload]) => [payload.prompt, payload.width, payload.height]))
-      .toEqual([["first prompt", 1600, 1280], ["second prompt", 1920, 1080], ["exact prompt", 832, 1216], ["large portrait", 1408, 2048]]);
+      .toEqual([["first prompt", 1896, 1520], ["second prompt", 2048, 1152], ["exact prompt", 832, 1216], ["large portrait", 1464, 1960]]);
   });
 
-  // The Advanced disclosure belongs INSIDE the work-panel, not floating beneath it:
-  // the Purpose zone is one elevated card. It shipped detached in sc-10476 and was
-  // pulled back in by sc-10490 — assert the nesting so it cannot drift again.
-  it("nests the Advanced disclosure inside the work-panel", async () => {
+  it("queues batch image tags, saves them, and clears them for an older saved batch", async () => {
+    window.localStorage.setItem("sceneworks-studio-image-project_1", JSON.stringify({
+      model: Z_IMAGE.id, count: 1, batchMode: true, batchPromptsText: "one\ntwo",
+    }));
+    const createImageJob = vi.fn(async () => ({ id: `tagged-${createImageJob.mock.calls.length}` }));
+    const createPromptBatch = vi.fn(async () => ({ id: "tagged" }));
+    await render(baseContext({ createImageJob, createPromptBatch, promptBatches: [
+      { id: "old", name: "Older batch", scope: "global", prompts: ["old prompt"], variables: [] },
+    ] }));
+    await act(async () => {
+      setInput(container.querySelector('input[aria-label="Batch image tags"]'), " Portrait, reference, portrait, ");
+      setInput(container.querySelector('input[aria-label="Batch name"]'), "Tagged batch");
+    });
+    await click([...container.querySelectorAll(".batch-save button")].find((button) => button.textContent.includes("Save")));
+    expect(createPromptBatch).toHaveBeenCalledWith(expect.objectContaining({ tags: ["portrait", "reference"] }));
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(2));
+    for (const [payload] of createImageJob.mock.calls) expect(payload.tags).toEqual(["portrait", "reference"]);
+    expect(JSON.parse(window.localStorage.getItem("sceneworks-studio-image-project_1")).batchTagsText)
+      .toBe(" Portrait, reference, portrait, ");
+    await click(container.querySelector(".batch-list-load"));
+    expect(container.querySelector('input[aria-label="Batch image tags"]').value).toBe("");
+  });
+
+  it("preserves imported tags containing commas and quotes through saving and generation", async () => {
+    window.localStorage.setItem("sceneworks-studio-image-project_1", JSON.stringify({
+      model: Z_IMAGE.id, count: 1, batchMode: true,
+    }));
+    const tags = ["red, wavy", 'say "hello"', "reference"];
+    const imported = JSON.stringify({ name: "Quoted tags", prompts: ["one", "two"], variables: [], tags });
+    const createImageJob = vi.fn(async () => ({ id: `quoted-${createImageJob.mock.calls.length}` }));
+    const createPromptBatch = vi.fn(async () => ({ id: "quoted" }));
+    await render(baseContext({ createImageJob, createPromptBatch }));
+    const file = new File([imported], "batch.json", { type: "application/json" });
+    file.text = async () => imported;
+    await act(async () => setFileInput(container.querySelector(".batch-file-input"), [file]));
+    // Import loads its file layer on first use (BatchPromptPanel), so the tags land after that load.
+    await vi.waitFor(() => expect(container.querySelector(".batch-tags").value).toBe('"red, wavy", "say ""hello""", reference'));
+    await click([...container.querySelectorAll(".batch-save button")].find((button) => button.textContent.includes("Save")));
+    expect(createPromptBatch).toHaveBeenCalledWith(expect.objectContaining({ tags }));
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(2));
+    for (const [payload] of createImageJob.mock.calls) expect(payload.tags).toEqual(tags);
+  });
+
+  // The settings tab strip belongs INSIDE the work-panel, not floating beneath it: the Purpose
+  // zone is one elevated card (sc-10476 / sc-10490). It is the panel's LAST child — it bleeds to
+  // the panel's edges and rounds its bottom corners — and the old Advanced disclosure is gone.
+  it("nests the settings tab strip inside the work-panel as its last child", async () => {
     await render(baseContext());
 
-    expect(document.body.querySelector(".work-panel .advanced-section")).toBeTruthy();
-    expect(document.body.querySelector(".studio-shell > .advanced-section")).toBeNull();
+    const strip = document.body.querySelector(".work-panel .image-settings-tabs");
+    expect(strip).toBeTruthy();
+    expect(strip.parentElement.lastElementChild).toBe(strip);
+    expect(document.body.querySelector(".studio-shell > .image-settings-tabs")).toBeNull();
+    expect(document.body.querySelector(".advanced-section")).toBeNull();
   });
 
-  // `.advanced-panel` is a 3-column grid, so a bare hint span is a grid ITEM: it eats a
+  // The settings panels are a 4-column grid, so a bare hint span is a grid ITEM: it eats a
   // cell and shifts every control after it into the wrong column (sc-10493). Hints belong
   // inside the <label> they describe.
-  it("puts no bare hint spans in the advanced grid", async () => {
+  it("puts no bare hint spans in the settings grids", async () => {
     await render(baseContext());
-    await click(document.body.querySelector(".advanced-section-toggle"));
-
-    expect(document.body.querySelector(".advanced-panel > .field-hint")).toBeNull();
+    for (const tab of ["Model & output", "Sampling", "Upscale & finish"]) {
+      await openSettingsTab(tab);
+      expect(document.body.querySelector(".image-settings-tabs .studio-grid > span.field-hint"), tab).toBeNull();
+    }
     expect(document.body.textContent).not.toContain("Custom size overrides the Aspect dropdown");
   });
 
@@ -171,7 +278,7 @@ describe("ImageStudio Save as Preset", () => {
     expect(textTab?.getAttribute("aria-selected")).toBe("true");
 
     await click([...container.querySelectorAll("button")]
-      .find((button) => button.textContent === "Generate"));
+      .find((button) => button.textContent.startsWith("Generate")));
     expect(createImageJob.mock.calls[0][0].mode).toBe("text_to_image");
   });
 
@@ -179,6 +286,7 @@ describe("ImageStudio Save as Preset", () => {
     const context = baseContext();
     await render(context);
 
+    await openSettingsTab("Style");
     const input = nameInput(container);
     expect(input).toBeTruthy();
     await act(async () => setInput(input, "Atrium Look"));
@@ -214,6 +322,7 @@ describe("ImageStudio Save as Preset", () => {
     });
     await render(context);
 
+    await openSettingsTab("Style");
     await act(async () => setInput(nameInput(container), "Atrium Look"));
     await saveWithScope(container, "This project");
 
@@ -225,6 +334,7 @@ describe("ImageStudio Save as Preset", () => {
     const context = baseContext({ createPreset: vi.fn(() => Promise.reject({ message: { detail: "not renderable" } })) });
     await render(context);
 
+    await openSettingsTab("Style");
     await act(async () => setInput(nameInput(container), "Unavailable preset"));
     await saveWithScope(container, "This project");
 
@@ -277,10 +387,20 @@ describe("Image Studio batch cardinality admission", () => {
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
 
     expect(container.querySelector(".batch-confirm")?.textContent).toContain("Queue 40000000 images");
+    // SW-7479: focus moves to the confirmation (the shared BatchConfirm) when it opens.
+    expect(document.activeElement).toBe(container.querySelector('.batch-confirm[role="alertdialog"][aria-label="Confirm a large batch"]'));
     expect(createImageJob).not.toHaveBeenCalled();
   });
 
-  it("stops styled high-cardinality preflight at the first actionable budget violation", async () => {
+  // Hold the first submission window so a ten-million-item run cannot walk the whole product.
+  function heldJobs() {
+    const pending = [];
+    const createImageJob = vi.fn(() => new Promise((resolve) => pending.push(resolve)));
+    const release = () => pending.splice(0).forEach((resolve, index) => resolve({ id: `held-${index}`, status: "queued" }));
+    return { createImageJob, release };
+  }
+
+  it("runs a styled high-cardinality batch with over-cap prompts shortened, not stopped", async () => {
     const values = Array.from({ length: 10 }, (_, index) => String(index));
     const keys = ["a", "b", "c", "d", "e", "f", "g"];
     window.localStorage.setItem(
@@ -294,18 +414,26 @@ describe("Image Studio batch cardinality admission", () => {
         batchVariableValues: Object.fromEntries(keys.map((key) => [key, values])),
       }),
     );
-    const createImageJob = vi.fn();
+    const { createImageJob, release } = heldJobs();
     await render(baseContext({ createImageJob }));
+
+    const note = [...container.querySelectorAll(".batch-hint")].find((node) => node.textContent.includes("end cut off"));
+    expect(note?.textContent).toMatch(/^Batch items 1, 2, 3, 4, 5, 6, 7, 8 and \d+ more are longer than/);
+    expect(container.querySelector(".batch-warning")).toBeNull();
 
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
     expect(container.querySelector(".batch-confirm")?.textContent).toContain("Queue 10000000 images");
     await click(container.querySelector(".batch-confirm .prompt-cta"));
 
-    expect(container.querySelector(".batch-warning")?.textContent).toContain("Batch prompt 1");
-    expect(createImageJob).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(BATCH_SUBMISSION_CONCURRENCY));
+    expect(createImageJob.mock.calls.every(([request]) => [...request.prompt].length <= 4000)).toBe(true);
+    await click(container.querySelector(".batch-run-progress button"));
+    await act(async () => release());
+    await vi.waitFor(() => expect(container.querySelector(".batch-run-progress")?.textContent).toContain("/10000000 done"));
+    expect(createImageJob).toHaveBeenCalledTimes(BATCH_SUBMISSION_CONCURRENCY);
   });
 
-  it("makes a no-overage styled Cartesian preflight cancelable before inspecting its full product", async () => {
+  it("keeps a confirmed styled Cartesian run cancelable", async () => {
     const values = Array.from({ length: 10 }, (_, index) => String(index));
     const keys = ["a", "b", "c", "d", "e", "f", "g"];
     window.localStorage.setItem(
@@ -319,24 +447,21 @@ describe("Image Studio batch cardinality admission", () => {
         batchVariableValues: Object.fromEntries(keys.map((key) => [key, values])),
       }),
     );
-    const createImageJob = vi.fn();
+    const { createImageJob, release } = heldJobs();
     await render(baseContext({ createImageJob }));
 
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
     await click(container.querySelector(".batch-confirm .prompt-cta"));
 
-    // The first bounded preflight slice has yielded with the run rendered; the old
-    // synchronous walk could not expose Stop until all ten million prompts were read.
     await vi.waitFor(() => expect(container.querySelector(".batch-run-progress")?.textContent).toContain("Processed 0/10000000"));
     expect(container.querySelector(".batch-run-progress button")?.textContent).toBe("Stop");
-    expect(createImageJob).not.toHaveBeenCalled();
-
     await click(container.querySelector(".batch-run-progress button"));
-    await vi.waitFor(() => expect(container.querySelector(".batch-run-progress")?.textContent).toContain("0/10000000 done"));
-    expect(createImageJob).not.toHaveBeenCalled();
+    await act(async () => release());
+    await vi.waitFor(() => expect(container.querySelector(".batch-run-progress")?.textContent).toContain("/10000000 done"));
+    expect(createImageJob.mock.calls.length).toBeLessThanOrEqual(BATCH_SUBMISSION_CONCURRENCY);
   });
 
-  it("abandons streaming preflight on project switch", async () => {
+  it("abandons a confirmed run on project switch", async () => {
     const values = Array.from({ length: 10 }, (_, index) => String(index));
     const keys = ["a", "b", "c", "d", "e", "f", "g"];
     window.localStorage.setItem("sceneworks-studio-image-project_1", JSON.stringify({
@@ -344,14 +469,15 @@ describe("Image Studio batch cardinality admission", () => {
       batchPromptsText: keys.map((key) => `{{${key}}}`).join(" "),
       batchVariableValues: Object.fromEntries(keys.map((key) => [key, values])),
     }));
-    const createImageJob = vi.fn();
+    const { createImageJob, release } = heldJobs();
     const context = baseContext({ createImageJob });
     await render(context);
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
     await click(container.querySelector(".batch-confirm .prompt-cta"));
     await render({ ...context, activeProject: { id: "project_2", name: "Other" } });
+    await act(async () => release());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-    expect(createImageJob).not.toHaveBeenCalled();
+    expect(createImageJob.mock.calls.length).toBeLessThanOrEqual(BATCH_SUBMISSION_CONCURRENCY);
     expect(container.querySelector(".batch-run-progress")).toBeNull();
   });
 
@@ -487,34 +613,42 @@ describe("Image Studio batch cardinality admission", () => {
     window.localStorage.setItem("sceneworks-studio-image-project_1", JSON.stringify({
       model: Z_IMAGE.id, count: 1, batchMode: true, batchPromptsText: "one\ntwo",
     }));
-    let resolvePost;
-    const createImageJob = vi.fn(() => new Promise((resolve) => { resolvePost = resolve; }));
+    const pending = [];
+    const createImageJob = vi.fn((request) => new Promise((resolve) => {
+      pending.push(() => resolve({ id: `late-${request.prompt}`, status: "queued" }));
+    }));
     const jobAction = vi.fn();
     await render(baseContext({ createImageJob, jobAction }));
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
     await click(container.querySelector(".batch-run-progress button"));
-    await act(async () => { resolvePost({ id: "late", status: "queued" }); });
-    expect(createImageJob).toHaveBeenCalledTimes(1);
-    expect(jobAction).toHaveBeenCalledWith({ id: "late", status: "queued" }, "cancel");
-    expect(container.querySelector(".batch-run-progress").textContent).toContain("1 not queued");
+    await act(async () => { pending.forEach((finish) => finish()); });
+    expect(createImageJob).toHaveBeenCalledTimes(2);
+    expect(jobAction).toHaveBeenCalledTimes(2);
+    expect(jobAction.mock.calls.map(([job]) => job.id).sort()).toEqual(["late-one", "late-two"]);
+    expect(jobAction.mock.calls.every(([, action]) => action === "cancel")).toBe(true);
+    expect(container.querySelector(".batch-run-progress").textContent).not.toContain("not queued");
   });
 
   it.each(["unmount", "project switch"])("stops an outstanding post on %s and cancels the returned job", async (action) => {
     window.localStorage.setItem("sceneworks-studio-image-project_1", JSON.stringify({
       model: Z_IMAGE.id, count: 1, batchMode: true, batchPromptsText: "one\ntwo",
     }));
-    let resolvePost;
-    const createImageJob = vi.fn(() => new Promise((resolve) => { resolvePost = resolve; }));
+    const pending = [];
+    const createImageJob = vi.fn((request) => new Promise((resolve) => {
+      pending.push(() => resolve({ id: `late-${request.prompt}`, status: "queued" }));
+    }));
     const jobAction = vi.fn();
     const context = baseContext({ createImageJob, jobAction });
     await render(context);
     await click([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Run batch")));
-    expect(createImageJob).toHaveBeenCalledTimes(1);
+    expect(createImageJob).toHaveBeenCalledTimes(2);
     if (action === "unmount") await act(async () => root.render(null));
     else await render({ ...context, activeProject: { id: "project_2", name: "Other" } });
-    await act(async () => { resolvePost({ id: "late", status: "queued" }); });
-    expect(createImageJob).toHaveBeenCalledTimes(1);
-    expect(jobAction).toHaveBeenCalledWith({ id: "late", status: "queued" }, "cancel");
+    await act(async () => { pending.forEach((finish) => finish()); });
+    expect(createImageJob).toHaveBeenCalledTimes(2);
+    expect(jobAction).toHaveBeenCalledTimes(2);
+    expect(jobAction.mock.calls.map(([job]) => job.id).sort()).toEqual(["late-one", "late-two"]);
+    expect(jobAction.mock.calls.every(([, action]) => action === "cancel")).toBe(true);
   });
 
   it("releases a slot waiter on project switch without posting the tail", async () => {
@@ -644,15 +778,17 @@ describe("ImageStudio advanced model defaults", () => {
       }),
     );
 
-    await click(document.body.querySelector(".advanced-section-toggle"));
+    await openSettingsTab("Sampling");
     await act(async () => setSelect(field(container, "Sampler"), "euler"));
     await act(async () => setSelect(field(container, "Scheduler"), "shift"));
     await act(async () => setInput(field(container, "Schedule shift"), "7.7"));
     await act(async () => setInput(field(container, "Steps"), "44"));
     await act(async () => setInput(field(container, "Guidance"), "11"));
 
+    await openSettingsTab("Model");
     await act(async () => setSelect(field(container, "Model"), "qwen_image"));
     await act(async () => {});
+    await openSettingsTab("Sampling");
 
     expect(field(container, "Sampler").value).toBe("unipc");
     expect(field(container, "Scheduler").value).toBe("shift");
@@ -662,7 +798,13 @@ describe("ImageStudio advanced model defaults", () => {
     expect(field(container, "Guidance").value).toBe("");
     expect(field(container, "Guidance").placeholder).toBe("6.5");
 
-    await click([...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate"));
+    // The model switch settles over several async steps; under a loaded run Generate can still be
+    // disabled (or the submit still in flight) a tick later, so wait for both.
+    const generateButton = () =>
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate"));
+    await vi.waitFor(() => expect(generateButton()?.disabled).toBe(false));
+    await click(generateButton());
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalled());
     const payload = createImageJob.mock.calls[0][0];
     expect(payload.model).toBe("qwen_image");
     expect(payload.advanced).toMatchObject({
@@ -691,15 +833,19 @@ describe("ImageStudio resolution continuity", () => {
     vi.clearAllMocks();
   });
 
+  // The size picker is a ratio + megapixels inside the model's own presets: their area band, their
+  // side extent and their grid. A switch keeps the size when the destination can render it, and
+  // otherwise keeps the RATIO (or the nearest one the destination can draw) and refits the size.
   it.each([
-    ["exact 2K landscape", "2048x1408", ["1024x1024", "2048x1408"], "2048x1408"],
-    ["nearby 2K landscape", "2048x1408", ["1024x1024", "1536x1024", "2048x1440"], "2048x1440"],
-    ["smaller landscape", "2048x1408", ["1024x1024", "1536x1024", "1024x1536"], "1536x1024"],
-    ["portrait", "1408x2048", ["1024x1024", "1024x1536", "1536x1024"], "1024x1536"],
-    ["closest square size", "2048x2048", ["1024x1024", "1536x1536"], "1536x1536"],
-  ])("keeps the %s composition through switching and submission", async (_, previous, options, expected) => {
+    ["fitting 3:2", "3:2", 4, ["1024x1024", "2048x2048"], "2048x1344", "2048x1344", "3:2", "2048x1344"],
+    ["capped 3:2", "3:2", 4, ["1024x1024", "1536x1024"], "2048x1344", "1536x1024", "3:2", "1536x1024"],
+    // 2:3 cannot be drawn inside a 768..1024 side range, so the refit takes the nearest shape it can;
+    // back on the source, 768 is under ITS 1024 side floor, so it grows (keeping 3:4) to fit again.
+    ["undrawable 2:3 portrait", "2:3", 4, ["768x768", "1024x1024"], "1344x2048", "768x1024", "3:4", "1024x1344"],
+    ["capped square", "1:1", 4, ["1024x1024", "1536x1536"], "2048x2048", "1536x1536", "1:1", "1536x1536"],
+  ])("keeps the %s composition through switching and submission", async (_, ratio, megapixels, options, previous, expected, expectedRatio, back) => {
     const createImageJob = vi.fn(async () => ({ id: "job-1" }));
-    const source = { ...Z_IMAGE, limits: { resolutions: ["1024x1024", previous] } };
+    const source = { ...Z_IMAGE, limits: { resolutions: ["1024x1024", "2048x2048"] } };
     const destination = {
       ...Z_IMAGE,
       id: "destination",
@@ -713,18 +859,72 @@ describe("ImageStudio resolution continuity", () => {
         </AppContext.Provider>,
       );
     });
-    const resolutionSelect = () => field(container, "Aspect");
-    await act(async () => setSelect(resolutionSelect(), previous));
+    await setImageSize(container, { ratio, megapixels });
+    expect(imageSize(container)).toBe(previous);
     await act(async () => setSelect(field(container, "Model"), destination.id));
-    expect(resolutionSelect().value).toBe(expected);
+    expect(imageSize(container)).toBe(expected);
+    expect(field(container, "Aspect").value).toBe(expectedRatio);
 
-    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "Generate"));
+    await vi.waitFor(() => expect([...container.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate"))?.disabled).toBe(false));
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")));
     expect(createImageJob.mock.calls[0][0].advanced.resolution).toBe(expected);
 
-    // Returning to the source preserves the current choice when possible, rather than
+    // Returning to the source preserves the current choice where it fits there, rather than
     // restoring an old per-model preference or resetting to the square default.
     await act(async () => setSelect(field(container, "Model"), source.id));
-    expect(resolutionSelect().value).toBe(previous);
+    expect(imageSize(container)).toBe(back);
+  });
+
+  it("drops a remembered ratio the next model does not offer, even when the size carries over", async () => {
+    const panorama = { ...Z_IMAGE, id: "panorama", name: "Panorama",
+      limits: { resolutions: ["512x512", "1024x1024", "2048x2048", "2048x512", "512x2048"] } };
+    const standard = { ...Z_IMAGE, id: "standard", name: "Standard",
+      limits: { resolutions: ["512x512", "1024x1024", "2048x2048"] } };
+    await act(async () => {
+      root.render(
+        <AppContext.Provider value={baseContext({ imageModels: [panorama, standard] })}>
+          <ImageStudio />
+        </AppContext.Provider>,
+      );
+    });
+    await setImageSize(container, { ratio: "4:1", megapixels: 1 });
+    expect(imageSize(container)).toBe("2048x512");
+    // 2048x512 is inside the standard model's presets, so the size is kept — but 4:1 is not on its
+    // menu, so the picker reads the nearest shape it does offer and steps from THAT, not a hidden 4:1.
+    await act(async () => setSelect(field(container, "Model"), standard.id));
+    expect(imageSize(container)).toBe("2048x512");
+    expect([...field(container, "Aspect").options].map((option) => option.value)).not.toContain("4:1");
+    expect(field(container, "Aspect").value).toBe("21:9");
+    await click(container.querySelector('button[aria-label="Increase megapixels"]'));
+    const [width, height] = imageSize(container).split("x").map(Number);
+    expect(Math.abs(Math.log(width / height / (21 / 9)))).toBeLessThan(0.08);
+  });
+
+  it("offers megapixels only up to the model's largest preset and steps within it", async () => {
+    await act(async () => {
+      root.render(
+        <AppContext.Provider value={baseContext({ imageModels: [{ ...Z_IMAGE, limits: { resolutions: ["768x768", "1024x1024"] } }] })}>
+          <ImageStudio />
+        </AppContext.Provider>,
+      );
+    });
+    expect(container.querySelector(".aspect-picker-limit").textContent).toBe("up to 1.00 MP on this model");
+    expect([...field(container, "Aspect").options].map((option) => option.value)).toEqual(
+      ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"],
+    );
+    // Shapes its 768..1024 presets cannot draw are listed but disabled.
+    const disabled = [...field(container, "Aspect").options].filter((option) => option.disabled).map((option) => option.value);
+    expect(disabled).toEqual(["2:3", "3:2", "9:16", "16:9", "21:9"]);
+    // Typing past the ceiling clamps to it; the + button is then spent.
+    await setImageSize(container, { ratio: "1:1", megapixels: 9 });
+    expect(imageSize(container)).toBe("1024x1024");
+    const increase = container.querySelector('button[aria-label="Increase megapixels"]');
+    expect(increase.disabled).toBe(true);
+    // The box shows the requested step; the readout shows the on-grid result.
+    await click(container.querySelector('button[aria-label="Decrease megapixels"]'));
+    expect(field(container, "Megapixels").value).toBe("0.90");
+    expect(imageSize(container)).toBe("960x960");
+    expect(increase.disabled).toBe(false);
   });
 });
 
@@ -771,11 +971,12 @@ describe("ImageStudio text encoder selector", () => {
     await act(async () => {});
   }
 
-  const openAdvanced = () => click(document.body.querySelector(".advanced-section-toggle"));
+  // The text encoder sits with the hardware/precision knobs in the Model & output tab.
+  const openAdvanced = () => openSettingsTab("Model");
   const generate = () =>
     click(
       [...document.body.querySelectorAll("button")].find(
-        (button) => button.textContent === "Generate",
+        (button) => button.textContent.startsWith("Generate"),
       ),
     );
 
@@ -854,6 +1055,7 @@ describe("ImageStudio text encoder selector", () => {
       ).textEncoderModel,
     ).toBe(ALTERNATE_ENCODER.id);
 
+    await openSettingsTab("Style");
     await act(async () => setInput(nameInput(container), "Alternate encoder preset"));
     await saveWithScope(container, "This project");
     expect(context.createPreset.mock.calls[0][0].defaults.textEncoderModel).toBe(
@@ -885,7 +1087,14 @@ describe("ImageStudio text encoder selector", () => {
     expect(container.querySelector('select[aria-label="Text encoder model"]').value).toBe(
       ALTERNATE_ENCODER.id,
     );
+    // A launched recipe settles over several async steps; under a loaded run the Generate button
+    // can still be disabled (or the submit still in flight) a tick after the encoder shows, so
+    // wait for both rather than assume one tick.
+    const generateButton = () =>
+      [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate"));
+    await vi.waitFor(() => expect(generateButton()?.disabled).toBe(false));
     await generate();
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalled());
     expect(createImageJob.mock.calls[0][0].advanced.textEncoderModel).toBe(
       ALTERNATE_ENCODER.id,
     );
@@ -960,10 +1169,13 @@ describe("ImageStudio guidance method picker (epic 7434, sc-7449)", () => {
     limits: { resolutions: ["1024x1024"], guidanceMethods: ["cfg", "cfg_pp"] },
   };
 
-  const openAdvanced = async () =>
-    click(document.body.querySelector(".advanced-section-toggle"));
-  const generate = async () =>
-    click([...document.body.querySelectorAll("button")].find((b) => b.textContent === "Generate"));
+  const openAdvanced = async () => openSettingsTab("Sampling");
+  const generateButton = () =>
+    [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate"));
+  const generate = async () => {
+    await vi.waitFor(() => expect(generateButton()?.disabled).toBe(false));
+    await click(generateButton());
+  };
 
   it("hides the picker for a model that advertises no alternate methods", async () => {
     await render(baseContext({ imageModels: [Z_IMAGE] }));
@@ -1021,6 +1233,7 @@ describe("ImageStudio guidance method picker (epic 7434, sc-7449)", () => {
     expect(field(container, "Guidance method").value).toBe("cfg_pp");
 
     await generate();
+    await vi.waitFor(() => expect(createImageJob).toHaveBeenCalledTimes(1));
     expect(createImageJob.mock.calls[0][0].advanced.guidanceMethod).toBe("cfg_pp");
   });
 });
@@ -1074,7 +1287,7 @@ describe("ImageStudio edit source picker", () => {
     );
 
     const sourceTabs = [...dialog.querySelectorAll('[role="tab"]')].map((button) => button.textContent.trim());
-    expect(sourceTabs).toEqual(["Assets1", "File Upload", "Character0"]);
+    expect(sourceTabs).toEqual(["Assets1", "File Upload", "Character0", "Dataset"]);
     expect(dialog.textContent).toContain("Active Plate");
     expect(dialog.textContent).not.toContain("Discarded Plate");
     expect(dialog.textContent).not.toContain("Rejected Plate");
@@ -1175,11 +1388,11 @@ describe("ImageStudio edit source picker", () => {
     expect(importAsset).toHaveBeenCalledWith(file, { select: false, throwOnError: true });
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
 
-    await click([...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate"));
+    await click([...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")));
     expect(createImageJob).toHaveBeenCalledWith(expect.objectContaining({ mode: "edit_image", sourceAssetId: "uploaded-source" }));
   });
 
-  it("uses the multi-image reference picker for a multiReference model and submits referenceAssetIds (sc-6211)", async () => {
+  it("uses the standard source tabs for multiple edit references and preserves their selection order", async () => {
     const refA = { id: "ref-a", projectId: "project_1", type: "image", displayName: "Ref A", status: {} };
     const refB = { id: "ref-b", projectId: "project_1", type: "image", displayName: "Ref B", status: {} };
     const createImageJob = vi.fn(async () => ({ id: "job-1" }));
@@ -1194,6 +1407,7 @@ describe("ImageStudio edit source picker", () => {
     await render(
       baseContext({
         assets: [refA, refB],
+        characters: [{ id: "char-1", name: "Mira", approvedReferences: [{ assetId: refB.id }] }],
         createImageJob,
         imageModels: [FLUX2_DEV],
         selectedAsset: null,
@@ -1208,16 +1422,68 @@ describe("ImageStudio edit source picker", () => {
 
     await click(headButtons().find((button) => button.textContent === "Select images"));
     const dialog = document.body.querySelector('[role="dialog"]');
-    const cards = [...dialog.querySelectorAll(".asset-picker-card")];
-    await click(cards[0]);
-    await click(cards[1]);
+    const tabs = [...dialog.querySelectorAll('[role="tab"]')];
+    expect(tabs.map((tab) => tab.firstChild.textContent)).toEqual(["Assets", "File Upload", "Character", "Dataset"]);
+    expect(dialog.querySelector('[role="listbox"]').getAttribute("aria-multiselectable")).toBe("true");
+    expect(dialog.querySelectorAll(".asset-picker-card")).toHaveLength(1);
+    await click(dialog.querySelector(".asset-picker-card"));
+    await click(tabs.find((tab) => tab.textContent.startsWith("Character")));
+    expect(dialog.querySelector(".asset-picker-card").textContent).toContain("Ref B");
+    await click(dialog.querySelector(".asset-picker-card"));
     await click([...dialog.querySelectorAll("button")].find((button) => button.textContent === "Use Selection"));
 
-    await click([...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate"));
+    // Reopening keeps both picks, including the one on the other source tab.
+    await click(headButtons().find((button) => button.textContent === "Edit references"));
+    const reopened = document.body.querySelector('[role="dialog"]');
+    expect(reopened.textContent).toContain("2 selected");
+    expect(reopened.querySelector('.asset-picker-card[aria-selected="true"]')).toBeTruthy();
+    await click([...reopened.querySelectorAll("button")].find((button) => button.textContent === "Cancel"));
+
+    await click([...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")));
     const payload = createImageJob.mock.calls[0][0];
     expect(payload.mode).toBe("edit_image");
     expect(payload.referenceAssetIds).toEqual(["ref-a", "ref-b"]);
     expect(payload.sourceAssetId).toBeNull();
+  });
+
+  it.each([
+    ["multiReference", "Select images"],
+  ])("imports multiple edit references through the standard File Upload tab (%s)", async (capability, buttonLabel) => {
+    const source = { id: "source", projectId: "project_1", type: "image", displayName: "Source", status: {} };
+    const importAsset = vi.fn(async (file) => ({
+      id: file.name, projectId: "project_1", type: "image", displayName: file.name, status: {},
+    }));
+    const createImageJob = vi.fn(async () => ({ id: "job-1" }));
+    await render(baseContext({
+      assets: [source],
+      importAsset,
+      createImageJob,
+      imageModels: [{ ...Z_IMAGE, capabilities: ["edit_image"], ui: { [capability]: true } }],
+      selectedAsset: source,
+    }));
+    await click([...document.body.querySelectorAll(".mode-tabs button")].find((button) => button.textContent === "Edit"));
+    await click([...container.querySelectorAll(".asset-picker-head button")].find((button) => button.textContent === buttonLabel));
+    const dialog = document.body.querySelector('[role="dialog"]');
+    const tabs = [...dialog.querySelectorAll('[role="tab"]')];
+    expect(tabs.map((tab) => tab.firstChild.textContent)).toEqual(["Assets", "File Upload", "Character", "Dataset"]);
+    await click(tabs.find((tab) => tab.textContent === "File Upload"));
+    const input = dialog.querySelector('input[type="file"]');
+    expect(input.accept).toBe("image/*");
+    expect(input.multiple).toBe(true);
+    const files = [
+      new File(["a"], "a.png", { type: "image/png" }),
+      new File(["b"], "b.png", { type: "image/png" }),
+    ];
+    await act(async () => setFileInput(input, files));
+    expect(importAsset).toHaveBeenCalledTimes(2);
+    for (const file of files) expect(importAsset).toHaveBeenCalledWith(file, { select: false, throwOnError: true });
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")));
+    expect(createImageJob).toHaveBeenCalledWith(expect.objectContaining({
+      mode: "edit_image", referenceAssetIds: ["a.png", "b.png"],
+      sourceAssetId: null,
+    }));
   });
 });
 
@@ -1285,7 +1551,7 @@ describe("ImageStudio Krea image edit LoRA (epic 10871)", () => {
     const dialog = document.body.querySelector('[role="dialog"]');
     await act(async () => dialog.querySelector(".asset-picker-card").click());
     await click([...dialog.querySelectorAll("button")].find((b) => b.textContent === "Use Selection"));
-    await click([...document.body.querySelectorAll("button")].find((b) => b.textContent === "Generate"));
+    await click([...document.body.querySelectorAll("button")].find((b) => b.textContent.startsWith("Generate")));
 
     const payload = createImageJob.mock.calls[0][0];
     expect(payload.mode).toBe("edit_image");
@@ -1315,7 +1581,7 @@ describe("ImageStudio Krea image edit LoRA (epic 10871)", () => {
 
     const download = [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Download");
     expect(download).toBeTruthy();
-    const generate = [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Generate");
+    const generate = [...document.body.querySelectorAll("button")].find((b) => b.textContent.startsWith("Generate"));
     expect(generate.disabled).toBe(true);
 
     await click(download);
@@ -1326,7 +1592,7 @@ describe("ImageStudio Krea image edit LoRA (epic 10871)", () => {
     const KREA_STYLE = { id: "krea_style", name: "Krea Style", family: "krea_2", scope: "global", installState: "installed", installedPath: "/loras/krea_style" };
     await render(baseContext({ imageModels: [KREA_RAW], loras: [EDIT_LORA, KREA_STYLE], assets: [SOURCE] }));
     await enterEdit();
-    await click(document.body.querySelector(".advanced-section-toggle"));
+    await openSettingsTab("LoRAs");
 
     // The managed edit LoRA is filtered out — only the non-managed style LoRA is on offer.
     const addButton = document.body.querySelector(".lora-add");
@@ -1394,7 +1660,7 @@ describe("ImageStudio Krea image edit LoRA (epic 10871)", () => {
     await enterEdit();
     await pickNextSource("Scene Plate"); // → sourceAssetId (image 1)
     await pickNextSource("Person Plate"); // → editSecondAssetId (image 2)
-    await click([...document.body.querySelectorAll("button")].find((b) => b.textContent === "Generate"));
+    await click([...document.body.querySelectorAll("button")].find((b) => b.textContent.startsWith("Generate")));
 
     const payload = createImageJob.mock.calls[0][0];
     expect(payload.mode).toBe("edit_image");
@@ -1413,7 +1679,7 @@ describe("ImageStudio Krea image edit LoRA (epic 10871)", () => {
     );
     await enterEdit();
     await pickNextSource("Scene Plate");
-    await click([...document.body.querySelectorAll("button")].find((b) => b.textContent === "Generate"));
+    await click([...document.body.querySelectorAll("button")].find((b) => b.textContent.startsWith("Generate")));
 
     const payload = createImageJob.mock.calls[0][0];
     expect(payload.sourceAssetId).toBe("scene-plate");
@@ -1476,10 +1742,10 @@ describe("ImageStudio model picker capability gating", () => {
     features: {},
     training: { supportedKernels: [], lokrOnWanSupported: false },
   };
-  const LENS_TURBO = {
+  const LANE_MODEL = {
     ...Z_IMAGE,
-    id: "lens_turbo",
-    name: "Lens-Turbo",
+    id: "test_lane_model",
+    name: "a text-only model",
     capabilities: ["text_to_image"],
     macSupport: { supported: true, features: { edit: false, reference: false } },
   };
@@ -1519,7 +1785,7 @@ describe("ImageStudio model picker capability gating", () => {
     expect(modelOptionValues()).toEqual([]);
     expect(container.textContent).toContain("No installed model supports Text generation.");
     expect(
-      [...container.querySelectorAll("button")].find((button) => button.textContent === "Generate").disabled,
+      [...container.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate")).disabled,
     ).toBe(true);
 
     await click(
@@ -1603,12 +1869,12 @@ describe("ImageStudio model picker capability gating", () => {
   it("enables the Mac Edit tab when any available model supports edit mode (sc-5589)", async () => {
     await render(
       baseContext({
-        imageModels: [LENS_TURBO, TORCH_ONLY_EDIT, QWEN_EDIT],
+        imageModels: [LANE_MODEL, TORCH_ONLY_EDIT, QWEN_EDIT],
         macCapabilities: MAC_CAPS,
       }),
     );
 
-    expect(field(container, "Model").value).toBe("lens_turbo");
+    expect(field(container, "Model").value).toBe("test_lane_model");
     expect(modeButton("Edit").disabled).toBe(false);
 
     await click(modeButton("Edit"));
@@ -1622,7 +1888,7 @@ describe("ImageStudio model picker capability gating", () => {
   it("disables the Mac Edit tab when no available model supports edit mode", async () => {
     await render(
       baseContext({
-        imageModels: [LENS_TURBO, TORCH_ONLY_EDIT],
+        imageModels: [LANE_MODEL, TORCH_ONLY_EDIT],
         macCapabilities: MAC_CAPS,
       }),
     );
@@ -1631,100 +1897,8 @@ describe("ImageStudio model picker capability gating", () => {
     expect(modeButton("Edit").title).toBe("No available Mac model supports this mode.");
   });
 
-  // Boogu-Image-0.1 (epic 6387 / sc-6400) is backend-driven — no dedicated JSX. Base/Turbo are
-  // text-to-image, Edit is the instruction-edit checkpoint, and (unlike Ideogram) Boogu is
-  // natural-language, so it must render the plain prompt textarea, NOT the structured caption builder.
-  const BOOGU_BASE = {
-    ...Z_IMAGE,
-    id: "boogu_image",
-    name: "Boogu Image",
-    family: "boogu",
-    capabilities: ["text_to_image"],
-    macSupport: { supported: true, features: { edit: false, reference: false } },
-  };
-  const BOOGU_TURBO = {
-    ...Z_IMAGE,
-    id: "boogu_image_turbo",
-    name: "Boogu Image Turbo",
-    family: "boogu",
-    capabilities: ["text_to_image"],
-    macSupport: { supported: true, features: { edit: false, reference: false } },
-  };
-  const BOOGU_EDIT = {
-    ...Z_IMAGE,
-    id: "boogu_image_edit",
-    name: "Boogu Image Edit",
-    family: "boogu",
-    capabilities: ["edit_image"],
-    macSupport: { supported: true, features: { edit: true, reference: false } },
-  };
-
-  it("surfaces Boogu Base/Turbo in Text (plain prompt, not the structured builder) and Edit in the Edit tab (sc-6400)", async () => {
-    await render(
-      baseContext({
-        imageModels: [BOOGU_BASE, BOOGU_TURBO, BOOGU_EDIT],
-        macCapabilities: MAC_CAPS,
-      }),
-    );
-
-    // Text tab: Base + Turbo (text_to_image); the Edit checkpoint is excluded.
-    const textOptions = modelOptionValues();
-    expect(textOptions).toContain("boogu_image");
-    expect(textOptions).toContain("boogu_image_turbo");
-    expect(textOptions).not.toContain("boogu_image_edit");
-
-    // Boogu is natural-language (no `structuredPrompt`) → the plain prompt textarea, NOT the
-    // Ideogram structured-caption builder.
-    expect(document.body.querySelector('textarea[aria-label="Prompt"]')).toBeTruthy();
-
-    // Edit tab enabled, and lists only the Edit checkpoint.
-    expect(modeButton("Edit").disabled).toBe(false);
-    await click(modeButton("Edit"));
-    await act(async () => {});
-    expect(field(container, "Model").value).toBe("boogu_image_edit");
-    expect(modelOptionValues()).toEqual(["boogu_image_edit"]);
-  });
-
-  it("offers the Refine-my-prompt control for Boogu — prompt enhancement reuses prompt_refine (sc-6401)", async () => {
-    await render(baseContext({ imageModels: [BOOGU_BASE, BOOGU_TURBO], macCapabilities: MAC_CAPS }));
-
-    // Boogu is non-structured, so the plain-prompt path renders RefinePromptControl ("Refine my
-    // prompt"). It drives the prompt_refine utility with Boogu's prompt guide as the rewriter context
-    // (S4) — the optional, user-editable enhancement step; raw prompt remains the fallback.
-    const refineButton = [...document.body.querySelectorAll("button")].find((b) =>
-      b.textContent.includes("Refine my prompt"),
-    );
-    expect(refineButton).toBeTruthy();
-  });
-
-  // The Boogu precision checkbox specifically (class-scoped so it never collides with the tier
-  // picker's "Full precision (bf16)" <option> text when both would otherwise be in the DOM).
-  const precisionLabel = (root) =>
-    root.querySelector("label.boogu-precision-toggle");
-  const openAdvanced = async (root) =>
-    click(root.querySelector(".advanced-section-toggle"));
-
-  it("exposes the Full-precision (bf16) toggle for Boogu in Advanced when ui.precisionToggle is set (sc-6568)", async () => {
-    await render(
-      baseContext({
-        imageModels: [{ ...BOOGU_BASE, ui: { precisionToggle: true } }],
-        macCapabilities: MAC_CAPS,
-      }),
-    );
-    await openAdvanced(container);
-    await act(async () => {});
-    const toggle = precisionLabel(container);
-    expect(toggle).toBeTruthy();
-    // Default off → the packed Q8 build (no mlxQuantize emitted).
-    expect(toggle.querySelector('input[type="checkbox"]').checked).toBe(false);
-  });
-
-  it("hides the precision toggle when the model omits ui.precisionToggle — catalog-gated, not family-hardcoded (sc-6568)", async () => {
-    await render(baseContext({ imageModels: [BOOGU_BASE], macCapabilities: MAC_CAPS }));
-    await openAdvanced(container);
-    await act(async () => {});
-    expect(precisionLabel(container)).toBeFalsy();
-  });
+  const openAdvanced = async (root) => openSettingsTab("Model", root);
+  const openFinish = async (root) => openSettingsTab("Upscale & finish", root);
 
   // Generation-time quant-tier toggle (sc-8515). A quant-matrix model exposes per-tier install
   // state; the studio renders a picker only when >1 tier is installed, and routes the pick via
@@ -1742,13 +1916,63 @@ describe("ImageStudio model picker capability gating", () => {
   const tierPicker = (root) =>
     [...root.querySelectorAll("label.quant-tier-picker select")][0] ?? null;
   const generateButton = () =>
-    [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Generate");
+    [...document.body.querySelectorAll("button")].find((b) => b.textContent.startsWith("Generate"));
+  const clickGenerate = () => clickReadyGenerate(generateButton);
+
+  it("explains saving a converted dense checkpoint and submits the chosen quant", async () => {
+    const createImageJob = vi.fn(async () => ({ id: "job-saved-quant" }));
+    const imported = {
+      ...Z_IMAGE, id: "sick_ollie", name: "Sick Ollie", family: "krea_2", catalogScope: "user",
+      hasVariantMatrix: false, runtimeQuantTiers: ["q4", "q8", "bf16"],
+      sourceConversion: { sourceLabel: "BF16", targetTiers: ["q4", "q8"], persistence: "resolved_artifact_cache" },
+    };
+    await render(baseContext({ createImageJob, imageModels: [imported], macCapabilities: MAC_CAPS }));
+    setSelect(field(container, "Model"), imported.id);
+    const picker = tierPicker(container);
+    expect(picker).toBeTruthy();
+    setSelect(picker, "q4");
+    expect(container.textContent).toContain("First use quantizes and saves a Q4 copy");
+    expect(container.textContent).toContain("Later generations reuse the saved weights");
+    await clickGenerate();
+    expect(createImageJob.mock.calls.at(-1)[0].advanced.mlxQuantize).toBe(4);
+    setSelect(tierPicker(container), "bf16");
+    expect(container.textContent).not.toContain("First use quantizes and saves");
+  });
+
+  it.each(["Scaled FP8 (E4M3)", "INT8-ConvRot", "NVFP4"])("shows %s as read-only and restores builtin selection", async (label) => {
+    const createImageJob = vi.fn(async () => ({ id: "job-fixed-source" }));
+    const builtin = matrixModel(["q4", "q8"]);
+    const imported = {
+      ...Z_IMAGE,
+      id: "community_krea",
+      name: "Community Krea",
+      family: "krea_2",
+      catalogScope: "user",
+      runtimeQuantTiers: ["q4", "q8", "bf16"],
+      sourcePrecision: { label },
+    };
+    await render(baseContext({ createImageJob, imageModels: [builtin, imported], macCapabilities: MAC_CAPS }));
+    setSelect(field(container, "Model"), imported.id);
+    await openAdvanced(container);
+    expect(container.querySelector(".settings-field-tier strong").textContent).toBe(label);
+    expect(tierPicker(container)).toBeNull();
+    await clickGenerate();
+    const payload = createImageJob.mock.calls.at(-1)[0];
+    expect(payload.model).toBe(imported.id);
+    for (const key of ["quantTier", "mlxQuantize", "convRot", "mlxQuantizeExplicit"]) {
+      expect(payload.advanced).not.toHaveProperty(key);
+    }
+    setSelect(field(container, "Model"), builtin.id);
+    expect(tierPicker(container)).toBeTruthy();
+    expect(container.querySelector(".settings-field-tier strong")).toBeNull();
+  });
 
   it("shows ALL possible tiers, disabling the un-installed ones (sc-8515, availability guard)", async () => {
     await render(baseContext({ imageModels: [matrixModel(["q4", "bf16"])], macCapabilities: MAC_CAPS }));
     await act(async () => {});
-    // Quant tier is an everyday settings-bar knob, not an Advanced one (sc-15374).
-    expect(document.body.querySelector(".settings-bar-row label.quant-tier-picker")).toBeTruthy();
+    // Quant tier is an everyday Model & output knob, open by default — not behind a
+    // disclosure (sc-15374).
+    expect(document.body.querySelector('[role="tabpanel"][data-panel="model"] label.quant-tier-picker')).toBeTruthy();
     const picker = tierPicker(container);
     expect(picker).toBeTruthy();
     const options = [...picker.options].map((o) => o.value);
@@ -1808,7 +2032,7 @@ describe("ImageStudio model picker capability gating", () => {
         models: [{ id: "pid_qwenimage", installState: "installed" }],
       }),
     );
-    await openAdvanced(container);
+    await openFinish(container);
     await act(async () => {});
 
     const pid = () => container.querySelector('.pid-decoder-toggle input[type="checkbox"]');
@@ -1841,7 +2065,7 @@ describe("ImageStudio model picker capability gating", () => {
       image: { supportsGuidance: false, supportsNegativePrompt: false },
     };
     await render(baseContext({ imageModels: [HIRES_MODEL], models: [HIRES_MODEL] }));
-    await openAdvanced(container);
+    await openFinish(container);
     await act(async () => {});
 
     const hires = () => container.querySelector('.hires-fix-toggle input[type="checkbox"]');
@@ -1879,7 +2103,7 @@ describe("ImageStudio model picker capability gating", () => {
     const picker = tierPicker(container);
     expect(picker).toBeTruthy();
     expect(picker.value).toBe("q4");
-    await click(generateButton());
+    await clickGenerate();
     // …and the resolved tier (q4) rides the payload, so the worker budgets/loads THAT tier instead of
     // defaulting to q8 against a tier the user never downloaded (#1516). It is NOT a deliberate pick (no
     // sticky), so the explicit marker is absent — the worker may capability-downtier.
@@ -1895,7 +2119,7 @@ describe("ImageStudio model picker capability gating", () => {
     await openAdvanced(container);
     await act(async () => {});
     expect(tierPicker(container)).toBeFalsy();
-    await click(generateButton());
+    await clickGenerate();
     expect(createImageJob.mock.calls[0][0].advanced).not.toHaveProperty("mlxQuantize");
   });
 
@@ -1911,7 +2135,7 @@ describe("ImageStudio model picker capability gating", () => {
     await openAdvanced(container);
     await act(async () => {});
     expect(tierPicker(container).value).toBe("q4");
-    await click(generateButton());
+    await clickGenerate();
     // Default q4 → mlxQuantize 4.
     expect(createImageJob.mock.calls[0][0].advanced.mlxQuantize).toBe(4);
   });
@@ -1931,7 +2155,7 @@ describe("ImageStudio model picker capability gating", () => {
     await act(async () => {});
     // Reload-always: switching surfaces a transient "loading" note.
     expect(container.querySelector("label.quant-tier-picker [role='status']")).toBeTruthy();
-    await click(generateButton());
+    await clickGenerate();
     expect(createImageJob.mock.calls[0][0].advanced.mlxQuantize).toBe(0);
   });
 
@@ -1948,7 +2172,7 @@ describe("ImageStudio model picker capability gating", () => {
     await act(async () => {});
     setSelect(tierPicker(container), "q8");
     await act(async () => {});
-    await click(generateButton());
+    await clickGenerate();
     expect(createImageJob.mock.calls[0][0].advanced.mlxQuantize).toBe(8);
   });
 
@@ -1992,7 +2216,7 @@ describe("ImageStudio model picker capability gating", () => {
     expect(floorNote()).toBeTruthy();
     expect(floorNote().textContent).toContain("Your pick is honored.");
     // The explicit q4 is honored on Generate (not switched back to the floor).
-    await click(generateButton());
+    await clickGenerate();
     expect(createImageJob.mock.calls[0][0].advanced.mlxQuantize).toBe(4);
   });
 
@@ -2022,30 +2246,6 @@ describe("ImageStudio model picker capability gating", () => {
     await act(async () => {});
     expect(tierPicker(container).value).toBe("q4");
     expect(floorNote()).toBeFalsy();
-  });
-
-  // Disjointness guard (sc-8515): the tier picker and Boogu's ui.precisionToggle both write
-  // advanced.mlxQuantize and MUST never co-render/co-emit. In the catalog they are disjoint —
-  // Boogu downloads via `base/`-style subfolder globs (no downloads[].variant keys), so it is
-  // not a hasVariantMatrix model and showTierPicker is false for it. This constructs the
-  // (catalog-impossible) both-set model to prove the `!showTierPicker` guard keeps them apart.
-  it("suppresses the precision toggle and emits only the tier quant when a matrix model also sets precisionToggle (sc-8515)", async () => {
-    const createImageJob = vi.fn(async () => ({ id: "job-1" }));
-    await render(
-      baseContext({
-        createImageJob,
-        imageModels: [{ ...matrixModel(["q4", "bf16"], "q4"), ui: { precisionToggle: true } }],
-        macCapabilities: MAC_CAPS,
-      }),
-    );
-    await openAdvanced(container);
-    await act(async () => {});
-    // Tier picker wins; the Boogu precision checkbox is suppressed (guarded by !showTierPicker).
-    expect(tierPicker(container)).toBeTruthy();
-    expect(precisionLabel(container)).toBeFalsy();
-    // Default tier q4 → mlxQuantize 4, NOT the precision-toggle's bf16 sentinel 0.
-    await click(generateButton());
-    expect(createImageJob.mock.calls[0][0].advanced.mlxQuantize).toBe(4);
   });
 
   // Per-(screen, model) sticky last-tier (sc-10727 / epic 10721). An explicit pick is persisted and
@@ -2091,7 +2291,7 @@ describe("ImageStudio model picker capability gating", () => {
     // No sticky: q4 is a derived default — the picker says so, and the payload leaves it clampable.
     expect(tierPicker(container).value).toBe("q4");
     expect(note()).toBeTruthy();
-    await click(generateButton());
+    await clickGenerate();
     expect(createImageJob.mock.calls[0][0].advanced.mlxQuantize).toBe(4);
     expect(createImageJob.mock.calls[0][0].advanced).not.toHaveProperty("mlxQuantizeExplicit");
 
@@ -2102,7 +2302,7 @@ describe("ImageStudio model picker capability gating", () => {
     await click(keep);
     expect(tierPicker(container).value).toBe("q4");
     expect(note()).toBeFalsy();
-    await click(generateButton());
+    await clickGenerate();
     expect(createImageJob.mock.calls[1][0].advanced.mlxQuantize).toBe(4);
     expect(createImageJob.mock.calls[1][0].advanced.mlxQuantizeExplicit).toBe(true);
   });
@@ -2176,7 +2376,7 @@ describe("ImageStudio structured-prompt recipe round-trip (sc-6147)", () => {
   };
 
   const generateButton = () =>
-    [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Generate");
+    [...document.body.querySelectorAll("button")].find((button) => button.textContent.startsWith("Generate"));
 
   it("restores the builder from a recipe, then re-emits the same caption + blob on Generate", async () => {
     const createImageJob = vi.fn(async () => ({ id: "job-1" }));
@@ -2208,6 +2408,7 @@ describe("ImageStudio structured-prompt recipe round-trip (sc-6147)", () => {
     // Restore selected the structured model and rehydrated the builder (Generate is
     // enabled, which requires a valid, non-empty caption in the form — not plain text).
     expect(field(container, "Model").value).toBe("ideogram_4");
+    await vi.waitFor(() => expect(generateButton().disabled).toBe(false));
     expect(generateButton().disabled).toBe(false);
 
     await click(generateButton());
@@ -2305,6 +2506,104 @@ describe("ImageStudio reference-image → JSON caption (epic 8102, sc-8108)", ()
     );
     await click(plainTab);
   }
+
+  const LOOP_MODEL = {
+    id: "vision_sensenova_loop_9b", name: "SenseNova-Loop-9B", type: "utility",
+    variants: [{ variant: "q4", installState: "installed" }, { variant: "q8", installState: "installed" }],
+  };
+
+  async function selectLoopReference() {
+    await act(async () => {
+      const modelSelect = document.body.querySelector(".structured-reference select");
+      modelSelect.value = "loop";
+      modelSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      const tierSelect = document.body.querySelectorAll(".structured-reference select")[1];
+      tierSelect.value = "q8";
+      tierSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(buttonByText("Select reference image"));
+    await click(document.body.querySelector(".asset-picker-card"));
+    await click(buttonByText("Use Selection"));
+  }
+
+  it("selects Loop, reports an invalid JSON caption, and keeps grounded boxes on retry", async () => {
+    const imageCaption = vi.fn()
+      .mockResolvedValueOnce("The reply is malformed.")
+      .mockResolvedValueOnce(VISION_REPLY);
+    await render(baseContext({ imageModels: [IDEOGRAM], models: [LOOP_MODEL], assets: [REF_ASSET], imageCaption }));
+    await openPlainTab();
+    await selectLoopReference();
+    await click(buttonByText("✨ Generate JSON from image"));
+    expect(document.body.querySelector(".structured-reference [role=alert]").textContent).toMatch(/json/i);
+    expect(document.body.querySelector('[aria-label="Caption preview"]')).toBeNull();
+    await click(buttonByText("✨ Generate JSON from image"));
+    expect(imageCaption).toHaveBeenCalledTimes(2);
+    for (const [arg] of imageCaption.mock.calls) {
+      expect(arg).toMatchObject({ sourceAssetId: REF_ASSET.id, model: "sensenova/SenseNova-Loop-9B", variant: "q8" });
+    }
+    expect(document.body.querySelector('[aria-label="Caption preview"]').textContent).toContain("100");
+  });
+
+  it("writes Ideogram's caption with an installed Qwen4 tier (SW-7384)", async () => {
+    const imageCaption = vi.fn(async () => VISION_REPLY);
+    const qwen4 = { id: "vision_describe_qwen4_35b_a3b", type: "utility", variants: [{ variant: "q4", installState: "installed" }] };
+    await render(baseContext({ imageModels: [IDEOGRAM], models: [VISION_MODEL_INSTALLED, qwen4], assets: [REF_ASSET], imageCaption }));
+    await openPlainTab();
+    const select = document.body.querySelector(".structured-reference select");
+    expect(select.value).toBe("default");
+    await act(async () => {
+      select.value = "qwen4:q4";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(buttonByText("Select reference image"));
+    await click(document.body.querySelector(".asset-picker-card"));
+    await click(buttonByText("Use Selection"));
+    await click(buttonByText("✨ Generate JSON from image"));
+    expect(imageCaption).toHaveBeenCalledWith(expect.objectContaining({
+      sourceAssetId: REF_ASSET.id, model: "aimeri/Qwen4-35B-A3B-heretic", variant: "q4",
+    }));
+    expect(document.body.querySelector('[aria-label="Caption preview"]').textContent).toContain("a red fox");
+  });
+
+  it.each([
+    ["Gemma 4 31B", "vision_describe_gemma4_31b", "gemma4-31b:q4", "huihui-ai/Huihui-gemma-4-31B-it-abliterated-v2", "q4"],
+    ["Gemma 4 26B-A4B", "vision_describe_gemma4_26b_a4b", "gemma4-26b-a4b:q8", "huihui-ai/Huihui-gemma-4-26B-A4B-it-abliterated", "q8"],
+  ])("writes Ideogram's caption with an installed %s tier (SW-7415)", async (_name, id, value, repo, variant) => {
+    const imageCaption = vi.fn(async () => VISION_REPLY);
+    const describer = { id, type: "utility", variants: [{ variant, installState: "installed" }] };
+    await render(baseContext({ imageModels: [IDEOGRAM], models: [VISION_MODEL_INSTALLED, describer], assets: [REF_ASSET], imageCaption }));
+    await openPlainTab();
+    const select = document.body.querySelector(".structured-reference select");
+    expect(select.value).toBe("default");
+    await act(async () => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(buttonByText("Select reference image"));
+    await click(document.body.querySelector(".asset-picker-card"));
+    await click(buttonByText("Use Selection"));
+    await click(buttonByText("✨ Generate JSON from image"));
+    expect(imageCaption).toHaveBeenCalledWith(expect.objectContaining({
+      sourceAssetId: REF_ASSET.id, model: repo, variant,
+    }));
+    expect(document.body.querySelector('[aria-label="Caption preview"]').textContent).toContain("a red fox");
+  });
+
+  it.each([[undefined, "A fox sits in the snow."], ["tags", "fox, sitting, snow"]])(
+    "selects Loop and preserves the target's %s description style", async (captionStyle, text) => {
+      const imageDescribe = vi.fn(async () => text);
+      await render(baseContext({ imageModels: [{ ...Z_IMAGE, captionStyle }], models: [LOOP_MODEL], assets: [REF_ASSET], imageDescribe }));
+      await click(promptToolButton("Prompt from image"));
+      await selectLoopReference();
+      await click(buttonByText("✨ Describe image"));
+      expect(imageDescribe).toHaveBeenCalledWith(expect.objectContaining({
+        sourceAssetId: REF_ASSET.id, model: "sensenova/SenseNova-Loop-9B", variant: "q8", captionStyle,
+      }));
+      expect(document.body.querySelector('textarea[aria-label="Prompt"]').value).toBe(text);
+    },
+  );
 
   it("shows the reference-image flow for Ideogram 4 in text-to-image mode", async () => {
     await render(
@@ -2414,7 +2713,7 @@ describe("ImageStudio Ideogram 4 auto-expand on plain-text Generate (sc-6501)", 
 
   const buttonByText = (text) =>
     [...document.body.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
-  const generateButton = () => buttonByText("Generate");
+  const generateButton = () => studioGenerateButton();
 
   function setTextArea(element, value) {
     const setter = Object.getOwnPropertyDescriptor(
@@ -2514,12 +2813,11 @@ describe("ImageStudio PiD decoder toggle (sc-7851)", () => {
   const PID_QWEN = { ...Z_IMAGE, id: "qwen_image", name: "Qwen Image", ui: { pid: { checkpointId: "pid_qwenimage" } } };
   const PID_CKPT = (installState) => ({ id: "pid_qwenimage", type: "utility", installState });
 
-  const openAdvanced = async () =>
-    click(document.body.querySelector(".advanced-section-toggle"));
+  const openAdvanced = async () => openSettingsTab("Upscale & finish");
   const pidLabel = () =>
     [...document.body.querySelectorAll("label")].find((l) => l.textContent.includes("PiD decoder"));
   const generateButton = () =>
-    [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Generate");
+    [...document.body.querySelectorAll("button")].find((b) => b.textContent.startsWith("Generate"));
 
   it("shows the toggle (default off) when eligible AND the checkpoint is installed", async () => {
     await render(baseContext({ imageModels: [PID_QWEN], models: [PID_QWEN, PID_CKPT("installed")] }));
@@ -2679,7 +2977,7 @@ describe("ImageStudio alternate decoder capability hydration (sc-18315)", () => 
     expect(document.body.querySelector(".alternate-decoder-select")).toBeFalsy();
     expect(JSON.parse(window.localStorage.getItem(storageKey)).decoder).toBe(DECODER_ID);
     const generate = [...document.body.querySelectorAll("button")].find(
-      (button) => button.textContent === "Generate",
+      (button) => button.textContent.startsWith("Generate"),
     );
     expect(generate.disabled).toBe(true);
     await act(async () => {
@@ -2694,7 +2992,7 @@ describe("ImageStudio alternate decoder capability hydration (sc-18315)", () => 
       macCapabilities: { macGatingActive: true, platform: "macos" },
       macCapabilitiesAuthoritative: true,
     });
-    await click(document.body.querySelector(".advanced-section-toggle"));
+    await openSettingsTab("Upscale & finish");
 
     const decoder = document.body.querySelector(".alternate-decoder-select select");
     expect(decoder).toBeTruthy();
@@ -2748,7 +3046,7 @@ describe("ImageStudio alternate decoder capability hydration (sc-18315)", () => 
     expect(JSON.parse(window.localStorage.getItem(storageKey)).decoder).toBe("native");
 
     const generate = [...document.body.querySelectorAll("button")].find(
-      (button) => button.textContent === "Generate",
+      (button) => button.textContent.startsWith("Generate"),
     );
     expect(generate.disabled).toBe(false);
     await click(generate);
@@ -2786,7 +3084,8 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
   // Krea-like img2img model: a `ui.img2img` toggle, plain text-to-image capability, no vision
   // captioner in context (baseContext leaves `imageDescribe` undefined → describe flow unavailable).
   const KREA_IMG2IMG = { ...Z_IMAGE, id: "krea_2_turbo", name: "Krea 2 Turbo", ui: { img2img: true } };
-  const tileByText = (text) =>
+  const tileByText = (text) => promptToolButton(text);
+  const anyButton = (text) =>
     [...document.body.querySelectorAll("button")].find((b) => b.textContent.includes(text));
   function installFakeImageProbes() {
     const originalImage = global.Image;
@@ -2810,6 +3109,161 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
     global.Image = FakeImageProbe;
     return { probes, restore: () => { global.Image = originalImage; } };
   }
+
+  describe("normal Edit first-image sizing", () => {
+    const portrait = { id: "edit-portrait", type: "image", projectId: "project_1", displayName: "Edit portrait", url: "/portrait.png", status: {} };
+    const landscape = { ...portrait, id: "edit-landscape", displayName: "Edit landscape", url: "/landscape.png" };
+    const editModel = (multiple = false) => ({ ...Z_IMAGE, id: "test_edit", name: "Edit model",
+      capabilities: ["text_to_image", "edit_image"],
+      limits: { resolutions: ["1024x1024", "1024x1536", "1536x1024"] },
+      ui: multiple ? { multiReference: true } : { editReferences: true },
+    });
+    const editContext = (model) => baseContext({ assets: [portrait, landscape], imageModels: [model], models: [model] });
+    const saveEdit = (extra = {}) => window.localStorage.setItem("sceneworks-studio-image-project_1", JSON.stringify({
+      model: "test_edit", mode: "edit_image", prompt: "Make it gold", resolution: "1024x1024", ...extra,
+    }));
+    async function pick(label, name) {
+      const field = [...container.querySelectorAll(".asset-picker-field")]
+        .find((node) => node.querySelector(".asset-picker-label")?.textContent.startsWith(label));
+      await click(field.querySelector('button[aria-haspopup="dialog"]'));
+      await click([...document.body.querySelectorAll(".asset-picker-card")].find((card) => card.textContent.includes(name)));
+      await click(anyButton("Use Selection"));
+    }
+    async function finishProbe(probe, width, height) {
+      probe.naturalWidth = width;
+      probe.naturalHeight = height;
+      await act(async () => probe.onload());
+    }
+
+    it.each(["single", "multiple", "flux3"])("sizes from image 1, preserves manual choices and ignores later images (%s)", async (kind) => {
+      const { probes, restore } = installFakeImageProbes();
+      const multiple = kind !== "single";
+      const model = { ...editModel(multiple), ...(kind === "flux3" ? { id: "flux3_klein", family: "flux3" } : {}) };
+      const context = editContext(model);
+      saveEdit({ model: model.id, widthOverride: "1024", heightOverride: "1024" });
+      try {
+        await render(context);
+        await pick(multiple ? "Reference images" : "Image 1", "Edit portrait");
+        expect(probes).toHaveLength(1);
+        await finishProbe(probes[0], 900, 1600);
+        expect(imageSize(container)).toBe("1024x1536");
+        await click(studioGenerateButton(container));
+        await vi.waitFor(() => expect(context.createImageJob).toHaveBeenCalledTimes(1));
+        expect(context.createImageJob.mock.calls[0][0]).toMatchObject({ width: 1024, height: 1536 });
+
+        await setImageSize(container, { ratio: "1:1" });
+        const manual = imageSize(container);
+        await render({ ...context, assets: context.assets.map((asset) => ({ ...asset })), imageModels: [{ ...model }] });
+        await pick(multiple ? "Reference images" : "Image 2", "Edit landscape");
+        expect(probes).toHaveLength(1);
+        expect(imageSize(container)).toBe(manual);
+        if (multiple) {
+          await click(container.querySelector('button[aria-label="Move image 2 earlier"]'));
+        } else {
+          await pick("Image 1", "Edit landscape");
+        }
+        expect(probes).toHaveLength(2);
+        await finishProbe(probes[1], 1600, 900);
+        expect(imageSize(container)).toBe("1536x1024");
+      } finally { restore(); }
+    });
+
+    it("sizes from the first ordered MOSS input and follows a reorder", async () => {
+      const { probes, restore } = installFakeImageProbes();
+      const model = { ...editModel(true), id: "moss_image_base", family: "moss_image" };
+      saveEdit({ model: model.id, referenceAssetIds: [portrait.id, landscape.id] });
+      try {
+        await render(editContext(model));
+        await pick("Image 1", "Edit portrait");
+        await finishProbe(probes[0], 900, 1600);
+        expect(imageSize(container)).toBe("1024x1536");
+        await pick("Image 2", "Edit landscape");
+        expect(probes).toHaveLength(1);
+        await click(container.querySelector('button[aria-label="Move image 2 earlier"]'));
+        await finishProbe(probes[1], 1600, 900);
+        expect(imageSize(container)).toBe("1536x1024");
+      } finally { restore(); }
+    });
+
+    it.each([false, true])("preserves the saved size until an image is explicitly picked (global selection: %s)", async (selected) => {
+      const { probes, restore } = installFakeImageProbes();
+      saveEdit({ sourceAssetId: portrait.id, resolution: "1536x1024" });
+      try {
+        await render({ ...editContext(editModel()), selectedAsset: selected ? portrait : null });
+        expect(probes).toHaveLength(0);
+        expect(imageSize(container)).toBe("1536x1024");
+        await pick("Image 1", "Edit portrait");
+        await finishProbe(probes[0], 900, 1600);
+        expect(imageSize(container)).toBe("1024x1536");
+      } finally { restore(); }
+    });
+
+    it.each(["multiple", "flux3", "moss"])("preserves restored geometry when only later references change (%s)", async (kind) => {
+      const { probes, restore } = installFakeImageProbes();
+      const model = { ...editModel(true), ...(kind === "flux3" ? { id: "flux3_klein", family: "flux3" }
+        : kind === "moss" ? { id: "moss_image_base", family: "moss_image" } : {}) };
+      saveEdit({ model: model.id, resolution: "1536x1024", widthOverride: "1280", heightOverride: "768",
+        referenceAssetIds: kind === "moss" ? [portrait.id, landscape.id] : [portrait.id],
+      });
+      try {
+        await render(editContext(model));
+        if (kind === "moss") {
+          await pick("Image 2", "Edit portrait");
+          await click(anyButton("Remove image 2"));
+        } else {
+          await pick("Reference images", "Edit landscape");
+          await click(container.querySelector('button[aria-label="Remove image 2"]'));
+        }
+        expect(probes).toHaveLength(0);
+        expect(imageSize(container)).toBe("1536x1024");
+        expect(JSON.parse(window.localStorage.getItem("sceneworks-studio-image-project_1")))
+          .toMatchObject({ widthOverride: "1280", heightOverride: "768" });
+      } finally { restore(); }
+    });
+
+    it.each(["text_to_image", "edit_image"])("sizes a new Edit launch using its target model from %s", async (initialMode) => {
+      const { probes, restore } = installFakeImageProbes();
+      const from = editModel();
+      const target = { ...editModel(), id: "target_edit" };
+      const context = { ...editContext(from), imageModels: [from, target], models: [from, target] };
+      saveEdit({ mode: initialMode, resolution: "1536x1024", sourceAssetId: landscape.id });
+      try {
+        await render(context);
+        await render({ ...context, selectedAsset: portrait, studioLaunch: {
+          id: "new-edit-target", view: "Image", mode: "edit_image", model: target.id, assetId: portrait.id,
+        } });
+        const active = probes.filter((probe) => typeof probe.onload === "function");
+        expect(active).toHaveLength(1);
+        await finishProbe(active[0], 900, 1600);
+        expect(imageSize(container)).toBe("1024x1536");
+      } finally { restore(); }
+    });
+
+    it("cancels a pending selection probe when a recipe supplies its own size", async () => {
+      const { probes, restore } = installFakeImageProbes();
+      const model = editModel();
+      const context = editContext(model);
+      saveEdit();
+      try {
+        await render(context);
+        await pick("Image 1", "Edit portrait");
+        const staleOnload = probes[0].onload;
+        await render({ ...context, studioLaunch: { id: "edit-replay", view: "Image", assetId: portrait.id,
+          recipe: { model: model.id, mode: "edit_image", prompt: "Replayed edit",
+            normalizedSettings: { width: 1536, height: 1024, sourceAssetId: portrait.id } },
+        } });
+        expect(imageSize(container)).toBe("1536x1024");
+        probes[0].naturalWidth = 900;
+        probes[0].naturalHeight = 1600;
+        await act(async () => staleOnload());
+        expect(imageSize(container)).toBe("1536x1024");
+        await pick("Image 1", "Edit portrait");
+        expect(probes).toHaveLength(2);
+        await finishProbe(probes[1], 900, 1600);
+        expect(imageSize(container)).toBe("1024x1536");
+      } finally { restore(); }
+    });
+  });
 
   it("hides the 'Image reference' tile for a plain t2i model without ui.img2img", async () => {
     // sc-10195: img2img is its own tile, gated purely on `ui.img2img`. A plain model with no captioner
@@ -2843,10 +3297,11 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
     await render(baseContext({ imageModels: [IDEOGRAM_IMG2IMG], models: [IDEOGRAM_IMG2IMG] }));
     // The tile coexists with the structured caption builder…
     expect(tileByText("Image reference")).toBeTruthy();
-    expect(document.body.querySelector(".structured-prompt-builder, .prompt-input-row.structured")).toBeTruthy();
-    // …but the free-text-only tiles ("Prompt from image" / "Refine my prompt") stay out of the strip —
-    // the caption builder owns image→caption + magic-expand, so this is the slim img2img-only strip.
-    expect(tileByText("Refine my prompt")).toBeFalsy();
+    expect(document.body.querySelector(".structured-prompt-builder, .studio-prompt-box.structured")).toBeTruthy();
+    // …but the free-text-only tools ("Prompt from image" / "Refine") stay out of the footer —
+    // the caption builder owns image→caption + magic-expand, so this is the slim img2img-only set.
+    expect(tileByText("Refine")).toBeFalsy();
+    expect(tileByText("Prompt from image")).toBeFalsy();
   });
 
   it("activating the structured img2img tile reveals the reference-guidance panel", async () => {
@@ -2854,20 +3309,23 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
     await click(tileByText("Image reference"));
     // The img2img panel's hint distinguishes it from the caption builder's own reference→caption picker.
     expect(
-      [...document.body.querySelectorAll(".prompt-tool-panel .structured-hint")].some((p) =>
+      [...document.body.querySelectorAll(".studio-tool-card .structured-hint")].some((p) =>
         p.textContent.includes("guide the render (image-to-image)"),
       ),
     ).toBe(true);
   });
 
   it("ignores a superseded reference probe that loads after the newer image", async () => {
+    // Extensionless URLs keep the reference-status check (useImageReferenceStatus) from decoding
+    // the file through its own Image after an async HEAD. That probe lands at a timing-dependent
+    // point and would otherwise be counted among the aspect-snap probes this test orders by index.
     const { probes, restore } = installFakeImageProbes();
     const portrait = {
       id: "portrait",
       type: "image",
       projectId: "project_1",
       displayName: "Portrait reference",
-      url: "/portrait.png",
+      url: "/portrait",
       status: {},
     };
     const landscape = {
@@ -2875,7 +3333,7 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
       type: "image",
       projectId: "project_1",
       displayName: "Landscape reference",
-      url: "/landscape.png",
+      url: "/landscape",
       status: {},
     };
     const model = {
@@ -2887,17 +3345,17 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
     try {
       await render(baseContext({ assets: [portrait, landscape], imageModels: [model], models: [model] }));
       await click(tileByText("Image reference"));
-      await click(tileByText("Select reference image"));
+      await click(anyButton("Select reference image"));
       let cards = [...document.body.querySelectorAll(".asset-picker-card")];
       await click(cards.find((card) => card.textContent.includes("Portrait reference")));
-      await click(tileByText("Use Selection"));
+      await click(anyButton("Use Selection"));
       expect(probes).toHaveLength(1);
       const staleOnload = probes[0].onload;
 
-      await click(tileByText("Change"));
+      await click(anyButton("Change"));
       cards = [...document.body.querySelectorAll(".asset-picker-card")];
       await click(cards.find((card) => card.textContent.includes("Landscape reference")));
-      await click(tileByText("Use Selection"));
+      await click(anyButton("Use Selection"));
       expect(probes).toHaveLength(2);
 
       probes[1].naturalWidth = 1600;
@@ -2905,27 +3363,30 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
       await act(async () => {
         probes[1].onload();
       });
-      expect(field(container, "Aspect").value).toBe("1536x1024");
+      expect(imageSize(container)).toBe("1536x1024");
 
       probes[0].naturalWidth = 900;
       probes[0].naturalHeight = 1600;
       await act(async () => {
         staleOnload();
       });
-      expect(field(container, "Aspect").value).toBe("1536x1024");
+      expect(imageSize(container)).toBe("1536x1024");
     } finally {
       restore();
     }
   });
 
   it("restarts a pending reference probe when the model resolution options change", async () => {
+    // Extensionless URL keeps useImageReferenceStatus from decoding the file through its own
+    // Image after an async HEAD; that probe lands at a timing-dependent point and would be
+    // counted among the aspect-snap probes this test asserts by index.
     const { probes, restore } = installFakeImageProbes();
     const portrait = {
       id: "portrait",
       type: "image",
       projectId: "project_1",
       displayName: "Portrait reference",
-      url: "/portrait.png",
+      url: "/portrait",
       status: {},
     };
     const oldCatalogModel = {
@@ -2950,12 +3411,14 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
         }),
       );
       await click(tileByText("Image reference"));
-      await click(tileByText("Select reference image"));
+      await click(anyButton("Select reference image"));
       await click(document.body.querySelector(".asset-picker-card"));
-      await click(tileByText("Use Selection"));
+      await click(anyButton("Use Selection"));
       expect(probes).toHaveLength(1);
       const staleOnload = probes[0].onload;
-      expect(field(container, "Aspect").value).toBe("1024x1536");
+      // Both presets are 1.5 MP, so the carried-over 1024x1024 keeps its square shape and is
+      // lifted into the model's band: 1216x1216 on the presets' 64 px grid.
+      expect(imageSize(container)).toBe("1216x1216");
 
       // Keep the same asset and selected model id while refreshing its declared
       // resolution buckets. The in-flight probe must be cancelled and restarted
@@ -2968,21 +3431,21 @@ describe("ImageStudio Image-reference (img2img) tile (epic 8588, sc-8593/sc-1019
         }),
       );
       expect(probes).toHaveLength(2);
-      expect(field(container, "Aspect").value).toBe("1024x1536");
+      expect(imageSize(container)).toBe("1216x1216");
 
       probes[1].naturalWidth = 900;
       probes[1].naturalHeight = 1200;
       await act(async () => {
         probes[1].onload();
       });
-      expect(field(container, "Aspect").value).toBe("768x1024");
+      expect(imageSize(container)).toBe("768x1024");
 
       probes[0].naturalWidth = 900;
       probes[0].naturalHeight = 1200;
       await act(async () => {
         staleOnload();
       });
-      expect(field(container, "Aspect").value).toBe("768x1024");
+      expect(imageSize(container)).toBe("768x1024");
     } finally {
       restore();
     }
@@ -3045,12 +3508,16 @@ describe("ImageStudio strict-control panel (epic 8236, sc-8245)", () => {
     [...document.body.querySelectorAll(".control-mode-tab")].map((b) => b.textContent.trim());
   const controlTabByLabel = (label) =>
     [...document.body.querySelectorAll(".control-mode-tab")].find((b) => b.textContent.trim() === label);
-  // The structure-control panel is collapsed by default; expand it so the gated inner content
-  // (mode tabs, control-image upload, slider) mounts before the assertions below.
-  const expandControlPanel = async () =>
-    click(document.body.querySelector(".control-panel .advanced-section-toggle"));
+  // The structure-control panel is the Structure prompt tool's assist panel, closed by default;
+  // open it so the gated inner content (mode tabs, control-image upload, slider) mounts before
+  // the assertions below.
+  // The panel loads on first open (ImageStudio's lazy ControlPanel); wait out its loading line.
+  const expandControlPanel = async () => {
+    await openPromptTool("Structure");
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain("Loading Structure…"));
+  };
   const generate = async () =>
-    click([...document.body.querySelectorAll("button")].find((b) => b.textContent === "Generate"));
+    click([...document.body.querySelectorAll("button")].find((b) => b.textContent.startsWith("Generate")));
 
   it("gates the picker to the backbone's supported modes (all three)", async () => {
     await render(baseContext({ imageModels: [FULL_CONTROL] }));
@@ -3066,6 +3533,7 @@ describe("ImageStudio strict-control panel (epic 8236, sc-8245)", () => {
 
   it("hides the panel entirely for a backbone with no control modes", async () => {
     await render(baseContext({ imageModels: [NO_CONTROL] }));
+    expect(promptToolButton("Structure")).toBeUndefined();
     expect(document.body.querySelector(".control-panel")).toBeNull();
   });
 
@@ -3076,6 +3544,7 @@ describe("ImageStudio strict-control panel (epic 8236, sc-8245)", () => {
     await click(controlTabByLabel("Canny"));
     expect(controlTabByLabel("Canny").getAttribute("aria-pressed")).toBe("true");
     // Switch to the pose-only backbone → canny is gone, only pose remains, and pose is active.
+    await openSettingsTab("Model");
     await act(async () => setSelect(field(container, "Model"), "pose_only"));
     await act(async () => {});
     expect(controlTabs()).toEqual(["Pose"]);
@@ -3174,6 +3643,7 @@ describe("Image Studio batch — New batch clears a restored loaded batch", () =
         batchMode: true,
         batchName: "Turnaround",
         batchPromptsText: "a\nb",
+        batchTagsText: "turnaround",
         loadedBatchId: "batch-1",
       }),
     );
@@ -3190,6 +3660,7 @@ describe("Image Studio batch — New batch clears a restored loaded batch", () =
     // Restored linked-to-a-saved-batch state: name + prompts filled, Save reads Update.
     expect(document.body.querySelector(".batch-name").value).toBe("Turnaround");
     expect(document.body.querySelector(".batch-prompts").value).toBe("a\nb");
+    expect(document.body.querySelector(".batch-tags").value).toBe("turnaround");
     expect(batchSaveButton().textContent).toContain("Update");
 
     // Click New batch → unlink + clear the authoring fields, Save flips back to Save.
@@ -3197,6 +3668,7 @@ describe("Image Studio batch — New batch clears a restored loaded batch", () =
 
     expect(document.body.querySelector(".batch-name").value).toBe("");
     expect(document.body.querySelector(".batch-prompts").value).toBe("");
+    expect(document.body.querySelector(".batch-tags").value).toBe("");
     expect(batchSaveButton().textContent).toContain("Save");
     expect(document.body.querySelector(".batch-new-link")).toBeNull();
 
@@ -3256,48 +3728,44 @@ describe("ImageStudio multi-phase denoise (epic 13879 S5, sc-13885)", () => {
     await act(async () => {});
   }
 
-  const MULTI_PHASE_LABEL = "Multi-phase denoise (experimental)";
-  const hasMultiPhaseSection = () => document.body.textContent.includes(MULTI_PHASE_LABEL);
-  // Open the AdvancedSection disclosure whose header label matches `label`.
-  const openSection = async (label) => {
-    const section = [...document.body.querySelectorAll(".advanced-section")].find((node) =>
-      node.querySelector(".advanced-section-label")?.textContent.trim() === label,
-    );
-    await click(section.querySelector(".advanced-section-toggle"));
-  };
+  // The editor sits in the Sampling tab's "For this model" group (no disclosure of its own).
+  const multiPhaseSection = () => document.body.querySelector(".multiphase-section");
 
-  it("shows the multi-phase disclosure only for an acceleration-compat model in text mode", async () => {
-    // A model without the acceleration compat → no multi-phase disclosure.
+  it("shows the multi-phase editor only for an acceleration-compat model in text mode", async () => {
+    // A model without the acceleration compat → no multi-phase editor, and no model group.
     await render(baseContext({ imageModels: [Z_IMAGE] }));
-    expect(hasMultiPhaseSection()).toBe(false);
+    await openSettingsTab("Sampling");
+    expect(multiPhaseSection()).toBeNull();
 
-    // krea_2_raw (advertises acceleration) in the default text-to-image mode → the disclosure shows,
-    // collapsed (header only — the editor body is not rendered until expanded).
+    // krea_2_raw (advertises acceleration) in the default text-to-image mode → the editor shows
+    // under "For this model", off until enabled.
     await render(baseContext({ imageModels: [KREA_RAW_MP], loras: [TURBO_LORA] }));
-    expect(hasMultiPhaseSection()).toBe(true);
-    expect(document.body.textContent).not.toContain("Enable multi-phase denoise");
+    expect(multiPhaseSection()).toBeTruthy();
+    expect(multiPhaseSection().closest(".studio-settings-group")?.textContent).toContain("For this model");
+    expect(multiPhaseSection().textContent).toContain("Enable multi-phase denoise");
+    expect(multiPhaseSection().querySelector('input[type="checkbox"]').checked).toBe(false);
 
     // Switching to Edit mode hides it — multi-phase renders from pure noise (worker rejects edits).
     await click([...document.body.querySelectorAll(".mode-tabs button")].find((b) => b.textContent === "Edit"));
-    expect(hasMultiPhaseSection()).toBe(false);
+    expect(multiPhaseSection()).toBeNull();
   });
 
   it("builds the canonical Turbo finish (4+4) request end-to-end and round-trips advanced.phases", async () => {
     const createImageJob = vi.fn(async () => ({ id: "job-1" }));
     await render(baseContext({ createImageJob, imageModels: [KREA_RAW_MP], loras: [TURBO_LORA] }));
 
-    // Select the turbo accelerator LoRA in the Advanced LoRA picker (it becomes request.loras[0]).
-    await openSection("Advanced");
+    // Select the turbo accelerator LoRA in the LoRAs tab (it becomes request.loras[0]).
+    await openSettingsTab("LoRAs");
     await click(document.body.querySelector(".lora-add"));
     await click(document.body.querySelector(".lora-pick-row"));
 
-    // Open the experimental disclosure and apply the Turbo finish (4+4) preset.
-    await openSection(MULTI_PHASE_LABEL);
+    // Open the Sampling tab's multi-phase editor and apply the Turbo finish (4+4) preset.
+    await openSettingsTab("Sampling");
     expect(document.body.textContent).toContain("Enable multi-phase denoise");
     await click([...document.body.querySelectorAll("button")].find((b) => b.textContent === "Turbo finish (4+4)"));
 
     // Generate — the request must carry the phase list the worker parses, unchanged.
-    await click([...document.body.querySelectorAll("button")].find((b) => b.textContent === "Generate"));
+    await click([...document.body.querySelectorAll("button")].find((b) => b.textContent.startsWith("Generate")));
 
     const payload = createImageJob.mock.calls[0][0];
     // request.loras carries the turbo LoRA; the phase index points back into it.
@@ -3313,7 +3781,7 @@ describe("ImageStudio multi-phase denoise (epic 13879 S5, sc-13885)", () => {
     const createImageJob = vi.fn(async () => ({ id: "job-1" }));
     await render(baseContext({ createImageJob, imageModels: [KREA_RAW_MP], loras: [TURBO_LORA] }));
     // Do NOT enable multi-phase — just generate a plain Raw job.
-    await click([...document.body.querySelectorAll("button")].find((b) => b.textContent === "Generate"));
+    await click([...document.body.querySelectorAll("button")].find((b) => b.textContent.startsWith("Generate")));
     const payload = createImageJob.mock.calls[0][0];
     expect(payload.advanced).not.toHaveProperty("phases");
   });
@@ -3359,9 +3827,9 @@ describe("ImageStudio CFG-free axis gating (sc-15299)", () => {
     await act(async () => {});
   }
 
-  const openAdvanced = async () => click(document.body.querySelector(".advanced-section-toggle"));
-  const generate = async () =>
-    click([...document.body.querySelectorAll("button")].find((b) => b.textContent === "Generate"));
+  const openAdvanced = async () => openSettingsTab("Sampling");
+  const generate = () => clickReadyGenerate(() =>
+    [...document.body.querySelectorAll("button")].find((b) => b.textContent.startsWith("Generate")));
   const labelStartingWith = (text) =>
     [...container.querySelectorAll("label")].find((node) => node.textContent.trim().startsWith(text));
   const setTextarea = async (element, value) => {
@@ -3423,7 +3891,7 @@ describe("ImageStudio CFG-free axis gating (sc-15299)", () => {
   });
 
   it("lets Turbo users enable negatives and shift independently of a default-only scheduler", async () => {
-    const turbo = { ...GUIDED, id: "mage_flow_turbo", family: "mage-flow",
+    const turbo = { ...GUIDED, id: "test_cfg_turbo", family: "test-cfg",
       image: { supportsGuidance: true, supportsNegativePrompt: true, negativePromptRequiresGuidance: true, supportsSchedulerShift: true },
       defaults: { ...GUIDED.defaults, guidanceScale: 1, schedulerShift: 6 },
       limits: { ...GUIDED.limits, samplers: ["default"], schedulers: ["default"] } };
@@ -3433,12 +3901,11 @@ describe("ImageStudio CFG-free axis gating (sc-15299)", () => {
     await openAdvanced();
     expect(labelStartingWith("Sampler")?.querySelector("select")).toBeTruthy();
     expect(labelStartingWith("Scheduler")?.querySelector("select")).toBeTruthy();
-    const negative = labelStartingWith("Negative prompt").querySelector("textarea");
-    expect(negative.disabled).toBe(true);
+    expect(labelStartingWith("Negative prompt")).toBeUndefined();
     await generate();
     expect(createImageJob.mock.calls[0][0].advanced.schedulerShift).toBeUndefined();
     await act(async () => setInput(field(container, "Guidance"), "1.5"));
-    expect(negative.disabled).toBe(false);
+    const negative = labelStartingWith("Negative prompt").querySelector("textarea");
     await setTextarea(negative, "blurry");
     const shift = field(container, "Schedule shift");
     expect(shift.getAttribute("max")).toBeNull();
@@ -3553,8 +4020,10 @@ describe("ImageStudio CFG-free axis gating (sc-15299)", () => {
     await openAdvanced();
     expect(labelStartingWith("Negative prompt")).toBeFalsy();
 
+    await openSettingsTab("Model");
     await act(async () => setSelect(field(container, "Model"), "sdxl"));
     await act(async () => {});
+    await openAdvanced();
     const negative = labelStartingWith("Negative prompt")?.querySelector("textarea");
     expect(negative, "the guidance-taking model shows the box again").toBeTruthy();
     expect(negative.value).toBe("");
@@ -3583,6 +4052,7 @@ describe("ImageStudio CFG-free axis gating (sc-15299)", () => {
       }),
     );
 
+    await openSettingsTab("Style");
     await act(async () => setInput(nameInput(container), "My preset"));
     await saveWithScope(container, "This project");
     const defaults = createPreset.mock.calls[0][0].defaults;
@@ -3612,6 +4082,7 @@ describe("ImageStudio CFG-free axis gating (sc-15299)", () => {
       baseContext({ createImageJob, imageModels: [GUIDED, CFG_FREE], presets: [stackPreset] }),
     );
 
+    await openSettingsTab("Style");
     const chip = [...container.querySelectorAll(".general-preset-chips .preset-chip")].find(
       (el) => el.textContent.trim() === "Film Look",
     );
@@ -3627,8 +4098,10 @@ describe("ImageStudio CFG-free axis gating (sc-15299)", () => {
 
     // Same stack, CFG-free engine: the composed PROMPT is still shown (it is still sent), but the
     // Negative line is gone — because the payload no longer carries it.
+    await openSettingsTab("Model");
     await act(async () => setSelect(field(container, "Model"), "flux_schnell"));
     await act(async () => {});
+    await openSettingsTab("Style");
     preview = container.querySelector(".preset-stack-preview");
     expect(preview.textContent).toContain("Kodak Portra 400");
     expect(preview.textContent).not.toContain("Negative:");

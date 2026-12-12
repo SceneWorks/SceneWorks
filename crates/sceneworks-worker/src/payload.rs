@@ -29,7 +29,7 @@ pub(crate) fn json_f64(value: &Value) -> Option<f64> {
 }
 
 /// Required normalized text with a caller-owned diagnostic (payload and dataset-item contracts differ).
-#[cfg(any(test, native_lane))]
+/// Compiled on every lane: `ref_mod_create` parses its payload on a no-backend worker too.
 pub(crate) fn required_trimmed_str<'a>(
     object: &'a JsonObject,
     field: &str,

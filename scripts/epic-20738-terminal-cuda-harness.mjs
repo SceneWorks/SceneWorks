@@ -19,6 +19,7 @@ import addFormats from "ajv-formats";
 import { hashArtifactInventory, listCachedArtifactFiles } from "./hash-artifact-inventory.mjs";
 import { claimKey, patternToRegExp } from "./check-download-patterns.mjs";
 import { stripJsoncComments } from "./lib/jsonc.mjs";
+import { projectBuiltinMemoryEvidence, readBuiltinMemoryEvidence } from "./lib/builtin-memory-evidence.mjs";
 
 export const PROFILE_NAME = "epic-20738-candle-cuda-terminal-v1";
 export const PROFILE_PATH = "config/terminal-evidence/epic-20738-cuda.json";
@@ -198,9 +199,50 @@ const REQUEST_MEMORY_STRATEGY_KEYS = [
 // sc-26325 adds the two exact official MOSS Base/SFT listings: 147 keys; every prior row is unchanged.
 // sc-26234's whole-repository FLUX 3 download (files: []) adds no selective census row;
 // preserve main's honest evidence re-record and its pinned digest.
+// SW-7119 adds the Qwen3.8 27B describer's upstream listing
+// (huihui-ai/Huihui-Qwen3.8-27B-abliterated@739e3c5b…) and its MLX q4/q8 re-host
+// (SceneWorks/qwen3.8-27b-abliterated-mlx@76f3c445…) and Candle q4/q8 re-host
+// (SceneWorks/qwen3.8-27b-abliterated-candle@accaccc1…): 153 keys; every prior row is unchanged.
+// sw7104 pins the published MiniMax-H3-Image MLX q8/q4 DiT and PE tiers (SceneWorks/minimax-h3-image-mlx
+// @6f62669b…, SceneWorks/minimax-h3-image-pe @fdcc4059…); merged with main's record: 157 keys.
+// SW-F369 adds the MiniMax-H3-Image de-distill training adapter
+// (ShootTheSound/Fizgig-MiniMax-H3-Image-Training-Adapter@f1a45475…): 158 keys; every prior row is unchanged.
+// The MiniMax-H3-Image-PE bf16 tier is published and pinned (SceneWorks/minimax-h3-image-pe@7c0e818c…):
+// 159 keys; every prior row is unchanged.
+// SW-F373 adds three SenseNova-Loop-9B listings. The 159 prior rows and Illustrious file lists match.
+// SW-F369 adds ostris' MiniMax-H3-Image training adapter (ostris/minimax_h3_training_adapter
+// @e4e119ca…): 162 keys; every prior row is unchanged.
+// SW-7203 adds the Qwen3.8-27B block-draft re-hosts (SceneWorks/qwen3.8-27b-dspine-b16 @8e450d7f…,
+// SceneWorks/qwen3.8-27b-dflash2 @9030fabf…). SW-7202 re-pins the fully quantized Qwen3.8 describer
+// and H3 prompt-expander tiers (SceneWorks/qwen3.8-27b-abliterated-mlx @310a42a6…,
+// SceneWorks/qwen3.8-27b-abliterated-candle @f76e0088…, SceneWorks/minimax-h3-image-pe @b0efd86d…),
+// replacing their three earlier keys: 164 keys; every other row is unchanged.
+// Reference-video Turbo adds lightx2v/Minimax-h3-Turbo @ff0edf44…: 165 keys.
+// The live refresh also records SenseNova-Loop-9B as ungated. Frozen campaign authorities and
+// their selected file lists are unchanged.
+// MiniMax-H3's Candle-native GGML tiers add SceneWorks/minimax-h3-candle @0ea7911b…: 166 keys;
+// every other row is unchanged.
+// SW-7285 adds the twelve Candle-native GGML q4/q8 twins of the packed MLX image/video re-hosts
+// (SceneWorks/{flux1-dev,flux1-schnell,flux2-dev,flux2-klein-9b-kv,krea-2-raw,krea-2-turbo,
+// qwen-image,qwen-image-edit-2511,scail2,sd3.5-large,sd3.5-large-turbo,sd3.5-medium}-candle):
+// 178 keys; every other row is unchanged.
+// SW-7285 wave 2 re-pins those twins (root LICENSE / config.json added), adds the
+// qwen-image-2-1{,-turbo}, ltx-2.5, ltx-2.3 and ideogram-4 twins, and replaces the three Wan 2.2
+// MLX-affine -candle keys with their -candle-ggml successors: 183 keys; every other row is unchanged.
+// SW-7285 wave 3 adds the flux2-klein-9b, chroma1-{hd,base,flash} and six SenseNova-U1 8B
+// (sensenova-u1-8b{,-fast,-infographic-v2{,-fast},-infographic-v3{,-fast}}) -candle twins: 193
+// keys; every other row is unchanged.
+// SW-F384 removes eleven retired listings; the integrated native-tier listing has 182 keys.
+// SW-F385 adds the Detectra and Thermostatic CPU detector listings, bringing the census to 184.
+// SW-F394 adds the Qwen4-35B-A3B upstream and tier listings (187 keys).
+// SW-F397 adds the Gemma 4 31B, Gemma 4 26B-A4B, and Gemma 4 31B assistant listings (192 keys).
+// SW-F392 replaces SceneWorks/qwen3.8-27b-dflash2@9030fabf… with the distilled Apache-2.0 draft
+// SceneWorks/qwen3.8-27b-dflash2-domain@7e2ad844… (192 keys; every other row is unchanged).
+// Qwen4 DFlash2 follow-up replaces RadixArk/Qwen4-35B-A3B-Dflash2@cb9d9b21… with the distilled
+// Apache-2.0 draft SceneWorks/qwen4-35b-a3b-dflash2-domain@8852177e… (192 keys; every other row unchanged).
 // The digest moves with any honest re-record; what it guards is a HAND EDIT of the evidence file,
 // which is why it is pinned here rather than recomputed.
-const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "95cde218e352097d3e314d0f9bb5891a219f9c01b84965c6af4abc56ac591d82";
+const CURRENT_DOWNLOAD_EVIDENCE_SHA256 = "c087274d9758e0ea7f9b987f494eb27cfe3cad76bd6dea38a946f746377c638d";
 const LEGACY_DOWNLOAD_EVIDENCE_SHA256 = "9eda09eeacb9386167ca4a080b4805b9c7dd3cd5134ca037ce342ad434b17e0b";
 const SCAIL2_REFERENCE_DELTA_FLOOR = 1e-6;
 
@@ -4195,9 +4237,12 @@ export async function runCampaign(args, options = {}) {
     if (pin !== inference.sha) {
       fail(`SceneWorks pins inference ${pin} but the checked-out inference HEAD is ${inference.sha}`);
     }
-    const manifest = JSON.parse(stripJsoncComments(await readFile(
-      path.join(sceneworks.root, "config/manifests/builtin.models.jsonc"), "utf8",
-    )));
+    const manifest = projectBuiltinMemoryEvidence(
+      JSON.parse(stripJsoncComments(await readFile(
+        path.join(sceneworks.root, "config/manifests/builtin.models.jsonc"), "utf8",
+      ))),
+      await readBuiltinMemoryEvidence(sceneworks.root),
+    );
     validateManifestAuthorities(profile, manifest);
     const downloadEvidencePath = path.join(sceneworks.root, DOWNLOAD_EVIDENCE_PATH);
     const downloadEvidenceBytes = await readFile(downloadEvidencePath, "utf8");
@@ -5279,7 +5324,10 @@ async function main() {
     });
     const profile = validateProfile(loadProfile(profilePath));
     const pin = await liveInferencePin();
-    const manifest = JSON.parse(stripJsoncComments(await readFile("config/manifests/builtin.models.jsonc", "utf8")));
+    const manifest = projectBuiltinMemoryEvidence(
+      JSON.parse(stripJsoncComments(await readFile("config/manifests/builtin.models.jsonc", "utf8"))),
+      await readBuiltinMemoryEvidence(ROOT),
+    );
     validateManifestAuthorities(profile, manifest);
     const downloadEvidenceBytes = await readFile(DOWNLOAD_EVIDENCE_PATH, "utf8");
     const { artifactExpectedFiles: expected } =

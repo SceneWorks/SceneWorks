@@ -68,6 +68,7 @@ fn synthetic_plan(route: &'static str, assets_gib: f64, headroom_gib: f64) -> Ml
         asset_bytes: gib_to_bytes(assets_gib),
         folded_control_bytes: 0,
         folded_adapter_bytes: 0,
+        request_workspace_bytes: 0,
         activation_headroom_bytes: gib_to_bytes(headroom_gib),
         fixed_reserve_bytes: gib_to_bytes(2.0),
         calibration: MlxCalibrationConfig::Absent,
@@ -83,7 +84,6 @@ fn inputs(width: u32, height: u32, count: u32) -> MlxRequestInputs {
         count,
         mode: "image_generation".to_owned(),
         overlay: None,
-        adapter_count: 0,
         has_reference: false,
         reference_count: 0,
         use_pid: false,
@@ -92,6 +92,7 @@ fn inputs(width: u32, height: u32, count: u32) -> MlxRequestInputs {
         negative_branch: false,
         prefix_kv_cache_eligible: false,
         reference_resources: None,
+        pag_workspace_bytes: 0,
     }
 }
 

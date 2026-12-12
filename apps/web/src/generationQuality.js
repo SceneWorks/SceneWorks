@@ -37,7 +37,7 @@ const STORAGE_KEY = "sceneworks-default-generation-quality";
 
 // Legible Settings labels, keyed by value. Unknown keys fall back to the raw key.
 const LABELS = {
-  [AUTO_GENERATION_QUALITY]: "Auto (best that fits this Mac)",
+  [AUTO_GENERATION_QUALITY]: "Auto (best that fits this machine)",
   bf16: "High fidelity (bf16)",
   q8: "Balanced (Q8)",
   q4: "Fast (Q4)",

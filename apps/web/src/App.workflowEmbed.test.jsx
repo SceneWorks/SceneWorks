@@ -2,7 +2,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeEventSource, response, settle } from "./main.testSupport.jsx";
-import { click } from "./testUtils/dom.js";
+import { click, settle as settleEffects } from "./testUtils/dom.js";
 import { resetStartupTimingForTests } from "./startupTiming.js";
 import { resetAccessTokenForTests } from "./accessToken.js";
 
@@ -212,6 +212,56 @@ describe("App - the one-time embedded-workflow choice (sc-16390)", () => {
     await expect(nextGate).resolves.toBe(true);
   });
 
+  // E4: the Sharing request was answered when Settings opened; Back from Help later returns to
+  // the tab the user moved on to, not to Sharing again.
+  it("returns from Help to the Settings tab chosen after Sharing opened", async () => {
+    await renderApp();
+    await startGeneration();
+    await click(buttonNamed("Go to settings"));
+    await settle();
+    const selectedTab = () => document.querySelector('[aria-label="Settings section"] [role="tab"][aria-selected="true"]')?.textContent.trim();
+    expect(selectedTab()).toBe("Settings");
+
+    await click([...document.querySelectorAll('[aria-label="Settings section"] [role="tab"]')].find((tab) => tab.textContent.trim() === "Device"));
+    await click(document.querySelector(".topbar .topbar-help"));
+    await settle();
+    await click(document.querySelector(".help-back"));
+    await settle();
+    expect(selectedTab()).toBe("Device");
+  });
+
+  // SW-7510: the Sharing request ends with the Settings visit it opened; a later visit by the
+  // sidebar opens on the first tab, in Advanced, and without moving focus to Sharing in Simple.
+  it("opens a later Settings visit as usual after Sharing was shown", async () => {
+    await renderApp();
+    await startGeneration();
+    await click(buttonNamed("Go to settings"));
+    await settle();
+    const selectedTab = () => document.querySelector('[aria-label="Settings section"] [role="tab"][aria-selected="true"]')?.textContent.trim();
+    const navItem = (label) => [...document.querySelectorAll(".nav-item")].find((item) => item.textContent === label);
+    expect(selectedTab()).toBe("Settings");
+
+    await click(navItem("Queue"));
+    await click(navItem("Settings"));
+    await settle();
+    expect(selectedTab()).toBe("Appearance");
+  });
+
+  it("does not move focus to Sharing on a later Simple Settings visit", async () => {
+    await renderApp({ simpleUi: true });
+    await startGeneration();
+    await click(buttonNamed("Go to settings"));
+    await settle();
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Sharing"));
+    const navItem = (label) => [...document.querySelectorAll(".su-nav-item")].find((item) => item.textContent.includes(label));
+
+    await click(navItem("Queue"));
+    await click(navItem("Settings"));
+    await settleEffects({ lazy: true, delayMs: 1 });
+    expect(document.body.textContent).toContain("Include the recipe in generated images");
+    expect(document.activeElement?.textContent).not.toBe("Sharing");
+  });
+
   it("never asks again when the durable decision marker is already present", async () => {
     await renderApp({ workflowEmbedNoticeSeen: true });
     const { gate } = await startGeneration();
@@ -328,6 +378,7 @@ describe("App - the one-time embedded-workflow choice (sc-16390)", () => {
       if(requestError==='unmount'){await act(async()=>surfaceRoot.unmount());unmounted=true;await acknowledgeRecipeChoice(terminalBrowserDom(document.body),[]);await settle();expect(posts()).toHaveLength(0);expect(ctx.importAsset).not.toHaveBeenCalled();expect(ctx.trackEditorScratchOp).not.toHaveBeenCalled();return;}
       const actions=[];expect(await acknowledgeRecipeChoice(terminalBrowserDom(document.body),actions)).toBe(true);await settle();
       expect(modalIsShowing()).toBe(false);expect(posts()).toHaveLength(1);const posted=JSON.parse(posts()[0][1].body);expect(posted).toMatchObject({model:model.id,prompt:expected.prompt,width:768,height:512,seed:173,count:1,projectId:'project-default',mode:'edit_image',referenceAssetIds:[kind==='editor'?'scratch-owned':image.id],advanced:{steps:30,guidanceScale:4,schedulerShift:5}});expect(posted.advanced.mossImageAdvanced?.positive).toBeUndefined();
+      expect(posted.fromImageEditor).toBe(kind === 'editor' ? true : undefined);
       expect(workflowDecisionWrites()).toContainEqual({embedWorkflowInImages:true,workflowEmbedNoticeSeen:true});
       expect(actions).toEqual([expect.objectContaining({action:'click',control:'Include recipe in generated images: Ok, got it'})]);
       expect(await acknowledgeRecipeChoice(terminalBrowserDom(document.body),actions)).toBe(false);expect(posts()).toHaveLength(1);

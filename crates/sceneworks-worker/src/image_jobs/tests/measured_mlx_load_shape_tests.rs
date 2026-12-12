@@ -2,7 +2,6 @@ use super::super::LoadSpec;
 use super::super::WeightsSource;
 use super::apply_measured_mlx_load_shape;
 use super::apply_measured_mlx_load_shape_for_request;
-use crate::Value;
 use gen_core::{
     AdapterKind, AdapterSpec, MemoryContractSurfaceTier, MemoryProviderContract, MemoryStrategy,
     MemoryStrategySupport, OffloadPolicy, Quant, TransformerComponent,
@@ -54,11 +53,12 @@ fn weights_free_contract(
     spec: &LoadSpec,
 ) -> MemoryProviderContract {
     let registry = crate::inference_runtime::media();
-    let fixture = registry
-        .memory_contract_fixture_registrations()
-        .find(|fixture| fixture.provider_id == provider_id)
-        .unwrap_or_else(|| panic!("{provider_id} weights-free contract fixture"));
-    let mut surface = (fixture.surface_specs)()
+    let route = registry
+        .route_record(provider_id)
+        .unwrap_or_else(|| panic!("{provider_id} registered RouteRecord"));
+    let mut surface = route
+        .memory_contract_surface_specs()
+        .unwrap_or_else(|| panic!("{provider_id} surface specs"))
         .into_iter()
         .find(|surface| {
             surface.selector.tier == tier
@@ -75,113 +75,9 @@ fn weights_free_contract(
     surface.spec.adapters = spec.adapters.clone();
     surface.spec.load_shape_declaration_result = spec.load_shape_declaration_result;
 
-    match registry
-        .memory_contract_surface_resolver_registrations()
-        .find(|resolver| resolver.provider_id == provider_id)
-    {
-        Some(resolver) => (resolver.contract)(&surface),
-        None => (fixture.contract)(&surface.spec),
-    }
-    .unwrap_or_else(|error| panic!("{provider_id} weights-free contract: {error}"))
-}
-
-fn rung_four_support(engine_id: &str, spec: &LoadSpec) -> MemoryStrategySupport {
-    crate::inference_runtime::media()
-        .memory_strategy_contract(engine_id, spec)
-        .unwrap()
-        .expect("measured provider registers a memory-strategy contract")
-        .capability(MemoryStrategy::BoundedTransformerResidency)
-        .expect("compatibility contract contains rung 4")
-        .support
-        .clone()
-}
-
-#[test]
-fn worker_lens_specs_reach_only_their_exact_measured_contracts() {
-    let bf16_dir = tempfile::tempdir().unwrap();
-    let bf16 = fixture_spec(bf16_dir.path(), None);
-    let q4_dir = tempfile::tempdir().unwrap();
-    let q4 = fixture_spec(q4_dir.path(), Some(4)).with_quant(Quant::Q4);
-
-    let turbo = apply_measured_mlx_load_shape("lens_turbo", bf16.clone());
-    assert_eq!(
-        turbo.load_shape,
-        gen_core::LoadShape::DeferredMaterialization
-    );
-    // sc-18605 (inference) declared the Lens and Lens-Turbo MLX rung-4 ladders and made them
-    // reachable, so the dense Lens-Turbo rung no longer needs `Sequential` to appear. It is
-    // Implemented at the deferred load shape alone; the Sequential case below still holds and
-    // is kept because it pins the rung's window parameters, not merely its presence.
-    assert_eq!(
-        rung_four_support("lens_turbo", &turbo),
-        MemoryStrategySupport::Implemented,
-        "the Lens-Turbo rung-4 ladder is reachable at the deferred load shape"
-    );
-    let turbo = turbo.with_offload_policy(OffloadPolicy::Sequential);
-    let turbo_contract = crate::inference_runtime::media()
-        .memory_strategy_contract("lens_turbo", &turbo)
-        .unwrap()
-        .expect("Lens-Turbo contract");
-    let turbo_rung = turbo_contract
-        .capability(MemoryStrategy::BoundedTransformerResidency)
-        .expect("Lens-Turbo rung 4");
-    assert_eq!(turbo_rung.support, MemoryStrategySupport::Implemented);
-    assert_eq!(turbo_rung.parameters.transformer_window_sizes, vec![1]);
-    assert_eq!(
-        turbo_rung.parameters.transformer_window_components,
-        vec![TransformerComponent::TextEncoder]
-    );
-
-    let lens = apply_measured_mlx_load_shape("lens", q4.clone());
-    assert_eq!(
-        lens.load_shape,
-        gen_core::LoadShape::DeferredMaterialization
-    );
-    let lens_contract = crate::inference_runtime::media()
-        .memory_strategy_contract("lens", &lens)
-        .unwrap()
-        .expect("Lens contract");
-    let lens_rung = lens_contract
-        .capability(MemoryStrategy::BoundedTransformerResidency)
-        .expect("Lens rung 4");
-    assert_eq!(lens_rung.support, MemoryStrategySupport::Implemented);
-    assert_eq!(lens_rung.parameters.transformer_window_sizes, vec![1]);
-    assert_eq!(
-        lens_rung.parameters.transformer_window_components,
-        vec![TransformerComponent::Both]
-    );
-
-    let adapter = AdapterSpec::new(
-        q4_dir.path().join("adapter.safetensors"),
-        1.0,
-        AdapterKind::Lora,
-    );
-    let unsupported = [
-        ("lens", bf16.clone()),
-        ("lens_turbo", q4),
-        ("lens", bf16.clone().with_quant(Quant::Q8)),
-        ("lens", bf16.clone().with_adapters(vec![adapter])),
-        (
-            "lens",
-            bf16.with_pid(
-                WeightsSource::File(q4_dir.path().join("pid.safetensors")),
-                WeightsSource::Dir(q4_dir.path().join("gemma")),
-            ),
-        ),
-    ];
-    for (engine_id, spec) in unsupported {
-        let shaped = apply_measured_mlx_load_shape(engine_id, spec)
-            .with_offload_policy(OffloadPolicy::Sequential);
-        assert_eq!(
-            shaped.load_shape,
-            gen_core::LoadShape::EagerMaterialization,
-            "unmeasured Lens entry/tier/overlay combinations must remain eager"
-        );
-        assert_eq!(
-            rung_four_support(engine_id, &shaped),
-            MemoryStrategySupport::Missing
-        );
-    }
+    route
+        .weights_free_memory_contract(&surface.spec)
+        .unwrap_or_else(|error| panic!("{provider_id} weights-free contract: {error}"))
 }
 
 #[test]
@@ -253,20 +149,9 @@ fn worker_qwen_specs_reach_the_shared_base_edit_and_lightning_contract() {
 
 #[test]
 fn worker_krea_declarations_reach_the_full_ladder_without_legacy_shaping() {
-    let source = sceneworks_core::builtin_manifests::BUILTIN_MANIFESTS
-        .iter()
-        .find(|(name, _)| *name == "builtin.models.jsonc")
-        .expect("builtin model manifest")
-        .1;
-    let manifest: Value =
-        serde_json::from_str(&sceneworks_core::jsonc::strip_jsonc_comments(source))
-            .expect("builtin model manifest parses");
-    let turbo_manifest = manifest["models"]
-        .as_array()
-        .expect("model rows")
-        .iter()
-        .find(|model| model["id"] == "krea_2_turbo")
-        .and_then(Value::as_object)
+    // The production accessor: the shipped row with its typed memory evidence projected in, which
+    // is the `modelManifestEntry` a Krea job carries (SW-7031).
+    let turbo_manifest = sceneworks_core::builtin_manifests::builtin_model_entry("krea_2_turbo")
         .expect("Krea Turbo row");
     let context = crate::memory_route_registry::MemoryRouteRequestContext {
         mode: crate::memory_route_registry::MemoryRouteMode::TextToImage,

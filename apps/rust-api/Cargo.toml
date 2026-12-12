@@ -30,7 +30,10 @@ sceneworks-image-quality = { path = "../../crates/sceneworks-image-quality" }
 # `/mcp` inside create_app_with_state, behind the same access_control middleware
 # as the /api/v1 routes.
 sceneworks-mcp = { path = "../../crates/sceneworks-mcp" }
-sceneworks-worker = { path = "../../crates/sceneworks-worker" }
+# Embedded desktop/all-in-one worker runtime composition (SW-7065 / LANE-6).
+# Enabled by default for desktop sidecar & existing builds; disabled via `--no-default-features`
+# to build an API-only library/server with zero dependency on `sceneworks-worker` or inference crates.
+sceneworks-worker = { path = "../../crates/sceneworks-worker", optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -38,7 +41,7 @@ subtle = { workspace = true }
 # Catalog result materialization owns a temporary staging directory until publication.
 # Tests reuse the same RAII directory dependency.
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"], default-features = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"], default-features = true }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tracing = { workspace = true }
 # Move deleted LoRA/model artifacts to the OS trash (recoverable) rather than unlinking them.
@@ -47,11 +50,16 @@ tokio-util = { version = "0.7", features = ["io", "rt"] }
 tower-http = { version = "0.6", features = ["compression-br", "compression-gzip", "cors"] }
 tower = { workspace = true, features = ["limit"] }
 uuid = { workspace = true }
+zip = { workspace = true }
 
 # Embed the built apps/web/dist bundle into the binary and serve it with SPA
 # fallback. Off by default (server/test builds need no web build); the desktop
 # release pipeline runs `npm --prefix apps/web run build` then enables this.
 [features]
+# Default desktop/sidecar composition explicitly embeds `sceneworks-worker` (SW-7065 / M7).
+# Build API-only with `--no-default-features` (or `--no-default-features --features embed-web`).
+default = ["worker"]
+worker = ["dep:sceneworks-worker"]
 embed-web = ["dep:rust-embed", "dep:mime_guess"]
 # Opt-in passthrough to sceneworks-worker's candle (Windows/CUDA) backend so the
 # desktop sidecar (this binary) can be built candle-enabled — `--features
@@ -61,17 +69,18 @@ embed-web = ["dep:rust-embed", "dep:mime_guess"]
 # enable candle at runtime — that is the `backend_candle_enabled` setting (sc-5561).
 # See crates/sceneworks-worker/Cargo.toml's `backend-candle` for the providers it
 # pulls. (sc-5559)
-backend-candle = ["sceneworks-worker/backend-candle"]
+backend-candle = ["worker", "sceneworks-worker/backend-candle"]
 # Dedicated manual H3 memory acceptance; ordinary API builds keep proof controls disabled.
 h3-memory-proof = ["backend-candle", "sceneworks-worker/h3-memory-proof"]
 # CPU aesthetic fixture only; no backend activation, and the test is also ignored.
 aesthetic-inference-proof = []
+# Opt-in worker test-support seam for API/worker integration tests (keeps `[dev-dependencies]`
+# free of `sceneworks-worker` so `--no-default-features` has zero graph edge to worker/engines).
+worker-test-support = ["worker", "sceneworks-worker/test-support"]
 # Manual bounded product acceptance only; never enabled by ordinary builds.
-model-inference-proof = ["backend-candle", "sceneworks-worker/model-inference-proof"]
+model-inference-proof = ["backend-candle", "worker-test-support", "sceneworks-worker/model-inference-proof"]
 
 [dev-dependencies]
-# CPU-native dataset/train/save/API/library/generation witness, never a runtime feature.
-sceneworks-worker = { path = "../../crates/sceneworks-worker", features = ["test-support"] }
 sceneworks-core = { path = "../../crates/sceneworks-core", features = ["test-support"] }
 # Advance only a fixture runtime clock at verified job boundaries in cancellation tests.
 tokio = { workspace = true, features = ["test-util"], default-features = true }
@@ -82,6 +91,8 @@ parquet = { workspace = true }
 # Real MCP streamable-HTTP client for the /mcp round-trip test (sc-10233); same
 # pinned version as crates/sceneworks-mcp — client features are additive.
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
+# Captures the request-timing middleware's tracing output in the request-log tests.
+tracing-subscriber = { workspace = true }
 [lints]
 workspace = true
 

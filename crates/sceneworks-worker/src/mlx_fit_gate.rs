@@ -49,10 +49,6 @@ mod video;
 #[cfg_attr(not(native_lane), allow(unused_imports))]
 pub(crate) use video::*;
 
-#[path = "mlx_fit_gate/full_finetune.rs"]
-mod full_finetune;
-pub use full_finetune::*;
-
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -77,7 +73,9 @@ use sceneworks_core::memory_calibration::{
 use serde::Deserialize;
 use serde_json::{Map as JsonObject, Value};
 
+#[cfg(test)]
 use crate::fit_gate::resolve_offload;
+#[cfg(test)]
 pub(crate) use crate::fit_gate::FitDecision;
 use crate::memory_strategy::memory_mode_from_mode_key;
 use crate::model_jobs::ResolvedArtifactProvenance;
@@ -195,6 +193,9 @@ pub(crate) struct MlxRequestPlan {
     /// raw file size with its load-exact typed residency. Dense Wan adapters are folded into base
     /// weights and therefore contribute zero here; packed Wan residuals remain additive.
     folded_adapter_bytes: u64,
+    /// Provider-priced host and device bytes allocated together for one adapter phase, beyond the
+    /// ordinary installed adapter residency already included by the load estimate.
+    request_workspace_bytes: u64,
     activation_headroom_bytes: u64,
     /// The resolution-INDEPENDENT slice of `activation_headroom_bytes` (sc-16195). Always
     /// `<= activation_headroom_bytes`, so the area term below can never go negative.
@@ -204,6 +205,54 @@ pub(crate) struct MlxRequestPlan {
     /// provider strategy later in the cache-aware selector. NotEvaluated preserves every legacy
     /// route; Applied preserves the exact declaration-owned provider contract.
     load_shape_declaration_result: LoadShapeDeclarationResult,
+}
+
+impl MlxRequestPlan {
+    /// Stable tier key (`"q4"` / `"q8"` / `"bf16"`) for minimum-memory lookups (`SW-7419`).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn tier_label(&self) -> &'static str {
+        match self.tier.quant {
+            Some(gen_core::Quant::Q4) => "q4",
+            Some(gen_core::Quant::Q8) => "q8",
+            _ => "bf16",
+        }
+    }
+}
+
+#[cfg(test)]
+impl MlxRequestPlan {
+    pub(crate) fn new_for_test(
+        engine_id: &'static str,
+        model_id: &str,
+        tier: MemoryNumericTier,
+        asset_bytes: u64,
+        activation_headroom_bytes: u64,
+        fixed_reserve_bytes: u64,
+        load_shape_declaration_result: LoadShapeDeclarationResult,
+    ) -> Self {
+        Self {
+            engine_id,
+            model_id: model_id.to_owned(),
+            tier,
+            asset_bytes,
+            folded_control_bytes: 0,
+            folded_adapter_bytes: 0,
+            request_workspace_bytes: 0,
+            activation_headroom_bytes,
+            fixed_reserve_bytes,
+            calibration: MlxCalibrationConfig::Absent,
+            load_shape_declaration_result,
+        }
+    }
+
+    pub(crate) fn test_engine_id(&self) -> &'static str {
+        self.engine_id
+    }
+
+    pub(crate) fn with_extra_asset_bytes_for_test(mut self, extra_bytes: u64) -> Self {
+        self.asset_bytes = self.asset_bytes.saturating_add(extra_bytes);
+        self
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -367,7 +416,6 @@ pub(crate) struct MlxRequestInputs {
     pub native_batch: u32,
     pub mode: String,
     pub overlay: Option<String>,
-    pub adapter_count: usize,
     pub has_reference: bool,
     pub reference_count: u32,
     /// Actual owned reference geometry/tokens, never a client numeric memory hint. The selected
@@ -389,14 +437,38 @@ pub(crate) struct MlxRequestInputs {
     /// references and re-resolved CFG, under the same block) and on every lane that never reaches
     /// a cache provider.
     pub prefix_kv_cache_eligible: bool,
+    /// Conservative workspace demand for active Perturbed-Attention Guidance (`0` when PAG is
+    /// omitted, `scale == 0.0`, or the active `[start, stop]` window intercepts zero steps).
+    pub pag_workspace_bytes: u64,
 }
 
 /// A live pricing context, not a cached request cost: every tier probe binds its actual spec.
 #[derive(Clone, Copy)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-struct ReferencePricing<'a> {
+pub(crate) struct ReferencePricing<'a> {
     spec: &'a LoadSpec,
     registry: &'a gen_core::ProviderRegistry,
+    ideogram46: Option<&'a crate::memory_strategy::ideogram46::Demand>,
+}
+
+/// One structurally admissible `FeatureClass::Equivalent` MLX rung alternative priced by the
+/// ladder for this exact request (`E1`/`MEM-4`/`OPT-6`).
+#[derive(Clone, Debug)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) struct MlxAdmissibleRungCandidate {
+    pub selection: MemorySelection,
+    pub memory: GenerationMemory,
+    pub predicted_peak_bytes: u64,
+    /// Exact allowance-charged demand (`raw + policy allowance`) graded by the shared selector for
+    /// this candidate, carried into `AdmissionPipeline` so Plan/Run admission preserves the
+    /// selector's uncertainty headroom.
+    pub admitted_peak_bytes: u64,
+    pub optimization_authority: MemoryOptimizationAuthority,
+    pub calibration_abi: u32,
+    pub calibration_fingerprint: String,
+    pub evidence_revision: String,
+    pub process_limit_bytes: Option<u64>,
+    pub reserved_headroom_bytes: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -404,6 +476,10 @@ struct ReferencePricing<'a> {
 pub(crate) struct MlxRequestEvaluation {
     pub memory: GenerationMemory,
     pub context: MemoryRunContext,
+    /// Exact allowance-charged demand (`raw + policy allowance`) graded by the shared selector for
+    /// the primary selected candidate, carried into `AdmissionPipeline` so Plan/Run admission
+    /// preserves the selector's uncertainty headroom.
+    pub admitted_peak_bytes: u64,
     /// Typed semantic-decode admissions and refusals considered for this exact request. Kept
     /// separate from memory evidence so no quality receipt can be mistaken for a measurement.
     pub decode_quality_decisions: Vec<DecodeQualityRequestDecision>,
@@ -414,6 +490,11 @@ pub(crate) struct MlxRequestEvaluation {
     /// every provider that prices none. A `Cached` plan is already written onto [`Self::memory`]
     /// and counted in `context.predicted_peak_bytes`.
     pub prefix_kv_cache: Option<crate::execution_planner::PrefixKvCachePlan>,
+    /// Additional structurally admissible `FeatureClass::Equivalent` rungs priced by the MLX
+    /// ladder for this exact request (excluding the primary `context.selection`). Consumed by the
+    /// shared `AdmissionPipeline` for fresh-generation `Run` tightening reselection and `OPT-6`
+    /// exact-replay rung locking, and synchronized verbatim into `memory`/`context` when admitted.
+    pub equivalent_candidates: Vec<MlxAdmissibleRungCandidate>,
 }
 
 /// Live hidden-width (3072) activation buffers of ONE FLUX3 `Block::forward` (pinned BFL
@@ -509,7 +590,7 @@ pub(crate) enum ImageFloorActivationTerm {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-enum MlxAdmissionPhase {
+pub(crate) enum MlxAdmissionPhase {
     TierProbe,
     Generation,
 }
@@ -525,27 +606,8 @@ pub(crate) enum MlxRequestAdmission {
 /// A family's flat 1024² allowance, together with how much of it is fixed OS/app reserve rather than
 /// this request's area-dependent activation transient.
 ///
-/// The two constants that fill this slot are NOT the same kind of quantity, and conflating them is a
-/// live correctness bug rather than a naming wart:
-///
-/// * [`HEADROOM_GB`] (18) is a measured transient PLUS an OS/app reserve — sc-10863 built it as
-///   14.04 + ~4.
-/// * [`LENS_DENSE_HEADROOM_GB`] (29.88) is a measured transient ALONE — sc-11924 took it straight
-///   from `peak − resident` on lens-turbo bf16, and the weight half of that family's error is
-///   corrected separately via `materialized_expansion` in [`spec_component_bytes`]. There is no
-///   reserve inside it to hold out.
-///
-/// sc-16195's split therefore cannot be applied blindly. Subtracting a 2 GiB fixed reserve from the
-/// lens-dense allowance would take those 2 GiB out of its AREA term — `27.88·MP` becomes
-/// `2 + 25.88·MP` — which is strictly LESS conservative above 1024², growing as `2·(MP−1)`: about
-/// 2.5 GiB at 1152×2048 and 6 GiB at 2048², on a path that sc-11924 already records as
-/// under-predicting. That is the opposite of what this story was for.
-///
-/// Carrying `os_reserve_gb` alongside the load-time total lets the request planner recover a bare
-/// activation fallback without guessing: generic yields 18 − 4 = 14 GiB, while Lens dense yields
-/// 29.88 − 0 = 29.88 GiB. The request estimator then adds the remaining 2 GiB OS/app reserve as a
-/// separate fixed term. Thus Lens dense becomes `2 + 29.88·MP`, never the unsafe
-/// `2 + 27.88·MP` split that would take part of its measured activation out of the area term.
+/// The generic allowance ([`HEADROOM_GB`]) combines the measured transient with a fixed OS/app
+/// reserve. Keeping that reserve separate lets request admission scale only the transient with area.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct HeadroomAllowance {
     /// Total GiB the load-time gate adds on top of summed component weights.

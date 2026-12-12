@@ -36,11 +36,12 @@ export const WORKFLOW_SHARE_DOC_URL = `${PRODUCER_URL}/blob/main/docs/workflow-s
 // sharing — so it is a declared list rather than a sentence, and
 // `the_settings_copy_names_exactly_the_path_exempt_prose_fields` in
 // `crates/sceneworks-core/tests/workflow_share_doc.rs` pins the left column against the
-// `prose-fields` table of docs/workflow-share-envelope.md, in both directions. A seventh prose
+// `prose-fields` table of docs/workflow-share-envelope.md, in both directions. A new prose
 // field added to the sanitizer fails this file, not just the doc.
 export const EMBEDDED_PROSE_FIELDS = Object.freeze([
   ["prompt", "the prompt"],
   ["negativePrompt", "the negative prompt"],
+  ["advanced.nag.negativePrompt", "the separate negative prompt for Normalized Attention Guidance"],
   ["advanced.stylePrompt", "the style prompt"],
   ["advanced.appearancePrompt", "the prompt before appearance recipes"],
   ["advanced.appearancePromptBatch[]", "the batch prompts before appearance recipes"],
@@ -115,12 +116,15 @@ const L_INPUTS =
 // The video lane (sc-15956). Its knobs are the same CLASS as the image ones — what to make,
 // never what this machine can afford — so several of them share the labels above.
 const L_CLIP = "the clip length, frame rate and quality preset a video run asked for";
-const L_MOTION = "the camera-motion preset, and which timeline action produced a clip";
+const L_MOTION = "which timeline action produced a clip";
 const L_VIDEO_ENGINE =
   "which video pipeline, transformer, checkpoint and VAE decoder variants, and fast-step recipe a video run used";
 const L_VIDEO_TIMING =
   "whether LTX predicted the clip duration, its requested bounds and the temporal-refinement count";
 const L_TEXT_ENCODER = "which text encoder read the prompt";
+// SW-6059: RefMods travel by the content hash of their file, never by their local id.
+const L_REF_MODS =
+  "the MiniMax-H3 RefMod settings — each RefMod's strength, copies, A/B axis side and frame curve, its file's content hash (never its name or id), and the retention, axis values, scramble seed and step curve";
 const L_OMITTED = "a note naming any list that was too long to record";
 
 // Every field the envelope can carry, and what the copy says about it. Keys prefixed `advanced.`
@@ -164,6 +168,7 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["loras[].repo", L_LORAS],
   ["loras[].hash", L_LORAS],
   ["advanced", L_SETTINGS],
+  ["advanced.lowResStart", L_SETTINGS],
   ["advanced.mossImage", L_SETTINGS],
   ["advanced.mossImageAdvanced", L_SETTINGS],
   ["advanced.mossImageSampleIndex", L_SETTINGS],
@@ -176,6 +181,13 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["advanced.schedulerShift", L_SETTINGS],
   ["advanced.cfgInterval", L_SETTINGS],
   ["advanced.captionOverflow", L_SETTINGS],
+  ["advanced.h3ImageSampler", L_SETTINGS],
+  ["advanced.pag", L_SETTINGS],
+  ["advanced.pagExecutionReport", L_SETTINGS],
+  ["advanced.nag", L_SETTINGS],
+  ["advanced.nagExecutionReport", L_SETTINGS],
+  ["advanced.stepCache", L_SETTINGS],
+  ["advanced.stepCacheExecutionReport", L_SETTINGS],
   ["advanced.steps", L_SETTINGS],
   ["advanced.guidanceScale", L_SETTINGS],
   ["advanced.guidanceMethod", L_SETTINGS],
@@ -188,6 +200,9 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["advanced.textStyleGain", L_SETTINGS],
   ["advanced.imageGuidanceScale", L_SETTINGS],
   ["advanced.enhancePrompt", L_PASSES],
+  ["advanced.enhanceMaxTokens", L_SETTINGS],
+  ["advanced.enhanceTemperature", L_SETTINGS],
+  ["advanced.ideogram46", L_SETTINGS],
   // sc-24113. Grouped with the PASSES rather than the settings: like the PiD decoder beside it, it
   // selects what comes out of the decode — the model's alpha channel kept rather than composited
   // over white — not a sampling parameter.
@@ -201,6 +216,7 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["advanced.angleSet", L_ANGLE],
   ["advanced.poses", L_POSES],
   ["advanced.phases", L_PHASES],
+  ["advanced.chainedDenoisePasses", L_PHASES],
   ["advanced.flux3_layout", L_LAYOUT],
   ["advanced.flux3_reference_ids", L_LAYOUT],
   ["inputs[].kind", L_INPUTS],
@@ -209,10 +225,7 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["durationSeconds", L_CLIP],
   ["fps", L_CLIP],
   ["quality", L_CLIP],
-  ["advanced.motion", L_MOTION],
   ["advanced.timelineAction", L_MOTION],
-  ["advanced.ltxPipeline", L_VIDEO_ENGINE],
-  ["advanced.distilledVariant", L_VIDEO_ENGINE],
   ["advanced.transformerVariant", L_VIDEO_ENGINE],
   ["advanced.vaeDecoder", L_VIDEO_ENGINE],
   ["advanced.autoDuration", L_VIDEO_TIMING],
@@ -222,11 +235,16 @@ export const WORKFLOW_FIELDS_IN_FILE = Object.freeze([
   ["advanced.textEncoderModel", L_TEXT_ENCODER],
   ["advanced.lightning", L_VIDEO_ENGINE],
   ["advanced.veda", L_SETTINGS],
-  ["advanced.videoCfgGuidanceScale", L_SETTINGS],
-  ["advanced.videoStgGuidanceScale", L_SETTINGS],
-  ["advanced.videoRescaleScale", L_SETTINGS],
   ["advanced.videoConditioningStrength", L_SETTINGS],
   ["advanced.bridgeRightVideoConditioningStrength", L_SETTINGS],
+  // SW-6060: the MiniMax-H3 continuation guide.
+  ["advanced.motionAnchorFrames", L_SETTINGS],
+  ["advanced.trimOverlap", L_SETTINGS],
+  ["refMods[].artifactSha256", L_REF_MODS],
+  ["refMods[].latentSha256", L_REF_MODS],
+  ["refMods[].strength", L_REF_MODS],
+  ["refMods[].options", L_REF_MODS],
+  ["refModComposition", L_REF_MODS],
   ["omitted", L_OMITTED],
 ]);
 
@@ -279,7 +297,9 @@ export const WORKFLOW_FIELDS_NOT_IN_FILE = Object.freeze([
   ["advanced.mlxQuantizeExplicit", N_BUDGET],
   ["advanced.convRot", N_BUDGET],
   ["advanced.flashAttn", N_BUDGET],
+  ["advanced.lossyAttention", N_BUDGET],
   ["advanced.keypointCollectionId", N_LOCAL],
+  ["advanced.imageReference", "reference image names and local file paths"],
   ["advanced.controlImage", N_LOCAL],
   ["advanced.controlWeights", N_LOCAL],
   ["advanced.recipePresetId", N_LOCAL],
@@ -289,8 +309,6 @@ export const WORKFLOW_FIELDS_NOT_IN_FILE = Object.freeze([
   ["advanced.selectedPersonTrack", N_PERSON],
   ["advanced.replacementModeLabel", N_PERSON],
   ["advanced.timelineContext", N_TIMELINE],
-  ["advanced.precision", N_BUDGET],
-  ["advanced.quantization", N_BUDGET],
   ["advanced.durationHint", N_ADVICE],
 ]);
 

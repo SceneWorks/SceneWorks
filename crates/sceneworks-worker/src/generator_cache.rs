@@ -40,6 +40,16 @@ struct CachedGenerator {
     provider_resident_bytes: u64,
 }
 
+impl CachedGenerator {
+    fn observed_residency_bytes(&self) -> u64 {
+        observed_cached_residency_bytes(
+            self.provider_resident_bytes,
+            self.reclaimable_weight_bytes,
+            self.generator.retained_weight_bytes(),
+        )
+    }
+}
+
 #[cfg(any(native_lane, test))]
 type GeneratorCache = CacheThread<LoadIdentity, CachedGenerator>;
 type GeneratorJob = CacheJob<LoadIdentity, CachedGenerator>;
@@ -56,19 +66,24 @@ const GENERATOR_EVICT_BEFORE_LOAD: bool = false;
 
 #[cfg(all(target_os = "macos", not(test)))]
 fn capture_backend_committed_bytes() -> WorkerResult<u64> {
-    mlx_rs::memory::clear_cache();
-    Ok(mlx_rs::memory::get_active_memory() as u64)
+    if crate::owner_device_cleanup_allowed() {
+        crate::inference_runtime::mlx::clear_cache();
+    }
+    Ok(crate::inference_runtime::mlx::active_memory_bytes())
 }
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
 fn capture_backend_committed_bytes() -> WorkerResult<u64> {
-    runtime_cuda::media::candle_core::cuda::cudarc::driver::result::mem_get_info()
-        .map(|(free, total)| (total as u64).saturating_sub(free as u64))
-        .map_err(|error| {
-            crate::WorkerError::Engine(format!(
-                "CUDA VRAM snapshot around generator load failed: {error}"
-            ))
-        })
+    candle_memory_snapshot().map(|(free, total)| total.saturating_sub(free))
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
+fn candle_memory_snapshot() -> WorkerResult<(u64, u64)> {
+    crate::admission::budget::probe_cuda_driver_mem_get_info().map_err(|error| {
+        crate::WorkerError::Engine(format!(
+            "CUDA VRAM snapshot around generator load failed: {error}"
+        ))
+    })
 }
 
 // Unit seams inject backend-neutral generators and deliberately create no Metal/CUDA context. Keep
@@ -84,6 +99,10 @@ fn capture_backend_committed_bytes() -> WorkerResult<u64> {
     Ok(0)
 }
 
+fn adapter_reconfiguration_budget(engine_id: &str) -> WorkerResult<gen_core::MemoryBudget> {
+    crate::admission::budget::probe_adapter_reconfiguration_budget(engine_id)
+}
+
 static GENERATOR_WORKER: OnceLock<mpsc::Sender<GeneratorJob>> = OnceLock::new();
 
 /// A CUDA primary-context lease held for the span of one cold load.
@@ -96,30 +115,18 @@ static GENERATOR_WORKER: OnceLock<mpsc::Sender<GeneratorJob>> = OnceLock::new();
 /// refcounted, and dropping the last reference destroys it out from under the thread that still has
 /// it current (a later `mem_get_info` then fails with `CUDA_ERROR_CONTEXT_IS_DESTROYED`).
 ///
-/// Holding it only for the load keeps eviction reclaim intact — the generator's own reference is the
-/// last one, so dropping the cached generator still tears the context down.
+/// Holding it only for the load keeps eviction reclaim intact. If graph caches retain other context
+/// references, the shared post-eviction cleanup synchronizes frees and trims unused pool pages.
 ///
 /// Device 0 is this worker's GPU: the `auto` supervisor spawns each per-GPU child with
 /// `CUDA_VISIBLE_DEVICES=<its gpu id>`, which is the same assumption
 /// `runtime_cuda::media::default_device()` makes when the load builds its device.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
-type BackendLoadContext =
-    std::sync::Arc<runtime_cuda::media::candle_core::cuda::cudarc::driver::CudaContext>;
+type BackendLoadContext = crate::inference_runtime::cuda::CudaPrimaryContextLease;
 
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle", not(test)))]
 fn bind_backend_load_context() -> WorkerResult<BackendLoadContext> {
-    let context = runtime_cuda::media::candle_core::cuda::cudarc::driver::CudaContext::new(0)
-        .map_err(|error| {
-            crate::WorkerError::Engine(format!(
-                "CUDA context for the generator load failed: {error}"
-            ))
-        })?;
-    context.bind_to_thread().map_err(|error| {
-        crate::WorkerError::Engine(format!(
-            "binding the CUDA context to the generator cache thread failed: {error}"
-        ))
-    })?;
-    Ok(context)
+    crate::inference_runtime::cuda::bind_cuda_primary_context()
 }
 
 // The MLX, non-candle, and unit-seam builds take no lease: Metal needs no per-thread context and
@@ -140,6 +147,19 @@ const fn provider_resident_delta(
     post_load_committed_bytes.saturating_sub(pre_load_committed_bytes)
 }
 
+/// Conservative observed resident bytes for a generator owned by `generator_cache` (`LANE-3`):
+/// takes the maximum of the measured cold-load device delta, any route-bound reclaimable weight
+/// floor, and the provider's own retained-weight census.
+fn observed_cached_residency_bytes(
+    provider_resident_bytes: u64,
+    reclaimable_weight_bytes: u64,
+    retained_weight_bytes: Option<u64>,
+) -> u64 {
+    provider_resident_bytes
+        .max(reclaimable_weight_bytes)
+        .max(retained_weight_bytes.unwrap_or(0))
+}
+
 /// Constructed only after imported plan authority and the actual prepared source seals agree.
 #[derive(Clone, Debug)]
 pub(crate) struct PreparedH3CacheContext {
@@ -152,20 +172,39 @@ pub(crate) struct PreparedH3CacheContext {
 pub(crate) struct GeneratorRequestLoad {
     spec: LoadSpec,
     prepared_h3: Option<PreparedH3CacheContext>,
+    #[cfg(target_os = "macos")]
+    pub(crate) scail2_fit: Option<std::sync::Arc<crate::video_admission::Scail2PluralFit>>,
+    #[cfg(target_os = "macos")]
+    pub(crate) minimum: Option<crate::admission::ComputedMinimum>,
+}
+
+impl GeneratorRequestLoad {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn with_minimum(
+        mut self,
+        minimum: Option<crate::admission::ComputedMinimum>,
+    ) -> Self {
+        self.minimum = minimum;
+        self
+    }
 }
 
 impl From<LoadSpec> for GeneratorRequestLoad {
     fn from(spec: LoadSpec) -> Self {
-        Self {
-            spec,
-            prepared_h3: None,
-        }
+        (spec, None).into()
     }
 }
 
 impl From<(LoadSpec, Option<PreparedH3CacheContext>)> for GeneratorRequestLoad {
     fn from((spec, prepared_h3): (LoadSpec, Option<PreparedH3CacheContext>)) -> Self {
-        Self { spec, prepared_h3 }
+        Self {
+            spec,
+            prepared_h3,
+            #[cfg(target_os = "macos")]
+            scail2_fit: None,
+            #[cfg(target_os = "macos")]
+            minimum: None,
+        }
     }
 }
 
@@ -207,6 +246,10 @@ pub(crate) struct LoadIdentity {
     /// Candle SDXL retains its cold-load Sequential policy as a staging floor. A later Resident
     /// request cannot undo it, so switching residency must reload to execute the admitted shape.
     sdxl_cuda_offload_policy: Option<OffloadPolicy>,
+    /// StarVector (`SW-7428` / `OPT-1`) applies `spec.offload_policy` (`Resident` vs `Sequential`)
+    /// at decoder load time without warm policy rematerialization, so switching residency must
+    /// reload rather than collide on the warm cache entry.
+    starvector_offload_policy: Option<OffloadPolicy>,
 }
 
 /// Request-scoped residency and materialization intent, split from [`LoadIdentity`] so changing a
@@ -321,6 +364,7 @@ impl LoadIdentity {
             imported_h3,
             released_resident,
             sdxl_cuda_offload_policy,
+            starvector_offload_policy,
         } = self;
         let mut changed = Vec::new();
         macro_rules! field {
@@ -350,7 +394,25 @@ impl LoadIdentity {
         field!(imported_h3);
         field!(released_resident);
         field!(sdxl_cuda_offload_policy);
+        field!(starvector_offload_policy);
         changed
+    }
+
+    /// Adapter composition can change without changing immutable model ownership. Keep every
+    /// base source identity intact; only adapter-only prepared receipts may be disregarded.
+    fn same_base_as(&self, other: &Self) -> bool {
+        let base = |identity: &Self| {
+            let mut result = identity.clone();
+            result.prepared_files.retain(|pin| {
+                !identity
+                    .adapters
+                    .iter()
+                    .any(|adapter| adapter.path == pin.loader_path())
+            });
+            result.adapters.clear();
+            result
+        };
+        base(self) == base(other)
     }
 
     /// The named components (`LoadSpec::components` ids, e.g. Iris's `text_encoder`) this identity
@@ -482,6 +544,8 @@ impl LoadIdentity {
                 && spec.offload_policy == OffloadPolicy::Resident,
             sdxl_cuda_offload_policy: (candle && engine_id == "sdxl")
                 .then_some(spec.offload_policy),
+            starvector_offload_policy: matches!(engine_id, "starvector_1b" | "starvector_8b")
+                .then_some(spec.offload_policy),
         })
     }
 }
@@ -599,10 +663,11 @@ impl GeneratorCacheHandle {
             evict_transform: true,
         }
     }
-    #[cfg(all(test, native_lane))]
+
+    #[cfg(test)]
     pub(crate) fn isolated() -> (Self, thread::JoinHandle<()>) {
         let (worker, rx) = mpsc::channel();
-        let join = thread::spawn(move || run_generator_cache_worker(rx, None));
+        let join = thread::spawn(move || run_generator_cache_worker_with_residency(rx, None, None));
         (
             Self {
                 worker,
@@ -610,6 +675,11 @@ impl GeneratorCacheHandle {
             },
             join,
         )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn evict(&self) -> impl std::future::Future<Output = WorkerResult<bool>> + '_ {
+        evict_cached_generator_on(&self.worker)
     }
 }
 
@@ -620,7 +690,14 @@ fn generator_worker() -> &'static mpsc::Sender<GeneratorJob> {
         thread::Builder::new()
             .name("sceneworks-mlx-generator-cache".to_owned())
             .spawn(move || {
-                run_generator_cache_worker(rx, idle_timeout);
+                run_generator_cache_worker_with_residency(
+                    rx,
+                    idle_timeout,
+                    Some(cache_thread::ResidencyObserver::new(
+                        CachedGenerator::observed_residency_bytes,
+                        crate::admission::budget::record_cached_generator_residency_bytes,
+                    )),
+                );
             })
             .expect("start MLX generator cache worker");
         tx
@@ -629,21 +706,35 @@ fn generator_worker() -> &'static mpsc::Sender<GeneratorJob> {
 
 /// Thin wrapper over the generic [`cache_thread::run_cache_worker`]: no evict-before-load
 /// ([`GENERATOR_EVICT_BEFORE_LOAD`]) and the generator-specific idle-eviction log.
+/// Used by isolated tests that should not mutate the process-wide cached-residency global.
+#[cfg(test)]
 fn run_generator_cache_worker(rx: mpsc::Receiver<GeneratorJob>, idle_timeout: Option<Duration>) {
-    cache_thread::run_cache_worker(
-        rx,
-        idle_timeout,
-        GENERATOR_EVICT_BEFORE_LOAD,
-        |key: &LoadIdentity, idle_seconds| {
-            // Documented event (docs/observability.md): expected idle-timeout eviction, so info
-            // level with the engine + idle window.
-            tracing::info!(
-                event = "generator_cache_idle_evicted",
-                engine = %key.engine_id,
-                idleSeconds = idle_seconds,
-            );
-        },
-    );
+    run_generator_cache_worker_with_residency(rx, idle_timeout, None);
+}
+
+fn run_generator_cache_worker_with_residency(
+    rx: mpsc::Receiver<GeneratorJob>,
+    idle_timeout: Option<Duration>,
+    residency_observer: Option<cache_thread::ResidencyObserver<CachedGenerator>>,
+) {
+    crate::generator_panic::on_generator_owner(|| {
+        cache_thread::run_cache_worker_with_panic_policy_and_residency(
+            rx,
+            idle_timeout,
+            GENERATOR_EVICT_BEFORE_LOAD,
+            cfg!(target_os = "macos"),
+            residency_observer,
+            |key: &LoadIdentity, idle_seconds| {
+                // Documented event (docs/observability.md): expected idle-timeout eviction, so info
+                // level with the engine + idle window.
+                tracing::info!(
+                    event = "generator_cache_idle_evicted",
+                    engine = %key.engine_id,
+                    idleSeconds = idle_seconds,
+                );
+            },
+        )
+    });
 }
 
 /// Documented event (docs/observability.md): why a request cold-loads instead of reusing the
@@ -686,8 +777,11 @@ fn generator_cache_idle_timeout(raw: Option<&str>) -> Option<Duration> {
 ///   8 GB Mac's ceiling is ~5.3 GB, so a 6–7 GB user cap crashed the worker). See
 ///   [`clamp_wired_limit`].
 ///
-/// We deliberately leave `set_cache_limit` at its default: forcing it low causes reallocation storms
-/// between steps (the fork's own doc warns about this).
+/// On the derived default path (`bytes == 0`), we also apply a bounded `set_cache_limit`
+/// (SW-7426 / E12) so MLX returns multi-GiB freed buffers promptly to macOS while retaining a
+/// hot step-to-step working cache (unlike `set_cache_limit(0)`, which causes reallocation storms).
+/// A user-configured Settings ceiling overrides both the memory limit and the cache limit, and
+/// `set_wired_limit` stays untouched on the derived path (#1947).
 ///
 /// The MLX limit is **process-global**, so calling this once at worker startup (before any model
 /// load) covers generations, upscales, AND LoRA training — even though training takes a separate
@@ -709,6 +803,11 @@ static APPLIED_GPU_MEMORY_LIMIT: std::sync::atomic::AtomicU64 =
 /// `0` = nothing applied (no user ceiling AND no memory probe signal, so MLX keeps its own default).
 #[cfg(all(target_os = "macos", not(test)))]
 static EFFECTIVE_GPU_MEMORY_LIMIT: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// The cache limit (bytes) actually handed to `set_cache_limit` (`0` = nothing applied).
+#[cfg(all(target_os = "macos", not(test)))]
+static EFFECTIVE_GPU_CACHE_LIMIT: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
 /// Clamp a requested wired-residency cap (bytes) to the device's wired ceiling (sc-12178).
@@ -757,14 +856,71 @@ pub(crate) fn clamp_wired_limit(requested: usize, device_ceiling: usize) -> usiz
 /// machine. `total <= reserve` likewise yields `0`: a machine smaller than the OS reserve has no
 /// sensible ceiling to derive, and a nonsense-small limit would thrash rather than protect.
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn resolve_gpu_memory_limit(requested: u64, total_unified_bytes: Option<u64>) -> u64 {
+const DERIVED_MLX_CACHE_LIMIT_MIN_BYTES: u64 = 256 * 1024 * 1024;
+#[cfg(any(target_os = "macos", test))]
+const DERIVED_MLX_CACHE_LIMIT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Resolved MLX runtime limits (SW-7426 / E12): soft memory limit, freed-buffer cache limit, and
+/// whether to apply a clamped wired-residency limit.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ResolvedGpuMemoryLimits {
+    pub memory_limit_bytes: u64,
+    pub cache_limit_bytes: u64,
+    pub apply_wired_limit: bool,
+}
+
+/// Resolve both the MLX memory limit and freed-buffer cache limit (SW-7426 / E12).
+///
+/// - When `requested == 0` (derived default): `memory_limit_bytes` is unified memory less the
+///   SW-F352 OS reserve (`fit_gate::unified_available_bytes`), `cache_limit_bytes` is bounded to
+///   `memory_limit / 8` clamped to `[256 MiB, 2 GiB]` so freed buffers return to macOS without
+///   reallocation storms, and `apply_wired_limit` is `false` (#1947).
+/// - When `requested > 0` (user Settings ceiling): `requested` overrides both `memory_limit_bytes`
+///   and `cache_limit_bytes`, and `apply_wired_limit` is `true` (clamped to device ceiling).
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn resolve_gpu_memory_limits(
+    requested: u64,
+    total_unified_bytes: Option<u64>,
+) -> ResolvedGpuMemoryLimits {
     if requested > 0 {
-        return requested;
+        return ResolvedGpuMemoryLimits {
+            memory_limit_bytes: requested,
+            cache_limit_bytes: requested,
+            apply_wired_limit: true,
+        };
     }
     let Some(total) = total_unified_bytes else {
-        return 0;
+        return ResolvedGpuMemoryLimits {
+            memory_limit_bytes: 0,
+            cache_limit_bytes: 0,
+            apply_wired_limit: false,
+        };
     };
-    crate::fit_gate::unified_available_bytes(total)
+    let memory_limit_bytes = crate::fit_gate::unified_available_bytes(total);
+    if memory_limit_bytes == 0 {
+        return ResolvedGpuMemoryLimits {
+            memory_limit_bytes: 0,
+            cache_limit_bytes: 0,
+            apply_wired_limit: false,
+        };
+    }
+    let cache_limit_bytes = (memory_limit_bytes / 8)
+        .clamp(
+            DERIVED_MLX_CACHE_LIMIT_MIN_BYTES,
+            DERIVED_MLX_CACHE_LIMIT_MAX_BYTES,
+        )
+        .min(memory_limit_bytes);
+    ResolvedGpuMemoryLimits {
+        memory_limit_bytes,
+        cache_limit_bytes,
+        apply_wired_limit: false,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn resolve_gpu_memory_limit(requested: u64, total_unified_bytes: Option<u64>) -> u64 {
+    resolve_gpu_memory_limits(requested, total_unified_bytes).memory_limit_bytes
 }
 
 /// The device's wired-residency ceiling in bytes (`recommendedMaxWorkingSetSize`), derived once.
@@ -779,7 +935,7 @@ pub(crate) fn resolve_gpu_memory_limit(requested: u64, total_unified_bytes: Opti
 #[cfg(target_os = "macos")]
 pub(crate) fn device_wired_ceiling_bytes() -> usize {
     static CEILING: OnceLock<usize> = OnceLock::new();
-    *CEILING.get_or_init(|| mlx_rs::memory::get_memory_limit() / 3 * 2)
+    *CEILING.get_or_init(|| crate::inference_runtime::mlx::memory_limit_bytes() / 3 * 2)
 }
 
 #[cfg(all(target_os = "macos", not(test)))]
@@ -788,38 +944,47 @@ fn set_gpu_memory_limit_inner(requested: u64) {
     // Capture the device wired ceiling BEFORE mutating the memory limit — the derivation reads MLX's
     // default `get_memory_limit`, which is only the hardware default until the first `set_memory_limit`.
     let wired_ceiling = device_wired_ceiling_bytes();
-    let effective = resolve_gpu_memory_limit(
+    let resolved = resolve_gpu_memory_limits(
         requested,
-        crate::mlx_fit_gate::probe_total_unified_memory_bytes(),
+        crate::admission::budget::raw_unified_memory_bytes(),
     );
     APPLIED_GPU_MEMORY_LIMIT.store(requested, Ordering::SeqCst);
-    if effective == 0 {
+    if resolved.memory_limit_bytes == 0 {
         // No user ceiling and no probe signal: leave MLX on its own default budget, byte-identical
         // to the pre-#1932 behavior. Nothing to report to the telemetry readout either.
         EFFECTIVE_GPU_MEMORY_LIMIT.store(0, Ordering::SeqCst);
+        EFFECTIVE_GPU_CACHE_LIMIT.store(0, Ordering::SeqCst);
         return;
     }
-    let limit = effective as usize;
-    let previous_limit = mlx_rs::memory::set_memory_limit(limit);
+    let limit = resolved.memory_limit_bytes as usize;
+    let cache_limit = resolved.cache_limit_bytes as usize;
+    let previous_limit = crate::inference_runtime::mlx::set_memory_limit_bytes(limit);
+    let previous_cache_limit = crate::inference_runtime::mlx::set_cache_limit_bytes(cache_limit);
     // The wired cap is only touched for a ceiling the USER configured. `set_wired_limit` raises the
     // amount MLX PINS (macOS cannot reclaim pinned pages), so applying one off the derived default
     // would push the small Mac in #1932 the wrong way — the point there is to let the OS reclaim.
     // Clamped so `set_wired_limit` can never throw and `exit(-1)` the worker (sc-12178, GitHub #1544).
     // `0` in both log fields means "left untouched", which is exactly what MLX reads `0` as too.
-    let (wired_limit, previous_wired) = if requested > 0 {
+    let (wired_limit, previous_wired) = if resolved.apply_wired_limit {
         let wired_limit = clamp_wired_limit(limit, wired_ceiling);
-        (wired_limit, mlx_rs::memory::set_wired_limit(wired_limit))
+        (
+            wired_limit,
+            crate::inference_runtime::mlx::set_wired_limit_bytes(wired_limit),
+        )
     } else {
         (0, 0)
     };
-    EFFECTIVE_GPU_MEMORY_LIMIT.store(effective, Ordering::SeqCst);
+    EFFECTIVE_GPU_MEMORY_LIMIT.store(resolved.memory_limit_bytes, Ordering::SeqCst);
+    EFFECTIVE_GPU_CACHE_LIMIT.store(resolved.cache_limit_bytes, Ordering::SeqCst);
     tracing::info!(
         event = "gpu_memory_limit_applied",
         requestedBytes = requested,
         limitBytes = limit,
+        cacheLimitBytes = cache_limit,
         wiredLimitBytes = wired_limit,
         deviceWiredCeilingBytes = wired_ceiling,
         previousLimitBytes = previous_limit,
+        previousCacheLimitBytes = previous_cache_limit,
         previousWiredLimitBytes = previous_wired,
         derivedDefault = requested == 0,
         "applied GPU memory ceiling to the MLX runtime"
@@ -844,7 +1009,9 @@ pub(crate) struct RequestGpuMemoryLimitGuard {
 #[cfg(all(target_os = "macos", not(test)))]
 impl Drop for RequestGpuMemoryLimitGuard {
     fn drop(&mut self) {
-        mlx_rs::memory::set_memory_limit(self.previous);
+        if crate::owner_device_cleanup_allowed() {
+            crate::inference_runtime::mlx::set_memory_limit_bytes(self.previous);
+        }
     }
 }
 
@@ -858,10 +1025,10 @@ pub(crate) fn apply_request_gpu_memory_limit(
     if evidence_ceiling_bytes == 0 {
         return None;
     }
-    let previous = mlx_rs::memory::get_memory_limit();
+    let previous = crate::inference_runtime::mlx::memory_limit_bytes();
     let evidence_ceiling = usize::try_from(evidence_ceiling_bytes).unwrap_or(usize::MAX);
     let applied = previous.min(evidence_ceiling);
-    mlx_rs::memory::set_memory_limit(applied);
+    crate::inference_runtime::mlx::set_memory_limit_bytes(applied);
     tracing::info!(
         event = "mlx_request_memory_limit_applied",
         evidenceCeilingBytes = evidence_ceiling,
@@ -913,9 +1080,9 @@ pub(crate) fn write_gpu_telemetry(config_dir: &Path) {
     // default (GitHub #1932) — that is a cap this worker really applied, not MLX's internal budget.
     // Still `0` when nothing was applied at all.
     let telemetry = sceneworks_core::app_paths::GpuMemoryTelemetry {
-        active_bytes: mlx_rs::memory::get_active_memory() as u64,
-        peak_bytes: mlx_rs::memory::get_peak_memory() as u64,
-        cache_bytes: mlx_rs::memory::get_cache_memory() as u64,
+        active_bytes: crate::inference_runtime::mlx::active_memory_bytes(),
+        peak_bytes: crate::inference_runtime::mlx::peak_memory_bytes(),
+        cache_bytes: crate::inference_runtime::mlx::cache_memory_bytes(),
         limit_bytes: EFFECTIVE_GPU_MEMORY_LIMIT.load(Ordering::SeqCst),
     };
     if let Ok(json) = serde_json::to_string(&telemetry) {
@@ -1125,6 +1292,9 @@ pub(crate) async fn with_cached_generator_for_request_after_cold_admission<R>(
     load_error_context: impl Into<String>,
     incoming_reclaimable_weight_bytes: u64,
     cold_admission: impl FnOnce(u64) -> WorkerResult<()> + Send + 'static,
+    load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
+        + Send
+        + 'static,
     run: impl FnOnce(
             &dyn Generator,
             MemoryCacheState,
@@ -1147,7 +1317,7 @@ where
         load_error_context,
         incoming_reclaimable_weight_bytes,
         cold_admission,
-        crate::inference_runtime::load,
+        load_generator,
         run,
     )
     .await
@@ -1338,6 +1508,9 @@ where
         request_cancel,
         admission: cold_admission,
     } = cold_load;
+    // SW-6132: see `with_cached_generator_for_request_after_cold_admission_using_on_with_h3_prepared`.
+    crate::inference_runtime::admit_lossy_attention(engine_id)
+        .map_err(|error| crate::classify_engine_error("Lossy attention opt-in refused", error))?;
     // One resident engine across the generator and transform caches (sc-25683). Injected so a test
     // on a local cache worker never touches the process-global transform cache.
     evict_transform.await?;
@@ -1459,8 +1632,47 @@ pub(crate) async fn with_cached_generator_for_request_using_cache<R>(
 where
     R: Send + 'static,
 {
-    let GeneratorRequestLoad { spec, prepared_h3 } = load.into();
-    with_cached_generator_for_request_after_cold_admission_using_on_with_h3(
+    with_cached_generator_for_request_using_cache_prepared(
+        cache,
+        engine_id,
+        load,
+        load_error_context,
+        || Ok(()),
+        load_generator,
+        move |generator, state, policy, warm, external, resident, ()| {
+            run(generator, state, policy, warm, external, resident)
+        },
+    )
+    .await
+}
+
+/// Owner-local request compilation and its cached load/run share one indivisible queue command.
+pub(crate) async fn with_cached_generator_for_request_using_cache_prepared<P, R>(
+    cache: GeneratorCacheHandle,
+    engine_id: &'static str,
+    load: impl Into<GeneratorRequestLoad> + Send,
+    load_error_context: impl Into<String>,
+    prepare: impl FnOnce() -> WorkerResult<P> + Send + 'static,
+    load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
+        + Send
+        + 'static,
+    run: impl FnOnce(
+            &dyn Generator,
+            MemoryCacheState,
+            ExecutionPolicy,
+            crate::execution_planner::WarmPolicyProposal,
+            u64,
+            u64,
+            P,
+        ) -> WorkerResult<R>
+        + Send
+        + 'static,
+) -> WorkerResult<R>
+where
+    P: 'static,
+    R: Send + 'static,
+{
+    with_cached_generator_for_request_after_cold_admission_using_on_with_h3_prepared(
         &cache.worker,
         async {
             if cache.evict_transform {
@@ -1470,11 +1682,11 @@ where
             }
         },
         engine_id,
-        spec,
-        prepared_h3,
+        load.into(),
         load_error_context,
         0,
         |_| Ok(()),
+        prepare,
         load_generator,
         run,
     )
@@ -1505,13 +1717,11 @@ async fn with_cached_generator_for_request_using_on<R>(
 where
     R: Send + 'static,
 {
-    let GeneratorRequestLoad { spec, prepared_h3 } = load.into();
     with_cached_generator_for_request_after_cold_admission_using_on_with_h3(
         worker,
         evict_transform,
         engine_id,
-        spec,
-        prepared_h3,
+        load.into(),
         load_error_context,
         0,
         |_| Ok(()),
@@ -1552,8 +1762,7 @@ where
         worker,
         evict_transform,
         engine_id,
-        spec,
-        None,
+        spec.into(),
         load_error_context,
         incoming_reclaimable_weight_bytes,
         cold_admission,
@@ -1564,12 +1773,12 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(any(all(not(target_os = "macos"), feature = "backend-candle"), test))]
 async fn with_cached_generator_for_request_after_cold_admission_using_on_with_h3<R>(
     worker: &mpsc::Sender<GeneratorJob>,
     evict_transform: impl std::future::Future<Output = WorkerResult<bool>> + Send,
     engine_id: &'static str,
-    spec: LoadSpec,
-    prepared_h3: Option<PreparedH3CacheContext>,
+    load: GeneratorRequestLoad,
     load_error_context: impl Into<String>,
     incoming_reclaimable_weight_bytes: u64,
     cold_admission: impl FnOnce(u64) -> WorkerResult<()> + Send + 'static,
@@ -1590,6 +1799,64 @@ async fn with_cached_generator_for_request_after_cold_admission_using_on_with_h3
 where
     R: Send + 'static,
 {
+    with_cached_generator_for_request_after_cold_admission_using_on_with_h3_prepared(
+        worker,
+        evict_transform,
+        engine_id,
+        load,
+        load_error_context,
+        incoming_reclaimable_weight_bytes,
+        cold_admission,
+        || Ok(()),
+        load_generator,
+        move |generator, state, policy, warm, external, resident, ()| {
+            run(generator, state, policy, warm, external, resident)
+        },
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn with_cached_generator_for_request_after_cold_admission_using_on_with_h3_prepared<P, R>(
+    worker: &mpsc::Sender<GeneratorJob>,
+    evict_transform: impl std::future::Future<Output = WorkerResult<bool>> + Send,
+    engine_id: &'static str,
+    load: GeneratorRequestLoad,
+    load_error_context: impl Into<String>,
+    incoming_reclaimable_weight_bytes: u64,
+    cold_admission: impl FnOnce(u64) -> WorkerResult<()> + Send + 'static,
+    prepare: impl FnOnce() -> WorkerResult<P> + Send + 'static,
+    load_generator: impl FnOnce(&str, &LoadSpec) -> gen_core::Result<Box<dyn Generator>>
+        + Send
+        + 'static,
+    run: impl FnOnce(
+            &dyn Generator,
+            MemoryCacheState,
+            ExecutionPolicy,
+            crate::execution_planner::WarmPolicyProposal,
+            u64,
+            u64,
+            P,
+        ) -> WorkerResult<R>
+        + Send
+        + 'static,
+) -> WorkerResult<R>
+where
+    P: 'static,
+    R: Send + 'static,
+{
+    // SW-6132: a lossy-attention opt-in the engine cannot take is the job's typed refusal before
+    // a warm hit renders or a cold miss loads.
+    crate::inference_runtime::admit_lossy_attention(engine_id)
+        .map_err(|error| crate::classify_engine_error("Lossy attention opt-in refused", error))?;
+    let GeneratorRequestLoad {
+        spec,
+        prepared_h3,
+        #[cfg(target_os = "macos")]
+        scail2_fit,
+        #[cfg(target_os = "macos")]
+        minimum,
+    } = load;
     // One resident engine across the generator and transform caches (sc-25683): a resident
     // restoration transform is dropped before a generator can load on top of it. A no-op when no
     // transform was ever loaded. Injected (production passes the process-global
@@ -1600,6 +1867,7 @@ where
     let requested_policy = ExecutionPolicy::from_load_spec(&spec);
     let load_error_context = load_error_context.into();
     let admission_spec = spec.clone();
+    let reuse_spec = spec.clone();
     let run_spec = spec.clone();
     // The loader owns the generator-specific cold-load policy. Pre-load unified-memory fit-gate +
     // residency selection (epic 10834; sc-10835 Phase 0, sc-10839 Phase 1): BEFORE crate::inference_runtime::load
@@ -1612,6 +1880,21 @@ where
         spec.validate_prepared_file_pins().map_err(|error| {
             crate::classify_engine_error("Generator cold-load source validation failed", error)
         })?;
+        // The plural SCAIL measurement binds the source and placement together. Check the
+        // measured cold price before load; changing placement here invalidates that measurement.
+        #[cfg(target_os = "macos")]
+        let spec = match scail2_fit {
+            Some(fit) => {
+                fit.check_live(&spec, MemoryCacheState::Cold, "cold_load", 0)?;
+                spec
+            }
+            None => crate::mlx_fit_gate::apply_residency_policy_with_minimum(
+                spec,
+                engine_id,
+                minimum.as_ref(),
+            )?,
+        };
+        #[cfg(not(target_os = "macos"))]
         let spec = crate::mlx_fit_gate::apply_residency_policy(spec, engine_id)?;
         spec.validate_prepared_file_pins().map_err(|error| {
             crate::classify_engine_error(
@@ -1631,21 +1914,28 @@ where
             OffloadPolicy::Resident => incoming_reclaimable_weight_bytes,
             OffloadPolicy::Sequential => 0,
         };
+        let provider_resident_bytes =
+            provider_resident_delta(external_committed_bytes, post_load_committed_bytes);
         Ok(CachedGenerator {
             generator,
             loaded_policy,
             external_committed_bytes,
             reclaimable_weight_bytes,
-            provider_resident_bytes: provider_resident_delta(
-                external_committed_bytes,
-                post_load_committed_bytes,
-            ),
+            provider_resident_bytes,
         })
     };
-    let run = move |cached: &CachedGenerator, access| {
+    let run = move |cached: &CachedGenerator, access, prepared| {
         run_spec.validate_prepared_file_pins().map_err(|error| {
             crate::classify_engine_error("Generator run source validation failed", error)
         })?;
+        if access == CacheAccess::Warm {
+            tracing::info!(
+                event = "generator_cache_hit",
+                engine = engine_id,
+                adapter_count = run_spec.adapters.len(),
+                "Reusing the resident generator"
+            );
+        }
         let cache_state = match access {
             CacheAccess::Cold => MemoryCacheState::Cold,
             CacheAccess::Warm => MemoryCacheState::Warm,
@@ -1659,12 +1949,75 @@ where
             warm_policy,
             cached.external_committed_bytes,
             cached.provider_resident_bytes,
+            prepared,
         )
     };
     let incoming_key = key.clone();
-    cache_thread::run_cached_with_access_after_cold_admission(
+    let reuse_key = key.clone();
+    cache_thread::run_cached_with_access_after_cold_admission_prepared(
         worker,
         key,
+        prepare,
+        move |resident_key, cached| {
+            // The slot is one serialized generator, so a provider may keep its shared components and
+            // become the incoming load in place. They stay this entry's weights: charged through the
+            // provider's census and freed with the entry by any later eviction.
+            let adapters = cached.generator.supports_adapter_reconfiguration()
+                && resident_key.same_base_as(&reuse_key);
+            let sources = cached.generator.supports_source_reconfiguration()
+                && resident_key.engine_id == reuse_key.engine_id;
+            if cached.loaded_policy != requested_policy || !(adapters || sources) {
+                return Ok(false);
+            }
+            reuse_spec.validate_prepared_file_pins().map_err(|e| {
+                crate::classify_engine_error("Reconfiguration source validation failed", e)
+            })?;
+            let _context = bind_backend_load_context()?;
+            let adapters = adapters && {
+                let budget = adapter_reconfiguration_budget(engine_id)?;
+                cached
+                    .generator
+                    .try_reconfigure_adapters(&reuse_spec, budget)
+                    .map_err(|e| {
+                        crate::classify_engine_error("Adapter reconfiguration failed", e)
+                    })?
+            };
+            if !adapters
+                && !(sources
+                    && cached
+                        .generator
+                        .try_reconfigure_sources(&reuse_spec)
+                        .map_err(|e| {
+                            crate::classify_engine_error("Source reconfiguration failed", e)
+                        })?)
+            {
+                return Ok(false);
+            }
+            // The cold-load allocation delta no longer describes this composition. Let request
+            // admission use the provider's actual retained-weight census rather than crediting a
+            // stale adapter allocation. Lazy materialization can also have occurred since load.
+            cached.provider_resident_bytes = 0;
+            cached.reclaimable_weight_bytes = match cached.loaded_policy.offload_policy {
+                OffloadPolicy::Resident => incoming_reclaimable_weight_bytes,
+                OffloadPolicy::Sequential => 0,
+            };
+            if adapters {
+                tracing::info!(
+                    event = "generator_cache_adapters_reconfigured",
+                    engine = engine_id,
+                    "Retained base model and replaced only its adapter stack"
+                );
+            } else {
+                tracing::info!(
+                    event = "generator_cache_sources_reconfigured",
+                    engine = engine_id,
+                    changed = %resident_key.changed_fields(&reuse_key).join(","),
+                    retainedBytes = cached.generator.retained_weight_bytes(),
+                    "Kept the components both loads share and replaced the rest"
+                );
+            }
+            Ok(true)
+        },
         move |resident| {
             log_generator_cache_miss(resident.map(|(key, _)| key), &incoming_key);
             let resident = resident.map(|(_, cached)| cached);
@@ -1676,7 +2029,13 @@ where
                         error,
                     )
                 })?;
-            cold_admission(resident.map_or(0, |cached| cached.reclaimable_weight_bytes))
+            // A provider's warm set (`Generator::retained_weight_bytes`) is freed with the entry
+            // this miss drops, exactly as resident weights are.
+            cold_admission(resident.map_or(0, |cached| {
+                cached
+                    .reclaimable_weight_bytes
+                    .max(cached.generator.retained_weight_bytes().unwrap_or(0))
+            }))
         },
         load,
         run,
@@ -1715,9 +2074,8 @@ where
         let _progress = progress_context.install();
         let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // Free the resident cached generator (if any) before loading the fresh one, so the process
-            // has room for the large in-place weights. On CUDA `release_backend_cache_after_evict` is a
-            // no-op (cudarc has no empty_cache); the drop itself frees the VRAM (GPU-measured sc-13960:
-            // a full generator drop returns most of it to the driver — `nvidia-smi` free rises).
+            // has room for the large in-place weights. CUDA cleanup completes asynchronous frees
+            // and returns unused pool pages even when graph caches keep the context alive.
             if cache.evict().is_some() {
                 cache_thread::release_backend_cache_after_evict();
             }
@@ -1818,6 +2176,35 @@ pub(crate) fn evict_cached_generator_blocking() -> WorkerResult<bool> {
     })
 }
 
+/// The weights the cached generator keeps warm between requests
+/// ([`Generator::retained_weight_bytes`]), or `None` when nothing is cached or it holds none. A
+/// different-key load evicts them with the entry, and a warm hit's provider releases them before
+/// any request that does not reuse them, so a pre-load gate may credit them as reclaimable.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+pub(crate) async fn cached_generator_retained_bytes() -> WorkerResult<Option<u64>> {
+    cached_generator_retained_bytes_on(generator_worker()).await
+}
+
+#[cfg(any(test, all(not(target_os = "macos"), feature = "backend-candle")))]
+async fn cached_generator_retained_bytes_on(
+    worker: &mpsc::Sender<GeneratorJob>,
+) -> WorkerResult<Option<u64>> {
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel::<Option<u64>>();
+    let job: GeneratorJob = Box::new(move |cache: &mut GeneratorCache| {
+        let _ = reply_tx.send(
+            cache
+                .resident_model()
+                .and_then(|cached| cached.generator.retained_weight_bytes()),
+        );
+    });
+    worker
+        .send(job)
+        .map_err(|_| crate::WorkerError::Engine("generator cache worker stopped".to_owned()))?;
+    reply_rx.await.map_err(|_| {
+        crate::WorkerError::Engine("generator cache worker dropped the job result".to_owned())
+    })
+}
+
 /// The bytes the cached generator's own cold load added (its `provider_resident_bytes`), or `None`
 /// when nothing is cached — what evicting it gives back to the unified working set (sc-23001).
 #[cfg(target_os = "macos")]
@@ -1850,7 +2237,7 @@ async fn cached_generator_resident_bytes_on(
 /// [`evict_cached_generator`] against a caller-supplied cache-worker sender — the seam a unit test drives
 /// its own seeded [`GeneratorCache`] worker through (the production entry point uses the process-global
 /// [`generator_worker`]).
-#[cfg(native_lane)]
+#[cfg(any(native_lane, test))]
 async fn evict_cached_generator_on(worker: &mpsc::Sender<GeneratorJob>) -> WorkerResult<bool> {
     let (reply_tx, reply_rx) = tokio::sync::oneshot::channel::<bool>();
     let progress_context = crate::load_progress::Context::capture();
@@ -1858,8 +2245,7 @@ async fn evict_cached_generator_on(worker: &mpsc::Sender<GeneratorJob>) -> Worke
         let _progress = progress_context.install();
         let evicted = cache.evict().is_some();
         if evicted {
-            // On CUDA a no-op (cudarc has no empty_cache); the evicted generator's drop already
-            // returned its allocation to the process pool for the incoming bespoke load to reuse.
+            // Complete CUDA frees and trim unused pool pages before acknowledging the eviction.
             cache_thread::release_backend_cache_after_evict();
         }
         let _ = reply_tx.send(evicted);
@@ -1881,11 +2267,7 @@ pub(crate) async fn mlx_tier_budget(
 ) -> WorkerResult<gen_core::MemoryBudget> {
     let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
     let job: GeneratorJob = Box::new(move |_cache| {
-        let result = crate::mlx_fit_gate::live_request_budget(engine_id).map(|mut budget| {
-            budget.committed_bytes = 0;
-            budget.reclaimable_bytes = 0;
-            budget
-        });
+        let result = crate::admission::budget::probe_mlx_tier_budget_sync(engine_id);
         let _ = reply_tx.send(result);
     });
     generator_worker()
@@ -1981,7 +2363,7 @@ mod tests {
     #[test]
     #[ignore = "needs a Metal device; run explicitly on a real Mac"]
     fn device_wired_ceiling_is_a_plausible_fraction_and_never_throws() {
-        let default_limit = mlx_rs::memory::get_memory_limit();
+        let default_limit = crate::inference_runtime::mlx::memory_limit_bytes();
         assert!(
             default_limit > 0,
             "MLX default memory limit should be positive"
@@ -2011,8 +2393,11 @@ mod tests {
             "derived ceiling {ceiling} is not a plausible fraction of {total}"
         );
         // The clamp target must not throw (would exit(-1) this process). Restore the prior value after.
-        let prev = mlx_rs::memory::set_wired_limit(clamp_wired_limit(usize::MAX, ceiling));
-        mlx_rs::memory::set_wired_limit(prev);
+        let prev = crate::inference_runtime::mlx::set_wired_limit_bytes(clamp_wired_limit(
+            usize::MAX,
+            ceiling,
+        ));
+        crate::inference_runtime::mlx::set_wired_limit_bytes(prev);
     }
 
     // GitHub #1932: with no user-configured ceiling, MLX's own default budget is ~1.5x the device
@@ -2081,6 +2466,52 @@ mod tests {
         assert_eq!(resolve_gpu_memory_limit(0, Some(gib)), 0);
         // A configured ceiling is still honored on an unprobeable machine.
         assert_eq!(resolve_gpu_memory_limit(4 * gib, None), 4 * gib);
+    }
+
+    #[test]
+    fn sw7426_derived_mlx_limits_set_os_reserve_cache_limit_and_allow_settings_override() {
+        let mib = 1024 * 1024_u64;
+        let gib = 1024 * mib;
+        let reserve = 2 * gib;
+
+        // 8 GiB Mac: 6 GiB memory limit, 768 MiB cache limit, wired limit untouched.
+        let small = resolve_gpu_memory_limits(0, Some(8 * gib));
+        assert_eq!(small.memory_limit_bytes, 8 * gib - reserve);
+        assert_eq!(small.cache_limit_bytes, 768 * mib);
+        assert!(!small.apply_wired_limit);
+
+        // 128 GiB Mac: 126 GiB memory limit, cache limit capped at 2 GiB so freed buffers return
+        // to macOS instead of hoarding tens of GiB, wired limit untouched (#1947).
+        let large = resolve_gpu_memory_limits(0, Some(128 * gib));
+        assert_eq!(large.memory_limit_bytes, 128 * gib - reserve);
+        assert_eq!(large.cache_limit_bytes, 2 * gib);
+        assert!(large.cache_limit_bytes < large.memory_limit_bytes);
+        assert!(!large.apply_wired_limit);
+
+        // User's Settings ceiling overrides BOTH the derived memory limit and the derived cache
+        // limit, and enables clamped wired residency.
+        let user = resolve_gpu_memory_limits(48 * gib, Some(128 * gib));
+        assert_eq!(user.memory_limit_bytes, 48 * gib);
+        assert_eq!(user.cache_limit_bytes, 48 * gib);
+        assert!(user.apply_wired_limit);
+
+        // Missing or too-small probe leaves MLX untouched.
+        assert_eq!(
+            resolve_gpu_memory_limits(0, None),
+            ResolvedGpuMemoryLimits {
+                memory_limit_bytes: 0,
+                cache_limit_bytes: 0,
+                apply_wired_limit: false,
+            }
+        );
+        assert_eq!(
+            resolve_gpu_memory_limits(0, Some(reserve)),
+            ResolvedGpuMemoryLimits {
+                memory_limit_bytes: 0,
+                cache_limit_bytes: 0,
+                apply_wired_limit: false,
+            }
+        );
     }
 
     #[test]
@@ -2194,6 +2625,47 @@ mod tests {
             LoadIdentity::from_load_spec("z_image_turbo", &with_adapter),
             LoadIdentity::from_load_spec("z_image_turbo", &different_scale)
         );
+    }
+
+    #[test]
+    fn adapter_reuse_identity_preserves_base_source_route_and_precision_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let base_path = dir.path().join("base.safetensors");
+        let adapter_path = dir.path().join("adapter.safetensors");
+        std::fs::write(&base_path, b"immutable base").unwrap();
+        std::fs::write(&adapter_path, b"adapter").unwrap();
+        let prepared = |scale: Option<f32>| {
+            let mut spec = LoadSpec::new(WeightsSource::File(base_path.clone()))
+                .with_resolved_route("moss_image_sft:Off:edit=false");
+            let mut pins = vec![gen_core::PinnedWeightsFile::pin(&base_path).unwrap()];
+            if let Some(scale) = scale {
+                spec.adapters.push(AdapterSpec::new(
+                    adapter_path.clone(),
+                    scale,
+                    AdapterKind::Lora,
+                ));
+                pins.push(gen_core::PinnedWeightsFile::pin(&adapter_path).unwrap());
+            }
+            spec.prepare_with_file_pins(pins).unwrap();
+            spec
+        };
+        let key =
+            |spec: &LoadSpec| LoadIdentity::try_from_load_spec("moss_image_sft", spec).unwrap();
+        let plain = key(&prepared(None));
+        let first = key(&prepared(Some(0.5)));
+        assert_ne!(plain, first);
+        assert!(plain.same_base_as(&first));
+        assert!(first.same_base_as(&key(&prepared(Some(1.0)))));
+        std::fs::write(&adapter_path, b"new adapter bytes").unwrap();
+        assert!(first.same_base_as(&key(&prepared(Some(0.7)))));
+        let mut other_route = prepared(Some(0.7));
+        other_route.resolved_route = Some("another checkpoint".into());
+        assert!(!first.same_base_as(&key(&other_route)));
+        let mut other_precision = prepared(Some(0.7));
+        other_precision.precision = gen_core::Precision::Fp32;
+        assert!(!first.same_base_as(&key(&other_precision)));
+        std::fs::write(&base_path, b"changed base model bytes").unwrap();
+        assert!(!first.same_base_as(&key(&prepared(Some(0.7)))));
     }
 
     #[test]
@@ -2754,6 +3226,75 @@ mod tests {
                 "the CUDA SDXL exception must not alter generic Candle or MLX policy reuse",
             );
         }
+    }
+
+    // CI_IMPACT: pure cache-key/transition regression with no model load or GPU context.
+    #[test]
+    fn starvector_offload_policy_transitions_produce_distinct_cache_keys_and_reload() {
+        let weights = tempfile::tempdir().expect("StarVector cache identity fixture");
+        let base = LoadSpec::new(WeightsSource::Dir(weights.path().to_path_buf()));
+        let key = |engine_id, policy, candle| {
+            LoadIdentity::try_from_load_spec_for_backend(
+                engine_id,
+                &base.clone().with_offload_policy(policy),
+                candle,
+            )
+            .unwrap()
+        };
+
+        for engine_id in ["starvector_1b", "starvector_8b"] {
+            for candle in [false, true] {
+                let resident = key(engine_id, OffloadPolicy::Resident, candle);
+                let sequential = key(engine_id, OffloadPolicy::Sequential, candle);
+                assert_ne!(
+                    resident, sequential,
+                    "SW-7428: {engine_id} (candle={candle}) Resident and Sequential must not collide"
+                );
+                assert_eq!(
+                    resident.changed_fields(&sequential),
+                    vec!["starvector_offload_policy"],
+                    "only starvector_offload_policy should differ between Resident and Sequential"
+                );
+                assert_eq!(
+                    sequential,
+                    key(engine_id, OffloadPolicy::Sequential, candle),
+                    "identical Sequential policy must hit warm"
+                );
+            }
+        }
+
+        let mut cache = CacheThread::new(false);
+        let mut loads = 0;
+        for (policy, expected_access) in [
+            (OffloadPolicy::Resident, CacheAccess::Cold),
+            (OffloadPolicy::Resident, CacheAccess::Warm),
+            (OffloadPolicy::Sequential, CacheAccess::Cold),
+            (OffloadPolicy::Sequential, CacheAccess::Warm),
+            (OffloadPolicy::Resident, CacheAccess::Cold),
+        ] {
+            let access = cache
+                .with_model_access(
+                    key("starvector_8b", policy, false),
+                    || {
+                        loads += 1;
+                        Ok(policy)
+                    },
+                    |loaded_policy, access| {
+                        assert_eq!(
+                            *loaded_policy, policy,
+                            "cached StarVector policy must match requested residency"
+                        );
+                        Ok(access)
+                    },
+                    "StarVector pure cache entry disappeared",
+                )
+                .unwrap();
+            assert_eq!(access, expected_access);
+        }
+        assert_eq!(
+            loads, 3,
+            "Resident <-> Sequential transitions must reload; matching policy hits warm"
+        );
     }
 
     #[test]
@@ -3397,6 +3938,75 @@ mod tests {
         );
     }
 
+    #[cfg(native_lane)]
+    #[tokio::test]
+    async fn preparation_panic_aborts_before_cache_eviction_or_local_drop() {
+        if let Some(dir) = std::env::var_os("SCENEWORKS_PREPARE_PANIC_CHILD") {
+            let dir = PathBuf::from(dir);
+            crate::generator_panic::install(Some(dir.join("diagnostic")));
+            let (cache, _owner) = GeneratorCacheHandle::isolated();
+            let (seed_tx, seed_rx) = std::sync::mpsc::channel();
+            cache
+                .worker
+                .send(Box::new(move |resident| {
+                    seed_stub_entry(resident);
+                    seed_tx.send(()).unwrap();
+                }))
+                .unwrap();
+            seed_rx.recv().unwrap();
+            struct DropMarker(PathBuf);
+            impl Drop for DropMarker {
+                fn drop(&mut self) {
+                    std::fs::write(&self.0, b"dropped").unwrap();
+                }
+            }
+            let marker = dir.join("dropped");
+            let result = with_cached_generator_for_request_using_cache_prepared(
+                cache,
+                "sc3724_stub",
+                LoadSpec::new(WeightsSource::Dir(PathBuf::from("/models/stub"))),
+                "prepare panic proof",
+                move || -> WorkerResult<()> {
+                    let _local = DropMarker(marker);
+                    panic!("owner preparation fault");
+                },
+                |_engine_id, spec| stub_load(spec),
+                |_generator, _state, _policy, _warm, _external, _resident, ()| Ok(()),
+            )
+            .await;
+            std::fs::write(dir.join("caught"), format!("{result:?}")).unwrap();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "generator_cache::tests::preparation_panic_aborts_before_cache_eviction_or_local_drop", "--nocapture"])
+            .env("SCENEWORKS_PREPARE_PANIC_CHILD", dir.path())
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(
+                output.status.signal(),
+                Some(6),
+                "owner preparation must abort"
+            );
+        }
+        assert!(
+            !dir.path().join("caught").exists(),
+            "prepare catch path must not run"
+        );
+        assert!(
+            !dir.path().join("dropped").exists(),
+            "owner locals must not unwind"
+        );
+        assert_eq!(
+            crate::generator_panic::read_diagnostic(&dir.path().join("diagnostic")).as_deref(),
+            Some("owner preparation fault")
+        );
+    }
+
     #[test]
     fn generator_cache_idle_timeout_defaults_parses_and_disables() {
         assert_eq!(
@@ -3519,6 +4129,120 @@ mod tests {
             tracing::dispatcher::with_default(&dispatch, || run_generator_cache_worker(rx, None))
         });
         (tx, capture, worker)
+    }
+
+    #[tokio::test]
+    async fn prepared_request_keeps_plan_load_run_and_cancel_on_one_owner_turn() {
+        use std::sync::{Arc, Mutex};
+
+        let (tx, _capture, worker) = start_capturing_cache_worker();
+        let cache = GeneratorCacheHandle {
+            worker: tx.clone(),
+            evict_transform: false,
+        };
+        let weights = tempfile::tempdir().expect("weights tempdir");
+        let spec = LoadSpec::new(WeightsSource::Dir(weights.path().to_path_buf()));
+        let trace = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let prepare_trace = Arc::clone(&trace);
+        let load_trace = Arc::clone(&trace);
+        let run_trace = Arc::clone(&trace);
+        let first = tokio::spawn(async move {
+            with_cached_generator_for_request_using_cache_prepared(
+                cache,
+                "sc3724_stub",
+                spec,
+                "stub load",
+                move || {
+                    prepare_trace.lock().unwrap().push("prepare");
+                    ready_tx
+                        .send(thread::current().id())
+                        .expect("tell caller owner id");
+                    release_rx.recv().expect("release preparation");
+                    Ok(7_u32)
+                },
+                move |_id, spec| {
+                    load_trace.lock().unwrap().push("load");
+                    staging_stub_load(spec)
+                },
+                move |_, _, _, warm, _, _, plan| {
+                    warm.decline(
+                        crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory,
+                    );
+                    assert_eq!(plan, 7);
+                    run_trace.lock().unwrap().push("run");
+                    Ok(())
+                },
+            )
+            .await
+        });
+        let owner_id = ready_rx.await.expect("preparation started");
+        let queued_trace = Arc::clone(&trace);
+        let (other_done_tx, other_done_rx) = tokio::sync::oneshot::channel();
+        tx.send(Box::new(move |_cache| {
+            assert_eq!(thread::current().id(), owner_id);
+            queued_trace.lock().unwrap().push("other job");
+            let _ = other_done_tx.send(());
+        }))
+        .expect("queue competing job");
+        release_tx.send(()).expect("release first request");
+        first.await.expect("first task").expect("first request");
+        other_done_rx.await.expect("competing job completed");
+        assert_eq!(
+            *trace.lock().unwrap(),
+            ["prepare", "load", "run", "other job"]
+        );
+
+        // A cancellation during owner preparation refuses the load while the next queue command
+        // remains behind this request. No backend object is created for the canceled request.
+        let cancel = gen_core::CancelFlag::new();
+        let (cancel_ready_tx, cancel_ready_rx) = tokio::sync::oneshot::channel();
+        let (cancel_release_tx, cancel_release_rx) = mpsc::channel();
+        let cancel_for_prepare = cancel.clone();
+        let canceled_trace = Arc::clone(&trace);
+        let canceled = tokio::spawn(async move {
+            let (request_tx, request_rx) = mpsc::channel::<GeneratorJob>();
+            let owner = thread::spawn(move || run_generator_cache_worker(request_rx, None));
+            let result = with_cached_generator_for_request_using_cache_prepared(
+                GeneratorCacheHandle {
+                    worker: request_tx.clone(),
+                    evict_transform: false,
+                },
+                "sc3724_stub",
+                LoadSpec::new(WeightsSource::Dir(weights.path().to_path_buf())),
+                "stub load",
+                move || {
+                    canceled_trace.lock().unwrap().push("cancel prepare");
+                    cancel_ready_tx.send(()).expect("signal cancellation seam");
+                    cancel_release_rx.recv().expect("release cancellation seam");
+                    if cancel_for_prepare.is_cancelled() {
+                        return Err(WorkerError::Canceled("canceled before load".to_owned()));
+                    }
+                    Ok(())
+                },
+                |_id, _spec| panic!("canceled request must not load"),
+                |_, _, _, _, _, _, ()| -> WorkerResult<()> {
+                    panic!("canceled request must not run")
+                },
+            )
+            .await;
+            drop(request_tx);
+            owner.join().expect("canceled owner exits");
+            result
+        });
+        cancel_ready_rx.await.expect("cancellation seam reached");
+        cancel.cancel();
+        cancel_release_tx
+            .send(())
+            .expect("release canceled request");
+        assert!(matches!(
+            canceled.await.expect("canceled task"),
+            Err(WorkerError::Canceled(_))
+        ));
+        assert_eq!(trace.lock().unwrap().last(), Some(&"cancel prepare"));
+        drop(tx);
+        worker.join().expect("cache owner exits");
     }
 
     /// A stub that attests the staged-residency lifecycle, which is what makes a warm switch
@@ -4979,6 +5703,231 @@ mod tests {
         worker.join().expect("cache worker exits");
     }
 
+    /// A provider that keeps its shared components across loads: 60 GiB of them while it accepts.
+    struct Reconfigurable {
+        stub: StubGenerator,
+        accept: bool,
+        log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+    impl Generator for Reconfigurable {
+        fn descriptor(&self) -> &gen_core::ModelDescriptor {
+            self.stub.descriptor()
+        }
+        fn validate(&self, req: &gen_core::GenerationRequest) -> gen_core::Result<()> {
+            self.stub.validate(req)
+        }
+        fn generate(
+            &self,
+            req: &gen_core::GenerationRequest,
+            on_progress: &mut dyn FnMut(gen_core::Progress),
+        ) -> gen_core::Result<gen_core::GenerationOutput> {
+            self.stub.generate(req, on_progress)
+        }
+        fn retained_weight_bytes(&self) -> Option<u64> {
+            Some(60 << 30)
+        }
+        fn supports_source_reconfiguration(&self) -> bool {
+            true
+        }
+        fn try_reconfigure_sources(&mut self, spec: &LoadSpec) -> gen_core::Result<bool> {
+            let source = match &spec.weights {
+                WeightsSource::Dir(path) | WeightsSource::File(path) => path,
+            };
+            let name = source.file_name().unwrap().to_string_lossy().into_owned();
+            self.log.lock().unwrap().push(format!("reconfigure {name}"));
+            Ok(self.accept)
+        }
+    }
+    impl Drop for Reconfigurable {
+        fn drop(&mut self) {
+            self.log.lock().unwrap().push("drop".into());
+        }
+    }
+
+    /// One request through the production cache seam, against a resident [`Reconfigurable`]
+    /// `engine_a`/`/models/a`. Returns the access state, what the run closure was told the cold load
+    /// had allocated, and the ordered provider and admission log, then whether an entry was left.
+    async fn request_against_reconfigurable(
+        accept: bool,
+        engine: &'static str,
+        spec: LoadSpec,
+    ) -> (MemoryCacheState, u64, Vec<String>, bool) {
+        let (tx, rx) = mpsc::channel::<GeneratorJob>();
+        let worker = thread::spawn(move || run_generator_cache_worker(rx, None));
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let resident = Reconfigurable {
+            stub: StubGenerator {
+                descriptor: stub_descriptor(),
+                contract: None,
+            },
+            accept,
+            log: log.clone(),
+        };
+        let (seed_tx, seed_rx) = mpsc::channel();
+        tx.send(Box::new(move |cache: &mut GeneratorCache| {
+            let spec = LoadSpec::new(WeightsSource::Dir(PathBuf::from("/models/a")));
+            cache.install(
+                LoadIdentity::from_load_spec("engine_a", &spec),
+                CachedGenerator {
+                    generator: Box::new(resident),
+                    loaded_policy: ExecutionPolicy::from_load_spec(&spec),
+                    external_committed_bytes: 0,
+                    reclaimable_weight_bytes: 1 << 30,
+                    provider_resident_bytes: 2 << 30,
+                },
+            );
+            seed_tx.send(()).expect("ack cache seed");
+        }))
+        .expect("seed cache entry");
+        seed_rx.recv().expect("cache seed ack");
+        let (admission, load) = (log.clone(), log.clone());
+        let (state, allocated) =
+            with_cached_generator_for_request_after_cold_admission_using_on_with_h3_prepared(
+                &tx,
+                async { Ok(false) },
+                engine,
+                GeneratorRequestLoad {
+                    spec,
+                    prepared_h3: None,
+                    #[cfg(target_os = "macos")]
+                    scail2_fit: None,
+                    #[cfg(target_os = "macos")]
+                    minimum: None,
+                },
+                "reconfiguration test",
+                0,
+                move |credit| {
+                    let gib = credit >> 30;
+                    admission.lock().unwrap().push(format!("admit {gib}"));
+                    Ok(())
+                },
+                || Ok(()),
+                move |_, spec| {
+                    load.lock().unwrap().push("load".into());
+                    stub_load(spec)
+                },
+                |_, state, _, _, _, allocated, ()| Ok((state, allocated)),
+            )
+            .await
+            .expect("request");
+        let left = evict_cached_generator_on(&tx).await.unwrap();
+        drop(tx);
+        worker.join().expect("cache worker exits");
+        let log = log.lock().unwrap().clone();
+        (state, allocated, log, left)
+    }
+
+    fn model_spec(path: &str) -> LoadSpec {
+        LoadSpec::new(WeightsSource::Dir(PathBuf::from(path)))
+    }
+
+    #[tokio::test]
+    async fn a_mode_switch_reuses_the_provider_and_keeps_its_weights_evictable() {
+        let (state, allocated, log, left) =
+            request_against_reconfigurable(true, "engine_a", model_spec("/models/b")).await;
+        assert_eq!(state, MemoryCacheState::Warm);
+        assert_eq!(
+            allocated, 0,
+            "the first load's allocation no longer describes the entry"
+        );
+        // No cold admission and no load; the kept weights go when the slot is evicted.
+        assert_eq!(log, ["reconfigure b", "drop"]);
+        assert!(left);
+    }
+
+    #[tokio::test]
+    async fn a_refused_switch_or_another_model_evicts_the_kept_weights_before_loading() {
+        let mut staged = model_spec("/models/b");
+        staged.offload_policy = OffloadPolicy::Sequential;
+        for (accept, engine, spec, asked) in [
+            (false, "engine_a", model_spec("/models/b"), true),
+            (true, "engine_b", model_spec("/models/b"), false),
+            (true, "engine_a", staged, false),
+        ] {
+            let (state, _, log, left) = request_against_reconfigurable(accept, engine, spec).await;
+            assert_eq!(state, MemoryCacheState::Cold);
+            let asked: &[&str] = if asked { &["reconfigure b"] } else { &[] };
+            // Admission credits the whole census, because eviction frees it before the load.
+            assert_eq!(log, [asked, &["admit 60", "drop", "load"]].concat());
+            assert!(left);
+        }
+    }
+
+    /// A resident provider's warm set (`Generator::retained_weight_bytes`) is what the pre-load
+    /// image gate credits; an empty slot or a provider that retains nothing reports `None`.
+    #[tokio::test]
+    async fn the_cached_generator_reports_its_retained_warm_set() {
+        struct Retaining(StubGenerator);
+        impl Generator for Retaining {
+            fn descriptor(&self) -> &gen_core::ModelDescriptor {
+                self.0.descriptor()
+            }
+            fn validate(&self, req: &gen_core::GenerationRequest) -> gen_core::Result<()> {
+                self.0.validate(req)
+            }
+            fn generate(
+                &self,
+                req: &gen_core::GenerationRequest,
+                on_progress: &mut dyn FnMut(gen_core::Progress),
+            ) -> gen_core::Result<gen_core::GenerationOutput> {
+                self.0.generate(req, on_progress)
+            }
+            fn retained_weight_bytes(&self) -> Option<u64> {
+                Some(60 << 30)
+            }
+        }
+        let (tx, rx) = mpsc::channel::<GeneratorJob>();
+        let worker = thread::spawn(move || {
+            run_generator_cache_worker(rx, None);
+        });
+        assert_eq!(cached_generator_retained_bytes_on(&tx).await.unwrap(), None);
+        let (seed_tx, seed_rx) = mpsc::channel();
+        tx.send(Box::new(move |cache: &mut GeneratorCache| {
+            seed_stub_entry(cache);
+            seed_tx.send(()).expect("ack cache seed");
+        }))
+        .expect("seed cache entry");
+        seed_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("cache seed ack");
+        assert_eq!(
+            cached_generator_retained_bytes_on(&tx).await.unwrap(),
+            None,
+            "a provider that retains nothing grants no credit"
+        );
+        let (seed_tx, seed_rx) = mpsc::channel();
+        tx.send(Box::new(move |cache: &mut GeneratorCache| {
+            cache.install(
+                stub_cache_key(),
+                CachedGenerator {
+                    generator: Box::new(Retaining(StubGenerator {
+                        descriptor: stub_descriptor(),
+                        contract: None,
+                    })),
+                    loaded_policy: ExecutionPolicy {
+                        offload_policy: OffloadPolicy::Sequential,
+                        load_shape: LoadShape::EagerMaterialization,
+                        load_shape_declaration_result: LoadShapeDeclarationResult::NotEvaluated,
+                    },
+                    external_committed_bytes: 0,
+                    reclaimable_weight_bytes: 0,
+                    provider_resident_bytes: 0,
+                },
+            );
+            seed_tx.send(()).expect("ack cache seed");
+        }))
+        .expect("seed retaining entry");
+        seed_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("cache seed ack");
+        assert_eq!(
+            cached_generator_retained_bytes_on(&tx).await.unwrap(),
+            Some(60 << 30)
+        );
+        drop(tx);
+        worker.join().expect("cache worker exits");
+    }
+
     #[cfg(native_lane)]
     #[tokio::test]
     async fn evict_cached_generator_frees_the_resident_slot_and_no_ops_when_empty() {
@@ -5056,7 +6005,9 @@ mod tests {
                 let mut steps: Vec<gen_core::Progress> = Vec::new();
                 let output = generator
                     .generate(&req, &mut |progress| steps.push(progress))
-                    .map_err(|error| WorkerError::Engine(error.to_string()))?;
+                    .map_err(|error| {
+                        crate::provider_error(error, |error| WorkerError::Engine(error.to_string()))
+                    })?;
                 let image = match output {
                     gen_core::GenerationOutput::Images(mut images) => images.remove(0),
                     other => {
@@ -5129,7 +6080,9 @@ mod tests {
                     .map(|_| ())
                     .map_err(|error| match error {
                         gen_core::Error::Canceled => WorkerError::Canceled(error.to_string()),
-                        other => WorkerError::Engine(other.to_string()),
+                        other => crate::provider_error(other, |other| {
+                            WorkerError::Engine(other.to_string())
+                        }),
                     })
             },
         )
@@ -5141,17 +6094,33 @@ mod tests {
         );
     }
 
-    // sc-6067: a panic inside a job closure (e.g. mlx-rs `.unwrap()`-ing a Metal OOM) must be
-    // CONTAINED — it fails only that job with a clean error AND the single shared cache thread keeps
-    // serving. Without the `catch_unwind` guard the worker thread unwinds and dies, and every later
-    // generation fails with "MLX generator cache worker stopped" until a process restart. (The panic
-    // backtrace this test triggers is printed by the default panic hook — that is expected.)
+    // On macOS a fatal owner panic poisons the process-local cache. Run that case alone in a
+    // child test process so the intentional fault cannot strand unrelated workspace tests.
     #[tokio::test]
-    async fn panicking_job_is_contained_and_worker_keeps_serving() {
+    async fn panicking_job_preserves_platform_cache_fault_contract() {
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("SCENEWORKS_CACHE_PANIC_CHILD").is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "generator_cache::tests::panicking_job_preserves_platform_cache_fault_contract",
+                    "--nocapture",
+                ])
+                .env("SCENEWORKS_CACHE_PANIC_CHILD", "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "isolated cache fault test failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
         let weights = tempfile::tempdir().expect("weights tempdir");
         let spec = LoadSpec::new(WeightsSource::Dir(weights.path().to_path_buf()));
 
-        // A run closure that panics mid-generation → comes back as a clean Engine error, not a hang.
+        // The error preserves the original fault. macOS also poisons the owner to avoid reusing
+        // potentially invalid Metal state; other platforms contain the panic and keep serving.
         let panicked = with_cached_generator_using(
             "sc3724_stub",
             spec.clone(),
@@ -5162,8 +6131,12 @@ mod tests {
             },
         )
         .await;
-        let Err(WorkerError::Engine(msg)) = &panicked else {
-            panic!("a job-closure panic must map to a clean Engine error, got {panicked:?}");
+        let msg = match &panicked {
+            #[cfg(target_os = "macos")]
+            Err(WorkerError::ProcessPoisoned(msg)) => msg,
+            #[cfg(not(target_os = "macos"))]
+            Err(WorkerError::Engine(msg)) => msg,
+            _ => panic!("a job-closure panic used the wrong fault contract: {panicked:?}"),
         };
         assert!(
             msg.contains("was contained"),
@@ -5174,28 +6147,326 @@ mod tests {
             "the original panic text must surface for diagnostics: {msg}"
         );
 
-        // The shared cache thread must still be alive and serving: a subsequent job succeeds.
+        // A second job cannot reuse a poisoned owner; non-Mac owners remain usable.
         let after = with_cached_generator_using(
             "sc3724_stub",
             spec,
             "stub load",
             |_id, spec| stub_load(spec),
-            move |generator| {
-                let req = gen_core::GenerationRequest {
-                    width: 2,
-                    height: 2,
-                    ..Default::default()
-                };
-                generator
-                    .generate(&req, &mut |_progress| {})
-                    .map(|_| ())
-                    .map_err(|error| WorkerError::Engine(error.to_string()))
+            move |_generator| Ok(()),
+        )
+        .await;
+        #[cfg(target_os = "macos")]
+        assert!(
+            matches!(&after, Err(WorkerError::Engine(_))),
+            "a poisoned owner must refuse later work, got {after:?}"
+        );
+        #[cfg(not(target_os = "macos"))]
+        assert!(
+            after.is_ok(),
+            "non-Mac owner should keep serving: {after:?}"
+        );
+    }
+
+    #[test]
+    fn sw7060_observed_cached_residency_bytes_takes_max_of_live_delta_floor_and_retained() {
+        assert_eq!(observed_cached_residency_bytes(0, 0, None), 0);
+        assert_eq!(
+            observed_cached_residency_bytes(4_000, 2_000, Some(3_000)),
+            4_000
+        );
+        assert_eq!(
+            observed_cached_residency_bytes(1_000, 6_000, Some(3_000)),
+            6_000
+        );
+        assert_eq!(
+            observed_cached_residency_bytes(1_000, 2_000, Some(8_000)),
+            8_000
+        );
+    }
+
+    #[tokio::test]
+    async fn sw7060_cache_residency_tracks_exact_resident_lowers_on_replace_and_clears_on_evict_idle_and_panic(
+    ) {
+        use crate::admission::budget::{
+            cached_generator_residency_bytes, cached_residency_test_lock, reclaimable_pool_gb,
+            record_cached_generator_residency_bytes, BYTES_PER_GIB_U64,
+        };
+
+        struct SizedGenerator {
+            inner: StubGenerator,
+            retained_bytes: u64,
+        }
+        impl Generator for SizedGenerator {
+            fn descriptor(&self) -> &gen_core::ModelDescriptor {
+                self.inner.descriptor()
+            }
+            fn validate(&self, req: &gen_core::GenerationRequest) -> gen_core::Result<()> {
+                self.inner.validate(req)
+            }
+            fn generate(
+                &self,
+                req: &gen_core::GenerationRequest,
+                on_progress: &mut dyn FnMut(gen_core::Progress),
+            ) -> gen_core::Result<gen_core::GenerationOutput> {
+                self.inner.generate(req, on_progress)
+            }
+            fn retained_weight_bytes(&self) -> Option<u64> {
+                Some(self.retained_bytes)
+            }
+        }
+
+        let _residency_guard = cached_residency_test_lock();
+        let gpu = "sw7060-cache-residency-lifecycle-gpu";
+        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+
+        let dir_large = tempfile::tempdir().expect("large dir");
+        let dir_small = tempfile::tempdir().expect("small dir");
+        let dir_fail = tempfile::tempdir().expect("fail dir");
+        let spec_large = LoadSpec::new(WeightsSource::Dir(dir_large.path().to_path_buf()))
+            .with_offload_policy(OffloadPolicy::Resident);
+        let spec_small = LoadSpec::new(WeightsSource::Dir(dir_small.path().to_path_buf()))
+            .with_offload_policy(OffloadPolicy::Resident);
+        let spec_fail = LoadSpec::new(WeightsSource::Dir(dir_fail.path().to_path_buf()))
+            .with_offload_policy(OffloadPolicy::Resident);
+
+        let (tx, rx) = mpsc::channel::<GeneratorJob>();
+        let worker = thread::spawn(move || {
+            run_generator_cache_worker_with_residency(
+                rx,
+                None,
+                Some(cache_thread::ResidencyObserver::new(
+                    CachedGenerator::observed_residency_bytes,
+                    record_cached_generator_residency_bytes,
+                )),
+            );
+        });
+
+        // 1. Load Large (24 GiB) -> reclaimable_pool_gb reflects 24 GiB.
+        with_cached_generator_for_request_after_cold_admission_using_on(
+            &tx,
+            no_transform_eviction(),
+            "sw7060_large",
+            spec_large.clone(),
+            "large load",
+            24 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| {
+                Ok(Box::new(SizedGenerator {
+                    inner: StubGenerator {
+                        descriptor: stub_descriptor(),
+                        contract: None,
+                    },
+                    retained_bytes: 24 * BYTES_PER_GIB_U64,
+                }))
+            },
+            |_gen, _cache, _loaded, _warm, _ext, _prov| Ok(()),
+        )
+        .await
+        .expect("large load succeeds");
+        assert_eq!(cached_generator_residency_bytes(), 24 * BYTES_PER_GIB_U64);
+        assert!((reclaimable_pool_gb(gpu) - 24.0).abs() < 1e-6);
+
+        // 2. Replace Large (24 GiB) with Small (6 GiB) -> drops down to 6 GiB (no monotonic phantom VRAM).
+        with_cached_generator_for_request_after_cold_admission_using_on(
+            &tx,
+            no_transform_eviction(),
+            "sw7060_small",
+            spec_small.clone(),
+            "small load",
+            6 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| {
+                Ok(Box::new(SizedGenerator {
+                    inner: StubGenerator {
+                        descriptor: stub_descriptor(),
+                        contract: None,
+                    },
+                    retained_bytes: 6 * BYTES_PER_GIB_U64,
+                }))
+            },
+            |_gen, _cache, _loaded, _warm, _ext, _prov| Ok(()),
+        )
+        .await
+        .expect("small load succeeds");
+        assert_eq!(cached_generator_residency_bytes(), 6 * BYTES_PER_GIB_U64);
+        assert!(
+            (reclaimable_pool_gb(gpu) - 6.0).abs() < 1e-6,
+            "replacing Large with Small must lower reclaimable_pool_gb, not keep 24 GiB high-water"
+        );
+
+        // 3. Explicit eviction resets residency to 0 immediately.
+        assert!(evict_cached_generator_on(&tx).await.expect("evict"));
+        assert_eq!(cached_generator_residency_bytes(), 0);
+        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+
+        // 4. Cold-miss `discard_entry()` before a failing replacement load leaves residency at 0.
+        with_cached_generator_for_request_after_cold_admission_using_on(
+            &tx,
+            no_transform_eviction(),
+            "sw7060_large",
+            spec_large.clone(),
+            "reload large",
+            12 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| {
+                Ok(Box::new(SizedGenerator {
+                    inner: StubGenerator {
+                        descriptor: stub_descriptor(),
+                        contract: None,
+                    },
+                    retained_bytes: 12 * BYTES_PER_GIB_U64,
+                }))
+            },
+            |_gen, _cache, _loaded, _warm, _ext, _prov| Ok(()),
+        )
+        .await
+        .expect("reload succeeds");
+        assert_eq!(cached_generator_residency_bytes(), 12 * BYTES_PER_GIB_U64);
+
+        let failed = with_cached_generator_for_request_after_cold_admission_using_on(
+            &tx,
+            no_transform_eviction(),
+            "sw7060_fail",
+            spec_fail,
+            "failing load",
+            8 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| Err(gen_core::Error::backend(std::io::Error::other("boom"))),
+            |_gen, _cache, _loaded, _warm, _ext, _prov| Ok(()),
+        )
+        .await;
+        assert!(failed.is_err());
+        assert_eq!(
+            cached_generator_residency_bytes(),
+            0,
+            "cold-miss discard_entry() must clear residency to 0 even when the replacement load fails"
+        );
+        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+
+        drop(tx);
+        worker.join().expect("cache worker exits");
+
+        // 5. Idle timeout eviction resets residency to 0.
+        let (idle_tx, idle_rx) = mpsc::channel::<GeneratorJob>();
+        let idle_worker = thread::spawn(move || {
+            run_generator_cache_worker_with_residency(
+                idle_rx,
+                Some(Duration::from_millis(25)),
+                Some(cache_thread::ResidencyObserver::new(
+                    CachedGenerator::observed_residency_bytes,
+                    record_cached_generator_residency_bytes,
+                )),
+            );
+        });
+        with_cached_generator_for_request_after_cold_admission_using_on(
+            &idle_tx,
+            no_transform_eviction(),
+            "sw7060_idle",
+            spec_small.clone(),
+            "idle load",
+            10 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| {
+                Ok(Box::new(SizedGenerator {
+                    inner: StubGenerator {
+                        descriptor: stub_descriptor(),
+                        contract: None,
+                    },
+                    retained_bytes: 10 * BYTES_PER_GIB_U64,
+                }))
+            },
+            |_gen, _cache, _loaded, _warm, _ext, _prov| Ok(()),
+        )
+        .await
+        .expect("idle load succeeds");
+        assert_eq!(cached_generator_residency_bytes(), 10 * BYTES_PER_GIB_U64);
+        // Wait for the idle-eviction observer to clear residency WITHOUT sending on `idle_tx`
+        // (sending early on a contended runner can wake `recv_timeout` before idle timeout fires).
+        let idle_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while cached_generator_residency_bytes() != 0 && tokio::time::Instant::now() < idle_deadline
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            cached_generator_residency_bytes(),
+            0,
+            "idle timeout eviction must reset residency to 0 within bounded wait"
+        );
+        // Synchronize with worker thread so idle eviction has definitely completed.
+        let (ack_tx, ack_rx) = mpsc::channel();
+        idle_tx
+            .send(Box::new(move |cache: &mut GeneratorCache| {
+                let _ = ack_tx.send(cache.is_empty());
+            }))
+            .expect("probe idle cache");
+        assert!(ack_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("idle ack"));
+        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+        drop(idle_tx);
+        idle_worker.join().expect("idle worker exits");
+
+        // 6. Panic containment (non-fatal CUDA worker policy) evicts and resets residency to 0.
+        let (panic_tx, panic_rx) = mpsc::channel::<GeneratorJob>();
+        let panic_worker = thread::spawn(move || {
+            cache_thread::run_cache_worker_with_panic_policy_and_residency(
+                panic_rx,
+                None,
+                GENERATOR_EVICT_BEFORE_LOAD,
+                false,
+                Some(cache_thread::ResidencyObserver::new(
+                    CachedGenerator::observed_residency_bytes,
+                    record_cached_generator_residency_bytes,
+                )),
+                |_key: &LoadIdentity, _secs| {},
+            );
+        });
+        with_cached_generator_for_request_after_cold_admission_using_on(
+            &panic_tx,
+            no_transform_eviction(),
+            "sw7060_panic",
+            spec_small.clone(),
+            "panic seed load",
+            16 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| {
+                Ok(Box::new(SizedGenerator {
+                    inner: StubGenerator {
+                        descriptor: stub_descriptor(),
+                        contract: None,
+                    },
+                    retained_bytes: 16 * BYTES_PER_GIB_U64,
+                }))
+            },
+            |_gen, _cache, _loaded, _warm, _ext, _prov| Ok(()),
+        )
+        .await
+        .expect("panic seed succeeds");
+        assert_eq!(cached_generator_residency_bytes(), 16 * BYTES_PER_GIB_U64);
+
+        let panicked = with_cached_generator_for_request_after_cold_admission_using_on(
+            &panic_tx,
+            no_transform_eviction(),
+            "sw7060_panic",
+            spec_small,
+            "panic run",
+            16 * BYTES_PER_GIB_U64,
+            |_| Ok(()),
+            |_id, _spec| unreachable!("warm hit"),
+            |_gen, _cache, _loaded, _warm, _ext, _prov| -> WorkerResult<()> {
+                panic!("simulated CUDA OOM panic");
             },
         )
         .await;
-        assert!(
-            after.is_ok(),
-            "worker must keep serving after a contained panic, got {after:?}"
+        assert!(panicked.is_err());
+        assert_eq!(
+            cached_generator_residency_bytes(),
+            0,
+            "panic containment must clear cached residency to 0"
         );
+        assert_eq!(reclaimable_pool_gb(gpu), 0.0);
+        drop(panic_tx);
+        panic_worker.join().expect("panic worker exits");
     }
 }

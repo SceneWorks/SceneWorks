@@ -1,3 +1,4 @@
+import { loopUtilityModel } from "../loopUtility.js";
 import { useAppearance } from "../hooks/useAppearance.js";
 import { composeNegativePrompt } from "../data/appearanceCatalog.js";
 import { useStudioAdvancedSettings } from "../hooks/useStudioAdvancedSettings.js";
@@ -5,9 +6,18 @@ import { useStudioPromptGuide } from "../hooks/useStudioPromptGuide.js";
 import { StudioPromptGuide } from "../components/StudioFields.jsx";
 import { VideoSourcePanel } from "./videoStudio/VideoSourcePanel.jsx";
 import { VideoPromptComposer } from "./videoStudio/VideoPromptComposer.jsx";
+import { VideoModePicker } from "./videoStudio/VideoModePicker.jsx";
 import { VideoReviewPanel } from "./videoStudio/VideoReviewPanel.jsx";
-import { VideoGenerationSettings } from "./videoStudio/VideoGenerationSettings.jsx";
-import { VideoAdvancedPanel } from "./videoStudio/VideoAdvancedPanel.jsx";
+import { VideoResultsArea } from "./videoStudio/VideoResultsArea.jsx";
+import { VideoModelOutputSettings } from "./videoStudio/VideoModelOutputSettings.jsx";
+import { VideoCharacterLoraSettings } from "./videoStudio/VideoCharacterLoraSettings.jsx";
+import { VideoStyleSettings } from "./videoStudio/VideoStyleSettings.jsx";
+import { VideoSamplingSettings } from "./videoStudio/VideoSamplingSettings.jsx";
+import { initialVideoSettingsTab } from "./videoStudio/videoModeGroups.js";
+import { VideoUpscalePanel } from "./VideoUpscalePanel.jsx";
+import { RefModPicker } from "../components/RefModPicker.jsx";
+import { StudioSettingsTabs } from "../components/StudioSettingsTabs.jsx";
+import "./videoStudio/VideoStudioLayout.css";
 import { useVideoSubmission } from "./videoStudio/useVideoSubmission.js";
 import { useVideoPresetState } from "./videoStudio/useVideoPresetState.js";
 import { useVideoTurboControls } from "./videoStudio/useVideoTurboControls.js";
@@ -17,43 +27,85 @@ import { useVideoReferences } from "./videoStudio/useVideoReferences.js";
 import { useVideoExecutionTier } from "./videoStudio/useVideoExecutionTier.js";
 import { useLtx25Controls } from "./videoStudio/useLtx25Controls.js";
 import { useVideoModelSelection } from "./videoStudio/useVideoModelSelection.js";
-import { DEFAULT_MOTION, ltxVideoModelId, ltx25VideoModelId, ltxIcLoraModelIds, ltxIcLoraRequiredModes, MAX_SCAIL2_REFERENCE_CHARACTERS } from "./videoStudio/videoTierHelpers.js";
+import { isLtx25VideoModel, MAX_SCAIL2_REFERENCE_CHARACTERS } from "./videoStudio/videoTierHelpers.js";
 
 import { useSamplerControls } from "../hooks/useSamplerControls.js";
 import { VedaOutcome } from "../components/VedaOutcome.jsx";
-import React, { useEffect, useMemo, useState } from "react";
-
-import { AdvancedSection } from "../components/AdvancedSection.jsx";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 
 import { WorkPanel } from "../components/WorkPanel.jsx";
 
-import { StyledPromptPreview } from "../components/StyledPromptPreview.jsx";
-import { styleTextForId } from "../data/styleCatalog.js";
+import { findStyleById, styleTextForId } from "../data/styleCatalog.js";
 import { composeStyledPrompt } from "../styleComposer.js";
+import { sourcePrecisionLabel, tierLabel } from "../quantTier.js";
 
-import { finiteNumberOrUndefined, loraLooksLikeIcLora, composePreset } from "../presetUtils.js";
-import { PresetStackPreview, useGenerationStudio } from "../components/generationStudio.jsx";
+import { finiteNumberOrUndefined, composePreset } from "../presetUtils.js";
+import { useGenerationStudio } from "../components/generationStudio.jsx";
 
 import { useAppContext } from "../context/AppContext.js";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { videoStudioHelp } from "./videoStudio/videoStudio.help.js";
 import { videoGenerateValidation } from "../videoStudioValidation.js";
 import { useValidation } from "../validation/useValidation.js";
+import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { ValidationSummary } from "../validation/Validation.jsx";
+import { isBlocking, issue, summarize } from "../validation/issues.js";
+import { isPromptBatchResult, portableBatchRefusal, promptBatchLaunch, usePromptBatchRun } from "../hooks/usePromptBatchRun.js";
+import { PromptBatchStatus } from "../components/PromptBatchStatus.jsx";
 
-import { PROMPT_REFINE_MODEL_ID, WAN_A14B_LIGHTNING_MODEL_IDS } from "../constants.js";
-import { DEFAULT_MAC_CAPABILITIES } from "../macGating.js";
+import { PROMPT_REFINE_MODEL_ID } from "../constants.js";
+import {
+  DEFAULT_CAPABILITIES,
+  activeGatingBackend,
+  wanLightningAvailable,
+} from "../modelEligibility.js";
 
 import { loadStudioSettings } from "../hooks/useStudioSettings.js";
+import { applyBuiltPrompt, mergeNegativePhrases } from "./promptBuilder/returnPrompt.js";
+import { promptBuilderSupportsModel, useLaunchOutsidePromptBuilder, usePromptBuilderLaunch, usePromptBuilderReturn, usePromptBuilderStudioLaunch } from "./promptBuilder/usePromptBuilderLaunch.js";
 
 import { stepsMenuFromModel } from "../samplerOptions.js";
-import { minStepsForModel, referenceCaps, referenceLimitError } from "../videoModelLimits.js";
+import { minStepsForModel, normalizeRefModSelections, referenceCaps } from "../videoModelLimits.js";
+import { applyPromptHint, normalizeRefModComposition, outgoingRefModComposition as composeOutgoingRefMods, unnamedAxisRefModMessage } from "../refModComposition.js";
+import { useRefModCompositionPreview } from "../hooks/useRefModCompositionPreview.js";
+import { useRefModCatalog } from "../hooks/useRefModCatalog.js";
+import { useRefModPreset } from "../hooks/useRefModPreset.js";
+import { completedRefModJobsKey } from "../refMods.js";
+import { isMinimaxH3Entry } from "../minimaxH3ReferenceResize.js";
+import {
+  contributingRefModCount,
+  isMinimaxH3CatalogModel,
+  MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
+  MINIMAX_H3_GUIDE_LENGTHS,
+  MINIMAX_H3_REFERENCE_MODEL,
+  minimaxH3CompositionError,
+  minimaxH3ContinuationModel,
+  minimaxH3FramesForDuration,
+  minimaxH3GuideAspectError,
+} from "../minimaxH3Composition.js";
+import { pickClosestResolution } from "../resolutionMatch.js";
 
 import { restoreVedaSettings, vedaControlError } from "../vedaControls.js";
+import { lossyAttentionDefaults, resolveLossyAttention } from "../lossyAttention.js";
+import { resolveStepCache, stepCacheDefaults } from "../stepCache.js";
+import { VIDEO_OPTION_REGISTRY } from "../optionPanels/videoSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
+
+// Summary text for a clip length: frame-derived durations like 5.1667 read as "5.17 s".
+const formatSeconds = (value) => {
+  const seconds = Number(value);
+  return Number.isFinite(seconds) ? `${Number(seconds.toFixed(2))} s` : `${value} s`;
+};
 
 export function VideoStudio() {
   const {
     activeProject,
     assets,
+    backgroundVideoBatch,
+    assetCatalogComplete,
     characters,
     createPersonDetectionJob,
     createPersonTrackJob,
@@ -77,6 +129,8 @@ export function VideoStudio() {
     jobAction,
     rememberLocalGenerationJob,
     setActiveView,
+    openPromptBuilder,
+    releasePromptBuilder,
     setPreviewAsset,
     personTracks = [],
     personReadiness = {},
@@ -90,8 +144,9 @@ export function VideoStudio() {
     videoModels,
     models = [],
     modelCatalogStatus = "ready",
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     preferencesHydrated,
+    token,
   } = useAppContext();
   // Prompt-refinement model catalog entry (sc-5605) — drives the "download the
   // refinement model" affordance in RefinePromptControl when Refine fails because the
@@ -103,8 +158,11 @@ export function VideoStudio() {
   // Recent Assets (sc-2089) — 20 most recent video assets in the active
   // project. Falls back to the legacy single-generation list for test
   // contexts that haven't migrated.
-  const latestAssets = recentVideoAssets ?? latestVideoAssets;
-  const launchRequest = studioLaunch;
+  const latestAssets = useMemo(
+    () => (recentVideoAssets ?? latestVideoAssets).filter((asset) => !asset.status?.trashed),
+    [recentVideoAssets, latestVideoAssets],
+  );
+  const launchRequest = useLaunchOutsidePromptBuilder(studioLaunch);
   const trackedLocalJobs = videoLocalJobs;
   const onCancelJob = (job) => jobAction(job, "cancel");
   const onLocalJobCreated = (job) => rememberLocalGenerationJob("video", job);
@@ -114,7 +172,14 @@ export function VideoStudio() {
   // Last-used settings for this workspace, restored on mount. The component is keyed
   // by workspace in App.jsx, so this reads the right snapshot per workspace.
   const saved = useMemo(() => loadStudioSettings("video", activeProject?.id ?? null), [activeProject?.id]);
-  const [motion, setMotion] = useState(saved.motion ?? DEFAULT_MOTION);
+  // SW-7276: shared candle FlashAttention-2 toggle (default on); only meaningful on the candle backend.
+  const [flashAttn, setFlashAttn] = useState(true);
+  // SW-6132: per-job opt-in for the lossy CUDA attention kernels (INT8 QK / Sol-Attn). Off by
+  // default; offered only on candle for a model whose catalog entry advertises `lossyAttention`.
+  const [lossyAttention, setLossyAttention] = useState(lossyAttentionDefaults);
+  // SW-7444 / OPT-17: explicit user opt-in diffusion step caching (First-Block Cache / TeaCache).
+  // Off by default; never auto-enabled.
+  const [stepCache, setStepCache] = useState(stepCacheDefaults);
   // Memoize the per-type catalog splits (sc-8939): both feed a dozen pickers/trays and
   // re-filtering the full catalog on every render (including unrelated state churn) is
   // needless. Recompute only when the catalog changes; stable identities also keep the
@@ -137,8 +202,7 @@ export function VideoStudio() {
   const [styleId, setStyleId] = useState(saved.styleId ?? null);
   const [quality, setQuality] = useState(saved.quality ?? "balanced");
 
-  const [quantization, setQuantization] = useState(saved.quantization ?? "auto");
-  // MLX generation tier (sc-12165), separate from the torch/GGUF `quantization` state above.
+  // MLX generation tier (sc-12165).
   // The explicit pick is persisted per (video, model), outside the workspace settings snapshot.
   // The model a replayed recipe asked for, when it isn't installed (sc-12324). Its settings still
   // restore; the mode-snap effect moves the picker to a model that serves the mode. Named rather
@@ -149,9 +213,21 @@ export function VideoStudio() {
   // installed tier the current model would normally seed.
   const [recipeTierRequest, setRecipeTierRequest] = useState(null);
   const [veda, setVeda] = useState(() => restoreVedaSettings(saved));
+  // The open settings tab (Model & output / Character & LoRAs / Style & look / Sampling, or null
+  // for all closed) replaces the old Advanced disclosure as persisted UI state. A snapshot from
+  // before the tab strip carries `advancedOpen`; an open Advanced restores as the Sampling tab.
+  const [settingsTab, setSettingsTab] = useState(() => initialVideoSettingsTab(saved));
+  // The LoRA auto-open (generationStudio: an incompatible selected LoRA opens the panel that shows
+  // the blocking warning) now opens the Character & LoRAs tab — once per incompatibility, so the
+  // user can still move to another tab while it stands.
+  const [loraWarningSurfaced, setLoraWarningSurfaced] = useState(false);
+  const surfaceLoraWarning = useCallback((open) => {
+    if (open) {
+      setSettingsTab("loras");
+      setLoraWarningSurfaced(true);
+    }
+  }, []);
   const {
-    advancedOpen,
-    setAdvancedOpen,
     seed,
     setSeed,
     negativePrompt,
@@ -167,9 +243,9 @@ export function VideoStudio() {
     setStepsOverride,
     guidanceOverride,
     setGuidanceOverride,
-    toggleAdvanced
   } = useStudioAdvancedSettings(saved);
   const {
+    defaultVideoModelId,
     model,
     setModel,
     expectedImportedModelRef,
@@ -182,8 +258,7 @@ export function VideoStudio() {
     supportsLastOnly,
     acceptsLastOnly,
     importedLastOnly,
-    macGating,
-    candleGating,
+    platformGating,
     modelsForMode,
     modelReady,
     modelOffers,
@@ -199,10 +274,6 @@ export function VideoStudio() {
   });
 
   const {
-    ltxPipeline,
-    setLtxPipeline,
-    distilledVariant,
-    setDistilledVariant,
     transformerVariant,
     setTransformerVariant,
     vaeDecoder,
@@ -215,8 +286,6 @@ export function VideoStudio() {
     setAutoDurationMaxSeconds,
     temporalUpsampleRounds,
     setTemporalUpsampleRounds,
-    precision,
-    setPrecision,
     enhancePrompt,
     setEnhancePrompt,
     textEncoderModel,
@@ -230,17 +299,10 @@ export function VideoStudio() {
     defaultTextEncoderId,
     selectedTextEncoderModel,
     selectedTextEncoderAvailable,
-    ltxVideoCfg,
-    setLtxVideoCfg,
-    ltxVideoStg,
-    setLtxVideoStg,
-    ltxVideoRescale,
-    setLtxVideoRescale,
     videoConditioningStrength,
     setVideoConditioningStrength,
     bridgeRightVideoConditioningStrength,
     setBridgeRightVideoConditioningStrength,
-    showsLegacyLtxGuidanceControls
   } = useLtx25Controls({
     saved,
   model,
@@ -253,12 +315,43 @@ export function VideoStudio() {
   // advertise the paired contract yet, so a normal catalog remains on the existing single picker
   // until the final inference-main pin makes the capability truthful.
   const scail2MultiReferenceEnabled =
-    model === "scail2_14b" && selectedModel?.ui?.scail2MultiReference === true;
+    selectedModel?.family === "scail2" && selectedModel?.type === "video" && selectedModel?.ui?.scail2MultiReference === true;
 
-  // Prompt guide for the selected model; fall back to the generic video guide
-  // when a model declares none, so the button is always useful (sc-1817).
+  // SW-7473: the full-window Prompt Builder writes into this prompt box (Replace or Append); the
+  // studio stays mounted underneath, so every other setting is untouched.
+  const launchPromptBuilder = usePromptBuilderLaunch({ openPromptBuilder, releasePromptBuilder });
+  // SW-7474: negative phrases are added to the negative box (sent only where the model takes one) in
+  // Replace and Append alike; Replace replaces the positive prompt only.
+  // SW-7479: a Batch Roulette list runs as a batch (`promptBatch`, below) and leaves the boxes as
+  // they are: each job's negative prompt is the box plus that entry's own phrases.
+  const applyPromptBuilderResult = (result) => {
+    if (isPromptBatchResult(result)) return promptBatch.queue(result);
+    const { prompt: built, negative, format, mode: returnMode } = result;
+    setPrompt((current) => applyBuiltPrompt(current, built, returnMode, format));
+    if (negative) setNegativePrompt((current) => mergeNegativePhrases(current, negative));
+  };
+  // The builder opens only for models that take a prompt, so a promptless model (SVD) never offers
+  // Generate. Video Studio has no prompt-batch list, so Generate saves none (`batchList: false`);
+  // settings the option check refuses turn Generate off with its reason (promptBatchLaunch).
+  const onPromptBuilderReturn = usePromptBuilderReturn(applyPromptBuilderResult);
+  const onOpenPromptBuilder = launchPromptBuilder && promptBuilderSupportsModel(selectedModel)
+    ? () => launchPromptBuilder({
+      studio: "video",
+      studioLabel: "Video Studio",
+      model: selectedModel,
+      onReturn: onPromptBuilderReturn,
+      ...promptBatchLaunch(portableBatchRefusal(portableFeedback)),
+    })
+    : null;
+  usePromptBuilderStudioLaunch(studioLaunch, "Video", ({ model: launchModel, result }) => {
+    // Only a different model is a user model change; the same model keeps a replay's state.
+    if (launchModel && launchModel !== model) setUserModel(launchModel);
+    applyPromptBuilderResult(result);
+  });
   const appearance = useAppearance({ model: selectedModel, initial: saved.appearance, enabled: !selectedModel?.promptless && selectedModel?.captionStyle !== "tags", prompt });
   const { setSelection: setAppearance } = appearance;
+  // Prompt guide for the selected model; fall back to the generic video guide
+  // when a model declares none, so the button is always useful (sc-1817).
   const { guideOpen, openGuide, closeGuide, promptGuide } = useStudioPromptGuide(selectedModel, {
     title: "Video Prompt Guide",
     path: "/prompt-guides/generic-video.md",
@@ -336,6 +429,39 @@ export function VideoStudio() {
   const [referenceAudioAssetIds, setReferenceAudioAssetIds] = useState(
     saved.referenceAudioAssetIds ?? [],
   );
+  // Saved MiniMax-H3 RefMods ([{ id, strength }], SW-6056) — catalog artifacts chosen in their own
+  // picker (never the LoRA picker). Held, persisted and replayed like the reference lists above.
+  const [refModSelections, setRefModSelections] = useState(
+    normalizeRefModSelections(saved.refModIds),
+  );
+  // SW-6059: the request-level RefMod composition (retention, A/B axes, scramble seed, step
+  // curve) as edited; `normalizeRefModComposition` of it is what is sent, saved and replayed.
+  const [refModComposition, setRefModComposition] = useState(() =>
+    normalizeRefModComposition(saved.refModComposition),
+  );
+  // SW-6059: the RefMod catalog the composition panel and preset restore read.
+  // The global library plus the active project's (SW-6058), as the picker and the API see it.
+  const refModCatalog = useRefModCatalog({
+    token,
+    refreshKey: completedRefModJobsKey(jobs),
+    projectId: activeProject?.id ?? "",
+  });
+  const refModPreset = useRefModPreset({
+    catalog: refModCatalog,
+    setSelections: setRefModSelections,
+    setComposition: setRefModComposition,
+  });
+  // SW-6060: a MiniMax-H3 continuation's guide length (`advanced.motionAnchorFrames`) and whether
+  // its overlap is trimmed from the output (`advanced.trimOverlap`). Persisted and replayed.
+  const [h3AnchorFrames, setH3AnchorFrames] = useState(
+    MINIMAX_H3_GUIDE_LENGTHS.includes(saved.h3MotionAnchorFrames)
+      ? saved.h3MotionAnchorFrames
+      : MINIMAX_H3_CONTINUATION_DEFAULT_ANCHOR_FRAMES,
+  );
+  const [h3TrimOverlap, setH3TrimOverlap] = useState(saved.h3TrimOverlap !== false);
+  // SW-6060 review: the geometry "Continue clip" picked to match the source clip, shown beside the
+  // continuation controls so the change is the user's to see (and to override).
+  const [h3ContinuationNotice, setH3ContinuationNotice] = useState("");
   const [characterId, setCharacterId] = useState(saved.characterId ?? "");
   const [characterLookId, setCharacterLookId] = useState(saved.characterLookId ?? "");
   const [personTrackId, setPersonTrackId] = useState(saved.personTrackId ?? "");
@@ -345,18 +471,11 @@ export function VideoStudio() {
   const [comparisonMode, setComparisonMode] = useState("side_by_side");
   const [abSide, setAbSide] = useState("replacement");
   const [submitting, setSubmitting] = useState(false);
-  const capabilities = selectedModel?.capabilities ?? [];
-  const supportsMode = capabilities.includes(mode);
-  // GGUF quantization variants the torch adapter can load (sc-1982). Declared in
-  // the model manifest's `quantization.variants`; "auto" defers to the worker's
-  // per-platform default (Q8_0 on MPS, Q4_K_M on CUDA).
-  const quantVariants = Object.entries(selectedModel?.quantization?.variants ?? {});
-  const supportsQuantization = quantVariants.length > 0;
   // Lightning is only meaningful for the two Wan2.2 A14B MoE engines (T2V + I2V); the dense
   // 5B and every non-Wan engine ignore `advanced.lightning`, so hide the control there
   // (sc-10048, epic 10043). When it's shown and on, the worker governs steps/guidance with the
   // 4-step recipe, so the manual Steps/Guidance inputs are disabled to reflect that.
-  const showLightning = WAN_A14B_LIGHTNING_MODEL_IDS.has(selectedModel?.id);
+  const showLightning = wanLightningAvailable(selectedModel);
   const lightningActive = showLightning && lightning;
   // Clip-conditioning strength (`advanced.videoConditioningStrength`). The LTX/Wan IC-LoRA clip
   // modes always honor it, so those two modes show it for whichever model serves them. The
@@ -371,7 +490,7 @@ export function VideoStudio() {
   // (sc-8440 / sc-8443), pinned worker-side by `krea_realtime_conditioning` emitting
   // `strength: None`. Showing it there would be a knob that does nothing.
   const showClipStrength =
-    ["extend_clip", "video_bridge"].includes(mode) ||
+    (["extend_clip", "video_bridge"].includes(mode) && !isMinimaxH3CatalogModel(model)) ||
     (mode === "video_to_video" && selectedModel?.adapter === "krea_realtime");
   // `quality` (fast/balanced/best) is read by exactly ONE adapter: `svd_steps` (video_jobs/svd.rs)
   // maps it to 15/25/30 inference steps. Every other video engine — LTX, Wan, Bernini, Krea
@@ -404,9 +523,10 @@ export function VideoStudio() {
   // its fixed native multimodal guider. Other catalog entries retain absent-means-true above.
   const schedulerShift = selectedModel?.video?.supportsSchedulerShift !== false && (schedulerShiftExplicit || Boolean(scheduler && scheduler !== "default"))
     ? rawSchedulerShift ?? selectedModel?.defaults?.schedulerShift ?? "" : "";
+  const isLtx25 = isLtx25VideoModel(selectedModel);
   const supportsGuidance = selectedModel?.video?.supportsGuidance !== false;
   const supportsNegativePrompt =
-    model === ltx25VideoModelId
+    isLtx25
       ? ltx25Dev
       : selectedModel?.video?.supportsNegativePrompt !== false;
   // `limits.steps` — the exact set of step counts the model can render (sc-19502). Distilled models
@@ -422,7 +542,7 @@ export function VideoStudio() {
   // exists to remove.
   const stepsMenu = stepsMenuFromModel(selectedModel);
   const stepsPinnedValue =
-    model === ltx25VideoModelId
+    isLtx25
       ? ltx25Dev
         ? 30
         : 8
@@ -439,7 +559,7 @@ export function VideoStudio() {
   // `checkInMenu` in PresetManagerScreen, gen-core's `supported_steps`) and leaving this one
   // singleton-only would make the studio the single seam that silently reopens the defect.
   const stepsChoice =
-    model !== ltx25VideoModelId && stepsMenu !== null && stepsMenu.length > 1
+    !isLtx25 && stepsMenu !== null && stepsMenu.length > 1
       ? stepsMenu
       : null;
 
@@ -500,7 +620,7 @@ export function VideoStudio() {
     models: videoModels,
     model,
     setModel,
-    fallbackModelId: ltxVideoModelId,
+    fallbackModelId: defaultVideoModelId,
     characters,
     characterId,
     setCharacterId,
@@ -509,12 +629,17 @@ export function VideoStudio() {
     latestAssets,
     trackedLocalJobs,
     initialPresetId: saved.selectedPresetId ?? null,
-    advancedOpen,
-    setAdvancedOpen,
+    advancedOpen: settingsTab === "loras" || loraWarningSurfaced,
+    setAdvancedOpen: surfaceLoraWarning,
     initialSelectedLoraIds: saved.selectedLoraIds ?? [],
     initialLoraWeights: saved.loraWeights ?? {},
     initialGeneralStackIds: saved.generalStackIds ?? [],
+    carryRefModPresets: true,
   });
+  const loraIncompatibleCount = selectedLoraValidationResult.incompatible.length;
+  useEffect(() => {
+    if (!loraIncompatibleCount) setLoraWarningSurfaced(false);
+  }, [loraIncompatibleCount]);
   const {
     turboSeededModels,
     turboVariants,
@@ -527,6 +652,7 @@ export function VideoStudio() {
   compatibleLoras,
   selectedLoraIds,
   model,
+  mode,
   setSelectedLoraIds
   });
 
@@ -541,11 +667,9 @@ export function VideoStudio() {
     canStartNewGenerationFromReplay,
     startNewGenerationLabel,
     handleStartNewGenerationFromReplay,
-    showTorchQuantization,
     selectedTierQuantize,
     tierHasMemoryRisk
   } = useVideoExecutionTier({
-    macGating,
   selectedModel,
   model,
   preferencesHydrated,
@@ -557,13 +681,10 @@ export function VideoStudio() {
   setModel,
   setRecipeTierRequest,
   setRecipeModelNotice,
-  supportsQuantization
   });
 
-  const { samplerOptions, schedulerOptions, showSchedulerPicker } = useSamplerControls(selectedModel, activeBackend, { sampler, scheduler, setSampler, setScheduler });
+  const { samplerOptions, schedulerOptions } = useSamplerControls(selectedModel, activeBackend, { sampler, scheduler, setSampler, setScheduler });
 
-  const requiresLtxIcLora = ltxIcLoraModelIds.has(selectedModel?.id) && ltxIcLoraRequiredModes.has(mode);
-  const hasLtxIcLora = selectedLoras.some((lora) => loraLooksLikeIcLora(lora));
 
   const {
     lastI2vAssetIdRef
@@ -581,11 +702,14 @@ export function VideoStudio() {
   setCharacterId,
   setCharacterLookId,
   assets,
+  assetCatalogComplete,
   setLastFrameAssetId,
   setBridgeRightClipAssetId,
   setReferenceClipAssetId,
   setReferenceAssetIds,
   setSourceClipAssetIds,
+  setRefModSelections,
+  setSettingsTab,
   personTracks,
   setPersonTrackId,
   selectedModel,
@@ -624,24 +748,19 @@ export function VideoStudio() {
   setSampler,
   setScheduler,
   setSchedulerShift,
-  setMotion,
-  setLtxPipeline,
-  setDistilledVariant,
   setTransformerVariant,
   setVaeDecoder,
   setAutoDuration,
   setAutoDurationMinSeconds,
   setAutoDurationMaxSeconds,
   setTemporalUpsampleRounds,
-  setPrecision,
   setEnhancePrompt,
+  setFlashAttn,
+  setLossyAttention,
+  setStepCache,
   setTextEncoderModel,
   model,
-  setQuantization,
   setLightning,
-  setLtxVideoCfg,
-  setLtxVideoStg,
-  setLtxVideoRescale,
   setVideoConditioningStrength,
   setBridgeRightVideoConditioningStrength,
   videoModels,
@@ -653,6 +772,10 @@ export function VideoStudio() {
   setSourceClipAssetIds,
   setReferenceAssetIds,
   setReferenceAudioAssetIds,
+  setRefModSelections,
+  setRefModComposition,
+  setH3AnchorFrames,
+  setH3TrimOverlap,
   setReferenceClipAssetId,
   setFitMode,
   setCharacterId,
@@ -688,6 +811,7 @@ export function VideoStudio() {
   presets,
   mode,
   model,
+  selectedModel,
   selectedLoras,
   effectiveLoraWeight,
   createPreset,
@@ -705,10 +829,6 @@ export function VideoStudio() {
   setSampler,
   setScheduler,
   setSchedulerShift,
-  setPrecision,
-  setQuantization,
-  setLtxPipeline,
-  setDistilledVariant,
   setTransformerVariant,
   setVaeDecoder,
   setAutoDuration,
@@ -717,10 +837,6 @@ export function VideoStudio() {
   setTemporalUpsampleRounds,
   setEnhancePrompt,
   setTextEncoderModel,
-  setMotion,
-  setLtxVideoCfg,
-  setLtxVideoStg,
-  setLtxVideoRescale,
   prompt,
   negativePrompt,
   resolution,
@@ -734,10 +850,6 @@ export function VideoStudio() {
   scheduler,
   schedulerShift,
   schedulerShiftExplicit,
-  precision,
-  quantization,
-  ltxPipeline,
-  distilledVariant,
   transformerVariant,
   vaeDecoder,
   autoDuration,
@@ -748,15 +860,10 @@ export function VideoStudio() {
   enhancePrompt,
   supportsTextEncoderSelection,
   selectedTextEncoderModel,
-  motion,
-  showsLegacyLtxGuidanceControls,
-  ltxVideoCfg,
-  ltxVideoStg,
-  ltxVideoRescale,
   styleId,
   appearance: appearance.selection,
   textEncoderModel,
-  advancedOpen,
+  settingsTab,
   selectedLoraIds,
   loraWeights,
   seed,
@@ -775,6 +882,14 @@ export function VideoStudio() {
   bridgeRightClipAssetId,
   referenceAssetIds,
   referenceAudioAssetIds,
+  refModSelections,
+  refModComposition,
+  showRefMods: referenceCaps(selectedModel).refMods > 0,
+  refModPresetFields: refModPreset.fields,
+  h3ReferenceResize: isMinimaxH3Entry(selectedModel) ? replayReferenceResize : null,
+  setReplayReferenceResize,
+  h3AnchorFrames,
+  h3TrimOverlap,
   sourceClipAssetIds,
   referenceClipAssetId,
   characterId,
@@ -819,33 +934,16 @@ export function VideoStudio() {
     // capabilities include it (today: scail2_14b); the same per-model gating as the others.
     ["animate_character", "Animate character"],
   ];
-  // Platform UI gating (sc-3486, sc-3773, sc-5716, sc-19570): mode tabs are gated at the MODE
-  // level, not on the selected model. A tab is disabled only under active platform gating when NO
-  // available model serves the mode (mode-level availability across `macVideoModels`) — never on
-  // the selected model's `videoModes`, which used to trap the user on replace_person /
-  // animate_character with no way back. The active tab is always left enabled so a reduced catalog
-  // can't strand you on a disabled tab; the per-mode block still gates the in-mode model picker +
-  // submit (via `modelsForMode` / `supportsMode`).
-  //
-  // sc-19570 — PLATFORM-AGNOSTIC. This read `macGating &&`, which is false off-Mac, so every
-  // MLX-only tab (LTX 2.3's Image→Video / First-Last-Frame / Extend / Bridge / Replace) stayed
-  // enabled on Windows/Linux and the user only learned at Generate. Either gate disables the tab now.
-  //
-  // The two are mutually exclusive, so AT MOST one is ever true — not "exactly one", which this
-  // comment used to claim and which is false in two ordinary states. `candleGatingActive` is
-  // `!is_mac` and `macGatingActive` is the SCENEWORKS_MLX_REQUIRED rollout flag, so BOTH are false
-  // (a) before `GET /api/v1/capabilities/mac` responds, since `DEFAULT_MAC_CAPABILITIES` sets both
-  // false, and (b) permanently on a Mac still in observe mode. In both windows this predicate is
-  // inert and the tab list falls back to the manifest declaration alone. That is deliberate — a
-  // client that has not yet been told the platform must not invent a gate — but it means the
-  // declaration IS the whole answer there, and copy that says otherwise misdescribes the screen.
+  // Served platform availability: disable mode tabs only under active platform gating when no
+  // available model serves the mode. Inert pre-load (before capabilities arrive) and in observe
+  // mode so tabs fall back to the manifest declaration alone.
   const modeTabBlocked = (value) =>
-    (macGating || candleGating) && modelsForMode(value).length === 0;
-  // The tab tooltip names the platform that is doing the gating — off-Mac the honest sentence is
-  // the inverse of the Mac one (the pair works, just not here).
-  const modeTabBlockedText = candleGating
-    ? "No installed model supports this mode on this platform (macOS/MLX only)."
-    : "No installed model supports this mode on macOS.";
+    platformGating && modelsForMode(value).length === 0;
+  // The tab tooltip names the active gating platform.
+  const modeTabBlockedText =
+    activeGatingBackend(macCapabilities) === "candle"
+      ? "No installed model supports this mode on this platform (macOS/MLX only)."
+      : "No installed model supports this mode on macOS.";
   const matchingTracks = useMemo(
     () =>
       mode === "replace_person"
@@ -885,8 +983,16 @@ export function VideoStudio() {
   // on the declared cap alone (default 0) because no other model takes audio references, and the
   // clip picker keys on the cap being DECLARED, not merely non-zero — the blanket default is 8, so
   // a value check would offer reference clips on Bernini's r2v, whose engine encodes images only.
-  const showAudioReferences = mode === "reference_to_video" && refCaps.audio > 0;
-  const showReferenceClips = mode === "reference_to_video" && refCaps.clipsDeclared && refCaps.clips > 0;
+  // SW-6060: on the MiniMax-H3 reference entry the native references also ride on a clip
+  // continuation, and Reference to Video takes optional first/last keyframes beside them (or no
+  // reference at all — a text render on the reference checkpoint).
+  const h3Catalog = isMinimaxH3CatalogModel(model);
+  const h3ReferenceEntry = model === MINIMAX_H3_REFERENCE_MODEL;
+  const takesReferences = mode === "reference_to_video" || (h3ReferenceEntry && mode === "extend_clip");
+  const h3Keyframes = h3ReferenceEntry && mode === "reference_to_video";
+  const h3Continuing = h3Catalog && mode === "extend_clip";
+  const showAudioReferences = takesReferences && refCaps.audio > 0;
+  const showReferenceClips = takesReferences && refCaps.clipsDeclared && refCaps.clips > 0;
   // The reference media this mode will actually SEND. The gate counts these rather than the raw
   // state so the client refusal and the payload can never disagree about what was selected — the
   // same single-expression rule `videoStudioValidation.js` exists to keep.
@@ -895,7 +1001,7 @@ export function VideoStudio() {
     "reference_video_to_video",
     "ads2v",
     "animate_character",
-  ].includes(mode)
+  ].includes(mode) || takesReferences
     ? referenceAssetIds
     : [];
   const outgoingSourceClipAssetIds =
@@ -906,27 +1012,116 @@ export function VideoStudio() {
   // Before this the payload sent the raw state, so a selection made on Ref2VA rode along into a
   // job for a model that declares no audio cap at all.
   const outgoingReferenceAudioAssetIds = refCaps.audio > 0 ? referenceAudioAssetIds : [];
-  const referenceLimitMessage = referenceLimitError({
-    modelName: selectedModel?.name,
-    caps: refCaps,
-    images: outgoingReferenceAssetIds.length,
-    clips: outgoingSourceClipAssetIds.length,
-    // The count the visible PICKER can change, not the raw state. `referenceAudioAssetIds` outlives
-    // the picker — it is persisted per project and restored on mount — so counting it raw meant
-    // selecting one audio reference on Ref2VA and then switching mode or model disabled Generate
-    // with "…but 1 are selected. Remove them", while the only control that could remove them had
-    // just unmounted. That refusal was unclearable, and it survived a restart. A cap the form on
-    // screen cannot violate must not be able to refuse.
-    audio: showAudioReferences ? referenceAudioAssetIds.length : 0,
+  // RefMods follow the selected model's declared limit, including imported H3 fine-tunes.
+  const showRefMods = refCaps.refMods > 0;
+  // The help icon opens the section for the open settings tab, the Replace person comparison or
+  // the mode (SW-7500). A RefMods tab left open on a model without RefMods shows no panel, so it
+  // is not reported; the comparison only while its panel shows.
+  useHelpSubView(videoStudioHelp, {
+    dialog: guideOpen ? "guide" : null,
+    tab: settingsTab === "refmods" && !showRefMods ? null : settingsTab,
+    comparison: comparisonAsset?.recipe?.mode === "replace_person" && comparisonSource ? comparisonMode : null,
+    mode,
   });
-  // sc-19574 — the audio-only Ref2VA shape, named so the Generate gate can SAY why rather than
-  // leaving the user to infer it from an empty image zone next to a full audio one. Counted off the
-  // outgoing lists so a stale audio selection on a model that declares no audio cap can't raise it.
-  const audioOnlyReferenceSet =
-    mode === "reference_to_video" &&
-    outgoingReferenceAudioAssetIds.length > 0 &&
-    referenceAssetIds.length === 0 &&
-    outgoingSourceClipAssetIds.length === 0;
+  // The canonical wire form: the editing state's axis indexes and unnamed axes are dropped.
+  const outgoingRefModIds = useMemo(
+    () => (showRefMods ? normalizeRefModSelections(refModSelections) : []),
+    [showRefMods, refModSelections],
+  );
+  // SW-6059: the composition rides on a model that takes RefMods. Without any RefMod only its step
+  // curve does, since that also re-mixes native references and keyframes (SW-6062).
+  const outgoingRefModComposition = showRefMods
+    ? composeOutgoingRefMods(refModComposition, outgoingRefModIds.length)
+    : null;
+  // The keyframes and continuation guide this request carries, by the same predicates the payload
+  // builder uses, so the composition gate below judges exactly what is sent.
+  const outgoingFirstFrame =
+    ["image_to_video", "first_last_frame"].includes(mode) || h3Keyframes ? sourceAssetId : "";
+  const outgoingLastFrame =
+    mode === "first_last_frame" || (acceptsLastOnly && mode === "image_to_video") || h3Keyframes || h3Continuing
+      ? lastFrameAssetId
+      : "";
+  const h3ContinuationAdvanced = h3Continuing
+    ? { motionAnchorFrames: Number(h3AnchorFrames), trimOverlap: h3TrimOverlap }
+    : null;
+  // SW-6060: the shared MiniMax-H3 composition rule, at the frame count this request renders —
+  // the same rule the API, the scheduler, the MCP tool and the worker run, so Generate is never
+  // enabled for a request they would refuse.
+  // The source clip's recorded size, judged against the canvas by the same aspect rule the API and
+  // the worker apply (the engine cover-crops the guide, so a mismatch would reframe at the seam).
+  const continuedClip = h3Continuing ? assets.find((item) => item.id === sourceClipAssetId) : null;
+  const [canvasWidth, canvasHeight] = String(resolution ?? "").split("x").map(Number);
+  const h3AspectMessage = continuedClip
+    ? minimaxH3GuideAspectError(model, continuedClip.file?.width, continuedClip.file?.height, canvasWidth, canvasHeight)
+    : null;
+  const h3CompositionMessage = h3Catalog
+    ? h3AspectMessage ?? minimaxH3CompositionError(
+        {
+          model,
+          mode,
+          sourceAssetId: outgoingFirstFrame,
+          lastFrameAssetId: outgoingLastFrame,
+          sourceClipAssetId: mode === "extend_clip" ? sourceClipAssetId : "",
+          referenceAssetIds: outgoingReferenceAssetIds,
+          sourceClipAssetIds: showReferenceClips ? sourceClipAssetIds : [],
+          referenceAudioAssetIds: refCaps.audio > 0 ? referenceAudioAssetIds : [],
+          refModIds: outgoingRefModIds,
+          // An audio reference may pair with a contributing RefMod; whether one contributes depends
+          // on the axes and retention, so the rule sees the composition that is sent.
+          refModComposition: outgoingRefModComposition,
+        },
+        minimaxH3FramesForDuration(duration),
+        h3ContinuationAdvanced ?? {},
+      )
+    : null;
+  // SW-6059: the engine refusal of the draft composition, if any — set from the preview below
+  // (which resolves the exact request a submit would send).
+  const [refModPreviewError, setRefModPreviewError] = useState("");
+  // SW-6062: a RefMod on an axis still being named would be sent at full strength (the wire form
+  // drops the unnamed axis), so Generate waits until the axis is named or the RefMod leaves it.
+  const unnamedAxisMessage = useMemo(
+    () =>
+      showRefMods
+        ? unnamedAxisRefModMessage(
+            refModSelections,
+            refModComposition,
+            new Map(refModCatalog.refMods.map((refMod) => [refMod.id, refMod.name])),
+          )
+        : "",
+    [showRefMods, refModSelections, refModComposition, refModCatalog.refMods],
+  );
+  const refModBlockMessage =
+    outgoingRefModIds.length > refCaps.refMods
+      ? `${selectedModel?.name ?? "This model"} takes up to ${refCaps.refMods} RefMods — remove ${outgoingRefModIds.length - refCaps.refMods}.`
+      : unnamedAxisMessage ||
+        (h3CompositionMessage ??
+          (showRefMods && refModPreviewError ? `RefMod composition: ${refModPreviewError}` : null));
+  const applyRefModPromptHint = useCallback(
+    (hint) => setPrompt((current) => applyPromptHint(current, hint)),
+    [],
+  );
+  // SW-6060: "Continue clip" on a clip a MiniMax-H3 entry rendered — Extend on that same entry
+  // (and therefore the same checkpoint), with the clip as the source.
+  const continueH3Clip = useCallback((asset) => {
+    const continuationModel = minimaxH3ContinuationModel(asset);
+    if (!continuationModel) {
+      return;
+    }
+    setUserModel(continuationModel);
+    setMode("extend_clip");
+    setSourceClipAssetId(asset.id);
+    // Render at the supported geometry closest to the clip's own, so the guide is not cropped.
+    const target = videoModels.find((item) => item.id === continuationModel);
+    const match = pickClosestResolution(asset.file?.width, asset.file?.height, target?.limits?.resolutions);
+    if (match) {
+      setResolution(match);
+      setH3ContinuationNotice(
+        `Resolution set to ${match} to match the clip (${asset.file.width}x${asset.file.height}).`,
+      );
+    } else {
+      setH3ContinuationNotice("");
+    }
+  }, [setUserModel, videoModels]);
   const hasInputs =
     mode === "text_to_video" ||
     (mode === "image_to_video" && (sourceAssetId || (acceptsLastOnly && lastFrameAssetId))) ||
@@ -949,8 +1144,17 @@ export function VideoStudio() {
     //
     // Bernini is unaffected: it declares no clip or audio caps, so `outgoingSourceClipAssetIds` is
     // empty there and this stays "needs an image".
+    // A saved RefMod (SW-6056) is a stored VISUAL reference, so it conditions the render on its own.
     (mode === "reference_to_video" &&
-      (referenceAssetIds.length > 0 || outgoingSourceClipAssetIds.length > 0)) ||
+      (referenceAssetIds.length > 0 ||
+        outgoingSourceClipAssetIds.length > 0 ||
+        contributingRefModCount({
+          refModIds: outgoingRefModIds,
+          refModComposition: outgoingRefModComposition,
+        }) > 0)) ||
+    // SW-6060: the MiniMax-H3 reference entry renders text-only (and zero-strength RefMod)
+    // requests on its own checkpoint; the composition rule above refuses an audio-only set.
+    (mode === "reference_to_video" && h3ReferenceEntry) ||
     (mode === "reference_video_to_video" && sourceClipAssetId && referenceAssetIds.length > 0) ||
     // Bernini multi-source modes (sc-5425): mv2v needs >=2 clips; ads2v needs a source
     // clip, a reference video, and >=1 reference image.
@@ -959,10 +1163,7 @@ export function VideoStudio() {
     // SCAIL-2 character animation (sc-5449): a driving video + a reference character image.
     // Once the paired multi-reference descriptor is live, its source-position table admits 1–6
     // ordered character images. Keep all seven in state to show a rejection; never truncate one.
-    (mode === "animate_character" &&
-      sourceClipAssetId &&
-      referenceAssetIds.length > 0 &&
-      (!scail2MultiReferenceEnabled || referenceAssetIds.length <= MAX_SCAIL2_REFERENCE_CHARACTERS));
+    (mode === "animate_character" && sourceClipAssetId && referenceAssetIds.length > 0);
   const scail2ReferenceOverflow =
     mode === "animate_character" &&
     scail2MultiReferenceEnabled &&
@@ -1024,6 +1225,25 @@ export function VideoStudio() {
   // and `blockedMessage` re-derived the same rules side by side (epic 10644).
   const vedaSteps = finiteNumberOrUndefined(stepsOverride) ?? activeTurboVariant?.sampling?.steps ?? selectedModel?.defaults?.steps ?? 50;
   const vedaBlockMessage = vedaControlError(showTurbo, veda);
+  const { block: outgoingLossyAttention, error: lossyAttentionBlockMessage } = resolveLossyAttention({
+    backend: activeBackend,
+    model: selectedModel,
+    options: lossyAttention,
+  });
+  const stepCacheApplicable = VIDEO_OPTION_REGISTRY.matches(
+    "advanced.stepCache",
+    buildOptionContext({
+      operation: mode,
+      model: selectedModel ?? { type: "video" },
+    }),
+  );
+  const { block: outgoingStepCache, error: stepCacheBlockMessage } = resolveStepCache({
+    options: stepCache,
+    applicable: stepCacheApplicable,
+    lightning: Boolean(showLightning && lightning),
+    transformerVariant: isLtx25VideoModel(selectedModel) ? transformerVariant : null,
+    sampler,
+  });
   const videoDraft = useMemo(
     () => ({
       activeProject,
@@ -1034,17 +1254,14 @@ export function VideoStudio() {
       // submitted, so the readout and the blocking Generate error can never disagree.
       styleActive: styleApplied,
       composedPrompt: composedStylePrompt ?? "",
-      supportsMode,
       implementedMode,
       hasInputs,
-      requiresLtxIcLora,
-      hasLtxIcLora,
       replaceReady,
-      scail2ReferenceOverflow,
-      referenceLimitMessage,
-      audioOnlyReferenceSet,
       executionTierBlockMessage,
       vedaBlockMessage,
+      lossyAttentionBlockMessage,
+      stepCacheBlockMessage,
+      refModBlockMessage,
       modelName: selectedModel?.name,
       presetMissing: presetValidationResult.missing,
       presetIncompatible: presetValidationResult.incompatible,
@@ -1056,17 +1273,14 @@ export function VideoStudio() {
       prompt,
       styleApplied,
       composedStylePrompt,
-      supportsMode,
       implementedMode,
       hasInputs,
-      requiresLtxIcLora,
-      hasLtxIcLora,
       replaceReady,
-      scail2ReferenceOverflow,
-      referenceLimitMessage,
-      audioOnlyReferenceSet,
       executionTierBlockMessage,
       vedaBlockMessage,
+      lossyAttentionBlockMessage,
+      stepCacheBlockMessage,
+      refModBlockMessage,
       selectedModel,
       presetValidationResult,
       selectedLoraValidationResult,
@@ -1088,9 +1302,14 @@ export function VideoStudio() {
   };
 
   const {
-    submit
+    submit,
+    draft: portableDraft,
+    buildRequest,
   } = useVideoSubmission({
     submitting,
+    flashAttn,
+    lossyAttention: outgoingLossyAttention,
+    stepCache: outgoingStepCache,
   executionTierBlockMessage,
   setSubmitting,
   stackActive,
@@ -1125,6 +1344,11 @@ export function VideoStudio() {
   bridgeRightClipAssetId,
   outgoingReferenceAssetIds,
   outgoingReferenceAudioAssetIds,
+  outgoingRefModIds,
+  outgoingRefModComposition,
+  h3Keyframes,
+  h3Continuing,
+  h3ContinuationAdvanced,
   referenceClipAssetId,
   personTrackId,
   replacementMode,
@@ -1133,7 +1357,6 @@ export function VideoStudio() {
   veda,
   resolution,
   durationHint,
-  motion,
   selectedTrack,
   replacementModeLabels,
   styleId,
@@ -1143,9 +1366,6 @@ export function VideoStudio() {
   appearanceNegative: appearance.resolved.negative,
   replayReferenceResize,
   selectedModel,
-  ltxPipeline,
-  distilledVariant,
-  precision,
   transformerVariant,
   vaeDecoder,
   autoDuration,
@@ -1157,8 +1377,6 @@ export function VideoStudio() {
   supportsTextEncoderSelection,
   selectedTextEncoderModel,
   defaultTextEncoderId,
-  showTorchQuantization,
-  quantization,
   selectedTierQuantize,
   sampler,
   scheduler,
@@ -1171,25 +1389,142 @@ export function VideoStudio() {
   stepsOverride,
   supportsGuidance,
   guidanceOverride,
-  showsLegacyLtxGuidanceControls,
-  ltxVideoCfg,
-  ltxVideoStg,
-  ltxVideoRescale,
   showClipStrength,
   videoConditioningStrength,
   bridgeRightVideoConditioningStrength,
   onLocalJobCreated
   });
 
-  const generateDisabled = submitting || !videoValidity.ready;
+  // SW-7479 (E18): Batch Roulette. One video job per returned prompt with the studio's current
+  // settings; each entry's text goes through the same preset-stack fold and Style wrap as the prompt
+  // box (`composedStack`, `composedStylePrompt` above), and its own negative phrases join the
+  // negative box where the model takes one. An entry the studio would refuse (a style wrap past the
+  // backend cap, missing inputs, a blocked tier) stops the batch before anything queues.
+  const composeVideoPrompt = (text, negative) => {
+    const stack = composePreset({ base: selectedPreset, generalStack, userText: text, userNegative: negative, resolutionOptions });
+    const base = stackActive ? stack.prompt : text;
+    return {
+      prompt: text,
+      negativePrompt: negative,
+      composedStack: stack,
+      stylePromptBase: base,
+      composedStylePrompt: styleApplied
+        ? composeStyledPrompt({ styleText: activeStyleText, userPrompt: base, directives: appearance.resolved.directives })
+        : null,
+    };
+  };
+  // The request has already been built; form readiness must not hide an option refusal.
+  const portableFeedback = usePortableFeedback("video", portableDraft, selectedModel);
+  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  // The option check Generate obeys gates a Batch Roulette run too.
+  const promptBatch = usePromptBatchRun({
+    controller: backgroundVideoBatch,
+    activeProject,
+    settledKey: model,
+    portable: portableFeedback,
+    prepare: ({ prompts }) => {
+      // The studio's settings first (inputs, tier, presets), then each entry's own text.
+      const settingsRefusal = videoGenerateValidation({ ...videoDraft, prompt: "-", styleActive: false }).find(isBlocking);
+      if (settingsRefusal) return { error: settingsRefusal.message };
+      const requests = [];
+      for (const [index, entry] of prompts.entries()) {
+        const negative = supportsNegativePrompt && entry.negativePrompt ? mergeNegativePhrases(negativePrompt, entry.negativePrompt) : negativePrompt;
+        const text = composeVideoPrompt(entry.prompt, negative);
+        const refusal = videoGenerateValidation({ ...videoDraft, prompt: entry.prompt, composedPrompt: text.composedStylePrompt ?? "" })
+          .find(isBlocking);
+        if (refusal) return { error: `prompt ${index + 1}: ${refusal.message}` };
+        requests.push(buildRequest(text));
+      }
+      return { requests, renders: requests.length, createJob: createVideoJob, fallbackError: "Could not enqueue video job.", kind: "video" };
+    },
+  });
+
+  // SW-6059: the engine-resolved preview (blocks, token totals, curve samples, prompt hint) of
+  // the EXACT request a submit would send — its keyframes, continuation guide, native references
+  // and `advanced` reference sizing included — so the total matches the render. The prompt is
+  // left out (it changes nothing the resolver reports), so typing never re-resolves.
+  const { prompt: _previewPrompt, negativePrompt: _previewNegative, ...refModPreviewRequest } = portableDraft;
+  const refModCompositionPreview = useRefModCompositionPreview({
+    token,
+    draft:
+      showRefMods && outgoingRefModIds.length
+        ? { ...refModPreviewRequest, projectId: activeProject?.id }
+        : null,
+    refMods: refModCatalog.refMods,
+    enabled: showRefMods,
+  });
+  useEffect(() => {
+    setRefModPreviewError(refModCompositionPreview.status === "error" ? refModCompositionPreview.error : "");
+  }, [refModCompositionPreview.status, refModCompositionPreview.error]);
+
+  const generateDisabled = submitting || !videoValidity.ready || portableFeedbackBlocks(portableFeedback);
   const renderLabel = mode === "replace_person" ? "Replace person" : "Render clip";
+
+  // One-line value summaries on the settings tabs, so the closed panels still say what will run.
+  const quantSummary =
+    sourcePrecisionLabel(selectedModel) ??
+    (showTierPicker ? tierLabel(quantTier) : null);
+  const resolutionSummary =
+    Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
+      ? `${Math.min(width, height)}p`
+      : resolution;
+  const modelTabSummary = [
+    selectedModel?.ui?.label ?? selectedModel?.name,
+    resolutionSummary,
+    ltx25AutoDurationEnabled ? "auto length" : formatSeconds(duration),
+    quantSummary,
+  ].filter(Boolean).join(" · ");
+  const selectedCharacter = characters.find((character) => character.id === characterId);
+  const loraCount = selectedLoras.length;
+  const lorasTabSummary = [
+    selectedCharacter?.name ?? "No character",
+    loraCount === 0 ? "No LoRAs" : loraCount === 1 ? "1 LoRA" : `${loraCount} LoRAs`,
+  ].join(" · ");
+  const refModTokens = refModCompositionPreview.preview?.totalTokens;
+  const refModTabSummary = outgoingRefModIds.length
+    ? `${outgoingRefModIds.length} selected${refModTokens === undefined ? "" : ` · ${Number(refModTokens).toLocaleString()} tokens`}`
+    : outgoingRefModComposition
+      ? "Step curve"
+      : "None";
+  const styleName = styleAxisAvailable ? findStyleById(styleId)?.name : null;
+  const styleTabParts = [
+    styleName,
+    selectedPreset ? selectedPreset.name ?? selectedPreset.id : null,
+    generalStack.length ? `+${generalStack.length} general` : null,
+  ].filter(Boolean);
+  const samplingOverrides = [
+    seed !== "" && seed != null ? `seed ${seed}` : null,
+    stepsOverride !== "" && stepsOverride != null && !lightningActive && !stepsPinned ? `${stepsOverride} steps` : null,
+    supportsGuidance && guidanceOverride !== "" && guidanceOverride != null ? `cfg ${guidanceOverride}` : null,
+    sampler && sampler !== "default" ? sampler : null,
+    scheduler && scheduler !== "default" ? scheduler : null,
+  ].filter(Boolean);
+  const samplingTabSummary = [
+    samplingOverrides.length ? samplingOverrides.join(" · ") : "Model defaults",
+    showLightning ? (lightning ? "Lightning on" : "Lightning off") : null,
+    showTurbo && activeTurboVariant ? "Turbo" : null,
+  ].filter(Boolean).join(" · ");
+  const samplingChanged =
+    samplingOverrides.length > 0 ||
+    schedulerShiftExplicit ||
+    (supportsNegativePrompt && Boolean(negativePrompt?.trim()));
+
+  const panelValidationIssues = portableRefusal
+    ? [...videoValidity.surfaced, issue.error(portableRefusal.field, portableRefusal.detail)]
+    : videoValidity.surfaced;
+  const panelValidationSummary = summarize(panelValidationIssues);
 
   return (
     <ModelAvailabilityGate
       ready={modelReady}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Video Studio needs a video model"
-      description="Download a recommended video model to start generating."
+      description={(
+        <>
+          Download a recommended video model to start generating.{" "}
+          <HelpLink anchor="video-studio-needs-a-video-model" topic="video-studio">Which model do I need?</HelpLink>
+        </>
+      )}
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -1199,8 +1534,8 @@ export function VideoStudio() {
     >
     <section className="page-frame video-studio">
       <form className="studio-shell" onSubmit={submit}>
-        <WorkPanel className="studio-work-panel">
-          <VideoPromptComposer
+        <WorkPanel className="studio-work-panel video-compose-panel">
+          <VideoModePicker
             modeOptions={modeOptions}
             mode={mode}
             setMode={setMode}
@@ -1208,6 +1543,10 @@ export function VideoStudio() {
             modeTabBlockedText={modeTabBlockedText}
             openGuide={openGuide}
             onOpenPresets={onOpenPresets}
+          />
+
+          <VideoPromptComposer
+            onOpenPromptBuilder={onOpenPromptBuilder}
             setPrompt={setPrompt}
             promptless={promptless}
             prompt={prompt}
@@ -1218,9 +1557,31 @@ export function VideoStudio() {
             model={model}
             refinePrompt={refinePrompt}
             refineModel={refineModel}
+            loopModel={loopUtilityModel(models)}
             createModelDownloadJob={createModelDownloadJob}
-            motion={motion}
-            setMotion={setMotion}
+            status={(
+              <>
+                {/* Every reason Generate is dead — mode/preset/LoRA/worker problems — in one chip
+                    row, from the same summary that gates the button (sc-10650). Project, prompt
+                    and inputs are silent requirements: their empty fields show it. */}
+                <ValidationSummary issues={panelValidationIssues} label="Generate errors" />
+                {portableFeedbackStatus(portableFeedback) ? <p className="video-status-line" role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
+                <PromptBatchStatus batch={promptBatch} noun="videos" />
+                <VedaOutcome
+                  label="Recorded recipe attention"
+                  raw={launchRequest?.recipe?.rawAdapterSettings}
+                />
+                {canStartNewGenerationFromReplay ? (
+                  <button
+                    className="secondary-action video-start-new"
+                    onClick={handleStartNewGenerationFromReplay}
+                    type="button"
+                  >
+                    {startNewGenerationLabel}
+                  </button>
+                ) : null}
+              </>
+            )}
           />
 
           <VideoSourcePanel
@@ -1256,6 +1617,21 @@ export function VideoStudio() {
             audioAssets={audioAssets}
             setReferenceAudioAssetIds={setReferenceAudioAssetIds}
             referenceAudioAssetIds={referenceAudioAssetIds}
+            h3Keyframes={h3Keyframes}
+            h3EndFrame={h3Continuing}
+            showReferenceImages={takesReferences}
+            h3Continuation={
+              h3Continuing
+                ? {
+                    anchorFrames: h3AnchorFrames,
+                    setAnchorFrames: setH3AnchorFrames,
+                    trimOverlap: h3TrimOverlap,
+                    setTrimOverlap: setH3TrimOverlap,
+                    options: MINIMAX_H3_GUIDE_LENGTHS,
+                    notice: h3ContinuationNotice,
+                  }
+                : null
+            }
             scail2MultiReferenceEnabled={scail2MultiReferenceEnabled}
             scail2ReferenceOverflow={scail2ReferenceOverflow}
             createPersonDetectionJob={createPersonDetectionJob}
@@ -1280,236 +1656,280 @@ export function VideoStudio() {
             setUserModel={setUserModel}
           />
 
-          <VideoGenerationSettings
-            selectedModel={selectedModel}
-            setUserModel={setUserModel}
-            model={model}
-            modelsForMode={modelsForMode}
-            mode={mode}
-            macVideoModels={macVideoModels}
-            createModelDownloadJob={createModelDownloadJob}
-            recipeModelNotice={recipeModelNotice}
-            setResolution={setResolution}
-            resolution={resolution}
-            resolutionOptions={resolutionOptions}
-            setDuration={setDuration}
-            setAutoDuration={setAutoDuration}
-            duration={duration}
-            durationOptions={durationOptions}
-            fps={fps}
-            showTierPicker={showTierPicker}
-            quantTier={quantTier}
-            handleExecutionTierChange={handleExecutionTierChange}
-            tierPickerItems={tierPickerItems}
-            tierSwitching={tierSwitching}
-            tierHasMemoryRisk={tierHasMemoryRisk}
-            selectedLoras={selectedLoras}
-            selectedLoraIds={selectedLoraIds}
-            compatibleLoras={compatibleLoras}
-            userSelectedLoraCount={userSelectedLoraCount}
-            toggleLora={toggleLora}
-            effectiveLoraWeight={effectiveLoraWeight}
-            setLoraWeight={setLoraWeight}
-            loraEmptyMessage={loraEmptyMessage}
-            createLoraDownloadJob={createLoraDownloadJob}
-            activeProject={activeProject}
-            createLoraImportJob={createLoraImportJob}
-            models={models}
-            appearance={appearance}
-            styleAxisAvailable={styleAxisAvailable}
-            styleId={styleId}
-            setStyleId={setStyleId}
-            selectedPreset={selectedPreset}
-            availablePresets={availablePresets}
-            setSelectedPresetId={setSelectedPresetId}
-            availableGeneralPresets={availableGeneralPresets}
-            generalStackIds={generalStackIds}
-            toggleGeneralPreset={toggleGeneralPreset}
-            presetPromptParts={presetPromptParts}
-            presetLoraDetails={presetLoraDetails}
-            presetName={presetName}
-            setPresetName={setPresetName}
-            savingPreset={savingPreset}
-            presetSaveMessage={presetSaveMessage}
-            setPresetSaveMessage={setPresetSaveMessage}
-            handleSaveAsPreset={handleSaveAsPreset}
-            presetScope={presetScope}
-            setPresetScope={setPresetScope}
+          {/* The settings strip MUST stay the work panel's last child: it bleeds to the panel's
+              edges and rounds its bottom corners. Only the open tab's panel is mounted. */}
+          <StudioSettingsTabs
+            active={settingsTab}
+            onChange={setSettingsTab}
+            tabs={[
+              {
+                id: "model",
+                label: "Model & output",
+                summary: modelTabSummary,
+                attention: Boolean(selectedModel?.updateAvailable || recipeModelNotice),
+                attentionLabel: selectedModel?.updateAvailable ? "Model update available" : "Recipe model not installed",
+                content: (
+                  <VideoModelOutputSettings
+                    selectedModel={selectedModel}
+                    setUserModel={setUserModel}
+                    model={model}
+                    modelsForMode={modelsForMode}
+                    mode={mode}
+                    macVideoModels={macVideoModels}
+                    createModelDownloadJob={createModelDownloadJob}
+                    recipeModelNotice={recipeModelNotice}
+                    setResolution={setResolution}
+                    resolution={resolution}
+                    resolutionOptions={resolutionOptions}
+                    setDuration={setDuration}
+                    setAutoDuration={setAutoDuration}
+                    duration={duration}
+                    durationOptions={durationOptions}
+                    durationHint={durationHint}
+                    fps={fps}
+                    setFps={setFps}
+                    fpsOptions={fpsOptions}
+                    showTierPicker={showTierPicker}
+                    quantTier={quantTier}
+                    handleExecutionTierChange={handleExecutionTierChange}
+                    tierPickerItems={tierPickerItems}
+                    tierSwitching={tierSwitching}
+                    tierHasMemoryRisk={tierHasMemoryRisk}
+                    setRequestedGpu={setRequestedGpu}
+                    requestedGpu={requestedGpu}
+                    gpuOptions={gpuOptions}
+                    activeBackend={activeBackend}
+                    flashAttn={flashAttn}
+                    setFlashAttn={setFlashAttn}
+                    lossyAttention={lossyAttention}
+                    setLossyAttention={setLossyAttention}
+                    lossyAttentionError={lossyAttentionBlockMessage}
+                    supportsPromptEnhancement={supportsPromptEnhancement}
+                    enhancePrompt={enhancePrompt}
+                    setEnhancePrompt={setEnhancePrompt}
+                    supportsStockPromptEnhancement={supportsStockPromptEnhancement}
+                    supportsTextEncoderSelection={supportsTextEncoderSelection}
+                    setTextEncoderModel={setTextEncoderModel}
+                    selectedTextEncoderModel={selectedTextEncoderModel}
+                    textEncoderOptions={textEncoderOptions}
+                    selectedTextEncoderAvailable={selectedTextEncoderAvailable}
+                    defaultTextEncoderId={defaultTextEncoderId}
+                    validationSummary={panelValidationSummary}
+                  />
+                ),
+              },
+              {
+                id: "loras",
+                label: "Character & LoRAs",
+                summary: lorasTabSummary,
+                changed: Boolean(characterId) || userSelectedLoraCount > 0,
+                attention: loraIncompatibleCount > 0,
+                attentionLabel: "Incompatible LoRA selected",
+                content: (
+                  <VideoCharacterLoraSettings
+                    setCharacterId={setCharacterId}
+                    characterId={characterId}
+                    characters={characters}
+                    setCharacterLookId={setCharacterLookId}
+                    characterLookId={characterLookId}
+                    selectedModel={selectedModel}
+                    selectedLoras={selectedLoras}
+                    selectedLoraIds={selectedLoraIds}
+                    compatibleLoras={compatibleLoras}
+                    userSelectedLoraCount={userSelectedLoraCount}
+                    toggleLora={toggleLora}
+                    effectiveLoraWeight={effectiveLoraWeight}
+                    setLoraWeight={setLoraWeight}
+                    loraEmptyMessage={loraEmptyMessage}
+                    createLoraDownloadJob={createLoraDownloadJob}
+                    activeProject={activeProject}
+                    createLoraImportJob={createLoraImportJob}
+                    models={models}
+                    validationSummary={panelValidationSummary}
+                  />
+                ),
+              },
+              {
+                // Saved RefMods (SW-6056): their own catalog and picker, never the LoRA picker. Gated on
+                // the model's declared `limits.maxRefMods`.
+                id: "refmods",
+                label: "RefMods",
+                summary: refModTabSummary,
+                changed: outgoingRefModIds.length > 0 || Boolean(outgoingRefModComposition),
+                attention: Boolean(refModBlockMessage || refModPreset.notice),
+                attentionLabel: "RefMods need attention",
+                content: showRefMods ? (
+                  <RefModPicker
+                    cap={refCaps.refMods}
+                    catalog={refModCatalog}
+                    composition={refModComposition}
+                    notice={refModPreset.notice}
+                    onApplyPromptHint={applyRefModPromptHint}
+                    onChange={setRefModSelections}
+                    onCompositionChange={setRefModComposition}
+                    preview={refModCompositionPreview}
+                    selections={refModSelections}
+                  />
+                ) : null,
+              },
+              {
+                id: "style",
+                label: "Style & look",
+                summary: styleTabParts.length ? styleTabParts.join(" · ") : "None",
+                changed: styleTabParts.length > 0 || Boolean(appearance.active),
+                content: (
+                  <VideoStyleSettings
+                    selectedModel={selectedModel}
+                    mode={mode}
+                    activeProject={activeProject}
+                    appearance={appearance}
+                    styleAxisAvailable={styleAxisAvailable}
+                    styleId={styleId}
+                    setStyleId={setStyleId}
+                    selectedPreset={selectedPreset}
+                    availablePresets={availablePresets}
+                    setSelectedPresetId={setSelectedPresetId}
+                    availableGeneralPresets={availableGeneralPresets}
+                    generalStackIds={generalStackIds}
+                    toggleGeneralPreset={toggleGeneralPreset}
+                    presetPromptParts={presetPromptParts}
+                    presetLoraDetails={presetLoraDetails}
+                    presetName={presetName}
+                    setPresetName={setPresetName}
+                    savingPreset={savingPreset}
+                    presetSaveMessage={presetSaveMessage}
+                    setPresetSaveMessage={setPresetSaveMessage}
+                    handleSaveAsPreset={handleSaveAsPreset}
+                    presetScope={presetScope}
+                    setPresetScope={setPresetScope}
+                    styleApplied={styleApplied}
+                    composedStylePrompt={composedStylePrompt}
+                    styledNegativePrompt={appearance.active ? supportsNegativePrompt ? composeNegativePrompt(stackActive ? composedStack.negativePrompt : negativePrompt, appearance.resolved.negative) : "" : undefined}
+                    generalStack={generalStack}
+                    composedStack={composedStack}
+                    stackAddsNegative={supportsNegativePrompt && stackAddsNegative}
+                    stackAddsCount={stackAddsCount}
+                    validationSummary={panelValidationSummary}
+                  />
+                ),
+              },
+              {
+                id: "sampling",
+                label: "Sampling",
+                summary: samplingTabSummary,
+                changed: samplingChanged,
+                content: (
+                  <VideoSamplingSettings
+                    showTurbo={showTurbo}
+                    veda={veda}
+                    setVeda={setVeda}
+                    vedaSteps={vedaSteps}
+                    showLightning={showLightning}
+                    lightning={lightning}
+                    setLightning={setLightning}
+                    turboVariants={turboVariants}
+                    selectTurboVariant={selectTurboVariant}
+                    activeTurboVariant={activeTurboVariant}
+                    selectedModel={selectedModel}
+                    model={model}
+                    setTransformerVariant={setTransformerVariant}
+                    transformerVariant={transformerVariant}
+                    ltx25Dev={ltx25Dev}
+                    setVaeDecoder={setVaeDecoder}
+                    vaeDecoder={vaeDecoder}
+                    autoDuration={autoDuration}
+                    setAutoDuration={setAutoDuration}
+                    setAutoDurationMinSeconds={setAutoDurationMinSeconds}
+                    setAutoDurationMaxSeconds={setAutoDurationMaxSeconds}
+                    autoDurationMinSeconds={autoDurationMinSeconds}
+                    autoDurationMaxSeconds={autoDurationMaxSeconds}
+                    setTemporalUpsampleRounds={setTemporalUpsampleRounds}
+                    temporalUpsampleRounds={temporalUpsampleRounds}
+                    showClipStrength={showClipStrength}
+                    mode={mode}
+                    setVideoConditioningStrength={setVideoConditioningStrength}
+                    videoConditioningStrength={videoConditioningStrength}
+                    setBridgeRightVideoConditioningStrength={setBridgeRightVideoConditioningStrength}
+                    bridgeRightVideoConditioningStrength={bridgeRightVideoConditioningStrength}
+                    showQualitySegment={showQualitySegment}
+                    quality={quality}
+                    setQuality={setQuality}
+                    seed={seed}
+                    setSeed={setSeed}
+                    sampler={sampler}
+                    scheduler={scheduler}
+                    samplerOptions={samplerOptions}
+                    schedulerOptions={schedulerOptions}
+                    setSampler={setSampler}
+                    setScheduler={setScheduler}
+                    setSchedulerShift={setSchedulerShift}
+                    schedulerShift={schedulerShift}
+                    stepsChoice={stepsChoice}
+                    lightningActive={lightningActive}
+                    stepsOffMenu={stepsOffMenu}
+                    stepsOverride={stepsOverride}
+                    stepsPinned={stepsPinned}
+                    setStepsOverride={setStepsOverride}
+                    minSteps={minSteps}
+                    stepsPinnedValue={stepsPinnedValue}
+                    supportsGuidance={supportsGuidance}
+                    setGuidanceOverride={setGuidanceOverride}
+                    guidanceOverride={guidanceOverride}
+                    supportsNegativePrompt={supportsNegativePrompt}
+                    setNegativePrompt={setNegativePrompt}
+                    negativePrompt={negativePrompt}
+                    stepCache={stepCache}
+                    setStepCache={setStepCache}
+                    stepCacheError={stepCacheBlockMessage}
+                    validationSummary={panelValidationSummary}
+                  />
+                ),
+              },
+            ]}
           />
-
-          {/* sc-13136: the EXACT composed prompt the run will send once a style is active — recomputed
-              from the same base the submit uses so it can never drift. Sits under the Style axis row.
-              Hidden when no style applies. */}
-          <StyledPromptPreview active={styleApplied} composedPrompt={composedStylePrompt} appearanceActive={appearance.active} negativePrompt={appearance.active ? supportsNegativePrompt ? composeNegativePrompt(stackActive ? composedStack.negativePrompt : negativePrompt, appearance.resolved.negative) : "" : undefined} />
-
-          {/* `stackAddsNegative` is ANDed with the engine's negative-prompt axis (sc-8445). This
-              panel is captioned "Prompt sent" and exists so the user sees exactly what will be
-              generated; general presets are filtered on `kind === "general"` alone, so a preset
-              carrying `defaults.negativePrompt` reaches a CFG-free model too. Since submit now sends
-              `negativePrompt: ""` for such a model, showing the stack's `Negative:` line here would
-              assert something that is NOT sent — the same false-copy class this story exists to
-              remove. (Only the negative needs the guard: the preview's other extras are aspect and
-              count, which every video engine honors.) */}
-          <PresetStackPreview
-            generalStack={generalStack}
-            composed={composedStack}
-            stackAddsNegative={supportsNegativePrompt && stackAddsNegative}
-            stackAddsCount={stackAddsCount}
-          />
-
-          {durationHint ? <p className="helper-copy">{durationHint}</p> : null}
-
-          <AdvancedSection
-            hint="cleared values → model default"
-            onToggle={toggleAdvanced}
-            open={advancedOpen}
-          >
-            <VideoAdvancedPanel
-            showTurbo={showTurbo}
-            veda={veda}
-            setVeda={setVeda}
-            vedaSteps={vedaSteps}
-            setFps={setFps}
-            fps={fps}
-            fpsOptions={fpsOptions}
-            showLightning={showLightning}
-            lightning={lightning}
-            setLightning={setLightning}
-            turboVariants={turboVariants}
-            selectTurboVariant={selectTurboVariant}
-            activeTurboVariant={activeTurboVariant}
-            selectedModel={selectedModel}
-            model={model}
-            setLtxPipeline={setLtxPipeline}
-            ltxPipeline={ltxPipeline}
-            setDistilledVariant={setDistilledVariant}
-            distilledVariant={distilledVariant}
-            setPrecision={setPrecision}
-            precision={precision}
-            setTransformerVariant={setTransformerVariant}
-            transformerVariant={transformerVariant}
-            ltx25Dev={ltx25Dev}
-            setVaeDecoder={setVaeDecoder}
-            vaeDecoder={vaeDecoder}
-            autoDuration={autoDuration}
-            setAutoDuration={setAutoDuration}
-            setAutoDurationMinSeconds={setAutoDurationMinSeconds}
-            setAutoDurationMaxSeconds={setAutoDurationMaxSeconds}
-            autoDurationMinSeconds={autoDurationMinSeconds}
-            autoDurationMaxSeconds={autoDurationMaxSeconds}
-            setTemporalUpsampleRounds={setTemporalUpsampleRounds}
-            temporalUpsampleRounds={temporalUpsampleRounds}
-            supportsPromptEnhancement={supportsPromptEnhancement}
-            enhancePrompt={enhancePrompt}
-            setEnhancePrompt={setEnhancePrompt}
-            supportsStockPromptEnhancement={supportsStockPromptEnhancement}
-            supportsTextEncoderSelection={supportsTextEncoderSelection}
-            setTextEncoderModel={setTextEncoderModel}
-            selectedTextEncoderModel={selectedTextEncoderModel}
-            textEncoderOptions={textEncoderOptions}
-            selectedTextEncoderAvailable={selectedTextEncoderAvailable}
-            defaultTextEncoderId={defaultTextEncoderId}
-            showsLegacyLtxGuidanceControls={showsLegacyLtxGuidanceControls}
-            setLtxVideoCfg={setLtxVideoCfg}
-            ltxVideoCfg={ltxVideoCfg}
-            setLtxVideoStg={setLtxVideoStg}
-            ltxVideoStg={ltxVideoStg}
-            setLtxVideoRescale={setLtxVideoRescale}
-            ltxVideoRescale={ltxVideoRescale}
-            showClipStrength={showClipStrength}
-            mode={mode}
-            setVideoConditioningStrength={setVideoConditioningStrength}
-            videoConditioningStrength={videoConditioningStrength}
-            setBridgeRightVideoConditioningStrength={setBridgeRightVideoConditioningStrength}
-            bridgeRightVideoConditioningStrength={bridgeRightVideoConditioningStrength}
-            showQualitySegment={showQualitySegment}
-            quality={quality}
-            setQuality={setQuality}
-            showTorchQuantization={showTorchQuantization}
-            setQuantization={setQuantization}
-            quantization={quantization}
-            quantVariants={quantVariants}
-            setRequestedGpu={setRequestedGpu}
-            requestedGpu={requestedGpu}
-            gpuOptions={gpuOptions}
-            seed={seed}
-            setSeed={setSeed}
-            sampler={sampler}
-            scheduler={scheduler}
-            samplerOptions={samplerOptions}
-            schedulerOptions={schedulerOptions}
-            setSampler={setSampler}
-            setScheduler={setScheduler}
-            showSchedulerPicker={showSchedulerPicker}
-            setSchedulerShift={setSchedulerShift}
-            schedulerShift={schedulerShift}
-            stepsChoice={stepsChoice}
-            lightningActive={lightningActive}
-            stepsOffMenu={stepsOffMenu}
-            stepsOverride={stepsOverride}
-            stepsPinned={stepsPinned}
-            setStepsOverride={setStepsOverride}
-            minSteps={minSteps}
-            stepsPinnedValue={stepsPinnedValue}
-            supportsGuidance={supportsGuidance}
-            setGuidanceOverride={setGuidanceOverride}
-            guidanceOverride={guidanceOverride}
-            setCharacterId={setCharacterId}
-            characterId={characterId}
-            characters={characters}
-            setCharacterLookId={setCharacterLookId}
-            characterLookId={characterLookId}
-            supportsNegativePrompt={supportsNegativePrompt}
-            setNegativePrompt={setNegativePrompt}
-            negativePrompt={negativePrompt}
-            createVideoUpscaleJob={createVideoUpscaleJob}
-            importAsset={importAsset}
-            macCapabilities={macCapabilities}
-            onLocalJobCreated={onLocalJobCreated}
-            onOpenQueue={onOpenQueue}
-            selectedAsset={selectedAsset}
-            activeProject={activeProject}
-            videoAssets={videoAssets}
-          />
-          </AdvancedSection>
-
-          {/* Every reason Generate is dead — mode/preset/LoRA/worker problems — in one chip
-              row, from the same summary that gates the button (sc-10650). Project, prompt
-              and inputs are silent requirements: their empty fields show it. */}
-          <ValidationSummary issues={videoValidity.surfaced} label="Generate errors" />
-          <VedaOutcome
-            label="Recorded recipe attention"
-            raw={launchRequest?.recipe?.rawAdapterSettings}
-          />
-          {canStartNewGenerationFromReplay ? (
-            <button
-              className="secondary-action"
-              onClick={handleStartNewGenerationFromReplay}
-              type="button"
-            >
-              {startNewGenerationLabel}
-            </button>
-          ) : null}
-
         </WorkPanel>
 
-        <VideoReviewPanel
-            localJobs={localJobs}
-            assets={assets}
-            onPreview={onPreview}
-            onCancelJob={onCancelJob}
-            onOpenQueue={onOpenQueue}
-            latestAssets={latestAssets}
-            deleteAsset={deleteAsset}
-            purgeAsset={purgeAsset}
-            updateAssetStatus={updateAssetStatus}
-            comparisonAsset={comparisonAsset}
-            comparisonSource={comparisonSource}
-            comparisonMode={comparisonMode}
-            setComparisonMode={setComparisonMode}
-            abSide={abSide}
-            setAbSide={setAbSide}
-          />
+        <VideoResultsArea
+          summary={`${ltx25AutoDurationEnabled ? "auto length" : formatSeconds(duration)} · ${resolution.replace("x", " × ")} · ${fps} fps`}
+          batch={(
+            <VideoReviewPanel
+              onContinueClip={continueH3Clip}
+              localJobs={localJobs}
+              assets={assets}
+              onPreview={onPreview}
+              onCancelJob={onCancelJob}
+              onOpenQueue={onOpenQueue}
+              latestAssets={latestAssets}
+              deleteAsset={deleteAsset}
+              purgeAsset={purgeAsset}
+              updateAssetStatus={updateAssetStatus}
+              comparisonAsset={comparisonAsset}
+              comparisonSource={comparisonSource}
+              comparisonMode={comparisonMode}
+              setComparisonMode={setComparisonMode}
+              abSide={abSide}
+              setAbSide={setAbSide}
+            />
+          )}
+          upscale={(
+            /* Video upscale (super-resolve an existing clip) — it operates on a selected existing
+               asset, independent of the current generation payload, and every control in it is a
+               type="button" so it never submits the compose form it sits inside. */
+            <VideoUpscalePanel
+              characters={characters}
+              createVideoUpscaleJob={createVideoUpscaleJob}
+              importAsset={importAsset}
+              macCapabilities={macCapabilities}
+              onSubmitted={(job) => {
+                onLocalJobCreated(job);
+                onOpenQueue();
+              }}
+              selectedAsset={selectedAsset}
+              projectId={activeProject?.id}
+              videoAssets={videoAssets}
+            />
+          )}
+        />
       </form>
       <StudioPromptGuide open={guideOpen} guide={promptGuide} modelName={selectedModel?.name} onClose={closeGuide} />
     </section>

@@ -26,7 +26,7 @@ fn edit_options(harness: &Harness, export: bool) -> EditOptions {
     EditOptions {
         run_record_path: harness.out_dir().join("run.json"),
         export,
-        poll_interval: Duration::from_millis(250),
+        poll_interval: super::film_harness::TEST_POLL_INTERVAL,
     }
 }
 
@@ -540,9 +540,12 @@ async fn every_preflight_ignores_a_stale_worker_row_that_still_advertises_the_ca
                 app,
                 "POST",
                 "/api/v1/workers/stale-gpu/heartbeat",
+                // Claims ride along as the real worker republishes them: an `offline` row drops
+                // its claim set, and reviving it requires republication.
                 json!({
                     "status": worker_status, "loadedModels": [],
                     "utilization": { "memoryTotalMb": 128 * 1024 },
+                    "portableSourceClaims": [],
                 }),
             )
             .await;
@@ -1496,6 +1499,7 @@ async fn the_repair_loop_ceiling_bounds_a_never_converging_planner_whatever_the_
 
 /// Decode `[start, start + seconds)` of `path` to mono 48 kHz PCM, the way the worker's measured
 /// mix tests do.
+#[cfg(feature = "worker")]
 fn decode_window(path: &Path, start: f64, seconds: f64) -> Vec<f64> {
     let output = std::process::Command::new("ffmpeg")
         .args([
@@ -1528,6 +1532,7 @@ fn decode_window(path: &Path, start: f64, seconds: f64) -> Vec<f64> {
 }
 
 /// Goertzel magnitude of `frequency` in `samples`, normalised by length.
+#[cfg(feature = "worker")]
 fn tone_level(samples: &[f64], frequency: f64) -> f64 {
     if samples.is_empty() {
         return 0.0;
@@ -1545,6 +1550,7 @@ fn tone_level(samples: &[f64], frequency: f64) -> f64 {
 }
 
 /// The `Stream #…: Audio:` / `Video:` lines ffmpeg prints for `path`.
+#[cfg(feature = "worker")]
 fn stream_kinds(path: &Path) -> Vec<String> {
     let output = std::process::Command::new("ffmpeg")
         .args(["-hide_banner", "-i", &path.display().to_string()])
@@ -1573,6 +1579,7 @@ fn stream_kinds(path: &Path) -> Vec<String> {
 ///
 /// Gated exactly as the worker's measured mix tests are: skips without ffmpeg locally, asserts
 /// under `SCENEWORKS_REQUIRE_FFMPEG`, which CI sets on the Linux lane.
+#[cfg(feature = "worker")]
 #[tokio::test]
 async fn a_real_timeline_export_mixes_the_harness_four_track_sequence() {
     if !crate::tests::film_harness::ffmpeg_reachable() {
@@ -1616,30 +1623,31 @@ async fn a_real_timeline_export_mixes_the_harness_four_track_sequence() {
         .expect("the API serves");
     });
     let data_dir = harness.temp_dir.path().join("data");
-    let worker_settings = sceneworks_worker::Settings {
-        api_url: format!("http://127.0.0.1:{port}"),
-        access_token: None,
-        data_dir: data_dir.clone(),
-        resolved_cache: Default::default(),
-        config_dir: harness.temp_dir.path().join("config"),
-        worker_id: "real-utility-worker".to_owned(),
-        gpu_id: "cpu".to_owned(),
-        is_child_worker: true,
-        poll_seconds: 1,
-        heartbeat_seconds: 5,
-        shutdown_timeout_seconds: 1,
-        huggingface_base_url: "http://127.0.0.1:9".to_owned(),
-        huggingface_token: None,
-        credentials: Vec::new(),
-        max_lora_url_bytes: 1 << 30,
-        max_model_url_bytes: 1 << 30,
-        allow_private_lora_urls: false,
-        utility_workers: 1,
-        backend_mlx_enabled: false,
-        backend_candle_enabled: false,
-        external_model_roots: Vec::new(),
-        gpu_memory_limit_bytes: 0,
-    };
+    let mut worker_settings = crate::tests::support::test_worker_settings(
+        format!("http://127.0.0.1:{port}"),
+        &harness.state.settings,
+    );
+    worker_settings.access_token = None;
+    worker_settings.data_dir = data_dir.clone();
+    worker_settings.resolved_cache = Default::default();
+    worker_settings.config_dir = harness.temp_dir.path().join("config");
+    worker_settings.worker_id = "real-utility-worker".to_owned();
+    worker_settings.gpu_id = "cpu".to_owned();
+    worker_settings.is_child_worker = true;
+    worker_settings.poll_seconds = 1;
+    worker_settings.heartbeat_seconds = 5;
+    worker_settings.shutdown_timeout_seconds = 1;
+    worker_settings.huggingface_base_url = "http://127.0.0.1:9".to_owned();
+    worker_settings.huggingface_token = None;
+    worker_settings.credentials = Vec::new();
+    worker_settings.max_lora_url_bytes = 1 << 30;
+    worker_settings.max_model_url_bytes = 1 << 30;
+    worker_settings.allow_private_lora_urls = false;
+    worker_settings.utility_workers = 1;
+    worker_settings.backend_mlx_enabled = false;
+    worker_settings.backend_candle_enabled = false;
+    worker_settings.external_model_roots = Vec::new();
+    worker_settings.gpu_memory_limit_bytes = 0;
     // Poll the real worker on its own thread with the shipped worker entry's stack
     // (`run_on_worker_entry_thread`). Its future holds every platform-compiled job handler, and on
     // macOS (MLX handlers included) an unoptimized build overflows libtest's 2 MiB test thread.

@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WorkerProgressCard } from "./WorkerProgressCard.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { modelsHelp } from "../screens/modelManager/models.help.js";
+import { simpleModelsHelp } from "../simple/simpleModels.help.js";
 import { appConfirm } from "../appConfirm.jsx";
 import { formatBytes } from "../formatting.js";
 import { hasPresentCredential } from "../credentials.js";
 import { isDesktop, tauriInvoke } from "../runtime.js";
-import { macModelBlock } from "../macGating.js";
+import { modelBlock } from "../modelEligibility.js";
 import { modelCapabilityChips } from "../modelCapabilities.js";
 import { normalizeLoraFamily } from "../presetUtils.js";
 import {
@@ -18,12 +22,14 @@ import {
   duplicateWarningText,
   fetchLibraryRoots,
   isLocalOnlyRefusal,
+  isMossFamily,
   linkedCorrection,
   linkedImportBody,
   managedImportBody,
   managedSourceProblem,
   modelCheckpointId,
   modelCompatibilityProblem,
+  MOSS_IMPORT_BASES,
   removeLibraryRoot,
   rescanLibraryCheckpoint,
   rootRemovalCopy,
@@ -108,6 +114,11 @@ export function CheckpointImportPanel({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [ownership, setOwnership] = useState(OWNERSHIP_LINKED);
+  // The open panel's ownership choice, for the help icon (SW-7503). The panel serves both UIs;
+  // each shell ignores the report addressed to the other mode.
+  const helpFacets = { import: open ? ownership : null };
+  useHelpSubView(modelsHelp, helpFacets);
+  useHelpSubView(simpleModelsHelp, helpFacets);
   // TWO independent operation tracks, because they run concurrently and neither may speak for the
   // other. A library scan resolving mid-import used to clear `busy` (re-enabling the submit button
   // under a running import) and overwrite the import's error with its own success — which took the
@@ -178,6 +189,8 @@ export function CheckpointImportPanel({
     [families, models],
   );
   const isH3Import = managed.family === "minimax-h3";
+  const isMossImport = isMossFamily(managed.family);
+  const compatibleMossBases = models.filter((model) => MOSS_IMPORT_BASES.includes(model.id));
   const compatibleH3Bases = models.filter((model) => ["minimax_h3", "minimax_h3_ref"].includes(model.id));
 
   const modelsByCheckpoint = useMemo(() => {
@@ -400,9 +413,11 @@ export function CheckpointImportPanel({
   function submitLinked(candidate) {
     const rootId = scan?.root?.rootId ?? "";
     const relativePath = candidate.candidate.relativePath;
-    const declaration = candidate.candidate.headerFamily === "minimax-h3"
-      ? { family: "minimax-h3", type: "video", ...linkedDeclarations[JSON.stringify([rootId, relativePath])] }
-      : {};
+    const headerFamily = candidate.candidate.headerFamily;
+    const declared = linkedDeclarations[JSON.stringify([rootId, relativePath])];
+    const declaration = headerFamily === "minimax-h3"
+      ? { family: "minimax-h3", type: "video", ...declared }
+      : isMossFamily(headerFamily) ? { family: headerFamily, ...declared } : {};
     const problem = modelCompatibilityProblem(declaration);
     if (problem) {
       setImportMessage({ ...NEUTRAL, tone: "error", text: problem });
@@ -557,7 +572,8 @@ export function CheckpointImportPanel({
 
         {roots.length === 0 && rootsLoaded ? (
           <p className="checkpoint-empty">
-            No linked libraries yet. Point SceneWorks at a folder of checkpoints — the files stay where they are.
+            No linked libraries yet. Point SceneWorks at a folder of checkpoints — the files stay where they are.{" "}
+            <HelpLink anchor="use-existing-model-library" topic="models">How linked libraries work</HelpLink>
           </p>
         ) : null}
 
@@ -672,7 +688,7 @@ export function CheckpointImportPanel({
     const correction = linkedCorrection(entry.status);
     const model = entry.status ? modelsByCheckpoint.get(entry.status.checkpointId) : null;
     const chips = model ? modelCapabilityChips(model) : [];
-    const block = model ? macModelBlock(model, macCapabilities) : null;
+    const block = model ? modelBlock(model, macCapabilities) : null;
     const declarationKey = JSON.stringify([renderedRootId, candidate.relativePath]);
     return (
       <li className="checkpoint-candidate" key={entry.checkpointId ?? candidate.relativePath}>
@@ -726,6 +742,11 @@ export function CheckpointImportPanel({
           })),
           `${candidate.relativePath} compatibility`,
         ) : null}
+        {isMossFamily(candidate.headerFamily) ? renderMossDeclaration(
+          linkedDeclarations[declarationKey]?.baseModel,
+          (baseModel) => setLinkedDeclarations((current) => ({ ...current, [declarationKey]: { baseModel } })),
+          `${candidate.relativePath} compatibility`,
+        ) : null}
         {entry.selectable ? (
           <button disabled={importBusy} onClick={() => submitLinked(entry)} type="button">
             Use this checkpoint
@@ -768,6 +789,27 @@ export function CheckpointImportPanel({
           Declare the fine-tune’s trained compatibility; tensor shapes identify architecture only.
           fl2va and hybrid require baseModel minimax_h3; ref2va requires minimax_h3_ref.
           Hybrid supports either operation, not simultaneous keyframes and references.
+        </p>
+      </div>
+    );
+  }
+
+  // Base and SFT checkpoints have identical tensors, so only the user can say which one a file is.
+  function renderMossDeclaration(baseModel, onChange, label = "MOSS-Image compatibility") {
+    return (
+      <div aria-label={label} className="models-import-grid" role="group">
+        <label>
+          MOSS-Image version
+          <select onChange={(event) => onChange(event.target.value)} value={baseModel ?? ""}>
+            <option value="">Select Base or SFT</option>
+            {compatibleMossBases.map((model) => (
+              <option key={model.id} value={model.id}>{model.name ?? model.id}</option>
+            ))}
+          </select>
+        </label>
+        <p className="inline-note">
+          Pick the version this file was made from. SFT adds the sampler, scheduler and fast-step choices;
+          Base does not have them.
         </p>
       </div>
     );
@@ -894,7 +936,16 @@ export function CheckpointImportPanel({
           ) : null}
           <label>
             Type
-            <select aria-readonly="true" disabled value={managed.type}>
+            <select
+              onChange={(event) => setManaged((current) => ({
+                ...current,
+                type: event.target.value,
+                family: "",
+                baseModel: "",
+                minimaxH3Partition: "",
+              }))}
+              value={managed.type}
+            >
               <option value="image">Image</option>
               <option value="video">Video</option>
             </select>
@@ -903,13 +954,18 @@ export function CheckpointImportPanel({
             Family
             <select
               disabled={!importFamilies.length}
-              onChange={(event) => setManaged((current) => ({
-                ...current,
-                family: event.target.value,
-                type: event.target.value === "minimax-h3" ? "video" : "image",
-                baseModel: "",
-                minimaxH3Partition: "",
-              }))}
+              onChange={(event) => {
+                const family = event.target.value;
+                const familyType = family === "minimax-h3" ? "video"
+                  : models.find((model) => model.family === family && ["image", "video"].includes(model.type))?.type ?? "image";
+                setManaged((current) => ({
+                  ...current,
+                  family,
+                  type: family ? familyType : current.type,
+                  baseModel: "",
+                  minimaxH3Partition: "",
+                }));
+              }}
               value={managed.family}
             >
               {importFamilies.length ? (
@@ -926,8 +982,21 @@ export function CheckpointImportPanel({
               )}
             </select>
           </label>
+          {managed.type === "video" && !managed.family ? (
+            <p className="inline-note">
+              For MiniMax-H3, choose family minimax-h3 to declare its compatible base model and partition.
+            </p>
+          ) : null}
           {isH3Import ? renderH3Declaration(managed, (field, value) =>
             setManaged((current) => ({ ...current, [field]: value })),
+          ) : null}
+          {managed.type === "image" && !managed.family ? (
+            <p className="inline-note">
+              Auto-detect adds a MOSS-Image file as Base. For an SFT file, choose the MOSS-Image family first.
+            </p>
+          ) : null}
+          {isMossImport ? renderMossDeclaration(managed.baseModel, (baseModel) =>
+            setManaged((current) => ({ ...current, baseModel })),
           ) : null}
           <label>
             Name

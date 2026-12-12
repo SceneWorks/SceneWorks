@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
+  utimesSync,
+  writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import { dirname, join } from "node:path";
@@ -11,8 +13,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  findMacMetallib,
   sidecarBuildPlan,
-  stageNonMacResourcePlaceholders,
+  stageFfmpegPlaceholder,
 } from "./build-sidecar-platform.mjs";
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
@@ -60,37 +63,46 @@ test("macOS preserves its non-candle MLX build", () => {
   });
 });
 
-test("Linux stages real files for every configured resource glob", (t) => {
-  const tempDir = mkdtempSync(join(os.tmpdir(), "sceneworks-sidecar-test-"));
-  t.after(() => rmSync(tempDir, { recursive: true }));
-  const onnxruntimeDir = join(tempDir, "onnxruntime");
-  const ffmpegDir = join(tempDir, "ffmpeg");
-  const staged = stageNonMacResourcePlaceholders("linux", {
-    onnxruntimeDir,
-    ffmpegDir,
-  });
-  const config = JSON.parse(
-    readFileSync(join(scriptsDir, "..", "tauri.conf.json"), "utf8"),
-  );
+test("all platforms package ONNX Runtime and ffmpeg resources", () => {
+  const config = JSON.parse(readFileSync(join(scriptsDir, "..", "tauri.conf.json"), "utf8"));
+  const windows = JSON.parse(readFileSync(join(scriptsDir, "..", "tauri.windows.conf.json"), "utf8"));
+  assert.equal(windows.bundle.resources["binaries/msvc-runtime/*.dll"], "./");
+  for (const glob of config.bundle.resources) {
+    const directory = glob.split("/")[0];
+    assert.equal(windows.bundle.resources[directory], directory, `Windows must package ${glob}`);
+  }
   for (const glob of ["onnxruntime/**/*", "ffmpeg/**/*"]) {
     assert.ok(config.bundle.resources.includes(glob));
-    const resourceDir = join(tempDir, glob.split("/")[0]);
-    assert.ok(readdirSync(resourceDir).length > 0, `${glob} must match a file`);
   }
-  assert.match(readFileSync(staged.onnxruntimeReadme, "utf8"), /sc-10376/);
-  assert.match(readFileSync(staged.ffmpegReadme, "utf8"), /PATH.*sc-10376/);
 });
 
-test("Windows stages its existing platform-specific placeholder guidance", (t) => {
+test("off-Mac packagers stage platform-specific ffmpeg guidance", (t) => {
   const tempDir = mkdtempSync(join(os.tmpdir(), "sceneworks-sidecar-test-"));
   t.after(() => rmSync(tempDir, { recursive: true }));
-  const staged = stageNonMacResourcePlaceholders("win32", {
-    onnxruntimeDir: join(tempDir, "onnxruntime"),
-    ffmpegDir: join(tempDir, "ffmpeg"),
-  });
-  assert.match(readFileSync(staged.onnxruntimeReadme, "utf8"), /%APPDATA%/);
-  assert.match(
-    readFileSync(staged.ffmpegReadme, "utf8"),
-    /Windows uses PATH ffmpeg/,
-  );
+  for (const [platform, expected] of [["linux", /PATH.*sc-10376/], ["win32", /Windows uses PATH ffmpeg/]]) {
+    const file = stageFfmpegPlaceholder(platform, join(tempDir, platform, "ffmpeg"));
+    assert.match(readFileSync(file, "utf8"), expected);
+  }
+});
+
+test("macOS packages the explicit Metal library ahead of the warm Cargo target and legacy cache", (t) => {
+  const temp = mkdtempSync(join(os.tmpdir(), "sceneworks-metallib-test-"));
+  t.after(() => rmSync(temp, { recursive: true }));
+  const buildRoot = join(temp, "build");
+  const buildDir = join(buildRoot, "pmetal-mlx-sys-warm", "out", "build", "lib");
+  mkdirSync(buildDir, { recursive: true });
+  const warm = join(buildDir, "mlx.metallib");
+  const exact = join(temp, "exact.metallib");
+  const empty = join(temp, "empty.metallib");
+  const legacyPath = join(temp, "legacy.metallib");
+  for (const path of [warm, exact, legacyPath]) writeFileSync(path, "metal fixture");
+  writeFileSync(empty, "");
+  utimesSync(exact, new Date(0), new Date(0));
+
+  assert.equal(findMacMetallib({ exactPath: exact, buildRoot, legacyPath }), exact);
+  for (const exactPath of ["relative.metallib", join(temp, "missing.metallib"), empty, buildDir]) {
+    assert.throws(() => findMacMetallib({ exactPath, buildRoot, legacyPath }), /PMETAL_METALLIB_PATH/);
+  }
+  assert.equal(findMacMetallib({ exactPath: "", buildRoot, legacyPath }), warm);
+  assert.equal(findMacMetallib({ buildRoot: join(temp, "missing-build"), legacyPath }), legacyPath);
 });

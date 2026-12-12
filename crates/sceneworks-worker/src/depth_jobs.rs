@@ -42,8 +42,7 @@ use sceneworks_core::project_store::ProjectStore;
 use serde_json::{json, Value};
 
 use crate::{
-    heartbeat, progress_payload, run_blocking_with_heartbeat, update_job, ApiClient, Settings,
-    WorkerError, WorkerResult,
+    heartbeat, progress_payload, update_job, ApiClient, Settings, WorkerError, WorkerResult,
 };
 
 /// The export's folder inside the weights repo.
@@ -70,14 +69,7 @@ fn typed(code: &str, detail: impl std::fmt::Display) -> WorkerError {
 
 /// The production loader: the backend's Iris depth provider.
 fn backend_load(spec: &LoadSpec) -> gen_core::Result<Box<dyn IrisDepthEstimator>> {
-    #[cfg(target_os = "macos")]
-    {
-        runtime_macos::providers::iris::depth::load(spec)
-    }
-    #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    {
-        runtime_cuda::providers::iris::depth::load(spec)
-    }
+    crate::inference_runtime::load_iris_depth_estimator(spec)
 }
 
 pub(crate) async fn run_image_depth_job(
@@ -194,15 +186,59 @@ where
     // them — and on CUDA the free-VRAM probe would count the departing model and refuse a run that
     // fits once it is gone.
     evict_resident_engines().await?;
-    let available_gb = crate::fit_gate::lane_available_gb(&settings.gpu_id).await;
+    let available_gb = crate::admission::budget::probe_lane_available_gb(&settings.gpu_id)
+        .await
+        .ok();
     let declaration = DepthAdmission::from_payload(&job.payload, ADMISSION_LANE)?;
-    admission_decision(&declaration, &plan, available_gb)?;
-
-    // Reserve the output names now so a cancel/failure can clean exactly these files.
-    let outputs = DepthOutputPaths::reserve(&project_path);
-    if let Some(parent) = outputs.npy.parent() {
-        tokio::fs::create_dir_all(parent).await?;
+    let manifest_entry = job
+        .payload
+        .get("modelManifestEntry")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let cell_minimum = crate::admission::image::image_cell_minimum_for_manifest(
+        "iris_3b_depth",
+        &manifest_entry,
+        ADMISSION_LANE,
+        "fp16",
+        plan.model_width,
+        plan.model_height,
+        1,
+        0,
+        0,
+        "image_depth",
+        false,
+    );
+    if let Some(warning) = admission_decision_with_minimum(
+        &declaration,
+        &plan,
+        available_gb,
+        cell_minimum.as_ref(),
+        None,
+    )? {
+        crate::progress::report_memory_warning(api, settings, &job.id, &warning).await;
     }
+
+    // SW-7063 (`LANE-4` / `M11`): stage both `.npy` and `.preview.png` companion privately under
+    // `<project>/.staging/attempts/<job_id>/<attempt_id>/assets/depth/...` so zero public files
+    // appear before atomic terminal commit. Dropping an uncommitted stager removes ONLY this
+    // attempt's staging directory on cancel or failure.
+    let outputs = DepthOutputPaths::reserve(&project_path);
+    let stager = crate::generation_lane::staging::shared_stager(
+        crate::generation_lane::staging::AttemptOutputStager::for_active_attempt(
+            project_path.clone(),
+            &job.id,
+            &settings.worker_id,
+        ),
+    );
+    let (staged_npy_rel, staged_npy_abs) = stager
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .prepare_staged_target(&outputs.npy_rel)?;
+    let (staged_preview_rel, staged_preview_abs) = stager
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .prepare_staged_target(&outputs.preview_rel)?;
     update_job(
         api,
         &job.id,
@@ -224,8 +260,6 @@ where
     let cancel = CancelFlag::new();
     let spec = depth_load_spec(&export.dir);
     let task_cancel = cancel.clone();
-    let partial_npy = outputs.partial_npy.clone();
-    let partial_preview = outputs.partial_preview.clone();
     let rgb = source.image;
     let task = crate::load_progress::spawn_blocking(move || -> WorkerResult<DepthMetadata> {
         let estimator = loader(&spec).map_err(|error| map_engine_error("load", error))?;
@@ -237,6 +271,7 @@ where
                 pixels: rgb.into_raw(),
             },
             resolution,
+            memory: None,
             cancel: task_cancel,
         };
         let output = estimator
@@ -260,33 +295,16 @@ where
         }
         let npy = encode_npy_f32(output.map.width, output.map.height, &output.map.values)
             .map_err(WorkerError::Engine)?;
-        std::fs::write(&partial_npy, npy)?;
+        std::fs::write(&staged_npy_abs, npy)?;
         let preview = colorize_inferno(&output.map);
         image::RgbImage::from_raw(preview.width, preview.height, preview.pixels)
             .ok_or_else(|| WorkerError::Engine("depth preview buffer size mismatch".to_owned()))?
-            .save_with_format(&partial_preview, image::ImageFormat::Png)
+            .save_with_format(&staged_preview_abs, image::ImageFormat::Png)
             .map_err(|error| WorkerError::Io(std::io::Error::other(error)))?;
         Ok(output.metadata)
     });
-    let metadata = match run_blocking_with_heartbeat(
-        api,
-        settings,
-        &job.id,
-        Some(cancel),
-        "Depth estimation canceled.",
-        "depth estimation task",
-        crate::no_cancel_ack(),
-        task,
-    )
-    .await
-    {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            outputs.discard();
-            return Err(error);
-        }
-    };
-    let fact = depth_asset_fact(DepthFactInputs {
+    let metadata = supervise_depth_task(api, settings, &job.id, cancel, task).await?;
+    let mut fact = depth_asset_fact(DepthFactInputs {
         outputs: &outputs,
         request: &request,
         source_name: &source_name,
@@ -296,32 +314,58 @@ where
             .trained_model()
             .map(|_| data_relative_path(&settings.data_dir, &export.dir)),
     });
-    let result = depth_job_result(&outputs, &metadata, request.trained_model(), fact);
-    if let Err(error) = outputs.publish() {
-        outputs.discard();
-        return Err(error);
+    if let Some(object) = fact.as_object_mut() {
+        object.insert(
+            sceneworks_core::attempt_staging::STAGED_MEDIA_PATH_KEY.to_owned(),
+            Value::String(staged_npy_rel),
+        );
+        object.insert(
+            sceneworks_core::attempt_staging::STAGED_COMPANIONS_KEY.to_owned(),
+            serde_json::to_value(vec![
+                sceneworks_core::attempt_staging::StagedCompanionFile {
+                    staged_path: staged_preview_rel,
+                    target_path: outputs.preview_rel.clone(),
+                },
+            ])
+            .map_err(WorkerError::Json)?,
+        );
     }
-    // The API persists the asset only when it accepts this completion; if it refuses, the
-    // published files would be orphans, so remove them before reporting the failure.
-    if let Err(error) = update_job(
+    let result = depth_job_result(&outputs, &metadata, request.trained_model(), fact);
+    crate::generation_lane::video_adapter::commit_staged_lane_hooks_result(
         api,
         &job.id,
-        progress_payload(
-            JobStatus::Completed,
-            ProgressStage::Completed,
-            1.0,
-            "Depth map ready.",
-            None,
-            Some(result),
-            None,
-        ),
+        None,
+        "Depth estimation canceled.",
+        "Depth map ready.".to_owned(),
+        result,
+        stager,
+    )
+    .await?;
+    Ok(())
+}
+
+/// Supervise the blocking depth-estimation task through the shared `StreamSupervisor`-backed
+/// single-shot adapter (`SW-7063` / `LANE-4`).
+async fn supervise_depth_task(
+    api: &ApiClient,
+    settings: &Settings,
+    job_id: &str,
+    cancel: CancelFlag,
+    task: tokio::task::JoinHandle<WorkerResult<DepthMetadata>>,
+) -> WorkerResult<DepthMetadata> {
+    let watchdog = crate::generation_lane::WatchdogPolicy::for_settings(settings)
+        .with_cancel_poll_min_interval(std::time::Duration::ZERO);
+    let config = crate::generation_lane::consumer::SingleShotSupervisionConfig::new(
+        "depth estimation task",
+        "Depth estimation canceled.",
+        "depth estimation produced no metadata",
+        watchdog,
+    )
+    .with_cancel(cancel);
+    crate::generation_lane::consumer::supervise_single_shot_task(
+        api, settings, job_id, config, task,
     )
     .await
-    {
-        outputs.discard();
-        return Err(error);
-    }
-    Ok(())
 }
 
 /// Drop the resident generator (and with it any staged text encoder) and the resident restoration
@@ -344,7 +388,7 @@ fn map_engine_error(stage: &str, error: gen_core::Error) -> WorkerError {
     match error {
         gen_core::Error::Canceled => WorkerError::Canceled("Depth estimation canceled.".to_owned()),
         gen_core::Error::Unsupported(detail) => typed(WRONG_TASK, detail),
-        other => WorkerError::Engine(format!("Iris depth {stage}: {other}")),
+        other => crate::generation_error(&format!("Iris depth {stage}"), other),
     }
 }
 
@@ -585,49 +629,76 @@ const ADMISSION_LANE: &str = "candle";
 
 /// Admit or refuse BEFORE loading. Never shrinks the requested resolution: a refusal names the
 /// numbers and the explicit alternative (a smaller cap).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn admission_decision(
     declaration: &DepthAdmission,
     plan: &DepthInputPlan,
     available_gb: Option<f64>,
 ) -> WorkerResult<()> {
+    admission_decision_with_minimum(declaration, plan, available_gb, None, None).map(|_| ())
+}
+
+/// Minimum-aware Iris-3B depth admission (`SW-7419` / `MMA-3`, `D4`, `D8`, `E5`).
+pub(crate) fn admission_decision_with_minimum(
+    declaration: &DepthAdmission,
+    plan: &DepthInputPlan,
+    available_gb: Option<f64>,
+    minimum: Option<&crate::admission::ComputedMinimum>,
+    exact_replay: Option<&sceneworks_core::admission::ExactReplayPin>,
+) -> WorkerResult<Option<sceneworks_core::admission::MemoryWarning>> {
     let pixels = u64::from(plan.model_width) * u64::from(plan.model_height);
     let needed_gb = declaration.predicted_peak_gb(pixels);
-    let available_gb = available_gb.ok_or_else(|| {
-        typed(
-            MEMORY_ADMISSION,
-            "the GPU memory budget is unavailable; refusing an unbounded depth run",
-        )
-    })?;
-    if needed_gb > available_gb {
-        return Err(typed(
-            MEMORY_ADMISSION,
-            format!(
-                "depth at a {}x{} model input (source {}x{}) needs about {needed_gb:.1} GB, but \
-                 {available_gb:.1} GB is available. Choose a smaller max side.",
-                plan.model_width, plan.model_height, plan.source_width, plan.source_height
-            ),
-        ));
+    let backend = if cfg!(target_os = "macos") {
+        "mlx"
+    } else {
+        "candle"
+    };
+    let resolved = crate::admission::utility::admit_iris_depth_with_minimum(
+        backend,
+        needed_gb,
+        available_gb,
+        None,
+        minimum,
+        exact_replay,
+    );
+    match resolved.decision {
+        crate::admission::AdmissionDecision::Refuse(refusal) => {
+            let detail = if refusal.reason_code == "budget_probe_unavailable" {
+                "the GPU memory budget is unavailable; refusing an unbounded depth run".to_owned()
+            } else {
+                format!(
+                    "depth at a {}x{} model input (source {}x{}) needs about {needed_gb:.1} GB, but \
+                     {:.1} GB is available. Choose a smaller max side.",
+                    plan.model_width,
+                    plan.model_height,
+                    plan.source_width,
+                    plan.source_height,
+                    available_gb.unwrap_or(0.0),
+                )
+            };
+            // The typed refusal keeps the code-prefixed wording `typed` gives every depth error.
+            Err(crate::admission::refusal_to_worker_error(
+                refusal.with_message(format!("[{MEMORY_ADMISSION}] {detail}")),
+            ))
+        }
+        _ => Ok(resolved.warning),
     }
-    Ok(())
 }
 
 // ---- outputs -----------------------------------------------------------------------------------
 
-/// Where one depth asset's two files go, and their `.partial` staging names.
+/// Planned target identifiers and relative paths for one depth asset (staged privately through
+/// `AttemptOutputStager` until terminal commit).
 pub(crate) struct DepthOutputPaths {
     pub asset_id: String,
     pub generation_set_id: String,
     pub created_at: String,
     pub npy_rel: String,
     pub preview_rel: String,
-    pub npy: PathBuf,
-    pub preview: PathBuf,
-    pub partial_npy: PathBuf,
-    pub partial_preview: PathBuf,
 }
 
 impl DepthOutputPaths {
-    pub(crate) fn reserve(project_path: &Path) -> Self {
+    pub(crate) fn reserve(_project_path: &Path) -> Self {
         let created_at = crate::now_rfc3339();
         let generation_set_id = format!("genset_{}", uuid::Uuid::new_v4().simple());
         let asset_id = crate::fresh_asset_id();
@@ -635,40 +706,12 @@ impl DepthOutputPaths {
         let stem = format!("{}_depth_{suffix}", &created_at[..10]);
         let npy_rel = format!("assets/depth/{generation_set_id}/{stem}.npy");
         let preview_rel = format!("assets/depth/{generation_set_id}/{stem}.preview.png");
-        let npy = project_path.join(&npy_rel);
-        let preview = project_path.join(&preview_rel);
         Self {
-            partial_npy: npy.with_extension("npy.partial"),
-            partial_preview: preview.with_extension("png.partial"),
             asset_id,
             generation_set_id,
             created_at,
             npy_rel,
             preview_rel,
-            npy,
-            preview,
-        }
-    }
-
-    /// Move both staged files into place (preview first, so a published `.npy` always has one).
-    pub(crate) fn publish(&self) -> WorkerResult<()> {
-        std::fs::rename(&self.partial_preview, &self.preview)?;
-        std::fs::rename(&self.partial_npy, &self.npy)?;
-        Ok(())
-    }
-
-    /// Remove every file this job may have produced, and the (then empty) set directory.
-    pub(crate) fn discard(&self) {
-        for path in [
-            &self.partial_npy,
-            &self.partial_preview,
-            &self.npy,
-            &self.preview,
-        ] {
-            let _ = std::fs::remove_file(path);
-        }
-        if let Some(dir) = self.npy.parent() {
-            let _ = std::fs::remove_dir(dir);
         }
     }
 }

@@ -1,52 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Icon } from "../Icons.jsx";
-import { Logo } from "../Logo.jsx";
-import { ScreenActiveContext } from "../../context/ScreenActiveContext.js";
 
-// Selective lazy keep-alive (sc-11959, backbone for epic 11949's edit persistence).
-// These view ids mount on FIRST visit and then stay mounted (hidden) so their React
-// state — in-progress prompt, settings, edits — survives leaving and returning, and
-// the studios stop re-hydrating (and clobbering) from localStorage on every visit.
-// Everything NOT listed here (Queue, Settings, Stats, Logs, Licenses, Models, and
-// Library/Assets) keeps today's conditional unmount-on-navigation behavior. Training
-// contributes two view ids — the default "Train" workspace and the "LibraryDataSets"
-// Data Sets mode — both part of the Training Studio family.
-export const KEEP_ALIVE_VIEWS = Object.freeze(
-  new Set([
-    "Image",
-    "Video",
-    "Audio",
-    "Characters",
-    "Document",
-    "Train",
-    "LibraryDataSets",
-    "Presets",
-    "Poses",
-    "Keypoints",
-    "Editor",
-    "ImageEditor",
-    "VectorStudio",
-  ]),
-);
-
-// Wrapper for a kept-alive screen (sc-11959). The screen mounts once and then stays
-// mounted; navigating away toggles `active` false, which hides the pane instead of
-// unmounting it. `display: contents` (see .keep-alive-pane in styles.css) keeps the
-// wrapper transparent to the .workspace flex column while visible — the child screen
-// lays out exactly as a direct .workspace child would — and the `hidden` attribute
-// drops it from layout and the accessibility tree while backgrounded. The pane also
-// publishes `active` on ScreenActiveContext so the screen can pause expensive work
-// when hidden (S2) or drop a leave-guard when it isn't the foreground view.
-export function KeepAlivePane({ active, children }) {
-  return (
-    <div className="keep-alive-pane" hidden={!active}>
-      <ScreenActiveContext.Provider value={active}>{children}</ScreenActiveContext.Provider>
-    </div>
-  );
-}
-
-// Exported so the nav registration (Workspace / Library / System sections) is assertable in
-// unit tests without rendering the whole App (epic 13400 C0 mirrors the KEEP_ALIVE_VIEWS export).
+// Top-level navigation mounts only the selected page.
 export const navSections = [
   {
     label: "Workspace",
@@ -58,6 +13,9 @@ export const navSections = [
       // Character Studio is a generative studio (sc-2300) — it sits with Image/Video,
       // below Video and above Training, not in the Library section.
       { id: "Characters", icon: Icon.Character },
+      // SW-7473 (E5): opens the Prompt Builder (after asking for a target studio) over the current
+      // page rather than navigating; `opens` marks an entry that is not a page.
+      { id: "PromptBuilder", label: "Prompt Builder", icon: Icon.Columns, opens: "promptBuilder" },
       { id: "Document", icon: Icon.Wand },
       { id: "Train", icon: Icon.Train },
       { id: "ImageEditor", label: "Image Editor", icon: Icon.ImageEditor },
@@ -84,6 +42,8 @@ export const navSections = [
       { id: "Stats", icon: Icon.Chart },
       { id: "Logs", icon: Icon.Logs },
       { id: "Settings", icon: Icon.Sliders },
+      // In-app help (SW-7491): directly below Settings. Its sidebar click always opens Help home.
+      { id: "Help", icon: Icon.Help },
       { id: "Licenses", icon: Icon.Info },
     ],
   },
@@ -91,7 +51,7 @@ export const navSections = [
 
 // Exported alongside navSections so a view's title/blurb registration is unit-testable.
 export const viewTitles = {
-  Library: { title: "Assets", blurb: "Browse stills and clips across all your projects." },
+  Library: { title: "Assets", blurb: "Browse this workspace's stills and clips." },
   LibraryDataSets: { title: "Data Sets", blurb: "Create and caption training datasets." },
   DatasetCatalogs: {
     title: "Dataset Catalogs",
@@ -120,6 +80,7 @@ export const viewTitles = {
     title: "Settings",
     blurb: "Appearance, generation defaults, storage, credentials and this machine.",
   },
+  Help: { title: "Help", blurb: "How each page, concept and control in SceneWorks works." },
   Licenses: {
     title: "Licenses",
     blurb: "Third-party components bundled with SceneWorks and their license notices.",
@@ -277,52 +238,5 @@ export function ProjectSwitcher({ activeProject, projects, onSelect, onCreate, d
         </div>
       ) : null}
     </div>
-  );
-}
-
-export function FirstRunProjectGate({ onCreate, disabled }) {
-  const [name, setName] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-
-  async function submit(event) {
-    event.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed || submitting) {
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await onCreate(trimmed);
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  return (
-    <section className="first-run-gate">
-      <div className="first-run-card">
-        <span className="first-run-mark" aria-hidden="true">
-          <Logo size={52} />
-        </span>
-        <h2>Create your first workspace</h2>
-        <p className="first-run-lede">
-          SceneWorks keeps your images, videos, characters, and timelines inside a
-          workspace. Create one to start generating.
-        </p>
-        <form className="first-run-form" onSubmit={submit}>
-          <input
-            aria-label="Workspace name"
-            autoFocus
-            disabled={disabled || submitting}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="e.g. My First Project"
-            value={name}
-          />
-          <button className="first-run-cta" disabled={disabled || submitting || !name.trim()} type="submit">
-            {submitting ? "Creating…" : "Create workspace"}
-          </button>
-        </form>
-      </div>
-    </section>
   );
 }

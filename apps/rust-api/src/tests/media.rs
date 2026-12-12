@@ -1,6 +1,6 @@
 //! rust-api media tests (split from tests.rs, sc-11217 F-030).
 use super::support::*;
-use crate::publish_queue;
+use crate::{flush_queue_publishes, request_queue_publish};
 use sceneworks_core::{contracts::JobType, jobs_store::CreateJob};
 use std::sync::Arc;
 
@@ -774,10 +774,10 @@ async fn event_tickets_are_protected_and_match_contract_shape() {
 async fn event_ticket_mint_preserves_the_complete_reconnect_context() {
     let temp_dir = tempfile::tempdir().expect("temp dir creates");
     let (app, state) = create_app_with_state(test_settings(&temp_dir)).expect("app creates");
-    let active_job_ids = (0..600)
+    let active_job_ids = (0..crate::MAX_EVENT_TICKET_ACTIVE_JOB_IDS)
         .map(|index| format!("00000000-0000-4000-8000-{index:012}"))
         .collect::<Vec<_>>();
-    let terminal_job_ids = (0..200)
+    let terminal_job_ids = (0..crate::MAX_LISTED_JOBS)
         .map(|index| format!("10000000-0000-4000-8000-{index:012}"))
         .collect::<Vec<_>>();
 
@@ -866,7 +866,7 @@ async fn event_ticket_context_rejects_each_route_specific_memory_bound() {
     );
 
     let aggregate = (0..crate::MAX_EVENT_TICKET_ACTIVE_JOB_IDS)
-        .map(|index| format!("{index:04}-{}", "x".repeat(44)))
+        .map(|index| format!("{index:04}-{}", "x".repeat(92)))
         .collect::<Vec<_>>();
     assert!(
         aggregate.iter().map(String::len).sum::<usize>() > crate::MAX_EVENT_TICKET_CONTEXT_BYTES
@@ -1046,7 +1046,10 @@ async fn sse_snapshot_precedes_a_concurrent_queue_publication() {
         .cancel_job(&job_id)
         .expect("concurrent terminal transition commits");
     let publish_state = state.clone();
-    let publish = tokio::spawn(async move { publish_queue(&publish_state).await });
+    let publish = tokio::spawn(async move {
+        request_queue_publish(&publish_state);
+        flush_queue_publishes(&publish_state).await
+    });
     barrier.wait().await;
 
     publish
@@ -1158,6 +1161,7 @@ async fn sse_snapshot_reconciles_only_requested_rows_beyond_the_recent_history_w
         duplicate_of_job_id: None,
         attempts: 1,
         initial_status: None,
+        memory_warning: None,
     };
     let target = state
         .jobs_store
@@ -1367,6 +1371,25 @@ async fn media_tickets_authenticate_project_file_urls() {
         assert_eq!(bytes, b"image-bytes");
         assert_eq!(headers["referrer-policy"], "no-referrer");
     }
+    // Reference preflight checks the original media with HEAD, without a token
+    // header or loopback bypass. It must share GET's ticket scope and file checks.
+    let ticketed_file = format!("{file_uri}?ticket={ticket_value}");
+    let (status, headers, bytes) =
+        request_raw(app.clone(), "HEAD", &ticketed_file, Body::empty(), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(bytes.is_empty());
+    assert_eq!(headers["content-length"], "11");
+    for (uri, expected) in [
+        (file_uri.clone(), StatusCode::UNAUTHORIZED),
+        (format!("{file_uri}?ticket=invalid"), StatusCode::UNAUTHORIZED),
+        (format!("/api/v1/jobs?ticket={ticket_value}"), StatusCode::UNAUTHORIZED),
+        (format!("/api/v1/projects/{project_id}/files/assets/images/missing.png?ticket={ticket_value}"), StatusCode::NOT_FOUND),
+    ] {
+        let (status, _, _) = request_raw(app.clone(), "HEAD", &uri, Body::empty(), &[]).await;
+        assert_eq!(status, expected, "{uri}");
+    }
+    let (status, _, _) = request_raw(app.clone(), "POST", &ticketed_file, Body::empty(), &[]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
     let thumbnail_uri = format!(
         "/api/v1/projects/{project_id}/files/assets/images/thumbnail-source.png?thumbnail=384&ticket={ticket_value}"
     );
@@ -1517,6 +1540,15 @@ fn media_ticket_paths_cover_exactly_the_media_routes() {
     assert!(is_ticketed_media_path("/api/v1/poses/preview/job_1/p.png"));
     assert!(is_ticketed_media_path(
         "/api/v1/catalogs/catalog_1/records/record_1/thumbnail"
+    ));
+    assert!(is_ticketed_media_path(
+        "/api/v1/catalogs/catalog_1/records/record_1/video"
+    ));
+    assert!(!is_ticketed_media_path(
+        "/api/v1/catalogs/catalog_1/video-shots"
+    ));
+    assert!(!is_ticketed_media_path(
+        "/api/v1/catalogs/catalog_1/records/record_1/video/raw"
     ));
     // …nothing else is.
     assert!(!is_ticketed_media_path("/api/v1/projects"));
@@ -2034,15 +2066,17 @@ async fn expired_media_ticket_route_returns_401_and_new_ticket_restores_read() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, b"{\"segments\":[]}");
     state.media_tickets.expire_for_test(old);
-    let (status, _, _) = request_raw(
-        app.clone(),
-        "GET",
-        &format!("{url}?ticket={old}"),
-        Body::empty(),
-        &[],
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    for method in ["GET", "HEAD"] {
+        let (status, _, _) = request_raw(
+            app.clone(),
+            method,
+            &format!("{url}?ticket={old}"),
+            Body::empty(),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
     let (status, fresh) = request_with_headers(
         app.clone(),
         "POST",

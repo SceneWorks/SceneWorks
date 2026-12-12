@@ -35,17 +35,17 @@ use serde_json::{json, Value};
 // the same cfg-gated split the sibling job modules use (sensenova_jobs.rs / video_jobs.rs). The whole
 // scorer (and its test stub) only exists under these two configs, so on the plain Linux parity build
 // (no `backend-candle`) `Image` is intentionally absent and nothing here is compiled.
-#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-use gen_core::Image;
-#[cfg(target_os = "macos")]
-use runtime_macos::media::Image;
+#[cfg(native_lane)]
+use crate::inference_runtime::MediaImage as Image;
 
 use sceneworks_core::contracts::JsonObject;
 
 // `WorkerResult` / `WorkerError` are re-exported from the crate root (`error::*`); the backend legs
 // surface model failures through them, the same as every other worker face path.
+#[cfg(any(target_os = "macos", all(native_lane, test)))]
+use crate::WorkerError;
 #[cfg(native_lane)]
-use crate::{WorkerError, WorkerResult};
+use crate::WorkerResult;
 
 /// The recognition method surfaced on every result. Stable string the asset sidecar (sc-4408) and the
 /// UI bands (sc-4414) key off — the same antelopev2 ArcFace stack on both platforms.
@@ -280,7 +280,7 @@ fn score_against_source(
 #[cfg_attr(test, allow(clippy::large_enum_variant))]
 enum FaceBackend {
     #[cfg(target_os = "macos")]
-    Mlx(runtime_macos::providers::face::FaceAnalysis),
+    Mlx(crate::inference_runtime::mlx::utilities::face::FaceAnalysis),
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     Candle(Box<dyn gen_core::FaceEmbedder>),
     /// Weight-free deterministic backend for the wiring tests (sc-4409): keyed on the image's first
@@ -301,10 +301,20 @@ enum StubFace {
     Face(f32),
     /// No detectable face ⇒ `Ok(None)` (the clean N/A funnel).
     NoFace,
+    /// A typed provider fault (SW-7171): the device is gone.
+    Poisoned,
+    /// An ordinary backend failure (SW-7171): scoring degrades to N/A.
+    Failed,
 }
 
 /// Counts every `largest_face` call so a test can prove the SOURCE is embedded exactly once across N
 /// generated-image scores (the explicit caching acceptance criterion), independent of weights.
+/// Stub pixel-0 values for the two failure outcomes (no other test uses them).
+#[cfg(all(test, native_lane))]
+const STUB_POISONED_PIXEL: u8 = 255;
+#[cfg(all(test, native_lane))]
+const STUB_FAILED_PIXEL: u8 = 254;
+
 #[cfg(all(test, native_lane))]
 struct StubFaceBackend {
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -320,6 +330,8 @@ impl StubFaceBackend {
     fn classify(image: &Image) -> StubFace {
         match image.pixels.first().copied().unwrap_or(0) {
             0 => StubFace::NoFace,
+            STUB_POISONED_PIXEL => StubFace::Poisoned,
+            STUB_FAILED_PIXEL => StubFace::Failed,
             other => StubFace::Face(0.5 + f32::from(other) / 512.0),
         }
     }
@@ -345,14 +357,14 @@ impl FaceBackend {
                 let (h, w) = (image.height as usize, image.width as usize);
                 let dets = analysis
                     .detect(&image.pixels, h, w)
-                    .map_err(|error| WorkerError::Engine(format!("face detect: {error}")))?;
+                    .map_err(|error| crate::generation_error("face detect", error))?;
                 // `detect` returns largest-first; embed just `[0]` (one recognition forward).
                 let Some(det) = dets.first() else {
                     return Ok(None);
                 };
                 let face = analysis
                     .embed(&image.pixels, h, w, det)
-                    .map_err(|error| WorkerError::Engine(format!("face embed: {error}")))?;
+                    .map_err(|error| crate::generation_error("face embed", error))?;
                 Ok(Some((face.det_score, face.embedding)))
             }
             #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -362,16 +374,24 @@ impl FaceBackend {
                 // clean N/A funnel both other worker face paths rely on.)
                 let faces = analysis
                     .analyze(image)
-                    .map_err(|error| WorkerError::Engine(format!("face analyze: {error}")))?;
+                    .map_err(|error| crate::generation_error("face analyze", error))?;
                 Ok(faces.into_iter().next().map(|f| (f.det_score, f.embedding)))
             }
             #[cfg(test)]
             FaceBackend::Stub(stub) => {
                 stub.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                Ok(match StubFaceBackend::classify(image) {
-                    StubFace::NoFace => None,
-                    StubFace::Face(det) => Some((det, StubFaceBackend::embedding(image))),
-                })
+                match StubFaceBackend::classify(image) {
+                    StubFace::NoFace => Ok(None),
+                    StubFace::Face(det) => Ok(Some((det, StubFaceBackend::embedding(image)))),
+                    StubFace::Poisoned => Err(crate::generation_error(
+                        "face detect",
+                        gen_core::Error::ProcessPoisoned("stub face device lost".into()),
+                    )),
+                    StubFace::Failed => Err(crate::generation_error(
+                        "face detect",
+                        gen_core::Error::Msg("stub face forward failed".into()),
+                    )),
+                }
             }
         }
     }
@@ -382,7 +402,7 @@ impl FaceBackend {
 /// call [`score`](Self::score) for each generated image. The source is never re-embedded.
 #[cfg(native_lane)]
 pub(crate) struct FaceLikenessScorer {
-    backend: FaceBackend,
+    backend: Option<FaceBackend>,
     /// The cached, L2-normalized source embedding. `None` ⇒ no detectable source face: every `score`
     /// call short-circuits to an N/A result (`NoSourceFace`) — the whole job is N/A, but never an error.
     source_normalized: Option<Vec<f32>>,
@@ -390,6 +410,18 @@ pub(crate) struct FaceLikenessScorer {
     /// embedded exactly once across N `score` calls — the explicit caching acceptance criterion.
     #[cfg(test)]
     source_embed_count: usize,
+}
+
+#[cfg(native_lane)]
+impl Drop for FaceLikenessScorer {
+    fn drop(&mut self) {
+        if !crate::owner_device_cleanup_allowed() {
+            // MLX and Candle face weights may free device allocations in Drop. The owner
+            // retires this process after a typed fatal fault, so leave those allocations
+            // to process teardown instead of contacting the failed device.
+            std::mem::forget(self.backend.take());
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -406,8 +438,9 @@ impl FaceLikenessScorer {
             weights_dir.join(crate::image_jobs::INSTANTID_ARCFACE_FILE),
         )
         .map_err(|error| WorkerError::Engine(format!("ArcFace weights: {error}")))?;
-        let analysis = runtime_macos::providers::face::FaceAnalysis::load(&scrfd, &arcface)
-            .map_err(|error| WorkerError::Engine(format!("face stack load: {error}")))?;
+        let analysis =
+            crate::inference_runtime::mlx::utilities::face::FaceAnalysis::load(&scrfd, &arcface)
+                .map_err(|error| crate::generation_error("face stack load", error))?;
         Self::with_backend(FaceBackend::Mlx(analysis), source)
     }
 }
@@ -416,8 +449,8 @@ impl FaceLikenessScorer {
 impl FaceLikenessScorer {
     /// Load the candle SCRFD + ArcFace stack from `weights_dir` and embed the source face once.
     pub(crate) fn load_candle(weights_dir: &std::path::Path, source: &Image) -> WorkerResult<Self> {
-        let analysis = runtime_cuda::providers::face::load(weights_dir)
-            .map_err(|error| WorkerError::Engine(format!("face stack load: {error}")))?;
+        let analysis = crate::inference_runtime::cuda::utilities::face::load(weights_dir)
+            .map_err(|error| crate::generation_error("face stack load", error))?;
         Self::with_backend(FaceBackend::Candle(Box::new(analysis)), source)
     }
 }
@@ -435,7 +468,7 @@ impl FaceLikenessScorer {
         #[cfg(not(test))]
         let _ = source_embed_count;
         Ok(Self {
-            backend,
+            backend: Some(backend),
             source_normalized,
             #[cfg(test)]
             source_embed_count,
@@ -451,22 +484,29 @@ impl FaceLikenessScorer {
         let Some(source_normalized) = self.source_normalized.as_deref() else {
             return Ok(LikenessResult::na(NoScoreReason::NoSourceFace));
         };
-        let largest = self.backend.largest_face(generated)?;
+        let largest = self
+            .backend
+            .as_ref()
+            .expect("live face backend")
+            .largest_face(generated)?;
         let generated = largest
             .as_ref()
             .map(|(det_score, raw)| (*det_score, raw.as_slice()));
         Ok(score_against_source(source_normalized, generated))
     }
 
-    /// Score one generated image, turning a backend error into a logged `null` result — the
-    /// "scoring errors are non-fatal; never block a generation" acceptance criterion. Use this from a
-    /// generation post-pass; use [`score`](Self::score) when the caller wants to handle the error.
-    pub(crate) fn score_or_null(&self, generated: &Image) -> LikenessResult {
+    /// Score one generated image, turning an ordinary backend error into a logged `null` result —
+    /// the "scoring errors are non-fatal; never block a generation" acceptance criterion. A typed
+    /// `ProcessPoisoned` is the one exception (SW-7171): the device is gone, so it fails the job
+    /// with that fatal cause instead of letting the generation run on. Use this from a generation
+    /// post-pass; use [`score`](Self::score) when the caller wants to handle every error.
+    pub(crate) fn score_or_null(&self, generated: &Image) -> WorkerResult<LikenessResult> {
         match self.score(generated) {
-            Ok(result) => result,
+            Ok(result) => Ok(result),
+            Err(fatal @ crate::WorkerError::ProcessPoisoned(_)) => Err(fatal),
             Err(error) => {
                 tracing::warn!(error = %error, "face-likeness scoring failed; recording null");
-                LikenessResult::na(NoScoreReason::EmbeddingError)
+                Ok(LikenessResult::na(NoScoreReason::EmbeddingError))
             }
         }
     }
@@ -542,20 +582,37 @@ impl FaceLikenessScorer {
 /// weights bundle or a source image with no detectable face must NEVER abort the generation. Any
 /// error is logged and becomes `None` — the set still renders, the scores are simply absent (the field
 /// is omitted from each sidecar). A `None` here ⇒ pass `None` to [`score_generated_image`].
+///
+/// The one fatal case (SW-7171): a typed `ProcessPoisoned` from loading the face stack or embedding
+/// the source is returned as `Err` — the device is gone, so the job fails with that cause and no
+/// further pose or image starts.
 #[cfg(native_lane)]
 pub(crate) fn build_face_likeness_scorer(
     weights_dir: &std::path::Path,
     source: &Image,
-) -> Option<FaceLikenessScorer> {
-    match FaceLikenessScorer::load_for_weights_dir(weights_dir, source) {
-        Ok(scorer) => Some(scorer),
+) -> WorkerResult<Option<FaceLikenessScorer>> {
+    optional_scorer(FaceLikenessScorer::load_for_weights_dir(
+        weights_dir,
+        source,
+    ))
+}
+
+/// The non-fatal construction policy of [`build_face_likeness_scorer`], over an already-attempted
+/// construction: typed poison fails, every other error becomes a logged `None`.
+#[cfg(native_lane)]
+fn optional_scorer(
+    built: WorkerResult<FaceLikenessScorer>,
+) -> WorkerResult<Option<FaceLikenessScorer>> {
+    match built {
+        Ok(scorer) => Ok(Some(scorer)),
+        Err(fatal @ crate::WorkerError::ProcessPoisoned(_)) => Err(fatal),
         Err(error) => {
             tracing::warn!(
                 error = %error,
                 "character-set face-likeness scorer construction failed; scores will be omitted \
                  (generation continues)"
             );
-            None
+            Ok(None)
         }
     }
 }
@@ -567,17 +624,19 @@ pub(crate) fn build_face_likeness_scorer(
 /// sees (sc-4410). `None` scorer (no set, or a failed [`build_face_likeness_scorer`]) ⇒ `None` ⇒ the
 /// field is omitted entirely. Per-image scoring is non-fatal ([`score_or_null`]); a full-body / turned /
 /// profile pose with no reliable frontal face records an honest `detected: false` N/A block, never a
-/// misleading low number.
+/// misleading low number. A typed `ProcessPoisoned` is the exception and fails the job (SW-7171).
 #[cfg(native_lane)]
 pub(crate) fn score_generated_image(
     scorer: Option<&FaceLikenessScorer>,
     image: &Image,
     source_asset_id: Option<&str>,
-) -> Option<JsonObject> {
-    scorer.map(|scorer| {
-        let result = scorer.score_or_null(image);
-        face_likeness_fact(&result, source_asset_id)
-    })
+) -> WorkerResult<Option<JsonObject>> {
+    scorer
+        .map(|scorer| {
+            let result = scorer.score_or_null(image)?;
+            Ok(face_likeness_fact(&result, source_asset_id))
+        })
+        .transpose()
 }
 
 #[cfg(test)]
@@ -816,6 +875,145 @@ mod tests {
         use super::*;
         use std::sync::atomic::Ordering;
 
+        fn stub_backend() -> FaceBackend {
+            FaceBackend::Stub(StubFaceBackend {
+                calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            })
+        }
+
+        /// SW-7171 AC1 (scoring): a typed `ProcessPoisoned` from face detection/embedding fails the
+        /// job with that cause through both optional-scoring seams instead of becoming an N/A score.
+        #[test]
+        fn poisoned_scoring_fails_with_the_fatal_cause() {
+            std::thread::spawn(|| {
+                let (scorer, _calls) = FaceLikenessScorer::with_stub_source(&image(200));
+                let fatal = scorer
+                    .score_or_null(&image(STUB_POISONED_PIXEL))
+                    .expect_err("poison is never an N/A score");
+                assert!(
+                    matches!(fatal, WorkerError::ProcessPoisoned(ref d) if d == "stub face device lost")
+                );
+                let fatal = score_generated_image(
+                    Some(&scorer),
+                    &image(STUB_POISONED_PIXEL),
+                    Some("char_src"),
+                )
+                .expect_err("the per-image post-pass propagates poison");
+                assert!(matches!(fatal, WorkerError::ProcessPoisoned(_)));
+            })
+            .join()
+            .expect("fault thread");
+        }
+
+        /// SW-7171 AC1 (construction): poison while embedding the source fails scorer construction.
+        #[test]
+        fn poisoned_scorer_construction_fails_with_the_fatal_cause() {
+            std::thread::spawn(|| {
+                let built = optional_scorer(FaceLikenessScorer::with_backend(
+                    stub_backend(),
+                    &image(STUB_POISONED_PIXEL),
+                ));
+                assert!(
+                    matches!(built, Err(WorkerError::ProcessPoisoned(ref d)) if d == "stub face device lost")
+                );
+            })
+            .join()
+            .expect("fault thread");
+        }
+
+        /// Codex P1 on #3438: an uncached load closure guards its loaded model BEFORE the scorer
+        /// build, so a poisoned build's `?` forgets the model instead of running its destructor on
+        /// the poisoned device. An ordinary construction failure still leaves the model healthy.
+        #[test]
+        fn a_poisoned_scorer_build_forgets_the_already_loaded_model() {
+            struct Model(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+            impl Drop for Model {
+                fn drop(&mut self) {
+                    self.0.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            // The production load-closure shape: load, guard, then build the scorer with `?`.
+            fn load_closure(
+                drops: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
+                source_px: u8,
+            ) -> WorkerResult<(crate::DeviceOwned<Model>, Option<FaceLikenessScorer>)> {
+                let model = Model(std::sync::Arc::clone(drops));
+                let model = crate::DeviceOwned::new(model);
+                let scorer = optional_scorer(FaceLikenessScorer::with_backend(
+                    stub_backend(),
+                    &image(source_px),
+                ))?;
+                Ok((model, scorer))
+            }
+            std::thread::spawn(|| {
+                let drops = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let healthy = load_closure(&drops, STUB_FAILED_PIXEL).expect("non-fatal");
+                assert!(healthy.1.is_none());
+                drop(healthy);
+                assert_eq!(
+                    drops.load(Ordering::SeqCst),
+                    1,
+                    "a healthy model drops normally"
+                );
+                let fatal = load_closure(&drops, STUB_POISONED_PIXEL);
+                assert!(matches!(fatal, Err(WorkerError::ProcessPoisoned(_))));
+                assert_eq!(
+                    drops.load(Ordering::SeqCst),
+                    1,
+                    "the poisoned exit forgets the loaded model"
+                );
+            })
+            .join()
+            .expect("load thread");
+        }
+
+        /// SW-7171 AC2: an ordinary scoring or construction failure still degrades to N/A / no scorer.
+        #[test]
+        fn ordinary_scoring_and_construction_failures_stay_non_fatal() {
+            let (scorer, _calls) = FaceLikenessScorer::with_stub_source(&image(200));
+            let result = scorer
+                .score_or_null(&image(STUB_FAILED_PIXEL))
+                .expect("an ordinary failure is non-fatal");
+            assert_eq!(result.reason, Some(NoScoreReason::EmbeddingError));
+            let block = score_generated_image(Some(&scorer), &image(STUB_FAILED_PIXEL), Some("s"))
+                .expect("an ordinary failure is non-fatal")
+                .expect("a scorer present ⇒ a block built");
+            assert_eq!(block.get("detected"), Some(&Value::Bool(false)));
+            let built = optional_scorer(FaceLikenessScorer::with_backend(
+                stub_backend(),
+                &image(STUB_FAILED_PIXEL),
+            ));
+            assert!(
+                matches!(built, Ok(None)),
+                "construction failure ⇒ no scorer"
+            );
+        }
+
+        #[test]
+        fn typed_process_fault_leaves_face_backend_for_process_teardown() {
+            let (scorer, calls) = FaceLikenessScorer::with_stub_source(&image(200));
+            assert_eq!(std::sync::Arc::strong_count(&calls), 2);
+            drop(scorer);
+            assert_eq!(std::sync::Arc::strong_count(&calls), 1);
+
+            let (scorer, calls) = FaceLikenessScorer::with_stub_source(&image(200));
+            let panic_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _scorer = scorer;
+                panic!("owner panic");
+            }));
+            assert!(panic_result.is_err());
+            assert_eq!(std::sync::Arc::strong_count(&calls), 2);
+
+            let (scorer, calls) = FaceLikenessScorer::with_stub_source(&image(200));
+            let fatal = crate::classify_engine_error(
+                "generation failed",
+                gen_core::Error::ProcessPoisoned("device lost".into()),
+            );
+            assert!(matches!(fatal, WorkerError::ProcessPoisoned(_)));
+            drop(scorer);
+            assert_eq!(std::sync::Arc::strong_count(&calls), 2);
+        }
+
         /// A synthetic image whose first pixel byte selects the stub detection (see `StubFaceBackend`):
         /// `0` ⇒ no face; `>=77` ⇒ a reliable face; `1..=76` ⇒ a low-confidence face.
         fn image(pixel0: u8) -> Image {
@@ -843,7 +1041,7 @@ mod tests {
             // Score an 11-view-style set; every reliable-face view attaches a faceLikeness block.
             let angles = [200u8, 180, 160, 140, 120, 100, 90, 200, 180, 160, 140];
             for (i, px) in angles.iter().enumerate() {
-                let result = scorer.score_or_null(&image(*px));
+                let result = scorer.score_or_null(&image(*px)).unwrap();
                 assert!(result.detected, "angle {i} (px {px}) detected");
                 let mut raw = JsonObject::new();
                 attach_face_likeness(&mut raw, Some(&result), Some("char_src"));
@@ -875,7 +1073,7 @@ mod tests {
             // A profile / up / down view with no detectable frontal face must persist an honest
             // detected:false N/A block (score null + reason), NOT a misleading low number.
             let (scorer, _calls) = FaceLikenessScorer::with_stub_source(&image(200));
-            let result = scorer.score_or_null(&image(0)); // pixel 0 == 0 ⇒ no face
+            let result = scorer.score_or_null(&image(0)).unwrap(); // pixel 0 == 0 ⇒ no face
             assert!(!result.detected, "no-face angle ⇒ detected:false");
             assert!(
                 result.score.is_none(),
@@ -906,7 +1104,7 @@ mod tests {
             // to a `None` scorer ⇒ the field is omitted; see `omitted_when_scorer_absent`.)
             let (scorer, _calls) = FaceLikenessScorer::with_stub_source(&image(0)); // no source face
             assert!(!scorer.has_source_face(), "no detectable source face");
-            let result = scorer.score_or_null(&image(200)); // a real face in the generation
+            let result = scorer.score_or_null(&image(200)).unwrap(); // a real face in the generation
             assert!(!result.detected, "no source ⇒ every angle N/A");
             assert_eq!(result.reason, Some(NoScoreReason::NoSourceFace));
         }
@@ -931,7 +1129,7 @@ mod tests {
             // A low-confidence detection (an extreme-but-detected angle below MIN_DET_SCORE) records an
             // honest low_confidence N/A, not a noisy number — exercises the stub's `1..=76` tier.
             let (scorer, _calls) = FaceLikenessScorer::with_stub_source(&image(200));
-            let result = scorer.score_or_null(&image(40)); // det_score 0.5+40/512 ≈ 0.578 < 0.65
+            let result = scorer.score_or_null(&image(40)).unwrap(); // det_score 0.5+40/512 ≈ 0.578 < 0.65
             assert!(!result.detected, "low-confidence angle ⇒ detected:false");
             assert!(result.score.is_none());
             assert_eq!(result.reason, Some(NoScoreReason::LowConfidence));
@@ -968,6 +1166,7 @@ mod tests {
             let angles = [200u8, 180, 160, 140, 120, 100, 90, 200, 180, 160, 140];
             for px in angles {
                 let block = score_generated_image(Some(&scorer), &image(px), Some("char_src"))
+                    .unwrap()
                     .expect("a scorer present ⇒ a block built");
                 assert_eq!(block.get("detected"), Some(&Value::Bool(true)));
                 assert_eq!(block.get("sourceAssetId"), Some(&json!("char_src")));
@@ -986,6 +1185,7 @@ mod tests {
             // N/A block through the shared seam — never a low number, never a skipped asset.
             let (scorer, _calls) = stub_scorer(200);
             let block = score_generated_image(Some(&scorer), &image(0), Some("char_src"))
+                .unwrap()
                 .expect("a scorer present ⇒ a block (the N/A block) built");
             assert_eq!(
                 Value::Object(block),
@@ -1004,7 +1204,9 @@ mod tests {
             // No angle set / non-fatal construction failure ⇒ `None` scorer ⇒ `None` ⇒ the consumer
             // omits the field entirely (the same contract the producer relies on for non-angle paths).
             assert!(
-                score_generated_image(None, &image(200), Some("char_src")).is_none(),
+                score_generated_image(None, &image(200), Some("char_src"))
+                    .unwrap()
+                    .is_none(),
                 "None scorer ⇒ no block ⇒ field omitted"
             );
         }
@@ -1032,6 +1234,7 @@ mod tests {
             let poses = [200u8, 190, 180, 170, 160, 150];
             for px in poses {
                 let block = score_generated_image(Some(&scorer), &image(px), Some("char_src"))
+                    .unwrap()
                     .expect("a scorer present ⇒ a block built");
                 assert_eq!(block.get("detected"), Some(&Value::Bool(true)));
                 assert_eq!(block.get("sourceAssetId"), Some(&json!("char_src")));
@@ -1056,6 +1259,7 @@ mod tests {
             // never a skipped pose asset.
             let (scorer, _calls) = stub_scorer(200);
             let block = score_generated_image(Some(&scorer), &image(0), Some("char_src"))
+                .unwrap()
                 .expect("a scorer present ⇒ the N/A block built");
             assert_eq!(
                 Value::Object(block),
@@ -1094,6 +1298,7 @@ mod tests {
             let generated = [200u8, 150, 120, 90, 80];
             for px in generated {
                 let block = score_generated_image(Some(&scorer), &image(px), Some("char_ref_1"))
+                    .unwrap()
                     .expect("a scorer present ⇒ a block built");
                 assert_eq!(block.get("detected"), Some(&Value::Bool(true)));
                 assert_eq!(
@@ -1121,8 +1326,8 @@ mod tests {
             let (scorer_a, _) = FaceLikenessScorer::with_stub_source(&image(200)); // reference A
             let (scorer_b, _) = FaceLikenessScorer::with_stub_source(&image(80)); // reference B (changed)
 
-            let a = scorer_a.score_or_null(&generated);
-            let b = scorer_b.score_or_null(&generated);
+            let a = scorer_a.score_or_null(&generated).unwrap();
+            let b = scorer_b.score_or_null(&generated).unwrap();
             let (sa, sb) = (a.score.expect("A scored"), b.score.expect("B scored"));
             assert!(
                 sa > sb,
@@ -1131,10 +1336,12 @@ mod tests {
             );
 
             // And the persisted block records WHICH reference each score was computed against.
-            let block_a =
-                score_generated_image(Some(&scorer_a), &generated, Some("ref_a")).expect("block A");
-            let block_b =
-                score_generated_image(Some(&scorer_b), &generated, Some("ref_b")).expect("block B");
+            let block_a = score_generated_image(Some(&scorer_a), &generated, Some("ref_a"))
+                .unwrap()
+                .expect("block A");
+            let block_b = score_generated_image(Some(&scorer_b), &generated, Some("ref_b"))
+                .unwrap()
+                .expect("block B");
             assert_eq!(block_a.get("sourceAssetId"), Some(&json!("ref_a")));
             assert_eq!(block_b.get("sourceAssetId"), Some(&json!("ref_b")));
         }
@@ -1146,6 +1353,7 @@ mod tests {
             // number. (pixel 0 ⇒ the stub's no-face funnel.)
             let (scorer, _calls) = stub_scorer(200);
             let block = score_generated_image(Some(&scorer), &image(0), Some("char_ref_1"))
+                .unwrap()
                 .expect("a scorer present ⇒ the N/A block built");
             assert_eq!(
                 Value::Object(block),
@@ -1167,12 +1375,14 @@ mod tests {
             // is the NoSourceFace N/A — the With-Character generation still renders, scores just absent.
             let (scorer, _calls) = FaceLikenessScorer::with_stub_source(&image(0)); // no face in ref
             assert!(!scorer.has_source_face(), "no detectable reference face");
-            let result = scorer.score_or_null(&image(200));
+            let result = scorer.score_or_null(&image(200)).unwrap();
             assert!(!result.detected, "no reference face ⇒ every image N/A");
             assert_eq!(result.reason, Some(NoScoreReason::NoSourceFace));
             // And the producer's `None`-scorer path (a hard construction failure) omits the field.
             assert!(
-                score_generated_image(None, &image(200), Some("char_ref_1")).is_none(),
+                score_generated_image(None, &image(200), Some("char_ref_1"))
+                    .unwrap()
+                    .is_none(),
                 "a failed scorer construction ⇒ no block ⇒ field omitted (generation unaffected)"
             );
         }

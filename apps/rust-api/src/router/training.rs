@@ -5,6 +5,26 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/v1/training/targets", get(list_training_targets))
         .route("/api/v1/training/presets", get(list_training_presets))
         .route(
+            "/api/v1/projects/:project_id/training/runs",
+            get(crate::training::list_saved_training_runs),
+        )
+        .route(
+            "/api/v1/projects/:project_id/training/runs/:job_id",
+            delete(crate::training::remove_saved_training_run),
+        )
+        .route(
+            "/api/v1/training/describe-prompt/default",
+            get(get_default_describe_prompt),
+        )
+        .route(
+            "/api/v1/training/describe-prompt/presets",
+            get(list_describe_prompt_presets).post(create_describe_prompt_preset),
+        )
+        .route(
+            "/api/v1/training/describe-prompt/presets/:preset_id",
+            patch(update_describe_prompt_preset).delete(delete_describe_prompt_preset),
+        )
+        .route(
             "/api/v1/training/data-walk",
             get(iris_training::training_data_walk),
         )
@@ -33,8 +53,24 @@ pub(super) fn routes() -> Router<AppState> {
                 .delete(delete_training_dataset),
         )
         .route(
+            "/api/v1/projects/:project_id/training/datasets/:dataset_id/items",
+            post(append_training_dataset_items),
+        )
+        .route(
+            "/api/v1/projects/:project_id/training/datasets/:dataset_id/video-export",
+            get(crate::catalogs::local_videos::export_video_dataset),
+        )
+        .route(
+            "/api/v1/projects/:project_id/training/datasets/:dataset_id/move",
+            post(crate::scope_transfers::move_dataset),
+        )
+        .route(
             "/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness",
             get(get_training_dataset_readiness),
+        )
+        .route(
+            "/api/v1/projects/:project_id/training/datasets/:dataset_id/readiness/progress",
+            get(get_training_dataset_readiness_progress),
         )
         .route(
             "/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/quality-ack",
@@ -42,7 +78,9 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route(
             "/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/ltx-prepared-bundle",
-            post(upload_ltx_prepared_bundle).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
+            post(upload_ltx_prepared_bundle)
+                .delete(delete_ltx_prepared_bundle)
+                .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
         )
         // Iris depth / restoration dataset sidecars + the pre-launch dataset check (sc-25687/8).
         .route(
@@ -85,6 +123,10 @@ pub(super) fn routes() -> Router<AppState> {
             post(create_training_dataset_face_analysis_job),
         )
         .route(
+            "/api/v1/projects/:project_id/training/datasets/:dataset_id/batch-describe-jobs",
+            get(list_training_dataset_batch_describe_jobs).post(create_training_dataset_batch_describe_job),
+        )
+        .route(
             "/api/v1/projects/:project_id/training/datasets/:dataset_id/subject-mask-jobs",
             post(create_training_dataset_subject_mask_job),
         )
@@ -99,6 +141,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route(
             "/api/v1/projects/:project_id/training/datasets/:dataset_id/items/:item_id/subject-mask",
             post(upload_training_dataset_subject_mask)
+                .delete(delete_training_dataset_subject_mask)
                 .layer(DefaultBodyLimit::max(MAX_SUBJECT_MASK_MULTIPART_BODY_BYTES)),
         )
         .route(
@@ -132,5 +175,9 @@ pub(super) fn routes() -> Router<AppState> {
         .route(
             "/api/v1/training/jobs/:job_id/iris-metrics",
             get(iris_curricula::iris_training_metrics),
+        )
+        .route(
+            "/api/v1/training/jobs/:job_id/continue",
+            post(crate::training::continue_training_job),
         )
 }

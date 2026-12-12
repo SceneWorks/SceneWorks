@@ -4,6 +4,7 @@ import {
   DEFAULT_BLEND_MODE,
   identityTransform,
   createLayer,
+  deAiLayers,
   singleLayerWorking,
   activeLayerOf,
   layerById,
@@ -17,6 +18,7 @@ import {
   snapshotLayer,
   snapshotLayers,
   sameLayerStack,
+  suppressedLayerIds,
   compositeLayersToCanvas,
   drawLayerIntoCrop,
   replaceLayerWithCroppedBitmap,
@@ -337,5 +339,57 @@ describe("compositor — bottom→top, honoring visibility / opacity / blend / o
     const ctx = recordingCtx();
     compositeLayersToCanvas(ctx, [createLayer({ id: "x", blob: {} })]);
     expect(ctx.calls).toHaveLength(0);
+  });
+});
+
+describe("De-AI layers (SW-7373)", () => {
+  const ids = (layers) => layers.map(({ id }) => id);
+  const stack = (...layers) => ({ width: 100, height: 80, layers, activeLayerId: layers[0].id });
+
+  it("reads the visible layers and supersedes visible earlier results", () => {
+    const { source, replaced } = deAiLayers([
+      liveLayer("base"),
+      liveLayer("off", { visible: false }),
+      liveLayer("clear", { opacity: 0 }),
+      liveLayer("old", { deAi: true }),
+      liveLayer("kept", { deAi: true, visible: false }),
+      liveLayer("text"),
+    ]);
+    expect(ids(source)).toEqual(["base", "text"]);
+    expect(ids(replaced)).toEqual(["old"]);
+  });
+
+  it("treats an earlier result as content when nothing else is visible", () => {
+    const { source, replaced } = deAiLayers([liveLayer("base", { visible: false }), liveLayer("old", { deAi: true })]);
+    expect(ids(source)).toEqual(["old"]);
+    expect(replaced).toEqual([]);
+  });
+
+  it("keeps the mark through undo, duplicate and crop, and drops it once the pixels are edited", () => {
+    const doc = stack(liveLayer("a", { deAi: true }));
+    const [layer] = doc.layers;
+    const bitmap = { image: fakeImage(), objectUrl: "blob:n", blob: { id: "n" } };
+    expect(createLayer(snapshotLayer(layer)).deAi).toBe(true);
+    expect(layerById(duplicateLayer(doc, "a", { id: "b", ...bitmap }), "b").deAi).toBe(true);
+    expect(replaceLayerWithCroppedBitmap(layer, bitmap).deAi).toBe(true);
+    expect(replaceLayerBitmap(doc, "a", bitmap).layers[0].deAi).toBeUndefined();
+  });
+
+  it("retains an edited warp's covered layers when a newer warp is present or hidden", () => {
+    const base = liveLayer("base", { visible: false });
+    const initial = liveLayer("initial", { deAi: true, replacesLayerIds: ["base"] });
+    const edited = liveLayer("edited", { replacesLayerIds: ["initial"] });
+    const newest = liveLayer("newest", { deAi: true, replacesLayerIds: ["edited"] });
+    const doc = stack(base, initial, edited, newest);
+    const hidden = (work) => suppressedLayerIds(work.layers);
+
+    expect(hidden(doc)).toEqual(new Set(["edited", "initial", "base"]));
+    expect(hidden(setLayerProps(doc, "newest", { visible: false }))).toEqual(new Set(["initial", "base"]));
+    expect(hidden(removeLayer(doc, "newest").working)).toEqual(new Set(["initial", "base"]));
+    const original = setLayerProps(removeLayer(doc, "newest").working, "edited", { visible: false });
+    expect(hidden(original)).toEqual(new Set(["base"]));
+    const { source, replaced } = deAiLayers(doc.layers);
+    expect(ids(source)).toEqual(["initial", "edited"]);
+    expect(ids(replaced)).toEqual(["newest"]);
   });
 });

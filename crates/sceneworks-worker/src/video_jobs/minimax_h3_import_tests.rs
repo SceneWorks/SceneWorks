@@ -27,6 +27,23 @@ fn imported_minimax_h3_request(
     }))
 }
 
+fn imported_minimax_h3_request_with_quant(
+    model: &str,
+    entry: &serde_json::Map<String, Value>,
+    bits: u64,
+) -> VideoRequest {
+    request(json!({
+        "projectId": "p",
+        "model": model,
+        "mode": "text_to_video",
+        "prompt": "a courier crosses a rain-lit square",
+        "duration": 6.0,
+        "fps": 24,
+        "modelManifestEntry": entry,
+        "advanced": {"mlxQuantize": bits},
+    }))
+}
+
 fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
@@ -488,7 +505,7 @@ fn an_imported_h3_dit_reaches_the_candle_provider_as_its_transformer_with_its_id
         ("HUGGINGFACE_HUB_CACHE", ""),
         ("HF_HOME", ""),
     ]);
-    use crate::minimax_h3_import_fixture::{SHARED_REVISION, TIER_REVISION};
+    use crate::minimax_h3_import_fixture::{shared_revision, tier_revision};
     let data = tempfile::Builder::new()
         .prefix("sw_candle_imported_h3_")
         .tempdir()
@@ -498,9 +515,9 @@ fn an_imported_h3_dit_reaches_the_candle_provider_as_its_transformer_with_its_id
             .expect("repo cache path")
             .join("snapshots")
             .join(if repo == "SceneWorks/minimax-h3-mlx" {
-                TIER_REVISION
+                tier_revision()
             } else {
-                SHARED_REVISION
+                shared_revision()
             });
         std::fs::create_dir_all(&root).expect("snapshot dir");
         root
@@ -584,7 +601,7 @@ fn an_imported_h3_dit_reaches_the_candle_provider_as_its_transformer_with_its_id
         .collect::<Vec<_>>();
     assert!(!shared.is_empty());
     for member in shared {
-        assert_eq!(member["revision"], SHARED_REVISION);
+        assert_eq!(member["revision"], shared_revision());
         for file in member["files"].as_array().unwrap() {
             let path = bound_root.join(file["relativePath"].as_str().unwrap());
             let pin = spec
@@ -600,10 +617,8 @@ fn an_imported_h3_dit_reaches_the_candle_provider_as_its_transformer_with_its_id
                 });
             let digest = format!(
                 "sha256:{}",
-                pin.content_sha256()
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>()
+                pin.require_content_sha256_hex()
+                    .expect("imported H3 pin carries content sha256")
             );
             assert_eq!(file["sha256"], digest);
             assert_eq!(
@@ -726,6 +741,14 @@ fn source_mutation_before_or_during_normalization_cannot_publish() {
     assert!(with_imported_h3_source_seals(std::slice::from_ref(&pin), || Ok(())).is_ok());
     let error = with_imported_h3_source_seals(std::slice::from_ref(&pin), || {
         std::fs::write(&source, b"mutated!").unwrap();
+        // Make this mutation observable even when both writes land in one
+        // Windows clock tick; the seal is expected to reject changed metadata.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_234_567_890))
+            .unwrap();
         Ok(())
     })
     .unwrap_err();
@@ -1027,9 +1050,9 @@ fn candle_imported_partition_staging_matches_the_task_selected_sibling() {
             .unwrap()
             .join("snapshots")
             .join(if repo == "SceneWorks/minimax-h3-mlx" {
-                crate::minimax_h3_import_fixture::TIER_REVISION
+                crate::minimax_h3_import_fixture::tier_revision()
             } else {
-                crate::minimax_h3_import_fixture::SHARED_REVISION
+                crate::minimax_h3_import_fixture::shared_revision()
             });
         std::fs::create_dir_all(&root).unwrap();
         root
@@ -1481,6 +1504,114 @@ fn provider_resolution_holds_dense_and_native_source_leases_until_release() {
 }
 
 #[test]
+fn imported_h3_portable_plan_uses_frozen_layers_without_a_worker_plan_record() {
+    use sceneworks_core::model_artifacts::portable_binding::PortableCheckpointPlan;
+
+    let api = tempfile::tempdir().unwrap();
+    let worker = tempfile::tempdir().unwrap();
+    let imported = crate::minimax_h3_import_fixture::stage_managed_minimax_h3_import_layout(
+        api.path(),
+        "portable_h3",
+        "dense",
+    );
+    let source = sceneworks_core::checkpoint_plan_store::CheckpointPlanStore::open(api.path())
+        .resolve(&imported.checkpoint_id)
+        .unwrap();
+    let portable = PortableCheckpointPlan::from_import_plan(&source.plan, None).unwrap();
+    let private = worker.path().join("verified-attempt");
+    std::fs::create_dir_all(&private).unwrap();
+    let lease = std::sync::Arc::new(
+        sceneworks_core::file_lock::FileLock::open_exclusive(&worker.path().join("attempt.lock"))
+            .unwrap(),
+    );
+    let mut verified = crate::external_library_runtime::VerifiedPlanLayers::new_for_test(lease);
+    verified
+        .add_plan(&imported.checkpoint_id, portable)
+        .unwrap();
+    for layer in &source.layers {
+        let path = private.join(&layer.layer.target_path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::copy(&layer.path, &path).unwrap();
+        verified
+            .insert(&imported.checkpoint_id, &layer.layer.layer_id, path)
+            .unwrap();
+    }
+    let canceled = verified
+        .resolve_checkpoint(&imported.checkpoint_id, &|| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "H3 preparation canceled",
+            ))
+        })
+        .unwrap_err();
+    assert!(
+        matches!(
+            canceled,
+            sceneworks_core::checkpoint_plan_store::CheckpointPlanError::Io { .. }
+        ),
+        "cancellation keeps the store-style I/O error class: {canceled}"
+    );
+    let settings = Settings {
+        data_dir: worker.path().to_path_buf(),
+        verified_plan_layers: Some(std::sync::Arc::new(verified)),
+        ..offline_settings()
+    };
+    // The only persisted plan is on the API host, and its source has disappeared. A worker with
+    // identical registered bytes under another root still resolves the guard's private lease.
+    std::fs::remove_dir_all(&imported.install_dir).unwrap();
+    let request = imported_minimax_h3_request("portable_h3", &imported.entry);
+    let dit = crate::video_jobs::minimax_h3::resolve_imported_minimax_h3_dit(&request, &settings)
+        .expect("the semantic plan and frozen layers are sufficient on another host");
+    assert_eq!(dit.plan_id, imported.plan_id);
+    assert_eq!(
+        dit.semantic_digest.as_deref(),
+        Some(imported.semantic_digest.as_str())
+    );
+    assert!(dit.transformer_dir.starts_with(&private));
+    dit.load_authority.validate().unwrap();
+
+    // A partial private handoff must fail before the H3 provider sees a checkpoint, even though
+    // the original API host had a complete plan and the worker still has some matching layers.
+    let incomplete_lease = std::sync::Arc::new(
+        sceneworks_core::file_lock::FileLock::open_exclusive(
+            &worker.path().join("incomplete-attempt.lock"),
+        )
+        .unwrap(),
+    );
+    let mut incomplete =
+        crate::external_library_runtime::VerifiedPlanLayers::new_for_test(incomplete_lease);
+    incomplete
+        .add_plan(
+            &imported.checkpoint_id,
+            PortableCheckpointPlan::from_import_plan(&source.plan, None).unwrap(),
+        )
+        .unwrap();
+    for layer in source.layers.iter().skip(1) {
+        incomplete
+            .insert(
+                &imported.checkpoint_id,
+                &layer.layer.layer_id,
+                private.join(&layer.layer.target_path),
+            )
+            .unwrap();
+    }
+    let incomplete_settings = Settings {
+        verified_plan_layers: Some(std::sync::Arc::new(incomplete)),
+        ..settings
+    };
+    let error = crate::video_jobs::minimax_h3::resolve_imported_minimax_h3_dit(
+        &request,
+        &incomplete_settings,
+    )
+    .err()
+    .expect("a missing frozen layer must refuse before H3 load");
+    assert!(
+        error.to_string().contains("private plan layer set differs"),
+        "{error}"
+    );
+}
+
+#[test]
 fn provider_stages_the_persisted_weight_only_config_and_source_owned_config_wins() {
     for source_owned in [false, true] {
         let data = tempfile::tempdir().unwrap();
@@ -1578,7 +1709,7 @@ fn drive_bound_component_import(
 #[test]
 fn bound_shared_tier_and_exact_snapshots_reach_native_loadspec_despite_distracting_main() {
     use crate::minimax_h3_import_fixture::{
-        component_downloads, write_companion, write_shared_configs, SHARED_REVISION, TIER_REVISION,
+        component_downloads, shared_revision, tier_revision, write_companion, write_shared_configs,
     };
     let _env = crate::test_env::EnvVars::set(&[
         ("HF_HUB_CACHE", ""),
@@ -1605,8 +1736,8 @@ fn bound_shared_tier_and_exact_snapshots_reach_native_loadspec_despite_distracti
             .unwrap();
             dir
         };
-        let base_a = snapshot("MiniMaxAI/MiniMax-H3", SHARED_REVISION);
-        let tier_a = snapshot("SceneWorks/minimax-h3-mlx", TIER_REVISION);
+        let base_a = snapshot("MiniMaxAI/MiniMax-H3", shared_revision());
+        let tier_a = snapshot("SceneWorks/minimax-h3-mlx", tier_revision());
         let base_b = snapshot(
             "MiniMaxAI/MiniMax-H3",
             "3333333333333333333333333333333333333333",
@@ -1659,10 +1790,10 @@ fn bound_shared_tier_and_exact_snapshots_reach_native_loadspec_despite_distracti
         }
         let probe = ArmProbe::default();
         for explicit in [None, Some(if tier == "bf16" { 0 } else { 4 })] {
-            let mut request = imported_minimax_h3_request("bound_h3", &entry);
-            if let Some(bits) = explicit {
-                request.advanced.insert("mlxQuantize".into(), json!(bits));
-            }
+            let request = match explicit {
+                Some(bits) => imported_minimax_h3_request_with_quant("bound_h3", &entry, bits),
+                None => imported_minimax_h3_request("bound_h3", &entry),
+            };
             let raw = drive_bound_component_import(&settings,&request,&probe).unwrap_or_else(|error| panic!("tier={tier}, explicit={explicit:?}, main_complete={main_complete}: {error}"));
             let spec = probe.spec.lock().unwrap().clone().unwrap();
             assert!(
@@ -1690,8 +1821,7 @@ fn bound_shared_tier_and_exact_snapshots_reach_native_loadspec_despite_distracti
                 entry["downloads"]
             );
         }
-        let mut different = imported_minimax_h3_request("bound_h3", &entry);
-        different.advanced.insert("mlxQuantize".into(), json!(8));
+        let different = imported_minimax_h3_request_with_quant("bound_h3", &entry, 8);
         let probe = ArmProbe::default();
         let error = drive_bound_component_import(&settings, &different, &probe).unwrap_err();
         assert!(
@@ -1866,6 +1996,57 @@ fn supervised_h3_cpu_preparation_returns_the_task_result_without_cancel() {
         .await
     });
     assert_eq!(result.expect("the prepared result reaches the caller"), 42);
+}
+
+/// When cancel or shutdown arrives while imported-checkpoint preparation is blocked in filesystem
+/// I/O (unable to reach its next cooperative checkpoint), supervision must bound teardown through
+/// `StreamSupervisor::finish_with_output` (`join_grace` + `abort()` + `join_abandon`) rather than
+/// awaiting the blocked thread indefinitely and stalling the worker.
+#[test]
+fn supervised_h3_cpu_preparation_bounds_teardown_when_producer_stays_blocked_after_cancel() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("test runtime builds");
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let cancel = gen_core::CancelFlag::new();
+    let observed_cancel = cancel.clone();
+    let started = std::time::Instant::now();
+    let result = runtime.block_on(async {
+        let task = tokio::task::spawn_blocking(move || -> WorkerResult<()> {
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            Ok(())
+        });
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            crate::video_jobs::minimax_h3::supervise_h3_preparation_with_deadlines(
+                cancel,
+                task,
+                Duration::from_millis(10),
+                Duration::from_millis(25),
+                Duration::from_millis(25),
+                || async { Ok(true) },
+            ),
+        )
+        .await
+        .expect("supervise_h3_preparation must return promptly when producer stays blocked")
+    });
+    let elapsed = started.elapsed();
+    let _ = release_tx.send(());
+
+    assert!(
+        observed_cancel.is_cancelled(),
+        "supervision must trip the cancel flag before bounding teardown"
+    );
+    assert!(
+        matches!(result, Err(WorkerError::Canceled(ref msg)) if msg.contains("h3-preparation-canceled")),
+        "blocked canceled preparation must return WorkerError::Canceled, got {result:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "teardown must stay bounded by join_grace + join_abandon, elapsed={elapsed:?}"
+    );
 }
 
 /// Finding 4's generation-time guarantee on the REAL preparation path: component bytes that

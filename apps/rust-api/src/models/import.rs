@@ -25,19 +25,6 @@ pub(super) fn import_source_supported(source: &FsPath) -> Result<Option<String>,
         sceneworks_core::base_weights::detect_import_source_weights(source, &weight_file)
             .map_err(model_family_inspection_error)?;
     import_detection_supported(&detection).map_err(ApiError::bad_request)?;
-    if matches!(
-        &detection,
-        BaseWeightDetection::Recognized(verdict)
-            if verdict.family.as_deref() == Some("mage-flow")
-    ) && (!source.is_dir()
-        || !sceneworks_core::base_weights::is_mage_flow_transformer_dir(source))
-    {
-        return Err(ApiError::bad_request(
-            "Model import for the 'mage-flow' family requires a complete transformer directory \
-             containing config.json and diffusion_pytorch_model.safetensors; a bare weights file \
-             is refused because the loader cannot derive its architecture.",
-        ));
-    }
     // H3 source shapes are codec-owned: dense/sharded diffusers or native single-file. The worker
     // canonicalizes native bytes through the shared derivative cache before the provider opens it.
     if matches!(
@@ -699,6 +686,10 @@ pub(crate) async fn queue_model_import_job(
     // A task/base declaration constrains architecture even if the caller omitted `family`.
     // Local bytes reconcile below; deferred remote/linked inspection must carry this same
     // constraint into the worker instead of treating it as descriptive catalog metadata.
+    for identity in payload.family.iter().chain(payload.base_model.iter()) {
+        sceneworks_core::request_validation::reject_retired_image_identity("family", identity)
+            .map_err(crate::jobs::retired_model_error)?;
+    }
     validate_minimax_h3_import_declaration(&payload)?;
     let declaration = json!({"family":payload.family,"baseModel":payload.base_model,"minimaxH3Partition":payload.minimax_h3_partition});
     if sceneworks_core::minimax_h3_import::entry_requires_minimax_h3_family(
@@ -737,7 +728,10 @@ pub(crate) async fn queue_model_import_job(
         .model_id
         .clone()
         .unwrap_or_else(|| slugify_lora_id(&name));
-    let existing_ids = model_catalog_snapshot(&state)
+    sceneworks_core::request_validation::reject_retired_image_identity("modelId", &model_id)
+        .map_err(crate::jobs::retired_model_error)?;
+    // Retired user checkpoints still own their manifest ids until they are removed.
+    let existing_ids = model_catalog_for_cleanup(&state)
         .await?
         .iter()
         .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
@@ -872,6 +866,19 @@ pub(crate) async fn queue_model_import_job(
         ensure_license_acknowledged_for_source(&state, &repos, None, payload.license_acknowledged)
             .await?;
         Some((base, rows, selected_tier))
+    } else if let Some(family) = payload.family.as_deref() {
+        let declaration = json!({"family": family, "baseModel": payload.base_model});
+        match sceneworks_core::checkpoint_loader::bound_base(
+            declaration.as_object().expect("declaration"),
+        )
+        .map_err(ApiError::bad_request)?
+        {
+            Some(base) => {
+                let rows = sceneworks_core::checkpoint_loader::component_downloads(&base);
+                Some((base, rows, "bf16".to_owned()))
+            }
+            None => None,
+        }
     } else {
         None
     };
@@ -942,6 +949,8 @@ pub(crate) async fn queue_model_import_job(
             object.insert("importComponentTier".to_owned(), json!(tier));
         }
         apply_model_manifest_defaults(object, &model_type, payload.family.as_deref());
+        sceneworks_core::checkpoint_loader::apply_bound_base_defaults(object)
+            .map_err(ApiError::bad_request)?;
     }
     if let Some(entry) = manifest_entry.as_object() {
         ensure_inherited_component_licenses_acknowledged(
@@ -984,53 +993,7 @@ pub(crate) async fn queue_model_import_job(
         payload.insert("repairExpectedBinding".into(), binding);
     }
     if let Some((base, rows, _)) = import_components {
-        // sc-26687 / sc-26690: the SAME inherited-component gate at the DOWNLOAD boundary. Closing
-        // only the generation door would still let an unacknowledged component's bytes land, so a
-        // resident component is fetched only once its own terms are acknowledged. Idempotent with
-        // the generation-admission gate in `create_generation_job_with_status`.
-        if let Some(entry) = payload.get("manifestEntry").and_then(Value::as_object) {
-            ensure_inherited_component_licenses_acknowledged(
-                &state,
-                entry,
-                payload
-                    .get(LICENSE_ACKNOWLEDGED_PAYLOAD_KEY)
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-            )
-            .await?;
-        }
-        for row in rows {
-            // The import worker fetches this literal config through the shared installer only if
-            // inspection finds no source-owned claim. It writes no primary download receipt.
-            if row.get("componentId").and_then(Value::as_str) == Some("import_transformer_config") {
-                continue;
-            }
-            if imported_component_presence(&state.settings.data_dir, &row)
-                == sceneworks_core::model_artifacts::artifact_selection::CoRequisitePresence::Installed {
-                continue;
-            }
-            let component = build_model_download_job_payload(
-                &base,
-                &model_id,
-                &row,
-                None,
-                false,
-                payload
-                    .get("licenseAcknowledged")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-                &state.settings.data_dir,
-            )?;
-            create_generation_job(
-                state.clone(),
-                JobType::ModelDownload,
-                None,
-                None,
-                component,
-                "auto".to_owned(),
-            )
-            .await?;
-        }
+        queue_import_component_downloads(&state, &payload, &base, &rows, None).await?;
     }
     let job = create_generation_job(
         state,
@@ -1042,6 +1005,113 @@ pub(crate) async fn queue_model_import_job(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
+}
+
+/// The same acquisition and license boundary serves queue-time detection and the durable
+/// completion handoff for remote sources whose family was unknown until transfer finished.
+async fn queue_import_component_downloads(
+    state: &AppState,
+    payload: &JsonObject,
+    base: &Value,
+    rows: &[Value],
+    parent_job_id: Option<&str>,
+) -> Result<Vec<String>, ApiError> {
+    let license_acknowledged = payload
+        .get(LICENSE_ACKNOWLEDGED_PAYLOAD_KEY)
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if let Some(entry) = payload.get("manifestEntry").and_then(Value::as_object) {
+        ensure_inherited_component_licenses_acknowledged(state, entry, license_acknowledged)
+            .await?;
+    }
+    let model_id = payload
+        .get("modelId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::bad_request("Import has no modelId"))?;
+    let mut jobs = Vec::new();
+    for row in rows {
+        // Source-owned H3 config is handled by inspection through the shared installer.
+        if row.get("componentId").and_then(Value::as_str) == Some("import_transformer_config")
+            || imported_component_presence(&state.settings.data_dir, row)
+                == sceneworks_core::model_artifacts::artifact_selection::CoRequisitePresence::Installed {
+            continue;
+        }
+        ensure_license_acknowledged_for_source_inner(
+            state,
+            &[row.get("repo").and_then(Value::as_str)],
+            None,
+            license_acknowledged,
+            base.get("id").and_then(Value::as_str),
+        )
+        .await?;
+        let component = build_model_download_job_payload(
+            base,
+            model_id,
+            row,
+            None,
+            false,
+            license_acknowledged,
+            &state.settings.data_dir,
+        )?;
+        let id = parent_job_id
+            .map(|parent| {
+                sceneworks_core::model_artifacts::portable_binding::canonical_object_sha256(
+                    &json!({"importJob":parent,"component":row}),
+                )
+                .map(|digest| format!("import-component-{}", digest.trim_start_matches("sha256:")))
+                .map_err(|error| ApiError::internal(error.to_string()))
+            })
+            .transpose()?;
+        let job = create_generation_job_with_binding(
+            state.clone(),
+            JobType::ModelDownload,
+            None,
+            None,
+            component,
+            "auto".to_owned(),
+            GenerationJobAdmission {
+                job_id: id,
+                ..Default::default()
+            },
+        )
+        .await?;
+        jobs.push(job.id);
+    }
+    Ok(jobs)
+}
+
+pub(crate) async fn acquire_autodetected_import_components(
+    state: &AppState,
+    job: &JobSnapshot,
+) -> Result<Option<Vec<String>>, ApiError> {
+    if job.job_type != JobType::ModelImport
+        || job.status != JobStatus::Completed
+        || job.payload.get("family").and_then(Value::as_str).is_some()
+    {
+        return Ok(None);
+    }
+    let Some(family) = job.result.get("family").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let mut payload = job.payload.clone();
+    let Some(entry) = payload
+        .get_mut("manifestEntry")
+        .and_then(Value::as_object_mut)
+    else {
+        return Ok(None);
+    };
+    entry.insert("family".into(), json!(family));
+    sceneworks_core::checkpoint_loader::apply_bound_base_defaults(entry)
+        .map_err(ApiError::bad_request)?;
+    let Some(base) =
+        sceneworks_core::checkpoint_loader::bound_base(entry).map_err(ApiError::bad_request)?
+    else {
+        return Ok(None);
+    };
+    let rows = sceneworks_core::checkpoint_loader::component_downloads(&base);
+    queue_import_component_downloads(state, &payload, &base, &rows, Some(&job.id))
+        .await
+        .map(Some)
 }
 
 // The detector establishes architecture, never whether a fine-tune was trained for first/last
@@ -1222,6 +1292,10 @@ pub(crate) fn reconcile_model_family(
     detected: Option<String>,
     _context: &str,
 ) -> Result<Option<String>, ApiError> {
+    for family in supplied.iter().chain(detected.iter()) {
+        sceneworks_core::request_validation::reject_retired_image_identity("family", family)
+            .map_err(crate::jobs::retired_model_error)?;
+    }
     reconcile_detected_family(supplied, detected).map_err(|mismatch| {
         ApiError::bad_request(format!(
             "Model files appear to be {}, but family was declared as {}. Re-import with family {} or pick different files.",

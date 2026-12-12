@@ -9,32 +9,8 @@
 // of their inputs, so the requirement/error split is unit-testable.
 
 import { presetLoraIssues } from "./generationValidation.js";
-import { MAX_IMAGE_DIMENSION, MIN_IMAGE_DIMENSION } from "./resolutionOverride.js";
-import { promptBudget } from "./styleComposer.js";
+import { PROMPT_MAX_CHARS, promptBudget } from "./styleComposer.js";
 import { issue } from "./validation/issues.js";
-
-// `limit` lets a streaming caller stop after the first actionable violation instead
-// of retaining an entry for every member of a very large batch.
-export function batchPromptBudgetOverages(composedPrompts = [], limit = Infinity) {
-  const overages = [];
-  let index = 0;
-  for (const prompt of composedPrompts) {
-    const budget = promptBudget(prompt);
-    if (budget.over) {
-      overages.push({ item: index + 1, ...budget });
-      if (overages.length >= limit) break;
-    }
-    index += 1;
-  }
-  return overages;
-}
-
-export function batchPromptBudgetMessage(overages = []) {
-  const items = overages.map(({ item, length, max }) => `${item} (${length}/${max})`).join(", ");
-  return `Batch prompt${overages.length === 1 ? "" : "s"} ${items} exceed${
-    overages.length === 1 ? "s" : ""
-  } the character limit — shorten the prompt or pick a shorter style.`;
-}
 
 // The Iris restoration post-processing gate (sc-25683), shared by Generate and the batch Run: a
 // refused plan blocks with its reason (the request is never silently changed); a still-loading
@@ -66,6 +42,7 @@ export function imageGenerateValidation({
   captionHasContent,
   tensorConditioning = false,
   prompt,
+  dimensionAdvice = null,
   mode,
   characterId,
   editSourceMissing = false,
@@ -77,6 +54,9 @@ export function imageGenerateValidation({
   // prompt, or merged into a caption, can push past 4000.
   styleActive = false,
   composedPrompt = "",
+  // The selected model's prompt ceiling (`imagePromptCharLimit`): 4000, or more for a model that
+  // declares a long encoder window (MiniMax-H3-Image reads 4,096 tokens).
+  promptCharLimit = PROMPT_MAX_CHARS,
   presetMissing = [],
   presetIncompatible = [],
   loraIncompatible = [],
@@ -85,15 +65,11 @@ export function imageGenerateValidation({
   // imageMultiPhase.multiPhaseIssues (an enabled-but-broken phase list blocks Generate with an
   // error). Empty when the editor is off or the model has no multi-phase lane.
   multiPhaseIssues = [],
-  // Free Width/Height override out of the selected model's native range or off its required stride
-  // (sc-14058, native-resolution families like Mage-Flow). A pre-computed, user-facing ERROR string
-  // (or null) — a value the user actively broke that nothing else on the form explains, so it blocks
-  // Generate AND is surfaced. Null/absent leaves the gate unchanged for every other model.
-  dimensionError = null,
-  // More ordered references than the selected model declares (`limits.maxReferenceAssets`,
-  // sc-25908). A pre-computed, user-facing ERROR string (or null): the enqueue gate 400s the
-  // request, so the dead Generate button must say why before the click.
-  referenceOverflowError = null,
+  imageReferenceError = null,
+  imageReferencePending = false,
+  nagError = null,
+  // Why the selected RefMods cannot render on this model (SW-7367), or null.
+  refModError = null,
   // A restored alternate decoder cannot be reconciled or safely omitted until the platform
   // capability response identifies the active engine. Native selections never set this gate.
   decoderCapabilitiesPending = false,
@@ -103,9 +79,13 @@ export function imageGenerateValidation({
   restorePlan = null,
 } = {}) {
   const issues = [];
+  issues.push(...imageReferenceIssues(imageReferenceError, imageReferencePending));
+  if (nagError) issues.push(issue.error("advanced.nag", nagError));
+  if (refModError) issues.push(issue.error("refModIds", refModError));
   if (!activeProject) {
     issues.push(issue.requirement("project", "Open a project to generate"));
   }
+  if (dimensionAdvice) issues.push(issue.error("width", dimensionAdvice));
   issues.push(...restorePlanIssues(restorePlan));
   // A structured model needs caption content; everyone else a plain prompt. Both are
   // "you haven't written it yet" — silent, the empty field speaks for itself.
@@ -124,7 +104,7 @@ export function imageGenerateValidation({
   // requirement: nothing else on the form explains why Generate is dead. The message names the actual
   // numbers and the two ways out.
   if (styleActive && composedPrompt) {
-    const budget = promptBudget(composedPrompt);
+    const budget = promptBudget(composedPrompt, promptCharLimit);
     if (budget.over) {
       issues.push(
         issue.error(
@@ -150,14 +130,6 @@ export function imageGenerateValidation({
   issues.push(...presetLoraIssues({ presetMissing, presetIncompatible, loraIncompatible, modelName }));
   // Multi-phase denoise problems (sc-13885) — already kinded (errors) by multiPhaseIssues.
   issues.push(...multiPhaseIssues);
-  // A broken free Width/Height override (sc-14058): an error, not a requirement — the two number boxes
-  // hold a value the user actively broke, and only this message explains the dead Generate button.
-  if (dimensionError) {
-    issues.push(issue.error(null, dimensionError));
-  }
-  if (referenceOverflowError) {
-    issues.push(issue.error("references", referenceOverflowError));
-  }
   if (decoderCapabilitiesPending) {
     issues.push(
       issue.error(
@@ -169,36 +141,21 @@ export function imageGenerateValidation({
   return issues;
 }
 
-// The user-facing ERROR for an inline [WxH] batch directive that breaks the selected model's geometry
-// (sc-14058). Names the offending size, then the model's own range — and its required stride when the
-// model renders at native resolution (a declared step > 1, e.g. Mage-Flow's ÷16). A non-native model
-// (step <= 1) keeps the exact "out of range — each side must be MIN–MAX" wording it always had, so those
-// models don't regress. This is the batch-path twin of dimensionConstraintMessage for the single path.
-export function batchResolutionMessage({ width, height } = {}, { min, max, step } = {}) {
-  const size = `[${width}×${height}]`;
-  if (Number.isInteger(step) && step > 1) {
-    return `A prompt’s ${size} size isn’t valid for this model — each side must be ${min}–${max} and a multiple of ${step}.`;
-  }
-  return `A prompt’s ${size} size is out of range — each side must be ${min}–${max}.`;
-}
-
 // The prompt-batch Run. The errors are pushed in the same priority order the batch panel
 // has always shown them one at a time, so `summarize().surfaced[0]` is exactly the message
 // that used to win the `? :` chain. An empty batch is a silent requirement; its "add a
 // prompt" hint is an empty-state affordance the panel renders on its own.
 export function imageBatchValidation({
   activeProject,
+  imageReferenceError = null,
+  imageReferencePending = false,
+  nagError = null,
   batchStructuredExpandBlocked,
   batchTotal,
   missingKeys = [],
   groupIssues = [],
-  resolutionIssues = [],
-  promptBudgetOverages = [],
-  // Per-model geometry constraints for the inline [WxH] batch directive (sc-14058). Same source the
-  // single-generate gate reads — modelDimensionConstraints(selectedModel) — so a native-resolution model
-  // (Mage-Flow) narrows the batch check to its own range + ÷16 stride, while every other model keeps the
-  // global 256–4096 / no-stride envelope. Defaults to that global envelope for callers with no model.
-  dimensionConstraints = { min: MIN_IMAGE_DIMENSION, max: MAX_IMAGE_DIMENSION, step: 1 },
+  dimensionAdvice = null,
+  refModError = null,
   decoderCapabilitiesPending = false,
   // The Iris restoration post-processing plan status for EVERY distinct render size of the batch
   // (each prompt's own [WxH] directive or the Studio size), else null — a batch whose prompts would
@@ -206,18 +163,15 @@ export function imageBatchValidation({
   restorePlan = null,
 } = {}) {
   const issues = [];
+  issues.push(...imageReferenceIssues(imageReferenceError, imageReferencePending));
+  if (nagError) issues.push(issue.error("advanced.nag", nagError));
+  if (refModError) issues.push(issue.error("refModIds", refModError));
   if (!activeProject) {
     issues.push(issue.requirement("project", "Open a project to run a batch"));
   }
   issues.push(...restorePlanIssues(restorePlan));
-  if (batchStructuredExpandBlocked) {
-    issues.push(
-      issue.error(
-        null,
-        "Batch on a structured-caption model needs the prompt-refiner model installed — it auto-writes a caption for each prompt.",
-      ),
-    );
-  }
+  if (dimensionAdvice) issues.push(issue.error("width", dimensionAdvice));
+  issues.push(...structuredBatchIssues(batchStructuredExpandBlocked));
   if (missingKeys.length) {
     issues.push(issue.error(null, `Fill in a value for ${missingKeys.map((key) => `{{${key}}}`).join(", ")} to run.`));
   }
@@ -228,12 +182,6 @@ export function imageBatchValidation({
         `Give each ${groupIssues.map((group) => `{{${group.label}:…}}`).join(", ")} the same number of options to run.`,
       ),
     );
-  }
-  if (resolutionIssues.length) {
-    issues.push(issue.error(null, batchResolutionMessage(resolutionIssues[0], dimensionConstraints)));
-  }
-  if (promptBudgetOverages.length) {
-    issues.push(issue.error(null, batchPromptBudgetMessage(promptBudgetOverages)));
   }
   if (decoderCapabilitiesPending) {
     issues.push(
@@ -246,5 +194,30 @@ export function imageBatchValidation({
   if (batchTotal === 0) {
     issues.push(issue.requirement("prompts", "Add at least one prompt to run a batch."));
   }
+  return issues;
+}
+
+function imageReferenceIssues(error, pending) {
+  if (error) return [issue.error("imageReference", error)];
+  if (pending) return [issue.requirement("imageReference", "Checking the reference image…")];
+  return [];
+}
+
+function structuredBatchIssues(blocked) {
+  return blocked ? [issue.error(null,
+    "Batch on a structured-caption model needs the prompt-refiner model installed — it auto-writes a caption for each prompt.",
+  )] : [];
+}
+
+export function imageDatasetBatchValidation({ generateDraft, datasetId, total, loading, error, tensorConditioning, batchStructuredExpandBlocked }) {
+  // The visible field is always an instruction. Structured models expand it at run time;
+  // their hidden caption builder and its style budget do not participate in admission.
+  const issues = imageGenerateValidation({ ...generateDraft, structuredActive: false, dimensionAdvice: null,
+    styleActive: generateDraft.structuredActive ? false : generateDraft.styleActive });
+  issues.push(...structuredBatchIssues(batchStructuredExpandBlocked));
+  if (!datasetId || !total) issues.push(issue.requirement("dataset", "Select a dataset containing images."));
+  if (loading) issues.push(issue.requirement("dataset", "Loading dataset images…"));
+  if (error) issues.push(issue.error("dataset", error));
+  if (tensorConditioning) issues.push(issue.error("dataset", "Turn off Batch and clear tensor conditioning to edit dataset images with a prompt."));
   return issues;
 }

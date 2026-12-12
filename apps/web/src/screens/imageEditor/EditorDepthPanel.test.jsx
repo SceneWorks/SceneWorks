@@ -78,6 +78,7 @@ describe("Image Editor depth tool (sc-25682)", () => {
       resolution: { mode: "capped", maxSide: 1024 },
       requestedGpu: "auto",
       displayName: "harbor.jpg",
+      fromImageEditor: true,
     });
 
     const running = { id: "job-depth", status: "running", progress: 0.3, message: "Estimating depth at 1024x768." };

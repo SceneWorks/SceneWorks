@@ -1,8 +1,25 @@
-import { ltx25VideoModelId, VIDEO_PRESET_MODES } from "./videoTierHelpers.js";
+import { isLtx25VideoModel, VIDEO_PRESET_MODES } from "./videoTierHelpers.js";
 import { finiteNumberOrUndefined } from "../../presetUtils.js";
 import { useSavePreset } from "../../components/generationStudio.jsx";
 import { useStudioSettingsWriter } from "../../hooks/useStudioSettings.js";
 import { restoreVedaSettings, vedaAdvancedSettings } from "../../vedaControls.js";
+import { normalizeRefModSelections } from "../../videoModelLimits.js";
+import { normalizeRefModComposition } from "../../refModComposition.js";
+import { refModPresetDefaults } from "../../hooks/useRefModPreset.js";
+
+// One key of the H3 reference-sizing object (`referenceImageShortEdge` / `referenceImageResizeMode`).
+function referenceResizeSetter(setReplayReferenceResize, key) {
+  return (updater) =>
+    setReplayReferenceResize?.((current) => {
+      const previous = current?.[key];
+      const next = typeof updater === "function" ? updater(previous) : updater;
+      if (next === previous) return current;
+      const merged = { ...(current ?? {}) };
+      if (next === undefined || next === null) delete merged[key];
+      else merged[key] = next;
+      return Object.keys(merged).length ? merged : null;
+    });
+}
 
 // Extracted from VideoStudio along its existing concern boundary.
 export function useVideoPresetState({
@@ -12,6 +29,7 @@ export function useVideoPresetState({
   presets,
   mode,
   model,
+  selectedModel,
   selectedLoras,
   effectiveLoraWeight,
   createPreset,
@@ -29,10 +47,6 @@ export function useVideoPresetState({
   setSampler,
   setScheduler,
   setSchedulerShift,
-  setPrecision,
-  setQuantization,
-  setLtxPipeline,
-  setDistilledVariant,
   setTransformerVariant,
   setVaeDecoder,
   setAutoDuration,
@@ -41,10 +55,6 @@ export function useVideoPresetState({
   setTemporalUpsampleRounds,
   setEnhancePrompt,
   setTextEncoderModel,
-  setMotion,
-  setLtxVideoCfg,
-  setLtxVideoStg,
-  setLtxVideoRescale,
   prompt,
   negativePrompt,
   resolution,
@@ -58,10 +68,6 @@ export function useVideoPresetState({
   scheduler,
   schedulerShift,
   schedulerShiftExplicit,
-  precision,
-  quantization,
-  ltxPipeline,
-  distilledVariant,
   transformerVariant,
   vaeDecoder,
   autoDuration,
@@ -72,15 +78,10 @@ export function useVideoPresetState({
   enhancePrompt,
   supportsTextEncoderSelection,
   selectedTextEncoderModel,
-  motion,
-  showsLegacyLtxGuidanceControls,
-  ltxVideoCfg,
-  ltxVideoStg,
-  ltxVideoRescale,
   styleId,
   appearance,
   textEncoderModel,
-  advancedOpen,
+  settingsTab,
   selectedLoraIds,
   loraWeights,
   seed,
@@ -99,6 +100,16 @@ export function useVideoPresetState({
   bridgeRightClipAssetId,
   referenceAssetIds,
   referenceAudioAssetIds,
+  refModSelections = [],
+  refModComposition = null,
+  showRefMods = false,
+  // SW-6059: how a preset's RefMods and composition are restored (`useRefModPreset`).
+  refModPresetFields = [],
+  // The H3 reference sizing a Reference → Video preset carries (`null` off MiniMax-H3).
+  h3ReferenceResize = null,
+  setReplayReferenceResize,
+  h3AnchorFrames,
+  h3TrimOverlap,
   sourceClipAssetIds,
   referenceClipAssetId,
   characterId,
@@ -151,10 +162,6 @@ export function useVideoPresetState({
       ["sampler", setSampler],
       ["scheduler", setScheduler],
       ["schedulerShift", setSchedulerShift],
-      ["precision", setPrecision],
-      ["quantization", setQuantization],
-      ["ltxPipeline", setLtxPipeline],
-      ["distilledVariant", setDistilledVariant],
       ["transformerVariant", setTransformerVariant],
       ["vaeDecoder", setVaeDecoder],
       ["autoDuration", setAutoDuration],
@@ -163,10 +170,11 @@ export function useVideoPresetState({
       ["temporalUpsampleRounds", setTemporalUpsampleRounds],
       ["enhancePrompt", setEnhancePrompt],
       ["textEncoderModel", setTextEncoderModel],
-      ["motion", setMotion],
-      ["videoCfgGuidanceScale", setLtxVideoCfg],
-      ["videoStgGuidanceScale", setLtxVideoStg],
-      ["videoRescaleScale", setLtxVideoRescale],
+      // SW-6059: a RefMod composition preset — the RefMods with their per-RefMod options and the
+      // request-level composition — restored like every other preset default.
+      ...refModPresetFields,
+      ["referenceImageShortEdge", referenceResizeSetter(setReplayReferenceResize, "referenceImageShortEdge")],
+      ["referenceImageResizeMode", referenceResizeSetter(setReplayReferenceResize, "referenceImageResizeMode")],
     ],
     // Restore the saved sub-mode ("type") when it's a generatable video workflow.
     modeIsPresetable: (savedMode) => VIDEO_PRESET_MODES.includes(savedMode),
@@ -174,7 +182,7 @@ export function useVideoPresetState({
     extraSaveGuard: () =>
       VIDEO_PRESET_MODES.includes(mode)
         ? null
-        : "Switch to Image, Text, or First/Last mode to save a preset.",
+        : "Switch to Image, Text, First/Last or Reference mode to save a preset.",
     buildDefaults: () => ({
       prompt,
       negativePrompt,
@@ -189,12 +197,8 @@ export function useVideoPresetState({
       sampler,
       scheduler,
       schedulerShift: finiteNumberOrUndefined(schedulerShift),
-      precision,
-      quantization,
-      ltxPipeline,
-      distilledVariant,
       transformerVariant,
-      ...(model === ltx25VideoModelId
+      ...(isLtx25VideoModel(selectedModel)
         ? {
             vaeDecoder,
             autoDuration,
@@ -204,39 +208,32 @@ export function useVideoPresetState({
           }
         : {}),
       ...(supportsPromptEnhancement ? { enhancePrompt } : {}),
+      // The H3 reference sizing (a replayed recipe's, which a preset keeps reusable); native
+      // reference media ids are project-scoped and never saved, like the source frames.
+      ...(h3ReferenceResize ?? {}),
+      ...(showRefMods ? refModPresetDefaults(refModSelections, refModComposition) : {}),
       ...(supportsTextEncoderSelection ? { textEncoderModel: selectedTextEncoderModel } : {}),
-      motion,
-      ...(showsLegacyLtxGuidanceControls
-        ? {
-            videoCfgGuidanceScale: finiteNumberOrUndefined(ltxVideoCfg),
-            videoStgGuidanceScale: finiteNumberOrUndefined(ltxVideoStg),
-            videoRescaleScale: finiteNumberOrUndefined(ltxVideoRescale),
-          }
-        : {}),
     }),
   });
 
   useStudioSettingsWriter("video", activeProject?.id ?? null, {
     veda,
-    motion,
     mode,
     prompt,
     styleId,
     appearance,
     quality,
-    ltxPipeline,
-    distilledVariant,
     transformerVariant,
     vaeDecoder,
     autoDuration,
     autoDurationMinSeconds,
     autoDurationMaxSeconds,
     temporalUpsampleRounds,
-    precision,
     enhancePrompt,
     textEncoderModel,
-    quantization,
-    advancedOpen,
+    // The open settings tab (or null when the strip is closed) — replaced `advancedOpen`; a
+    // snapshot that still carries only `advancedOpen` is migrated on read (initialVideoSettingsTab).
+    settingsTab,
     selectedLoraIds,
     loraWeights,
     model,
@@ -258,9 +255,6 @@ export function useVideoPresetState({
     // persists through `selectedLoraIds`; this records only that the seed has fired, so a
     // deliberate "Off" is not re-seeded on the next mount or the next relaunch.
     turboSeededModels,
-    videoCfgGuidanceScale: ltxVideoCfg,
-    videoStgGuidanceScale: ltxVideoStg,
-    videoRescaleScale: ltxVideoRescale,
     videoConditioningStrength,
     bridgeRightVideoConditioningStrength,
     fitMode,
@@ -278,6 +272,13 @@ export function useVideoPresetState({
     bridgeRightClipAssetId,
     referenceAssetIds,
     referenceAudioAssetIds,
+    // SW-6056: the selected RefMods ({ id, strength }) persist with the other reference choices.
+    refModIds: normalizeRefModSelections(refModSelections),
+    // SW-6059: the request-level composition persists with its RefMods.
+    refModComposition: normalizeRefModComposition(refModComposition),
+    // SW-6060: the MiniMax-H3 continuation guide settings.
+    h3MotionAnchorFrames: h3AnchorFrames,
+    h3TrimOverlap,
     sourceClipAssetIds,
     referenceClipAssetId,
     characterId,

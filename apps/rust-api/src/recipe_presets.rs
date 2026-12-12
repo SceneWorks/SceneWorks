@@ -185,7 +185,10 @@ fn recipe_preset_finalize_for_write(
 ) -> Result<Value, ApiError> {
     let value = normalize_recipe_preset_for_write(value, scope, require_all)?;
     validate_recipe_preset_model_workflow(models, &value)?;
-    validate_recipe_preset_lora_compatibility(models, loras, &value)?;
+    validate_recipe_preset_resolution(models, &value)?;
+    validate_recipe_preset_pag(models, &value)?;
+    let attached_loras = validate_recipe_preset_lora_compatibility(models, loras, &value)?;
+    validate_recipe_preset_nag(models, &attached_loras, &value)?;
     Ok(value)
 }
 
@@ -423,6 +426,7 @@ pub(crate) fn default_recipe_preset_modes_for_workflow(workflow: &str) -> Vec<St
         "image_to_video" => vec!["image_to_video"],
         "text_to_video" => vec!["text_to_video"],
         "first_last_frame" => vec!["first_last_frame"],
+        "reference_to_video" => vec!["reference_to_video"],
         _ => vec![workflow],
     }
     .into_iter()
@@ -442,6 +446,7 @@ pub(crate) fn inferred_recipe_preset_workflow(object: &JsonObject) -> Option<&'s
             "image_to_video" => Some("image_to_video"),
             "text_to_video" => Some("text_to_video"),
             "first_last_frame" => Some("first_last_frame"),
+            "reference_to_video" => Some("reference_to_video"),
             _ => None,
         })
 }
@@ -698,6 +703,7 @@ pub(crate) fn normalize_recipe_preset_for_write(
     }
     validate_recipe_preset_order(object.get("order"))?;
     validate_recipe_preset_defaults(object.get("defaults"))?;
+    strip_recipe_preset_ref_mod_pins(object);
     if let Some(moss) = object.get("defaults").and_then(|d| d.get("mossImage")) {
         if !object
             .get("model")
@@ -711,6 +717,57 @@ pub(crate) fn normalize_recipe_preset_for_write(
         let advanced = json!({ "mossImage": moss });
         sceneworks_core::moss_image::options(advanced.as_object().expect("object"))
             .map_err(ApiError::bad_request)?;
+    }
+    // SW-7106: a saved MiniMax-H3-Image sampler is validated like the job's own block, so a preset
+    // can never persist one the job door would refuse.
+    if let Some(sampler) = object.get("defaults").and_then(|d| d.get("h3ImageSampler")) {
+        let key = sceneworks_core::image_sampling_controls::H3_IMAGE_SAMPLER_KEY;
+        let advanced = json!({ key: sampler });
+        sceneworks_core::image_sampling_controls::requested_h3_image_sampler(
+            advanced.as_object().expect("object"),
+        )
+        .map_err(|message| ApiError::bad_request(format!("Recipe preset {message}")))?;
+    }
+    if let Some(pag) = object
+        .get("defaults")
+        .and_then(|d| d.get("pag"))
+        .filter(|v| !v.is_null())
+        .cloned()
+    {
+        if recipe_preset_object_is_general(object) {
+            return Err(ApiError::bad_request(
+                "General recipe presets cannot set defaults.pag",
+            ));
+        }
+        sceneworks_core::options::pag::validate_standalone_pag_value(&pag)
+            .map_err(|error| ApiError::bad_request(format!("Recipe preset {}", error.detail)))?;
+        if let Some(wire) = sceneworks_core::options::pag::parse_pag_wire_value(&pag)
+            .ok()
+            .and_then(|wire| serde_json::to_value(wire).ok())
+        {
+            if let Some(defaults) = object.get_mut("defaults").and_then(Value::as_object_mut) {
+                defaults.insert("pag".to_owned(), wire);
+            }
+        }
+    }
+    if let Some(nag) = object
+        .get("defaults")
+        .and_then(|d| d.get("nag"))
+        .filter(|v| !v.is_null())
+        .cloned()
+    {
+        if recipe_preset_object_is_general(object) {
+            return Err(ApiError::bad_request(
+                "General recipe presets cannot set defaults.nag",
+            ));
+        }
+        sceneworks_core::options::nag::validate_standalone_nag_value(&nag)
+            .map_err(|error| ApiError::bad_request(format!("Recipe preset {}", error.detail)))?;
+        if let Some(wire) = sceneworks_core::options::nag::sanitize_share_nag(&nag) {
+            if let Some(defaults) = object.get_mut("defaults").and_then(Value::as_object_mut) {
+                defaults.insert("nag".into(), wire);
+            }
+        }
     }
     validate_recipe_preset_prompt(object.get("prompt"))?;
     Ok(preset)
@@ -781,7 +838,7 @@ pub(crate) fn validate_recipe_preset_workflow(
     match value {
         Some(
             "text_to_image" | "edit_image" | "image_to_video" | "text_to_video"
-            | "first_last_frame",
+            | "first_last_frame" | "reference_to_video",
         ) => Ok(()),
         Some(_) => Err(ApiError::bad_request("Unsupported recipe preset workflow")),
         None if require => Err(ApiError::bad_request("Recipe preset workflow is required")),
@@ -806,9 +863,46 @@ pub(crate) fn validate_recipe_preset_defaults(value: Option<&Value>) -> Result<(
         .as_object()
         .ok_or_else(|| ApiError::bad_request("Recipe preset defaults must be an object"))?;
     if let Some(resolution) = object.get("resolution").and_then(Value::as_str) {
-        let (width, height) = parse_recipe_preset_resolution(resolution)?;
-        validate_dimension(width, "width", MAX_IMAGE_DIMENSION)?;
-        validate_dimension(height, "height", MAX_IMAGE_DIMENSION)?;
+        // The size BOUNDS depend on the preset's model, so [`validate_recipe_preset_resolution`]
+        // applies them at finalize time, where the model catalog is in hand. Here only the shape.
+        parse_recipe_preset_resolution(resolution)?;
+    }
+    // SW-6059: a Video Studio preset may carry the RefMod selections (with their per-RefMod
+    // composition options) and the request-level composition. They are persisted only when the
+    // engine's own types accept them, so a restored preset never holds a composition the render
+    // would refuse.
+    if let Some(selections) = object.get("refModIds").filter(|value| !value.is_null()) {
+        if let Some(message) = sceneworks_core::options::ref_mods::raw_ref_mod_ids_error(selections)
+        {
+            return Err(ApiError::bad_request(format!("Recipe preset {message}")));
+        }
+        let selections: Vec<sceneworks_core::refmod::RefModSelection> =
+            serde_json::from_value(selections.clone())
+                .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        sceneworks_core::refmod::compose::request_entry_options(&selections)
+            .map_err(|message| ApiError::bad_request(format!("Recipe preset {message}")))?;
+    }
+    sceneworks_core::refmod::compose::payload_composition(object)
+        .map_err(|message| ApiError::bad_request(format!("Recipe preset {message}")))?;
+    // The MiniMax-H3 reference sizing a Reference -> Video preset carries, by the same rules a
+    // request is judged with.
+    sceneworks_core::options::video_request::requested_reference_image_short_edge(object)
+        .map_err(|message| ApiError::bad_request(format!("Recipe preset {message}")))?;
+    // A preset's stored value (not a request's advanced map): the mode's own wire parse.
+    if let Some(mode) = object
+        .get("referenceImageResizeMode")
+        .filter(|value| !value.is_null())
+    {
+        if mode
+            .as_str()
+            .and_then(sceneworks_core::options::video_request::ReferenceImageResizeMode::parse)
+            .is_none()
+        {
+            return Err(ApiError::bad_request(format!(
+                "Recipe preset referenceImageResizeMode must be one of \"match\", \"max\" or \
+                 \"diffusers\", got {mode}"
+            )));
+        }
     }
     // `aspect` is the general-preset ratio (e.g. "16:9"); the studio snaps it to the
     // active model's nearest supported resolution at apply time. Stored as W:H with both
@@ -879,6 +973,24 @@ pub(crate) fn validate_recipe_preset_defaults(value: Option<&Value>) -> Result<(
     Ok(())
 }
 
+/// A preset is a reusable recipe, not a replay: its RefMods name a catalog id, and the API pins
+/// whatever file that id resolves to when a job is submitted. A pin authored into a preset (API or
+/// MCP) is dropped so a later re-created RefMod is not refused as stale (SW-6059), and so are the
+/// name and latent digest an accepted request records beside it (SW-7369).
+pub(crate) fn strip_recipe_preset_ref_mod_pins(object: &mut JsonObject) {
+    if let Some(Value::Array(entries)) = object
+        .get_mut("defaults")
+        .and_then(Value::as_object_mut)
+        .and_then(|defaults| defaults.get_mut("refModIds"))
+    {
+        for entry in entries.iter_mut().filter_map(Value::as_object_mut) {
+            for recorded in ["artifactSha256", "name", "latentSha256"] {
+                entry.remove(recorded);
+            }
+        }
+    }
+}
+
 // Numeric generation knobs a studio snapshot may store in `defaults`, with the
 // inclusive range each must fall in. Ranges are deliberately generous so valid
 // model-specific values are never rejected — they only catch clearly bad input.
@@ -904,6 +1016,110 @@ fn recipe_preset_default_number(object: &JsonObject, key: &str) -> Option<f64> {
             .and_then(|text| text.trim().parse::<f64>().ok())
     })?;
     number.is_finite().then_some(number)
+}
+
+/// A preset's `defaults.resolution` against the size bounds its model generates at.
+///
+/// An image model that declares a size envelope (`limits.minDimension` / `maxDimension`, e.g.
+/// MiniMax-H3-Image's 16..=6272) is judged by [`sceneworks_core::image_limits::image_dimension_error`],
+/// the same function image generation calls, so a preset can be saved at every size the model can
+/// actually render and the two cannot drift. Every other model, and a general preset with no model,
+/// keeps the blanket 256..=[`MAX_IMAGE_DIMENSION`] bound.
+pub(crate) fn validate_recipe_preset_resolution(
+    models: &[Value],
+    preset: &Value,
+) -> Result<(), ApiError> {
+    let Some(resolution) = preset
+        .get("defaults")
+        .and_then(|defaults| defaults.get("resolution"))
+        .and_then(Value::as_str)
+    else {
+        return Ok(());
+    };
+    let (width, height) = parse_recipe_preset_resolution(resolution)?;
+    let model_id = preset.get("model").and_then(Value::as_str);
+    let image_entry = model_id.and_then(|id| {
+        models
+            .iter()
+            .find(|model| model.get("id").and_then(Value::as_str) == Some(id))
+            .filter(|model| model.get("type").and_then(Value::as_str) == Some("image"))
+            .and_then(Value::as_object)
+            .map(|entry| (id, entry))
+    });
+    if let Some((id, entry)) = image_entry {
+        return match sceneworks_core::image_limits::image_dimension_error(
+            id,
+            width,
+            height,
+            entry,
+            256,
+            MAX_IMAGE_DIMENSION,
+        ) {
+            Some(message) => Err(ApiError::bad_request(message)),
+            None => Ok(()),
+        };
+    }
+    validate_dimension(width, "width", MAX_IMAGE_DIMENSION)?;
+    validate_dimension(height, "height", MAX_IMAGE_DIMENSION)
+}
+
+pub(crate) fn validate_recipe_preset_pag(models: &[Value], preset: &Value) -> Result<(), ApiError> {
+    let Some(pag) = preset
+        .get("defaults")
+        .and_then(|defaults| defaults.get("pag"))
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(());
+    };
+    let Some(model_id) = preset.get("model").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    if let Some(entry) = models
+        .iter()
+        .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
+        .and_then(Value::as_object)
+    {
+        sceneworks_core::options::pag::validate_pag_value_for_model(model_id, pag, entry)
+            .map_err(|error| ApiError::bad_request(format!("Recipe preset {}", error.detail)))?;
+    }
+    Ok(())
+}
+
+fn validate_recipe_preset_nag(
+    models: &[Value],
+    attached_loras: &[Value],
+    preset: &Value,
+) -> Result<(), ApiError> {
+    let Some(defaults) = preset.get("defaults").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    if defaults.get("nag").is_none_or(Value::is_null) {
+        return Ok(());
+    }
+    let Some(model_id) = preset.get("model").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    {
+        let empty = JsonObject::new();
+        let entry = models
+            .iter()
+            .find(|model| model.get("id").and_then(Value::as_str) == Some(model_id))
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
+        let payload = json!({
+            "model": model_id,
+            "mode": preset.get("workflow").and_then(Value::as_str).unwrap_or("text_to_image"),
+            "loras": attached_loras
+        });
+        sceneworks_core::options::nag::requested_nag(
+            model_id,
+            payload.as_object().expect("object"),
+            defaults,
+            entry,
+        )
+        .map_err(|error| ApiError::bad_request(format!("Recipe preset {}", error.detail)))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_recipe_preset_model_workflow(
@@ -940,13 +1156,13 @@ pub(crate) fn validate_recipe_preset_model_workflow(
     }
 }
 
-pub(crate) fn validate_recipe_preset_lora_compatibility(
+fn validate_recipe_preset_lora_compatibility(
     models: &[Value],
     loras: &[Value],
     preset: &Value,
-) -> Result<(), ApiError> {
+) -> Result<Vec<Value>, ApiError> {
     let Some(model_id) = preset.get("model").and_then(Value::as_str) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     validate_lora_specs_for_model(
         models,
@@ -955,8 +1171,7 @@ pub(crate) fn validate_recipe_preset_lora_compatibility(
         &recipe_preset_loras(preset),
         false,
         "Recipe preset LoRA",
-    )?;
-    Ok(())
+    )
 }
 
 pub(crate) fn validate_recipe_preset_prompt(value: Option<&Value>) -> Result<(), ApiError> {
@@ -982,10 +1197,11 @@ pub(crate) fn normalize_recipe_preset_loras(object: &mut JsonObject) -> Result<(
     let items = loras
         .as_array_mut()
         .ok_or_else(|| ApiError::bad_request("Recipe preset loras must be an array"))?;
-    if items.len() > 5 {
-        return Err(ApiError::bad_request(
-            "Recipe presets can include at most 5 LoRAs",
-        ));
+    if items.len() > sceneworks_core::lora_family::MAX_JOB_LORAS {
+        return Err(ApiError::bad_request(format!(
+            "Recipe presets can include at most {} LoRAs",
+            sceneworks_core::lora_family::MAX_JOB_LORAS
+        )));
     }
     for item in items {
         if let Some(id) = item.as_str().map(str::to_owned) {
@@ -1220,4 +1436,174 @@ async fn stamp_recipe_preset_used_inner(state: &AppState, preset_id: &str) -> Re
         ApiError::internal(format!("Failed to encode preset usage store: {error}"))
     })?;
     write_manifest_atomic(&path, &format!("{payload}\n")).await
+}
+
+#[cfg(test)]
+mod pag_preset_tests {
+    use super::*;
+
+    #[test]
+    fn nag_preset_uses_catalog_adapter_role_and_preserves_authored_guidance() {
+        let model = json!({
+            "id":"krea_2_raw", "family":"krea_2", "capabilities":["text_to_image"],
+            "loraCompatibility":{"families":["krea_2"],"types":["acceleration","style"]},
+            "nag":{"defaultGuidance":3.5,"cfgOffGuidance":0,"workspace":{
+                "hiddenSize":8,"intermediateSize":16,"textEmbeddingWidth":8,
+                "maxTextTokens":8,"maxEditTextTokens":16,"activationElementBytes":4,"imagePatchEdge":16
+            }}
+        });
+        let catalog = [
+            json!({"id":"speed","family":"krea_2","role":"accelerator","installState":"installed"}),
+            json!({"id":"style","family":"krea_2","installState":"installed"}),
+        ];
+        let write = |preset, require_all| {
+            recipe_preset_finalize_for_write(
+                preset,
+                "global",
+                require_all,
+                std::slice::from_ref(&model),
+                &catalog,
+            )
+        };
+        let mut preset = json!({
+            "id":"portrait","name":"Portrait","model":"krea_2_raw","workflow":"text_to_image",
+            "loras":[{"id":"speed","weight":0.8}],"defaults":{"nag":{"negativePrompt":"glasses"}}
+        });
+        let saved =
+            write(preset.clone(), true).expect("blank guidance follows the catalog accelerator");
+        assert_eq!(saved["loras"], preset["loras"]);
+        assert!(saved["defaults"].get("guidanceScale").is_none());
+        preset["loras"] = json!([{"id":"style","weight":0.8,"role":"accelerator"}]);
+        let error = write(preset.clone(), false)
+            .expect_err("a client-authored role cannot switch raw sampling");
+        assert!(error.detail.contains("CFG"), "{}", error.detail);
+        preset["defaults"]["guidanceScale"] = json!(0);
+        let updated =
+            write(preset, false).expect("explicit CFG off works with the ordinary adapter");
+        assert_eq!(updated["defaults"]["guidanceScale"], 0);
+    }
+
+    #[test]
+    fn model_preset_normalizes_valid_pag_and_rejects_general_or_malformed_pag() {
+        let normalized = normalize_recipe_preset_for_write(
+            json!({
+                "id": "flux2_pag_sharp",
+                "name": "FLUX.2 Sharp PAG",
+                "model": "flux2_dev",
+                "workflow": "text_to_image",
+                "defaults": {
+                    "steps": 28,
+                    "pag": {
+                        "scale": 1.5,
+                        "layers": [2, 5],
+                        "start": 0.1,
+                        "stop": 0.9,
+                        "adaptive_scale": 0.25
+                    }
+                }
+            }),
+            "global",
+            true,
+        )
+        .expect("valid model preset with defaults.pag");
+        assert_eq!(
+            normalized["defaults"]["pag"],
+            json!({
+                "scale": 1.5,
+                "layers": [2, 5],
+                "start": 0.1,
+                "stop": 0.9,
+                "adaptiveScale": 0.25
+            })
+        );
+
+        let general_err = normalize_recipe_preset_for_write(
+            json!({
+                "id": "general_pag",
+                "kind": "general",
+                "name": "General PAG",
+                "defaults": { "pag": { "scale": 1.5 } }
+            }),
+            "global",
+            true,
+        )
+        .expect_err("general preset must refuse defaults.pag");
+        assert!(
+            general_err
+                .detail
+                .contains("General recipe presets cannot set defaults.pag"),
+            "{}",
+            general_err.detail
+        );
+
+        for invalid in [
+            json!({ "scale": -1.0 }),
+            json!({ "scale": 1.5, "start": 0.9, "stop": 0.2 }),
+            json!({ "scale": 1.5, "unknownField": true }),
+        ] {
+            let err = normalize_recipe_preset_for_write(
+                json!({
+                    "id": "bad_pag",
+                    "name": "Bad PAG",
+                    "model": "flux2_dev",
+                    "workflow": "text_to_image",
+                    "defaults": { "pag": invalid }
+                }),
+                "global",
+                true,
+            )
+            .expect_err("malformed defaults.pag must fail");
+            assert_eq!(err.status, StatusCode::BAD_REQUEST);
+        }
+    }
+
+    #[test]
+    fn validate_recipe_preset_pag_enforces_model_capability_and_block_bounds() {
+        let flux2_spec = sceneworks_core::registry::builtin_model_spec("flux2_dev")
+            .expect("flux2_dev spec")
+            .project(None);
+        let sdxl_spec = sceneworks_core::registry::builtin_model_spec("sdxl")
+            .expect("sdxl spec")
+            .project(None);
+        let models = vec![flux2_spec, sdxl_spec];
+
+        validate_recipe_preset_pag(
+            &models,
+            &json!({
+                "model": "flux2_dev",
+                "defaults": { "pag": { "scale": 1.5, "layers": [0, 55] } }
+            }),
+        )
+        .expect("layers within 0..56 succeed");
+
+        let out_of_bounds = validate_recipe_preset_pag(
+            &models,
+            &json!({
+                "model": "flux2_dev",
+                "defaults": { "pag": { "scale": 1.5, "layers": [56] } }
+            }),
+        )
+        .expect_err("layer 56 must fail on 56-block flux2_dev");
+        assert!(
+            out_of_bounds.detail.contains("pag.layers"),
+            "{}",
+            out_of_bounds.detail
+        );
+
+        let unsupported = validate_recipe_preset_pag(
+            &models,
+            &json!({
+                "model": "sdxl",
+                "defaults": { "pag": { "scale": 1.5 } }
+            }),
+        )
+        .expect_err("sdxl does not support PAG");
+        assert!(
+            unsupported
+                .detail
+                .contains("sdxl does not support Perturbed-Attention Guidance"),
+            "{}",
+            unsupported.detail
+        );
+    }
 }

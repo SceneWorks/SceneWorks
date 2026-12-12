@@ -79,15 +79,10 @@ impl KreaTurboFit {
             Self::Resident {
                 peak_gb,
                 selection,
+                basis,
                 admitted,
                 ..
-            } => (
-                selection,
-                crate::memory_strategy::CandidateBasis::Measured,
-                None,
-                admitted,
-                *peak_gb,
-            ),
+            } => (selection, *basis, None, admitted, *peak_gb),
             Self::Fits {
                 phases,
                 selection,
@@ -281,6 +276,31 @@ impl KreaRuntimeEvidenceContext {
             return None;
         }
         Some(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn verified_for_manifest_test(manifest: &JsonObject, tier_root: &str) -> Self {
+        use sceneworks_core::model_artifacts::platform_tiers::tier_download_for_os;
+
+        let mut runtime = Self::verified_for_test(tier_root);
+        let Some(download) =
+            tier_download_for_os(&Value::Object(manifest.clone()), tier_root, "windows")
+        else {
+            return runtime;
+        };
+        runtime.artifact_provider = download["provider"]
+            .as_str()
+            .expect("download provider")
+            .into();
+        runtime.artifact_repository = download["repo"]
+            .as_str()
+            .expect("download repository")
+            .into();
+        runtime.resolved_revision = download["revision"]
+            .as_str()
+            .expect("download revision")
+            .into();
+        runtime
     }
 
     #[cfg(test)]
@@ -489,6 +509,26 @@ pub(super) fn krea_phase_curve(phase: &JsonObject, geometry: CurveGeometry) -> O
 ///
 /// `None` for a missing or unrecognized value, which fails the fit closed rather than defaulting: a
 /// silently assumed shape is what let calibration ABI 2's load-shape axis do no work on this route.
+/// The calibration identity a Krea Turbo fit declares for `tier` (sc-22735).
+///
+/// The engine keys `krea_2_turbo`'s production calibration identity on the artifact-proven tier
+/// (`krea_turbo_production_calibration_fingerprint`): q4 keeps the measured scalar, bf16 and q8
+/// name their own cells. Every consumer that hands the manifest's identity to the provider — the
+/// fit grader AND the run context the provider's safety check compares — must read the same
+/// per-tier entry, or a bf16/q8 load is rejected with `calibration handshake mismatch` even
+/// though its fit was graded correctly. The scalar remains the fallback for a manifest that
+/// declares no per-tier map, so that older shape keeps its previous meaning exactly.
+pub(crate) fn krea_turbo_calibration_fingerprint<'a>(
+    turbo_fit: &'a Value,
+    tier: &str,
+) -> Option<&'a str> {
+    turbo_fit
+        .get("calibrationFingerprintByTier")
+        .and_then(|by_tier| by_tier.get(tier))
+        .or_else(|| turbo_fit.get("calibrationFingerprint"))?
+        .as_str()
+}
+
 pub(crate) fn krea_turbo_load_shape(turbo_fit: &Value) -> Option<gen_core::LoadShape> {
     match turbo_fit.get("loadShape")?.as_str()? {
         "eager_materialization" => Some(gen_core::LoadShape::EagerMaterialization),
@@ -691,6 +731,53 @@ pub(super) fn krea_store_anchor(
         })
 }
 
+/// The packaged measured RESIDENT anchor (SW-F398) for one Krea Turbo candle tier, under exactly
+/// [`krea_store_anchor`]'s identity conjuncts.
+///
+/// This is what prices the `Resident` rung outside the measured curve envelope, grown by the
+/// measured two-size resident slope ([`krea_resident_growth`]). The staged derivation anchor
+/// cannot: its decode peak includes the denoise working set the allocator still holds when decode
+/// starts, and the single-point law scales that whole residue with output pixels.
+pub(super) fn krea_store_resident_anchor(
+    tier: &str,
+    allow_streamed_blocks: bool,
+) -> Option<&'static sceneworks_core::memory_anchor::MemoryAnchor> {
+    if !allow_streamed_blocks {
+        return None;
+    }
+    krea_anchor_store()
+        .and_then(|store| {
+            store
+                .anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
+                    "krea_2_turbo",
+                    sceneworks_core::memory_anchor::AnchorBackend::Candle,
+                    tier,
+                ))
+                .resident
+        })
+        .filter(|anchor| {
+            anchor.route == "krea_2_turbo"
+                && anchor.provider == "krea_2_turbo"
+                && anchor.mode == "text_to_image"
+                && anchor.overlay.is_none()
+                && anchor.reference_count == 0
+                && !anchor.measured_regime.staged
+                && !anchor.measured_regime.decode_tiled
+                && !anchor.measured_regime.attention_chunked
+                && !anchor.measured_regime.transformer_windowed
+        })
+}
+
+/// The measured resident growth of Krea 2 Turbo on candle (its `resident_large` pair), if packaged.
+pub(super) fn krea_resident_growth() -> Option<sceneworks_core::memory_anchor::ResidentGrowth> {
+    krea_anchor_store().and_then(|store| {
+        store.resident_growth(
+            "krea_2_turbo",
+            sceneworks_core::memory_anchor::AnchorBackend::Candle,
+        )
+    })
+}
+
 /// Select the least-cost measured Krea Turbo fit rung for this tier, geometry, and live budget.
 /// `allow_streamed_blocks` is false when the job carries load-time adapters: the provider preserves
 /// those jobs on its existing resident/staged paths rather than silently omitting their residuals.
@@ -735,7 +822,32 @@ pub(crate) fn krea_turbo_fit_with_runtime(
     allow_streamed_blocks: bool,
     runtime: Option<&KreaRuntimeEvidenceContext>,
 ) -> Option<KreaTurboFit> {
-    krea_turbo_fit_priced(
+    krea_turbo_fit_with_runtime_and_pag(
+        manifest_entry,
+        tier,
+        width,
+        height,
+        budget,
+        reserve_gb,
+        allow_streamed_blocks,
+        runtime,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn krea_turbo_fit_with_runtime_and_pag(
+    manifest_entry: &JsonObject,
+    tier: &str,
+    width: u32,
+    height: u32,
+    budget: Option<VramBudget>,
+    reserve_gb: f64,
+    allow_streamed_blocks: bool,
+    runtime: Option<&KreaRuntimeEvidenceContext>,
+    pag_workspace_bytes: u64,
+) -> Option<KreaTurboFit> {
+    krea_turbo_fit_priced_with_pag(
         manifest_entry,
         tier,
         width,
@@ -745,6 +857,7 @@ pub(crate) fn krea_turbo_fit_with_runtime(
         allow_streamed_blocks,
         runtime,
         None,
+        pag_workspace_bytes,
     )
 }
 
@@ -753,6 +866,7 @@ pub(crate) fn krea_turbo_fit_with_runtime(
 /// `architecture_facts` block through `architecture_facts_from_contract`, sc-22667), `Some` lets
 /// a fixture grade the rung ratios with facts it states directly.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn krea_turbo_fit_priced(
     manifest_entry: &JsonObject,
     tier: &str,
@@ -764,6 +878,33 @@ pub(super) fn krea_turbo_fit_priced(
     runtime: Option<&KreaRuntimeEvidenceContext>,
     facts_override: Option<sceneworks_core::memory_anchor::ArchitectureFacts>,
 ) -> Option<KreaTurboFit> {
+    krea_turbo_fit_priced_with_pag(
+        manifest_entry,
+        tier,
+        width,
+        height,
+        budget,
+        reserve_gb,
+        allow_streamed_blocks,
+        runtime,
+        facts_override,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn krea_turbo_fit_priced_with_pag(
+    manifest_entry: &JsonObject,
+    tier: &str,
+    width: u32,
+    height: u32,
+    budget: Option<VramBudget>,
+    reserve_gb: f64,
+    allow_streamed_blocks: bool,
+    runtime: Option<&KreaRuntimeEvidenceContext>,
+    facts_override: Option<sceneworks_core::memory_anchor::ArchitectureFacts>,
+    pag_workspace_bytes: u64,
+) -> Option<KreaTurboFit> {
     use crate::memory_strategy::{self, Budget, Candidate, RequestScope, Selection};
     use gen_core::{
         MemoryConformanceState, MemoryEvidence, MemoryEvidenceDimensions, MemoryEvidenceKey,
@@ -774,13 +915,8 @@ pub(super) fn krea_turbo_fit_priced(
     let budget = budget?;
     let turbo_fit = manifest_entry.get("candle")?.get("turboFit")?;
     // sc-22735: the identity the LOADED contract publishes is keyed on the artifact-proven tier, so
-    // the fingerprint this fit is graded against has to be read per tier. The scalar remains the
-    // measured q4 string and is the fallback for a manifest that declares no per-tier map.
-    let calibration_fingerprint = turbo_fit
-        .get("calibrationFingerprintByTier")
-        .and_then(|by_tier| by_tier.get(tier))
-        .or_else(|| turbo_fit.get("calibrationFingerprint"))?
-        .as_str()?;
+    // the fingerprint this fit is graded against has to be read per tier.
+    let calibration_fingerprint = krea_turbo_calibration_fingerprint(turbo_fit, tier)?;
     let calibration_abi = turbo_fit.get("calibrationAbi")?.as_u64()? as u32;
     // sc-17097: calibration ABI 2 added the typed load shape, but this route never read it - the
     // worker took the shape from the provider alone, so the axis could not detect drift here. The
@@ -1177,16 +1313,106 @@ pub(super) fn krea_turbo_fit_priced(
     ];
     // sc-22509 review (blocker): the resident rung is priced by `candle.vramGbByTier[tier]`, a
     // SCALAR measured at `vramMeasuredPixels` that does not scale with geometry at all. Inside the
-    // measured hull that is the row the lane has always quoted; OUTSIDE it the row is simply not a
-    // price for the request, and the anchor cannot supply one either — the derivation refuses
-    // `staged_residency: false`, because the shallow staged anchor does not price a whole-model
-    // resident working set. So an out-of-envelope request emits NO resident candidate: a rung with
-    // no priced basis is honestly Missing, not `Measured` at a 1024x1024 number. Without this the
-    // hull-refusal bypass above would admit e.g. a 2048x2048 q4 request as `Resident` at 25.7 GiB
-    // on a 32 GB card, which previously returned `OutOfEnvelope`.
+    // measured hull that is the row the lane has always quoted; OUTSIDE it the row is not a price
+    // for the request — it would admit e.g. a 2048x2048 q4 request as `Resident` at 25.7 GiB on a
+    // 32 GB card. So outside the hull the scalar never prices the rung.
+    //
+    // What does price it there is the cell's MEASURED resident regime anchor
+    // (`krea_store_resident_anchor`): the same law the optimized rungs use, scaling a render that
+    // was itself fully resident. Without it the lane always fell to a staged rung above 1024x1024,
+    // dropping and reloading the text encoder and DiT on EVERY job (~20 s of the ~49 s a bf16
+    // 2048x2048 job took on a 96 GB card that holds the resident working set). A tier with no
+    // resident anchor still emits no resident candidate: a rung with no priced basis is honestly
+    // Missing, not `Measured` at a 1024x1024 number.
     let mut evidence = Vec::new();
     let mut selections = Vec::new();
-    if !out_of_envelope {
+    // sc-22509: rungs the manifest curves cannot price at this geometry, derived from an anchor.
+    // They are candidates in their own right — never `Measured` — so they are collected apart from
+    // the curve-priced evidence.
+    let mut anchor_derived: Vec<(MemorySelection, MemoryEvidence)> = Vec::new();
+    let mut resident_peak_gb = resident_peak_gb;
+    if out_of_envelope {
+        let resident_anchor =
+            krea_store_resident_anchor(tier, allow_streamed_blocks).filter(|anchor| {
+                let anchor_load_shape = match anchor.load_shape {
+                    sceneworks_core::memory_anchor::AnchorLoadShape::EagerMaterialization => {
+                        gen_core::LoadShape::EagerMaterialization
+                    }
+                    sceneworks_core::memory_anchor::AnchorLoadShape::DeferredMaterialization => {
+                        gen_core::LoadShape::DeferredMaterialization
+                    }
+                };
+                anchor.underived_reason.is_none()
+                    && anchor_load_shape == provider_contract.load_shape
+            });
+        let engaged = provider_contract.engaged_composition(MemoryStrategy::Resident);
+        let derived = resident_anchor.and_then(|anchor| {
+            // Out of the curve envelope the resident rung is priced ONLY by measurement: the
+            // tier's resident anchor grown by the measured two-size resident slope, extended past
+            // the larger measured size only once attention had reached its published score cap. The
+            // single-point law is not used here: it assumes a full score tensor and pixel-linear
+            // decode, which prices a 4 MP resident render at roughly twice what it measures.
+            let growth = krea_resident_growth()?;
+            let grown = growth.price(
+                anchor,
+                width,
+                height,
+                1,
+                None,
+                crate::candle_memory_strategy::resident_growth_extrapolates(
+                    provider_contract,
+                    &growth,
+                ),
+            )?;
+            Some((anchor, grown))
+        });
+        if let Some((anchor, derived)) = derived {
+            let phases = KreaTurboPhasePeaks {
+                text_gb: derived.conditioning as f64 / BYTES_PER_GIB,
+                denoise_gb: derived.denoise as f64 / BYTES_PER_GIB,
+                decode_gb: derived.decode as f64 / BYTES_PER_GIB,
+            };
+            resident_peak_gb = phases.peak_gb();
+            let predicted_peak_bytes = bytes(resident_peak_gb);
+            tracing::info!(
+                route = "krea_2_turbo",
+                backend = "candle",
+                strategy = ?MemoryStrategy::Resident,
+                anchor = anchor.id.as_str(),
+                anchor_geometry = format!("{}x{}", anchor.geometry.width, anchor.geometry.height),
+                conditioning_peak_bytes = derived.conditioning,
+                denoise_peak_bytes = derived.denoise,
+                decode_peak_bytes = derived.decode,
+                raw_peak_bytes = predicted_peak_bytes,
+                "synthesized resident-anchor estimate candidate for a geometry outside the \
+                 measured curve envelope"
+            );
+            anchor_derived.push((
+                resident_selection,
+                sceneworks_core::memory_contracts::unverified_estimate(
+                    MemoryEvidenceKey {
+                        model_family: "krea_2_turbo".to_owned(),
+                        resolved_route: "krea_2_turbo".to_owned(),
+                        backend: gen_core::MemoryBackend::Candle,
+                        tier: numeric_tier,
+                        load_shape: provider_contract.load_shape,
+                        mode: gen_core::MemoryMode::TextToImage,
+                        reference_shape: gen_core::MemoryReferenceShape::None,
+                        overlay: None,
+                        geometry,
+                        frames_per_second: None,
+                        strategy: MemoryStrategy::Resident,
+                        engaged_composition: engaged,
+                        parameters: resident_selection.parameters,
+                    },
+                    calibration_abi,
+                    calibration_fingerprint.to_owned(),
+                    scene_works_revision.to_owned(),
+                    predicted_peak_bytes,
+                ),
+            ));
+        }
+    } else {
         evidence.push(make_evidence(
             resident_selection,
             None,
@@ -1198,10 +1424,6 @@ pub(super) fn krea_turbo_fit_priced(
         selections.push(resident_selection);
     }
     let mut measured = Vec::new();
-    // sc-22509: rungs the manifest curves cannot price at this geometry, derived from the anchor.
-    // They are candidates in their own right — never `Measured` — so they are collected apart from
-    // the curve-priced evidence above.
-    let mut anchor_derived: Vec<(MemorySelection, MemoryEvidence)> = Vec::new();
     for strategy in optimized_strategies {
         let parameters = krea_rung_parameters(turbo_fit, strategy)?;
         let selection = MemorySelection {
@@ -1483,6 +1705,31 @@ pub(super) fn krea_turbo_fit_priced(
             ),
         ));
     }
+    let resident_peak_with_pag_gb = if pag_workspace_bytes > 0 {
+        let pag_gb = pag_workspace_bytes as f64 / BYTES_PER_GIB;
+        for item in &mut evidence {
+            item.predicted_peak_bytes = item
+                .predicted_peak_bytes
+                .saturating_add(pag_workspace_bytes);
+        }
+        for (_, item) in &mut estimates {
+            item.predicted_peak_bytes = item
+                .predicted_peak_bytes
+                .saturating_add(pag_workspace_bytes);
+        }
+        for (_, item) in &mut anchor_derived {
+            item.predicted_peak_bytes = item
+                .predicted_peak_bytes
+                .saturating_add(pag_workspace_bytes);
+        }
+        for (_, phases, needed, _, _) in &mut measured {
+            phases.denoise_gb += pag_gb;
+            *needed = phases.peak_gb() + reserve_gb;
+        }
+        resident_peak_gb + pag_gb
+    } else {
+        resident_peak_gb
+    };
     let mut candidates = selections
         .iter()
         .zip(&evidence)
@@ -1551,9 +1798,17 @@ pub(super) fn krea_turbo_fit_priced(
             needed_gb,
             available_gb,
         } => Some(KreaTurboFit::Resident {
-            peak_gb: resident_peak_gb,
+            peak_gb: resident_peak_with_pag_gb,
             needed_gb: needed_gb + reserve_gb,
             selection: selected,
+            // Outside the envelope the only resident candidate is the regime-anchor derivation.
+            basis: if out_of_envelope {
+                memory_strategy::CandidateBasis::EstimateAnchorDerived {
+                    lane: memory_strategy::AnchorDerivationLane::Image,
+                }
+            } else {
+                memory_strategy::CandidateBasis::Measured
+            },
             admitted: admitted(needed_gb, available_gb),
         }),
         Selection::Selected {
@@ -1637,7 +1892,7 @@ pub(super) fn krea_turbo_fit(
     budget: Option<VramBudget>,
     allow_streamed_blocks: bool,
 ) -> Option<KreaTurboFit> {
-    let runtime = KreaRuntimeEvidenceContext::verified_for_test(tier);
+    let runtime = KreaRuntimeEvidenceContext::verified_for_manifest_test(manifest_entry, tier);
     krea_turbo_fit_with_runtime(
         manifest_entry,
         tier,
@@ -1717,7 +1972,7 @@ pub(super) fn krea_turbo_smaller_fit(
     budget: Option<VramBudget>,
     allow_streamed_blocks: bool,
 ) -> Option<(u32, u32)> {
-    let runtime = KreaRuntimeEvidenceContext::verified_for_test(tier);
+    let runtime = KreaRuntimeEvidenceContext::verified_for_manifest_test(manifest_entry, tier);
     krea_turbo_smaller_fit_with_runtime(
         manifest_entry,
         tier,

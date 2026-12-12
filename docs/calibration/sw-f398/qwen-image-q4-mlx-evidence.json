@@ -1,0 +1,311 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "inventorySha256": "a8b9a41f2d11e6626a4f127b4e7fb1eb1a825be4af072199b60c0cfb9b09b0ab",
+        "repository": "SceneWorks/qwen-image-mlx",
+        "resolvedRevision": "8080a4171f1c8b7fca6c30491eafbe6ffab754bf",
+        "variant": "q4"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
+      "capturedAt": "2026-12-10T09:22:16Z",
+      "derivation": {
+        "justification": "Exact physical MLX provider response, artifact inventory, and selected/reference outputs are preserved as immutable capture receipts.",
+        "lifecycle": {
+          "kind": "direct",
+          "sourceSessionIds": [
+            "ims-e9bfc91bec417f7f2d45"
+          ]
+        },
+        "loadability": {
+          "kind": "direct",
+          "sourceSessionIds": [
+            "ims-e9bfc91bec417f7f2d45"
+          ]
+        },
+        "memory": {
+          "kind": "direct",
+          "sourceSessionIds": [
+            "ims-e9bfc91bec417f7f2d45"
+          ]
+        },
+        "negativeMutation": {
+          "kind": "direct",
+          "sourceSessionIds": [
+            "ims-e9bfc91bec417f7f2d45"
+          ]
+        },
+        "overlay": {
+          "kind": "direct",
+          "sourceSessionIds": [
+            "ims-e9bfc91bec417f7f2d45"
+          ]
+        },
+        "quality": {
+          "kind": "direct",
+          "sourceSessionIds": [
+            "ims-e9bfc91bec417f7f2d45"
+          ]
+        }
+      },
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter:qwen-shared-ladder",
+        "blockers": [],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 26849928294
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 27875436674
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 34343409606
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 38313445882
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "qwen-image-q4-seed16353-step2",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-81bccd43d04240b23fae",
+      "loadShape": "deferred_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/qwen-image-mlx@8080a4171f1c8b7fca6c30491eafbe6ffab754bf:q4",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-bb28e5720ce454f240c0",
+      "negativeMutation": {
+        "maximumError": 0.7529411764705882,
+        "meanError": 0.2801834405863541,
+        "measured": true,
+        "parameters": {},
+        "result": "failed_as_expected"
+      },
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 26849928294,
+          "allocatorBytes": 27827492718,
+          "reclaimableBytes": 977564424
+        },
+        "decode": {
+          "activeBytes": 34343409606,
+          "allocatorBytes": 34343409606,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 27875436674,
+          "allocatorBytes": 31845472950,
+          "reclaimableBytes": 3970036276
+        },
+        "overall": {
+          "activeBytes": 34343409606,
+          "allocatorBytes": 38313445882,
+          "reclaimableBytes": 3970036276
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 29259464704,
+        "decode": 36104568832,
+        "denoise": 33487323136,
+        "overall": 40265318400
+      },
+      "quality": {
+        "contract": "same seed, conditioning, sampling, precision, and loaded provider; selected rung versus unselected request",
+        "identicalInputs": true,
+        "identicalLatents": false,
+        "maximumError": 0,
+        "maximumErrorThreshold": 0.18823529411764706,
+        "meanError": 0,
+        "meanErrorThreshold": 0.00196078431372549,
+        "result": "passed"
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "736401a2ae9d0db73e623a9e04aa87e67c710e3f5dfc22dabe88311b5ea2008b",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:f4618fee36aeb215c12fd1e203d900d3e480dabe22fb66283510a0ae587c09dd",
+          "revision": "ef103faadee00e7bd873b1001ad32d5ffb40b98a"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 40265318400,
+          "name": "exact_fit",
+          "predictedBytes": 40265318400,
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "result": "passed"
+        },
+        {
+          "cleanupVerified": true,
+          "name": "cancel",
+          "result": "passed",
+          "warmFollowUpPassed": true
+        },
+        {
+          "cleanupVerified": true,
+          "name": "error",
+          "result": "passed",
+          "warmFollowUpPassed": true
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; the pinned MLX Qwen base provider path executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "sourceProvenance": "physical_mlx_v1",
+      "status": "complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 1,
+          "height": 1024,
+          "width": 1024
+        },
+        "mode": "text_to_image",
+        "modelId": "qwen_image",
+        "overlay": "none",
+        "provider": "qwen_image",
+        "tier": "q4"
+      }
+    }
+  ],
+  "schemaVersion": 6,
+  "sourceSessions": [
+    {
+      "capturedAt": "2026-12-10T09:22:16Z",
+      "claims": [
+        "memory",
+        "quality",
+        "negative_mutation",
+        "lifecycle",
+        "loadability",
+        "overlay"
+      ],
+      "command": "[\"/Users/MTrefry/actions-runner-nax/_work/SceneWorks/cargo-target/release/memory-mlx-adapter\"]",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "id": "ims-e9bfc91bec417f7f2d45",
+      "inputs": [
+        {
+          "bytes": 28355352897,
+          "path": "/Volumes/Models/huggingface/hub/models--SceneWorks--qwen-image-mlx/snapshots/8080a4171f1c8b7fca6c30491eafbe6ffab754bf/q4",
+          "repository": "SceneWorks/qwen-image-mlx",
+          "resolvedRevision": "8080a4171f1c8b7fca6c30491eafbe6ffab754bf",
+          "role": "base",
+          "sha256": "a8b9a41f2d11e6626a4f127b4e7fb1eb1a825be4af072199b60c0cfb9b09b0ab",
+          "variant": "q4"
+        }
+      ],
+      "kind": "physical_mlx",
+      "outputs": [
+        {
+          "bytes": 1947,
+          "path": "docs/calibration/sw-f398/ims-e9bfc91bec417f7f2d45.request.json",
+          "role": "request",
+          "sha256": "e2524156ec2fb9ef515d69773bb026c4aca1bc6e297f9a2ee2cdde63babb7644"
+        },
+        {
+          "bytes": 3145728,
+          "path": "docs/calibration/sw-f398/implan-bb28e5720ce454f240c0-selected_rgb-1024x1024-b1d973cfc17d7ac7a20afd0af1739e07f5315626887094df3b1589a5448a2146.rgb",
+          "role": "selected_rgb",
+          "sha256": "b1d973cfc17d7ac7a20afd0af1739e07f5315626887094df3b1589a5448a2146"
+        },
+        {
+          "bytes": 3145728,
+          "path": "docs/calibration/sw-f398/implan-bb28e5720ce454f240c0-reference_rgb-1024x1024-b1d973cfc17d7ac7a20afd0af1739e07f5315626887094df3b1589a5448a2146.rgb",
+          "role": "reference_rgb",
+          "sha256": "b1d973cfc17d7ac7a20afd0af1739e07f5315626887094df3b1589a5448a2146"
+        }
+      ],
+      "repositories": {
+        "inference": {
+          "closureDigest": "736401a2ae9d0db73e623a9e04aa87e67c710e3f5dfc22dabe88311b5ea2008b",
+          "dirty": false,
+          "revision": "1e49f2be61536a84ba6ed9b57c32284b5a4329b8"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:f4618fee36aeb215c12fd1e203d900d3e480dabe22fb66283510a0ae587c09dd",
+          "revision": "ef103faadee00e7bd873b1001ad32d5ffb40b98a"
+        }
+      },
+      "result": "passed",
+      "sourcePath": "docs/calibration/sw-f398/ims-e9bfc91bec417f7f2d45.log",
+      "stdoutSha256": "764218cd57932001c9e51f1d6bd2a60a7b869ebc7067a4ed520ccad27320988d",
+      "target": {
+        "mode": "text_to_image",
+        "overlay": "none",
+        "rung": "resident",
+        "tier": "q4"
+      }
+    }
+  ]
+}

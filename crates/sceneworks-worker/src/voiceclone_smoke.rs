@@ -102,9 +102,7 @@ fn chatterbox_load_spec(snapshot_dir: &Path, ve_file: PathBuf, perth_file: PathB
 
 /// Generate one real Kokoro clip (the base TTS call), returning the produced `gen_core::AudioTrack`.
 fn kokoro_clip(dir: &Path, script: &str, voice: &str) -> gen_core::AudioTrack {
-    let audio = runtime_macos::catalog()
-        .expect("runtime catalog")
-        .audio()
+    let audio = crate::inference_runtime::audio()
         .expect("audio lane")
         .load(
             "kokoro_82m",
@@ -187,9 +185,7 @@ fn voiceclone_chain_smoke() {
     dump_wav(&reference, &out_dir.join("reference.wav"));
 
     // ── Call 2: OpenVoice V2 tone-color conversion ───────────────────────────────────────────────
-    let converter = runtime_macos::catalog()
-        .expect("runtime catalog")
-        .audio()
+    let converter = crate::inference_runtime::audio()
         .expect("audio lane")
         .load_audio_transform(
             "openvoice_v2",
@@ -221,9 +217,7 @@ fn voiceclone_chain_smoke() {
     assert_eq!(converted.channels, 1, "openvoice mono output");
 
     // ── Chatterbox-VE evidence: did the tone color move toward the reference? ─────────────────────
-    let embedder = runtime_macos::catalog()
-        .expect("runtime catalog")
-        .audio()
+    let embedder = crate::inference_runtime::audio()
         .expect("audio lane")
         .load_voice_embedder(
             "chatterbox_ve",
@@ -356,9 +350,7 @@ fn native_voiceclone_chatterbox_smoke() {
     dump_wav(&control, &out_dir.join("native_control.wav"));
 
     // ── The single native clone call ─────────────────────────────────────────────────────────────
-    let generator = runtime_macos::catalog()
-        .expect("runtime catalog")
-        .audio()
+    let generator = crate::inference_runtime::audio()
         .expect("audio lane")
         .load(
             "chatterbox_tts",
@@ -391,9 +383,7 @@ fn native_voiceclone_chatterbox_smoke() {
     dump_wav(&clone, &out_dir.join("native_clone.wav"));
 
     // ── Chatterbox-VE evidence: does the clone track the reference? ──────────────────────────────
-    let embedder = runtime_macos::catalog()
-        .expect("runtime catalog")
-        .audio()
+    let embedder = crate::inference_runtime::audio()
         .expect("audio lane")
         .load_voice_embedder(
             "chatterbox_ve",
@@ -553,9 +543,7 @@ fn saved_voice_register_render_dod() {
 
     // ── (c) RENDER: the saved voice's reference clip → chatterbox_tts clone (the Studio's path) ──
     let seed = 12_345u64;
-    let generator = runtime_macos::catalog()
-        .expect("runtime catalog")
-        .audio()
+    let generator = crate::inference_runtime::audio()
         .expect("audio lane")
         .load(
             "chatterbox_tts",
@@ -1018,9 +1006,7 @@ fn chatterbox_offline_install_parity_smoke() {
             ..Default::default()
         };
         let mut on_progress = |_p: Progress| {};
-        let output = runtime_macos::catalog()
-            .map_err(|e| format!("runtime catalog: {e}"))?
-            .audio()
+        let output = crate::inference_runtime::audio()
             .ok_or_else(|| "audio lane missing from the runtime catalog".to_owned())?
             .load("chatterbox_tts", &spec)
             .map_err(|e| format!("load chatterbox_tts: {e}"))?

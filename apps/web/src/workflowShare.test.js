@@ -9,16 +9,27 @@ import { composeImageJobPrompt } from "./imageJobRequest.js";
 import { composeNegativePrompt } from "./data/appearanceCatalog.js";
 import { styleTextForId } from "./data/styleCatalog.js";
 import { recipeToStudioPatch } from "./screens/imageStudio/recipeToStudioPatch.js";
+import { validateChainedDenoiseImport } from "./workflowChainedImportValidation.js";
 
 import {
   ADVANCED_PREFILL,
   assetImportedWorkflow,
+  isChainedDenoisePassesActive,
+  isLowResStartActive,
   looksLikeWorkflowCandidate,
   MAX_WORKFLOW_INSPECT_BYTES,
+  OMITTED_CHAINED_DENOISE_PASSES,
+  OMITTED_LOW_RES_START,
   PREFILL_CONTROL,
   PREFILL_NONE,
   PREFILL_PROMPT,
   recipeFromWorkflowShare,
+  revalidatePortableWorkflowShare,
+  validateChainedDenoisePassesShare,
+  validateLowResStartShare,
+  WORKFLOW_SHARE_LEGACY_VERSION,
+  WORKFLOW_SHARE_SCHEMA_VERSION,
+  workflowChainedDenoisePasses,
   workflowHasMissingInputs,
   workflowInputSlots,
   workflowInstallable,
@@ -28,6 +39,7 @@ import {
   workflowNotRestored,
   workflowPhases,
   workflowReplaySeed,
+  workflowShareSchemaVersion,
   workflowResolutionLabel,
   workflowSettingRows,
   workflowUnresolved,
@@ -182,6 +194,17 @@ describe("looksLikeWorkflowCandidate", () => {
 });
 
 describe("recipeFromWorkflowShare", () => {
+  it("replays Ideogram 4.6 reference slots, first-reference sizing and local prompt settings", () => {
+    const model = "ideogram_4_6_dev";
+    const advanced = { ideogram46: { snapback: false }, enhancePrompt: true, enhanceMaxTokens: 180, enhanceTemperature: 0.5 };
+    const workflow = share({ mode: "edit_image", model, advanced, width: undefined, height: undefined,
+      inputs: [{ kind: "reference", count: 2 }] });
+    const recipe = recipeFromWorkflowShare(workflow, report({ model: { state: "resolved", catalogId: model } }),
+      { models: [{ id: model, family: "ideogram-4-6-dev" }], referenceAssetIds: ["local", "local"] });
+    expect(recipe.rawAdapterSettings).toMatchObject({ ...advanced, referenceAssetIds: ["local", "local"] });
+    expect(recipe.uiDimensionIntent).toEqual({ width: null, height: null });
+  });
+
   it("retains original layout JSON and attachment-instance order when binding replacement reference assets", () => {
     const layout = { version: 1, boxes: [
       { id: "label", desc: '猫 "vase"', bbox: [0, -0.123456789012345, 1, 1] },
@@ -195,11 +218,23 @@ describe("recipeFromWorkflowShare", () => {
     expect(recipe.rawAdapterSettings.flux3_reference_ids).toEqual(["first-instance", "second-instance"]);
     expect(recipe.rawAdapterSettings.referenceAssetIds).toEqual(["local-duplicate", "local-duplicate"]);
   });
-  it("only assigns optional reference geometry intent to FLUX3 image workflows with picked reference slots", () => {
+  it("keeps reference geometry intent while the model is unresolved and drops it for a non-FLUX3 family", () => {
     const workflow = share({ model: "flux3_klein", width: 16, height: undefined,
       inputs: [{ kind: "reference", count: 1 }] });
     const resolved = report({ model: { state: "resolved", catalogId: "flux3_klein" } });
     const picked = { referenceAssetIds: ["reference-83x67"] };
+    expect(recipeFromWorkflowShare(workflow, resolved, { ...picked, models: [] }).uiDimensionIntent)
+      .toEqual({ width: 16, height: null });
+    expect(recipeFromWorkflowShare(workflow, resolved,
+      { ...picked, models: [{ id: "flux3_klein", family: "flux2", type: "image" }] }))
+      .not.toHaveProperty("uiDimensionIntent");
+  });
+  it("only assigns optional reference geometry intent to FLUX3 image workflows with picked reference slots", () => {
+    const workflow = share({ model: "flux3_klein", width: 16, height: undefined,
+      inputs: [{ kind: "reference", count: 1 }] });
+    const resolved = report({ model: { state: "resolved", catalogId: "flux3_klein" } });
+    const models = [{ id: "flux3_klein", family: "flux3", type: "image" }];
+    const picked = { referenceAssetIds: ["reference-83x67"], models };
     const recipe = recipeFromWorkflowShare(workflow, resolved, picked);
     expect(recipe.uiDimensionIntent).toEqual({ width: 16, height: null });
     expect(recipe.rawAdapterSettings).not.toHaveProperty("flux3ReferenceEditing");
@@ -208,10 +243,10 @@ describe("recipeFromWorkflowShare", () => {
     expect(recipeFromWorkflowShare({ ...workflow, sceneworksWorkflow: "video" }, resolved, picked)).not.toHaveProperty("uiDimensionIntent");
     expect(recipeFromWorkflowShare(share(), report(), picked)).not.toHaveProperty("uiDimensionIntent");
     const sourceWorkflow = { ...workflow, inputs: [{ kind: "source", count: 1 }] };
-    expect(recipeFromWorkflowShare(sourceWorkflow, resolved, { sourceAssetId: "source-83x67" })
+    expect(recipeFromWorkflowShare(sourceWorkflow, resolved, { sourceAssetId: "source-83x67", models })
       .uiDimensionIntent).toEqual({ width: 16, height: null });
     expect(recipeFromWorkflowShare(sourceWorkflow, resolved)).not.toHaveProperty("uiDimensionIntent");
-    expect(recipeFromWorkflowShare(sourceWorkflow, resolved, { sourceAssetId: " " }))
+    expect(recipeFromWorkflowShare(sourceWorkflow, resolved, { sourceAssetId: " ", models }))
       .not.toHaveProperty("uiDimensionIntent");
   });
   it("populates the fields the studio's injection effect reads", () => {
@@ -541,6 +576,8 @@ function sharedAdvancedKeysFromTheContract() {
 // A plausible value per key, so one envelope can carry the whole table.
 function sampleValueFor(key) {
   switch (key) {
+    case "lowResStart":
+      return { version: 1, k: 4, scale: 0.5 };
     case "mossImageAdvanced":
       return { output: "images" };
     case "promptBatch":
@@ -558,6 +595,40 @@ function sampleValueFor(key) {
       return [{ steps: 4, guidance: 3.5, loras: [] }];
     case "structuredPrompt":
       return { intent: "a lighthouse" };
+    case "h3ImageSampler":
+      return { sampler: "lcm", sNoise: 1.1, sNoiseEnd: 0.9, noiseClipStd: 0 };
+    case "nag":
+      return { negativePrompt: "watermark", phi: 4, tau: 2.5, alpha: 0.25 };
+    case "nagExecutionReport":
+      return { phi: 4, tau: 2.5, alpha: 0.25, activeSteps: 8, totalSteps: 8 };
+    case "pag":
+      return { scale: 1.5, layers: [2, 5], start: 0.1, stop: 0.9 };
+    case "pagExecutionReport":
+      return {
+        scale: 1.5,
+        adaptiveScale: 0,
+        layers: [2, 5],
+        start: 0.1,
+        stop: 0.9,
+        activeSteps: 18,
+        totalSteps: 28,
+      };
+    case "stepCache":
+      return {
+        enabled: true,
+        strategy: "tea_cache",
+        threshold: 0.15,
+        firstStepsToKeep: 1,
+        lastStepsToKeep: 1,
+        maxConsecutiveSkips: 2,
+      };
+    case "stepCacheExecutionReport":
+      return {
+        strategy: "tea_cache",
+        threshold: 0.15,
+        skippedSteps: 8,
+        evaluatedSteps: 20,
+      };
     case "veda":
       return {
         enabled: true,
@@ -669,27 +740,32 @@ describe("ADVANCED_PREFILL is the source of truth for both the prefill and the p
       "autoDurationMaxSeconds",
       "autoDurationMinSeconds",
       "bridgeRightVideoConditioningStrength",
+      "chainedDenoisePasses",
       "cnScale",
-      "distilledVariant",
+      "enhanceMaxTokens",
+      "enhanceTemperature",
       "flux3_layout",
       "flux3_reference_ids",
+      "ideogram46",
       "imageGuidanceScale",
       "lightning",
-      "ltxPipeline",
+      "lowResStart",
       "mossImageEditExecutionReport",
       "mossImageExecutionReport",
       "mossImageSampleIndex",
-      "motion",
+      "motionAnchorFrames",
+      "nag",
+      "nagExecutionReport",
+      "pagExecutionReport",
+      "stepCacheExecutionReport",
       "structuredPrompt",
       "systemMessage",
       "temporalUpsampleRounds",
       "timelineAction",
       "transformerVariant",
+      "trimOverlap",
       "vaeDecoder",
-      "videoCfgGuidanceScale",
       "videoConditioningStrength",
-      "videoRescaleScale",
-      "videoStgGuidanceScale",
     ]);
   });
 
@@ -1044,4 +1120,606 @@ describe("MOSS exported workflow replay", () => {
   expect(recipe.rawAdapterSettings.mossImage).toEqual(options);expect(recipe.rawAdapterSettings).not.toHaveProperty("mossImageExecutionReport");expect(recipe.prompt).toBe(workflow.prompt);
   expect(workflowSettingRows(workflow).find(row=>row.key==="mossImage").restored).toBe(true);expect(workflowSettingRows(workflow).find(row=>row.key==="mossImageExecutionReport").restored).toBe(false);
  });
+});
+
+describe("PAG exported workflow replay", () => {
+  it("restores authored pag options and displays pagExecutionReport without replaying it", () => {
+    const pag = { scale: 1.5, layers: [2, 5], start: 0.1, stop: 0.9, adaptiveScale: 0.25 };
+    const pagExecutionReport = {
+      scale: 1.5,
+      adaptiveScale: 0.25,
+      layers: [2, 5],
+      start: 0.1,
+      stop: 0.9,
+      activeSteps: 18,
+      totalSteps: 28,
+    };
+    const workflow = share({
+      model: "flux2_dev",
+      advanced: { pag, pagExecutionReport, steps: 28 },
+    });
+    const recipe = recipeFromWorkflowShare(workflow, report({ model: { state: "resolved", catalogId: "flux2_dev" } }));
+    expect(recipe.rawAdapterSettings.pag).toEqual(pag);
+    expect(recipe.rawAdapterSettings).not.toHaveProperty("pagExecutionReport");
+    const rows = workflowSettingRows(workflow);
+    expect(rows.find((row) => row.key === "pag")).toMatchObject({
+      label: "Perturbed-Attention Guidance",
+      restored: true,
+    });
+    expect(rows.find((row) => row.key === "pagExecutionReport")).toMatchObject({
+      label: "PAG execution receipt",
+      restored: false,
+      value: "Recorded",
+    });
+  });
+});
+
+describe("Step Cache exported workflow replay (SW-7444)", () => {
+  it("restores authored stepCache options and displays stepCacheExecutionReport without replaying it", () => {
+    const stepCache = {
+      enabled: true,
+      strategy: "tea_cache",
+      threshold: 0.15,
+      firstStepsToKeep: 2,
+      lastStepsToKeep: 1,
+      maxConsecutiveSkips: 3,
+    };
+    const stepCacheExecutionReport = {
+      strategy: "tea_cache",
+      threshold: 0.15,
+      skippedSteps: 8,
+      evaluatedSteps: 20,
+    };
+    const workflow = share({
+      model: "flux2_dev",
+      advanced: { stepCache, stepCacheExecutionReport, steps: 28 },
+    });
+    const recipe = recipeFromWorkflowShare(
+      workflow,
+      report({ model: { state: "resolved", catalogId: "flux2_dev" } }),
+    );
+    expect(recipe.rawAdapterSettings.stepCache).toEqual(stepCache);
+    expect(recipe.rawAdapterSettings).not.toHaveProperty("stepCacheExecutionReport");
+    const rows = workflowSettingRows(workflow);
+    expect(rows.find((row) => row.key === "stepCache")).toMatchObject({
+      label: "Diffusion step caching",
+      restored: true,
+    });
+    expect(rows.find((row) => row.key === "stepCacheExecutionReport")).toMatchObject({
+      label: "Step-cache execution receipt",
+      restored: false,
+      value: "Recorded",
+    });
+  });
+});
+
+describe("Low Res Start share versioning and portable import revalidation (SW-6943)", () => {
+  it("emits outer schemaVersion 2 for active lowResStart and schemaVersion 1 for expressible content", () => {
+    expect(isLowResStartActive(undefined)).toBe(false);
+    expect(isLowResStartActive(null)).toBe(false);
+    expect(isLowResStartActive(false)).toBe(false);
+    expect(isLowResStartActive({ version: 1, k: 3, scale: 0.5 })).toBe(true);
+
+    expect(workflowShareSchemaVersion({ advanced: { steps: 9 } })).toBe(WORKFLOW_SHARE_LEGACY_VERSION);
+    expect(workflowShareSchemaVersion({ advanced: { lowResStart: null } })).toBe(WORKFLOW_SHARE_LEGACY_VERSION);
+    expect(workflowShareSchemaVersion({ advanced: { lowResStart: false } })).toBe(WORKFLOW_SHARE_LEGACY_VERSION);
+    expect(workflowShareSchemaVersion({ advanced: { lowResStart: { version: 1, k: 3, scale: 0.5 } } }))
+      .toBe(WORKFLOW_SHARE_SCHEMA_VERSION);
+  });
+
+  it("refuses unknown outer schema versions, missing recipe version, and higher lowResStart.version", () => {
+    const activeV2 = share({
+      schemaVersion: 2,
+      advanced: { steps: 9, lowResStart: { version: 1, k: 3, scale: 0.5 } },
+    });
+    expect(validateLowResStartShare(activeV2)).toEqual({ ok: true, schemaVersion: 2 });
+
+    expect(validateLowResStartShare({ ...activeV2, schemaVersion: 3 })).toMatchObject({
+      ok: false,
+      code: "UnsupportedSchemaVersion",
+      field: "schemaVersion",
+    });
+
+    expect(
+      validateLowResStartShare({
+        ...activeV2,
+        advanced: { lowResStart: { k: 3, scale: 0.5 } },
+      }),
+    ).toMatchObject({
+      ok: false,
+      code: "MissingRecipeVersion",
+      field: "advanced.lowResStart.version",
+    });
+
+    expect(
+      validateLowResStartShare({
+        ...activeV2,
+        advanced: { lowResStart: { version: 2, k: 3, scale: 0.5 } },
+      }),
+    ).toMatchObject({
+      ok: false,
+      code: "UnsupportedSchemaVersion",
+      field: "advanced.lowResStart.version",
+    });
+  });
+
+  it("revalidates portable import against local route availability and records advanced.lowResStart in omitted when stripped", () => {
+    const activeV2 = share({
+      schemaVersion: 2,
+      model: "z_image_turbo",
+      width: 1024,
+      height: 1024,
+      advanced: { steps: 9, lowResStart: { version: 1, k: 3, scale: 0.5 } },
+    });
+    const supportedEntry = {
+      id: "z_image_turbo",
+      defaults: { steps: 9 },
+      resolution: { multipleOf: 16, minDimension: 64 },
+      features: { low_res_start: true },
+    };
+    const kept = revalidatePortableWorkflowShare(activeV2, supportedEntry);
+    expect(kept.schemaVersion).toBe(2);
+    expect(kept.advanced.lowResStart).toEqual({ version: 1, k: 3, scale: 0.5 });
+
+    const unsupportedEntry = {
+      id: "flux_dev",
+      defaults: { steps: 28 },
+      features: {},
+    };
+    const stripped = revalidatePortableWorkflowShare(activeV2, unsupportedEntry);
+    expect(stripped.schemaVersion).toBe(1);
+    expect(stripped.advanced.lowResStart).toBeUndefined();
+    expect(stripped.omitted).toContain(OMITTED_LOW_RES_START);
+
+    // 512x512 with scale=0.25 produces 128x128 < canonical minDimension 256 when resolution is omitted:
+    const tooSmallGridV2 = share({
+      schemaVersion: 2,
+      model: "flux_dev",
+      width: 512,
+      height: 512,
+      advanced: { steps: 28, lowResStart: { version: 1, k: 3, scale: 0.25 } },
+    });
+    const entryWithoutResolutionOverride = {
+      id: "flux_dev",
+      defaults: { steps: 28 },
+      features: { low_res_start: true },
+    };
+    const strippedSmallGrid = revalidatePortableWorkflowShare(
+      tooSmallGridV2,
+      entryWithoutResolutionOverride,
+    );
+    expect(strippedSmallGrid.schemaVersion).toBe(1);
+    expect(strippedSmallGrid.advanced.lowResStart).toBeUndefined();
+    expect(strippedSmallGrid.omitted).toContain(OMITTED_LOW_RES_START);
+  });
+
+  it("restores a supported v2 low-res start workflow through recipeFromWorkflowShare into Studio state", () => {
+    const fluxV2Share = share({
+      schemaVersion: 2,
+      model: "flux_dev",
+      mode: "text_to_image",
+      width: 1024,
+      height: 1024,
+      advanced: {
+        steps: 28,
+        guidanceScale: 3.5,
+        sampler: "euler",
+        resolution: "1024x1024",
+        lowResStart: { version: 1, k: 8, scale: 0.5 },
+      },
+    });
+    const fluxReport = report({
+      model: {
+        slug: "flux_dev",
+        state: "resolved",
+        catalogId: "flux_dev",
+        name: "FLUX.1 Dev",
+        detail: "FLUX.1 Dev is installed on this machine.",
+      },
+    });
+    const fluxModels = [
+      {
+        id: "flux_dev",
+        defaults: { steps: 28 },
+        resolution: { multipleOf: 16, minDimension: 256 },
+        features: { low_res_start: true },
+      },
+    ];
+
+    const rows = workflowSettingRows(fluxV2Share, fluxReport, { models: fluxModels });
+    const lowResRow = rows.find((row) => row.key === "lowResStart");
+    expect(lowResRow).toMatchObject({
+      key: "lowResStart",
+      restored: true,
+    });
+    expect(workflowNotRestored(fluxV2Share, fluxReport, { models: fluxModels })).toEqual([]);
+
+    const recipe = recipeFromWorkflowShare(fluxV2Share, fluxReport, { models: fluxModels });
+    expect(recipe.rawAdapterSettings.lowResStart).toEqual({
+      version: 1,
+      k: 8,
+      scale: 0.5,
+    });
+
+    const patch = recipeToStudioPatch(
+      { view: "Image", recipe },
+      {
+        model: "flux_dev",
+        advancedDefaultsModel: "flux_dev",
+        mossEditActive: false,
+        recipeMode: (r) => r.mode,
+      },
+    );
+    expect(patch.values.lowResStart).toEqual({
+      version: 1,
+      enabled: true,
+      k: 8,
+      scale: 0.5,
+    });
+  });
+});
+
+describe("shared RefMods (SW-7369)", () => {
+  const sha = (digit) => digit.repeat(64);
+  const refMods = [
+    // Imported here, so its file is not the sender's.
+    { artifactSha256: sha("a"), catalogSha256: sha("c"), strength: 0.4, options: { copies: 2 }, state: "resolved", catalogId: "refmod_here", name: "Here", detail: "ok" },
+    { artifactSha256: sha("b"), strength: 1, state: "missing", detail: "RefMod 2 of 2 (file bbbbbbbbbbbb…) is not saved on this install." },
+  ];
+  const refModComposition = { retention: 0.5 };
+
+  it.each(["image", "video"])("restores the %s recipe's matched RefMods, pinned to this install's file, and names the missing one", (kind) => {
+    const source = share({ sceneworksWorkflow: kind, model: "minimax_h3_image", refModComposition });
+    const recipe = recipeFromWorkflowShare(source, report({ refMods }));
+    expect(recipe.normalizedSettings).toMatchObject({
+      refModIds: [{ id: "refmod_here", strength: 0.4, options: { copies: 2 }, artifactSha256: sha("c"), name: "Here" }],
+      refModComposition,
+    });
+    expect(workflowUnresolved(report({ refMods }))).toEqual([{ kind: "refMod", state: "missing", detail: refMods[1].detail }]);
+  });
+
+  it("leaves no composition behind for a RefMod added later when none of the recipe's is here", () => {
+    const stepCurve = { direction: "concept_at_end", shape: "ease", value: 1 };
+    const restored = (composition, found) =>
+      recipeFromWorkflowShare(share({ refModComposition: composition }), report({ refMods: found })).normalizedSettings;
+    expect(restored(refModComposition, [refMods[1]])).not.toHaveProperty("refModComposition");
+    // The step curve also acts on reference images, so it is kept as a request without RefMods keeps it.
+    expect(restored({ ...refModComposition, stepCurve }, [refMods[1]]).refModComposition).toEqual({ stepCurve });
+    expect(restored({ ...refModComposition, stepCurve }, refMods).refModComposition).toEqual({ ...refModComposition, stepCurve });
+  });
+
+  it("restores none for a workflow without RefMods", () => {
+    const { normalizedSettings } = recipeFromWorkflowShare(share(), report());
+    expect(normalizedSettings).not.toHaveProperty("refModIds");
+    expect(normalizedSettings).not.toHaveProperty("refModComposition");
+  });
+});
+
+describe("SW-7048 · chainedDenoisePasses share v2, decimal u64 seed, and portable revalidation", () => {
+  const activePasses = {
+    version: 1,
+    passes: [
+      {
+        pass_role: "pass_0",
+        steps: 10,
+        denoise: 1.0,
+        seed_policy: { kind: "explicit", seed: "18446744073709551615" },
+      },
+      {
+        pass_role: "pass_1",
+        steps: 6,
+        denoise: 0.45,
+        transition: { kind: "renoise" },
+      },
+    ],
+  };
+
+  it("emits schemaVersion 2 only when active and validates decimal u64 seeds and version bounds", () => {
+    expect(isChainedDenoisePassesActive(null)).toBe(false);
+    expect(isChainedDenoisePassesActive(false)).toBe(false);
+    expect(isChainedDenoisePassesActive(activePasses)).toBe(true);
+    expect(workflowShareSchemaVersion({ advanced: {} })).toBe(WORKFLOW_SHARE_LEGACY_VERSION);
+    expect(workflowShareSchemaVersion({ advanced: { chainedDenoisePasses: activePasses } })).toBe(
+      WORKFLOW_SHARE_SCHEMA_VERSION,
+    );
+
+    const v2Share = share({
+      schemaVersion: WORKFLOW_SHARE_SCHEMA_VERSION,
+      model: "flux_dev",
+      advanced: { chainedDenoisePasses: activePasses },
+    });
+    expect(validateChainedDenoisePassesShare(v2Share)).toMatchObject({ ok: true, schemaVersion: 2 });
+
+    // Active under schemaVersion 1 is refused.
+    expect(
+      validateChainedDenoisePassesShare({ ...v2Share, schemaVersion: 1 }),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "schemaVersion" });
+
+    // Unknown nested version is refused.
+    expect(
+      validateChainedDenoisePassesShare({
+        ...v2Share,
+        advanced: { chainedDenoisePasses: { ...activePasses, version: 2 } },
+      }),
+    ).toMatchObject({ ok: false, code: "UnsupportedSchemaVersion", field: "advanced.chainedDenoisePasses.version" });
+
+    // Invalid decimal u64 seed is refused.
+    expect(
+      validateChainedDenoisePassesShare({
+        ...v2Share,
+        advanced: {
+          chainedDenoisePasses: {
+            version: 1,
+            passes: [{ pass_role: "pass_0", steps: 10, denoise: 1.0, seed_policy: { kind: "explicit", seed: "18446744073709551616" } }],
+          },
+        },
+      }),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+  });
+
+  it("revalidates portable import onto supported vs unsupported routes and restores into ImageStudio patch", () => {
+    const v2Share = share({
+      schemaVersion: WORKFLOW_SHARE_SCHEMA_VERSION,
+      model: "flux_dev",
+      advanced: { chainedDenoisePasses: activePasses },
+    });
+
+    const supported = revalidatePortableWorkflowShare(v2Share, {
+      id: "flux_dev",
+      features: { chained_denoise_passes: true },
+    });
+    expect(supported.schemaVersion).toBe(WORKFLOW_SHARE_SCHEMA_VERSION);
+    expect(supported.advanced.chainedDenoisePasses).toEqual(activePasses);
+
+    const unsupported = revalidatePortableWorkflowShare(v2Share, {
+      id: "flux3_klein",
+      features: { chained_denoise_passes: false },
+    });
+    expect(unsupported.schemaVersion).toBe(WORKFLOW_SHARE_LEGACY_VERSION);
+    expect(unsupported.advanced.chainedDenoisePasses).toBeUndefined();
+    expect(unsupported.omitted).toContain(OMITTED_CHAINED_DENOISE_PASSES);
+
+    const recipe = recipeFromWorkflowShare(
+      v2Share,
+      report({ model: { state: "resolved", catalogId: "flux_dev", detail: "ok" } }),
+    );
+    expect(recipe.rawAdapterSettings.chainedDenoisePasses).toEqual(activePasses);
+
+    const patch = recipeToStudioPatch(
+      { view: "Image", recipe },
+      {
+        model: "flux_dev",
+        advancedDefaultsModel: "flux_dev",
+        mossEditActive: false,
+        recipeMode: (r) => r.mode,
+      },
+    );
+    expect(patch.values.chainedDenoisePasses.enabled).toBe(true);
+    expect(patch.values.chainedDenoisePasses.passes[0].explicit_seed).toBe("18446744073709551615");
+  });
+
+  it("validates pass transitions, history, seed_policy kinds, phases exclusion, and whole-job limits", () => {
+    const mkShare = (passes, extraAdvanced = {}, extraShare = {}) =>
+      share({
+        schemaVersion: WORKFLOW_SHARE_SCHEMA_VERSION,
+        model: "flux_dev",
+        ...extraShare,
+        advanced: {
+          chainedDenoisePasses: { version: 1, passes },
+          ...extraAdvanced,
+        },
+      });
+
+    // Pass 0 cannot use continue; pass > 0 cannot use start.
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ transition: { kind: "continue" } }])),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[0].transition" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([{ transition: { kind: "start" } }, { transition: { kind: "start" } }]),
+      ),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[1].transition" });
+
+    // Unknown transition kind, unknown key, zero factors/dims are refused.
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ transition: { kind: "bogus" } }])),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ transition: { kind: "start", extra: 1 } }])),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([
+          { transition: { kind: "start" } },
+          { transition: { kind: "latent_resample", spatial_factor: [0, 2], temporal_factor: 1 } },
+        ]),
+      ),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([
+          { transition: { kind: "start" } },
+          { transition: { kind: "pixel_round_trip", width: 0, height: 1024 } },
+        ]),
+      ),
+    ).toMatchObject({ ok: false, code: "Malformed" });
+
+    // history="carry" refused on pass 0 and across non-continue transitions; allowed on continue.
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ history: "carry" }])),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[0].history" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([{ transition: { kind: "start" } }, { transition: { kind: "renoise" }, history: "carry" }]),
+      ),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[1].history" });
+    expect(
+      validateChainedDenoisePassesShare(
+        mkShare([{ transition: { kind: "start" } }, { transition: { kind: "continue" }, history: "carry" }]),
+      ),
+    ).toMatchObject({ ok: true });
+
+    // Invalid seed_policy kind is refused; valid kinds pass.
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ seed_policy: { kind: "random_junk" } }])),
+    ).toMatchObject({ ok: false, code: "Malformed", field: "advanced.chainedDenoisePasses.passes[0].seed_policy" });
+    expect(
+      validateChainedDenoisePassesShare(mkShare([{ seed_policy: { kind: "absolute_domain_separated" } }])),
+    ).toMatchObject({ ok: true });
+
+    // revalidatePortableWorkflowShare strips chainedDenoisePasses when combined with active phases.
+    const withPhases = mkShare(activePasses.passes, { phases: [{ steps: 10 }] });
+    const revalPhases = revalidatePortableWorkflowShare(withPhases, {
+      id: "krea_2_raw",
+      features: { chained_denoise_passes: true },
+    });
+    expect(revalPhases.advanced.chainedDenoisePasses).toBeUndefined();
+    expect(revalPhases.omitted).toContain(OMITTED_CHAINED_DENOISE_PASSES);
+
+    // revalidatePortableWorkflowShare strips chainedDenoisePasses when exceeding whole-job limits.
+    const heavyPasses = Array.from({ length: 16 }, (_, i) => ({
+      pass_role: `p_${i}`,
+      steps: 180,
+      denoise: 1.0,
+      sampler: "heun",
+      guidance: 7.0,
+      guidance_operator: "pag",
+    }));
+    const overLimits = mkShare(heavyPasses, {}, { count: 4 });
+    const revalOver = revalidatePortableWorkflowShare(overLimits, {
+      id: "flux_dev",
+      defaults: { steps: 28, guidanceScale: 3.5 },
+      features: { chained_denoise_passes: true },
+    });
+    expect(revalOver.advanced.chainedDenoisePasses).toBeUndefined();
+    expect(revalOver.omitted).toContain(OMITTED_CHAINED_DENOISE_PASSES);
+  });
+
+  it("refuses incompatible per-pass sampler/PAG and honors authoritative shared validation on import", async () => {
+    const shareWithSampler = {
+      sceneworksWorkflow: "image",
+      schemaVersion: 2,
+      model: "flux_dev",
+      mode: "text_to_image",
+      prompt: "studio portrait",
+      width: 1024,
+      height: 1024,
+      advanced: {
+        chainedDenoisePasses: {
+          version: 1,
+          passes: [{ pass_role: "base", steps: 12, sampler: "dpmpp_2m", denoise: 1.0 }],
+        },
+      },
+    };
+    const eulerOnlyModel = {
+      id: "flux_dev",
+      features: { chained_denoise_passes: true },
+      defaults: { steps: 20, sampler: "euler", guidanceScale: 3.5 },
+      limits: { samplers: ["euler"] },
+    };
+    const strippedSampler = revalidatePortableWorkflowShare(shareWithSampler, eulerOnlyModel);
+    expect(strippedSampler.advanced.chainedDenoisePasses).toBeUndefined();
+    expect(strippedSampler.omitted).toContain(OMITTED_CHAINED_DENOISE_PASSES);
+
+    const rowsSampler = workflowSettingRows(shareWithSampler, null, { models: [eulerOnlyModel] });
+    expect(rowsSampler.find((row) => row.key === "chainedDenoisePasses")?.restored).toBe(false);
+
+    // PAG guidance_operator on a target without PAG support is stripped.
+    const shareWithPag = {
+      ...shareWithSampler,
+      advanced: {
+        chainedDenoisePasses: {
+          version: 1,
+          passes: [{ pass_role: "base", steps: 12, guidance_operator: "pag", denoise: 1.0 }],
+        },
+      },
+    };
+    const strippedPag = revalidatePortableWorkflowShare(shareWithPag, eulerOnlyModel);
+    expect(strippedPag.advanced.chainedDenoisePasses).toBeUndefined();
+    expect(strippedPag.omitted).toContain(OMITTED_CHAINED_DENOISE_PASSES);
+
+    // Authoritative shared request-validation transport (`validateChainedDenoiseImport`) refusal
+    // strips chainedDenoisePasses and marks the setting as not restored.
+    const previousTestServer = globalThis.__sceneworksOptionsTestServer;
+    globalThis.__sceneworksOptionsTestServer = async ({ requests }) =>
+      requests.map(() => ({
+        state: "invalid",
+        refusal: {
+          field: "advanced.chainedDenoisePasses.passes[0].sampler",
+          detail: "pass 0 sampler 'dpmpp_2m' is not supported by 'flux_dev'",
+        },
+        metadataSource: "server",
+        liveChecks: "server",
+      }));
+    try {
+      const serverResult = await validateChainedDenoiseImport(shareWithSampler, {
+        modelEntry: { id: "flux_dev", features: { chained_denoise_passes: true } },
+      });
+      expect(serverResult).toMatchObject({ state: "invalid" });
+      const rowsFromServer = workflowSettingRows(shareWithSampler, null, {
+        models: [{ id: "flux_dev", features: { chained_denoise_passes: true } }],
+        chainedValidation: serverResult,
+      });
+      expect(rowsFromServer.find((row) => row.key === "chainedDenoisePasses")?.restored).toBe(false);
+    } finally {
+      globalThis.__sceneworksOptionsTestServer = previousTestServer;
+    }
+  });
+
+  it("reindexes chained-pass adapter overrides onto the compacted restored LoRA stack", () => {
+    const shareWithAdapters = {
+      sceneworksWorkflow: "image",
+      schemaVersion: 2,
+      model: "flux_dev",
+      mode: "text_to_image",
+      prompt: "editorial portrait",
+      width: 1024,
+      height: 1024,
+      advanced: {
+        chainedDenoisePasses: {
+          version: 1,
+          passes: [
+            {
+              pass_role: "base",
+              steps: 10,
+              denoise: 1.0,
+              adapters: [
+                { adapter: 0, weight: 0.5 },
+                { adapter: 1, weight: 0.2 },
+              ],
+            },
+            {
+              pass_role: "refine",
+              steps: 6,
+              denoise: 0.4,
+              transition: { kind: "renoise" },
+              adapters: [{ adapter: 2, weight: 0.8 }],
+            },
+          ],
+        },
+      },
+    };
+    // Original LoRA stack [A, B, C] where A (index 0) is missing, leaving [B -> 0, C -> 1].
+    const report = {
+      model: { state: "resolved", catalogId: "flux_dev", name: "FLUX.1 [dev]" },
+      loras: [
+        { state: "missing", name: "A" },
+        { state: "resolved", catalogId: "lora-b", name: "B" },
+        { state: "resolved", catalogId: "lora-c", name: "C" },
+      ],
+    };
+    const reindexed = workflowChainedDenoisePasses(shareWithAdapters, report);
+    expect(reindexed.passes[0].adapters).toEqual([{ adapter: 0, weight: 0.2 }]);
+    expect(reindexed.passes[1].adapters).toEqual([{ adapter: 1, weight: 0.8 }]);
+
+    const recipe = recipeFromWorkflowShare(shareWithAdapters, report, {
+      models: [{ id: "flux_dev", features: { chained_denoise_passes: true } }],
+    });
+    expect(recipe.rawAdapterSettings.chainedDenoisePasses.passes[0].adapters).toEqual([
+      { adapter: 0, weight: 0.2 },
+    ]);
+    expect(recipe.rawAdapterSettings.chainedDenoisePasses.passes[1].adapters).toEqual([
+      { adapter: 1, weight: 0.8 },
+    ]);
+  });
 });

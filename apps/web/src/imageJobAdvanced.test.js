@@ -28,8 +28,8 @@ function offState(overrides = {}) {
     flashAttn: true,
     promptEnhance: false,
     enhancePrompt: false,
-    precisionToggle: false,
-    bf16Precision: false,
+
+
     showTierPicker: false,
     quantTier: "default",
     showPidToggle: false,
@@ -61,14 +61,35 @@ function offState(overrides = {}) {
   };
 }
 
+const flux3 = (id) => ({ id, family: "flux3", type: "image" });
+
+it.each([
+  ["fp8_e4m3_scalar", "Scaled FP8 (E4M3)"],
+  ["int8-convrot", "INT8-ConvRot"],
+  ["nvfp4", "NVFP4"],
+])("uses the %s source even with saved conversion controls", (format, label) => {
+  const selectedModel = { sourcePrecision: { format, label } };
+  for (const quantTier of ["q4", "q8", "bf16", "int8-convrot", "nvfp4", "fp8r", "w4a8"]) {
+    const advanced = buildImageJobAdvanced(offState({
+      selectedModel, quantTier, tierExplicit: true, showTierPicker: true,
+    }));
+    for (const key of ["quantTier", "mlxQuantize", "mlxQuantizeExplicit", "convRot"]) {
+      expect(advanced).not.toHaveProperty(key);
+    }
+  }
+  expect(buildImageJobAdvanced(offState({
+    selectedModel,
+  }))).not.toHaveProperty("mlxQuantize");
+});
+
 describe("buildImageJobAdvanced", () => {
-  it.each(["flux3_klein", "flux3_klein_base"])("emits original nondefault layout and ordered attachment ids for %s", (model) => {
+  it.each(["flux3_klein", "flux3_klein_base", "flux3_custom"])("emits original nondefault layout and ordered attachment ids for %s", (model) => {
     const flux3Layout = { version: 1, boxes: [
       { id: "placement", desc: '猫 "vase"', bbox: [0, -0.123456789012345, 1, 1] },
       { id: "remove", desc: "remove vase", from: "ref_image_1", reference_id: "second", src_bbox: [0, 0, 1, 1], tgt_bbox: null },
     ] };
     const flux3ReferenceIds = ["first", "second"];
-    const advanced = buildImageJobAdvanced(offState({ model, flux3Layout, flux3ReferenceIds }));
+    const advanced = buildImageJobAdvanced(offState({ model, selectedModel: flux3(model), flux3Layout, flux3ReferenceIds }));
     expect(advanced.flux3_layout).toBe(flux3Layout);
     expect(advanced.flux3_reference_ids).toEqual(flux3ReferenceIds);
     expect(advanced).not.toHaveProperty("strength");
@@ -77,11 +98,12 @@ describe("buildImageJobAdvanced", () => {
   it("omits layout defaults and prevents stale layout leaking to unsupported models", () => {
     const flux3Layout = { version: 1, boxes: [{ id: "placement", desc: "vase", bbox: [0, 0, 1, 1] }] };
     for (const model of ["flux2_dev", "flux3_unreleased", undefined]) {
-      const advanced = buildImageJobAdvanced(offState({ model, flux3Layout, flux3ReferenceIds: ["slot"] }));
+      const selectedModel = model ? { id: model, family: model === "flux2_dev" ? "flux2" : "other", type: "image" } : undefined;
+      const advanced = buildImageJobAdvanced(offState({ model, selectedModel, flux3Layout, flux3ReferenceIds: ["slot"] }));
       expect(advanced).not.toHaveProperty("flux3_layout");
       expect(advanced).not.toHaveProperty("flux3_reference_ids");
     }
-    expect(buildImageJobAdvanced(offState({ model: "flux3_klein", flux3Layout: { version: 1, boxes: [] } })))
+    expect(buildImageJobAdvanced(offState({ model: "flux3_klein", selectedModel: flux3("flux3_klein"), flux3Layout: { version: 1, boxes: [] } })))
       .toEqual({ resolution: "1024x1024" });
   });
   it("emits only the always-present keys when every optional knob is at its default", () => {
@@ -93,6 +115,15 @@ describe("buildImageJobAdvanced", () => {
   it("emits flashAttn:false only when flash attention is toggled off", () => {
     expect(buildImageJobAdvanced(offState({ flashAttn: true }))).not.toHaveProperty("flashAttn");
     expect(buildImageJobAdvanced(offState({ flashAttn: false })).flashAttn).toBe(false);
+  });
+
+  it("emits lossyAttention only as an explicit, resolved opt-in (SW-6132)", () => {
+    expect(buildImageJobAdvanced(offState())).not.toHaveProperty("lossyAttention");
+    expect(buildImageJobAdvanced(offState({ lossyAttention: null }))).not.toHaveProperty("lossyAttention");
+    expect(buildImageJobAdvanced(offState({ lossyAttention: { int8: {} } })).lossyAttention).toEqual({ int8: {} });
+    expect(
+      buildImageJobAdvanced(offState({ lossyAttention: { sol: { topkRatio: 0.5 } } })).lossyAttention,
+    ).toEqual({ sol: { topkRatio: 0.5 } });
   });
 
   it("omits sampler/scheduler when default and includes them otherwise", () => {
@@ -235,28 +266,6 @@ describe("buildImageJobAdvanced", () => {
     ).toBe(true);
   });
 
-  it("keeps the Boogu precision and quant-tier mlxQuantize spreads disjoint", () => {
-    // Boogu precision toggle: bf16 selected, no tier picker → mlxQuantize:0.
-    expect(
-      buildImageJobAdvanced(offState({ precisionToggle: true, bf16Precision: true, showTierPicker: false }))
-        .mlxQuantize,
-    ).toBe(0);
-    // Its !showTierPicker guard suppresses the Boogu path when a tier picker is present;
-    // the tier path then decides. With a "default" pseudo-tier the tier path also omits,
-    // so neither spread leaks mlxQuantize.
-    expect(
-      buildImageJobAdvanced(
-        offState({ precisionToggle: true, bf16Precision: true, showTierPicker: true, quantTier: "default" }),
-      ),
-    ).not.toHaveProperty("mlxQuantize");
-    // With a real picked tier, that tier's quant value wins (q8 -> 8), never the Boogu 0.
-    expect(
-      buildImageJobAdvanced(
-        offState({ precisionToggle: true, bf16Precision: true, showTierPicker: true, quantTier: "q8" }),
-      ).mlxQuantize,
-    ).toBe(8);
-  });
-
   it("maps the picked quant tier to mlxQuantize (bf16->0, q8->8, q4->4) and omits the 'default' pseudo-tier", () => {
     expect(buildImageJobAdvanced(offState({ showTierPicker: true, quantTier: "q4" })).mlxQuantize).toBe(4);
     expect(buildImageJobAdvanced(offState({ showTierPicker: true, quantTier: "bf16" })).mlxQuantize).toBe(0);
@@ -288,7 +297,7 @@ describe("buildImageJobAdvanced", () => {
     // downloaded. Now the resolved tier rides the payload regardless of the picker's visibility.
     expect(buildImageJobAdvanced(offState({ showTierPicker: false, quantTier: "q4" })).mlxQuantize).toBe(4);
     expect(buildImageJobAdvanced(offState({ showTierPicker: false, quantTier: "q8" })).mlxQuantize).toBe(8);
-    // A non-matrix model keeps `quantTier` empty/"default" → still omitted (disjoint from Boogu).
+    // A non-matrix model keeps `quantTier` empty/"default" → still omitted (without a model-specific override).
     expect(buildImageJobAdvanced(offState({ showTierPicker: false, quantTier: "default" }))).not.toHaveProperty(
       "mlxQuantize",
     );
@@ -320,6 +329,17 @@ describe("buildImageJobAdvanced", () => {
     expect(
       buildImageJobAdvanced(offState({ showTierPicker: false, quantTier: "nvfp4" })),
     ).not.toHaveProperty("quantTier");
+  });
+
+  it("emits quantTier (never mlxQuantize or convRot) for the W4A8 tier, picker shown or not (SW-6135)", () => {
+    for (const showTierPicker of [true, false]) {
+      const advanced = buildImageJobAdvanced(offState({ showTierPicker, quantTier: "w4a8" }));
+      expect(advanced.quantTier).toBe("w4a8");
+      // int4 weights: `4` would select the int4-affine q4 tier, so no bit count may ride along.
+      expect(advanced).not.toHaveProperty("mlxQuantize");
+      expect(advanced).not.toHaveProperty("mlxQuantizeExplicit");
+      expect(advanced).not.toHaveProperty("convRot");
+    }
   });
 
   // epic 11037 SC#5: no existing tier's payload changes. A q4/q8/bf16 pick never carries the NVFP4
@@ -470,5 +490,27 @@ describe("buildImageJobAdvanced — sc-25681 sampling controls", () => {
     expect(unset).not.toHaveProperty("cfgInterval");
     expect(unset).not.toHaveProperty("captionOverflow");
     expect(buildImageJobAdvanced(offState())).not.toHaveProperty("cfgInterval");
+  });
+});
+
+// SW-7106: MiniMax-H3-Image's sampler block rides `advanced.h3ImageSampler` only when the studio
+// resolved one (LCM or Euler); every other model sends nothing.
+describe("buildImageJobAdvanced — SW-7106 MiniMax-H3-Image sampler", () => {
+  it("carries the resolved block verbatim and omits it otherwise", () => {
+    const block = { sampler: "lcm", sNoise: 1.1, sNoiseEnd: 0.9, noiseClipStd: 0 };
+    expect(buildImageJobAdvanced(offState({ h3ImageSampler: block })).h3ImageSampler).toEqual(block);
+    expect(buildImageJobAdvanced(offState({ h3ImageSampler: null }))).not.toHaveProperty("h3ImageSampler");
+    expect(buildImageJobAdvanced(offState())).not.toHaveProperty("h3ImageSampler");
+  });
+});
+
+// SW-6942: Two-phase low-resolution start recipe rides `advanced.lowResStart` only when enabled
+// and resolved on a participating noise-start route; disabled or non-participating routes omit it.
+describe("buildImageJobAdvanced — SW-6942 lowResStart", () => {
+  it("carries the resolved lowResStart block verbatim and omits it when disabled", () => {
+    const block = { version: 1, k: 8, scale: 0.5 };
+    expect(buildImageJobAdvanced(offState({ lowResStart: block })).lowResStart).toEqual(block);
+    expect(buildImageJobAdvanced(offState({ lowResStart: null }))).not.toHaveProperty("lowResStart");
+    expect(buildImageJobAdvanced(offState())).not.toHaveProperty("lowResStart");
   });
 });

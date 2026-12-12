@@ -24,6 +24,66 @@ pub(crate) async fn list_jobs(
     Ok(Json(public_job_snapshots(jobs)))
 }
 
+#[cfg(test)]
+mod typed_image_detail_tier_tests {
+    use super::*;
+
+    fn payload(advanced: Value) -> JsonObject {
+        json!({"advanced":advanced}).as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn candle_detail_preserves_numeric_string_and_explicit_dense_semantics() {
+        for advanced in [
+            json!({"mlxQuantize":" 4 "}),
+            json!({"mlxQuantize":"4.5"}),
+            json!({"convRot":true}),
+            json!({"convRot":"true"}),
+            json!({"quantTier":"q8"}),
+        ] {
+            assert!(reject_image_detail_packed_tier_for_candle(&payload(advanced)).is_err());
+        }
+        for advanced in [
+            json!({"mlxQuantize":" 0 "}),
+            json!({"mlxQuantize":null}),
+            json!({"convRot":false}),
+            json!({"quantTier":" Bf16 "}),
+            json!({}),
+        ] {
+            assert!(reject_image_detail_packed_tier_for_candle(&payload(advanced)).is_ok());
+        }
+    }
+
+    /// SW-7190: the dense-tier check judges the tier admission selects, so a top-level `variant`
+    /// outranks the advanced carriers exactly as it does in `requested_runtime_variant`.
+    #[test]
+    fn candle_detail_judges_the_top_level_variant_admission_selects() {
+        let request = |value: Value| value.as_object().unwrap().clone();
+        for value in [
+            json!({"variant":"q4"}),
+            json!({"variant":" Q8 ","advanced":{"mlxQuantize":0}}),
+            json!({"variant":"nvfp4","advanced":{"quantTier":"bf16"}}),
+            json!({"variant":"int8-convrot","advanced":{"convRot":false}}),
+        ] {
+            assert!(
+                reject_image_detail_packed_tier_for_candle(&request(value.clone())).is_err(),
+                "{value}"
+            );
+        }
+        for value in [
+            json!({"variant":"bf16"}),
+            json!({"variant":"BF16","advanced":{"mlxQuantize":4,"quantTier":"q8"}}),
+            json!({"variant":"bf16","advanced":{"convRot":true}}),
+            json!({"variant":" ","advanced":{"mlxQuantize":0}}),
+        ] {
+            assert!(
+                reject_image_detail_packed_tier_for_candle(&request(value.clone())).is_ok(),
+                "{value}"
+            );
+        }
+    }
+}
+
 /// Worker → API write of a job's structured generation metrics (epic 10402).
 /// Posted once on completion; upserts (merges) into the `generation_metrics`
 /// table and echoes the stored block back.
@@ -55,6 +115,85 @@ pub(crate) async fn get_job_metrics(
     ))
 }
 
+/// Worker → API append of a job's per-item results (SW-7082). Only the worker that owns the
+/// running job may write (409 otherwise, like progress); each item is capped at
+/// `MAX_JOB_RESULT_ITEM_BYTES`. Returns how many items the job now has.
+pub(crate) async fn append_job_result_items(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+    ApiJson(payload): ApiJson<JobResultItemsAppend>,
+) -> Result<Json<Value>, ApiError> {
+    let mut writes: Vec<JobResultItemWrite> = payload
+        .items
+        .into_iter()
+        .map(|body| JobResultItemWrite {
+            position: body.position,
+            item: body.item,
+        })
+        .collect();
+    // SW-6061: a RefMod batch's finished item is registered in the catalog before its record is
+    // stored, so it is catalogued whatever happens to the rest of the batch.
+    let mut registrations = crate::refmods::register_batch_result_items(
+        &state,
+        &job_id,
+        payload.worker_id.as_deref(),
+        &mut writes,
+    )
+    .await?;
+    let mut registration_errors = std::mem::take(&mut registrations.errors);
+    let stored = store_call(state.clone(), {
+        let (job_id, worker_id, writes) =
+            (job_id.clone(), payload.worker_id.clone(), writes.clone());
+        move |store, _timeout| store.append_job_result_items(&job_id, worker_id.as_deref(), &writes)
+    })
+    .await;
+    let total = match stored {
+        Ok(total) => total,
+        Err(error) => {
+            // The batch ended (or changed owner) between registration and the store: a RefMod is
+            // catalogued only together with its stored record, so take the registrations back.
+            crate::refmods::undo_batch_registrations(&state, registrations).await;
+            return Err(error);
+        }
+    };
+    // SW-6062: the records are stored, so a re-created RefMod's staged bytes replace its artifact.
+    registration_errors.extend(
+        crate::refmods::commit_batch_registrations(
+            &state,
+            &job_id,
+            payload.worker_id.as_deref(),
+            registrations,
+            writes,
+        )
+        .await,
+    );
+    let mut answer = json!({ "total": total });
+    if !registration_errors.is_empty() {
+        answer["registrationErrors"] = Value::Object(registration_errors);
+    }
+    Ok(Json(answer))
+}
+
+/// Read a page of a job's per-item results in order (SW-7082): `offset` (default 0) and `limit`
+/// (default 100, at most `MAX_JOB_RESULT_ITEMS_PAGE_LIMIT`); a page also stops at a byte budget.
+/// `nextOffset` is the next page's offset, or null at the end.
+pub(crate) async fn list_job_result_items(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+    Query(query): Query<JobResultItemsQuery>,
+) -> Result<Json<JobResultItemsPage>, ApiError> {
+    let offset = query.offset.unwrap_or(0);
+    let limit = query.limit.unwrap_or(100);
+    let (job, mut page) = store_call(state, move |store, _timeout| {
+        let page = store.list_job_result_items(&job_id, offset, limit)?;
+        Ok((store.get_job(&job_id)?, page))
+    })
+    .await?;
+    // SW-6061: a RefMod batch that is over shows its unfinished items canceled or interrupted.
+    crate::refmods::settle_batch_result_items(&job, &mut page);
+    Ok(Json(page))
+}
+
 /// Aggregate metrics feed powering the Generation Stats comparison charts
 /// (epic 10402). Newest first, filterable by job type / model / quant.
 pub(crate) async fn list_metrics(
@@ -78,9 +217,47 @@ pub(crate) async fn create_job(
     State(state): State<AppState>,
     ApiJson(mut payload): ApiJson<JobCreateRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    if payload
+        .payload
+        .contains_key(sceneworks_core::training::ltx_clip::PREPARATION_KEY)
+    {
+        return Err(ApiError::bad_request(
+            "Submit saved LTX-2.5 clips through Training Studio.",
+        ));
+    }
+    if payload.job_type == JobType::PromptRefine {
+        crate::catalogs::local_videos::require_shot_route(
+            payload.payload.get("task").and_then(Value::as_str),
+        )?;
+    }
+    if payload.job_type == JobType::ImageAiAnalysis {
+        return Err(ApiError::bad_request(
+            "Submit an original through the project's image analysis route",
+        ));
+    }
     if matches!(payload.job_type, JobType::CatalogAnalysis) {
         return Err(ApiError::bad_request(
             "catalog_analysis jobs must be created through POST /api/v1/catalogs/:catalog_id/analyze",
+        ));
+    }
+    // SW-6056: the RefMod route resolves and fingerprints the sources, normalizes the recipe and
+    // mints the RefMod id; a raw payload could name an existing RefMod and overwrite it.
+    if matches!(payload.job_type, JobType::RefModCreate) {
+        return Err(ApiError::bad_request(
+            "ref_mod_create jobs must be created through POST /api/v1/projects/:project_id/ref-mods/jobs",
+        ));
+    }
+    // SW-6061: the batch route plans every dataset and mints every item's RefMod id.
+    if matches!(payload.job_type, JobType::RefModBatchCreate) {
+        return Err(ApiError::bad_request(
+            "ref_mod_batch_create jobs must be created through POST /api/v1/projects/:project_id/ref-mods/batch/jobs",
+        ));
+    }
+    // SW-6058: the import route validates the sources, applies the licence gate and mints every
+    // RefMod id; a raw payload could name an existing RefMod and overwrite it.
+    if matches!(payload.job_type, JobType::RefModImport) {
+        return Err(ApiError::bad_request(
+            "ref_mod_import jobs must be created through POST /api/v1/ref-mods/import",
         ));
     }
     // A generation job type must be created through its typed route, which resolves the
@@ -97,16 +274,16 @@ pub(crate) async fn create_job(
             payload.job_type.as_str()
         )));
     }
-    if matches!(payload.job_type, JobType::ImageDetail) {
-        // Raw callers never mint the private carrier, including resolved text-encoder paths.
-        for key in [
-            "modelManifestEntry",
-            "baseModelManifestEntry",
-            "modelManifestEntries",
-            "modelProvenance",
-        ] {
-            payload.payload.remove(key);
-        }
+    // The raw queue endpoint accepts authored IDs/options, never source metadata. Every carrier
+    // below is resolved by the server after validation; a caller-supplied path or download must
+    // not short-circuit the catalog lookup in ensure_runtime_model_sources.
+    for key in [
+        "modelManifestEntry",
+        "baseModelManifestEntry",
+        "modelManifestEntries",
+        "modelProvenance",
+    ] {
+        payload.payload.remove(key);
     }
     validate_raw_job_payload(
         &state,
@@ -123,6 +300,37 @@ pub(crate) async fn create_job(
         &mut payload.payload,
     )
     .await?;
+    if let Some(kind) = sceneworks_core::request_validation::kind_for_job(&payload.job_type) {
+        let entry =
+            sceneworks_core::request_validation::facts_for_job(&payload.job_type, &payload.payload);
+        sceneworks_core::request_validation::validate(kind, &payload.payload, &entry)
+            .map_err(ApiError::from)?;
+    }
+    // SW-6132: the shared lossy-attention enqueue guard (MLX host, standalone engines).
+    crate::generation::admit_lossy_attention_enqueue(&state, &payload.job_type, &payload.payload)?;
+    if matches!(payload.job_type, JobType::ImageDetail) {
+        validate_job_lora_compatibility(
+            &state,
+            payload.project_id.as_deref(),
+            &mut payload.payload,
+            false,
+        )
+        .await?;
+    }
+    let scope_guard = crate::scope_transfers::lock_job_payload(
+        &state,
+        &payload.job_type,
+        payload.project_id.as_deref(),
+        &payload.payload,
+    )
+    .await?;
+    crate::scope_transfers::ensure_job_lora_ownership(
+        &state,
+        &payload.job_type,
+        payload.project_id.as_deref(),
+        &payload.payload,
+    )
+    .await?;
     let selected_entry = canonical_entry.as_ref().or_else(|| {
         if crate::model_sources::canonical_utility_model_carrier(&payload.job_type) {
             payload.payload.get("modelManifestEntry")
@@ -132,8 +340,32 @@ pub(crate) async fn create_job(
     });
     let model_provenance =
         canonical_model_provenance(&state, selected_entry, &payload.payload).await?;
+    // SW-7417 (MMA-1 / E4): compute the catalog-only minimum against host capacity BEFORE
+    // `capture_portable_model_binding` touches any installed model file. Never refuses; emits a
+    // warning on the created job when the minimum exceeds capacity.
+    let memory_warning = evaluate_submit_memory_warning(
+        &state,
+        &payload.job_type,
+        &payload.payload,
+        &payload.requested_gpu,
+    )
+    .await?;
+    let portable_binding = crate::portable_admission::capture_portable_model_binding(
+        &state,
+        &payload.job_type,
+        &payload.payload,
+        &payload.requested_gpu,
+    )
+    .await?
+    .map(|binding| {
+        serde_json::to_value(binding).map_err(|error| {
+            ApiError::internal(format!("Serialize portable model binding: {error}"))
+        })
+    })
+    .transpose()?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        store.create_job_with_model_provenance(
+        let _scope_guard = scope_guard;
+        store.create_job_with_portable_binding_once(
             CreateJob {
                 job_type: payload.job_type,
                 project_id: payload.project_id,
@@ -144,13 +376,18 @@ pub(crate) async fn create_job(
                 duplicate_of_job_id: None,
                 attempts: 1,
                 initial_status: None,
+                memory_warning,
             },
             model_provenance.as_ref(),
+            None,
+            portable_binding.as_ref(),
+            None,
+            payload.from_image_editor.unwrap_or_default(),
         )
     })
     .await?;
     publish(&state, "job.updated", &public_job_snapshot(job.clone()));
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
 }
 
@@ -158,11 +395,25 @@ pub(crate) async fn claim_job(
     State(state): State<AppState>,
     ApiJson(payload): ApiJson<ClaimRequest>,
 ) -> Result<Json<ClaimResponse>, ApiError> {
+    let api_local = crate::workers::is_api_local(&payload.extra);
+    let keyed = crate::workers::presented_worker_proof(&state, &payload.worker_id, &payload.extra)?;
+    if state
+        .authenticated_worker_claims
+        .lock()
+        .await
+        .contains_key(&payload.worker_id)
+        && !keyed
+    {
+        return Err(ApiError::bad_request("Worker source proof is required"));
+    }
+    let historical_changed = upgrade_historical_queued_carriers(&state).await?;
     let mlx_required = state.settings.mlx_required;
     let enforce_unsupported = state.settings.mlx_enforce_unsupported;
     let candle_required = state.settings.candle_required;
     let candle_enforce = state.settings.candle_enforce_unsupported;
     let host_os = state.settings.host_os.clone();
+    let portable_backend = payload.portable_backend.clone();
+    let portable_platform = payload.portable_platform.clone();
     let (stale_sweep, claim_result) = store_call(state.clone(), move |store, timeout| {
         let stale_sweep = store.mark_stale_workers_interrupted(timeout)?;
         let claim_result = (|| {
@@ -189,10 +440,42 @@ pub(crate) async fn claim_job(
             // worker ever polls; this arm covers the raw `POST /api/v1/jobs`, retry and duplicate
             // paths that never pass through that route.
             let platform_unreachable = store.fail_platform_unreachable_jobs(&host_os)?;
-            let (job, decision) = store.claim_next_job_routed(&payload.worker_id, mlx_required)?;
+            let (job, decision, portable_binding) = store
+                .claim_next_job_routed_with_portable_binding_authenticated(
+                    &payload.worker_id,
+                    mlx_required,
+                    payload.portable_model_binding_version.unwrap_or(0),
+                    payload.portable_backend.as_deref(),
+                    payload.portable_platform.as_deref(),
+                    sceneworks_core::jobs_store::WorkerClaimProofs {
+                        dynamic_source: keyed,
+                        api_local,
+                    },
+                )?;
+            let execution_claim_capability = job
+                .as_ref()
+                .map(|claimed| store.execution_claim_capability(&claimed.id, &payload.worker_id))
+                .transpose()?
+                .flatten();
+            let active_attempt = job
+                .as_ref()
+                .map(|claimed| store.active_attempt_claim(&claimed.id, &payload.worker_id))
+                .transpose()?
+                .flatten();
+            let exact_replay_expected = job
+                .as_ref()
+                .map(|claimed| {
+                    store.exact_replay_expected_for_claim(&claimed.id, &payload.worker_id)
+                })
+                .transpose()?
+                .flatten();
             Ok::<_, JobsStoreError>((
                 job,
                 decision,
+                portable_binding,
+                execution_claim_capability,
+                active_attempt,
+                exact_replay_expected,
                 stranded,
                 unsupported,
                 candle_stranded,
@@ -207,12 +490,38 @@ pub(crate) async fn claim_job(
     let (
         response,
         decision,
+        portable_binding,
+        execution_claim_capability,
+        active_attempt,
+        exact_replay_expected,
         stranded,
         unsupported,
         candle_stranded,
         candle_unsupported,
         platform_unreachable,
     ) = claim_result?;
+    let portable_model_binding = portable_binding
+        .map(
+            serde_json::from_value::<
+                sceneworks_core::model_artifacts::portable_binding::PortableJobBinding,
+            >,
+        )
+        .transpose()
+        .map_err(|error| {
+            ApiError::internal(format!("Invalid stored portable model binding: {error}"))
+        })?
+        .map(|envelope| {
+            envelope
+                .select_route(
+                    portable_backend.as_deref().unwrap_or_default(),
+                    portable_platform.as_deref().unwrap_or_default(),
+                )
+                .cloned()
+                .map_err(|error| {
+                    ApiError::internal(format!("Invalid claimed portable route: {error}"))
+                })
+        })
+        .transpose()?;
     for job in &stranded {
         emit_mlx_unavailable(job);
         publish(&state, "job.updated", job);
@@ -256,6 +565,7 @@ pub(crate) async fn claim_job(
         publish(&state, "job.updated", job);
     }
     if response.is_some()
+        || historical_changed
         || !stale_sweep.workers.is_empty()
         || !stale_sweep.jobs.is_empty()
         || !stranded.is_empty()
@@ -266,15 +576,246 @@ pub(crate) async fn claim_job(
     {
         // claim_job already ran mark_stale_workers_interrupted above (its own
         // transaction), so refresh the queue WITHOUT sweeping a second time
-        // (sc-8889 / F-087). The old publish_queue path swept again on every
+        // (sc-8889 / F-087). The old sweeping publish path swept again on every
         // claim; that second sweep found nothing (the first already interrupted
         // the stale jobs) yet still cost a blocking round-trip.
-        publish_queue_skip_sweep(&state).await?;
+        request_queue_publish_skip_sweep(&state);
     }
+    let (attempt_id, attempt_token) = match active_attempt {
+        Some(claim) => (Some(claim.attempt_id), Some(claim.attempt_token)),
+        None => (None, None),
+    };
     Ok(Json(ClaimResponse {
         job: response,
+        portable_model_binding,
+        execution_claim_capability,
+        attempt_id,
+        attempt_token,
+        exact_replay_expected,
         extra: Default::default(),
     }))
+}
+
+/// Older queued jobs have no private portable ledger. Rebuild a small batch from their original
+/// immutable carrier before selecting a claim; the store independently excludes every unbound
+/// model-backed row from every claim, whatever protocol version (or none) the worker sends, so an
+/// unavailable source or a concurrent poll can never reach a worker.
+///
+/// The upgrade runs inside the claim request, whose worker gives the WHOLE request
+/// [`CONTROL_REQUEST_TIMEOUT`](sceneworks_core::network_policy::CONTROL_REQUEST_TIMEOUT), while one
+/// carrier's pinned publisher metadata lookup may take the API's much longer outbound timeout. So
+/// the batch shares [`HISTORICAL_UPGRADE_CLAIM_BUDGET`]: a carrier still unresolved when it runs out
+/// is deferred exactly like any other transient source failure (queued, unbound, so unclaimable),
+/// never failed, and the claim proceeds to runnable work. A later claim retries it.
+async fn upgrade_historical_queued_carriers(state: &AppState) -> Result<bool, ApiError> {
+    let deadline = tokio::time::Instant::now() + HISTORICAL_UPGRADE_CLAIM_BUDGET;
+    let originals =
+        store_call(state.clone(), |store, _| store.unbound_queued_model_jobs(8)).await?;
+    let mut changed = false;
+    for original in originals {
+        match tokio::time::timeout_at(deadline, upgrade_historical_carrier(state, &original)).await
+        {
+            Ok(upgraded) => changed |= upgraded?,
+            Err(_) => {
+                // Every write the abandoned upgrade could have reached is a single conditional store
+                // transaction, so the row is either untouched or already bound/failed; deferring
+                // only touches a row that is still queued and unbound.
+                defer_historical_carrier(state, &original).await?;
+                break;
+            }
+        }
+    }
+    Ok(changed)
+}
+
+/// The share of the worker's claim deadline that historical carrier upgrades may spend before the
+/// claim itself runs, leaving the rest for the claim transaction and the response.
+const HISTORICAL_UPGRADE_CLAIM_BUDGET: std::time::Duration = std::time::Duration::from_secs(
+    sceneworks_core::network_policy::CONTROL_REQUEST_TIMEOUT.as_secs() / 3,
+);
+
+/// Rebuild one historical carrier and bind, fail or defer it. `Ok(true)` when a row changed in a
+/// way the queue must publish.
+async fn upgrade_historical_carrier(
+    state: &AppState,
+    original: &JobSnapshot,
+) -> Result<bool, ApiError> {
+    if let Err(error) = sceneworks_core::request_validation::reject_retired_image_job(
+        &original.job_type,
+        &original.payload,
+    ) {
+        return fail_historical_carrier(state, original, error.detail).await;
+    }
+    let mut current = original.payload.clone();
+    let canonical = match original.job_type {
+        JobType::ImageGenerate | JobType::ImageEdit | JobType::ImageDetail => {
+            upgrade_historical_image_carrier(state, &original.job_type, &mut current).await
+        }
+        JobType::VideoGenerate
+        | JobType::VideoExtend
+        | JobType::VideoBridge
+        | JobType::PersonReplace => {
+            let model_id = current
+                .get("model")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let entry = resolve_model_manifest_entry(state, model_id).await;
+            entry.map(|entry| {
+                current.insert("modelManifestEntry".to_owned(), entry);
+            })
+        }
+        // Every other model-backed carrier (audio, vector, conversion, training bases, fixed
+        // utilities and reference models) re-resolves each slot from the current catalog, so a
+        // same-ID replacement is compared like an image or video one instead of against itself.
+        _ => reresolve_historical_entries(state, &original.job_type, &mut current).await,
+    };
+    if let Err(error) = canonical {
+        if error.status == axum::http::StatusCode::BAD_REQUEST {
+            // The current catalog refuses this carrier outright (a removed model, a trained
+            // checkpoint whose output directory is gone, an unavailable authored choice): the
+            // same request would be refused at create/retry, so it can never run.
+            return fail_historical_carrier(state, original, error.detail).await;
+        }
+        // A disconnected library or other transient catalog resolution failure cannot
+        // establish a replacement. The row remains unbound and unclaimable for retry.
+        defer_historical_carrier(state, original).await?;
+        return Ok(false);
+    }
+    let authority = crate::portable_admission::validate_historical_source_carrier(
+        state,
+        &original.payload,
+        &current,
+    )
+    .await;
+    if let Err(conflict) = authority {
+        // An identity or byte conflict is permanent: the original declaration can never be
+        // satisfied again, so the job fails with the reason instead of waiting forever.
+        return fail_historical_carrier(state, original, conflict.detail).await;
+    }
+    let Some(binding) = crate::portable_admission::capture_portable_model_binding(
+        state,
+        &original.job_type,
+        &current,
+        &original.requested_gpu,
+    )
+    .await
+    .ok()
+    .flatten() else {
+        // The original authority, including its local bytes, was verified above, so a capture
+        // failure here is about proving a route now: no eligible worker has advertised the
+        // exact closure yet, proof capacity is busy, or pinned publisher metadata is
+        // unreachable. Leave the row unbound and unclaimable; a later poll retries it.
+        defer_historical_carrier(state, original).await?;
+        return Ok(false);
+    };
+    let binding = serde_json::to_value(binding)
+        .map_err(|error| ApiError::internal(format!("Serialize historical source: {error}")))?;
+    let original_for_store = original.clone();
+    store_call(state.clone(), move |store, _| {
+        store.bind_historical_queued_job(&original_for_store, &current, &binding)
+    })
+    .await
+}
+
+async fn fail_historical_carrier(
+    state: &AppState,
+    original: &JobSnapshot,
+    detail: String,
+) -> Result<bool, ApiError> {
+    let original_for_store = original.clone();
+    let failed = store_call(state.clone(), move |store, _| {
+        store.fail_historical_unbound_queued_job(&original_for_store, &detail)
+    })
+    .await?;
+    let changed = failed.is_some();
+    if let Some(failed) = failed {
+        publish(state, "job.updated", &failed);
+    }
+    Ok(changed)
+}
+
+async fn defer_historical_carrier(
+    state: &AppState,
+    original: &JobSnapshot,
+) -> Result<(), ApiError> {
+    let original_for_store = original.clone();
+    store_call(state.clone(), move |store, _| {
+        store.defer_historical_queued_job(&original_for_store)
+    })
+    .await
+}
+
+/// Rebuild an image carrier exactly as create/retry/duplicate do: the current catalog entry, then
+/// the server-owned resolution of the authored text-encoder choice. Without the second stamp a
+/// historical job that chose a non-default encoder could never match its original carrier.
+async fn upgrade_historical_image_carrier(
+    state: &AppState,
+    job_type: &JobType,
+    payload: &mut JsonObject,
+) -> Result<(), ApiError> {
+    let Some(mut entry) = canonicalize_image_model_payload(state, job_type, payload).await? else {
+        return Ok(());
+    };
+    if matches!(job_type, JobType::ImageGenerate | JobType::ImageEdit) {
+        let model_id = payload
+            .get("model")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ApiError::bad_request("model must be a string"))?
+            .to_owned();
+        resolve_selected_image_text_encoder(state, payload, &model_id, &mut entry).await?;
+        payload.insert("modelManifestEntry".to_owned(), entry);
+    }
+    Ok(())
+}
+
+/// Replace each model carrier slot of a non-image/video historical job with the current catalog's
+/// entry for the same id. A slot without an id has nothing to re-resolve; it becomes `null`, so the
+/// identity comparison refuses it rather than trusting the stored carrier (fail closed).
+async fn reresolve_historical_entries(
+    state: &AppState,
+    job_type: &JobType,
+    payload: &mut JsonObject,
+) -> Result<(), ApiError> {
+    async fn current_entry(
+        state: &AppState,
+        job_type: &JobType,
+        entry: &Value,
+    ) -> Result<Value, ApiError> {
+        let Some(id) = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            return Ok(Value::Null);
+        };
+        validate_model_id(id)?;
+        if *job_type == JobType::VectorGenerate {
+            // Vector admission stamps the public catalog row (`create_vector_job`).
+            return Ok(crate::models::find_model_by_id(state, id)
+                .await?
+                .unwrap_or_else(|| json!({})));
+        }
+        resolve_model_manifest_entry(state, id).await
+    }
+    for key in ["modelManifestEntry", "baseModelManifestEntry"] {
+        if let Some(entry) = payload.get(key).filter(|entry| !entry.is_null()).cloned() {
+            let replacement = current_entry(state, job_type, &entry).await?;
+            payload.insert(key.to_owned(), replacement);
+        }
+    }
+    if let Some(entries) = payload
+        .get("modelManifestEntries")
+        .and_then(Value::as_array)
+        .cloned()
+    {
+        let mut rebuilt = Vec::with_capacity(entries.len());
+        for entry in &entries {
+            rebuilt.push(current_entry(state, job_type, entry).await?);
+        }
+        payload.insert("modelManifestEntries".to_owned(), Value::Array(rebuilt));
+    }
+    Ok(())
 }
 
 /// Emit the macOS `mlx_unsupported` gap event (epic 3482 / sc-3484) as a structured JSON line
@@ -411,9 +952,198 @@ pub(crate) async fn get_job(
     State(state): State<AppState>,
     Path(job_id): Path<String>,
 ) -> Result<Json<JobSnapshot>, ApiError> {
-    Ok(Json(public_job_snapshot(
-        store_call(state, move |store, _timeout| store.get_job(&job_id)).await?,
-    )))
+    let (job, side_effects_pending) = store_call(state, move |store, _timeout| {
+        store.get_job_with_side_effects_pending(&job_id)
+    })
+    .await?;
+    Ok(Json(public_job_snapshot(present_pending_side_effects(
+        job,
+        side_effects_pending,
+    ))))
+}
+
+/// Terminal acceptance commits `completed` before the terminal-commit tail promotes and indexes
+/// the job's assets into its result, so for that window the row is `completed` with no assets.
+/// The SSE completion event is already deferred to the end of that tail (SW-7059 §4.4); this does
+/// the same for a poller of `GET /api/v1/jobs/:id`, which reports the job as still `running` at
+/// stage `saving` until its result carries its outputs (SW-7481: a tile generator read a
+/// `completed` snapshot with no result asset). Failed and canceled jobs publish no assets and are
+/// reported as they are.
+pub(crate) fn present_pending_side_effects(
+    mut job: JobSnapshot,
+    side_effects_pending: bool,
+) -> JobSnapshot {
+    if side_effects_pending && matches!(job.status, JobStatus::Completed) {
+        job.status = JobStatus::Running;
+        job.stage = sceneworks_core::contracts::ProgressStage::Saving;
+        job.completed_at = None;
+    }
+    job
+}
+
+/// Public execution facts omit the private source route and the claim secret.
+/// The result remains read-only; exact replay is a separate POST action.
+pub(crate) async fn get_execution_receipt(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let receipt = store_call(state, move |store, _timeout| {
+        store.completed_execution_receipt(&job_id)
+    })
+    .await?
+    .ok_or_else(|| {
+        ApiError::typed(
+            StatusCode::CONFLICT,
+            "This job has no complete execution receipt.",
+            "replay_unavailable",
+            json!({"reason":"receipt_missing","field":"executionReceipt"}),
+        )
+    })?;
+    Ok(Json(json!({
+        "version": receipt.version,
+        "jobId": receipt.job_id,
+        "jobType": receipt.job_type,
+        "attemptId": receipt.attempt_id,
+        "acceptedBackend": receipt.accepted_backend,
+        "acceptedDevice": receipt.accepted_device,
+        "inferenceRevision": receipt.inference_revision,
+        "acceptedBindingSha256": receipt.accepted_binding_sha256,
+        "acceptedResultSha256": receipt.accepted_result_sha256,
+        "execution": receipt.execution,
+        "outputs": receipt.outputs,
+    })))
+}
+
+/// Re-enter the queue only through the stored completed identity. The store
+/// atomically freezes the expected receipt on the new job and pins the worker,
+/// device, source route and current inference revision at claim.
+pub(crate) async fn exact_replay_job(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+    request: AxumRequest,
+) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
+    let headers = request.headers().clone();
+    let body = to_bytes(request.into_body(), 1024)
+        .await
+        .map_err(|error| ApiError::bad_request(format!("Invalid exact replay body: {error}")))?;
+    auth::require_json_content_type(&headers, !body.is_empty())?;
+    if !body.iter().all(|byte| byte.is_ascii_whitespace())
+        && serde_json::from_slice::<Value>(&body)
+            .map_err(|error| ApiError::bad_request(format!("Invalid exact replay body: {error}")))?
+            != json!({})
+    {
+        tracing::info!(event = "exact_replay_refused", job_id = %job_id, reason = "options_not_allowed");
+        return Err(ApiError::typed(
+            StatusCode::BAD_REQUEST,
+            "Exact replay accepts no changed options.",
+            "replay_unavailable",
+            json!({"reason":"options_not_allowed","field":"payload"}),
+        ));
+    }
+    let replay_job_id = job_id.clone();
+    let job = store_call(state.clone(), move |store, timeout| {
+        store.create_exact_replay_job(&job_id, timeout)
+    })
+    .await
+    .inspect_err(|error| {
+        if error.code == Some("replay_unavailable") {
+            let reason = error
+                .context
+                .as_ref()
+                .and_then(|context| context.get("reason"))
+                .and_then(Value::as_str)
+                .unwrap_or("unspecified");
+            tracing::info!(event = "exact_replay_refused", job_id = %replay_job_id, reason);
+        }
+    })?;
+    publish(&state, "job.updated", &public_job_snapshot(job.clone()));
+    request_queue_publish(&state);
+    Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ImportClaimProbeRequest {
+    worker_id: String,
+    target_job_id: String,
+    commitment: String,
+    capability: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ImportClaimProbeResponse {
+    job: JobSnapshot,
+    payload_matches: bool,
+}
+
+/// Worker-only read of a claimed import or its retry ancestry. The public snapshot keeps its
+/// source-path redaction; the comparison reads the same stored row before that redaction. A worker
+/// must own the active claimed job, and the target must lie on that job's server-owned retry chain.
+pub(crate) async fn verify_model_import_claim(
+    State(state): State<AppState>,
+    Path(claimed_job_id): Path<String>,
+    ApiJson(request): ApiJson<ImportClaimProbeRequest>,
+) -> Result<Json<ImportClaimProbeResponse>, ApiError> {
+    use subtle::ConstantTimeEq;
+
+    if !sceneworks_core::ids::is_safe_id(&request.target_job_id)
+        || !request.commitment.starts_with("sha256:")
+        || request.commitment.len() != 71
+        || !request.commitment[7..]
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(ApiError::bad_request("Invalid import claim probe"));
+    }
+    let target_id = request.target_job_id;
+    let worker_id = request.worker_id;
+    let capability = request.capability;
+    let candidate = store_call(state.clone(), move |store, _| {
+        let mut current = store.get_job(&claimed_job_id)?;
+        if current.job_type != JobType::ModelImport
+            || current.worker_id.as_deref() != Some(worker_id.as_str())
+            || !sceneworks_core::jobs_store::ACTIVE_STATUSES.contains(&current.status.as_str())
+            || current
+                .payload
+                .get(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY)
+                .and_then(Value::as_str)
+                .is_none_or(|expected| {
+                    expected.len() != 64
+                        || capability.len() != 64
+                        || !bool::from(expected.as_bytes().ct_eq(capability.as_bytes()))
+                })
+        {
+            return Ok(None);
+        }
+        for _ in 0..64 {
+            if current.id == target_id {
+                return Ok(Some(current));
+            }
+            let Some(parent) = current.source_job_id.as_deref() else {
+                break;
+            };
+            if !sceneworks_core::ids::is_safe_id(parent) {
+                break;
+            }
+            current = store.get_job(parent)?;
+        }
+        Ok(None)
+    })
+    .await?
+    .ok_or_else(|| ApiError::forbidden("Import claim is not owned by this worker"))?;
+    let mut authored_payload = candidate.payload.clone();
+    authored_payload.remove(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY);
+    let payload_matches =
+        sceneworks_core::model_artifacts::portable_binding::canonical_object_sha256(
+            &Value::Object(authored_payload),
+        )
+        .map_err(|error| ApiError::internal(error.to_string()))?
+            == request.commitment;
+    Ok(Json(ImportClaimProbeResponse {
+        job: public_job_snapshot(candidate),
+        payload_matches,
+    }))
 }
 
 pub(crate) async fn cancel_job(
@@ -424,9 +1154,14 @@ pub(crate) async fn cancel_job(
         store.cancel_job(&job_id)
     })
     .await?;
+    crate::catalogs::local_videos::reclaim_terminal_motion_frames(
+        &state,
+        std::slice::from_ref(&job),
+    )
+    .await;
     crate::generation::cascade_cancel_vector_prompt_workflow(&state, &job).await?;
     publish(&state, "job.updated", &public_job_snapshot(job.clone()));
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     Ok(Json(public_job_snapshot(job)))
 }
 
@@ -436,7 +1171,13 @@ pub(crate) async fn retry_job(
     request: AxumRequest,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let mut payload = retry_job_request_from_body(request).await?;
+    let scope_guard =
+        crate::scope_transfers::lock_job_replay(&state, &job_id, &payload.payload_changes).await?;
     guard_iris_training_rerun(&state, &job_id, false).await?;
+    // SW-6061, SW-6062: a replay that creates or renders RefMods checks them and enqueues under one
+    // lock.
+    let _refmod_lock =
+        crate::refmods::lock_ref_mod_replay(&state, &job_id, &payload.payload_changes).await?;
     apply_training_retry_resume(
         &state,
         &job_id,
@@ -455,28 +1196,33 @@ pub(crate) async fn retry_job(
     {
         return Ok((StatusCode::CREATED, Json(public_job_snapshot(job))));
     }
-    let (canonical_payload, model_provenance, download_binding) =
+    let (canonical_payload, model_provenance, download_binding, portable_binding, _) =
         validate_and_canonicalize_merged_generation_payload(
             &state,
             &job_id,
             &payload.payload_changes,
             true,
+            None,
         )
         .await?;
     payload.payload_changes = canonical_payload;
+    crate::scope_transfers::ensure_replay_lora_ownership(&state, &job_id, &payload.payload_changes)
+        .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
-        store.retry_job_with_download_binding(
+        let _scope_guard = scope_guard;
+        store.retry_job_with_portable_binding(
             &job_id,
             RetryJob {
                 payload_changes: payload.payload_changes,
             },
             model_provenance.as_ref(),
             download_binding.as_ref(),
+            portable_binding.as_ref(),
         )
     })
     .await?;
     publish(&state, "job.updated", &public_job_snapshot(job.clone()));
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
 }
 
@@ -567,12 +1313,12 @@ async fn apply_training_retry_resume(
         .and_then(|plan| plan.pointer("/target/kernel"))
         .and_then(Value::as_str)
         .is_some_and(|kernel| sceneworks_core::training::flux3::KERNELS.contains(&kernel));
-    let effective_resume = resume.unwrap_or_else(|| {
-        plan.get("config")
-            .and_then(|config| config.pointer("/advanced/resume"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-    });
+    let authored_training =
+        sceneworks_core::resolved_options::TrainingRouteFacts::from_plan_syntax(&plan);
+    let effective_resume = resume.unwrap_or(matches!(
+        authored_training.resume,
+        sceneworks_core::resolved_options::RouteField::Valid(true)
+    ));
     if source_is_flux3 && effective_resume {
         let original = job
             .payload
@@ -678,20 +1424,25 @@ fn training_plan_resume_checkpoint_step(
     let Some(file_name) = plan.pointer("/output/fileName").and_then(Value::as_str) else {
         return Ok(None);
     };
-    let output_dir = sceneworks_worker::resolve_training_output_dir_under(
+    let output_dir = sceneworks_core::training_paths::resolve_training_output_dir_under(
         &state.settings.data_dir,
         output_dir,
         "Training outputDir",
     )
-    .map_err(|error| ApiError::bad_request(error.to_string()))?;
+    .map_err(ApiError::bad_request)?;
     if plan.pointer("/target/kernel").and_then(Value::as_str) == Some("moss_image_lora") {
-        return sceneworks_worker::latest_moss_training_resume_step(&output_dir, file_name)
-            .map_err(|error| ApiError::bad_request(error.to_string()));
+        return sceneworks_core::training_paths::latest_moss_training_resume_step(
+            &output_dir,
+            file_name,
+        )
+        .map_err(ApiError::bad_request);
     }
-    Ok(sceneworks_worker::latest_training_resume_step(
-        &output_dir,
-        sceneworks_worker::training_resume_stem(file_name),
-    ))
+    Ok(
+        sceneworks_core::training_paths::latest_training_resume_step(
+            &output_dir,
+            sceneworks_core::training_paths::training_resume_stem(file_name),
+        ),
+    )
 }
 
 async fn retry_job_request_from_body(request: AxumRequest) -> Result<RetryJobRequest, ApiError> {
@@ -715,6 +1466,11 @@ pub(crate) async fn duplicate_job(
     ApiJson(mut payload): ApiJson<DuplicateJobRequest>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let fresh_output = guard_iris_training_rerun(&state, &job_id, true).await?;
+    let scope_guard =
+        crate::scope_transfers::lock_job_replay(&state, &job_id, &payload.payload_changes).await?;
+    // SW-6062: as for a retry.
+    let _refmod_lock =
+        crate::refmods::lock_ref_mod_replay(&state, &job_id, &payload.payload_changes).await?;
     if let Some(job) = crate::generation::replay_vector_prompt_workflow(
         state.clone(),
         &job_id,
@@ -726,18 +1482,29 @@ pub(crate) async fn duplicate_job(
     {
         return Ok((StatusCode::CREATED, Json(public_job_snapshot(job))));
     }
-    let (canonical_payload, model_provenance, download_binding) =
-        validate_and_canonicalize_merged_generation_payload(
-            &state,
-            &job_id,
-            &payload.payload_changes,
-            false,
-        )
-        .await?;
+    let (
+        canonical_payload,
+        model_provenance,
+        download_binding,
+        portable_binding,
+        fresh_portable_selection,
+    ) = validate_and_canonicalize_merged_generation_payload(
+        &state,
+        &job_id,
+        &payload.payload_changes,
+        false,
+        payload.requested_gpu.as_deref(),
+    )
+    .await?;
     payload.payload_changes = canonical_payload;
     // An Iris training duplicate trains under its own output id (merged last: never overridable).
     if let Some(fresh_output) = fresh_output {
         payload.payload_changes.extend(fresh_output);
+    }
+    // A duplicated RefMod creation builds a NEW RefMod (SW-6056): a fresh server-minted id, merged
+    // last so a caller cannot point the duplicate at an existing RefMod. A retry keeps its id.
+    if let Some(fresh_ref_mod) = crate::refmods::fresh_ref_mod_duplicate(&state, &job_id).await? {
+        payload.payload_changes.extend(fresh_ref_mod);
     }
     let fresh_job_id = if let Some((id, owned_output)) =
         crate::training::fresh_flux3_training_duplicate(&state, &job_id, &payload.payload_changes)
@@ -750,10 +1517,13 @@ pub(crate) async fn duplicate_job(
     } else {
         None
     };
+    crate::scope_transfers::ensure_replay_lora_ownership(&state, &job_id, &payload.payload_changes)
+        .await?;
     let job = store_call(state.clone(), move |store, _timeout| {
+        let _scope_guard = scope_guard;
         // Both halves: main's preallocated id for a freshened FLUX.3 training duplicate, and the
         // feature's canonical-admission source provenance (never read from payload metadata).
-        store.duplicate_job_with_download_binding(
+        store.duplicate_job_with_portable_binding(
             fresh_job_id,
             &job_id,
             DuplicateJob {
@@ -762,11 +1532,15 @@ pub(crate) async fn duplicate_job(
             },
             model_provenance.as_ref(),
             download_binding.as_ref(),
+            DuplicatePortableBinding {
+                binding: portable_binding.as_ref(),
+                allow_rebind: fresh_portable_selection,
+            },
         )
     })
     .await?;
     publish(&state, "job.updated", &public_job_snapshot(job.clone()));
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
 }
 
@@ -829,11 +1603,10 @@ fn persisted_character_inline_loras(persisted_payload: &JsonObject) -> Vec<Value
 /// Whether `candidate` IS one of the persisted character links in `permitted`, and therefore may be
 /// hydrated inline.
 ///
-/// Identity is the link id AND agreement on every path field the candidate carries. Matching on the
-/// id alone would leave the narrowing hollow: `normalize_inline_job_lora` passes a caller's object
-/// through almost verbatim, so replaying a persisted link id with a swapped `sourcePath` would carry
-/// an arbitrary file into the enqueued payload. A candidate that omits a path field is still a match
-/// — it is asking for the persisted link, not redirecting it.
+/// Identity is the link id AND agreement on every loader locator the candidate carries. Matching
+/// on the id alone would let `normalize_inline_job_lora` retain a caller's `installedPath`, `path`,
+/// `source.path`, or file selector instead of the admitted source. Omitted locators ask for the
+/// persisted link; supplied locators must agree exactly.
 fn matches_permitted_inline_lora(candidate: &Value, permitted: &[Value]) -> bool {
     let Some(candidate_id) = job_lora_id(candidate) else {
         return false;
@@ -842,18 +1615,21 @@ fn matches_permitted_inline_lora(candidate: &Value, permitted: &[Value]) -> bool
         if job_lora_id(link) != Some(candidate_id) {
             return false;
         }
-        ["sourcePath", "projectPath"].iter().all(|field| {
-            match (
-                candidate.get(*field).and_then(Value::as_str),
-                link.get(*field).and_then(Value::as_str),
-            ) {
-                (Some(requested), Some(persisted)) => requested == persisted,
-                // The candidate names no path for this field, so it cannot redirect it.
-                (None, _) => true,
-                // The candidate names a path the persisted link does not have at all.
-                (Some(_), None) => false,
-            }
-        })
+        [
+            "installedPath",
+            "sourcePath",
+            "projectPath",
+            "path",
+            "files",
+        ]
+        .iter()
+        .all(|field| {
+            candidate
+                .get(*field)
+                .is_none_or(|value| link.get(*field) == Some(value))
+        }) && candidate
+            .pointer("/source/path")
+            .is_none_or(|value| link.pointer("/source/path") == Some(value))
     })
 }
 
@@ -871,12 +1647,25 @@ async fn validate_merged_job_loras(
     project_id: Option<&str>,
     merged: &mut JsonObject,
     permitted_inline: &[Value],
+    directives: Vec<crate::loras::prompt_directives::Directive>,
 ) -> Result<(), ApiError> {
     // No inline permit (every job but a character test job's replay): one catalog-only pass, which
     // is the create path's own posture.
     if permitted_inline.is_empty() {
-        return validate_job_lora_compatibility(state, project_id, merged, false).await;
+        return validate_job_lora_compatibility_with(
+            state,
+            project_id,
+            merged,
+            false,
+            None,
+            Some(directives),
+        )
+        .await;
     }
+    crate::loras::prompt_directives::resolve_for_inline_replay(
+        state, project_id, merged, directives,
+    )
+    .await?;
     let Some(loras) = merged
         .get("loras")
         .and_then(Value::as_array)
@@ -891,7 +1680,35 @@ async fn validate_merged_job_loras(
     let mut catalog_slots = Vec::new();
     for (slot, lora) in loras.iter().enumerate() {
         if matches_permitted_inline_lora(lora, permitted_inline) {
-            inline_slots.push((slot, lora.clone()));
+            // Public job snapshots redact private locators. Restore every loader locator from
+            // the persisted link after the exact-id/locator check, including aliases that the
+            // safetensors header inspector would otherwise prefer over `sourcePath`.
+            let admitted = permitted_inline
+                .iter()
+                .find(|link| job_lora_id(link) == job_lora_id(lora))
+                .expect("matched persisted inline LoRA");
+            let mut hydrated = if lora.is_object() {
+                lora.clone()
+            } else {
+                admitted.clone()
+            };
+            if let Some(fields) = hydrated.as_object_mut() {
+                for key in [
+                    "installedPath",
+                    "sourcePath",
+                    "projectPath",
+                    "path",
+                    "source",
+                    "files",
+                ] {
+                    if let Some(value) = admitted.get(key) {
+                        fields.insert(key.to_owned(), value.clone());
+                    } else {
+                        fields.remove(key);
+                    }
+                }
+            }
+            inline_slots.push((slot, hydrated));
         } else {
             catalog_slots.push((slot, lora.clone()));
         }
@@ -926,6 +1743,21 @@ async fn validate_merged_job_loras(
     Ok(())
 }
 
+fn replay_selection_uses_moss(model: &str, entry: Option<&JsonObject>) -> bool {
+    if sceneworks_core::moss_image::is_moss(model) {
+        return true;
+    }
+    entry
+        .filter(|entry| entry.get("id").and_then(Value::as_str) == Some(model))
+        .and_then(|entry| {
+            sceneworks_core::checkpoint_loader::bound_base(entry)
+                .ok()
+                .flatten()
+        })
+        .and_then(|base| base.get("id").and_then(Value::as_str).map(str::to_owned))
+        .is_some_and(|model| sceneworks_core::moss_image::is_moss(&model))
+}
+
 /// Validate and canonicalize the exact payload a retry/duplicate will enqueue. Existing job
 /// payloads are immutable, so reading and merging before the create transaction cannot race with a
 /// payload update. Returning the complete merged payload is intentional: the store's shallow merge
@@ -936,24 +1768,171 @@ async fn validate_and_canonicalize_merged_generation_payload(
     job_id: &str,
     payload_changes: &JsonObject,
     retry: bool,
-) -> Result<(JsonObject, Option<Value>, Option<Value>), ApiError> {
+    requested_gpu_override: Option<&str>,
+) -> Result<
+    (
+        JsonObject,
+        Option<Value>,
+        Option<Value>,
+        Option<Value>,
+        bool,
+    ),
+    ApiError,
+> {
     let job_id = job_id.to_owned();
-    let (job, download_binding) = store_call(state.clone(), move |store, _timeout| {
-        Ok((store.get_job(&job_id)?, store.download_binding(&job_id)?))
-    })
-    .await?;
+    let (job, download_binding, mut frozen_portable_binding) =
+        store_call(state.clone(), move |store, _timeout| {
+            Ok((
+                store.get_job(&job_id)?,
+                store.download_binding(&job_id)?,
+                store.portable_model_binding(&job_id)?,
+            ))
+        })
+        .await?;
+    validate_ltx_clip_replay(&job.payload, payload_changes)?;
+    if job.job_type == JobType::PromptRefine {
+        // A catalog caption is associated with a single shot and job id. A
+        // generic replay cannot allocate the source frames or replace that link.
+        crate::catalogs::local_videos::require_shot_route(
+            job.payload.get("task").and_then(Value::as_str),
+        )?;
+    }
+    if job.job_type == JobType::ImageAiAnalysis
+        && !job
+            .payload
+            .contains_key(sceneworks_core::image_ai_analysis::INPUT_KEY)
+    {
+        return Err(ApiError::conflict(
+            "This analysis was canceled before receiving an original. Submit the image again.",
+        ));
+    }
+    if job.job_type == JobType::ImageAiAnalysis
+        && (!payload_changes.is_empty() || requested_gpu_override.is_some_and(|gpu| gpu != "cpu"))
+    {
+        return Err(ApiError::bad_request(
+            "Retry or duplicate image analysis with its original and CPU worker",
+        ));
+    }
+    // SW-6056: a RefMod creation replays exactly as the typed route queued it — its sources were
+    // resolved and its recipe normalized there, and its RefMod id is server-owned (a duplicate gets
+    // a fresh one later). A changed copy is a new creation, made through that route.
+    if job.job_type == JobType::RefModCreate {
+        if !payload_changes.is_empty() {
+            return Err(ApiError::bad_request(
+                "Retry or duplicate a RefMod creation as it was queued; to change its images or \
+                 recipe, create a new RefMod in Training Studio → RefMod",
+            ));
+        }
+        crate::refmods::ensure_refmod_engine_available(state)?;
+        if retry {
+            crate::refmods::ensure_no_active_ref_mod_owner(state, &job).await?;
+        }
+    }
+    // SW-6061: a RefMod batch replays exactly as the batch route queued it: the same RefMod ids, so
+    // a retry keeps every item an earlier attempt finished with unchanged sources and recipe, and
+    // re-creates the rest in place.
+    if job.job_type == JobType::RefModBatchCreate {
+        if !payload_changes.is_empty() {
+            return Err(ApiError::bad_request(
+                "Retry or duplicate a RefMod batch as it was queued; to change its datasets or \
+                 recipe, start a new batch in Training Studio → RefMod",
+            ));
+        }
+        crate::refmods::ensure_refmod_engine_available(state)?;
+        if retry {
+            crate::refmods::ensure_no_active_ref_mod_owner(state, &job).await?;
+        }
+    }
+    // SW-6058: a RefMod download import replays exactly as the import route queued it (its sources
+    // were validated and its ids minted there; a duplicate gets fresh ids later), and its sources
+    // pass the licence gate again.
+    if job.job_type == JobType::RefModImport {
+        if !payload_changes.is_empty() {
+            return Err(ApiError::bad_request(
+                "Retry or duplicate a RefMod import as it was queued; to import other files, \
+                 start a new import",
+            ));
+        }
+        crate::refmods::ensure_ref_mod_import_licenses(state, &job.payload).await?;
+        // SW-6062: a retried import replays the same ids, so it waits for any active owner.
+        if retry {
+            crate::refmods::ensure_no_active_ref_mod_owner(state, &job).await?;
+        }
+    }
     let job_type = job.job_type.clone();
+    let requested_gpu = requested_gpu_override
+        .unwrap_or(&job.requested_gpu)
+        .to_owned();
     let project_id = job.project_id.clone();
     // sc-26691: only a job that actually rendered can be a legacy (pre-resize-mode) render.
     let persisted_rendered = matches!(job.status, JobStatus::Completed);
-    let mut merged = job.payload;
-    // Resolved from the PERSISTED payload, BEFORE the merge below, because inline-LoRA permission is
-    // a property of how the job was originally created and `payload_changes` must not be able to
-    // mint it. Carries the specific adapters permitted, not a blanket flag — see
-    // [`persisted_character_inline_loras`] and [`validate_merged_job_loras`].
+    let upgrade = |payload: &JsonObject| {
+        sceneworks_core::options::upgrade::upgrade_object(
+            payload,
+            sceneworks_core::options::upgrade::request_carrier(
+                if matches!(&job_type, JobType::ImageInterleave) {
+                    "interleave"
+                } else {
+                    ""
+                },
+            ),
+        )
+        .map_err(|error| {
+            ApiError::typed(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                error.to_string(),
+                error.code,
+                json!({ "field": error.field }),
+            )
+        })
+    };
+    // Each source must be internally consistent. A patch is allowed to override a stored
+    // value using either spelling, so normalize before merging rather than treating the two
+    // sources as conflicting authorship in one document.
+    let mut merged = upgrade(&job.payload)?;
+    let changes = upgrade(payload_changes)?;
+    // Inline-LoRA permission comes only from the persisted job, never from the patch.
     let permitted_inline_loras = persisted_character_inline_loras(&merged);
     let persisted = merged.clone();
-    merged.extend(payload_changes.clone());
+    for spec in sceneworks_core::options::registry()
+        .filter(|spec| spec.location == "image" && !spec.aliases.is_empty())
+    {
+        if let Some(value) = changes.get(spec.key) {
+            for alias in spec.aliases {
+                if let Some(existing) = merged.get_mut(*alias) {
+                    *existing = value.clone();
+                }
+            }
+        }
+    }
+    merged.extend(changes.clone());
+    if job_type == JobType::ControlTraining {
+        sceneworks_core::training::upgrade_retired_krea_control_optimizer(&mut merged, &persisted);
+    }
+    if job_type == JobType::PromptRefine {
+        crate::catalogs::local_videos::require_shot_route(
+            merged.get("task").and_then(Value::as_str),
+        )?;
+    }
+    // Match fresh generation: prompt content (including native-batch equality) is validated
+    // after removing directives, while adapter admission stays at the normal LoRA gate.
+    let mut prompt_loras = if matches!(
+        job_type,
+        JobType::ImageGenerate
+            | JobType::ImageEdit
+            | JobType::ImageDetail
+            | JobType::VideoGenerate
+            | JobType::VideoExtend
+            | JobType::VideoBridge
+            | JobType::PersonReplace
+    ) {
+        crate::loras::prompt_directives::take_from_payload(&mut merged)
+    } else {
+        Vec::new()
+    };
+    if !retry {
+        sceneworks_core::options::upgrade::strip_machine_decisions(&mut merged);
+    }
     if merged.get("model") == persisted.get("model") {
         // A retry of the same selection retains the admitted identity even when a patch replaces
         // other settings. Same-id catalog rebinding cannot opt out of the original checkpoint.
@@ -979,13 +1958,17 @@ async fn validate_and_canonicalize_merged_generation_payload(
             merged.remove(key);
         }
     }
+    let mut canonical_audio_selection = false;
     if generation_job_model_is_path_backed(&job_type) {
         validate_payload_model(&merged)?;
         // A YuE2 retry/duplicate is held to the contract the worker enforces (sc-22999): the block
         // cannot be injected, removed or pointed at another model, and a block-less replay cannot
         // name a symbolic-song model the generic audio route refuses.
         if matches!(job_type, JobType::AudioGenerate) {
-            crate::yue2_jobs::canonicalize_replayed_audio_payload(
+            // The canonicalizer re-resolves a YuE2 replay's manifest carrier from the live
+            // catalog, so its stamped carrier is server-selected evidence like the video branch's
+            // `canonical_selection = true` stamp below.
+            canonical_audio_selection = crate::yue2_jobs::canonicalize_replayed_audio_payload(
                 state,
                 &persisted,
                 &mut merged,
@@ -1007,27 +1990,34 @@ async fn validate_and_canonicalize_merged_generation_payload(
         };
         validate_raw_job_payload(state, &job_type, &mut merged, license_validation).await?;
     }
+    let persisted_model = persisted.get("model").and_then(Value::as_str).unwrap_or("");
+    let merged_model = merged.get("model").and_then(Value::as_str).unwrap_or("");
+    let persisted_moss = replay_selection_uses_moss(
+        persisted_model,
+        persisted
+            .get("modelManifestEntry")
+            .and_then(Value::as_object),
+    );
+    let merged_moss = if merged_model == persisted_model {
+        persisted_moss
+    } else if matches!(
+        job_type,
+        JobType::ImageGenerate | JobType::ImageEdit | JobType::ImageDetail
+    ) {
+        // A model patch cannot lend its authored manifest carrier to the new selection.
+        let target = crate::models::find_model_by_id(state, merged_model).await?;
+        replay_selection_uses_moss(merged_model, target.as_ref().and_then(Value::as_object))
+    } else {
+        false
+    };
     // A replay model switch resets inherited MOSS controls. Explicit new advanced controls still
     // reach validation, so headless clients cannot silently drop a conflicting authored setting.
     if merged.get("model") != persisted.get("model")
         && !(sceneworks_core::moss_image::is_edit(&persisted)
             && sceneworks_core::moss_image::is_edit(&merged)
-            && persisted
-                .get("model")
-                .and_then(Value::as_str)
-                .is_some_and(sceneworks_core::moss_image::is_moss)
-            && merged
-                .get("model")
-                .and_then(Value::as_str)
-                .is_some_and(sceneworks_core::moss_image::is_moss))
-        && (persisted
-            .get("model")
-            .and_then(Value::as_str)
-            .is_some_and(sceneworks_core::moss_image::is_moss)
-            || merged
-                .get("model")
-                .and_then(Value::as_str)
-                .is_some_and(sceneworks_core::moss_image::is_moss))
+            && persisted_moss
+            && merged_moss)
+        && (persisted_moss || merged_moss)
         && !payload_changes.contains_key("advanced")
     {
         if let Some(advanced) = merged.get_mut("advanced").and_then(Value::as_object_mut) {
@@ -1048,16 +2038,10 @@ async fn validate_and_canonicalize_merged_generation_payload(
     // Edit options are server-defaulted and compatible across Base/SFT, but must not leak into
     // another model or ordinary generation. An explicit advanced replacement remains authored
     // input and reaches strict validation unchanged.
-    let is_moss_edit = |payload: &JsonObject| {
-        payload
-            .get("model")
-            .and_then(Value::as_str)
-            .is_some_and(sceneworks_core::moss_image::is_moss)
-            && sceneworks_core::moss_image::is_edit(payload)
-    };
     if !payload_changes.contains_key("advanced")
-        && is_moss_edit(&persisted)
-        && !is_moss_edit(&merged)
+        && persisted_moss
+        && sceneworks_core::moss_image::is_edit(&persisted)
+        && !(merged_moss && sceneworks_core::moss_image::is_edit(&merged))
     {
         if let Some(advanced) = merged.get_mut("advanced").and_then(Value::as_object_mut) {
             advanced.remove(sceneworks_core::moss_image::EDIT_OPTIONS_KEY);
@@ -1065,13 +2049,78 @@ async fn validate_and_canonicalize_merged_generation_payload(
             advanced.remove("promptBatch");
         }
     }
-    let canonical_model_entry =
-        canonicalize_image_model_payload(state, &job_type, &mut merged).await?;
+    let canonical_model_entry = canonicalize_image_model_payload_with_replay_changes(
+        state,
+        &job_type,
+        &mut merged,
+        Some(&changes),
+    )
+    .await?;
     // Local control-flow evidence, never a serialized/caller-supplied trust marker.
-    let mut canonical_selection = canonical_model_entry.is_some();
+    let mut canonical_selection = canonical_model_entry.is_some() || canonical_audio_selection;
     // The store SHALLOW-merges this object over the persisted payload, so a recorded checkpoint
     // alias the canonicalizer dropped (the replay picked another model) must be cleared explicitly
     // or the persisted value would survive the merge.
+    if matches!(
+        job_type,
+        JobType::AudioGenerate
+            | JobType::ImageVqa
+            | JobType::ImageInterleave
+            | JobType::VectorGenerate
+    ) {
+        let model = merged
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let entry = resolve_model_manifest_entry(state, model).await?;
+        if let (Some(kind), Some(facts)) = (
+            sceneworks_core::request_validation::kind_for_job(&job_type),
+            entry.as_object(),
+        ) {
+            sceneworks_core::request_validation::validate(kind, &merged, facts)
+                .map_err(ApiError::from)?;
+        }
+        merged.insert("modelManifestEntry".to_owned(), entry);
+    }
+    if matches!(
+        job_type,
+        JobType::VideoUpscale
+            | JobType::PersonDetect
+            | JobType::PersonTrack
+            | JobType::PromptRefine
+            | JobType::LoraTrain
+            | JobType::ControlTraining
+            | JobType::ImageDetail
+            | JobType::ModelConvert
+            | JobType::DatasetAnalysis
+            | JobType::TrainingCaption
+    ) {
+        let kind = sceneworks_core::request_validation::kind_for_job(&job_type)
+            .expect("registered utility");
+        let validation_payload =
+            if matches!(job_type, JobType::LoraTrain | JobType::ControlTraining)
+                && ["iris", "iris_restore"].into_iter().all(|options| {
+                    ["resume_from", "load_from"].into_iter().all(|key| {
+                        let path = format!("/config/advanced/{options}/{key}");
+                        merged.get("plan").and_then(|plan| plan.pointer(&path))
+                            == persisted.get("plan").and_then(|plan| plan.pointer(&path))
+                    })
+                })
+            {
+                sceneworks_core::request_validation::trusted_training_plan_validation_view(&merged)
+            } else {
+                merged.clone()
+            };
+        sceneworks_core::request_validation::validate(
+            kind,
+            &validation_payload,
+            &sceneworks_core::request_validation::facts_for_job(&job_type, &merged),
+        )
+        .map_err(ApiError::from)?;
+    }
+    // SW-6132: retry and duplicate are enqueue boundaries too; the merged payload passes the same
+    // lossy-attention guard as a fresh submission (MLX host, standalone engine).
+    crate::generation::admit_lossy_attention_enqueue(state, &job_type, &merged)?;
     let checkpoint_key = crate::iris_training::CHECKPOINT_MODEL_ID_KEY;
     if persisted.contains_key(checkpoint_key) && !merged.contains_key(checkpoint_key) {
         merged.insert(checkpoint_key.to_owned(), Value::Null);
@@ -1086,22 +2135,34 @@ async fn validate_and_canonicalize_merged_generation_payload(
         let model_id = merged
             .get("model")
             .and_then(Value::as_str)
-            .ok_or_else(|| ApiError::bad_request("model must be a string"))?;
+            .ok_or_else(|| ApiError::bad_request("model must be a string"))?
+            .to_owned();
         // A retry/duplicate can replace `model`, so re-resolve the authoritative entry instead of
         // trusting the original job's modelManifestEntry. This is the replay counterpart to the
         // typed `/video/jobs` pre-enqueue platform gate.
-        let model_manifest_entry = resolve_model_manifest_entry(state, model_id).await?;
+        let model_manifest_entry = resolve_model_manifest_entry(state, &model_id).await?;
         ensure_expected_imported_model_reference(state, &merged, &model_manifest_entry)?;
+        if let Some(entry) = model_manifest_entry.as_object() {
+            sceneworks_core::source_precision::canonicalize_for_entry(
+                &mut merged,
+                entry,
+                Some(&changes),
+            )?;
+            sceneworks_core::request_validation::validate("video", &merged, entry)
+                .map_err(ApiError::from)?;
+        }
         // Retry/duplicate are video creation boundaries too. Validate the exact shallow-merged
         // reference array against the CURRENT server-owned entry before stamping it: malformed
         // arrays must not be cleaned by VideoRequest's tolerant parser, and a legacy multi-ref row
         // must not bypass today's descriptor gate simply because its stored entry is rebuilt here.
         validate_video_reference_asset_ids_payload(&merged, &model_manifest_entry)?;
-        sceneworks_core::video_request::VideoRequest::from_payload(&merged)
-            .h3_veda_settings()
-            .map_err(ApiError::bad_request)?;
+        // SW-6056: a replayed RefMod selection passes the same catalog + artifact check as a fresh
+        // submission (unknown id → 400, unlinked engine → 503) before anything is queued.
+        crate::refmods::validate_video_ref_mods(state, &mut merged).await?;
+        // The portable video validator above checks Veda against the selected recipe and
+        // authoritative entry before this replay is stamped and queued.
         crate::generation::ensure_video_model_available_on_platform(
-            model_id,
+            &model_id,
             &model_manifest_entry,
             crate::generation::video_job_platform(state),
         )?;
@@ -1135,7 +2196,13 @@ async fn validate_and_canonicalize_merged_generation_payload(
     }
     if matches!(job_type, JobType::ImageGenerate | JobType::ImageEdit) {
         if let Some(advanced) = merged.get("advanced").and_then(Value::as_object) {
-            validate_image_pose_count(advanced)?;
+            validate_image_prompt_extras(
+                merged
+                    .get("negativePrompt")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                advanced,
+            )?;
         }
         // PRECEDENCE DIVERGENCE, deliberate: `create_image_job` resolves the control overlay AFTER
         // its LoRA gate, this boundary resolves it BEFORE. Acceptance is equivalent — the two read
@@ -1150,7 +2217,7 @@ async fn validate_and_canonicalize_merged_generation_payload(
             &mut merged,
         )
         .await?;
-        crate::generation::validate_flux3_reference_payload(
+        crate::generation::validate_owned_reference_payload(
             state.clone(),
             project_id.as_deref(),
             &merged,
@@ -1197,7 +2264,15 @@ async fn validate_and_canonicalize_merged_generation_payload(
             // model that refuses it, or switch the model out from under a stored block, and only
             // fail at the worker instead of being refused at this creation boundary.
             {
-                let request = sceneworks_core::image_request::ImageRequest::from_payload(&merged);
+                let facts = sceneworks_core::request_validation::facts_for_job(&job_type, &merged);
+                let resolved =
+                    sceneworks_core::request_validation::resolve_request("image", &merged, &facts)
+                        .map_err(ApiError::from)?;
+                let request = sceneworks_core::image_request::ImageRequest::from_resolved(
+                    &merged,
+                    resolved.as_payload(),
+                )
+                .map_err(|error| ApiError::bad_request(error.to_string()))?;
                 let family = merged
                     .get("modelManifestEntry")
                     .and_then(|entry| entry.get("family"))
@@ -1210,11 +2285,22 @@ async fn validate_and_canonicalize_merged_generation_payload(
                     return Err(ApiError::bad_request(message));
                 }
             }
+            // SW-7367: a replayed RefMod selection passes the gate a fresh image submission passes:
+            // its pinned file is checked, its reference slots are counted against the merged
+            // references, and a model switched in under a stored selection refuses it. The caller
+            // holds the RefMod lock (`lock_ref_mod_replay`).
+            let entry = merged
+                .get("modelManifestEntry")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            crate::refmods::validate_image_ref_mods(state, &mut merged, &model_id, &entry).await?;
             validate_merged_job_loras(
                 state,
                 project_id.as_deref(),
                 &mut merged,
                 &permitted_inline_loras,
+                std::mem::take(&mut prompt_loras),
             )
             .await?;
             crate::generation::validate_imported_submission(state, &model_id, &merged)?;
@@ -1236,10 +2322,12 @@ async fn validate_and_canonicalize_merged_generation_payload(
         // when it stops being a no-op, so the overwhelmingly common decoder-less replay costs no
         // extra catalog resolution. The LoRA gate needs no such guard: it returns before touching a
         // catalog when `loras` is absent or empty.
-        let selects_decoder = merged
-            .get("advanced")
-            .and_then(Value::as_object)
-            .is_some_and(|advanced| advanced.contains_key("decoder"));
+        let route_options =
+            sceneworks_core::resolved_options::RouteOptionFacts::from_payload_syntax(&merged);
+        let selects_decoder = !matches!(
+            route_options.decoder,
+            sceneworks_core::resolved_options::RouteField::Absent
+        );
         if let Some(model_id) = merged
             .get("model")
             .and_then(Value::as_str)
@@ -1257,11 +2345,23 @@ async fn validate_and_canonicalize_merged_generation_payload(
             project_id.as_deref(),
             &mut merged,
             &permitted_inline_loras,
+            std::mem::take(&mut prompt_loras),
         )
         .await?;
     }
     if canonical_raw_image {
         crate::model_sources::ensure_runtime_model_sources(state, &job_type, &mut merged).await?;
+        if matches!(job_type, JobType::ImageDetail) {
+            validate_job_lora_compatibility_with(
+                state,
+                project_id.as_deref(),
+                &mut merged,
+                false,
+                None,
+                Some(std::mem::take(&mut prompt_loras)),
+            )
+            .await?;
+        }
         if crate::model_sources::canonical_utility_model_carrier(&job_type) {
             canonical_selection = true;
         }
@@ -1276,13 +2376,341 @@ async fn validate_and_canonicalize_merged_generation_payload(
             }
         }
     }
+    let mut persisted_source_options = std::borrow::Cow::Borrowed(&persisted);
+    let fixed_model_id = merged
+        .get("modelManifestEntry")
+        .filter(|_| sceneworks_core::source_precision::applies_to_job(&job_type))
+        .and_then(Value::as_object)
+        .filter(|entry| {
+            sceneworks_core::source_precision::SourcePrecision::for_entry(entry).is_some()
+        })
+        .and_then(|entry| entry.get("id").and_then(Value::as_str))
+        .map(str::to_owned);
+    if let Some(model_id) = &fixed_model_id {
+        if persisted.contains_key("variant") {
+            // The storage boundary shallow-merges this canonical payload over the old one.
+            merged.insert("variant".to_owned(), Value::Null);
+        }
+        if merged.get("model") == persisted.get("model") {
+            sceneworks_core::source_precision::clear_precision_selectors(
+                persisted_source_options.to_mut(),
+            );
+            if let Some(binding) = &mut frozen_portable_binding {
+                use sceneworks_core::model_artifacts::portable_binding::PortableJobBinding;
+                let frozen: PortableJobBinding =
+                    serde_json::from_value(binding.clone()).map_err(|error| {
+                        ApiError::bad_request(format!("Invalid saved source binding: {error}"))
+                    })?;
+                *binding = serde_json::to_value(
+                    frozen
+                        .with_fixed_source_precision(model_id)
+                        .map_err(|error| ApiError::bad_request(error.to_string()))?,
+                )
+                .map_err(|error| ApiError::internal(error.to_string()))?;
+            }
+        }
+    }
+    // A duplicate with an explicitly changed source selection is a new admission. Only a
+    // server-canonicalized carrier can take this path; retries and prompt-only duplicates keep
+    // the original frozen source even if the catalog has changed since their first admission.
+    let fresh_portable_selection = !retry
+        && canonical_selection
+        && frozen_portable_binding.is_some()
+        && crate::portable_admission::portable_authored_options(&merged)
+            != crate::portable_admission::portable_authored_options(&persisted_source_options);
+    let historical_new_selection = !retry
+        && frozen_portable_binding.is_none()
+        && merged.get("model") != persisted.get("model");
+    let historical_same_selection = frozen_portable_binding.is_none()
+        && !historical_new_selection
+        && !sceneworks_core::model_artifacts::portable_binding::model_free_job(&job_type, &merged)
+        && crate::portable_admission::portable_authored_options(&merged)
+            == crate::portable_admission::portable_authored_options(&persisted_source_options);
+    if historical_same_selection {
+        crate::portable_admission::validate_historical_source_carrier(state, &persisted, &merged)
+            .await?;
+    }
+    if let Some(frozen) = &frozen_portable_binding {
+        let license_acknowledged = merged
+            .get(crate::models::LICENSE_ACKNOWLEDGED_PAYLOAD_KEY)
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        for entry in [
+            merged.get("modelManifestEntry"),
+            merged.get("baseModelManifestEntry"),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(
+            merged
+                .get("modelManifestEntries")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten(),
+        ) {
+            if let Some(entry) = entry.as_object() {
+                crate::models::ensure_inherited_component_licenses_acknowledged(
+                    state,
+                    entry,
+                    license_acknowledged,
+                )
+                .await?;
+            }
+        }
+        // The persisted carrier was minted by the server at the original admission. Preserve its
+        // revision and logical slots across a mutable catalog/HF HEAD change. The frozen replay
+        // validator below checks authored choices and re-verifies the exact bound sources against
+        // current local paths or worker claims; it never treats these old locators as authority.
+        if !fresh_portable_selection {
+            let refresh_precision = canonical_selection
+                && fixed_model_id.is_some()
+                && merged.get("model") == persisted.get("model");
+            for key in [
+                "modelManifestEntry",
+                "baseModelManifestEntry",
+                "modelManifestEntries",
+            ] {
+                if let Some(original) = persisted.get(key) {
+                    let restored = match merged.get(key) {
+                        Some(current) if key == "modelManifestEntry" && refresh_precision => {
+                            restore_replay_source_precision(state, original, current, frozen)
+                                .await?
+                        }
+                        _ => original.clone(),
+                    };
+                    merged.insert(key.to_owned(), restored);
+                } else {
+                    merged.remove(key);
+                }
+            }
+        }
+    }
     let selected_entry = if canonical_selection {
         merged.get("modelManifestEntry")
     } else {
         None
     };
     let provenance = canonical_model_provenance(state, selected_entry, &merged).await?;
-    Ok((merged, provenance, download_binding))
+    let candidate = if let Some(frozen) = frozen_portable_binding
+        .as_ref()
+        .filter(|_| !fresh_portable_selection)
+    {
+        let frozen: sceneworks_core::model_artifacts::portable_binding::PortableJobBinding =
+            serde_json::from_value(frozen.clone()).map_err(|error| {
+                ApiError::bad_request(format!("Invalid saved source binding: {error}"))
+            })?;
+        Some(
+            crate::portable_admission::validate_frozen_replay_binding(
+                state,
+                &job_type,
+                &merged,
+                &requested_gpu,
+                &frozen,
+            )
+            .await?,
+        )
+    } else {
+        crate::portable_admission::capture_portable_model_binding(
+            state,
+            &job_type,
+            &merged,
+            &requested_gpu,
+        )
+        .await?
+    };
+    let candidate = candidate
+        .map(|binding| {
+            serde_json::to_value(binding).map_err(|error| {
+                ApiError::internal(format!("Serialize portable model binding: {error}"))
+            })
+        })
+        .transpose()?;
+    match (&frozen_portable_binding, &candidate) {
+        (Some(_), Some(_)) if fresh_portable_selection => {}
+        (Some(expected), Some(actual))
+            if portable_replay_matches_frozen(
+                expected,
+                actual,
+                true,
+            )? => {}
+        (Some(_), _) => return Err(ApiError::bad_request(
+            "The model source changed since this job was admitted. Restore the original source bytes before replaying.",
+        )),
+        (None, Some(_)) if historical_same_selection || historical_new_selection => {}
+        (None, Some(_)) => return Err(ApiError::bad_request(
+            "This historical job has no portable source binding. Upgrade its manifest before retrying.",
+        )),
+        (None, None) => {}
+    }
+    let portable_binding =
+        if fresh_portable_selection || historical_same_selection || historical_new_selection {
+            candidate
+        } else {
+            frozen_portable_binding
+        };
+    Ok((
+        merged,
+        provenance,
+        download_binding,
+        portable_binding,
+        fresh_portable_selection,
+    ))
+}
+
+pub(crate) fn validate_ltx_clip_replay(
+    persisted: &JsonObject,
+    changes: &JsonObject,
+) -> Result<(), ApiError> {
+    let key = sceneworks_core::training::ltx_clip::PREPARATION_KEY;
+    if changes.contains_key(key) {
+        return Err(ApiError::bad_request(
+            "LTX-2.5 clip preparation is resolved from the saved dataset.",
+        ));
+    }
+    if persisted.contains_key(key) {
+        if changes.keys().any(|field| field != "plan") {
+            return Err(ApiError::bad_request(
+                "Start a new Training Studio job to change a saved clip run.",
+            ));
+        }
+        if let Some(plan) = changes.get("plan") {
+            // The normal retry route may change only the resume switch on the frozen plan.
+            if !persisted.get("plan").is_some_and(|saved| {
+                sceneworks_core::training::same_training_plan_except_resume(saved, plan)
+            }) {
+                return Err(ApiError::bad_request("Start a new Training Studio job to change the saved clips or training settings."));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod ltx_clip_replay_tests {
+    use super::*;
+
+    #[test]
+    fn replay_keeps_server_preparation_and_its_training_inputs_frozen() {
+        let persisted = json!({"ltxClipPreparation":{"workflow":"t2v_lora"}, "plan":{
+            "config":{"advanced":{"ltxWorkflow":"t2v_lora"}}, "dataset":{"items":[{"caption":"original"}]}
+        }}).as_object().unwrap().clone();
+        assert!(validate_ltx_clip_replay(&persisted, &JsonObject::new()).is_ok());
+        let mut plan = persisted["plan"].clone();
+        plan["config"]["advanced"]["resume"] = json!(false);
+        assert!(
+            validate_ltx_clip_replay(&persisted, json!({"plan":plan}).as_object().unwrap()).is_ok()
+        );
+        let mut other_controls = plan.clone();
+        other_controls["config"]["advanced"]["ltxVideo"] =
+            json!({"conditions":[{"type":"firstFrame"}]});
+        assert!(validate_ltx_clip_replay(
+            &persisted,
+            json!({"plan":other_controls}).as_object().unwrap()
+        )
+        .is_err());
+        let mut changed_shape = plan.clone();
+        changed_shape["config"]["advanced"] = Value::Null;
+        assert!(validate_ltx_clip_replay(
+            &persisted,
+            json!({"plan":changed_shape}).as_object().unwrap()
+        )
+        .is_err());
+        plan["dataset"]["items"][0]["caption"] = json!("changed");
+        for change in [
+            json!({"plan":plan}),
+            json!({"ltxClipPreparation":null}),
+            json!({"dryRun":true}),
+        ] {
+            assert!(validate_ltx_clip_replay(&persisted, change.as_object().unwrap()).is_err());
+        }
+        assert!(validate_ltx_clip_replay(
+            &JsonObject::new(),
+            json!({"ltxClipPreparation":{}}).as_object().unwrap()
+        )
+        .is_err());
+    }
+}
+
+/// New source facts can migrate a saved carrier only after verifying their frozen byte identity.
+/// The saved entry still owns every locator, component slot, and plan field used for replay.
+async fn restore_replay_source_precision(
+    state: &AppState,
+    original: &Value,
+    current: &Value,
+    frozen: &Value,
+) -> Result<Value, ApiError> {
+    use sceneworks_core::source_precision::SourcePrecision;
+
+    let mut restored = original.clone();
+    let (Some(old), Some(new)) = (restored.as_object_mut(), current.as_object()) else {
+        return Ok(restored);
+    };
+    let Some(precision) = SourcePrecision::for_entry(new) else {
+        return Ok(restored);
+    };
+    if SourcePrecision::for_entry(old).is_some() {
+        return Ok(restored);
+    }
+    let conflict = || {
+        ApiError::model_artifact_conflict(
+            "Cannot verify source precision for the frozen replay model.".to_owned(),
+            "model_artifact_incomplete",
+        )
+    };
+    if [
+        "id",
+        "type",
+        "family",
+        "catalogScope",
+        "importSourceShape",
+        "importPlan",
+    ]
+    .into_iter()
+    .any(|key| old.get(key) != new.get(key))
+    {
+        return Err(conflict());
+    }
+    let format = new.get("importQuantFormat").ok_or_else(conflict)?;
+    old.insert("importQuantFormat".to_owned(), format.clone());
+    if !SourcePrecision::for_entry(old).is_some_and(|old| old.format() == precision.format()) {
+        return Err(conflict());
+    }
+    let frozen = serde_json::from_value(frozen.clone())
+        .map_err(|error| ApiError::bad_request(format!("Invalid saved source binding: {error}")))?;
+    crate::portable_admission::verify_replay_precision_source(state, current, &frozen).await?;
+    SourcePrecision::project(old);
+    Ok(restored)
+}
+
+/// Replay validation may find only a subset of the original frozen routes currently available.
+/// Every accepted route must retain the original bytes and authored intent; the persisted job
+/// continues carrying the original envelope so later worker availability can recover.
+fn portable_replay_matches_frozen(
+    frozen: &Value,
+    candidate: &Value,
+    allow_route_subset: bool,
+) -> Result<bool, ApiError> {
+    use sceneworks_core::model_artifacts::portable_binding::PortableJobBinding;
+    let frozen: PortableJobBinding = serde_json::from_value(frozen.clone())
+        .map_err(|error| ApiError::bad_request(format!("Invalid saved source binding: {error}")))?;
+    frozen
+        .validate()
+        .map_err(|error| ApiError::bad_request(format!("Invalid saved source binding: {error}")))?;
+    let candidate: PortableJobBinding =
+        serde_json::from_value(candidate.clone()).map_err(|error| {
+            ApiError::bad_request(format!("Invalid replay source binding: {error}"))
+        })?;
+    candidate.validate().map_err(|error| {
+        ApiError::bad_request(format!("Invalid replay source binding: {error}"))
+    })?;
+    if !allow_route_subset {
+        return Ok(frozen == candidate);
+    }
+    Ok(frozen.authored_options == candidate.authored_options
+        && candidate
+            .routes
+            .iter()
+            .all(|(key, route)| frozen.routes.get(key) == Some(route)))
 }
 
 /// Accept only the entry returned by an actual server canonicalizer. Presence in an incoming or
@@ -1311,6 +2739,68 @@ async fn canonical_model_provenance(
     .map_err(ApiError::bad_request)
 }
 
+/// The server-owned marker recording that `advanced.mlxQuantize` was frozen by
+/// [`freeze_minimax_h3_image_implicit_tier`] rather than chosen by the user.
+const MLX_QUANTIZE_FROZEN_KEY: &str = "mlxQuantizeFrozen";
+
+/// MiniMax-H3-Image renders an unselected request from its densest installed tier (bf16, q8, q4;
+/// the worker's `minimax_h3_image::resolve_tier_dir`). It does not declare
+/// `mlx.standardTierLayout` (its tiers are the upstream snapshot root plus a re-host's `{tier}/`,
+/// not one turnkey's `q4/ q8/ bf16/`), so portable admission's implicit standard-tier rule does not
+/// apply and the binding would freeze the catalog's bf16 default. Freeze the installed tier into
+/// the request instead, as the explicit `advanced.mlxQuantize` the loader, the binding and the
+/// worker's portable guard all read, so the three select one tier. The tier is the render loader's
+/// own choice (`minimax_h3_image_installed_render_tier`), so a partial install cannot read as one
+/// tier here and another there.
+///
+/// A frozen tier is marked `advanced.mlxQuantizeFrozen`, which only this function sets. Every pass
+/// drops a marked value (and any marker a client sent) before judging the request, so a retry or
+/// duplicate re-freezes against what is installed now, and a duplicate that switches to another
+/// model does not carry the frozen tier as if the user had picked it. A tier the user chose is
+/// never marked and is left unchanged; so is a host with no tier installed.
+fn freeze_minimax_h3_image_implicit_tier(
+    state: &AppState,
+    job_type: &JobType,
+    model_id: &str,
+    entry: &Value,
+    payload: &mut JsonObject,
+) -> Result<(), ApiError> {
+    if let Some(advanced) = payload.get_mut("advanced").and_then(Value::as_object_mut) {
+        if advanced
+            .remove(MLX_QUANTIZE_FROZEN_KEY)
+            .is_some_and(|marker| marker.as_bool() == Some(true))
+        {
+            advanced.remove("mlxQuantize");
+        }
+    }
+    if model_id != sceneworks_core::contracts::MINIMAX_H3_IMAGE_MODEL_ID
+        || !matches!(job_type, JobType::ImageGenerate | JobType::ImageEdit)
+        || sceneworks_core::model_artifacts::artifact_selection::requested_runtime_variant(payload)
+            .is_some()
+    {
+        return Ok(());
+    }
+    let Some(bits) = sceneworks_core::minimax_h3_image::minimax_h3_image_installed_render_tier(
+        &state.settings.data_dir,
+        entry,
+    )
+    .map(|tier| match tier {
+        "q4" => 4,
+        "q8" => 8,
+        _ => 0,
+    }) else {
+        return Ok(());
+    };
+    let advanced = payload
+        .entry("advanced".to_owned())
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| ApiError::bad_request("advanced must be an object"))?;
+    advanced.insert("mlxQuantize".to_owned(), json!(bits));
+    advanced.insert(MLX_QUANTIZE_FROZEN_KEY.to_owned(), json!(true));
+    Ok(())
+}
+
 /// Resolve and stamp the authoritative catalog entry at every image-job creation boundary.
 ///
 /// The typed image route, raw Batch Detail route, retry, and duplicate all reach this seam. That is
@@ -1327,6 +2817,15 @@ pub(crate) async fn canonicalize_image_model_payload(
     state: &AppState,
     job_type: &JobType,
     payload: &mut JsonObject,
+) -> Result<Option<Value>, ApiError> {
+    canonicalize_image_model_payload_with_replay_changes(state, job_type, payload, None).await
+}
+
+async fn canonicalize_image_model_payload_with_replay_changes(
+    state: &AppState,
+    job_type: &JobType,
+    payload: &mut JsonObject,
+    replay_changes: Option<&JsonObject>,
 ) -> Result<Option<Value>, ApiError> {
     if !matches!(
         job_type,
@@ -1375,6 +2874,8 @@ pub(crate) async fn canonicalize_image_model_payload(
         return Ok(None);
     };
     validate_model_id(&model_id)?;
+    sceneworks_core::request_validation::reject_retired_image_identity("model", &model_id)
+        .map_err(retired_model_error)?;
 
     // A retried/duplicated request for a trained checkpoint was aliased onto its engine model at
     // create time; re-resolve from the checkpoint the user picked so the alias is re-derived from
@@ -1434,6 +2935,9 @@ pub(crate) async fn canonicalize_image_model_payload(
         )));
     }
 
+    if let Some(entry) = model_manifest_entry.as_object() {
+        sceneworks_core::source_precision::canonicalize_for_entry(payload, entry, replay_changes)?;
+    }
     // Tier capability does not certify an installable artifact. This check is shared by create,
     // retry and duplicate after resolving the authoritative catalog (never caller metadata).
     let empty = JsonObject::new();
@@ -1443,12 +2947,26 @@ pub(crate) async fn canonicalize_image_model_payload(
         .unwrap_or(&empty);
     if let Some(reason) = sceneworks_core::image_request::flux3_catalog_tier_refusal(
         &model_id,
+        payload.get("variant").and_then(Value::as_str),
         advanced,
         &model_manifest_entry,
     ) {
         return Err(ApiError::bad_request(reason));
     }
+    freeze_minimax_h3_image_implicit_tier(
+        state,
+        job_type,
+        &model_id,
+        &model_manifest_entry,
+        payload,
+    )?;
 
+    if !matches!(job_type, JobType::ImageDetail) {
+        if let Some(entry) = model_manifest_entry.as_object() {
+            sceneworks_core::request_validation::validate("image", payload, entry)
+                .map_err(ApiError::from)?;
+        }
+    }
     // Every image entry point reaches this post-expansion/post-merge seam.
     sceneworks_core::moss_image::scrub_reports(payload);
     if let Some(entry) = model_manifest_entry.as_object() {
@@ -1532,8 +3050,10 @@ pub(crate) async fn canonicalize_image_model_payload(
                     );
             }
             let options = request
+                .extensions
                 .moss_image
                 .as_ref()
+                .and_then(|ext| ext.options.as_ref())
                 .expect("MOSS request carries options");
             if matches!(job_type, JobType::ImageDetail) {
                 return Err(ApiError::bad_request(
@@ -1580,7 +3100,12 @@ pub(crate) async fn canonicalize_image_model_payload(
         "modelManifestEntry".to_owned(),
         model_manifest_entry.clone(),
     );
-    if matches!(job_type, JobType::ImageDetail) {
+    if matches!(job_type, JobType::ImageDetail)
+        && model_manifest_entry
+            .as_object()
+            .and_then(sceneworks_core::source_precision::SourcePrecision::for_entry)
+            .is_none()
+    {
         canonicalize_image_detail_dense_tier(payload)?;
     }
     Ok(Some(model_manifest_entry))
@@ -1631,45 +3156,43 @@ fn canonicalize_image_detail_dense_tier(payload: &mut JsonObject) -> Result<(), 
 
 #[cfg(not(target_os = "macos"))]
 fn reject_image_detail_packed_tier(payload: &JsonObject) -> Result<(), ApiError> {
-    let Some(advanced) = payload.get("advanced").and_then(Value::as_object) else {
-        return Ok(());
-    };
-    if let Some(value) = advanced.get("mlxQuantize") {
-        let bits = if value.is_null() {
-            0
-        } else {
-            value
-                .as_i64()
-                .or_else(|| value.as_str()?.trim().parse::<i64>().ok())
-                .ok_or_else(|| {
-                    ApiError::bad_request("image_detail advanced.mlxQuantize must be an integer")
-                })?
-        };
-        if bits > 0 {
-            return Err(dense_image_detail_error());
-        }
-    }
-    if let Some(value) = advanced.get("convRot") {
-        match value {
-            Value::Bool(false) | Value::Null => {}
-            Value::Bool(true) => return Err(dense_image_detail_error()),
-            _ => {
-                return Err(ApiError::bad_request(
-                    "image_detail advanced.convRot must be a boolean",
-                ))
-            }
-        }
-    }
-    if let Some(value) = advanced.get("quantTier") {
-        let dense = value.is_null()
-            || value.as_str().is_some_and(|tier| {
-                tier.trim().is_empty() || tier.trim().eq_ignore_ascii_case("bf16")
-            });
-        if !dense {
-            return Err(dense_image_detail_error());
-        }
-    }
+    reject_image_detail_packed_tier_for_candle(payload)
+}
 
+#[cfg(any(not(target_os = "macos"), test))]
+fn reject_image_detail_packed_tier_for_candle(payload: &JsonObject) -> Result<(), ApiError> {
+    use sceneworks_core::resolved_options::{RouteField, RouteOptionFacts};
+    if payload
+        .get("advanced")
+        .is_some_and(|advanced| !advanced.is_object() && !advanced.is_null())
+    {
+        // `canonicalize_image_detail_dense_tier` refuses a non-object `advanced` itself.
+        return Ok(());
+    }
+    let options = RouteOptionFacts::from_payload_syntax(payload);
+    if options.mlx_quantize == RouteField::Invalid {
+        return Err(ApiError::bad_request(
+            "image_detail advanced.mlxQuantize must be an integer",
+        ));
+    }
+    if options.conv_rot == RouteField::Invalid {
+        return Err(ApiError::bad_request(
+            "image_detail advanced.convRot must be a boolean",
+        ));
+    }
+    if options.quant_tier == RouteField::Invalid {
+        return Err(dense_image_detail_error());
+    }
+    // Judge the tier admission selects (the top-level `variant`, then `quantTier`, then the
+    // `mlxQuantize` bit count) and its ConvRot choice, so a packed `variant` cannot slip past a
+    // refusal its advanced spelling would trigger, and a dense `variant` outranks a packed carrier.
+    let packed = options.conv_rot_selected()
+        || options
+            .requested_runtime_variant(options.variant.as_deref())
+            .is_some_and(|tier| tier != "bf16");
+    if packed {
+        return Err(dense_image_detail_error());
+    }
     Ok(())
 }
 
@@ -1684,7 +3207,7 @@ fn reject_image_detail_packed_tier(_payload: &JsonObject) -> Result<(), ApiError
     Ok(())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(not(target_os = "macos"), test))]
 fn dense_image_detail_error() -> ApiError {
     ApiError::bad_request(
         "Candle image_detail requires the dense bf16 model tier; packed quant selectors are unsupported",
@@ -1709,6 +3232,17 @@ fn is_license_gated_fetching_job(job_type: &JobType) -> bool {
 }
 
 /// Jobs created through the raw queue route do not pass a typed request validator. Keep this
+pub(crate) fn retired_model_error(
+    error: sceneworks_core::request_validation::ValidationRefusal,
+) -> ApiError {
+    ApiError::typed(
+        StatusCode::BAD_REQUEST,
+        error.detail,
+        error.code,
+        *error.context,
+    )
+}
+
 /// inventory aligned with worker payload fields that reach filesystem model resolution:
 /// `image_upscale`, `image_detail`, and `prompt_refine` consume `model`; the model-management jobs
 /// consume `modelId`, and `model_convert.outputDir` selects its final install location. Other raw
@@ -1723,16 +3257,19 @@ async fn validate_raw_job_payload(
     payload: &mut JsonObject,
     license_validation: FetchingLicenseValidation,
 ) -> Result<(), ApiError> {
+    sceneworks_core::request_validation::reject_retired_image_job(job_type, payload)
+        .map_err(retired_model_error)?;
     if matches!(
         job_type,
-        JobType::VideoGenerate
-            | JobType::VideoExtend
-            | JobType::VideoBridge
-            | JobType::PersonReplace
+        JobType::ImageDetail
+            | JobType::ModelConvert
+            | JobType::DatasetAnalysis
+            | JobType::TrainingCaption
     ) {
-        sceneworks_core::video_request::VideoRequest::from_payload(payload)
-            .h3_veda_settings()
-            .map_err(ApiError::bad_request)?;
+        let kind = sceneworks_core::request_validation::kind_for_job(job_type)
+            .expect("registered source utility");
+        sceneworks_core::request_validation::validate_shape(kind, payload)
+            .map_err(ApiError::from)?;
     }
     if matches!(
         job_type,
@@ -1758,6 +3295,10 @@ async fn validate_raw_job_payload(
     }
     if matches!(job_type, JobType::ImageDepth) {
         crate::depth_jobs::validate_raw_image_depth_payload(payload)?;
+    }
+    if matches!(job_type, JobType::ImageDlss5) {
+        sceneworks_core::dlss5::ImageDlss5JobPayload::from_job_payload(payload)
+            .map_err(ApiError::bad_request)?;
     }
     // A trained Iris depth / restoration model named by `irisModel` (sc-25687 / sc-25688) must be a
     // registered model of that task.
@@ -1871,8 +3412,11 @@ async fn validate_raw_job_payload(
             .and_then(Value::as_str)
             .filter(|value| !value.trim().is_empty())
             .ok_or_else(|| ApiError::bad_request("model_convert outputDir must be a string"))?;
-        sceneworks_worker::resolve_model_convert_output(&state.settings.data_dir, output_dir)
-            .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        sceneworks_core::training_paths::resolve_model_convert_output(
+            &state.settings.data_dir,
+            output_dir,
+        )
+        .map_err(ApiError::bad_request)?;
     }
     Ok(())
 }
@@ -1962,7 +3506,7 @@ pub(crate) async fn clear_jobs(
     }
     // Republish the queue so every subscriber's status counts drop the cleared
     // jobs; the acting client also prunes them locally from the returned ids.
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     Ok(Json(ClearJobsResponse {
         cleared: cleared_ids.len(),
         cleared_ids,
@@ -1987,6 +3531,7 @@ pub(crate) async fn cancel_pending_jobs(
         store.cancel_pending_jobs(payload.project_id.as_deref())
     })
     .await?;
+    crate::catalogs::local_videos::reclaim_terminal_motion_frames(&state, &jobs).await;
     let mut cascade_error = None;
     // Per-job `job.updated` so every subscriber's card flips to Cancelled (the queue
     // summary alone only updates counts, not individual cards), then one queue refresh
@@ -2000,11 +3545,63 @@ pub(crate) async fn cancel_pending_jobs(
         }
         publish(&state, "job.updated", job);
     }
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     if let Some(error) = cascade_error {
         return Err(error);
     }
     Ok(Json(CancelPendingJobsResponse {
+        canceled: jobs.len(),
+        jobs: public_job_snapshots(jobs),
+        extra: Default::default(),
+    }))
+}
+
+/// Upper bound on `POST /api/v1/jobs/cancel`'s id list (the same cap as prioritize). A larger
+/// batch is sent in several requests by the client.
+const MAX_CANCEL_SELECTION: usize = 500;
+
+/// Cancel an explicit set of jobs in one request — Image Studio's batch Stop. One store
+/// transaction cancels each listed job exactly as [`cancel_job`] would (pending jobs go
+/// straight to `canceled`, worker-owned jobs get a cooperative cancel request, terminal jobs
+/// are returned unchanged, unknown ids are skipped), then one `job.updated` per job and ONE
+/// queue refresh. The batch used to send one `/jobs/:id/cancel` per job, ~6 at a time, each
+/// waiting on its own queue rebuild: a 42-job batch took minutes and starved the browser's
+/// connection pool.
+pub(crate) async fn cancel_jobs(
+    State(state): State<AppState>,
+    ApiJson(payload): ApiJson<CancelJobsRequest>,
+) -> Result<Json<CancelJobsResponse>, ApiError> {
+    if payload.job_ids.len() > MAX_CANCEL_SELECTION {
+        return Err(ApiError::bad_request(format!(
+            "At most {MAX_CANCEL_SELECTION} jobs can be canceled at once"
+        )));
+    }
+    let job_ids = payload
+        .job_ids
+        .into_iter()
+        .filter(|job_id| !job_id.trim().is_empty())
+        .collect::<Vec<_>>();
+    let jobs = store_call(state.clone(), move |store, _timeout| {
+        store.cancel_jobs(&job_ids)
+    })
+    .await?;
+    crate::catalogs::local_videos::reclaim_terminal_motion_frames(&state, &jobs).await;
+    let mut cascade_error = None;
+    for job in &jobs {
+        if let Err(error) =
+            crate::generation::cascade_cancel_vector_prompt_workflow(&state, job).await
+        {
+            cascade_error.get_or_insert(error);
+        }
+        publish(&state, "job.updated", &public_job_snapshot(job.clone()));
+    }
+    if !jobs.is_empty() {
+        request_queue_publish(&state);
+    }
+    if let Some(error) = cascade_error {
+        return Err(error);
+    }
+    Ok(Json(CancelJobsResponse {
         canceled: jobs.len(),
         jobs: public_job_snapshots(jobs),
         extra: Default::default(),
@@ -2046,7 +3643,7 @@ pub(crate) async fn prioritize_jobs(
         publish(&state, "job.updated", job);
     }
     if !jobs.is_empty() {
-        publish_queue(&state).await?;
+        request_queue_publish(&state);
     }
     Ok(Json(PrioritizeJobsResponse {
         prioritized: jobs.len(),
@@ -2069,7 +3666,7 @@ pub(crate) async fn clear_job(
     })
     .await?;
     publish(&state, "jobs.cleared", &json!({ "ids": [job.id.clone()] }));
-    publish_queue(&state).await?;
+    request_queue_publish(&state);
     Ok(Json(public_job_snapshot(job)))
 }
 
@@ -2085,6 +3682,42 @@ pub(crate) async fn update_job_progress(
     let peak_gpu_load_pct =
         optional_number_to_f64(payload.peak_gpu_load_pct.as_ref(), "peakGpuLoadPct")?;
     let submitted_result = payload.result;
+    if submitted_result.as_ref().is_some_and(|result| {
+        result.contains_key("executionReceipt")
+            || result.contains_key("executionClaimCapability")
+            || result.contains_key(sceneworks_core::attempt_staging::ATTEMPT_TOKEN_KEY)
+    }) {
+        return Err(ApiError::bad_request(
+            "Execution receipts and attempt tokens use the private terminal report fields",
+        ));
+    }
+    let submitted_execution_receipt = payload
+        .extra
+        .get("executionReceipt")
+        .cloned()
+        .map(serde_json::from_value::<sceneworks_core::execution_receipt::WorkerExecutionReceipt>)
+        .transpose()
+        .map_err(|error| ApiError::bad_request(format!("Invalid execution receipt: {error}")))?;
+    let execution_claim_capability = payload
+        .extra
+        .get("executionClaimCapability")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let submitted_attempt_id = payload
+        .extra
+        .get(sceneworks_core::attempt_staging::ATTEMPT_ID_KEY)
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let submitted_attempt_token = payload
+        .extra
+        .get(sceneworks_core::attempt_staging::ATTEMPT_TOKEN_KEY)
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let submitted_finalization_key = payload
+        .extra
+        .get(sceneworks_core::attempt_staging::FINALIZATION_KEY_KEY)
+        .and_then(Value::as_str)
+        .map(str::to_owned);
 
     // Test-only one-shot rendezvous that makes a competing terminal transition
     // deterministic. Take the hook before awaiting so the competing request is
@@ -2110,8 +3743,19 @@ pub(crate) async fn update_job_progress(
         let message = payload.message.clone();
         let error = payload.error.clone();
         let backend = payload.backend.clone();
+        let receipt = submitted_execution_receipt.clone();
+        let capability = execution_claim_capability.clone();
+        let attempt_id = submitted_attempt_id.clone();
+        let attempt_token = submitted_attempt_token.clone();
+        let finalization_key = submitted_finalization_key.clone();
+        let memory_warning = payload.memory_warning.clone();
         move |store, _timeout| {
-            store.update_job_progress_with_outcome(
+            let attempt = sceneworks_core::jobs_store::AttemptProgressBinding {
+                attempt_id: attempt_id.as_deref(),
+                attempt_token: attempt_token.as_deref(),
+                finalization_key: finalization_key.as_deref(),
+            };
+            store.update_job_progress_for_attempt_with_memory_warning(
                 &job_id,
                 ProgressUpdate {
                     status,
@@ -2126,14 +3770,17 @@ pub(crate) async fn update_job_progress(
                     backend,
                     worker_id,
                 },
+                Some(&attempt),
+                receipt.as_ref(),
+                capability.as_deref(),
+                memory_warning.as_ref(),
             )
         }
     })
     .await?;
     let status_changed = accepted.previous_status != accepted.job.status;
     let terminal_side_effects_pending = accepted.side_effects_pending;
-    let accepted_job = accepted.job.clone();
-    let mut publish_job_update = accepted.applied;
+    let defer_completion_event = accepted.completion_event_pending;
     let mut job = accepted.job;
 
     // Model workers mutate install receipts, imported manifests, or converted
@@ -2144,48 +3791,46 @@ pub(crate) async fn update_job_progress(
     if accepted.applied && terminal_model_job_changes_catalog(&job.job_type, &job.status) {
         state.model_catalog_cache.invalidate();
     }
-
-    if terminal_side_effects_pending {
-        // The request that accepted the terminal state gets the first chance to
-        // drain its durable handoff. If it errors or the process dies, the
-        // production recovery loop below discovers the same pending row without
-        // depending on a worker retry.
-        job = match process_pending_terminal_progress_side_effects(&state, &job_id).await {
-            Ok(Some(job)) => job,
-            Ok(None) => {
-                store_call(state.clone(), {
-                    let job_id = job_id.clone();
-                    move |store, _timeout| store.get_job(&job_id)
-                })
-                .await?
-            }
-            Err(error) => {
-                // Terminal acceptance already committed before the fallible
-                // catalog/project writes. Publish that authoritative transition
-                // even though the request returns 500, otherwise the UI retains
-                // the previous active job and queue counts until an unrelated
-                // transition occurs. A later retry/recovery has no status change,
-                // so it publishes only the augmented job snapshot below.
-                if status_changed {
-                    publish(&state, "job.updated", &public_job_snapshot(job.clone()));
-                    if let Err(queue_error) = publish_queue(&state).await {
-                        tracing::error!(
-                            event = "terminal_progress_queue_publish_failed",
-                            job_id,
-                            status = queue_error.status.as_u16(),
-                            detail = %queue_error.detail,
-                            "terminal progress committed but its queue refresh failed"
-                        );
-                    }
-                }
-                return Err(error);
-            }
-        };
-        publish_job_update |= job != accepted_job;
-    } else if accepted.applied {
-        job = apply_progress_side_effects(&state, job, false).await?;
+    // SW-7285: a completed download of a SUPERSEDING tier reclaims the retired repository's exact
+    // legacy tier it replaces (`hf_revision_supersessions::HuggingFaceRepoRetirement`).
+    if accepted.applied
+        && matches!(job.job_type, JobType::ModelDownload)
+        && matches!(job.status, JobStatus::Completed)
+    {
+        crate::models::spawn_retired_tier_reclaim(state.clone(), job.payload.clone());
     }
-    if publish_job_update {
+
+    // Test-only two-phase rendezvous after this request's acceptance CAS and before it reaches
+    // the terminal-commit tail, so a redelivery can register the tail first.
+    #[cfg(test)]
+    if terminal_side_effects_pending || defer_completion_event {
+        let pause = state.test_hooks.progress_after_accept_once.lock().take();
+        if let Some(barrier) = pause {
+            barrier.wait().await;
+            barrier.wait().await;
+        }
+    }
+    if terminal_side_effects_pending || defer_completion_event {
+        // The durable terminal handoff (promotion/indexing, then the deferred completion event)
+        // runs to completion in a detached task: a worker whose 30 s commit timeout fires drops
+        // this handler, and that must not cancel promotion part-way. A redelivery of the same
+        // report joins the running tail rather than restarting it behind the global lock.
+        let job = run_terminal_commit_tail(
+            &state,
+            &job_id,
+            TerminalCommitAcceptance {
+                accepted_job: job,
+                applied: accepted.applied,
+                status_changed,
+                defer_completion_event,
+            },
+        )
+        .await?;
+        return Ok(Json(public_job_snapshot(job)));
+    }
+
+    if accepted.applied {
+        job = apply_progress_side_effects(&state, job, false).await?;
         publish(&state, "job.updated", &public_job_snapshot(job.clone()));
     }
     // sc-4203 (F-API-5): workers POST progress per inference step. The queue summary
@@ -2195,9 +3840,223 @@ pub(crate) async fn update_job_progress(
     // Skip the refresh on pure ticks; the stale sweep still runs on worker heartbeats
     // and on every status transition.
     if status_changed {
-        publish_queue(&state).await?;
+        request_queue_publish(&state);
     }
     Ok(Json(public_job_snapshot(job)))
+}
+
+/// One in-flight terminal-commit tail: a detached task's outcome that every request for the same
+/// job (the accepting request and any redelivery that arrives while it runs) awaits, plus the
+/// publication obligations those requests merge into it before it publishes.
+#[derive(Clone)]
+pub(crate) struct TerminalCommitTail {
+    outcome: futures_util::future::Shared<
+        futures_util::future::BoxFuture<'static, Result<JobSnapshot, ApiError>>,
+    >,
+    obligations: Arc<Mutex<TerminalCommitObligations>>,
+}
+
+/// What one request learned from its acceptance CAS: the snapshot it saw and what it owes
+/// subscribers (`job.updated`, a queue refresh) once the terminal handoff drains.
+#[derive(Clone)]
+struct TerminalCommitAcceptance {
+    accepted_job: JobSnapshot,
+    applied: bool,
+    status_changed: bool,
+    defer_completion_event: bool,
+}
+
+impl TerminalCommitAcceptance {
+    /// Fold another request's obligations into these. Whichever request won the CAS
+    /// (`applied`) supplies the accepted snapshot: a redelivery that registered the tail first
+    /// only saw the already-committed row and owes nothing of its own.
+    fn merge(&mut self, other: TerminalCommitAcceptance) {
+        if other.applied && !self.applied {
+            self.accepted_job = other.accepted_job;
+        }
+        self.applied |= other.applied;
+        self.status_changed |= other.status_changed;
+        self.defer_completion_event |= other.defer_completion_event;
+    }
+}
+
+/// The merged obligations of every request joined to one tail. `published` closes the merge:
+/// once the tail has read these to publish, a later joiner discharges its own obligations itself.
+struct TerminalCommitObligations {
+    acceptance: TerminalCommitAcceptance,
+    published: bool,
+}
+
+/// Join the job's in-flight terminal-commit tail, or start one as a detached task.
+///
+/// The tail is spawned rather than awaited inline so it owns its own lifetime: when the reporting
+/// client disconnects (hyper drops this handler's future), promotion, indexing, and the completion
+/// event still run to completion exactly once. A redelivery that arrives while the tail runs awaits
+/// that same tail and returns its committed snapshot; one that arrives after it finished starts a
+/// fresh tail, which finds nothing pending and returns the stored snapshot. The process-wide
+/// `progress_side_effects_lock` and the durable pending bits still serialize the tail against the
+/// recovery loop, so recovery behavior is unchanged.
+///
+/// Requests can reach the registry in either order: a redelivery may register the tail before
+/// the request that actually committed the transition resumes from its CAS. A joiner therefore
+/// merges its publication obligations into the tail's, or — if the tail already published —
+/// discharges them itself once the tail resolves, so the committing request's `job.updated` and
+/// queue refresh are never lost to whichever request registered first.
+async fn run_terminal_commit_tail(
+    state: &AppState,
+    job_id: &str,
+    acceptance: TerminalCommitAcceptance,
+) -> Result<JobSnapshot, ApiError> {
+    use futures_util::FutureExt;
+
+    let (outcome, residual) = {
+        let mut tails = state.terminal_commit_tails.lock();
+        if let Some(existing) = tails.get(job_id) {
+            let mut obligations = existing.obligations.lock();
+            let residual = if obligations.published {
+                Some(acceptance)
+            } else {
+                obligations.acceptance.merge(acceptance);
+                None
+            };
+            (existing.outcome.clone(), residual)
+        } else {
+            let obligations = Arc::new(Mutex::new(TerminalCommitObligations {
+                acceptance,
+                published: false,
+            }));
+            let handle = tokio::spawn({
+                let state = state.clone();
+                let job_id = job_id.to_owned();
+                let obligations = obligations.clone();
+                async move {
+                    // Deregister on every exit, panics included, so a later redelivery never joins
+                    // a finished tail. Registration happens under the same lock before this task
+                    // can observe it, so the entry removed here is always this tail's own.
+                    let _deregister = TerminalCommitTailRegistration {
+                        state: state.clone(),
+                        job_id: job_id.clone(),
+                    };
+                    finish_terminal_commit(&state, &job_id, &obligations).await
+                }
+            });
+            let outcome = async move {
+                handle.await.unwrap_or_else(|error| {
+                    Err(ApiError::internal(format!(
+                        "terminal progress side effects did not finish: {error}"
+                    )))
+                })
+            }
+            .boxed()
+            .shared();
+            tails.insert(
+                job_id.to_owned(),
+                TerminalCommitTail {
+                    outcome: outcome.clone(),
+                    obligations,
+                },
+            );
+            (outcome, None)
+        }
+    };
+    let result = outcome.await;
+    if let Some(acceptance) = residual {
+        // The tail published before this request joined; publish what this request owes. No
+        // await separates this from the resolved outcome, so a dropped request cannot skip it.
+        publish_terminal_commit(state, &result, &acceptance);
+    }
+    result
+}
+
+struct TerminalCommitTailRegistration {
+    state: AppState,
+    job_id: String,
+}
+
+impl Drop for TerminalCommitTailRegistration {
+    fn drop(&mut self) {
+        self.state.terminal_commit_tails.lock().remove(&self.job_id);
+    }
+}
+
+/// Drain the durable terminal handoff for the accepted terminal report(s) joined to this tail,
+/// then publish: the deferred completion event for generation-lane completions (strictly after
+/// promotion/indexing), or the ordinary `job.updated` for everything else.
+async fn finish_terminal_commit(
+    state: &AppState,
+    job_id: &str,
+    obligations: &Mutex<TerminalCommitObligations>,
+) -> Result<JobSnapshot, ApiError> {
+    // The request that accepted the terminal state gets the first chance to
+    // drain its durable handoff. If it errors or the process dies, the
+    // production recovery loop discovers the same pending row without
+    // depending on a worker retry.
+    let result = match process_pending_terminal_progress_side_effects(state, job_id).await {
+        Ok(Some(job)) => Ok(job),
+        Ok(None) => {
+            store_call(state.clone(), {
+                let job_id = job_id.to_owned();
+                move |store, _timeout| store.get_job(&job_id)
+            })
+            .await
+        }
+        Err(error) => Err(error),
+    };
+    // Close the merge: every obligation joined so far is published below, and later joiners
+    // publish their own.
+    let acceptance = {
+        let mut obligations = obligations.lock();
+        obligations.published = true;
+        obligations.acceptance.clone()
+    };
+    match result {
+        Ok(job) if acceptance.defer_completion_event => {
+            Ok(publish_pending_completion_event(state, job_id)
+                .await?
+                .unwrap_or(job))
+        }
+        result => {
+            publish_terminal_commit(state, &result, &acceptance);
+            result
+        }
+    }
+}
+
+/// Publish what one terminal acceptance owes subscribers once its handoff has drained (or failed).
+/// Deferred generation-lane completions publish only through the durable completion-event claim,
+/// which is exactly-once on its own, so they owe nothing here.
+fn publish_terminal_commit(
+    state: &AppState,
+    result: &Result<JobSnapshot, ApiError>,
+    acceptance: &TerminalCommitAcceptance,
+) {
+    if acceptance.defer_completion_event {
+        return;
+    }
+    match result {
+        Ok(job) => {
+            if acceptance.applied || *job != acceptance.accepted_job {
+                publish(state, "job.updated", &public_job_snapshot(job.clone()));
+            }
+        }
+        // For generation-lane completions (`defer_completion_event`, SW-7059 / §4.4) a failed
+        // promotion/indexing NEVER emits a premature terminal `"job.updated"`: both pending bits
+        // stay durable until recovery completes. Everything else (e.g. `LoraTrain`) still
+        // announces the accepted transition so subscribers observe it immediately.
+        Err(_) => {
+            if acceptance.status_changed {
+                publish(
+                    state,
+                    "job.updated",
+                    &public_job_snapshot(acceptance.accepted_job.clone()),
+                );
+            }
+        }
+    }
+    // sc-4203 (F-API-5): the queue summary only changes on a status transition.
+    if acceptance.status_changed {
+        request_queue_publish(state);
+    }
 }
 
 pub(crate) fn terminal_model_job_changes_catalog(job_type: &JobType, status: &JobStatus) -> bool {
@@ -2229,11 +4088,30 @@ async fn apply_progress_side_effects(
     job: JobSnapshot,
     clear_terminal_side_effects: bool,
 ) -> Result<JobSnapshot, ApiError> {
+    crate::catalogs::local_videos::reclaim_terminal_motion_frames(
+        state,
+        std::slice::from_ref(&job),
+    )
+    .await;
     let job_id = job.id.clone();
+    #[cfg(test)]
+    if clear_terminal_side_effects {
+        *state
+            .test_hooks
+            .terminal_side_effect_runs
+            .lock()
+            .entry(job_id.clone())
+            .or_default() += 1;
+    }
     // Start from the store's accepted result because it may have merged
     // accumulated training-sample history into the submitted object.
     let accepted_result = job.result.clone();
     let mut result = accepted_result.clone();
+    if let Some(component_jobs) =
+        crate::models::acquire_autodetected_import_components(state, &job).await?
+    {
+        result.insert("componentJobIds".into(), json!(component_jobs));
+    }
     // On a completing real training run, register the produced adapter as a
     // SceneWorks LoRA after authoritative completion acceptance, then fold the
     // registration outcome into the persisted result (story 1418).
@@ -2256,6 +4134,7 @@ async fn apply_progress_side_effects(
             .and_then(Value::as_bool)
             == Some(true);
     if matches!(job.status, JobStatus::Completed) || canceled_with_export {
+        crate::catalogs::local_videos::persist_completed_motion_caption(state, &job).await?;
         if let Some(status) = register_completed_training_lora(state, &job_id).await {
             result.extend(status);
         }
@@ -2272,6 +4151,25 @@ async fn apply_progress_side_effects(
         // LoRA registrar defers rather than mis-registering an 8 GB base checkpoint as an adapter.
         if let Some(status) = register_completed_base_checkpoint(state, &job_id).await {
             result.extend(status);
+        }
+        // A completing `ref_mod_create` job registers its published RefMod in the RefMod catalog
+        // (SW-6056). Self-gates on the job type, so it never fires beside the three above.
+        if let Some(status) = crate::refmods::register_completed_ref_mod(state, &job).await {
+            result.extend(status);
+        }
+    }
+    // Park a terminal drain mid-way (after catalog registration, before asset promotion) so a
+    // test can drop the reporting request while the side effects are in flight.
+    #[cfg(test)]
+    if clear_terminal_side_effects {
+        let pause = state
+            .test_hooks
+            .terminal_side_effects_pause_once
+            .lock()
+            .take();
+        if let Some(barrier) = pause {
+            barrier.wait().await;
+            barrier.wait().await;
         }
     }
     // Fail after catalog registration but before project persistence/CAS so
@@ -2304,9 +4202,17 @@ async fn apply_progress_side_effects(
         ));
     }
     // Persist any generated assets the worker reported as `assetWrites` facts and
-    // re-inject the built sidecars into the result so the UI keeps streaming them
-    // (story 1656 — Rust is the single project-store writer).
-    persist_reported_assets(state, &job_id, &mut result).await?;
+    // re-inject the built sidecars into the result (story 1656 — Rust is the single
+    // project-store writer).
+    // SW-7059 (§4.4): generation-lane jobs NEVER promote or index assets during
+    // `Running`, `Canceled`, or `Failed`; publication is strictly bound to terminal
+    // `Completed` acceptance.
+    let is_generation_lane = sceneworks_core::job_classification::classify_job_type(&job.job_type)
+        .execution_class
+        == sceneworks_core::job_classification::JobExecutionClass::GenerationLane;
+    if !is_generation_lane || matches!(job.status, JobStatus::Completed) {
+        persist_reported_assets(state, &job_id, &mut result).await?;
+    }
     // YuE2 (sc-22999): a finished plan becomes a score version; a score-version render — completed
     // or failed — is recorded against its version. Idempotent per job for the recovery sweep.
     crate::yue2_jobs::apply_yue2_side_effects(state, &job, &mut result).await?;
@@ -2327,6 +4233,38 @@ async fn apply_progress_side_effects(
         )
     })
     .await
+}
+
+/// Atomically drain a job's deferred completion notification outbox (`completion_event_pending`:
+/// `1 -> 0`) once side effects have finished, ensuring strictly post-promotion/indexing ordering
+/// and exactly-once `"job.updated"` emission across redelivery and recovery (`SW-7059` / §4.4).
+async fn publish_pending_completion_event(
+    state: &AppState,
+    job_id: &str,
+) -> Result<Option<JobSnapshot>, ApiError> {
+    let _guard = state.progress_side_effects_lock.lock().await;
+    #[cfg(test)]
+    if std::mem::take(
+        &mut *state
+            .test_hooks
+            .progress_before_completion_notify_fail_once
+            .lock(),
+    ) {
+        return Err(ApiError::internal(
+            "injected post-commit pre-notify failure",
+        ));
+    }
+    let published = store_call(state.clone(), {
+        let job_id = job_id.to_owned();
+        move |store, _timeout| store.claim_completion_event_publication(&job_id)
+    })
+    .await?;
+    if let Some(job) = published {
+        publish(state, "job.updated", &public_job_snapshot(job.clone()));
+        request_queue_publish(state);
+        return Ok(Some(job));
+    }
+    Ok(None)
 }
 
 /// Claim one durable terminal handoff under the process-wide serializer,
@@ -2389,12 +4327,33 @@ pub(crate) async fn recover_pending_terminal_progress_side_effects_as_of(
     .await?;
     let mut recovered = 0;
     for job_id in ids {
-        match process_pending_terminal_progress_side_effects(state, &job_id).await {
-            Ok(Some(job)) => {
+        let had_deferred_event = store_call(state.clone(), {
+            let job_id = job_id.clone();
+            move |store, _timeout| store.completion_event_pending(&job_id)
+        })
+        .await
+        .unwrap_or(false);
+        let outcome: Result<bool, ApiError> = async {
+            let side_effect_job =
+                process_pending_terminal_progress_side_effects(state, &job_id).await?;
+            if had_deferred_event {
+                let notified = publish_pending_completion_event(state, &job_id)
+                    .await?
+                    .is_some();
+                Ok(side_effect_job.is_some() || notified)
+            } else if let Some(job) = side_effect_job {
                 publish(state, "job.updated", &public_job_snapshot(job.clone()));
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
+        .await;
+        match outcome {
+            Ok(true) => {
                 recovered += 1;
             }
-            Ok(None) => {}
+            Ok(false) => {}
             Err(error) => {
                 let deferred = store_call(state.clone(), {
                     let job_id = job_id.clone();
@@ -2428,6 +4387,45 @@ pub(crate) async fn recover_pending_terminal_progress_side_effects_as_of(
     Ok(recovered)
 }
 
+/// Reclaim orphaned per-attempt staging trees across all projects at server startup (`SW-7059`).
+/// Any `(job_id, attempt_id)` belonging to a non-terminal job or a terminal job with pending side
+/// effects or pending completion notification is preserved intact. Before deleting any candidate
+/// staging directory not present in the initial live snapshot, re-verifies point-in-time liveness
+/// against `jobs_store` (failing closed on read error) so a live claim can never have its staging
+/// removed out from under it.
+pub(crate) async fn reclaim_orphaned_attempt_staging_once(
+    state: &AppState,
+) -> Result<usize, ApiError> {
+    let live_keys = store_call(state.clone(), move |store, _timeout| {
+        store.live_attempt_staging_keys()
+    })
+    .await?;
+    let jobs_store = state.jobs_store.clone();
+    project_call(state.clone(), move |store| {
+        let projects = store.list_projects_read_only()?;
+        let mut reclaimed = 0usize;
+        for project in projects {
+            let project_path = PathBuf::from(&project.path);
+            reclaimed +=
+                sceneworks_core::attempt_staging::reclaim_orphaned_attempt_staging_in_project(
+                    &project_path,
+                    |job_id, attempt_id, _| {
+                        if live_keys.contains(&(job_id.to_owned(), attempt_id.to_owned())) {
+                            return true;
+                        }
+                        // Point-in-time re-verification against `jobs_store` right before deleting:
+                        // fail closed (`true`) on any DB read error so a live attempt is never deleted.
+                        jobs_store
+                            .is_attempt_staging_live(job_id, attempt_id)
+                            .unwrap_or(true)
+                    },
+                )?;
+        }
+        Ok(reclaimed)
+    })
+    .await
+}
+
 /// Production lifecycle task: run immediately on API startup, then continue at
 /// a short cadence so a post-acceptance 500 recovers even while the process and
 /// worker remain alive. The durable DB bit survives a crash/restart.
@@ -2450,11 +4448,12 @@ pub(crate) fn spawn_terminal_progress_side_effect_recovery(
 }
 
 /// Persist the generated assets a worker reports as `assetWrites` facts in its
-/// progress result, then re-inject the built sidecars into `result.assets` /
-/// `result.assetIds` so ImageStudio's live preview and the library refresh keep
-/// streaming (story 1656). Idempotent: re-applied progress updates upsert the
-/// same rows/files. No-op when there are no `assetWrites` (status-only updates,
-/// or job types that still write their own assets).
+/// progress result, promoting any attempt-private staged files (`stagedMediaPath`
+/// and `stagedCompanions`) to their public paths BEFORE indexing `project.db`,
+/// then re-inject the built sidecars into `result.assets` / `result.assetIds`
+/// (story 1656, SW-7059). Idempotent: re-applied progress updates or recovery
+/// sweeps skip already-promoted files and upsert the same rows/files, removing
+/// empty attempt staging dirs after promotion.
 pub(crate) async fn persist_reported_assets(
     state: &AppState,
     job_id: &str,
@@ -2467,6 +4466,9 @@ pub(crate) async fn persist_reported_assets(
         return Ok(());
     }
     let mut asset_writes = asset_writes.clone();
+    for asset_write in &mut asset_writes {
+        redact_private_binding_markers(asset_write);
+    }
     let generation_set_id = result
         .get("generationSetId")
         .and_then(Value::as_str)
@@ -2476,9 +4478,15 @@ pub(crate) async fn persist_reported_assets(
     // Only a server-canonical admission can freeze source authority. Historical payload carriers
     // may be client-authored, malformed, or belong to another real import; NULL remains unknown.
     // In particular, finishing an old job must not reconstruct provenance or retry forever.
-    let (job, model_provenance) = store_call(state.clone(), {
+    let (job, model_provenance, expected_attempt_id) = store_call(state.clone(), {
         let job_id = job_id.to_owned();
-        move |store, _timeout| Ok((store.get_job(&job_id)?, store.model_provenance(&job_id)?))
+        move |store, _timeout| {
+            Ok((
+                store.get_job(&job_id)?,
+                store.model_provenance(&job_id)?,
+                store.job_attempt_id(&job_id)?,
+            ))
+        }
     })
     .await?;
     sceneworks_core::model_artifacts::provenance::stamp_asset_provenance(
@@ -2486,6 +4494,33 @@ pub(crate) async fn persist_reported_assets(
         model_provenance.as_ref(),
     );
     stamp_vector_workflow_asset_writes(&job.job_type, &job.payload, &job.id, &mut asset_writes);
+    // Read tags from the durable job, so completion/recovery never depends on an open UI.
+    if let Some(tags) = job
+        .payload
+        .get("tags")
+        .filter(|_| matches!(job.job_type, JobType::ImageGenerate | JobType::ImageEdit))
+    {
+        let tags: Vec<String> = serde_json::from_value(tags.clone())
+            .map_err(|_| ApiError::bad_request("Asset tags must be an array of strings"))?;
+        let tags = sceneworks_core::options::asset_tags::normalize_asset_tags(&tags)
+            .map_err(ApiError::bad_request)?;
+        for fact in &mut asset_writes {
+            let is_image = fact.get("type").and_then(Value::as_str).map_or_else(
+                || {
+                    fact.get("mimeType")
+                        .and_then(Value::as_str)
+                        .unwrap_or("image/png")
+                        .starts_with("image/")
+                },
+                |kind| kind == "image",
+            );
+            if is_image {
+                if let Some(object) = fact.as_object_mut() {
+                    object.insert("tags".to_owned(), json!(tags));
+                }
+            }
+        }
+    }
     crate::yue2_jobs::stamp_export_usage_policies(&job.job_type, &job.payload, &mut asset_writes);
     let Some(project_id) = job.project_id.clone() else {
         return Ok(());
@@ -2493,6 +4528,63 @@ pub(crate) async fn persist_reported_assets(
     let job_id_owned = job_id.to_owned();
     let provenance_data_dir = state.settings.data_dir.clone();
     let built = project_call(state.clone(), move |store| {
+        let project = store.get_project(&project_id)?;
+        let project_path = PathBuf::from(&project.path);
+        // SW-7059 (§4.4): validate EVERY staged source and generated-output target across the
+        // entire batch before promoting any file, then promote attempt-private staged files
+        // (`stagedMediaPath` and `stagedCompanions`) into their public targets BEFORE writing
+        // generation sets, sidecars, or `project.db` index rows. Promotion is idempotent across
+        // crash recovery.
+        sceneworks_core::attempt_staging::validate_asset_writes_staging(
+            &asset_writes,
+            &job_id_owned,
+            expected_attempt_id.as_deref(),
+        )
+        .map_err(|error| match error {
+            sceneworks_core::attempt_staging::AttemptStagingError::InvalidPath(detail) => {
+                ProjectStoreError::BadRequest(detail)
+            }
+            sceneworks_core::attempt_staging::AttemptStagingError::MissingStagedFile {
+                staged_path,
+                target_path,
+            } => ProjectStoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("Staged output '{staged_path}' missing and '{target_path}' not promoted"),
+            )),
+            sceneworks_core::attempt_staging::AttemptStagingError::Io(io_err) => {
+                ProjectStoreError::Io(io_err)
+            }
+        })?;
+        let mut promoted_attempts = std::collections::BTreeSet::new();
+        for fact in &mut asset_writes {
+            if let Some(attempt_id) =
+                sceneworks_core::attempt_staging::promote_asset_write_staged_files(
+                    &project_path,
+                    &job_id_owned,
+                    expected_attempt_id.as_deref(),
+                    fact,
+                )
+                .map_err(|error| match error {
+                    sceneworks_core::attempt_staging::AttemptStagingError::InvalidPath(detail) => {
+                        ProjectStoreError::BadRequest(detail)
+                    }
+                    sceneworks_core::attempt_staging::AttemptStagingError::MissingStagedFile {
+                        staged_path,
+                        target_path,
+                    } => ProjectStoreError::Io(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        format!(
+                            "Staged output '{staged_path}' missing and '{target_path}' not promoted"
+                        ),
+                    )),
+                    sceneworks_core::attempt_staging::AttemptStagingError::Io(io_err) => {
+                        ProjectStoreError::Io(io_err)
+                    }
+                })?
+            {
+                promoted_attempts.insert(attempt_id);
+            }
+        }
         // An asset derived from a policy-bearing input inherits its usage policy (sc-22999).
         crate::yue2_jobs::inherit_usage_policies(&store, &project_id, &mut asset_writes)?;
         sceneworks_core::model_artifacts::provenance::verify_asset_derivative_provenance(
@@ -2516,6 +4608,13 @@ pub(crate) async fn persist_reported_assets(
                 &generation_set_id,
                 fact,
             )?);
+        }
+        for attempt_id in promoted_attempts {
+            let _ = sceneworks_core::attempt_staging::cleanup_empty_attempt_staging_after_promotion(
+                &project_path,
+                &job_id_owned,
+                &attempt_id,
+            );
         }
         Ok(built)
     })
@@ -2709,11 +4808,70 @@ pub(crate) async fn register_trained_lora(
         )));
     };
 
+    use sceneworks_core::training::ideogram;
+    let ideogram_mode = match job
+        .payload
+        .get("plan")
+        .and_then(|plan| plan.pointer("/target/kernel"))
+        .and_then(Value::as_str)
+    {
+        Some(ideogram::CAPTIONED_KERNEL) => Some("captioned"),
+        Some(ideogram::EDIT_KERNEL) => Some("edit"),
+        _ => None,
+    };
+    if let Some(mode) = ideogram_mode {
+        use sceneworks_core::{lora_family, model_family};
+        if manifest_entry.get("family").and_then(Value::as_str)
+            != Some(model_family::IDEOGRAM_4_6_DEV)
+            || manifest_entry.get("baseModel").and_then(Value::as_str) != Some(ideogram::BASE_ID)
+            || manifest_entry.get("trainingMode").and_then(Value::as_str) != Some(mode)
+        {
+            return Err(ApiError::internal(
+                "Ideogram 4.6 Dev training manifest has inconsistent base or mode.",
+            ));
+        }
+        for file in &files {
+            let header =
+                crate::loras::read_safetensors_header_for_api(&lora_id, &output_dir.join(file))?;
+            lora_family::validate_ideogram_46_adapter_header(&header)
+                .map_err(ApiError::bad_request)?;
+            if lora_family::detect_lora_family(&header).as_deref()
+                != Some(model_family::IDEOGRAM_4_6_DEV)
+                || lora_family::read_adapter_metadata(&header)
+                    .ideogram_46_training_mode
+                    .as_deref()
+                    != Some(mode)
+            {
+                return Err(ApiError::internal(
+                    "Trained adapter did not record the Ideogram 4.6 Dev family and dataset mode.",
+                ));
+            }
+        }
+    }
+
     // Overwrite the security-sensitive fields with the trusted values, keeping
     // the descriptive metadata (name, family, triggerWords, baseModel,
     // provenance) the submit step captured. `source.path` stays relative so
     // `normalize_lora_entry` resolves it under the scope root.
     let mut entry = manifest_entry;
+    if job
+        .payload
+        .contains_key(sceneworks_core::training::ltx_clip::PREPARATION_KEY)
+    {
+        let result = job
+            .result
+            .get("ltxPreparedClips")
+            .filter(|receipts| receipts.as_array().is_some_and(|items| !items.is_empty()))
+            .ok_or_else(|| {
+                ApiError::internal("Completed clip training has no preparation provenance")
+            })?;
+        let provenance = entry
+            .get_mut("provenance")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| ApiError::internal("Completed clip training has no run provenance"))?;
+        provenance.insert("trainingJobId".to_owned(), json!(job.id));
+        provenance.insert("ltxPreparedClips".to_owned(), result.clone());
+    }
     entry.insert("id".to_owned(), Value::String(lora_id.clone()));
     entry.insert("scope".to_owned(), Value::String(scope));
     entry.insert(
@@ -2832,8 +4990,6 @@ pub(crate) async fn register_completed_base_checkpoint(
 /// path component, and the output dir + manifest path are RECOMPUTED from it rather than read back
 /// from the mutable job payload. Two things differ, both because the artifact is a model:
 ///
-/// * the payload's declared `files` are ignored entirely — [`trusted_base_checkpoint_files`]
-///   validates the recomputed directory's SHAPE (both component files present) instead, which is
 ///   what `trusted_adapter_files`'s `is_file()` contract cannot express; and
 /// * `paths.model` is stamped with the recomputed absolute directory, so the catalog's install-state
 ///   derivation and the worker's render lane resolve the same path the API just validated.
@@ -2866,6 +5022,18 @@ pub(crate) async fn register_trained_base_checkpoint(
         .and_then(Value::as_str)
         .ok_or_else(|| ApiError::internal("Training manifest entry requires an id"))?
         .to_owned();
+    let source_model_id = job
+        .payload
+        .get("plan")
+        .and_then(|plan| plan.pointer("/target/baseModel"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| ApiError::internal("Training plan requires a base model identity"))?;
+    if sceneworks_core::model_family::retired_image_family(source_model_id).is_some()
+        || sceneworks_core::model_family::retired_image_entry(&manifest_entry).is_some()
+    {
+        return Ok(None);
+    }
     validate_lora_id_component(&model_id)?;
     let (output_dir, manifest_path) = resolve_finetune_output_location(state, &model_id);
 
@@ -2904,6 +5072,13 @@ pub(crate) async fn register_trained_base_checkpoint(
                 export.display()
             ))
         })?;
+        sceneworks_core::produced_artifacts::write_produced_artifact_receipt(
+            &export,
+            &job.id,
+            source_model_id,
+            &model_id,
+        )
+        .map_err(|error| ApiError::internal(format!("Could not attest Iris export: {error}")))?;
         let upsert_id = model_id.clone();
         mutate_manifest_entries(state, &manifest_path, "models", move |entries| {
             let created_at = entries
@@ -2925,115 +5100,7 @@ pub(crate) async fn register_trained_base_checkpoint(
         return Ok(Some((model_id, manifest_path)));
     }
 
-    let Some(files) = trusted_base_checkpoint_files(&output_dir) else {
-        return Err(ApiError::internal(format!(
-            "No complete fine-tuned base checkpoint found under {} (expected {} and {}); skipping \
-             model registration",
-            output_dir.display(),
-            sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_CONFIG_FILE,
-            sceneworks_core::base_weights::MAGE_FLOW_TRANSFORMER_WEIGHTS_FILE,
-        )));
-    };
-
-    // The catalog derives `installState` for a non-downloadable entry from the SceneWorks install
-    // marker in `paths.model` (`model_is_installed`), exactly as it does for an imported model. A
-    // fine-tune has no download to leave one, so write it here — without it the entry lands with
-    // `installState: "missing"` and `modelInstallComplete` drops it from every picker, i.e. the
-    // model would be registered and still not selectable.
-    tokio::fs::write(
-        output_dir.join(".sceneworks-download-complete.json"),
-        serde_json::to_vec_pretty(&json!({
-            "modelId": model_id,
-            "provider": "training",
-            "jobId": job.id,
-            "completedAt": now_rfc3339(),
-        }))
-        .map_err(|error| ApiError::internal(error.to_string()))?,
-    )
-    .await
-    .map_err(|error| {
-        ApiError::internal(format!(
-            "Could not mark the fine-tuned checkpoint at {} as installed: {error}",
-            output_dir.display()
-        ))
-    })?;
-
-    let model_type = manifest_entry
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("image")
-        .to_owned();
-    let family = manifest_entry
-        .get("family")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-
-    let mut entry = manifest_entry;
-    entry.insert("id".to_owned(), Value::String(model_id.clone()));
-    entry.insert(
-        "source".to_owned(),
-        json!({ "provider": "training", "path": format!("models/finetunes/{model_id}") }),
-    );
-    entry.insert(
-        "files".to_owned(),
-        Value::Array(files.into_iter().map(Value::String).collect()),
-    );
-    entry.insert(
-        "paths".to_owned(),
-        json!({ "model": output_dir.display().to_string() }),
-    );
-    entry.insert(
-        "importSourceShape".to_owned(),
-        Value::String("transformer_directory".to_owned()),
-    );
-    entry.insert("updatedAt".to_owned(), Value::String(now_rfc3339()));
-    sceneworks_core::lora_family::apply_model_manifest_defaults(
-        &mut entry,
-        &model_type,
-        family.as_deref(),
-    );
-    // sc-15328 — a fine-tuned checkpoint must not ADVERTISE adapters it cannot render.
-    //
-    // `apply_model_manifest_defaults` synthesizes `loraCompatibility.families = [family]` from the
-    // family token alone, which is right for an imported sibling of a builtin but wrong here: the
-    // fine-tuned lane refuses adapters on every backend (`mlx_gen_mage::load_finetuned`, and the
-    // `!has_loras` term in `imported_image_request_family_eligible`). Left advertised, the API
-    // accepted the job and NO worker could claim it — it queued forever with no error.
-    //
-    // 🔴 This removal does NOT by itself produce the rejection sc-15328 claimed for it, and for two
-    // years it did not: `families_from_value_chain` (lib.rs) falls back to the top-level `family`
-    // key — which this entry still carries, and must, for routing — so `model_lora_families` kept
-    // returning `["mage-flow"]`, the "has no declared LoRA families" branch was never taken, and the
-    // lane went on hanging. Removing the key here is kept only so the STORED entry carries no false
-    // promise; the enforcement is `models::apply_imported_lora_advertisement`, which withdraws the
-    // advertisement on the catalog projection every read goes through (an explicit EMPTY families
-    // array, which is non-null and so actually defeats that fallback).
-    //
-    // Whether a fine-tune SHOULD accept adapters is a separate product question (sc-15334) — this
-    // only guarantees that what is advertised is what can actually run.
-    entry.remove("loraCompatibility");
-
-    let upsert_id = model_id.clone();
-    mutate_manifest_entries(state, &manifest_path, "models", move |entries| {
-        // Replace any prior entry with this id (a re-run of the same job) so provenance refreshes
-        // without duplicating, preserving the original createdAt — the LoRA registrar's contract.
-        let created_at = entries
-            .iter()
-            .find(|item| item.get("id").and_then(Value::as_str) == Some(upsert_id.as_str()))
-            .and_then(|item| item.get("createdAt").cloned());
-        let mut entries = entries
-            .into_iter()
-            .filter(|item| item.get("id").and_then(Value::as_str) != Some(upsert_id.as_str()))
-            .collect::<Vec<_>>();
-        let mut entry = entry;
-        if let Some(created_at) = created_at {
-            entry.insert("createdAt".to_owned(), created_at);
-        }
-        entries.push(Value::Object(entry));
-        Ok((entries, ()))
-    })
-    .await?;
-    Ok(Some((model_id, manifest_path)))
+    Ok(None)
 }
 
 /// The control-overlay analog of [`register_completed_training_lora`] (sc-10165, epic 10159 B4). A
@@ -3183,6 +5250,89 @@ pub(crate) async fn register_trained_control_overlay(
 }
 
 #[cfg(test)]
+mod imported_policy_replay_tests {
+    use super::replay_selection_uses_moss;
+    use serde_json::json;
+
+    #[test]
+    fn replay_policy_follows_the_selected_checkpoint_and_its_compatible_base() {
+        let entry = json!({"id":"serenity","family":"moss-image","baseModel":"moss_image_base"});
+        assert!(replay_selection_uses_moss("serenity", entry.as_object()));
+        // A saved carrier cannot lend the old model's policy to a switched selection.
+        assert!(!replay_selection_uses_moss("different", entry.as_object()));
+        let incompatible = json!({"id":"serenity","family":"krea_2","baseModel":"moss_image_base","policyModel":"moss_image_base"});
+        assert!(!replay_selection_uses_moss(
+            "serenity",
+            incompatible.as_object()
+        ));
+        assert!(replay_selection_uses_moss("moss_image_sft", None));
+    }
+}
+
+#[cfg(test)]
+mod portable_replay_tests {
+    use super::*;
+    use sceneworks_core::model_artifacts::portable_binding::{
+        canonical_authored_options_sha256, PortableArtifactFile, PortableArtifactMember,
+        PortableJobBinding, PortableModelBinding, PortableRouteBinding, PortableSourceIdentity,
+    };
+    use sceneworks_core::model_artifacts::{ArtifactIdentity, ArtifactMemberRole};
+    use std::collections::BTreeMap;
+
+    fn binding(backends: &[(&str, &str)], digest: &str) -> Value {
+        let authored = json!({"model":"fixture"});
+        let authored_hash = canonical_authored_options_sha256(&authored).unwrap();
+        let routes = backends
+            .iter()
+            .map(|(backend, platform)| {
+                let model = PortableModelBinding::new(
+                    "modelManifestEntry",
+                    "fixture",
+                    *backend,
+                    "default",
+                    None,
+                    &authored_hash,
+                    vec![PortableArtifactMember {
+                        role: ArtifactMemberRole::Primary,
+                        component_id: None,
+                        source: PortableSourceIdentity::Revision {
+                            identity: ArtifactIdentity::pinned(
+                                "fixture/model",
+                                "1".repeat(40),
+                                "default",
+                            )
+                            .unwrap(),
+                        },
+                        tier: None,
+                        files: vec![PortableArtifactFile {
+                            relative_path: "weights.safetensors".into(),
+                            size_bytes: 1,
+                            sha256: format!("sha256:{digest}"),
+                        }],
+                    }],
+                )
+                .unwrap();
+                let route = PortableRouteBinding::new(*backend, *platform, vec![model]).unwrap();
+                (route.key(), route)
+            })
+            .collect::<BTreeMap<_, _>>();
+        serde_json::to_value(PortableJobBinding::new(authored, routes).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn duplicate_can_narrow_only_to_an_original_frozen_route() {
+        let frozen = binding(&[("mlx", "macos"), ("candle", "linux")], &"a".repeat(64));
+        let narrow = binding(&[("mlx", "macos")], &"a".repeat(64));
+        let new_route = binding(&[("candle", "windows")], &"a".repeat(64));
+        let changed_bytes = binding(&[("mlx", "macos")], &"b".repeat(64));
+        assert!(portable_replay_matches_frozen(&frozen, &narrow, true).unwrap());
+        assert!(!portable_replay_matches_frozen(&frozen, &narrow, false).unwrap());
+        assert!(!portable_replay_matches_frozen(&frozen, &new_route, true).unwrap());
+        assert!(!portable_replay_matches_frozen(&frozen, &changed_bytes, true).unwrap());
+    }
+}
+
+#[cfg(test)]
 mod image_manifest_projection_tests {
     use super::*;
 
@@ -3231,6 +5381,1507 @@ mod image_manifest_projection_tests {
                 "ui": { "description": "preserved metadata" }
             }),
             "projection must remove only required:soft/controlnet_openpose and preserve every other Value exactly"
+        );
+    }
+}
+
+/// Compute the catalog-only submit-time minimum memory warning against the target host's
+/// capacity (`SW-7417` / `MMA-1` / `E4`, `D8`).
+///
+/// Called strictly BEFORE `capture_portable_model_binding` with zero model-file reads. Never
+/// refuses a submission: returns `Some(MemoryWarning)` when the computed minimum exceeds the
+/// host's usable capacity (total minus reserve), or `None` when it fits, when no minimum is
+/// available, or when no compatible worker capacity is known.
+pub(crate) async fn evaluate_submit_memory_warning(
+    state: &AppState,
+    job_type: &JobType,
+    payload: &JsonObject,
+    requested_gpu: &str,
+) -> Result<Option<sceneworks_core::admission::MemoryWarning>, ApiError> {
+    let backend = crate::generation::enqueue_backend(state);
+    let visible_devices =
+        if matches!(job_type, JobType::LoraTrain | JobType::ControlTraining) && backend != "mlx" {
+            let workers = store_call(state.clone(), |store, _timeout| store.list_workers()).await?;
+            sceneworks_core::training::iris::curricula::max_worker_devices(
+                workers
+                    .iter()
+                    .filter(|worker| {
+                        !matches!(worker.status, WorkerStatus::Offline)
+                            && sceneworks_core::jobs_store::worker_matches_requested_gpu(
+                                worker,
+                                requested_gpu,
+                            )
+                    })
+                    .map(|worker| worker.gpu_id.as_str()),
+            )
+        } else {
+            1
+        };
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    let registry = sceneworks_core::admission::MinimumRegistry::default_providers();
+    let ctx =
+        sceneworks_core::admission::MinimumLookupContext::new(job_type, payload, backend, store)
+            .with_visible_devices(visible_devices);
+    let sceneworks_core::admission::MinimumResolution::Resolved(minimum) = registry.compute(&ctx)
+    else {
+        return Ok(None);
+    };
+    let capacity =
+        resolve_submit_host_capacity_for_domain(state, backend, minimum.domain, requested_gpu)
+            .await?;
+    Ok(
+        sceneworks_core::admission::evaluate_submit_capacity_with_minimum(minimum, capacity)
+            .into_warning(),
+    )
+}
+
+/// Pure submit-time minimum-vs-capacity check shared by production API endpoints and tests.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn evaluate_submit_memory_warning_with_capacity(
+    job_type: &JobType,
+    payload: &JsonObject,
+    backend: &str,
+    capacity: Option<sceneworks_core::admission::HostCapacity>,
+) -> Option<sceneworks_core::admission::MemoryWarning> {
+    let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+    evaluate_submit_memory_warning_with_store_and_capacity(
+        job_type, payload, backend, 1, store, capacity,
+    )
+}
+
+/// Pure submit-time minimum-vs-capacity check with injectable anchor store and visible device
+/// count (`SW-7422` / `MMA-6`, `E4`).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn evaluate_submit_memory_warning_with_store_and_capacity(
+    job_type: &JobType,
+    payload: &JsonObject,
+    backend: &str,
+    visible_devices: u64,
+    store: Option<&sceneworks_core::memory_anchor::MemoryAnchorStore>,
+    capacity: Option<sceneworks_core::admission::HostCapacity>,
+) -> Option<sceneworks_core::admission::MemoryWarning> {
+    let registry = sceneworks_core::admission::MinimumRegistry::default_providers();
+    let ctx =
+        sceneworks_core::admission::MinimumLookupContext::new(job_type, payload, backend, store)
+            .with_visible_devices(visible_devices);
+    sceneworks_core::admission::evaluate_submit_capacity_minimum(&ctx, &registry, capacity)
+        .into_warning()
+}
+
+/// Build a Candle [`HostCapacity`] with SW-F352's dedicated-VRAM allocator slack
+/// (`DEDICATED_VRAM_ALLOCATOR_SLACK_GB`, 2.0 GiB). Lanes whose minimums already include reserve
+/// (such as Iris Candle floors) override this via [`MinimumReserveRule::IncludedInMinimum`].
+fn candle_submit_host_capacity(total_bytes: u64) -> sceneworks_core::admission::HostCapacity {
+    sceneworks_core::admission::HostCapacity::new(
+        sceneworks_core::admission::BudgetDomain::DeviceVram,
+        total_bytes,
+        sceneworks_core::host_capacity::candle_vram_reserve_bytes(),
+    )
+}
+
+/// Resolve host capacity for the specific [`BudgetDomain`] required by the computed minimum
+/// (`SW-7423`, `D9 a`, `E4`): host-memory jobs (`ModelConvert`, off-Mac transcription) compare
+/// against local host RAM capacity rather than GPU VRAM.
+async fn resolve_submit_host_capacity_for_domain(
+    state: &AppState,
+    backend: &str,
+    domain: sceneworks_core::admission::BudgetDomain,
+    requested_gpu: &str,
+) -> Result<Option<sceneworks_core::admission::HostCapacity>, ApiError> {
+    if domain == sceneworks_core::admission::BudgetDomain::HostRam {
+        return Ok(sceneworks_core::host_capacity::probe_local_host_ram_total_capacity().ok());
+    }
+    resolve_submit_host_capacity(state, backend, requested_gpu).await
+}
+
+/// Resolve the target machine's usable memory capacity for submit-time admission (`E4`).
+///
+/// - On a co-located MLX host (macOS): reads local unified memory (honouring
+///   `SCENEWORKS_MLX_MEMORY_CAP_GB`) less the SW-F352 unified reserve when `requested_gpu` matches
+///   `"auto"` or `"mlx"`.
+/// - Otherwise (remote worker or Candle host): uses `SCENEWORKS_CUDA_VRAM_CAP_GB` when set, else
+///   the largest `utilization.memory_total_mb` reported by compatible registered workers eligible
+///   for `requested_gpu` (sharing `jobs_store::worker_matches_requested_gpu`), with SW-F352's
+///   2.0 GiB dedicated-VRAM allocator slack, or `None` when none is known.
+async fn resolve_submit_host_capacity(
+    state: &AppState,
+    backend: &str,
+    requested_gpu: &str,
+) -> Result<Option<sceneworks_core::admission::HostCapacity>, ApiError> {
+    use sceneworks_core::admission::{BudgetDomain, HostCapacity};
+
+    const BYTES_PER_MIB: u64 = 1024 * 1024;
+    if backend == "mlx" {
+        if requested_gpu == "auto" || requested_gpu.eq_ignore_ascii_case("mlx") {
+            if let Ok(capacity) = sceneworks_core::host_capacity::probe_mlx_total_unified_capacity()
+            {
+                return Ok(Some(capacity));
+            }
+        }
+        let workers = store_call(state.clone(), |store, _timeout| store.list_workers()).await?;
+        let max_mb = workers
+            .iter()
+            .filter(|worker| {
+                worker.gpu_id == "mlx"
+                    && sceneworks_core::jobs_store::worker_matches_requested_gpu(
+                        worker,
+                        requested_gpu,
+                    )
+            })
+            .filter_map(|worker| worker.utilization.as_ref()?.memory_total_mb)
+            .max();
+        return Ok(max_mb.map(|mb| {
+            let total_bytes = mb.saturating_mul(BYTES_PER_MIB);
+            let total_gib = (mb as f64) / 1024.0;
+            let reserve_bytes =
+                sceneworks_core::host_capacity::mlx_unified_reserve_bytes(total_gib);
+            HostCapacity::new(BudgetDomain::UnifiedMemory, total_bytes, reserve_bytes)
+        }));
+    }
+
+    if let Some(cap_gb) = sceneworks_core::host_capacity::cuda_vram_cap_gb() {
+        let total_bytes = sceneworks_core::host_capacity::gib_to_bytes_rounded(cap_gb);
+        return Ok(Some(candle_submit_host_capacity(total_bytes)));
+    }
+    let workers = store_call(state.clone(), |store, _timeout| store.list_workers()).await?;
+    let max_mb = workers
+        .iter()
+        .filter(|worker| {
+            worker.gpu_id != "mlx"
+                && worker.gpu_id != "cpu"
+                && sceneworks_core::jobs_store::worker_matches_requested_gpu(worker, requested_gpu)
+        })
+        .filter_map(|worker| worker.utilization.as_ref()?.memory_total_mb)
+        .max();
+    Ok(max_mb.map(|mb| candle_submit_host_capacity(mb.saturating_mul(BYTES_PER_MIB))))
+}
+
+#[cfg(test)]
+mod submit_minimum_warning_tests {
+    use super::*;
+    use sceneworks_core::admission::{
+        BudgetDomain, EvidenceBasis, HostCapacity, MemoryWarningPhase,
+    };
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    /// Drive the exact API submit order: minimum capacity check -> binding capture -> atomic job
+    /// store insert, with an injected binding-capture hook so tests prove the warning is computed
+    /// strictly before `capture_portable_model_binding` and persisted atomically with zero model
+    /// files on disk.
+    fn submit_with_order_hooks<FBinding>(
+        store: &JobsStore,
+        job_type: JobType,
+        payload: JsonObject,
+        backend: &str,
+        capacity: Option<HostCapacity>,
+        mut capture_binding: FBinding,
+    ) -> Result<(JobSnapshot, Vec<&'static str>), String>
+    where
+        FBinding: FnMut(Option<&sceneworks_core::admission::MemoryWarning>) -> Result<(), String>,
+    {
+        let mut order = Vec::new();
+        let warning =
+            evaluate_submit_memory_warning_with_capacity(&job_type, &payload, backend, capacity);
+        order.push("minimum_check");
+        capture_binding(warning.as_ref())?;
+        order.push("binding_capture");
+        let job = store
+            .create_job(CreateJob {
+                job_type,
+                project_id: Some("proj-1".to_owned()),
+                project_name: Some("Project".to_owned()),
+                payload,
+                requested_gpu: "auto".to_owned(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: warning,
+            })
+            .map_err(|e| e.to_string())?;
+        order.push("job_created");
+        Ok((job, order))
+    }
+
+    #[test]
+    fn ac3_colocated_submit_exceeding_capacity_is_accepted_with_warning_before_binding_capture() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = JobsStore::new(dir.path().join("jobs.db"));
+        store.initialize().expect("initialize store");
+        let payload = json!({
+            "model": "minimax_h3_image",
+            "width": 1024,
+            "height": 1024,
+            "count": 1,
+            "variant": "q4"
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        // Co-located host with 1 GiB usable capacity (below minimax_h3_image MLX q4 minimum ~2.02 GB).
+        let small_capacity = Some(HostCapacity::new(BudgetDomain::UnifiedMemory, GIB, 0));
+        let mut binding_saw_warning = false;
+        let (job, order) = submit_with_order_hooks(
+            &store,
+            JobType::ImageGenerate,
+            payload.clone(),
+            "mlx",
+            small_capacity,
+            |computed_warning| {
+                // Binding capture runs ONLY AFTER the minimum check already produced the warning.
+                binding_saw_warning = computed_warning.is_some();
+                Ok(())
+            },
+        )
+        .expect("below-capacity submit must be accepted (D8)");
+
+        assert_eq!(
+            order,
+            vec!["minimum_check", "binding_capture", "job_created"]
+        );
+        assert!(
+            binding_saw_warning,
+            "minimum warning must be computed before capture_portable_model_binding runs"
+        );
+        let warning = job
+            .memory_warning
+            .as_ref()
+            .expect("submit result job must carry memoryWarning");
+        assert_eq!(warning.phase, MemoryWarningPhase::Submit);
+        assert_eq!(warning.basis, EvidenceBasis::Measured);
+        assert_eq!(warning.budget_bytes, GIB);
+        assert!(warning.minimum_bytes > GIB);
+        assert!(warning.message.contains("run out of memory"));
+        // Verify persisted outside `payload` in SQLite.
+        let reloaded = store.get_job(&job.id).expect("reload job");
+        assert_eq!(reloaded.memory_warning, job.memory_warning);
+        assert!(!reloaded.payload.contains_key("memoryWarning"));
+
+        // Negative control: when capacity covers the minimum, no warning is attached.
+        let large_capacity = Some(HostCapacity::new(
+            BudgetDomain::UnifiedMemory,
+            64 * GIB,
+            8 * GIB,
+        ));
+        let (fitting_job, _) = submit_with_order_hooks(
+            &store,
+            JobType::ImageGenerate,
+            payload.clone(),
+            "mlx",
+            large_capacity,
+            |computed_warning| {
+                assert!(computed_warning.is_none());
+                Ok(())
+            },
+        )
+        .expect("fitting submit succeeds");
+        assert!(fitting_job.memory_warning.is_none());
+
+        // Proves binding capture is never required for the minimum check itself: even if binding
+        // capture fails (e.g., stub fails when called), the minimum warning is already computed.
+        let mut computed_before_stub_failed = None;
+        let err = submit_with_order_hooks(
+            &store,
+            JobType::ImageGenerate,
+            payload,
+            "mlx",
+            small_capacity,
+            |computed_warning| {
+                computed_before_stub_failed = computed_warning.cloned();
+                Err("binding capture stub failed".to_owned())
+            },
+        )
+        .expect_err("binding stub error propagates");
+        assert_eq!(err, "binding capture stub failed");
+        assert!(
+            computed_before_stub_failed.is_some(),
+            "minimum warning must already be computed before binding capture is entered"
+        );
+    }
+
+    #[test]
+    fn e5_worker_progress_update_replaces_submit_warning_with_claim_warning_outside_payload() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = JobsStore::new(dir.path().join("jobs.db"));
+        store.initialize().expect("initialize store");
+        let payload = json!({
+            "model": "minimax_h3_image",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4"
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let submit_warning = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &payload,
+            "mlx",
+            Some(HostCapacity::new(BudgetDomain::UnifiedMemory, GIB, 0)),
+        )
+        .expect("submit warning");
+        let job = store
+            .create_job(CreateJob {
+                job_type: JobType::Placeholder,
+                project_id: Some("proj-1".to_owned()),
+                project_name: Some("Project".to_owned()),
+                payload: payload.clone(),
+                requested_gpu: "auto".to_owned(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: Some(submit_warning.clone()),
+            })
+            .expect("create job atomically with submit warning");
+        assert_eq!(
+            job.memory_warning.as_ref().map(|w| w.phase),
+            Some(MemoryWarningPhase::Submit)
+        );
+        store
+            .register_worker(sceneworks_core::jobs_store::RegisterWorker {
+                worker_id: "worker-1".to_owned(),
+                gpu_id: "mlx".to_owned(),
+                gpu_name: Some("Apple Silicon".to_owned()),
+                capabilities: vec![sceneworks_core::contracts::WorkerCapability::Placeholder],
+                loaded_models: Vec::new(),
+                utilization: None,
+            })
+            .expect("register worker");
+        let claimed = store
+            .claim_next_job("worker-1")
+            .expect("claim job")
+            .expect("claimed job");
+        assert_eq!(claimed.id, job.id);
+        assert_eq!(
+            claimed.memory_warning.as_ref().map(|w| w.phase),
+            Some(MemoryWarningPhase::Submit)
+        );
+
+        let active_attempt = store
+            .active_attempt_claim(&job.id, "worker-1")
+            .expect("load active attempt")
+            .expect("active attempt");
+        let attempt = sceneworks_core::jobs_store::AttemptProgressBinding {
+            attempt_id: Some(&active_attempt.attempt_id),
+            attempt_token: Some(&active_attempt.attempt_token),
+            finalization_key: None,
+        };
+        let claim_warning = sceneworks_core::admission::MemoryWarning::below_minimum(
+            Some("minimax_h3_image".to_owned()),
+            Some("q4".to_owned()),
+            Some("mlx".to_owned()),
+            BudgetDomain::UnifiedMemory,
+            submit_warning.minimum_bytes,
+            EvidenceBasis::Measured,
+            512 * 1024 * 1024,
+            MemoryWarningPhase::Claim,
+        );
+        let outcome = store
+            .update_job_progress_for_attempt_with_memory_warning(
+                &job.id,
+                ProgressUpdate {
+                    status: JobStatus::Running,
+                    stage: sceneworks_core::contracts::ProgressStage::Preparing,
+                    progress: 0.05,
+                    message: "Checking memory requirements".to_owned(),
+                    error: None,
+                    result: None,
+                    eta_seconds: None,
+                    peak_gpu_memory_pct: None,
+                    peak_gpu_load_pct: None,
+                    backend: Some("mlx".to_owned()),
+                    worker_id: Some("worker-1".to_owned()),
+                },
+                Some(&attempt),
+                None,
+                None,
+                Some(&claim_warning),
+            )
+            .expect("update progress with claim warning");
+        assert!(outcome.applied);
+        let reloaded = store.get_job(&job.id).expect("reload job");
+        assert_eq!(reloaded.memory_warning.as_ref(), Some(&claim_warning));
+        assert!(!reloaded.payload.contains_key("memoryWarning"));
+
+        // Subsequent progress reports without a new warning must preserve the recorded claim warning.
+        let followup = store
+            .update_job_progress_for_attempt_with_memory_warning(
+                &job.id,
+                ProgressUpdate {
+                    status: JobStatus::Running,
+                    stage: sceneworks_core::contracts::ProgressStage::Generating,
+                    progress: 0.5,
+                    message: "Denoising".to_owned(),
+                    error: None,
+                    result: None,
+                    eta_seconds: None,
+                    peak_gpu_memory_pct: None,
+                    peak_gpu_load_pct: None,
+                    backend: Some("mlx".to_owned()),
+                    worker_id: Some("worker-1".to_owned()),
+                },
+                Some(&attempt),
+                None,
+                None,
+                None,
+            )
+            .expect("followup progress");
+        assert!(followup.applied);
+        let after_followup = store.get_job(&job.id).expect("reload job after followup");
+        assert_eq!(after_followup.memory_warning.as_ref(), Some(&claim_warning));
+        assert!(!after_followup.payload.contains_key("memoryWarning"));
+    }
+
+    #[test]
+    fn candle_4gib_card_minimax_h3_bf16_emits_submit_warning_with_2gib_reserve() {
+        let payload = json!({
+            "model": "minimax_h3_image",
+            "width": 1024,
+            "height": 1024,
+            "count": 1,
+            "variant": "bf16"
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let capacity = candle_submit_host_capacity(4 * GIB);
+        assert_eq!(capacity.reserve_bytes, 2 * GIB);
+        let warning = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &payload,
+            "candle",
+            Some(capacity),
+        )
+        .expect("4 GiB Candle card with 2 GiB reserve must emit submit warning for minimax_h3_image bf16");
+        assert_eq!(warning.phase, MemoryWarningPhase::Submit);
+        assert_eq!(warning.backend.as_deref(), Some("candle"));
+        assert_eq!(warning.budget_bytes, 2 * GIB);
+        assert!(warning.minimum_bytes > 2 * GIB && warning.minimum_bytes < 4 * GIB);
+
+        // Iris Candle adapter@256px (floor 24 GiB, reserve already folded into floor) on a 24 GiB
+        // card with the same 2 GiB default Candle capacity reserve must NOT falsely warn.
+        let iris_payload = json!({
+            "dryRun": false,
+            "plan": {
+                "target": {
+                    "kernel": sceneworks_core::training::iris::IRIS_TRAINING_KERNEL,
+                    "baseModel": "iris_3b"
+                },
+                "config": {
+                    "rank": 16,
+                    "alpha": 16,
+                    "learningRate": 0.0001,
+                    "steps": 100,
+                    "batchSize": 1,
+                    "gradientAccumulation": 1,
+                    "resolution": 256,
+                    "saveEvery": 50,
+                    "seed": 42,
+                    "optimizer": "adamw",
+                    "advanced": { "networkType": "lora" }
+                }
+            }
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        assert!(
+            evaluate_submit_memory_warning_with_capacity(
+                &JobType::LoraTrain,
+                &iris_payload,
+                "candle",
+                Some(candle_submit_host_capacity(24 * GIB)),
+            )
+            .is_none(),
+            "Iris Candle floor already includes 2 GiB slack and must not double-subtract"
+        );
+    }
+
+    #[test]
+    fn llm_vlm_submit_capacity_warns_below_minimum_and_never_refuses() {
+        use sceneworks_core::dataset_batch_describe::QWEN38_27B_DESCRIBER_REPO;
+
+        let rewrite_payload = json!({
+            "task": "rewrite",
+            "model": QWEN38_27B_DESCRIBER_REPO,
+            "variant": "q4",
+            "prompt": "dramatic alpine storm",
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        // Qwen3.8-27B q4 on MLX has a 27 GiB catalog floor (reserve folded into floor).
+        let warn = evaluate_submit_memory_warning_with_capacity(
+            &JobType::PromptRefine,
+            &rewrite_payload,
+            "mlx",
+            Some(HostCapacity::new(
+                BudgetDomain::UnifiedMemory,
+                27 * GIB - 1,
+                2 * GIB,
+            )),
+        )
+        .expect("Rewrite below minimum capacity must emit submit warning");
+        assert_eq!(warn.phase, MemoryWarningPhase::Submit);
+        assert_eq!(warn.minimum_bytes, 27 * GIB);
+        assert_eq!(warn.basis, EvidenceBasis::Floor);
+
+        assert!(
+            evaluate_submit_memory_warning_with_capacity(
+                &JobType::PromptRefine,
+                &rewrite_payload,
+                "mlx",
+                Some(HostCapacity::new(
+                    BudgetDomain::UnifiedMemory,
+                    27 * GIB,
+                    2 * GIB,
+                )),
+            )
+            .is_none(),
+            "Rewrite at capacity == minimum must not warn"
+        );
+
+        // DatasetBatchDescribe (Qwen3.8-27B q4 MLX: 27 GiB catalog floor).
+        let describe_payload = json!({
+            "model": QWEN38_27B_DESCRIBER_REPO,
+            "variant": "q4",
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let describe_warn = evaluate_submit_memory_warning_with_capacity(
+            &JobType::DatasetBatchDescribe,
+            &describe_payload,
+            "mlx",
+            Some(HostCapacity::new(
+                BudgetDomain::UnifiedMemory,
+                27 * GIB - 1,
+                2 * GIB,
+            )),
+        )
+        .expect("DatasetBatchDescribe below minimum capacity must emit submit warning");
+        assert_eq!(describe_warn.phase, MemoryWarningPhase::Submit);
+        assert_eq!(describe_warn.minimum_bytes, 27 * GIB);
+        assert_eq!(describe_warn.basis, EvidenceBasis::Floor);
+        assert!(
+            evaluate_submit_memory_warning_with_capacity(
+                &JobType::DatasetBatchDescribe,
+                &describe_payload,
+                "mlx",
+                Some(HostCapacity::new(
+                    BudgetDomain::UnifiedMemory,
+                    27 * GIB,
+                    2 * GIB,
+                )),
+            )
+            .is_none(),
+            "DatasetBatchDescribe at capacity == minimum must not warn"
+        );
+
+        // TrainingCaption (SenseNova-Loop-9B q4: 20 GiB MLX / 10 GiB Candle catalog floor).
+        let loop_caption_payload = json!({
+            "captioner": sceneworks_core::loop_utility::CAPTIONER,
+            "modelNameOrPath": sceneworks_core::loop_utility::MODEL_REPO,
+            "variant": "q4",
+            "mode": "default",
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let caption_warn = evaluate_submit_memory_warning_with_capacity(
+            &JobType::TrainingCaption,
+            &loop_caption_payload,
+            "mlx",
+            Some(HostCapacity::new(
+                BudgetDomain::UnifiedMemory,
+                20 * GIB - 1,
+                2 * GIB,
+            )),
+        )
+        .expect("TrainingCaption below minimum capacity must emit submit warning");
+        assert_eq!(caption_warn.phase, MemoryWarningPhase::Submit);
+        assert_eq!(caption_warn.minimum_bytes, 20 * GIB);
+        assert_eq!(caption_warn.basis, EvidenceBasis::Floor);
+        assert!(
+            evaluate_submit_memory_warning_with_capacity(
+                &JobType::TrainingCaption,
+                &loop_caption_payload,
+                "mlx",
+                Some(HostCapacity::new(
+                    BudgetDomain::UnifiedMemory,
+                    20 * GIB,
+                    2 * GIB,
+                )),
+            )
+            .is_none(),
+            "TrainingCaption at capacity == minimum must not warn"
+        );
+    }
+
+    #[test]
+    fn sw7423_submit_warnings_cover_audio_refmod_sam3_dataset_upscale_and_model_convert_host_ram() {
+        let registry = sceneworks_core::admission::MinimumRegistry::default_providers();
+        let store = sceneworks_core::memory_anchor::packaged_memory_anchors();
+
+        let cases: Vec<(JobType, serde_json::Value, &str, BudgetDomain)> = vec![
+            (
+                JobType::AudioGenerate,
+                json!({
+                    "model": "yue_en_cot",
+                    "quantTier": "q4",
+                    "segments": 2,
+                    "maxNewTokensPerSegment": 3000,
+                    "prompt": "pop",
+                    "lyrics": "[verse]\na\n[chorus]\nb"
+                }),
+                "candle",
+                BudgetDomain::DeviceVram,
+            ),
+            (
+                JobType::AudioGenerate,
+                json!({
+                    "model": "yue2",
+                    "yue2": {
+                        "kind": "create",
+                        "tier": "q4",
+                        "planning": "off",
+                        "cfgScale": 1.0,
+                        "lyrics": "[verse]\nhello",
+                        "semanticSampling": { "maxTokens": 4000 }
+                    }
+                }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+            ),
+            (
+                JobType::AudioGenerate,
+                json!({
+                    "model": "yue2",
+                    "yue2": {
+                        "kind": "transcribe",
+                        "sourceAudioAssetId": "rec-1",
+                        "transcription": { "maxSeconds": 120.0 }
+                    }
+                }),
+                "candle",
+                BudgetDomain::HostRam,
+            ),
+            (
+                JobType::RefModCreate,
+                json!({ "projectId": "p1", "refModId": "rm-1" }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+            ),
+            (
+                JobType::ImageSegment,
+                json!({ "sourceAssetId": "a1", "box": [0, 0, 100, 100] }),
+                "candle",
+                BudgetDomain::DeviceVram,
+            ),
+            (
+                JobType::DatasetUpscale,
+                json!({ "datasetId": "ds1", "factor": 4 }),
+                "mlx",
+                BudgetDomain::UnifiedMemory,
+            ),
+            (
+                JobType::ModelConvert,
+                json!({
+                    "modelId": "ltx_2_3_eros",
+                    "converter": "ltx_video",
+                    "quantizeBits": 4
+                }),
+                "mlx",
+                BudgetDomain::HostRam,
+            ),
+        ];
+
+        for (job_type, payload, backend, domain) in cases {
+            let payload_obj = payload.as_object().cloned().unwrap();
+            let min = registry
+                .compute(&sceneworks_core::admission::MinimumLookupContext::new(
+                    &job_type,
+                    &payload_obj,
+                    backend,
+                    store,
+                ))
+                .resolved()
+                .expect("resolved minimum")
+                .clone();
+            assert_eq!(min.domain, domain);
+
+            // At exact minimum -> no warning.
+            let fits_cap = HostCapacity::new(domain, min.minimum_bytes, 0);
+            assert!(
+                evaluate_submit_memory_warning_with_capacity(
+                    &job_type,
+                    &payload_obj,
+                    backend,
+                    Some(fits_cap),
+                )
+                .is_none(),
+                "{job_type:?} ({backend}) must not warn at capacity == minimum"
+            );
+
+            // 1 byte below minimum -> Submit warning, never refusal.
+            let small_cap = HostCapacity::new(domain, min.minimum_bytes - 1, 0);
+            let warn = evaluate_submit_memory_warning_with_capacity(
+                &job_type,
+                &payload_obj,
+                backend,
+                Some(small_cap),
+            )
+            .expect("must emit submit warning 1 byte below minimum");
+            assert_eq!(warn.phase, MemoryWarningPhase::Submit);
+            assert_eq!(warn.minimum_bytes, min.minimum_bytes);
+            assert_eq!(warn.budget_bytes, min.minimum_bytes - 1);
+        }
+    }
+
+    #[test]
+    fn atomic_insert_visible_on_immediate_claim_and_idempotent_retry_preserves_worker_warning() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = JobsStore::new(dir.path().join("jobs.db"));
+        store.initialize().expect("initialize store");
+        let payload = json!({
+            "model": "minimax_h3_image",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4"
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let submit_warning = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &payload,
+            "mlx",
+            Some(HostCapacity::new(BudgetDomain::UnifiedMemory, GIB, 0)),
+        )
+        .expect("submit warning");
+
+        // 1. Atomic insert via `create_job_with_portable_binding_once`: immediately visible on
+        //    claim with ZERO follow-up `set_job_memory_warning` call.
+        let job_id = "job_idempotent_memory_warning_test";
+        let created = store
+            .create_job_with_portable_binding_once(
+                CreateJob {
+                    job_type: JobType::Placeholder,
+                    project_id: Some("proj-1".to_owned()),
+                    project_name: Some("Project".to_owned()),
+                    payload: payload.clone(),
+                    requested_gpu: "auto".to_owned(),
+                    source_job_id: None,
+                    duplicate_of_job_id: None,
+                    attempts: 1,
+                    initial_status: None,
+                    memory_warning: Some(submit_warning.clone()),
+                },
+                None,
+                None,
+                None,
+                Some(job_id),
+                false,
+            )
+            .expect("atomic create with submit warning");
+        assert_eq!(created.memory_warning.as_ref(), Some(&submit_warning));
+
+        store
+            .register_worker(sceneworks_core::jobs_store::RegisterWorker {
+                worker_id: "worker-atomic".to_owned(),
+                gpu_id: "mlx".to_owned(),
+                gpu_name: Some("Apple Silicon".to_owned()),
+                capabilities: vec![sceneworks_core::contracts::WorkerCapability::Placeholder],
+                loaded_models: Vec::new(),
+                utilization: None,
+            })
+            .expect("register worker");
+        let claimed = store
+            .claim_next_job("worker-atomic")
+            .expect("claim job")
+            .expect("claimed job");
+        assert_eq!(claimed.id, job_id);
+        assert_eq!(
+            claimed.memory_warning.as_ref(),
+            Some(&submit_warning),
+            "submit warning must be visible immediately on claim in the same transaction"
+        );
+
+        // 2. Worker upgrades warning to Claim (or Run) phase.
+        let active_attempt = store
+            .active_attempt_claim(job_id, "worker-atomic")
+            .expect("load active attempt")
+            .expect("active attempt");
+        let attempt = sceneworks_core::jobs_store::AttemptProgressBinding {
+            attempt_id: Some(&active_attempt.attempt_id),
+            attempt_token: Some(&active_attempt.attempt_token),
+            finalization_key: None,
+        };
+        let worker_claim_warning = sceneworks_core::admission::MemoryWarning::below_minimum(
+            Some("minimax_h3_image".to_owned()),
+            Some("q4".to_owned()),
+            Some("mlx".to_owned()),
+            BudgetDomain::UnifiedMemory,
+            submit_warning.minimum_bytes,
+            EvidenceBasis::Measured,
+            512 * 1024 * 1024,
+            MemoryWarningPhase::Claim,
+        );
+        let outcome = store
+            .update_job_progress_for_attempt_with_memory_warning(
+                job_id,
+                ProgressUpdate {
+                    status: JobStatus::Running,
+                    stage: sceneworks_core::contracts::ProgressStage::Preparing,
+                    progress: 0.05,
+                    message: "Worker pre-guard warning".to_owned(),
+                    error: None,
+                    result: None,
+                    eta_seconds: None,
+                    peak_gpu_memory_pct: None,
+                    peak_gpu_load_pct: None,
+                    backend: Some("mlx".to_owned()),
+                    worker_id: Some("worker-atomic".to_owned()),
+                },
+                Some(&attempt),
+                None,
+                None,
+                Some(&worker_claim_warning),
+            )
+            .expect("worker updates warning to Claim phase");
+        assert!(outcome.applied);
+
+        // 3. Idempotent retry with the same deterministic `job_id` carrying the original Submit
+        //    warning MUST return the existing row WITHOUT clobbering the worker's Claim warning!
+        let retried = store
+            .create_job_with_portable_binding_once(
+                CreateJob {
+                    job_type: JobType::Placeholder,
+                    project_id: Some("proj-1".to_owned()),
+                    project_name: Some("Project".to_owned()),
+                    payload,
+                    requested_gpu: "auto".to_owned(),
+                    source_job_id: None,
+                    duplicate_of_job_id: None,
+                    attempts: 1,
+                    initial_status: None,
+                    memory_warning: Some(submit_warning),
+                },
+                None,
+                None,
+                None,
+                Some(job_id),
+                false,
+            )
+            .expect("idempotent retry succeeds");
+        assert_eq!(
+            retried.memory_warning.as_ref(),
+            Some(&worker_claim_warning),
+            "idempotent retry must NOT clobber worker's Claim warning"
+        );
+        let persisted = store.get_job(job_id).expect("reload job");
+        assert_eq!(
+            persisted.memory_warning.as_ref(),
+            Some(&worker_claim_warning)
+        );
+    }
+
+    #[test]
+    fn ac3_lora_recorded_size_bytes_propagates_and_adds_to_submit_minimum() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lora_file = dir.path().join("adapter.safetensors");
+        // Minimal valid safetensors file with a non-trivial size.
+        let header = b"{}";
+        let mut bytes = Vec::with_capacity(8 + header.len() + 4096);
+        bytes.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(header);
+        bytes.resize(8 + header.len() + 4096, 0u8);
+        std::fs::write(&lora_file, &bytes).expect("write adapter");
+        let expected_size = bytes.len() as u64;
+
+        let normalized = crate::loras::normalize_lora_entry(
+            json!({
+                "id": "qwen_style",
+                "name": "Qwen Style",
+                "family": "qwen-image",
+                "source": { "path": lora_file.display().to_string() },
+            }),
+            "global",
+            dir.path(),
+            dir.path(),
+            dir.path(),
+        )
+        .expect("normalize installed lora");
+        assert_eq!(normalized["sizeBytes"].as_u64(), Some(expected_size));
+
+        // Uninstalled LoRA with no manifest sizeBytes stays unrecorded (unpriced).
+        let missing = crate::loras::normalize_lora_entry(
+            json!({
+                "id": "qwen_missing",
+                "name": "Qwen Missing",
+                "family": "qwen-image",
+                "source": { "provider": "huggingface", "repo": "example/missing" },
+            }),
+            "global",
+            dir.path(),
+            dir.path(),
+            dir.path(),
+        )
+        .expect("normalize missing lora");
+        assert!(missing.get("sizeBytes").is_none());
+
+        // Submit-time minimum check adds the LoRA record's recorded sizeBytes.
+        let lora_size: u64 = 1_073_741_824; // 1 GiB
+        let base_payload: JsonObject = serde_json::from_value(json!({
+            "model": "krea_2_turbo",
+            "width": 1024,
+            "height": 1024,
+            "variant": "q4",
+        }))
+        .unwrap();
+        let mut lora_payload = base_payload.clone();
+        lora_payload.insert(
+            "loras".to_owned(),
+            json!([{ "id": "krea_style", "weight": 1.0, "sizeBytes": lora_size }]),
+        );
+        let cap = sceneworks_core::admission::HostCapacity::new(
+            sceneworks_core::admission::BudgetDomain::DeviceVram,
+            4 * 1_073_741_824,
+            2 * 1_073_741_824,
+        );
+        let base_warn = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &base_payload,
+            "candle",
+            Some(cap),
+        )
+        .expect("base warns on 4 GiB card");
+        let lora_warn = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &lora_payload,
+            "candle",
+            Some(cap),
+        )
+        .expect("lora warns on 4 GiB card");
+        assert_eq!(lora_warn.minimum_bytes, base_warn.minimum_bytes + lora_size);
+    }
+
+    #[test]
+    fn mma6_ac1_and_ac2_training_submit_warnings_for_lora_full_controlnet_and_iris() {
+        let store = sceneworks_core::memory_anchor::load_memory_anchors(
+            &json!({
+                "schemaVersion": 1,
+                "anchors": [],
+                "trainingAnchors": [
+                    {
+                        "id": "train:z_image_turbo:mlx:adapter:opt",
+                        "modelId": "z_image_turbo",
+                        "kernel": "z_image_lora",
+                        "backend": "mlx",
+                        "mode": "adapter",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": true,
+                        "anchorWidth": 512,
+                        "anchorHeight": 512,
+                        "anchorBatchSize": 1,
+                        "anchorRank": 16,
+                        "peakBytes": 18 * GIB,
+                        "activationBytesAtAnchor": 2 * GIB,
+                        "trainableStateBytesPerRank": 32 * 1024 * 1024
+                    },
+                    {
+                        "id": "train:sdxl:mlx:full:opt",
+                        "modelId": "sdxl",
+                        "kernel": "sdxl_lora",
+                        "backend": "mlx",
+                        "mode": "full",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": false,
+                        "anchorWidth": 1024,
+                        "anchorHeight": 1024,
+                        "anchorBatchSize": 1,
+                        "peakBytes": 28 * GIB,
+                        "activationBytesAtAnchor": 4 * GIB
+                    },
+                    {
+                        "id": "train:krea_2_raw:candle:control:opt",
+                        "modelId": "krea_2_raw",
+                        "kernel": "krea_control",
+                        "backend": "candle",
+                        "mode": "control_net",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": true,
+                        "anchorWidth": 1024,
+                        "anchorHeight": 1024,
+                        "anchorBatchSize": 1,
+                        "peakBytes": 30 * GIB,
+                        "activationBytesAtAnchor": 4 * GIB
+                    },
+                    {
+                        "id": "train:iris_3b:candle:full:opt",
+                        "modelId": "iris_3b",
+                        "kernel": "iris_train",
+                        "backend": "candle",
+                        "mode": "full",
+                        "anchorRole": "optimized",
+                        "gradientCheckpointing": false,
+                        "anchorWidth": 512,
+                        "anchorHeight": 512,
+                        "anchorBatchSize": 1,
+                        "peakBytes": 86 * GIB,
+                        "activationBytesAtAnchor": 8 * GIB,
+                        "repaTeacherBytes": 4 * GIB
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .expect("fixture training store parses");
+
+        let mk_payload = |kernel: &str, base: &str, resolution: u32, adv: Value| -> JsonObject {
+            json!({
+                "dryRun": false,
+                "plan": {
+                    "target": { "kernel": kernel, "baseModel": base },
+                    "config": {
+                        "rank": 16,
+                        "alpha": 16,
+                        "learningRate": 0.0001,
+                        "steps": 100,
+                        "batchSize": 1,
+                        "gradientAccumulation": 1,
+                        "resolution": resolution,
+                        "saveEvery": 50,
+                        "seed": 42,
+                        "optimizer": "adamw",
+                        "advanced": adv
+                    }
+                }
+            })
+            .as_object()
+            .cloned()
+            .unwrap()
+        };
+
+        // AC1: Co-located host with 16 GiB usable unified memory warns on BOTH non-Iris LoRA
+        // (18 GiB min) and non-Iris full fine-tune (28 GiB min) before binding capture, and
+        // persists the submit warning atomically on the job without reading any model file.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let jobs_store = JobsStore::new(dir.path().join("jobs.db"));
+        jobs_store.initialize().expect("initialize store");
+        let mlx_16_cap = HostCapacity::new(BudgetDomain::UnifiedMemory, 18 * GIB, 2 * GIB);
+
+        let lora_payload = mk_payload(
+            "z_image_lora",
+            "z_image_turbo",
+            512,
+            json!({ "networkType": "lora" }),
+        );
+        let lora_warn = evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::LoraTrain,
+            &lora_payload,
+            "mlx",
+            1,
+            Some(&store),
+            Some(mlx_16_cap),
+        )
+        .expect("non-Iris LoRA below co-located host capacity must emit submit warning");
+        assert_eq!(lora_warn.phase, MemoryWarningPhase::Submit);
+        assert_eq!(lora_warn.minimum_bytes, 18 * GIB);
+        assert_eq!(lora_warn.budget_bytes, 16 * GIB);
+        assert_eq!(lora_warn.basis, EvidenceBasis::Measured);
+
+        let created_lora = jobs_store
+            .create_job(CreateJob {
+                job_type: JobType::LoraTrain,
+                project_id: None,
+                project_name: None,
+                payload: lora_payload.clone(),
+                requested_gpu: "mlx".to_owned(),
+                source_job_id: None,
+                duplicate_of_job_id: None,
+                attempts: 1,
+                initial_status: None,
+                memory_warning: Some(lora_warn.clone()),
+            })
+            .expect("create LoRA job with submit warning");
+        assert_eq!(created_lora.memory_warning, Some(lora_warn));
+
+        let full_payload = mk_payload("sdxl_lora", "sdxl", 1024, json!({ "networkType": "full" }));
+        let full_warn = evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::LoraTrain,
+            &full_payload,
+            "mlx",
+            1,
+            Some(&store),
+            Some(mlx_16_cap),
+        )
+        .expect("non-Iris full fine-tune below co-located host capacity must emit submit warning");
+        assert_eq!(full_warn.phase, MemoryWarningPhase::Submit);
+        assert_eq!(full_warn.minimum_bytes, 28 * GIB);
+        assert_eq!(full_warn.basis, EvidenceBasis::Measured);
+
+        // Fitting co-located host carries no submit warning.
+        let mlx_64_cap = HostCapacity::new(BudgetDomain::UnifiedMemory, 64 * GIB, 2 * GIB);
+        assert!(evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::LoraTrain,
+            &lora_payload,
+            "mlx",
+            1,
+            Some(&store),
+            Some(mlx_64_cap),
+        )
+        .is_none());
+        assert!(evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::LoraTrain,
+            &full_payload,
+            "mlx",
+            1,
+            Some(&store),
+            Some(mlx_64_cap),
+        )
+        .is_none());
+
+        // ControlNet training below Candle capacity warns at submit.
+        let control_payload = mk_payload("krea_control", "krea_2_raw", 1024, json!({}));
+        let control_warn = evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::ControlTraining,
+            &control_payload,
+            "candle",
+            1,
+            Some(&store),
+            Some(candle_submit_host_capacity(24 * GIB)),
+        )
+        .expect("ControlNet training below Candle capacity must warn at submit");
+        assert_eq!(control_warn.phase, MemoryWarningPhase::Submit);
+        assert_eq!(control_warn.minimum_bytes, 30 * GIB);
+
+        // AC2: Iris training submit warning respects anchor minimum, ranks_per_device, and REPA.
+        // 2 ranks + REPA on 2 visible devices => 1 rank/device => 86 + 4 = 90 GiB anchor minimum.
+        // On an 88 GiB card (86 GiB usable), warns; on a 96 GiB card (94 GiB usable), fits.
+        let iris_repa_2ranks = mk_payload(
+            sceneworks_core::training::iris::IRIS_TRAINING_KERNEL,
+            "iris_3b",
+            512,
+            json!({
+                "networkType": "full",
+                "iris": {
+                    "repa": { "weight": 0.5 },
+                    "dist": { "strategy": "ddp", "world": { "world_size": 2, "share_device": true } }
+                }
+            }),
+        );
+        let iris_warn = evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::LoraTrain,
+            &iris_repa_2ranks,
+            "candle",
+            2,
+            Some(&store),
+            Some(candle_submit_host_capacity(88 * GIB)),
+        )
+        .expect("Iris anchor + REPA exceeding 86 GiB usable capacity must warn at submit");
+        assert_eq!(iris_warn.minimum_bytes, 90 * GIB);
+        assert_eq!(iris_warn.basis, EvidenceBasis::AnchorDerived);
+        assert!(evaluate_submit_memory_warning_with_store_and_capacity(
+            &JobType::LoraTrain,
+            &iris_repa_2ranks,
+            "candle",
+            2,
+            Some(&store),
+            Some(candle_submit_host_capacity(96 * GIB)),
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn mma4_video_submit_warns_below_capacity_before_binding_capture_and_fits_above() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = JobsStore::new(dir.path().join("jobs.db"));
+        store.initialize().expect("initialize store");
+
+        // 1. LTX-2.5 MLX bf16 (measured optimized anchor ~11.73 GB at 1280x704x145).
+        let ltx_payload: JsonObject = serde_json::from_value(json!({
+            "model": "ltx_2_5",
+            "mode": "text_to_video",
+            "width": 1280,
+            "height": 704,
+            "frames": 145,
+            "variant": "bf16",
+            "advanced": { "transformerVariant": "distilled", "vaeDecoder": "conv" }
+        }))
+        .unwrap();
+        let small_mac = Some(HostCapacity::new(BudgetDomain::UnifiedMemory, 8 * GIB, 0));
+        let mut binding_saw_warning = false;
+        let (job, order) = submit_with_order_hooks(
+            &store,
+            JobType::VideoGenerate,
+            ltx_payload.clone(),
+            "mlx",
+            small_mac,
+            |warn| {
+                binding_saw_warning = warn.is_some();
+                Ok(())
+            },
+        )
+        .expect("below-capacity video submit must be accepted with warning (E4 / D8)");
+        assert_eq!(
+            order,
+            vec!["minimum_check", "binding_capture", "job_created"]
+        );
+        assert!(binding_saw_warning);
+        let warning = job
+            .memory_warning
+            .as_ref()
+            .expect("video submit below capacity must carry submit warning");
+        assert_eq!(warning.phase, MemoryWarningPhase::Submit);
+        assert_eq!(warning.basis, EvidenceBasis::Measured);
+
+        let large_mac = Some(HostCapacity::new(
+            BudgetDomain::UnifiedMemory,
+            64 * GIB,
+            8 * GIB,
+        ));
+        let (fitting_job, _) = submit_with_order_hooks(
+            &store,
+            JobType::VideoGenerate,
+            ltx_payload,
+            "mlx",
+            large_mac,
+            |warn| {
+                assert!(warn.is_none());
+                Ok(())
+            },
+        )
+        .expect("fitting video submit succeeds");
+        assert!(fitting_job.memory_warning.is_none());
+
+        // 2. SVD Candle on 16 GiB card warns at submit (never refuses at API, E4 / D8) and fits on 24 GiB.
+        let svd_payload: JsonObject = serde_json::from_value(json!({
+            "model": "svd",
+            "mode": "image_to_video",
+            "width": 1024,
+            "height": 576
+        }))
+        .unwrap();
+        let gpu_16gb = Some(HostCapacity::new(
+            BudgetDomain::DeviceVram,
+            16 * GIB,
+            2 * GIB,
+        ));
+        let svd_warn = evaluate_submit_memory_warning_with_capacity(
+            &JobType::VideoGenerate,
+            &svd_payload,
+            "candle",
+            gpu_16gb,
+        )
+        .expect("16 GiB GPU must emit submit warning for SVD");
+        assert_eq!(svd_warn.phase, MemoryWarningPhase::Submit);
+        assert_eq!(svd_warn.basis, EvidenceBasis::Floor);
+        assert_eq!(svd_warn.minimum_bytes, 18 * GIB);
+
+        let gpu_24gb = Some(HostCapacity::new(
+            BudgetDomain::DeviceVram,
+            24 * GIB,
+            2 * GIB,
+        ));
+        assert!(
+            evaluate_submit_memory_warning_with_capacity(
+                &JobType::VideoGenerate,
+                &svd_payload,
+                "candle",
+                gpu_24gb,
+            )
+            .is_none(),
+            "24 GiB GPU covers 18 GiB SVD floor and must not warn"
+        );
+    }
+
+    #[test]
+    fn mma3_ac2_submit_imported_sdxl_checkpoint_uses_import_record_bytes_without_file_reads() {
+        let store =
+            sceneworks_core::memory_anchor::packaged_memory_anchors().expect("packaged anchors");
+        let base_sdxl = sceneworks_core::admission::compute_image_cell_minimum(
+            &sceneworks_core::admission::ImageCellMinimumRequest {
+                model_id: "sdxl",
+                imported_family: None,
+                imported_weight_bytes: None,
+                imported_transformer_only: false,
+                backend: "candle",
+                tier: "bf16",
+                width: 1024,
+                height: 1024,
+                batch: 1,
+                reference_count: 0,
+                overlay_bytes: 0,
+                mode: "image_generation",
+                exact_replay_pinned: false,
+                unpriced_overlay: false,
+            },
+            store,
+        )
+        .resolved()
+        .expect("sdxl candle bf16 minimum")
+        .clone();
+        let sdxl_anchors =
+            store.anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
+                "sdxl",
+                sceneworks_core::memory_anchor::AnchorBackend::Candle,
+                "bf16",
+            ));
+        let sdxl_anchor = sdxl_anchors
+            .optimized
+            .or(sdxl_anchors.interim_source)
+            .or(sdxl_anchors.resident)
+            .expect("sdxl anchor");
+        let extra_bytes = GIB;
+        let import_bytes = sdxl_anchor
+            .component_bytes
+            .expect("sdxl anchor component bytes")
+            .total()
+            + extra_bytes;
+        let expected_min = base_sdxl.minimum_bytes + extra_bytes;
+
+        let payload = json!({
+            "model": "imported_sdxl_juggernaut",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16",
+            "modelPath": "/nonexistent/imported_sdxl_juggernaut.safetensors",
+            "modelManifestEntry": {
+                "id": "imported_sdxl_juggernaut",
+                "modelFamily": "sdxl",
+                "importPlan": {
+                    "summary": {
+                        "family": "sdxl",
+                        "sizeBytes": import_bytes
+                    }
+                }
+            }
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        let below_warning = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &payload,
+            "candle",
+            Some(HostCapacity::new(
+                BudgetDomain::DeviceVram,
+                expected_min - 1,
+                0,
+            )),
+        )
+        .expect("below adjusted minimum must warn at submit");
+        assert_eq!(below_warning.phase, MemoryWarningPhase::Submit);
+        assert_eq!(below_warning.minimum_bytes, expected_min);
+        assert_eq!(below_warning.basis, EvidenceBasis::AnchorDerived);
+
+        let above = evaluate_submit_memory_warning_with_capacity(
+            &JobType::ImageGenerate,
+            &payload,
+            "candle",
+            Some(HostCapacity::new(
+                BudgetDomain::DeviceVram,
+                expected_min + 1,
+                0,
+            )),
+        );
+        assert!(
+            above.is_none(),
+            "one byte above adjusted imported SDXL minimum must not warn at submit"
+        );
+    }
+
+    /// Codex PR #3665 P2 finding (`#4890744981`): on a multi-GPU Candle host with differently
+    /// sized cards (8 GiB GPU 0 and 24 GiB GPU 1), a request explicitly pinned to the smaller
+    /// card must evaluate submit-time capacity against that card alone rather than taking the
+    /// maximum across cards that cannot claim the job.
+    #[tokio::test]
+    async fn submit_warning_honors_pinned_requested_gpu_on_multi_gpu_candle_host() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut settings = crate::tests::support::test_settings(&dir);
+        settings.candle_required = true;
+        let (_app, state) = crate::create_app_with_state(settings).expect("create app with state");
+
+        let register = |worker_id: &str, gpu_id: &str, total_mb: u64| {
+            sceneworks_core::jobs_store::RegisterWorker {
+                worker_id: worker_id.to_owned(),
+                gpu_id: gpu_id.to_owned(),
+                gpu_name: Some(format!("CUDA GPU {gpu_id}")),
+                capabilities: vec![
+                    sceneworks_core::contracts::WorkerCapability::Gpu,
+                    sceneworks_core::contracts::WorkerCapability::ImageGenerate,
+                ],
+                loaded_models: Vec::new(),
+                utilization: Some(sceneworks_core::contracts::WorkerUtilizationSnapshot {
+                    memory_total_mb: Some(total_mb),
+                    memory_used_mb: Some(0),
+                    memory_free_mb: Some(total_mb),
+                    gpu_load_percent: Some(0.0),
+                }),
+            }
+        };
+        let store = state.jobs_store.clone();
+        store
+            .register_worker(register("worker-small", "0", 8 * 1024))
+            .expect("register 8 GiB GPU 0");
+        store
+            .register_worker(register("worker-large", "1", 24 * 1024))
+            .expect("register 24 GiB GPU 1");
+
+        // `krea_2_turbo` Candle `bf16` 1024x1024 minimum (~8.0 GiB) exceeds GPU 0's 6 GiB usable
+        // capacity (8 GiB - 2 GiB reserve) but fits GPU 1's 22 GiB usable capacity (24 - 2 GiB).
+        let payload = json!({
+            "model": "krea_2_turbo",
+            "width": 1024,
+            "height": 1024,
+            "variant": "bf16",
+            "count": 1
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        let auto_warning =
+            evaluate_submit_memory_warning(&state, &JobType::ImageGenerate, &payload, "auto")
+                .await
+                .expect("evaluate auto submit warning");
+        assert!(
+            auto_warning.is_none(),
+            "auto routing can claim 24 GiB GPU 1, so no submit warning should be emitted: {auto_warning:?}"
+        );
+
+        let pinned_small_warning =
+            evaluate_submit_memory_warning(&state, &JobType::ImageGenerate, &payload, "0")
+                .await
+                .expect("evaluate GPU 0 pinned submit warning")
+                .expect("pinning to 8 GiB GPU 0 must emit a submit memory warning");
+        assert_eq!(pinned_small_warning.phase, MemoryWarningPhase::Submit);
+        assert_eq!(pinned_small_warning.domain, BudgetDomain::DeviceVram.into());
+        assert_eq!(
+            pinned_small_warning.budget_bytes,
+            6 * GIB,
+            "usable capacity must reflect GPU 0 (8 GiB - 2 GiB reserve), not GPU 1"
+        );
+        assert!(
+            pinned_small_warning.minimum_bytes > pinned_small_warning.budget_bytes,
+            "warning minimum ({}) must exceed GPU 0 usable capacity ({})",
+            pinned_small_warning.minimum_bytes,
+            pinned_small_warning.budget_bytes
+        );
+
+        let pinned_large_warning =
+            evaluate_submit_memory_warning(&state, &JobType::ImageGenerate, &payload, "1")
+                .await
+                .expect("evaluate GPU 1 pinned submit warning");
+        assert!(
+            pinned_large_warning.is_none(),
+            "pinning to 24 GiB GPU 1 covers the minimum and must not warn: {pinned_large_warning:?}"
         );
     }
 }

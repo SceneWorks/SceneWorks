@@ -108,6 +108,23 @@ export function useColorToolPanel({
   return { colorMode, colorAdjust, colorChannel, histogramRef, levels, curves, channelStroke, activeGradeIsIdentity, ...actions };
 }
 
+export function useDeAiToolPanel({
+  working,
+  deAiSettings,
+  deAiResolved,
+  deAiNote,
+  deAiIdle,
+  deAiReady,
+  deAiApplying,
+  setDeAiValue,
+  resetDeAi,
+  applyDeAi,
+  actualSize
+}) {
+  const actions = useEditorPanelActions({ setDeAiValue, resetDeAi, applyDeAi, actualSize });
+  return { working, deAiSettings, deAiResolved, deAiNote, deAiIdle, deAiReady, deAiApplying, ...actions };
+}
+
 export function useCutoutToolPanel({
   colorKeySeed,
   colorKeyGlobal,
@@ -153,6 +170,9 @@ export function useEditToolPanel({
   mossEditError,
   mossImageEdit,
   mossEditSettings,
+  ideogram46,
+  devTiers,
+  setIdeogram46,
   token,
   jobs,
   maxEditReferences,
@@ -219,8 +239,8 @@ export function useEditToolPanel({
   setShowIncompatibleEditLoras,
   importTensorAsset
 }) {
-  const actions = useEditorPanelActions({ createLoraDownloadJob, createModelDownloadJob, setMossImageEdit, setMossEditSettings, clearMask, refineMask, setEditTransparent, requestEditLoraDownload, requestSmartSelectDownload, runEdit, setEditAspect, setEditFitMode, setEditGuidance, setEditModel, setEditPrompt, setEditSeed, setMaskBrush, setMaskErase, setMaskMode, setMaskRefineRadius, setMaskSubTool, setRefAssetIds, setRefPickerOpen, setShowIncompatibleEditLoras, importTensorAsset });
-  return { mossEdit, mossEditReady, mossEditError, mossImageEdit, mossEditSettings, token, jobs, maxEditReferences, aiOp, canMask, editAspect, editFitMode, editGuidance, editLora, editLoraDownloadRequested, editLoraInstalled, editLoraRequiredMissing, editLoraSelection, editModel, editModels, editPrompt, editSeed, editorPickerLoras, imageAssets, maskActive, maskBaseImage, maskBrush, maskErase, maskLines, maskMode, maskRefineRadius, maskSubTool, multiRefCapable, refAssetIds, editTransparent, selectedEditLoras, selectedEditModel, showIncompatibleEditLoras, smartSelectCapabilitySupported, smartSelectDownloadRequested, smartSelectModel, smartSelectSupported, tensorAssets, characters, projectId, ...actions };
+  const actions = useEditorPanelActions({ createLoraDownloadJob, createModelDownloadJob, setMossImageEdit, setMossEditSettings, setIdeogram46, clearMask, refineMask, setEditTransparent, requestEditLoraDownload, requestSmartSelectDownload, runEdit, setEditAspect, setEditFitMode, setEditGuidance, setEditModel, setEditPrompt, setEditSeed, setMaskBrush, setMaskErase, setMaskMode, setMaskRefineRadius, setMaskSubTool, setRefAssetIds, setRefPickerOpen, setShowIncompatibleEditLoras, importTensorAsset });
+  return { mossEdit, mossEditReady, mossEditError, mossImageEdit, mossEditSettings, ideogram46, devTiers, token, jobs, maxEditReferences, aiOp, canMask, editAspect, editFitMode, editGuidance, editLora, editLoraDownloadRequested, editLoraInstalled, editLoraRequiredMissing, editLoraSelection, editModel, editModels, editPrompt, editSeed, editorPickerLoras, imageAssets, maskActive, maskBaseImage, maskBrush, maskErase, maskLines, maskMode, maskRefineRadius, maskSubTool, multiRefCapable, refAssetIds, editTransparent, selectedEditLoras, selectedEditModel, showIncompatibleEditLoras, smartSelectCapabilitySupported, smartSelectDownloadRequested, smartSelectModel, smartSelectSupported, tensorAssets, characters, projectId, ...actions };
 }
 
 export function useBoxesToolPanel({
@@ -229,6 +249,9 @@ export function useBoxesToolPanel({
   mossEditError,
   mossImageEdit,
   mossEditSettings,
+  ideogram46,
+  devTiers,
+  setIdeogram46,
   token,
   jobs,
   imageAssets,
@@ -262,6 +285,6 @@ export function useBoxesToolPanel({
   setSelectedBoxId,
   importTensorAsset
 }) {
-  const actions = useEditorPanelActions({ createModelDownloadJob, updateBox, setMossImageEdit, setMossEditSettings, setRefAssetIds, chooseBoxColor, clearBoxes, deleteBox, runBoxEdit, setEditModel, setEditPrompt, setSelectedBoxId, importTensorAsset });
-  return { mossEdit, mossEditReady, mossEditError, mossImageEdit, mossEditSettings, token, jobs, imageAssets, refAssetIds, maxEditReferences, aiOp, boxColor, boxes, composedPrompt, editModel, editModels, editPrompt, selectedBox, selectedBoxGaps, selectedBoxId, selectedEditModel, tensorAssets, characters, projectId, ...actions };
+  const actions = useEditorPanelActions({ createModelDownloadJob, updateBox, setMossImageEdit, setMossEditSettings, setIdeogram46, setRefAssetIds, chooseBoxColor, clearBoxes, deleteBox, runBoxEdit, setEditModel, setEditPrompt, setSelectedBoxId, importTensorAsset });
+  return { mossEdit, mossEditReady, mossEditError, mossImageEdit, mossEditSettings, ideogram46, devTiers, token, jobs, imageAssets, refAssetIds, maxEditReferences, aiOp, boxColor, boxes, composedPrompt, editModel, editModels, editPrompt, selectedBox, selectedBoxGaps, selectedBoxId, selectedEditModel, tensorAssets, characters, projectId, ...actions };
 }

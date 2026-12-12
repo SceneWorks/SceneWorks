@@ -7,9 +7,9 @@
 use super::*;
 // CARVE-OUT(epic 3720): backend-specific; absorbed by Detector in Phase 6.
 #[cfg(target_os = "macos")]
-use mlx_rs::Array;
+use crate::inference_runtime::mlx::media::weights::Weights;
 #[cfg(target_os = "macos")]
-use runtime_macos::media::weights::Weights;
+use crate::inference_runtime::mlx::Array;
 use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 use tokio::io::AsyncWriteExt;
@@ -132,8 +132,10 @@ fn yolo11_mlx_forward_matches_reference_oracle() {
     };
 
     assert!(matches!(
-        mlx_rs::Device::default().get_type().unwrap(),
-        mlx_rs::DeviceType::Gpu
+        crate::inference_runtime::mlx::Device::default()
+            .get_type()
+            .unwrap(),
+        crate::inference_runtime::mlx::DeviceType::Gpu
     ));
     let model = load_yolo(&weights).expect("weights load");
     let oracle = Weights::from_file(&refs).expect("refs load");
@@ -222,8 +224,10 @@ fn yolo11_mlx_per_block_isolation() {
         panic!("required YOLO proof fixtures are not staged");
     };
     assert!(matches!(
-        mlx_rs::Device::default().get_type().unwrap(),
-        mlx_rs::DeviceType::Gpu
+        crate::inference_runtime::mlx::Device::default()
+            .get_type()
+            .unwrap(),
+        crate::inference_runtime::mlx::DeviceType::Gpu
     ));
     let model = load_yolo(&weights).expect("weights load");
     let oracle = Weights::from_file(&refs).expect("refs_ext load");
@@ -308,8 +312,10 @@ fn yolo11_mlx_per_block_isolation() {
     // matmuls are isolated against the torch ground truth. The matmuls are computed BOTH on
     // the GPU (raw `matmul`, the reduced-precision Metal simdgroup path sc-3734 diagnosed)
     // and on the CPU stream (true fp32, the production fix) to lock in the contrast.
-    use mlx_rs::ops::{matmul, multiply, softmax_axis, split, split_sections};
-    use mlx_rs::StreamOrDevice;
+    use crate::inference_runtime::mlx::tensor_ops::{
+        matmul, multiply, softmax_axis, split, split_sections,
+    };
+    use crate::inference_runtime::mlx::StreamOrDevice;
     let cv1 = model
         .conv(&nhwc("block9"), "model.10.cv1", 1, 0, true)
         .expect("cv1");
@@ -420,8 +426,10 @@ fn yolo11_matches_ultralytics_reference_on_photo() {
     };
 
     assert!(matches!(
-        mlx_rs::Device::default().get_type().unwrap(),
-        mlx_rs::DeviceType::Gpu
+        crate::inference_runtime::mlx::Device::default()
+            .get_type()
+            .unwrap(),
+        crate::inference_runtime::mlx::DeviceType::Gpu
     ));
     let result = detect_people_blocking(weights, image, 0.25).expect("detection runs");
     eprintln!(

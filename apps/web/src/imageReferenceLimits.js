@@ -47,3 +47,40 @@ export function moveReference(ids, from, to) {
 export function referenceOrdinalLabel(index) {
   return `Image ${index + 1}`;
 }
+
+// SW-7101 — the token a model's prompt uses to NAME the reference at `index`, or null when the
+// model's prompts name none. MiniMax-H3-Image presents each reference to its text encoder as
+// `Picture i:` in request order (`<Picture 1>` is the first), so its prompts address them as
+// `<Picture N>`. Keyed on the family so an imported H3-Image fine-tune reads the same way.
+export function referencePromptToken(model, index) {
+  if (model?.family !== "minimax-h3-image" || !Number.isInteger(index) || index < 0) return null;
+  return `<Picture ${index + 1}>`;
+}
+
+// Append `token` to the prompt, separated by one space, so a click on "Insert" always lands the
+// reference's name where the user can see it and move it.
+export function appendPromptToken(prompt, token) {
+  const current = String(prompt ?? "").trimEnd();
+  return current ? `${current} ${token}` : token;
+}
+
+// Insert `token` at the prompt's selection, replacing any selected text, and pad it with a single
+// space on either side where it would otherwise run into a word. Returns the new prompt and the
+// caret offset just after the token. Without a selection (the user never placed a caret in the
+// prompt) it falls back to appending, so the token still lands where the user can see it.
+export function insertPromptToken(prompt, token, selection) {
+  const text = String(prompt ?? "");
+  if (!selection || !Number.isInteger(selection.start)) {
+    const next = appendPromptToken(text, token);
+    return { prompt: next, caret: next.length };
+  }
+  const clamp = (offset) => Math.min(Math.max(offset, 0), text.length);
+  const start = clamp(selection.start);
+  const end = Number.isInteger(selection.end) ? Math.max(clamp(selection.end), start) : start;
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  const lead = before && !/\s$/.test(before) ? " " : "";
+  const trail = after && !/^\s/.test(after) ? " " : "";
+  const head = `${before}${lead}${token}`;
+  return { prompt: `${head}${trail}${after}`, caret: head.length };
+}

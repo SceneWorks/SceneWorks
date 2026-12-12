@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DatasetDoctorDistributions,
   DatasetDoctorReadout,
+  DatasetDoctorSummary,
   NearDuplicateClusters,
   ReadinessBadge,
   ReadinessFlagDetails,
@@ -42,6 +43,38 @@ function report(overrides = {}) {
   };
 }
 
+describe("DatasetDoctorSummary (SW-7467)", () => {
+  it("reads the ready count and finding counts, with a collapsed Review findings toggle", () => {
+    const onToggle = vi.fn();
+    mount(<DatasetDoctorSummary report={report({ counts: { warn: 2, fatal: 1 } })} readyCount={38} itemCount={42}
+      controlsId="findings" onToggle={onToggle} />);
+    const line = container.querySelector('[aria-label="Dataset Doctor summary"]');
+    expect(line.textContent).toContain("38 of 42 ready");
+    expect(line.textContent).toContain("1 blocking");
+    expect(line.textContent).toContain("2 to review");
+    const toggle = line.querySelector("button");
+    expect(toggle.textContent).toBe("Review findings");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-controls")).toBe("findings");
+    act(() => toggle.click());
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("says No findings for a clean report and keeps the re-check visible", () => {
+    mount(<DatasetDoctorSummary report={report({ gate: "ready", counts: { warn: 0, fatal: 0 } })} readyCount={5} itemCount={5}
+      loading expanded />);
+    expect(container.textContent).toContain("No findings");
+    expect(container.textContent).toContain("Checking dataset…");
+    expect(container.querySelector("button").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("offers no toggle until the first report arrives", () => {
+    mount(<DatasetDoctorSummary report={null} loading progress={{ checked: 3, total: 9 }} />);
+    expect(container.textContent).toContain("Checking dataset… 3 of 9 images");
+    expect(container.querySelector("button")).toBeNull();
+  });
+});
+
 describe("DatasetDoctorReadout gating states", () => {
   it("renders nothing for an unsaved draft (no report, not loading)", () => {
     mount(<DatasetDoctorReadout report={null} loading={false} />);
@@ -51,6 +84,18 @@ describe("DatasetDoctorReadout gating states", () => {
   it("shows a pending state while the first fetch is in flight", () => {
     mount(<DatasetDoctorReadout report={null} loading />);
     expect(container.textContent).toContain("Checking dataset");
+  });
+
+  it("counts the images checked so far while a large dataset is measured", () => {
+    mount(<DatasetDoctorReadout report={null} loading progress={{ checked: 120, total: 520 }} />);
+    expect(container.textContent).toContain("120 of 520 images");
+    mount(<DatasetDoctorReadout report={null} loading progress={{ checked: 0, total: 0 }} />);
+    expect(container.textContent.trim()).toBe("Checking dataset…");
+    // Images added to an already-checked dataset are counted above its older report.
+    mount(<DatasetDoctorReadout report={report()} loading progress={{ checked: 7, total: 40 }} />);
+    expect(container.textContent).toContain("7 of 40 images");
+    mount(<DatasetDoctorReadout report={report()} progress={{ checked: 40, total: 40 }} />);
+    expect(container.textContent).not.toContain("40 images");
   });
 
   it("renders the gate headline, meter, and summary for a warnable set", () => {

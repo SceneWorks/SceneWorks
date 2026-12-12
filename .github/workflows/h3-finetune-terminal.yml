@@ -120,13 +120,26 @@ jobs:
       - name: Record the original terminal job start
         shell: bash
         run: echo "H3_TERMINAL_JOB_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      - name: Check out workflow-owned storage tooling
+        if: runner.os == 'Windows'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: runner-storage-tooling
+          sparse-checkout: .github/actions/cleanup-runner-storage
+          persist-credentials: false
+      - name: Own disposable Windows campaign storage
+        if: runner.os == 'Windows'
+        uses: ./runner-storage-tooling/.github/actions/cleanup-runner-storage
+        with:
+          dev-host: 'true'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         with:
           ref: ${{ inputs.sceneworks_sha }}
           path: sceneworks
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         with:
           repository: SceneWorks/inference
           ref: ${{ inputs.inference_sha }}
@@ -134,7 +147,7 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.SCENEWORKS_INFERENCE_READ_TOKEN || github.token }}
           persist-credentials: false
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         if: ${{ inputs.native_evidence_sha != '' }}
         with:
           repository: SceneWorks/inference
@@ -143,7 +156,7 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.SCENEWORKS_INFERENCE_READ_TOKEN || github.token }}
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       # sc-26691 (2026-11-01): separate where weights are READ from where the campaign WRITES. A CUDA
@@ -151,7 +164,7 @@ jobs:
       # static, read-only model volume) and refused its next case for space. Weights are now read
       # from the HF hub only (E:\huggingface\hub on Windows; request.mlx_hf_home, default
       # /Volumes/Models/huggingface, on macOS) and every write goes under request.work_root
-      # (default D:\sc26691-campaign on Windows, ~/sc26691-campaign — the main drive — on macOS). The
+      # (an owned dev-host job directory on Windows, ~/sc26691-campaign on macOS). The
       # stage refuses any write path on E: or under the macOS HF home, loudly.
       - name: Resolve the campaign work root and weights roots
         shell: bash
@@ -172,11 +185,19 @@ jobs:
           } else {
             // Windows reads E:\huggingface\hub (cacheHub); the services and native witnesses set their own HF homes.
             if (request.mlx_hf_home !== undefined) throw new Error("mlx_hf_home applies to the macOS lane only");
-            resolved.HF_HOME = "";
+            resolved.HF_HOME = "E:\\huggingface";
+            resolved.HF_HUB_CACHE = "E:\\huggingface\\hub";
           }
           const readEnv = {...env, ...resolved};
           if (request.work_root !== undefined && (typeof request.work_root !== "string" || !request.work_root)) throw new Error("request.work_root must be a non-empty path string");
-          resolved.H3_WORK_ROOT = campaignWorkRoot({platform: process.platform, env: {...readEnv, H3_WORK_ROOT: request.work_root || ""}});
+          let workRoot = request.work_root || "";
+          if (process.platform === "win32") {
+            if (!env.DEV_HOST_JOB_ROOT) throw new Error("Windows campaign requires registered dev-host job storage");
+            workRoot ||= path.join(env.DEV_HOST_JOB_ROOT, "h3");
+            const relative = path.relative(env.DEV_HOST_JOB_ROOT, path.resolve(workRoot));
+            if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("Windows work_root must be inside this job's dev-host directory");
+          }
+          resolved.H3_WORK_ROOT = campaignWorkRoot({platform: process.platform, env: {...readEnv, H3_WORK_ROOT: workRoot}});
           await mkdir(resolved.H3_WORK_ROOT, {recursive: true});
           await appendFile(env.GITHUB_ENV, Object.entries(resolved).map(([k, v]) => `${k}=${v}\n`).join(""));
           console.log(JSON.stringify({readsWeightsFrom: cacheHub({platform: process.platform, env: readEnv}), writesUnder: resolved.H3_WORK_ROOT, runner: env.RUNNER_NAME}));
@@ -765,7 +786,7 @@ jobs:
           NODE
       - name: Publish only measured inline anchor metadata
         if: env.H3_MATRIX_PENDING == '1'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # One artifact per run attempt (anchorArtifactName in scripts/lib/h3-peer-lane.mjs): a fixed
           # name made a rerun attempt's upload collide with its earlier attempt's in the same run.
@@ -832,16 +853,18 @@ jobs:
           for(const c of executionCases(plan).filter(c=>c.backend===backend&&![1,15].includes(c.index)))execFileSync(process.execPath,["scripts/h3-finetune-terminal.mjs","run-case",env.PLAN,c.id,`${env.GITHUB_WORKSPACE}/sceneworks`,`${env.GITHUB_WORKSPACE}/inference`],{stdio:"inherit",env});
           NODE
       - name: Retain terminal staging and conditioning receipts without uploading weights
+        id: stage_artifact
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: h3-terminal-stage-${{ inputs.backend }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/h3-terminal-stage-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           retention-days: 30
       - name: Retain reduced-case evidence including failure and resume identity
+        id: reduced_artifact
         if: always() && inputs.case_id == '' && env.H3_OUTPUT_EFFECTIVE != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: h3-terminal-${{ inputs.backend }}-reduced-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -858,8 +881,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Retain evidence including failure and resume identity
+        id: case_artifact
         if: always() && inputs.case_id != '' && env.H3_OUTPUT_EFFECTIVE != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: h3-${{ inputs.case_id }}-${{ github.run_id }}-${{ github.run_attempt }}
           # Receipts/media only. App/cache/build state lives outside the case directory;
@@ -876,3 +900,7 @@ jobs:
             !${{ env.H3_OUTPUT_EFFECTIVE }}/${{ inputs.case_id }}/**/*.pth
           if-no-files-found: error
           retention-days: 30
+      - name: Confirm evidence is published before disposable cleanup
+        if: ${{ always() && runner.os == 'Windows' && steps.stage_artifact.outcome == 'success' && (env.H3_OUTPUT_EFFECTIVE == '' || steps.reduced_artifact.outcome == 'success' || steps.case_artifact.outcome == 'success') }}
+        shell: powershell
+        run: '"DEV_HOST_WORK_UPLOADS_COMPLETE=true" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append'

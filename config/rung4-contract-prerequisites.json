@@ -2,46 +2,15 @@
   "story": "sc-19542",
   "epic": 17137,
   "description": "Per-(family, backend) rung-4 prerequisite records, derived from the pinned inference revision by scripts/rung4-contract-prerequisites.mjs. `additionalPrerequisites` is what that provider appends through `MemoryProviderContract::additional_prerequisites` for `MemoryStrategy::BoundedTransformerResidency`; the shared edge every provider carries regardless lives in the generator as SHARED_RUNG4_PREREQUISITES, mirroring gen-core BOUNDED_TRANSFORMER_RESIDENCY_REQUIRES. `conditional` is true when the construction appending the edge is not in every production build — a `then_some` on a runtime condition (mlx-gen-anima, mlx-gen-krea) or a `#[cfg]`-gated contract function (candle-gen-z-image, candle-gen-lens and candle-gen-krea are `#[cfg(any(feature = \"cuda\", test))]`). It is also true for a filtered list (`[A, B, C].into_iter().filter(..).map(..)`, candle-gen-sana), where the listed strategies are a ceiling the predicate narrows rather than a declaration; the extractor does not read the predicate, so it marks the whole list. The gate evaluates a conditional edge as PRESENT, because for an admission gate \"this provider may demand rung 1\" is the fail-closed reading. `stagedResidencySupport` is the provider's own MemoryStrategySupport for the rung those edges name, needed because gen-core validate_selection satisfies an EngagedInSameRequest edge VACUOUSLY when the prerequisite rung is StructurallyNotApplicable; null means the extractor could not read one declaration for the crate, and null falls through to the engagement term rather than admitting.",
-  "inferenceRevision": "3775a5f80a07a38071c7859f6ac565bcab5d1c7b",
+  "inferenceRevision": "8475fd64f68a105eb7c172da3d1ad41b298967cd",
   "families": {
-    "15509": {
-      "name": "Mage-Flow",
-      "backends": {
-        "mlx": {
-          "crate": "crates/media/mlx-gen/mlx-gen-mage",
-          "additionalPrerequisites": [
-            {
-              "kind": "rung",
-              "rung": "staged_residency",
-              "scope": "engaged_in_same_request",
-              "source": "crates/media/mlx-gen/mlx-gen-mage/src/model.rs",
-              "conditional": false
-            }
-          ],
-          "stagedResidencySupport": "implemented"
-        },
-        "candle": {
-          "crate": "crates/media/candle-gen/candle-gen-mage",
-          "additionalPrerequisites": [
-            {
-              "kind": "rung",
-              "rung": "staged_residency",
-              "scope": "engaged_in_same_request",
-              "source": "crates/media/candle-gen/candle-gen-mage/src/memory_strategy.rs",
-              "conditional": false
-            }
-          ],
-          "stagedResidencySupport": null
-        }
-      }
-    },
     "15510": {
       "name": "Z-Image",
       "backends": {
         "mlx": {
           "crate": "crates/media/mlx-gen/mlx-gen-z-image",
           "additionalPrerequisites": [],
-          "stagedResidencySupport": null
+          "stagedResidencySupport": "implemented"
         },
         "candle": {
           "crate": "crates/media/candle-gen/candle-gen-z-image",
@@ -54,7 +23,7 @@
               "conditional": false
             }
           ],
-          "stagedResidencySupport": null
+          "stagedResidencySupport": "implemented"
         }
       }
     },
@@ -85,38 +54,7 @@
               "conditional": false
             }
           ],
-          "stagedResidencySupport": null
-        }
-      }
-    },
-    "15512": {
-      "name": "Lens",
-      "backends": {
-        "mlx": {
-          "crate": "crates/media/mlx-gen/mlx-gen-lens",
-          "additionalPrerequisites": [
-            {
-              "kind": "rung",
-              "rung": "staged_residency",
-              "scope": "engaged_in_same_request",
-              "source": "crates/media/mlx-gen/mlx-gen-lens/src/memory_strategy.rs",
-              "conditional": false
-            }
-          ],
-          "stagedResidencySupport": null
-        },
-        "candle": {
-          "crate": "crates/media/candle-gen/candle-gen-lens",
-          "additionalPrerequisites": [
-            {
-              "kind": "rung",
-              "rung": "staged_residency",
-              "scope": "engaged_in_same_request",
-              "source": "crates/media/candle-gen/candle-gen-lens/src/lib.rs",
-              "conditional": false
-            }
-          ],
-          "stagedResidencySupport": null
+          "stagedResidencySupport": "implemented"
         }
       }
     },
@@ -162,7 +100,7 @@
               "conditional": false
             }
           ],
-          "stagedResidencySupport": null
+          "stagedResidencySupport": "implemented"
         }
       }
     },
@@ -189,21 +127,6 @@
         }
       }
     },
-    "15516": {
-      "name": "Boogu",
-      "backends": {
-        "mlx": {
-          "crate": "crates/media/mlx-gen/mlx-gen-boogu",
-          "additionalPrerequisites": [],
-          "stagedResidencySupport": null
-        },
-        "candle": {
-          "crate": "crates/media/candle-gen/candle-gen-boogu",
-          "additionalPrerequisites": [],
-          "stagedResidencySupport": null
-        }
-      }
-    },
     "15517": {
       "name": "Krea 2",
       "backends": {
@@ -215,7 +138,7 @@
               "rung": "staged_residency",
               "scope": "engaged_in_same_request",
               "source": "crates/media/mlx-gen/mlx-gen-krea/src/block_memory_strategy.rs",
-              "conditional": false
+              "conditional": true
             },
             {
               "kind": "rung",
@@ -238,7 +161,7 @@
               "conditional": false
             }
           ],
-          "stagedResidencySupport": null
+          "stagedResidencySupport": "implemented"
         }
       }
     },
@@ -269,7 +192,7 @@
               "conditional": false
             }
           ],
-          "stagedResidencySupport": null
+          "stagedResidencySupport": "implemented"
         }
       }
     },
@@ -300,7 +223,7 @@
               "conditional": false
             }
           ],
-          "stagedResidencySupport": null
+          "stagedResidencySupport": "implemented"
         }
       }
     },
@@ -315,7 +238,7 @@
               "rung": "staged_residency",
               "scope": "engaged_in_same_request",
               "source": "crates/media/mlx-gen/mlx-gen-chroma/src/memory_strategy.rs",
-              "conditional": false
+              "conditional": true
             }
           ],
           "stagedResidencySupport": "implemented"
@@ -338,10 +261,10 @@
               "rung": "staged_residency",
               "scope": "engaged_in_same_request",
               "source": "crates/media/mlx-gen/mlx-gen-kolors/src/memory_strategy.rs",
-              "conditional": false
+              "conditional": true
             }
           ],
-          "stagedResidencySupport": null
+          "stagedResidencySupport": "implemented"
         },
         "candle": {
           "crate": "crates/media/candle-gen/candle-gen-kolors",
@@ -361,7 +284,7 @@
               "rung": "staged_residency",
               "scope": "engaged_in_same_request",
               "source": "crates/media/mlx-gen/mlx-gen-sd3/src/memory_strategy.rs",
-              "conditional": false
+              "conditional": true
             }
           ],
           "stagedResidencySupport": null
@@ -384,7 +307,7 @@
               "rung": "staged_residency",
               "scope": "engaged_in_same_request",
               "source": "crates/media/mlx-gen/mlx-gen-sana/src/memory_strategy.rs",
-              "conditional": false
+              "conditional": true
             }
           ],
           "stagedResidencySupport": null
@@ -400,7 +323,7 @@
               "conditional": true
             }
           ],
-          "stagedResidencySupport": null
+          "stagedResidencySupport": "implemented"
         }
       }
     },
@@ -415,10 +338,10 @@
               "rung": "staged_residency",
               "scope": "engaged_in_same_request",
               "source": "crates/media/mlx-gen/mlx-gen-anima/src/memory_strategy.rs",
-              "conditional": false
+              "conditional": true
             }
           ],
-          "stagedResidencySupport": null
+          "stagedResidencySupport": "implemented"
         },
         "candle": {
           "crate": "crates/media/candle-gen/candle-gen-anima",
@@ -438,10 +361,10 @@
               "rung": "staged_residency",
               "scope": "engaged_in_same_request",
               "source": "crates/media/mlx-gen/mlx-gen-sdxl/src/memory_strategy.rs",
-              "conditional": false
+              "conditional": true
             }
           ],
-          "stagedResidencySupport": null
+          "stagedResidencySupport": "implemented"
         },
         "candle": {
           "crate": "crates/media/candle-gen/candle-gen-sdxl",
@@ -470,13 +393,29 @@
       "backends": {
         "mlx": {
           "crate": "crates/media/mlx-gen/mlx-gen-pulid",
-          "additionalPrerequisites": [],
+          "additionalPrerequisites": [
+            {
+              "kind": "rung",
+              "rung": "staged_residency",
+              "scope": "engaged_in_same_request",
+              "source": "crates/media/mlx-gen/mlx-gen-pulid/src/memory_strategy.rs",
+              "conditional": false
+            }
+          ],
           "stagedResidencySupport": null
         },
         "candle": {
           "crate": "crates/media/candle-gen/candle-gen-pulid",
-          "additionalPrerequisites": [],
-          "stagedResidencySupport": null
+          "additionalPrerequisites": [
+            {
+              "kind": "rung",
+              "rung": "staged_residency",
+              "scope": "engaged_in_same_request",
+              "source": "crates/media/candle-gen/candle-gen-pulid/src/memory_strategy.rs",
+              "conditional": false
+            }
+          ],
+          "stagedResidencySupport": "implemented"
         }
       }
     },

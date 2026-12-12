@@ -30,7 +30,45 @@ use super::*;
 ///
 /// v8: sc-14799 review convergence stores poster bytes and their digest in
 /// `project.db`, so advertised posters need no clean-list filesystem scan.
-pub(super) const PROJECT_SCHEMA_VERSION: i64 = 8;
+///
+/// v9: the `asset_changes` journal (maintained by triggers on `assets`) gives
+/// listings a change cursor, so a client refreshes only the assets that changed
+/// since its last read instead of the whole catalog. Also adds
+/// `idx_assets_created_at` for the listing's `order by created_at desc`. No
+/// indexed-envelope change, so [`ASSET_INDEX_VERSION`] stays at 8 and the bump
+/// does NOT force a rebuild from sidecars — the migration backfills the journal
+/// from the rows already indexed.
+///
+/// v10: replaces `idx_assets_created_at` with `idx_assets_listing`, which keeps
+/// `created_at` as its leading column (so the listing order still comes from the
+/// index) and also carries every column the listing filters on. A scoped read
+/// (`scope=library`) of a project whose catalog is mostly Character Studio
+/// output then rejects the hidden rows from the index entry alone instead of
+/// loading each row and its multi-kilobyte `asset_json`. Pure index change: the
+/// migration builds it from existing rows, so [`ASSET_INDEX_VERSION`] stays.
+///
+/// v11: indexes for lookups that scanned whole tables. `idx_assets_generation_set`
+/// serves the generation-set fan-out every job completion runs (a full `assets`
+/// scan of 72-108 ms inside a write transaction on an 18k-asset project; 0.1 ms
+/// with it). `idx_character_references_asset` lets a purge or move skip the
+/// character-sidecar sweep when no character references the asset, and the
+/// `character_id` indexes serve character look and LoRA rewrites. Pure index
+/// change, so [`ASSET_INDEX_VERSION`] stays.
+pub(super) const PROJECT_SCHEMA_VERSION: i64 = 11;
+
+/// Version of the derived data the asset index rebuild writes (the indexed
+/// envelopes, posters and lineage keys), stamped under `ASSET_INDEX_VERSION_KEY`.
+/// A mismatch forces [`reindex_project_path`] on the next open. Bump this — not
+/// only [`PROJECT_SCHEMA_VERSION`] — when the rebuild's OUTPUT changes; a pure
+/// schema addition that the migration can backfill on its own must not make
+/// every existing project re-read all of its sidecars.
+pub(super) const ASSET_INDEX_VERSION: i64 = 8;
+
+/// `project_metadata` key holding this database's change-journal epoch. A
+/// cursor names the epoch it was issued under, so a cursor from a deleted and
+/// recreated `project.db` (whose sequence restarted) is answered with a full
+/// reset instead of silently skipping changes.
+pub(super) const ASSET_CHANGE_EPOCH_KEY: &str = "assetChangeEpoch";
 
 #[cfg(test)]
 type EnsureReadyBeforeLockHook = Option<(PathBuf, std::sync::Arc<std::sync::Barrier>)>;
@@ -148,13 +186,74 @@ fn migrate_project_schema(connection: &Connection) -> ProjectStoreResult<()> {
           on assets(source_asset_id);
         create index if not exists idx_assets_upscaled_from
           on assets(upscaled_from_asset_id);
+        create index if not exists idx_assets_generation_set
+          on assets(generation_set_id);
+        drop index if exists idx_assets_created_at;
+        create index if not exists idx_assets_listing
+          on assets(created_at, origin, rejected, trashed, type);
         ",
     )?;
+    apply_asset_change_journal(connection)?;
     apply_character_migrations(connection)?;
     apply_training_dataset_migrations(connection)?;
     crate::voice_store::apply_voice_migrations(connection)?;
     // Pragma assignment cannot be parameterized; the version is a trusted const.
     connection.execute_batch(&format!("pragma user_version = {PROJECT_SCHEMA_VERSION}"))?;
+    Ok(())
+}
+
+/// The asset change journal: one row per asset id ever indexed, carrying the
+/// sequence number of its latest insert/update/delete. Triggers keep it current
+/// for EVERY write path (generated-asset persistence, status/tag edits, moves,
+/// generation-set fan-out, purge, orphan pruning and full rebuilds) without any
+/// writer having to remember it. A deleted row stays as a tombstone so an
+/// incremental listing can tell its client to drop the asset.
+///
+/// A full rebuild deletes and re-inserts every row, which re-stamps every asset:
+/// the next incremental read then returns the whole catalog, which is correct.
+fn apply_asset_change_journal(connection: &Connection) -> ProjectStoreResult<()> {
+    connection.execute_batch(
+        "
+        create table if not exists asset_changes (
+          asset_id text primary key,
+          seq integer not null,
+          deleted integer not null default 0
+        );
+        create index if not exists idx_asset_changes_seq on asset_changes(seq);
+        create trigger if not exists asset_changes_after_insert
+          after insert on assets
+        begin
+          insert or replace into asset_changes (asset_id, seq, deleted)
+            values (new.id, (select coalesce(max(seq), 0) + 1 from asset_changes), 0);
+        end;
+        create trigger if not exists asset_changes_after_update
+          after update on assets
+        begin
+          insert or replace into asset_changes (asset_id, seq, deleted)
+            values (new.id, (select coalesce(max(seq), 0) + 1 from asset_changes), 0);
+        end;
+        create trigger if not exists asset_changes_after_delete
+          after delete on assets
+        begin
+          insert or replace into asset_changes (asset_id, seq, deleted)
+            values (old.id, (select coalesce(max(seq), 0) + 1 from asset_changes), 1);
+        end;
+        -- Backfill rows indexed before the journal existed. rowid is unique, so
+        -- every existing asset gets a distinct sequence, placed after anything
+        -- already journaled so a replayed migration can never mint one behind
+        -- a cursor a client already holds.
+        insert or ignore into asset_changes (asset_id, seq, deleted)
+          select id, (select coalesce(max(seq), 0) from asset_changes) + rowid, 0
+            from assets;
+        ",
+    )?;
+    connection.execute(
+        "insert or ignore into project_metadata (key, value) values (?1, ?2)",
+        params![
+            ASSET_CHANGE_EPOCH_KEY,
+            uuid::Uuid::new_v4().simple().to_string()
+        ],
+    )?;
     Ok(())
 }
 
@@ -178,7 +277,80 @@ pub(super) fn connect_project_db_ready_locked(
     project_path: &Path,
 ) -> ProjectStoreResult<Connection> {
     let connection = connect_project_db(project_path)?;
-    apply_project_migrations(&connection)?;
+    let Some(repair) = asset_index_repair_needed(&connection, project_path)? else {
+        return Ok(connection);
+    };
+    drop(connection);
+    // Another process (the API, or a per-GPU worker on the same project) may be
+    // repairing the same abandoned record. Wait for it rather than rebuilding the
+    // whole index concurrently, then decide again: its repair usually covers ours.
+    let _repair_lock =
+        crate::file_lock::FileLock::open_exclusive(&project_path.join(ASSET_INDEX_REPAIR_LOCK))?;
+    let connection = connect_project_db(project_path)?;
+    let repair = match asset_index_repair_needed(&connection, project_path)? {
+        Some(repair) => repair,
+        None => {
+            tracing::info!(
+                event = "asset_index_repair_skipped",
+                project = %project_path.display(),
+                reason = repair.reason(),
+                "another process repaired the asset index while this one waited"
+            );
+            return Ok(connection);
+        }
+    };
+    drop(connection);
+    let started = std::time::Instant::now();
+    tracing::warn!(
+        event = "asset_index_repair_started",
+        project = %project_path.display(),
+        reason = repair.reason(),
+        "rebuilding the project's asset index from disk"
+    );
+    // Legacy/version-bump rebuilds continue to recover sidecars even when their
+    // media is temporarily unavailable. Only dirty-mutation repair prunes
+    // missing-media rows before clearing its records, closing the partial-purge
+    // resurrection window.
+    let project_id = read_project_summary(project_path)?.id;
+    let counts = reindex_project_path(&project_id, project_path, repair.prunes_orphans())?;
+    tracing::warn!(
+        event = "asset_index_repair_finished",
+        project = %project_path.display(),
+        reason = repair.reason(),
+        assets = counts.assets,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "rebuilt the project's asset index from disk"
+    );
+    connect_project_db(project_path)
+}
+
+/// Why an indexed read has to rebuild the asset index first.
+#[derive(Clone, Copy)]
+enum AssetIndexRepair {
+    /// The schema/index version stamp is missing or from another build.
+    Version,
+    /// A mutation, rebuild or purge left a record its owner no longer holds.
+    Abandoned,
+}
+
+impl AssetIndexRepair {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Version => "index-version",
+            Self::Abandoned => "abandoned-mutation",
+        }
+    }
+
+    fn prunes_orphans(self) -> bool {
+        matches!(self, Self::Abandoned)
+    }
+}
+
+fn asset_index_repair_needed(
+    connection: &Connection,
+    project_path: &Path,
+) -> ProjectStoreResult<Option<AssetIndexRepair>> {
+    apply_project_migrations(connection)?;
     let indexed_version = connection
         .query_row(
             "select value from project_metadata where key = ?1",
@@ -189,20 +361,15 @@ pub(super) fn connect_project_db_ready_locked(
     // The schema stamp and the derived-data rebuild are separate operations.
     // Record completion only in the rebuild transaction so a failed reindex is
     // retried even though PRAGMA user_version already reached this version.
-    let asset_index_dirty = asset_index_is_dirty(project_path)
-        && !current_thread_owns_asset_index_mutation(project_path);
-    if indexed_version.as_deref() != Some(&PROJECT_SCHEMA_VERSION.to_string()) || asset_index_dirty
+    // Dirtiness wins: a repair that prunes also restamps the version.
+    if !current_thread_owns_asset_index_mutation(project_path) && asset_index_is_dirty(project_path)
     {
-        drop(connection);
-        // Legacy/version-bump rebuilds continue to recover sidecars even when
-        // their media is temporarily unavailable. Only dirty-mutation repair
-        // prunes missing-media rows before clearing the marker, closing the
-        // partial-purge resurrection window.
-        let project_id = read_project_summary(project_path)?.id;
-        reindex_project_path(&project_id, project_path, asset_index_dirty)?;
-        return connect_project_db(project_path);
+        return Ok(Some(AssetIndexRepair::Abandoned));
     }
-    Ok(connection)
+    if indexed_version.as_deref() != Some(&ASSET_INDEX_VERSION.to_string()) {
+        return Ok(Some(AssetIndexRepair::Version));
+    }
+    Ok(None)
 }
 
 pub(super) fn connect_project_db(project_path: &Path) -> ProjectStoreResult<Connection> {

@@ -6,6 +6,7 @@ import {
   datasetOwnedAssets, datasetReferenceAssets, datasetSaveValidation,
   normalizeDatasetAssetIds, referenceDraftsDiffer, referenceDraftsFromDataset,
 } from "./datasetHelpers.js";
+import { datasetCoverAsset } from "./datasetPaths.js";
 
 // Owns the editable dataset and its saved baseline. Async loading/upload/job effects
 // remain in the screen, which retains their project and generation ownership guards.
@@ -84,7 +85,7 @@ export function useDatasetDraft({ activeProject, assets }) {
   // first loaded member.
   const datasetThumbAsset = useCallback((dataset) => {
     if (dataset?.coverPath) {
-      return { projectId: activeProject?.id, type: "image", file: { path: dataset.coverPath } };
+      return datasetCoverAsset(dataset, activeProject?.id);
     }
     if (dataset?.id === selectedDatasetId && memberAssets[0]) {
       return memberAssets[0];

@@ -1,13 +1,16 @@
 import { equalItemProps } from "./memo.js";
 import { LinkedLibraryStatus } from "./LinkedLibraryStatus.jsx";
 import React from "react";
+import { HelpLink } from "../../help/HelpLink.jsx";
+
+// The families `ensure_run_license_acknowledged` (apps/rust-api/src/models/license.rs) gates at run.
+const LICENSE_RUN_GATED_FAMILIES = new Set(["minimax-h3-image", "minimax-h3-image-pe"]);
 
 export const ModelCard = React.memo(function ModelCard({
   model,
   RETIRED_MODEL_CAPABILITIES,
   audioCapabilityChips,
   availabilityBadge,
-  blanketFloorGb,
   cacheBusyKey,
   cacheConvergenceStalled,
   cacheEligibilityBadge,
@@ -31,13 +34,13 @@ export const ModelCard = React.memo(function ModelCard({
   isTransitionalEntry,
   licenseAcknowledged,
   licenseComponentForModel,
-  lightestInstallableTier,
   linkedCorrection,
   linkedStatus,
   localCopiesEnabled,
   macCapabilities,
-  macModelBlock,
+  modelBlock,
   memoryBackend,
+  memoryLane,
   mlxStatusText,
   localCopies,
   cacheKnown,
@@ -77,7 +80,8 @@ export const ModelCard = React.memo(function ModelCard({
     const installed = model.installState === "installed";
     const cleanupOnly = model.platformCleanupOnly === true;
     const incomplete = model.cacheState === "incomplete" || model.repairAvailable;
-    const repairVariant = model.variants?.find((variant) => !variant.installed && variant.cacheState === "incomplete");
+    const repairVariant = model.variants?.find((variant) => !variant.installed && variant.cacheState === "incomplete")
+      ?? model.variants?.find((variant) => variant.updateAvailable === true);
     const missingRequiredFiles = Array.isArray(model.missingRequiredFiles) ? model.missingRequiredFiles : [];
     const localDownloadJob = cleanupOnly || installed ? null : downloadJobs.find((job) => job.status !== "completed");
     const failedDownload = localDownloadJob && terminalStatuses.has(localDownloadJob.status);
@@ -95,7 +99,8 @@ export const ModelCard = React.memo(function ModelCard({
     // Conversion state is a platform capability supplied by the API, not a memory measurement.
     // Keep that control surface intact while guarding the MLX memory block by the active lane.
     const mlxState = cleanupOnly ? null : model.mlxConversionState;
-    const mlxMinGb = memoryBackend === "mlx" ? blanketFloorGb(model, "mlx", lightestInstallableTier(model)) : null;
+    // The API-served MLX entry floor (the lightest installable tier's declared floor).
+    const mlxMinGb = memoryBackend === "mlx" ? memoryLane(model, "mlx")?.entryFloorGb ?? null : null;
     const mlxEnoughMemory = unifiedMemoryGb == null || mlxMinGb == null || unifiedMemoryGb >= mlxMinGb;
     const convertJob = convertJobs.find((job) => !terminalStatuses.has(job.status));
     const failedConvert = convertJobs.find((job) => terminalStatuses.has(job.status) && job.status !== "completed");
@@ -138,15 +143,21 @@ export const ModelCard = React.memo(function ModelCard({
       (hasTierMatrix && matrixVariants.some((variant) => variant.installState !== "installed"));
     const licenseGateApplies = licenseGated && downloadOnOffer;
     const licenseAckRequired = licenseGateApplies && !licenseAcknowledged;
+    // SW-7370: the API refuses to RUN these families without an accepted license, so a copy that
+    // arrived another way (a shared Hugging Face cache) must still offer the acceptance when
+    // nothing is left to download. Download controls keep following `licenseAckRequired`.
+    const licenseRunGateApplies =
+      licenseGated && !licenseAcknowledged && LICENSE_RUN_GATED_FAMILIES.has(model.family);
+    const licenseNoticeVisible = licenseGateApplies || licenseRunGateApplies;
     const firstCapability = capabilities.length ? capabilityLabel(capabilities[0]) : null;
     const familyMeta = [model.family ?? "unassociated", firstCapability].filter(Boolean).join(" · ");
-    const macBlock = macModelBlock(model, macCapabilities);
+    const block = modelBlock(model, macCapabilities);
     // Header install-status badge: warn tones for an incomplete cache, accent for installed,
     // neutral for missing.
     // A linked checkpoint whose library is detached, or whose file drifted, is NOT missing: the
     // plans are intact and there is exactly one button to press (AC2, epic 20398). Rendering it as
     // "missing" invites the user to re-download bytes they already own.
-    const linkedFix = linkedCorrection(linkedStatus);
+    const linkedFix = cleanupOnly ? null : linkedCorrection(linkedStatus);
     const provenance = modelProvenance(model);
     const statusClass = linkedFix
       ? "status-badge warning"
@@ -183,7 +194,7 @@ export const ModelCard = React.memo(function ModelCard({
     // because there are no copies. Gating on `cacheKnown` is what stops "No local copy yet." from
     // being rendered as a confident claim over a read that never succeeded.
     const showLocalCopySection =
-      localCopiesEnabled && cacheKnown && (localCopies.length > 0 || canHoldLocalCopy(model));
+      !cleanupOnly && localCopiesEnabled && cacheKnown && (localCopies.length > 0 || canHoldLocalCopy(model));
     return (
       <article className={model.recommended ? "model-card recommended" : "model-card"} key={model.id}>
         <div className="model-card-head">
@@ -215,9 +226,9 @@ export const ModelCard = React.memo(function ModelCard({
                 needs family
               </span>
             ) : null}
-            {macBlock ? (
-              <span className="status-badge warning" title={macBlock.text}>
-                not on Mac
+            {block ? (
+              <span className="status-badge warning" title={block.text}>
+                {block.backend === "candle" ? "not on this platform" : "not on Mac"}
               </span>
             ) : null}
           </span>
@@ -258,9 +269,10 @@ export const ModelCard = React.memo(function ModelCard({
             ))}
           </ul>
         ) : null}
-        {!cleanupOnly && licenseGateApplies ? (
+        {!cleanupOnly && licenseNoticeVisible ? (
           <LicenseGateNotice
             credentialRequired={gated}
+            downloadOnOffer={downloadOnOffer}
             host={model.credentialHost}
             repoUrl={gated ? (gatedRepoUrl(model) ?? model.licenseUrl ?? null) : null}
             licenseUrl={model.licenseUrl}
@@ -283,7 +295,7 @@ export const ModelCard = React.memo(function ModelCard({
             licenseUrl={model.licenseUrl}
             licenseNotice={model.licenseNotice}
             nonCommercial={model.nonCommercial === true}
-            gateVisible={licenseGateApplies}
+            gateVisible={licenseNoticeVisible}
           />
         ) : null}
         {/* Per-component installation details + supported limits (sc-24216). Collapsed by default;
@@ -330,7 +342,9 @@ export const ModelCard = React.memo(function ModelCard({
         ) : null}
         {cleanupOnly ? (
           <p className="inline-warning">
-            This model is no longer available on this platform. Delete it to reclaim its existing local files.
+            {model.retiredCleanupOnly
+              ? "This model is retired. Delete it to reclaim its existing local files."
+              : "This model is no longer available on this platform. Delete it to reclaim its existing local files."}
           </p>
         ) : null}
         {!cleanupOnly && localDownloadJob ? (
@@ -382,6 +396,7 @@ export const ModelCard = React.memo(function ModelCard({
             {!mlxEnoughMemory && !hasTierMatrix ? (
               <p className="inline-warning">
                 Needs ≥ {mlxMinGb} GB unified memory; this Mac has ~{Math.round(unifiedMemoryGb)} GB. It may run out of memory.
+                {" "}<HelpLink anchor="warnings-before-you-start" topic="memory-admission" />
               </p>
             ) : null}
             {convertJob ? <WorkerProgressCard job={convertJob} onCancel={onCancelJob} onOpenQueue={onOpenQueue} /> : null}

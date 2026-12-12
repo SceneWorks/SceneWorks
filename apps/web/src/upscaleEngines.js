@@ -13,16 +13,16 @@
 // helpers so its React/Konva-free contract (and existing importers) are
 // unchanged.
 import { useEffect } from "react";
-import { UPSCALE_ENGINES, upscaleFactorsForEngine } from "./imageJobs.js";
+import { UPSCALE_ENGINES, upscaleFactorsForEngine } from "./upscaleEngineCatalog.js";
 import { IRIS_RESTORE_ENGINE, irisRestoreRunnable } from "./irisRestore.js";
-import { macUpscaleEngineBlocked } from "./macGating.js";
+import { upscaleEngineBlocked } from "./modelEligibility.js";
 
 export {
   UPSCALE_ENGINES,
   upscaleFactorsForEngine,
   upscaleEngineHasSoftness,
   upscaleEngineIsRestoration,
-} from "./imageJobs.js";
+} from "./upscaleEngineCatalog.js";
 
 // The guaranteed-available cross-platform upscaler; the fallback target when a
 // saved/selected engine is gated out on this platform.
@@ -39,7 +39,7 @@ export const DEFAULT_UPSCALE_ENGINE = "real-esrgan";
 export function availableUpscaleEngines(macCapabilities, models) {
   return UPSCALE_ENGINES.filter(
     (engine) =>
-      !macUpscaleEngineBlocked(macCapabilities, engine.key) &&
+      !upscaleEngineBlocked(macCapabilities, engine.key) &&
       (engine.key !== IRIS_RESTORE_ENGINE || irisRestoreRunnable(models)),
   );
 }
@@ -65,7 +65,7 @@ export function useUpscaleEngineFallback({
   setUpscaleFactor,
 }) {
   useEffect(() => {
-    if (!macUpscaleEngineBlocked(macCapabilities, upscaleEngine) && !irisSelectionUninstalled(upscaleEngine, models)) return;
+    if (!upscaleEngineBlocked(macCapabilities, upscaleEngine) && !irisSelectionUninstalled(upscaleEngine, models)) return;
     setUpscaleEngine(DEFAULT_UPSCALE_ENGINE);
     const factors = upscaleFactorsForEngine(DEFAULT_UPSCALE_ENGINE);
     if (!factors.includes(upscaleFactor)) setUpscaleFactor(factors[0]);

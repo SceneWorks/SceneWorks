@@ -23,6 +23,11 @@ pub(crate) struct FfmpegContext<'a> {
     settings: &'a Settings,
     job_id: &'a str,
     cancel_message: &'a str,
+    /// Whether a cancel seen while FFmpeg runs ends the job `Canceled` here (the default). A
+    /// caller that settles its own cancel (the RefMod batch records its items and releases its
+    /// extractor first, SW-6061) turns it off and gets `WorkerError::Canceled` back.
+    settle_cancel: bool,
+    local_cancel: Option<&'a gen_core::CancelFlag>,
 }
 
 impl<'a> FfmpegContext<'a> {
@@ -40,6 +45,25 @@ impl<'a> FfmpegContext<'a> {
             settings,
             job_id,
             cancel_message,
+            settle_cancel: true,
+            local_cancel: None,
+        }
+    }
+
+    /// Watch the caller's local cancellation independently of API network activity.
+    #[cfg(any(native_lane, all(test, unix)))]
+    pub(crate) fn with_local_cancel(self, cancel: &'a gen_core::CancelFlag) -> Self {
+        Self {
+            local_cancel: Some(cancel),
+            ..self
+        }
+    }
+
+    /// Leave a cancel to the caller: return `WorkerError::Canceled` without ending the job.
+    pub(crate) fn leaving_cancel_to_caller(self) -> Self {
+        Self {
+            settle_cancel: false,
+            ..self
         }
     }
 }
@@ -203,6 +227,8 @@ where
         settings,
         job_id: &job.id,
         cancel_message: ffmpeg_cancel_message,
+        settle_cancel: true,
+        local_cancel: None,
     };
     // sc-19549: seek to a frame that actually EXISTS. `timestamp` is a playhead, which can sit past
     // the end of the source (a still has one frame at t=0; a timeline item can outlive its clip),
@@ -509,13 +535,10 @@ pub(crate) async fn run_person_detect(
         .get("preview")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let confidence = job
-        .payload
-        .get("advanced")
-        .and_then(|advanced| advanced.get("confidence"))
-        .or_else(|| job.payload.get("confidence"))
-        .map_or(0.25, |value| value_f64(value, 0.25))
-        .clamp(0.01, 1.0);
+    let controls =
+        sceneworks_core::request_validation::utility_validation::person_controls(&job.payload)
+            .map_err(WorkerError::Validation)?;
+    let confidence = controls.confidence;
     let source_display_name = source
         .source_asset
         .get("displayName")
@@ -1149,6 +1172,8 @@ where
             settings,
             job_id: &job.id,
             cancel_message: "Person tracking canceled by user.",
+            settle_cancel: true,
+            local_cancel: None,
         },
     )
     .await?;
@@ -1824,13 +1849,10 @@ pub(crate) async fn run_person_track(
         .get("duration")
         .map_or(6.0, |value| value_f64(value, 6.0))
         .clamp(1.0, 3600.0);
-    let confidence = job
-        .payload
-        .get("advanced")
-        .and_then(|advanced| advanced.get("confidence"))
-        .or_else(|| job.payload.get("confidence"))
-        .map_or(0.25, |value| value_f64(value, 0.25))
-        .clamp(0.01, 1.0);
+    let controls =
+        sceneworks_core::request_validation::utility_validation::person_controls(&job.payload)
+            .map_err(WorkerError::Validation)?;
+    let confidence = controls.confidence;
     let is_preview = job
         .payload
         .get("preview")
@@ -1852,12 +1874,7 @@ pub(crate) async fn run_person_track(
 
     // Segmentation is on by default (Python `advanced.segment`); a per-frame SAM2 mask is
     // written for each detected target frame. `segment: false` skips it (maskState=missing).
-    let segment_enabled = job
-        .payload
-        .get("advanced")
-        .and_then(|advanced| advanced.get("segment"))
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
+    let segment_enabled = controls.segment;
     // The track id is generated up front so the SAM2 segmentation pass can write masks under
     // `person-tracks/{track_id}/masks/` before the sidecar is assembled.
     let track_id = format!("track_{}", Uuid::new_v4().simple());
@@ -2106,6 +2123,8 @@ pub(crate) async fn run_timeline_export_job(
             settings,
             job_id: &job.id,
             cancel_message: "Timeline export canceled by user.",
+            settle_cancel: true,
+            local_cancel: None,
         },
         store: &store,
         request,
@@ -4178,23 +4197,39 @@ where
         let Some(context) = context else {
             return std::future::pending::<WorkerError>().await;
         };
-        let mut interval = tokio::time::interval(progress_report_interval(context.settings));
-        interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        loop {
-            interval.tick().await;
-            if let Err(error) = heartbeat(
-                context.api,
-                context.settings,
-                WorkerStatus::Busy,
-                Some(context.job_id),
-            )
-            .await
-            {
-                return error;
+        let remote = async {
+            let mut interval = tokio::time::interval(progress_report_interval(context.settings));
+            interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            loop {
+                interval.tick().await;
+                if let Err(error) = heartbeat(
+                    context.api,
+                    context.settings,
+                    WorkerStatus::Busy,
+                    Some(context.job_id),
+                )
+                .await
+                {
+                    return error;
+                }
+                if cancel_requested_peek(context.api, context.job_id).await {
+                    return WorkerError::Canceled(context.cancel_message.to_owned());
+                }
             }
-            if cancel_requested_peek(context.api, context.job_id).await {
-                return WorkerError::Canceled(context.cancel_message.to_owned());
+        };
+        let Some(cancel) = context.local_cancel else {
+            return remote.await;
+        };
+        let local = async {
+            while !cancel.is_cancelled() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
+            WorkerError::Canceled(context.cancel_message.to_owned())
+        };
+        tokio::select! {
+            biased;
+            error = local => error,
+            error = remote => error,
         }
     };
     let output = sceneworks_core::media_process::run_command_with_stderr(
@@ -4211,7 +4246,7 @@ where
         Err(sceneworks_core::media_process::ProcessError::Control(error, cleanup)) => {
             // The neutral runner has already killed and reaped before the terminal update.
             if matches!(error, WorkerError::Canceled(_)) {
-                if let Some(context) = context {
+                if let Some(context) = context.filter(|context| context.settle_cancel) {
                     if let Err(error) =
                         mark_job_canceled(context.api, context.job_id, context.cancel_message).await
                     {
@@ -4254,6 +4289,10 @@ fn worker_error_with_cleanup(error: WorkerError, cleanup: Option<String>) -> Wor
             code,
         },
         WorkerError::InvalidPayload(detail) => WorkerError::InvalidPayload(suffix(detail)),
+        WorkerError::AdmissionRefused(mut refusal) => {
+            refusal.message = suffix(refusal.message);
+            WorkerError::AdmissionRefused(refusal)
+        }
         WorkerError::ExternalLibraryUnavailable(detail) => {
             WorkerError::ExternalLibraryUnavailable(suffix(detail))
         }
@@ -4268,6 +4307,77 @@ fn worker_error_with_cleanup(error: WorkerError, cleanup: Option<String>) -> Wor
 #[cfg(test)]
 mod ffmpeg_cleanup_error_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn local_cancel_reaps_the_child_while_the_worker_api_is_unresponsive() {
+        let scratch = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut settings = crate::test_env::offline_settings();
+        settings.data_dir = scratch.path().join("data");
+        let _cache = sceneworks_core::hf_home::test_support::CacheRootGuard::new(
+            settings.data_dir.clone(),
+            scratch.path().join("hub"),
+        );
+        settings.api_url = format!("http://{}", listener.local_addr().unwrap());
+        // Holding an unanswered connection allows the API heartbeat to remain pending.
+        let (connected, contact) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let _socket = listener.accept().await.unwrap();
+            let _ = connected.send(());
+            std::future::pending::<()>().await;
+        });
+        let api = ApiClient::new(&settings);
+        let stopped = gen_core::CancelFlag::new();
+        let pid_file = scratch.path().join("child.pid");
+        let context = FfmpegContext::new(&api, &settings, "test-clip", "Clip stopped.")
+            .leaving_cancel_to_caller()
+            .with_local_cancel(&stopped);
+        let child = run_ffmpeg(
+            vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                r#"printf '%s' "$$" > "$1"; exec sleep 60"#.into(),
+                "fixture".into(),
+                pid_file.display().to_string(),
+            ],
+            Some(context),
+        );
+        let stop = async {
+            let pid = tokio::time::timeout(Duration::from_secs(2), async {
+                contact.await.unwrap();
+                loop {
+                    if let Some(pid) = std::fs::read_to_string(&pid_file)
+                        .ok()
+                        .filter(|pid| pid.parse::<u32>().is_ok())
+                    {
+                        break pid;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await;
+            stopped.cancel();
+            pid.unwrap()
+        };
+        let (result, pid) =
+            tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(child, stop) })
+                .await
+                .unwrap();
+        server.abort();
+        assert!(
+            matches!(result, Err(WorkerError::Canceled(message)) if message == "Clip stopped.")
+        );
+        let status = std::process::Command::new("/bin/kill")
+            .args(["-0", &pid])
+            .output()
+            .unwrap()
+            .status;
+        assert!(
+            !status.success(),
+            "the child must be reaped before returning cancellation"
+        );
+    }
 
     #[test]
     fn cleanup_detail_preserves_primary_timeout_and_cancel_classification() {
@@ -5075,6 +5185,8 @@ mod person_track_e2e_tests {
                 settings: &crate::test_env::offline_settings(),
                 job_id: "render-track-frames-verify",
                 cancel_message: "",
+                settle_cancel: true,
+                local_cancel: None,
             },
         )
         .await
@@ -5173,6 +5285,8 @@ mod person_track_e2e_tests {
                 settings: &crate::test_env::offline_settings(),
                 job_id: "render-track-frames-ungated",
                 cancel_message: "",
+                settle_cancel: true,
+                local_cancel: None,
             },
         )
         .await
@@ -5425,6 +5539,8 @@ mod person_track_e2e_tests {
                     settings: &crate::Settings::from_env(),
                     job_id: "render-track-frames-fallback",
                     cancel_message: "",
+                    settle_cancel: true,
+            local_cancel: None,
                 },
             )
             .await
@@ -5448,6 +5564,8 @@ mod person_track_e2e_tests {
                     settings: &crate::Settings::from_env(),
                     job_id: "render-track-frames-fallback-ref",
                     cancel_message: "",
+                    settle_cancel: true,
+            local_cancel: None,
                 },
             )
             .await
@@ -6111,6 +6229,11 @@ mod timeline_audio_mix_tests {
 
     const SAMPLE_RATE: f64 = 48_000.0;
 
+    /// Hang guard for real ffmpeg fixture runs. These bounds catch a graph that never reaches EOF
+    /// (an infinite-pad regression hangs forever), not slowness: a loaded CI runner encoding a
+    /// 248-frame crossfade has exceeded ten seconds, so the bound must not double as a speed test.
+    const FIXTURE_FFMPEG_BOUND: Duration = Duration::from_secs(120);
+
     fn scratch(prefix: &str) -> tempfile::TempDir {
         tempfile::Builder::new()
             .prefix(prefix)
@@ -6734,7 +6857,7 @@ mod timeline_audio_mix_tests {
             ],
             path,
         );
-        run_ffmpeg_capture_stderr_inner(args, None, None, Duration::from_secs(10))
+        run_ffmpeg_capture_stderr_inner(args, None, None, FIXTURE_FFMPEG_BOUND)
             .await
             .unwrap();
         assert!(std::fs::metadata(path).unwrap().len() < 16 * 1024 * 1024);
@@ -6839,7 +6962,7 @@ mod timeline_audio_mix_tests {
                 output.display().to_string(),
             ];
             assert!(!args.iter().any(|arg| arg == "-shortest"));
-            run_ffmpeg_capture_stderr_inner(args, None, None, Duration::from_secs(10))
+            run_ffmpeg_capture_stderr_inner(args, None, None, FIXTURE_FFMPEG_BOUND)
                 .await
                 .expect("the graph must terminate intrinsically, even without -shortest");
             assert_eq!(
@@ -6880,6 +7003,8 @@ mod timeline_audio_mix_tests {
             settings: &settings,
             job_id: "picture-cancel",
             cancel_message: "cancel before picture decode",
+            settle_cancel: true,
+            local_cancel: None,
         };
         let result = mux_audio(
             "must-not-start-canceled-picture-probe",
@@ -6905,7 +7030,7 @@ mod timeline_audio_mix_tests {
         let output = dir.path().join("must-not-exist.mp4");
         std::fs::write(&picture, b"not a rendered picture").unwrap();
         let error = tokio::time::timeout(
-            Duration::from_secs(10),
+            FIXTURE_FFMPEG_BOUND,
             mux_audio("ffmpeg", &picture, &[], 24, &output, None),
         )
         .await
@@ -6950,7 +7075,7 @@ mod timeline_audio_mix_tests {
             let timing = PictureTiming::from_segments(&segments);
             let picture = root.join(format!("picture_{crossfade}.mp4"));
             tokio::time::timeout(
-                Duration::from_secs(10),
+                FIXTURE_FFMPEG_BOUND,
                 mux_segments("ffmpeg", &segments, root, &picture, None),
             )
             .await
@@ -7011,7 +7136,7 @@ mod timeline_audio_mix_tests {
             let mut args = audio_mix_args("ffmpeg", &picture, &sources, samples, &output).unwrap();
             // Prove intrinsic graph EOF: do not let -shortest hide an infinite-pad regression.
             args.retain(|arg| arg != "-shortest");
-            run_ffmpeg_capture_stderr_inner(args, None, None, Duration::from_secs(10))
+            run_ffmpeg_capture_stderr_inner(args, None, None, FIXTURE_FFMPEG_BOUND)
                 .await
                 .unwrap();
             assert_eq!(

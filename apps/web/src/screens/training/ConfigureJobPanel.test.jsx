@@ -189,7 +189,6 @@ it("renders a target-seeded logit-normal timestep schedule", () => {
 
 it.each([
   ["Anima", "anima_lora"],
-  ["Mage", "mage_flow_lora"],
 ])("does not offer SD3-only logit-normal scheduling for %s", (_name, kernel) => {
   const selectedTarget = {
     ...TARGET,
@@ -721,10 +720,14 @@ describe("ConfigureJobPanel — Iris", () => {
     expect(submitButton().disabled).toBe(false);
   });
 
-  it("outlines a micro-step field that is not a multiple of the accumulation", () => {
-    mount(<ConfigureJobPanel {...irisProps({}, { gradientAccumulation: "4", sampleEvery: "250", saveEvery: "200" })} />);
+  it("outlines a typed portable micro-step refusal on the authored field", () => {
+    mount(<ConfigureJobPanel
+      {...irisProps({}, { gradientAccumulation: "4", sampleEvery: "250", saveEvery: "200" })}
+      trainingRefusal={{ code: "invalid_training_option", field: "config.advanced.sampleEvery", detail: "Sample cadence must match accumulation" }}
+    />);
     expect(labelled("Sample cadence", "input").getAttribute("aria-invalid")).toBe("true");
     expect(labelled("Checkpoint cadence", "input").getAttribute("aria-invalid")).toBeNull();
+    expect(chips()).toContain("Sample cadence must match accumulation");
     expect(submitButton().disabled).toBe(true);
   });
 });
@@ -1855,10 +1858,10 @@ describe("ConfigureJobPanel technique toggles on a refused combination", () => {
   // E-LatentLPIPS: refused only by the full fine-tune (it decodes no video stream).
   const LPIPS = ["E-LatentLPIPS loss", "supportsLatentLpipsLoss"];
   const supports = Object.fromEntries([...SECTIONS, LPIPS].map(([, limit]) => [limit, true]));
-  const MAGE = {
-    id: "mage_flow_base_lora",
-    name: "Mage-Flow Base LoRA",
-    baseModel: "mage_flow_base",
+  const FULL_BASE = {
+    id: "test_full_base_lora",
+    name: "Full-base training fixture",
+    baseModel: "test_full_base",
     limits: { networkTypes: ["lora", "lokr", "full"], ...supports },
   };
   const LTX25 = {
@@ -1893,7 +1896,7 @@ describe("ConfigureJobPanel technique toggles on a refused combination", () => {
   }
 
   for (const [scenario, target, extra, reason, refused] of [
-    ["a Mage full base fine-tune", MAGE, { networkType: "full" }, "not a full fine-tune", [...SECTIONS, LPIPS]],
+    ["a full base fine-tune", FULL_BASE, { networkType: "full" }, "not a full fine-tune", [...SECTIONS, LPIPS]],
     ["an LTX-2.5 no-video workflow", LTX25, { ltxWorkflow: "t2a_lora" }, "generates none", SECTIONS],
   ]) {
     it(`keeps every toggle clickable on ${scenario} and unblocks Start once it is unticked`, () => {
@@ -1994,6 +1997,43 @@ describe("ConfigureJobPanel base-licence notice", () => {
   });
 });
 
+// SW-7103: MiniMax-H3-Image trains over an installed tier; the panel offers the target's advertised
+// tiers and writes the choice to the draft. Targets without `limits.baseTiers` show no picker.
+describe("ConfigureJobPanel base tier picker", () => {
+  const baseTierSelect = () =>
+    [...container.querySelectorAll("label")]
+      .find((label) => label.textContent.startsWith("Base tier"))
+      ?.querySelector("select");
+
+  it("offers the advertised tiers and updates the draft", () => {
+    const changes = [];
+    mount(
+      <ConfigureJobPanel
+        {...baseProps({
+          showAdvancedConfig: true,
+          baseTierOptions: ["auto", "bf16", "q8", "q4"],
+          configDraft: { ...VALID_DRAFT, baseTier: "auto" },
+          updateConfigDraft: (key, value) => changes.push([key, value]),
+        })}
+      />,
+    );
+    const select = baseTierSelect();
+    expect(select).toBeTruthy();
+    expect([...select.options].map((option) => option.value)).toEqual(["auto", "bf16", "q8", "q4"]);
+    expect(select.value).toBe("auto");
+    act(() => {
+      select.value = "q4";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(changes).toContainEqual(["baseTier", "q4"]);
+  });
+
+  it("shows no picker for a target without tiers", () => {
+    mount(<ConfigureJobPanel {...baseProps({ showAdvancedConfig: true })} />);
+    expect(baseTierSelect()).toBeUndefined();
+  });
+});
+
 // sc-24161 review: a target the host cannot run is disabled in the picker with the host-specific
 // reason (off-Mac: the MLX-only edit kernel reads "Apple Silicon only").
 describe("ConfigureJobPanel host-blocked targets", () => {
@@ -2015,5 +2055,97 @@ describe("ConfigureJobPanel host-blocked targets", () => {
     expect(option.textContent).toContain("Apple Silicon only");
     const free = [...container.querySelectorAll("option")].find((node) => node.value === "t1");
     expect(free.disabled).toBe(false);
+  });
+});
+
+it.each(["pending", "server-required"])("blocks training while feedback is %s", (state) => {
+  const submitTrainingJob = vi.fn();
+  mount(<ConfigureJobPanel {...baseProps({ submitTrainingJob, trainingFeedback: { state } })} />);
+  expect(submitButton().disabled).toBe(true);
+  if (state === "pending") expect(container.querySelector('[role="status"]')).toBeNull();
+  else expect(container.textContent).toContain("Reconnect to continue");
+  act(() => submitButton().click());
+  expect(submitTrainingJob).not.toHaveBeenCalled();
+  mount(<ConfigureJobPanel {...baseProps({ submitTrainingJob, trainingFeedback: { state: "valid" } })} />);
+  expect(submitButton().disabled).toBe(false);
+  act(() => submitButton().click());
+  expect(submitTrainingJob).toHaveBeenCalledTimes(1);
+});
+
+describe("Training Studio controls the engine fixes or ignores (SW-7507)", () => {
+  const labelFor = (text) =>
+    Array.from(container.querySelectorAll("label")).find((label) => label.textContent.trim().startsWith(text)) ?? null;
+  const inputFor = (text) => labelFor(text)?.querySelector("input, select") ?? null;
+
+  // Mutation that reds this: the LTX condition inputs back to editable inputs fed by the draft.
+  it("shows the LTX workflow's fixed condition values read-only and keeps the tensor key editable", () => {
+    const selectedTarget = trainingTargets.targets.find((target) => target.id === "ltx_2_5_video_lora");
+    const activeDataset = { id: "ds_ltx", name: "Clips" };
+    let draft = {
+      ...configDraftFromTarget(selectedTarget, activeDataset, ["auto"]),
+      ltxWorkflow: "av2av_ic_lora",
+      // A stale draft: the panel must show (and the run must submit) the workflow's values.
+      ltxVideo: { isGenerated: true, conditions: [{ type: "reference", probability: 0.3, tensorKey: "clip_ref" }] },
+      ltxAudio: null,
+    };
+    const updateConfigDraft = (key, value) => {
+      draft = { ...draft, [key]: value };
+    };
+    mount(<ConfigureJobPanel {...baseProps({ selectedTarget, activeDataset, configDraft: draft, updateConfigDraft })} />);
+    const section = container.querySelector('[aria-label="LTX-2.5 workflow"]');
+    const inputs = (text) =>
+      Array.from(section.querySelectorAll("label"))
+        .filter((label) => label.textContent.trim().startsWith(text))
+        .map((label) => label.querySelector("input"));
+    const [videoProbability, audioProbability] = inputs("Reference probability");
+    const [videoSpatial, audioSpatial] = inputs("Spatial scale factor");
+    const [videoTemporal, audioTemporal] = inputs("Temporal scale factor");
+    expect([videoProbability.value, videoSpatial.value, videoTemporal.value]).toEqual(["1", "32", "8"]);
+    expect([audioProbability.value, audioSpatial.value, audioTemporal.value]).toEqual(["1", "1", "4"]);
+    for (const input of [videoProbability, videoSpatial, videoTemporal, audioProbability, audioSpatial, audioTemporal]) {
+      expect(input.readOnly).toBe(true);
+    }
+    const [videoKey] = inputs("Tensor key");
+    expect(videoKey.readOnly).toBe(false);
+    expect(videoKey.value).toBe("clip_ref");
+    act(() => setInput(videoKey, "my_ref"));
+    const sent = trainingConfigSnapshot({ activeDataset, configDraft: draft, selectedTarget }).config.advanced;
+    expect(sent.ltxVideo.conditions).toEqual([
+      { type: "reference", probability: 1, tensorKey: "my_ref", spatialScaleFactor: 32, temporalScaleFactor: 8 },
+    ]);
+  });
+
+  // Mutation that reds this: the d_coef control's `visible` constant (always or never shown).
+  it("offers Prodigy's d_coef only with Prodigy", () => {
+    const props = (optimizer) =>
+      baseProps({
+        showAdvancedConfig: true,
+        visibleOptimizerOptions: ["adamw", "prodigyopt"],
+        configDraft: { ...VALID_DRAFT, optimizer, optimizerDCoef: "1" },
+      });
+    mount(<ConfigureJobPanel {...props("prodigyopt")} />);
+    expect(inputFor("Prodigy d_coef")?.value).toBe("1");
+    mount(<ConfigureJobPanel {...props("adamw")} />);
+    expect(inputFor("Prodigy d_coef")).toBeNull();
+  });
+
+  // Mutation that reds this: either old tooltip ("Optimizer steps accumulated…", "-1 lets LyCORIS
+  // pick the largest factor…").
+  it("describes gradient accumulation and the LoKr factor as the trainers apply them", () => {
+    mount(
+      <ConfigureJobPanel
+        {...baseProps({
+          showAdvancedConfig: true,
+          showNetworkType: true,
+          isLokrNetwork: true,
+          networkTypeOptions: ["lora", "lokr"],
+          configDraft: { ...VALID_DRAFT, networkType: "lokr", decomposeFactor: "-1" },
+        })}
+      />,
+    );
+    expect(labelFor("Gradient accumulation").title).toContain("averaged");
+    const lokr = labelFor("LoKr factor").title;
+    expect(lokr).toContain("most balanced divisor pair");
+    expect(lokr).not.toContain("largest factor");
   });
 });

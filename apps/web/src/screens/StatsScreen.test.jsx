@@ -53,7 +53,11 @@ vi.mock("../hooks/useGenerationMetrics.js", () => ({
 
 // recharts' ResponsiveContainer observes size via ResizeObserver, which jsdom
 // doesn't implement — stub it so the charts mount in the test env.
+// The constructor takes the callback, as the real ResizeObserver requires.
 globalThis.ResizeObserver ||= class {
+  constructor(callback) {
+    this.callback = callback;
+  }
   observe() {}
   unobserve() {}
   disconnect() {}

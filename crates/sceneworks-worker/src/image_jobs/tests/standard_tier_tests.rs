@@ -23,7 +23,6 @@ use super::super::NVFP4_TIER;
 #[cfg(not(target_os = "macos"))]
 use super::anima_dense_split_files_dir;
 use super::anima_tier_subdir;
-use super::boogu_model_subdir;
 use super::dense_tier_subdir;
 use super::ideogram_model_subdir;
 use super::is_anima_model;
@@ -35,11 +34,23 @@ use crate::Value;
 use serde_json::json;
 
 fn request(advanced: serde_json::Value) -> ImageRequest {
-    ImageRequest::from_payload(
-        json!({ "model": "sd3_5_large", "advanced": advanced })
-            .as_object()
-            .unwrap(),
-    )
+    let payload = json!({ "model": "sd3_5_large", "advanced": advanced });
+    let authored = payload.as_object().unwrap();
+    let mut effective = authored.clone();
+    if let Some(value) = effective
+        .get_mut("advanced")
+        .and_then(serde_json::Value::as_object_mut)
+        .and_then(|advanced| advanced.get_mut("mlxQuantize"))
+    {
+        if let Some(lowered) = sceneworks_core::options::legacy_integer(value) {
+            *value = lowered;
+        }
+    }
+    ImageRequest::from_resolved(authored, &effective).unwrap()
+}
+
+fn resolved_request(payload: &serde_json::Map<String, serde_json::Value>) -> ImageRequest {
+    ImageRequest::from_resolved(payload, payload).unwrap()
 }
 
 /// A4 (sc-10189): the generic img2img arm keys off the `ui.img2img` manifest flag the catalog
@@ -49,7 +60,7 @@ fn request(advanced: serde_json::Value) -> ImageRequest {
 #[test]
 fn model_supports_img2img_reads_the_ui_manifest_flag() {
     let entry = |manifest: serde_json::Value| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({ "model": "m", "modelManifestEntry": manifest })
                 .as_object()
                 .unwrap(),
@@ -74,7 +85,7 @@ fn model_supports_img2img_reads_the_ui_manifest_flag() {
 #[test]
 fn sana_variants_use_the_generic_img2img_worker_gate() {
     let request = |model: &str, mode: &str, manifest_flag: bool| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({
                 "model": model,
                 "mode": mode,
@@ -109,7 +120,7 @@ fn sana_variants_use_the_generic_img2img_worker_gate() {
 #[test]
 fn zimage_generic_img2img_yields_to_identity_reference() {
     let req = |advanced: serde_json::Value| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({
                 "model": "z_image_turbo",
                 "modelManifestEntry": { "ui": { "img2img": true } },
@@ -139,7 +150,7 @@ fn zimage_generic_img2img_yields_to_identity_reference() {
         false
     ));
     // Model without the ui.img2img flag → never the generic path.
-    let no_flag = ImageRequest::from_payload(
+    let no_flag = resolved_request(
         json!({ "model": "z_image_turbo", "modelManifestEntry": { "ui": {} }, "advanced": {} })
             .as_object()
             .unwrap(),
@@ -161,7 +172,7 @@ fn zimage_generic_img2img_yields_to_identity_reference() {
 #[test]
 fn ideogram_img2img_routes_by_mode() {
     let req = |model: &str, mode: &str| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({
                 "model": model,
                 "mode": mode,
@@ -194,6 +205,54 @@ fn seed_tier(root: &Path, tier: &str, file: &str) {
     let dir = root.join(tier).join("transformer");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(file), b"x").unwrap();
+}
+
+/// SW-7183: the standard-tier loader loads the tier admission selected
+/// (`requested_runtime_variant`), not the bit count, when a higher-ranked carrier names another:
+/// the top-level `variant` over `advanced.quantTier` over `advanced.mlxQuantize`.
+#[test]
+fn the_standard_tier_loader_loads_the_tier_admission_selected() {
+    use sceneworks_core::model_artifacts::artifact_selection::requested_runtime_variant;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for tier in ["q4", "q8", "bf16"] {
+        seed_tier(root, tier, "diffusion_pytorch_model.safetensors");
+    }
+    for (fields, admitted) in [
+        (
+            json!({"variant": "q4", "advanced": {"mlxQuantize": 8}}),
+            "q4",
+        ),
+        (
+            json!({"variant": "bf16", "advanced": {"mlxQuantize": 4}}),
+            "bf16",
+        ),
+        (
+            json!({"variant": "Q8", "advanced": {"quantTier": "q4", "mlxQuantize": 4}}),
+            "q8",
+        ),
+        (
+            json!({"advanced": {"quantTier": "q4", "mlxQuantize": 8}}),
+            "q4",
+        ),
+        (json!({"advanced": {"mlxQuantize": 16}}), "bf16"),
+    ] {
+        let mut payload = json!({"model": "sd3_5_large"});
+        for (key, field) in fields.as_object().unwrap() {
+            payload[key] = field.clone();
+        }
+        let payload = payload.as_object().unwrap();
+        assert_eq!(
+            requested_runtime_variant(payload).as_deref(),
+            Some(admitted),
+            "{fields}"
+        );
+        assert_eq!(
+            standard_tier_subdir(root, &resolved_request(payload)),
+            root.join(admitted),
+            "{fields}"
+        );
+    }
 }
 
 #[test]
@@ -283,8 +342,9 @@ fn default_tier_is_q8_not_q4_regression() {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("anima-base-v1.0.safetensors"), b"x").unwrap();
         }
-        let anima_default =
-            ImageRequest::from_payload(json!({ "model": "anima_base" }).as_object().unwrap());
+        let anima_payload = json!({ "model": "anima_base" });
+        let anima_map = anima_payload.as_object().unwrap();
+        let anima_default = ImageRequest::from_resolved(anima_map, anima_map).unwrap();
         assert_eq!(
             anima_tier_subdir(anima_root.path(), &anima_default),
             anima_root.path().join("q8"),
@@ -390,7 +450,7 @@ fn resolves_flat_unified_backbone_tiers() {
 #[test]
 fn sensenova_tier_selection_skips_a_torn_tier_for_a_complete_sibling() {
     let sensenova_request = |bits: serde_json::Value| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({ "model": "sensenova_u1_8b", "advanced": { "mlxQuantize": bits } })
                 .as_object()
                 .unwrap(),
@@ -448,7 +508,7 @@ fn sensenova_tier_selection_skips_a_torn_tier_for_a_complete_sibling() {
 #[test]
 fn anima_tier_subdir_selects_and_falls_back() {
     let anima_request = |bits: serde_json::Value| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({ "model": "anima_base", "advanced": { "mlxQuantize": bits } })
                 .as_object()
                 .unwrap(),
@@ -515,7 +575,7 @@ fn anima_tier_subdir_selects_and_falls_back() {
     // sc-10731 — the per-model quality FLOOR now DRIVES the anima default (was a hardcode).
     // A floored request carries `advanced.mlxQuantize` AND the forwarded manifest floor.
     let floored_request = |bits: serde_json::Value, floor: &str| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({
                 "model": "anima_base",
                 "advanced": { "mlxQuantize": bits },
@@ -647,8 +707,11 @@ fn nvfp4_requested_reads_only_the_explicit_quant_tier_label() {
     assert!(!nvfp4_requested(&request(
         json!({ "quantTier": "int8-convrot" })
     )));
-    assert!(!nvfp4_requested(&request(json!({ "quantTier": 4 }))));
-    assert!(!nvfp4_requested(&request(json!({ "quantTier": true }))));
+    for invalid in [json!(4), json!(true)] {
+        let payload = json!({ "model": "sd3_5_large", "advanced": { "quantTier": invalid } });
+        let map = payload.as_object().unwrap();
+        assert!(ImageRequest::from_resolved(map, map).is_err());
+    }
     for bits in [0, 4, 8] {
         assert!(
                 !nvfp4_requested(&request(json!({ "mlxQuantize": bits }))),
@@ -819,7 +882,7 @@ fn the_nvfp4_arm_never_short_circuits_the_dense_te_carve_out() {
     // The declared dense-TE turnkey (sc-15799: the manifest flag is the only form) and a novel
     // manifest-flag model, with EVERY gate for the NVFP4 arm satisfied: explicit pick, Blackwell
     // host, and the `nvfp4/` tier resolved.
-    let by_id = ImageRequest::from_payload(
+    let by_id = resolved_request(
         json!({
             "model": "flux2_klein_9b",
             "advanced": { "quantTier": "nvfp4" },
@@ -828,7 +891,7 @@ fn the_nvfp4_arm_never_short_circuits_the_dense_te_carve_out() {
         .as_object()
         .unwrap(),
     );
-    let by_manifest = ImageRequest::from_payload(
+    let by_manifest = resolved_request(
         json!({
             "model": "some_matrix_model",
             "advanced": { "quantTier": "nvfp4" },
@@ -922,26 +985,6 @@ fn effective_quant_label_never_aliases_nvfp4_to_bf16_or_q4() {
             (Some("int8-convrot".to_owned()), None)
         );
     }
-}
-
-/// sc-16025: provider-local floors are part of the effective numeric identity. The label stored
-/// on the asset/effective-settings record must not collapse Mage's mixed q4/q8 load to plain q4.
-#[cfg(native_lane)]
-#[test]
-fn mage_q4_label_includes_every_descriptor_declared_component_floor() {
-    let request = ImageRequest::from_payload(
-        json!({ "model": "mage_flow", "advanced": { "mlxQuantize": 4 } })
-            .as_object()
-            .unwrap(),
-    );
-    let q4_dir = PathBuf::from("/models/mage_flow/q4");
-    let (label, bits) = effective_quant_label_gated(&request, false, Some(&q4_dir));
-    assert_eq!(
-        label.as_deref(),
-        Some("q4+[textEncoder:q8,transformerHead:q8]")
-    );
-    assert_ne!(label.as_deref(), Some("q4"));
-    assert_eq!(bits, None, "a mixed-width profile has no single bit count");
 }
 
 /// sc-11042 / epic 11037 SC#5 — **the recorded label must describe the tier that RAN.**
@@ -1069,7 +1112,7 @@ fn krea_model_subdir_wires_nvfp4_without_changing_its_existing_tiers() {
 #[test]
 fn min_quality_floor_reads_valid_manifest_values_only() {
     let with_floor = |mlx: serde_json::Value| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({ "model": "anima_base", "modelManifestEntry": { "mlx": mlx } })
                 .as_object()
                 .unwrap(),
@@ -1101,7 +1144,7 @@ fn standard_tier_subdir_clamps_default_to_the_floor() {
             Some(b) => json!({ "mlxQuantize": b }),
             None => json!({}),
         };
-        ImageRequest::from_payload(
+        resolved_request(
             json!({
                 "model": "some_matrix_model",
                 "advanced": advanced,
@@ -1167,8 +1210,7 @@ fn anima_default_tier_with_adapter_builds_loadable_spec() {
     use gen_core::{AdapterKind, AdapterSpec, Quant};
 
     // 1. A default Anima request IS quantized — the premise that made the guard fire everywhere.
-    let base_default =
-        ImageRequest::from_payload(json!({ "model": "anima_base" }).as_object().unwrap());
+    let base_default = resolved_request(json!({ "model": "anima_base" }).as_object().unwrap());
     assert_eq!(
         resolve_quant(&base_default, None),
         (Some(Quant::Q8), Some(8)),
@@ -1176,14 +1218,14 @@ fn anima_default_tier_with_adapter_builds_loadable_spec() {
              fail at load on the DEFAULT tier"
     );
     // aesthetic/turbo ship manifest `mlx.quantize: 4`; still quantized, so still hit the guard.
-    let aesthetic = ImageRequest::from_payload(
+    let aesthetic = resolved_request(
         json!({ "model": "anima_aesthetic", "modelManifestEntry": { "mlx": { "quantize": 4 } } })
             .as_object()
             .unwrap(),
     );
     assert_eq!(resolve_quant(&aesthetic, None), (Some(Quant::Q4), Some(4)));
     // Only an explicit bf16 opt-out escaped the bug.
-    let bf16 = ImageRequest::from_payload(
+    let bf16 = resolved_request(
         json!({ "model": "anima_base", "advanced": { "mlxQuantize": 0 } })
             .as_object()
             .unwrap(),
@@ -1272,7 +1314,7 @@ fn sensenova_candle_tier_follows_the_request_not_a_forced_dense_tier() {
         std::fs::write(root.join(tier).join("model.safetensors"), "weights").unwrap();
     }
     let req = |model: &str, advanced: serde_json::Value| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({
                 "model": model,
                 "advanced": advanced,
@@ -1331,7 +1373,7 @@ fn sdxl_realvisxl_q4_tier_mlx_smoke() {
     // The worker resolution: a default `realvisxl` request (no mlxQuantize) prefers the q8 default
     // (sc-10726) but CLAMPS to installed — only the q4 tier was downloaded here (`--include "q4/*"`),
     // so it lands on q4/.
-    let req = ImageRequest::from_payload(
+    let req = resolved_request(
         json!({ "model": "realvisxl", "advanced": {} })
             .as_object()
             .unwrap(),
@@ -1392,10 +1434,10 @@ fn sdxl_realvisxl_q4_tier_mlx_smoke() {
 }
 
 /// A model built with a manifest entry so `uses_standard_tier_layout` / `is_dense_te_tier`
-/// can be exercised without touching the hardcoded registries.
+/// can be exercised without editing the compiled builtin registry.
 #[cfg(native_lane)]
 fn manifest_request(model: &str, mlx: serde_json::Value) -> ImageRequest {
-    ImageRequest::from_payload(
+    resolved_request(
         json!({ "model": model, "modelManifestEntry": { "mlx": mlx } })
             .as_object()
             .unwrap(),
@@ -1403,12 +1445,12 @@ fn manifest_request(model: &str, mlx: serde_json::Value) -> ImageRequest {
 }
 
 /// sc-8508: the standard-tier routing is manifest-driven — a model NOT in
-/// [`STANDARD_TIER_MODELS`] opts in via `mlx.standardTierLayout: true`, while a registry model
-/// stays true without the flag and an ordinary model stays false. Back-compat guard.
+/// the compiled product opt-in uses `mlx.standardTierLayout: true`; an imported model can still
+/// opt in through its request manifest, while a model with neither flag stays false.
 #[cfg(native_lane)]
 #[test]
-fn standard_tier_layout_is_manifest_driven_with_registry_backcompat() {
-    // Registry member, no manifest flag → still true.
+fn standard_tier_layout_uses_compiled_product_or_import_manifest() {
+    // Builtin product owns the flag, even when a request's manifest omits it.
     assert!(uses_standard_tier_layout(&manifest_request(
         "flux2_dev",
         json!({})
@@ -1423,6 +1465,42 @@ fn standard_tier_layout_is_manifest_driven_with_registry_backcompat() {
         "some_dense_model",
         json!({})
     )));
+}
+
+#[cfg(native_lane)]
+#[test]
+fn shipped_standard_tier_membership_is_compiled_product_data() {
+    for id in [
+        "flux2_dev",
+        "sd3_5_large",
+        "sd3_5_large_turbo",
+        "sd3_5_medium",
+        "z_image_turbo",
+        "z_image",
+        "z_image_edit",
+        "flux2_klein_9b",
+        "flux2_klein_9b_kv",
+        "qwen_image",
+        "qwen_image_edit_2511",
+        "qwen_image_edit_2511_lightning",
+        "flux_schnell",
+        "flux_dev",
+        "pulid_flux_dev",
+        "sana_1600m",
+        "sana_sprint_1600m",
+        "kolors",
+    ] {
+        assert!(
+            uses_standard_tier_layout(&manifest_request(id, json!({}))),
+            "{id}"
+        );
+    }
+    for id in ["ideogram_4", "krea_2_turbo", "qwen_image_2_1"] {
+        assert!(
+            !uses_standard_tier_layout(&manifest_request(id, json!({}))),
+            "{id}"
+        );
+    }
 }
 
 /// sc-15799: the dense-TE guard is MANIFEST-ONLY. An above-tier residency the shared decision cannot
@@ -1502,7 +1580,7 @@ fn dense_tier_subdir_descends_into_turnkeys_and_passes_flat_snapshots_through() 
 #[test]
 fn krea_model_subdir_selects_tier_and_falls_back_to_downloaded() {
     let krea_request = |bits: serde_json::Value| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({ "model": "krea_2_raw", "advanced": { "mlxQuantize": bits } })
                 .as_object()
                 .unwrap(),
@@ -1597,7 +1675,7 @@ const KREA_COMPONENTS: &[&str] = &[
 #[test]
 fn krea_tier_probe_skips_a_torn_tier_for_a_complete_sibling() {
     let krea_request = |bits: serde_json::Value| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({ "model": "krea_2_raw", "advanced": { "mlxQuantize": bits } })
                 .as_object()
                 .unwrap(),
@@ -1637,7 +1715,7 @@ fn krea_tier_probe_skips_a_torn_tier_for_a_complete_sibling() {
 /// loadable tier), never a silent no-op, and the resolver logs which tier is short.
 #[test]
 fn krea_tier_probe_still_returns_a_torn_tier_when_it_is_all_there_is() {
-    let request = ImageRequest::from_payload(
+    let request = resolved_request(
         json!({ "model": "krea_2_raw", "advanced": {} })
             .as_object()
             .unwrap(),
@@ -1735,7 +1813,7 @@ fn seed_sana_tier(root: &Path, tier: &str, complete: bool) {
 #[test]
 fn sana_torn_tier_falls_through_to_a_complete_sibling() {
     let request = |bits: serde_json::Value| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({ "model": "sana_1600m", "advanced": { "mlxQuantize": bits } })
                 .as_object()
                 .unwrap(),
@@ -1761,7 +1839,7 @@ fn sana_torn_tier_falls_through_to_a_complete_sibling() {
 /// from before — the user gets the same loader error they would have, never a silent no-op.
 #[test]
 fn sana_torn_tier_is_returned_when_it_is_all_there_is() {
-    let request = ImageRequest::from_payload(
+    let request = resolved_request(
         json!({ "model": "sana_1600m", "advanced": {} })
             .as_object()
             .unwrap(),
@@ -1779,7 +1857,7 @@ fn sana_torn_tier_is_returned_when_it_is_all_there_is() {
 /// their completeness stays `tier_components_present` — the added SANA branch never touches them.
 #[test]
 fn non_sana_standard_turnkey_ignores_the_sana_completeness_branch() {
-    let request = ImageRequest::from_payload(
+    let request = resolved_request(
         json!({ "model": "flux_dev", "advanced": {} })
             .as_object()
             .unwrap(),
@@ -1792,53 +1870,12 @@ fn non_sana_standard_turnkey_ignores_the_sana_completeness_branch() {
     assert_eq!(standard_tier_subdir(root, &request), root.join("q8"));
 }
 
-/// Seed a Boogu tier folder (`<variant>` / `<variant>-q4` / `<variant>-bf16`): packed transformer +
-/// its config, and (when `complete`) the Qwen3-VL `mllm/` with tokenizer and the VAE. No index.
-fn seed_boogu_tier(root: &Path, folder: &str, complete: bool) {
-    let dir = root.join(folder);
-    std::fs::create_dir_all(dir.join("transformer")).unwrap();
-    std::fs::write(
-        dir.join("transformer/diffusion_pytorch_model.safetensors"),
-        b"x",
-    )
-    .unwrap();
-    std::fs::write(dir.join("transformer/config.json"), b"{}").unwrap();
-    if complete {
-        std::fs::create_dir_all(dir.join("mllm")).unwrap();
-        std::fs::write(dir.join("mllm/model.safetensors"), b"x").unwrap();
-        std::fs::write(dir.join("mllm/tokenizer.json"), b"{}").unwrap();
-        std::fs::create_dir_all(dir.join("vae")).unwrap();
-        std::fs::write(dir.join("vae/diffusion_pytorch_model.safetensors"), b"x").unwrap();
-    }
-}
-
-/// A torn Boogu tier (transformer present, `mllm/tokenizer.json` + VAE absent) must fall through to a
-/// complete sibling rather than crash the loader on the first-read `mllm/tokenizer.json`.
-#[test]
-fn boogu_torn_tier_falls_through_to_a_complete_sibling() {
-    let request = ImageRequest::from_payload(
-        json!({ "model": "boogu_image", "advanced": {} })
-            .as_object()
-            .unwrap(),
-    );
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    // `base` is the Q8 default folder (torn); `base-bf16` is complete.
-    seed_boogu_tier(root, "base", false);
-    seed_boogu_tier(root, "base-bf16", true);
-    assert_eq!(
-            boogu_model_subdir(root, &request),
-            root.join("base-bf16"),
-            "the torn Q8 `base/` must skip to the complete `base-bf16`, not crash on `mllm/tokenizer.json`"
-        );
-}
-
 /// `resolved_tier_is_complete` (the pre-flight completeness dispatcher behind the friendly
 /// `mlx_weights_gap` message) reports a torn SANA tier as incomplete and a whole one as complete.
 #[cfg(target_os = "macos")]
 #[test]
 fn resolved_tier_is_complete_flags_a_torn_sana_tier() {
-    let request = ImageRequest::from_payload(
+    let request = resolved_request(
         json!({ "model": "sana_1600m", "advanced": {} })
             .as_object()
             .unwrap(),
@@ -1858,7 +1895,7 @@ fn resolved_tier_is_complete_flags_a_torn_sana_tier() {
 #[test]
 fn resolved_tier_is_complete_flags_a_torn_sensenova_tier_and_a_fast_tier_missing_its_marker() {
     let sensenova = |model: &str| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({ "model": model, "advanced": {} })
                 .as_object()
                 .unwrap(),
@@ -1914,7 +1951,7 @@ fn seed_anima_tier(root: &Path, tier: &str, complete: bool) {
 #[cfg(native_lane)]
 #[test]
 fn anima_torn_tier_falls_through_to_a_complete_sibling() {
-    let request = ImageRequest::from_payload(
+    let request = resolved_request(
         json!({ "model": "anima_base", "advanced": {} })
             .as_object()
             .unwrap(),
@@ -1933,7 +1970,7 @@ fn anima_torn_tier_falls_through_to_a_complete_sibling() {
 /// sc-10845 (epic 10721): [`krea_model_subdir`] — the last bespoke tier resolver — routes its DEFAULT
 /// through the shared, floor-aware [`preferred_tier`]`(bits, `[`min_quality_floor`]`(request))`, exactly
 /// like [`standard_tier_subdir`] / [`anima_tier_subdir`] / [`ideogram_model_subdir`] /
-/// [`boogu_model_subdir`], so a floored model's picker-less default clamps UP to `mlx.minQualityTier`
+/// so a floored model's picker-less default clamps UP to `mlx.minQualityTier`
 /// (capped by installed) instead of blindly landing on the q8 default. No shipping Krea model declares
 /// a floor today, so every current model is byte-identical to the prior q8 default; this pins the
 /// generality. Mirrors [`standard_tier_subdir_clamps_default_to_the_floor`].
@@ -1953,7 +1990,7 @@ fn krea_default_tier_clamps_to_the_floor() {
                 "advanced": { "mlxQuantize": bits },
             }),
         };
-        ImageRequest::from_payload(payload.as_object().unwrap())
+        resolved_request(payload.as_object().unwrap())
     };
     // Krea turnkey carries packed q4/q8 + dense sharded bf16.
     let tmp = tempfile::tempdir().unwrap();
@@ -1999,43 +2036,6 @@ fn krea_default_tier_clamps_to_the_floor() {
         );
 }
 
-#[test]
-fn candle_lens_resolves_packed_turnkey_tier_subdir() {
-    let lens_request = |bits: serde_json::Value| {
-        ImageRequest::from_payload(
-            json!({ "model": "lens", "advanced": { "mlxQuantize": bits } })
-                .as_object()
-                .unwrap(),
-        )
-    };
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    // A Lens turnkey ships packed per-tier subdirs (transformer + gpt-oss-20b MoE TE + FLUX.2 VAE).
-    seed_tier(root, "q4", "diffusion_pytorch_model.safetensors");
-    seed_tier(root, "q8", "diffusion_pytorch_model.safetensors");
-    seed_tier(
-        root,
-        "bf16",
-        "diffusion_pytorch_model.safetensors.index.json",
-    );
-
-    // A/B tier toggle: default (q8, sc-10726) / mlxQuantize:8 (q8) / mlxQuantize:0 (bf16) each
-    // resolve to their tier subdir — the default now prefers the clean q8 tier (clamped to
-    // installed), matching `resolve_quant`'s Q8 default.
-    assert_eq!(
-        standard_tier_subdir(root, &lens_request(json!(null))),
-        root.join("q8")
-    );
-    assert_eq!(
-        standard_tier_subdir(root, &lens_request(json!(8))),
-        root.join("q8")
-    );
-    assert_eq!(
-        standard_tier_subdir(root, &lens_request(json!(0))),
-        root.join("bf16")
-    );
-}
-
 /// sc-9092 (epic 9083 gap #3, review fix): Ideogram + Boogu were left `macOnly:true` with only
 /// off-Mac diffusers download entries, which the PR deleted — so off-Mac they resolved to the MLX
 /// turnkey (`SceneWorks/{ideogram-4,boogu-image}-mlx`) whose download entries were macOS-only and
@@ -2045,9 +2045,9 @@ fn candle_lens_resolves_packed_turnkey_tier_subdir() {
 /// per-family subdir resolvers pick the shipped tier of a turnkey snapshot regardless of platform —
 /// the ideogram/boogu sibling of `candle_lens_resolves_packed_turnkey_tier_subdir` above.
 #[test]
-fn candle_ideogram_boogu_resolve_packed_turnkey_tier_subdir() {
+fn candle_ideogram_resolves_packed_turnkey_tier_subdir() {
     let model_request = |model: &str, bits: serde_json::Value| {
-        ImageRequest::from_payload(
+        resolved_request(
             json!({ "model": model, "advanced": { "mlxQuantize": bits } })
                 .as_object()
                 .unwrap(),
@@ -2079,30 +2079,9 @@ fn candle_ideogram_boogu_resolve_packed_turnkey_tier_subdir() {
             );
         }
     }
-
-    // Boogu turnkey (`SceneWorks/boogu-image-mlx`): Q8 `base/`/`turbo/`/`edit/` is the shipped
-    // (off-Mac) default. `boogu_model_subdir` probes `<variant>/transformer/diffusion_pytorch_model.safetensors`.
-    {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        for variant in ["base", "turbo", "edit"] {
-            seed_tier(root, variant, "diffusion_pytorch_model.safetensors");
-        }
-        for (model, variant) in [
-            ("boogu_image", "base"),
-            ("boogu_image_turbo", "turbo"),
-            ("boogu_image_edit", "edit"),
-        ] {
-            // Default (no mlxQuantize) → the shipped Q8 `<variant>/` subfolder.
-            assert_eq!(
-                boogu_model_subdir(root, &model_request(model, json!(null))),
-                root.join(variant)
-            );
-        }
-    }
 }
 
-/// sc-10777 (epic 10721): [`ideogram_model_subdir`] / [`boogu_model_subdir`] route their DEFAULT tier
+/// sc-10777 (epic 10721): [`ideogram_model_subdir`] route their DEFAULT tier
 /// through the shared, floor-aware [`preferred_tier`]`(bits, `[`min_quality_floor`]`(request))` — the
 /// same clamp [`standard_tier_subdir`] / [`anima_tier_subdir`] use — so a floored model's picker-less
 /// default clamps UP to `mlx.minQualityTier` (capped by installed) instead of blindly landing on the
@@ -2111,7 +2090,7 @@ fn candle_ideogram_boogu_resolve_packed_turnkey_tier_subdir() {
 /// can't silently regress below its floor on the worker default path. Mirrors
 /// [`standard_tier_subdir_clamps_default_to_the_floor`].
 #[test]
-fn ideogram_boogu_default_tier_clamps_to_the_floor() {
+fn ideogram_default_tier_clamps_to_the_floor() {
     // A request for `model` with the given `bits` (null = no explicit pick) and an optional per-model
     // quality floor forwarded via `modelManifestEntry.mlx.minQualityTier`.
     let floored = |model: &str, bits: serde_json::Value, floor: Option<&str>| {
@@ -2126,62 +2105,8 @@ fn ideogram_boogu_default_tier_clamps_to_the_floor() {
                 "advanced": { "mlxQuantize": bits },
             }),
         };
-        ImageRequest::from_payload(payload.as_object().unwrap())
+        resolved_request(payload.as_object().unwrap())
     };
-
-    // --- Boogu: a bf16 floor RAISES the picker-less default above the packed Q8 (the meaningful case,
-    // since Boogu's turnkey carries a bf16 tier above its Q8 default). ---
-    {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        seed_tier(root, "base", "diffusion_pytorch_model.safetensors");
-        seed_tier(root, "base-q4", "diffusion_pytorch_model.safetensors");
-        // bf16 ships as the dense diffusers tree (SHARDED → only the `.index.json`), like the loader.
-        seed_tier(
-            root,
-            "base-bf16",
-            "diffusion_pytorch_model.safetensors.index.json",
-        );
-        // Floor bf16, no explicit pick → the dense `base-bf16` (raised above the Q8 default).
-        assert_eq!(
-            boogu_model_subdir(root, &floored("boogu_image", json!(null), Some("bf16"))),
-            root.join("base-bf16"),
-            "floored Boogu default → the bf16 floor tier (raised above the packed Q8 default)"
-        );
-        // Floor q8 (at the default) → the packed Q8 `base/`, unchanged (the floor only ever RAISES).
-        assert_eq!(
-            boogu_model_subdir(root, &floored("boogu_image", json!(null), Some("q8"))),
-            root.join("base")
-        );
-        // An explicit below-floor q4 pick is HONORED even against a bf16 floor (the worker never
-        // overrides a deliberate quant choice — the web surfaces the advisory instead).
-        assert_eq!(
-            boogu_model_subdir(root, &floored("boogu_image", json!(4), Some("bf16"))),
-            root.join("base-q4")
-        );
-        // Non-floored default is unchanged — the packed Q8 default still stands (acceptance #3).
-        assert_eq!(
-            boogu_model_subdir(root, &floored("boogu_image", json!(null), None)),
-            root.join("base")
-        );
-    }
-    // Boogu floor capped by installed: bf16 floor but only the packed Q8 `base/` on disk → Q8.
-    {
-        let only_q8 = tempfile::tempdir().unwrap();
-        seed_tier(
-            only_q8.path(),
-            "base",
-            "diffusion_pytorch_model.safetensors",
-        );
-        assert_eq!(
-                boogu_model_subdir(
-                    only_q8.path(),
-                    &floored("boogu_image", json!(null), Some("bf16"))
-                ),
-                only_q8.path().join("base"),
-                "bf16 floor with only Q8 installed → Q8 (a floor tier not on disk falls to the best installed)"
-            );
-    }
 
     // --- Ideogram: the turnkey carries only `q4/`/`q8/` (bf16 is a separate repo) and the default
     // already prefers q8, so the floor routing is inert for every in-turnkey floor — but it must still

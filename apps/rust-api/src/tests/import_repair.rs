@@ -1,8 +1,174 @@
 //! Hosted-only CPU integration: mounted retry/repair API plus the actual utility worker.
 //! Synthetic headers/components only; no native model execution or external download endpoint.
 use super::support::*;
-use sceneworks_core::jobs_store::{CreateJob, JobsStore};
-use sceneworks_worker::minimax_h3_import_fixture as fixture;
+use sceneworks_core::jobs_store::{CreateJob, JobsStore, RegisterWorker};
+use sceneworks_core::minimax_h3_import_fixture as fixture;
+
+/// Remote sources have no header at admission. Exercise their accepted terminal handoff with
+/// the worker's detected family, an empty cache, and a crash after child enqueue but before CAS.
+#[tokio::test]
+async fn remote_autodetected_import_acquires_base_components_once_after_completion() {
+    let _cache = isolate_hf_cache();
+    for (fail_after_enqueue, cancel_before_completion) in
+        [(false, false), (true, false), (false, true)]
+    {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = test_settings(&temp);
+        manifests(&settings, json!([]));
+        let (app, state) = create_app_with_state(settings.clone()).unwrap();
+        let (status, created) = request(
+            app.clone(),
+            "POST",
+            "/api/v1/models/import",
+            json!({"sourceUrl":"https://example.com/serenity.safetensors", "type":"image",
+                "name":"Remote Serenity", "licenseAcknowledged":true}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        assert!(created["payload"]["family"].is_null());
+        let id = created["id"].as_str().unwrap();
+        assert_eq!(
+            state.jobs_store.list_jobs(None, None, 100).unwrap().len(),
+            1,
+            "unknown families cannot acquire an arbitrary base before detection"
+        );
+        state
+            .jobs_store
+            .register_worker(RegisterWorker {
+                worker_id: "remote-import-worker".into(),
+                gpu_id: "cpu".into(),
+                gpu_name: None,
+                capabilities: vec![sceneworks_core::contracts::WorkerCapability::ModelImport],
+                loaded_models: vec![],
+                utilization: None,
+            })
+            .unwrap();
+        assert_eq!(
+            state
+                .jobs_store
+                .claim_next_job("remote-import-worker")
+                .unwrap()
+                .unwrap()
+                .id,
+            id
+        );
+        let declaration = json!({"family":sceneworks_core::model_family::MOSS_IMAGE});
+        let base = sceneworks_core::checkpoint_loader::bound_base(declaration.as_object().unwrap())
+            .unwrap()
+            .unwrap();
+        let rows = sceneworks_core::checkpoint_loader::component_downloads(&base);
+        assert!(!rows.is_empty());
+        for row in &rows {
+            let resolver = sceneworks_core::model_artifacts::ModelArtifactResolver::new(
+                sceneworks_core::hf_home::model_source_library(&settings.data_dir),
+            );
+            assert!(
+                resolver
+                    .discover_source_snapshot(
+                        row["repo"].as_str().unwrap(),
+                        row["revision"].as_str()
+                    )
+                    .is_err(),
+                "base cache must start empty"
+            );
+        }
+        let attempt = state
+            .jobs_store
+            .active_attempt_claim(id, "remote-import-worker")
+            .unwrap()
+            .expect("claimed job has attempt credentials");
+        *state.test_hooks.progress_side_effects_fail_once.lock() = fail_after_enqueue;
+        let endpoint = format!("/api/v1/jobs/{id}/progress");
+        let progress = with_attempt_claim(
+            json!({"workerId":"remote-import-worker", "status":"completed",
+                "stage":"completed", "progress":1, "message":"Imported detected checkpoint",
+                "result":{"modelId":created["payload"]["modelId"],
+                    "family":sceneworks_core::model_family::MOSS_IMAGE}}),
+            &attempt,
+        );
+        if cancel_before_completion {
+            let (status, canceled) = request(
+                app.clone(),
+                "POST",
+                &format!("/api/v1/jobs/{id}/cancel"),
+                Value::Null,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{canceled}");
+            let (status, acknowledged) = request(
+                app.clone(),
+                "POST",
+                &endpoint,
+                with_attempt_claim(
+                    json!({"workerId":"remote-import-worker", "status":"canceled",
+                        "stage":"canceled", "progress":0, "message":"Import cancellation acknowledged"}),
+                    &attempt,
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{acknowledged}");
+            let (status, rejected) = request(app, "POST", &endpoint, progress).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{rejected}");
+            assert_eq!(
+                state.jobs_store.list_jobs(None, None, 100).unwrap().len(),
+                1,
+                "a stale completion after cancel cannot enqueue companions"
+            );
+            continue;
+        }
+        let (status, completed) = request(app.clone(), "POST", &endpoint, progress.clone()).await;
+        assert_eq!(
+            status,
+            if fail_after_enqueue {
+                StatusCode::INTERNAL_SERVER_ERROR
+            } else {
+                StatusCode::OK
+            },
+            "{completed}"
+        );
+        let children = state
+            .jobs_store
+            .list_jobs(None, None, 100)
+            .unwrap()
+            .into_iter()
+            .filter(|job| job.job_type == crate::JobType::ModelDownload)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            children.len(),
+            rows.len(),
+            "the full pinned closure is acquired"
+        );
+        for row in &rows {
+            assert!(
+                children
+                    .iter()
+                    .any(|child| child.payload.get("repo") == row.get("repo")
+                        && child.payload.get("revision") == row.get("revision")
+                        && child.payload.get("files") == row.get("files")),
+                "{row}"
+            );
+        }
+        if fail_after_enqueue {
+            crate::jobs::recover_pending_terminal_progress_side_effects_once(&state)
+                .await
+                .unwrap();
+        }
+        let (status, recovered) = request(app, "POST", &endpoint, progress).await;
+        assert_eq!(status, StatusCode::OK, "{recovered}");
+        assert_eq!(
+            recovered["result"]["componentJobIds"]
+                .as_array()
+                .unwrap()
+                .len(),
+            rows.len()
+        );
+        assert_eq!(
+            state.jobs_store.list_jobs(None, None, 100).unwrap().len(),
+            rows.len() + 1,
+            "recovery and repeated completion must reuse the same children"
+        );
+    }
+}
 
 fn manifests(settings: &crate::Settings, models: Value) {
     let dir = settings.config_dir.join("manifests");
@@ -55,30 +221,29 @@ async fn start_worker(app: axum::Router, settings: &crate::Settings) -> Runtime 
         .await
         .unwrap();
     });
-    let worker_settings = sceneworks_worker::Settings {
-        api_url: format!("http://{address}"),
-        access_token: None,
-        data_dir: settings.data_dir.clone(),
-        config_dir: settings.config_dir.clone(),
-        resolved_cache: Default::default(),
-        worker_id: "import-recovery-worker".into(),
-        gpu_id: "cpu".into(),
-        is_child_worker: true,
-        poll_seconds: 1,
-        heartbeat_seconds: 1,
-        shutdown_timeout_seconds: 1,
-        huggingface_base_url: "http://127.0.0.1:9".into(),
-        huggingface_token: None,
-        credentials: vec![],
-        max_lora_url_bytes: 1 << 20,
-        max_model_url_bytes: 1 << 20,
-        allow_private_lora_urls: false,
-        utility_workers: 1,
-        backend_mlx_enabled: false,
-        backend_candle_enabled: false,
-        external_model_roots: vec![],
-        gpu_memory_limit_bytes: 0,
-    };
+    let mut worker_settings =
+        crate::tests::support::test_worker_settings(format!("http://{address}"), settings);
+    worker_settings.access_token = None;
+    worker_settings.data_dir = settings.data_dir.clone();
+    worker_settings.config_dir = settings.config_dir.clone();
+    worker_settings.resolved_cache = Default::default();
+    worker_settings.worker_id = "import-recovery-worker".into();
+    worker_settings.gpu_id = "cpu".into();
+    worker_settings.is_child_worker = true;
+    worker_settings.poll_seconds = 1;
+    worker_settings.heartbeat_seconds = 1;
+    worker_settings.shutdown_timeout_seconds = 1;
+    worker_settings.huggingface_base_url = "http://127.0.0.1:9".into();
+    worker_settings.huggingface_token = None;
+    worker_settings.credentials = vec![];
+    worker_settings.max_lora_url_bytes = 1 << 20;
+    worker_settings.max_model_url_bytes = 1 << 20;
+    worker_settings.allow_private_lora_urls = false;
+    worker_settings.utility_workers = 1;
+    worker_settings.backend_mlx_enabled = false;
+    worker_settings.backend_candle_enabled = false;
+    worker_settings.external_model_roots = vec![];
+    worker_settings.gpu_memory_limit_bytes = 0;
     let (stop, stop_rx) = tokio::sync::oneshot::channel();
     let worker = std::thread::Builder::new().name("import-recovery-test-worker".into())
         .stack_size(sceneworks_worker::WORKER_ENTRY_STACK_BYTES).spawn(move || {
@@ -140,12 +305,129 @@ fn seed_import(
             duplicate_of_job_id: None,
             attempts: 1,
             initial_status: None,
+            memory_warning: None,
         })
         .unwrap();
     // A stopped original cannot be claimed by the live worker. The durable installation/marker
     // below emulates a process dying specifically after commit and before manifest publication.
     store.cancel_job(&job.id).unwrap();
     job
+}
+
+#[tokio::test]
+async fn import_claim_probe_compares_private_payload_without_disclosing_its_source_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temp);
+    let app = create_app(settings.clone()).unwrap();
+    let store = JobsStore::new(&settings.jobs_db_path);
+    let source = settings.data_dir.join("models/incoming/private-checkpoint");
+    let payload = json!({"modelId":"private-checkpoint","sourcePath":source});
+    let job = store
+        .create_job(CreateJob {
+            job_type: crate::JobType::ModelImport,
+            project_id: None,
+            project_name: None,
+            payload: payload.as_object().unwrap().clone(),
+            requested_gpu: "auto".into(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+            memory_warning: None,
+        })
+        .unwrap();
+    store
+        .register_worker(RegisterWorker {
+            worker_id: "import-proof-worker".into(),
+            gpu_id: "cpu".into(),
+            gpu_name: None,
+            capabilities: vec![sceneworks_core::contracts::WorkerCapability::ModelImport],
+            loaded_models: vec![],
+            utilization: None,
+        })
+        .unwrap();
+    let claimed = store
+        .claim_next_job("import-proof-worker")
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.id, job.id);
+    let capability = claimed.payload[sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY]
+        .as_str()
+        .unwrap();
+    assert_eq!(capability.len(), 64);
+    assert_ne!(
+        claimed.payload[sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY],
+        job.payload[sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY]
+    );
+    let commitment =
+        sceneworks_core::model_artifacts::portable_binding::canonical_object_sha256(&payload)
+            .unwrap();
+    let route = format!("/api/v1/jobs/{}/import-claim", job.id);
+    let body = |worker: &str, digest: &str, proof: &str| json!({"workerId":worker,"targetJobId":job.id,"commitment":digest,"capability":proof});
+    let (status, denied) = request(
+        app.clone(),
+        "POST",
+        &route,
+        body("other-worker", &commitment, capability),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{denied}");
+    let (status, no_proof) = request(
+        app.clone(),
+        "POST",
+        &route,
+        json!({"workerId":"import-proof-worker","targetJobId":job.id,"commitment":commitment}),
+    )
+    .await;
+    assert!(!status.is_success(), "{no_proof}");
+    let (status, wrong_proof) = request(
+        app.clone(),
+        "POST",
+        &route,
+        body("import-proof-worker", &commitment, &"0".repeat(64)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{wrong_proof}");
+    let (status, mismatch) = request(
+        app.clone(),
+        "POST",
+        &route,
+        body(
+            "import-proof-worker",
+            &format!("sha256:{}", "f".repeat(64)),
+            capability,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{mismatch}");
+    assert_eq!(mismatch["payloadMatches"], false);
+    let (status, verified) = request(
+        app.clone(),
+        "POST",
+        &route,
+        body("import-proof-worker", &commitment, capability),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{verified}");
+    assert_eq!(verified["payloadMatches"], true);
+    assert!(verified["job"]["payload"]["sourcePath"].is_null());
+    assert!(
+        verified["job"]["payload"][sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY]
+            .is_null()
+    );
+    let (status, public) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/jobs/{}", job.id),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(public.to_string().find(capability).is_none());
+    assert_eq!(
+        store.get_job(&job.id).unwrap().payload["sourcePath"],
+        payload["sourcePath"]
+    );
 }
 
 #[tokio::test]
@@ -219,10 +501,19 @@ async fn actual_api_retry_chain_recovers_committed_h3_and_refuses_unrelated_or_c
     assert_ne!(retry["id"], original.id);
     assert_eq!(retry["sourceJobId"], first_retry["id"]);
     assert_eq!(retry["attempts"], 3);
-    assert_eq!(
-        retry["payload"],
-        serde_json::to_value(&original.payload).unwrap()
+    let stored_retry = JobsStore::new(&settings.jobs_db_path)
+        .get_job(retry["id"].as_str().unwrap())
+        .unwrap();
+    let mut retry_authored = stored_retry.payload.clone();
+    retry_authored.remove(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY);
+    let mut original_authored = original.payload.clone();
+    original_authored.remove(sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY);
+    assert_eq!(retry_authored, original_authored);
+    assert_ne!(
+        stored_retry.payload[sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY],
+        original.payload[sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY]
     );
+    assert!(retry["payload"]["sourcePath"].is_null());
     let _runtime = start_worker(app.clone(), &settings).await;
     let unrelated = terminal(&app, unrelated["id"].as_str().unwrap()).await;
     assert_eq!(
@@ -304,6 +595,9 @@ async fn check_managed_repair(missing_original: bool, publication_change: Option
     let temp = tempfile::tempdir().unwrap();
     let settings = test_settings(&temp);
     let model = fixture::stage_managed_minimax_h3_import(&settings.data_dir, "repair_selection");
+    // The repair's closure is computed by the API from the registered base row, not the
+    // fixture's document-only closure, so it needs that row's components in every lane.
+    fixture::stage_registered_closure_components(&settings.data_dir);
     let original = Value::Object(model.entry.clone());
     manifests(&settings, json!([original]));
     let original_bytes = std::fs::read(
@@ -312,12 +606,12 @@ async fn check_managed_repair(missing_original: bool, publication_change: Option
             .join("diffusion_pytorch_model.safetensors"),
     )
     .unwrap();
-    let mut downloads = fixture::component_downloads("q4", "fl2va");
-    downloads.extend([
-        json!({"provider":"huggingface","repo":"fixture/base-config","revision":"3".repeat(40),"variant":"q4","default":true,"files":["transformer/config.json"]}),
-        json!({"provider":"huggingface","repo":"fixture/base-config","revision":"3".repeat(40),"variant":"bf16","files":["transformer/config.json"]}),
-    ]);
-    let base = json!({"id":"minimax_h3","family":"minimax-h3","type":"video","name":"Synthetic compatibility base","downloads":downloads});
+    // minimax_h3 is REGISTERED: the installed catalog lists it, and the repair's component closure
+    // and architecture-config row come from its compiled row, which the fixture staged at the
+    // registered pins.
+    let base = sceneworks_core::builtin_manifests::builtin_model_entry("minimax_h3")
+        .expect("registered base")
+        .clone();
     std::fs::write(
         settings.config_dir.join("manifests/builtin.models.jsonc"),
         json!({"schemaVersion":1,"models":[base]}).to_string(),
@@ -330,7 +624,7 @@ async fn check_managed_repair(missing_original: bool, publication_change: Option
     } else {
         model.install_dir.clone()
     };
-    let app = create_app(settings.clone()).unwrap();
+    let (app, state) = create_app_with_state(settings.clone()).unwrap();
     let body = json!({"modelId":"repair_selection","name":"New display name","family":"minimax-h3","type":"video",
         "baseModel":"minimax_h3","minimaxH3Partition":"fl2va", "licenseAcknowledged":true, "source":{"kind":"localPath","path":settings.data_dir.join("models/incoming/repair_selection")}});
     let (status, duplicate) =
@@ -341,8 +635,8 @@ async fn check_managed_repair(missing_original: bool, publication_change: Option
         "ordinary create must still reject existing IDs: {duplicate}"
     );
     // Explicit acknowledgment models only this isolated synthetic API request. It is not user
-    // consent or authority for real source acquisition; every fixture closure is already local,
-    // the base config is source-owned, and the worker network endpoint is unroutable.
+    // consent or authority for real source acquisition; every fixture closure, including the base
+    // architecture config, is already local, and the worker network endpoint is unroutable.
     let (status, queued) = request(
         app.clone(),
         "POST",
@@ -356,10 +650,14 @@ async fn check_managed_repair(missing_original: bool, publication_change: Option
         queued["payload"]["manifestEntry"]["name"],
         "New display name"
     );
-    assert_ne!(
-        queued["payload"]["targetDir"],
-        model.install_dir.to_string_lossy().as_ref()
-    );
+    assert!(queued["payload"].get("targetDir").is_none());
+    assert!(queued["payload"].get("manifestPath").is_none());
+    let private_job = state
+        .jobs_store
+        .get_job(queued["id"].as_str().unwrap())
+        .unwrap();
+    let repair_target = private_job.payload["targetDir"].as_str().unwrap();
+    assert_ne!(repair_target, model.install_dir.to_string_lossy().as_ref());
     assert_eq!(
         queued["payload"]["repairExpectedBinding"]["importPlan"],
         model.entry["importPlan"]
@@ -382,7 +680,7 @@ async fn check_managed_repair(missing_original: bool, publication_change: Option
         let failed = terminal(&app, queued["id"].as_str().unwrap()).await;
         assert_eq!(failed["status"], "failed", "{change}: {failed}");
         assert!(
-            !std::path::Path::new(queued["payload"]["targetDir"].as_str().unwrap()).exists(),
+            !std::path::Path::new(repair_target).exists(),
             "CAS refusal rolls back the replacement, not the original"
         );
         assert_eq!(
@@ -410,7 +708,7 @@ async fn check_managed_repair(missing_original: bool, publication_change: Option
     let failed = terminal(&app, queued["id"].as_str().unwrap()).await;
     assert_eq!(failed["status"], "failed", "{failed}");
     assert!(
-        !std::path::Path::new(queued["payload"]["targetDir"].as_str().unwrap()).exists(),
+        !std::path::Path::new(repair_target).exists(),
         "failed repair must roll back only its new installation"
     );
     let manifest_path = settings.config_dir.join("manifests/user.models.jsonc");

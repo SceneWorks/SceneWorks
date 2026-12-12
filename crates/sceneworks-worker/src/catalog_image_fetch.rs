@@ -104,72 +104,39 @@ impl From<rusqlite::Error> for CatalogImageFetchError {
 
 pub type CatalogImageFetchResult<T> = Result<T, CatalogImageFetchError>;
 
-/// One public-URL image after the same SSRF, redirect, encoded-size, format,
-/// edge, pixel-count, and decode checks used by the catalog acquisition cache.
-#[derive(Debug)]
-pub struct VerifiedCatalogImage {
-    pub bytes: Vec<u8>,
-    pub extension: &'static str,
-    pub width: u32,
-    pub height: u32,
-    pub content_hash: String,
+pub use sceneworks_core::catalog_image_fetch::VerifiedCatalogImage;
+
+fn map_public_source_fetch_error(
+    error: sceneworks_core::public_source_fetch::PublicSourceFetchError,
+) -> WorkerError {
+    match error {
+        sceneworks_core::public_source_fetch::PublicSourceFetchError::Invalid(detail) => {
+            WorkerError::InvalidPayload(detail)
+        }
+        sceneworks_core::public_source_fetch::PublicSourceFetchError::Http(detail) => {
+            WorkerError::Http(detail)
+        }
+        sceneworks_core::public_source_fetch::PublicSourceFetchError::Io(error) => {
+            WorkerError::Io(error)
+        }
+    }
 }
 
 pub async fn fetch_verified_catalog_image(
     source_url: &str,
     max_bytes: usize,
 ) -> WorkerResult<VerifiedCatalogImage> {
-    if max_bytes == 0 || max_bytes > MAX_IMAGE_BYTES {
-        return Err(WorkerError::InvalidPayload(
-            "catalog materialization image limit was invalid".to_owned(),
-        ));
-    }
-    let bytes = crate::downloads::fetch_public_source_url_bytes(source_url, max_bytes).await?;
-    verify_catalog_image_bytes(bytes, max_bytes)
+    sceneworks_core::catalog_image_fetch::fetch_verified_catalog_image(source_url, max_bytes)
+        .await
+        .map_err(map_public_source_fetch_error)
 }
 
 pub fn verify_catalog_image_bytes(
     bytes: Vec<u8>,
     max_bytes: usize,
 ) -> WorkerResult<VerifiedCatalogImage> {
-    if bytes.is_empty() || bytes.len() > max_bytes || max_bytes > MAX_IMAGE_BYTES {
-        return Err(WorkerError::InvalidPayload(
-            "catalog image exceeds the materialization byte limit".to_owned(),
-        ));
-    }
-    let format = image::guess_format(&bytes)
-        .map_err(|_| WorkerError::InvalidPayload("catalog image format was invalid".to_owned()))?;
-    let extension = match format {
-        ImageFormat::Png => "png",
-        ImageFormat::Jpeg => "jpg",
-        ImageFormat::WebP => "webp",
-        _ => {
-            return Err(WorkerError::InvalidPayload(
-                "catalog image must be PNG, JPEG, or WebP".to_owned(),
-            ))
-        }
-    };
-    let (decoded, _) = sceneworks_core::image_decode::decode_image_bounded(
-        &bytes,
-        catalog_decode_limits(
-            max_bytes,
-            MAX_IMAGE_EDGE,
-            MAX_IMAGE_EDGE,
-            MAX_DECODED_PIXELS,
-        ),
-    )
-    .map_err(|error| {
-        WorkerError::InvalidPayload(format!("catalog image could not be decoded: {error}"))
-    })?;
-    let (width, height) = (decoded.width(), decoded.height());
-    drop(decoded);
-    Ok(VerifiedCatalogImage {
-        content_hash: hex_digest(&bytes),
-        bytes,
-        extension,
-        width,
-        height,
-    })
+    sceneworks_core::catalog_image_fetch::verify_catalog_image_bytes(bytes, max_bytes)
+        .map_err(map_public_source_fetch_error)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

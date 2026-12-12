@@ -345,6 +345,78 @@ async fn lora_url_import_records_the_downloaded_adapters_declared_metadata() {
     );
 }
 
+/// A URL import declared `minimax-h3` whose file is a community LoRA in the flattened H3 key space
+/// without the trainer stamps — the `MMH3-CelShadingStyle-V1` layout: MLP-only blocks 30..40,
+/// rank 16, fused FC1. The post-download header check must route it as generic kohya (as
+/// inference's installs do, SW-7096) and complete the import, not demand the trainer stamp.
+#[tokio::test]
+async fn lora_url_import_accepts_an_unstamped_partial_minimax_h3_kohya_adapter() {
+    let temp = tempdir().expect("tempdir creates");
+    let mut header = serde_json::Map::new();
+    header.insert("__metadata__".to_owned(), json!({ "comment": "filler" }));
+    for block in 30..=40 {
+        for (leaf, input, output) in [("mlp_fc1", 5_376, 28_672), ("mlp_fc2", 14_336, 5_376)] {
+            let target = format!("lora_unet_blocks_{block}_{leaf}");
+            for (suffix, shape) in [
+                ("lora_down.weight", json!([16, input])),
+                ("lora_up.weight", json!([output, 16])),
+                ("alpha", json!([])),
+            ] {
+                header.insert(
+                    format!("{target}.{suffix}"),
+                    json!({"dtype": "F32", "shape": shape, "data_offsets": [0, 0]}),
+                );
+            }
+        }
+    }
+    let header_bytes = serde_json::to_vec(&Value::Object(header)).expect("serialize header");
+    let mut adapter = (header_bytes.len() as u64).to_le_bytes().to_vec();
+    adapter.extend_from_slice(&header_bytes);
+    let base_url = spawn_binary_stub(adapter).await;
+    let mut settings = test_settings(base_url.clone(), None);
+    settings.api_url = base_url.clone();
+    settings.data_dir = temp.path().join("data");
+    settings.config_dir = temp.path().join("config");
+    let manifest_path = settings
+        .config_dir
+        .join("manifests")
+        .join("user.loras.jsonc");
+    let api = ApiClient::new(&settings);
+    let client = reqwest::Client::new();
+
+    let mut job_json = job_snapshot_json("job-1", false);
+    job_json["type"] = json!("lora_import");
+    job_json["payload"] = json!({
+        "loraId": "mmh3_cel_shading",
+        "family": "minimax-h3",
+        "sourceUrl": format!("{base_url}/loras/cel.safetensors"),
+        "manifestPath": manifest_path.display().to_string(),
+        "manifestEntry": {
+            "id": "mmh3_cel_shading",
+            "name": "Cel shading",
+            "scope": "global",
+            "family": "minimax-h3",
+            "source": {
+                "provider": "url",
+                "url": format!("{base_url}/loras/cel.safetensors"),
+                "path": "loras/mmh3_cel_shading",
+            },
+            "files": ["cel.safetensors"],
+            "triggerWords": [],
+        },
+    });
+    let job: JobSnapshot = serde_json::from_value(job_json).expect("job deserializes");
+
+    super::model_jobs::run_lora_import_job(&api, &settings, &client, &job)
+        .await
+        .expect("an unstamped partial MiniMax-H3 kohya LoRA imports");
+
+    let written = tokio::fs::read_to_string(&manifest_path)
+        .await
+        .expect("manifest written: the import completed instead of failing the job");
+    assert!(written.contains("mmh3_cel_shading"), "{written}");
+}
+
 #[tokio::test]
 async fn lora_url_import_skips_existing_matching_file() {
     let temp = tempdir().expect("tempdir creates");
@@ -563,6 +635,138 @@ async fn download_snapshot_accepts_matching_digest() {
             .unwrap(),
         b"weights!!"
     );
+}
+
+/// A snapshot download reads each file back exactly once — the blob's verification, which is what
+/// catches bytes replaced on disk mid-transfer — and that one read is the only proof needed: the
+/// snapshot entry (a Windows hard link) is not hashed again, and the first load's seal redeems the
+/// proof instead of hashing the entry.
+#[tokio::test]
+async fn download_snapshot_verifies_once_and_its_first_load_seal_hashes_nothing() {
+    use sha2::{Digest, Sha256};
+    let temp = tempdir().expect("tempdir creates");
+    let base_url = spawn_binary_stub(b"weights!!".to_vec()).await;
+    let mut settings = test_settings("http://127.0.0.1".to_owned(), None);
+    settings.api_url = base_url.clone();
+    let api = ApiClient::new(&settings);
+    let client = reqwest::Client::new();
+    let repo_dir = temp.path().join("models--owner--model");
+
+    let digest = Sha256::digest(b"weights!!");
+    let snapshot = HuggingFaceSnapshot {
+        files: vec![SnapshotFile {
+            path: "model.safetensors".to_owned(),
+            size: Some(9),
+            download_url: format!("{base_url}/owner/model/resolve/main/model.safetensors"),
+            sha256: Some(format!("{digest:x}")),
+        }],
+    };
+    let mut progress = DownloadProgress::new(
+        "owner/model",
+        0,
+        snapshot.total_bytes(),
+        Duration::from_secs(3600),
+    );
+    let commit = download_snapshot_into_cache(
+        &DownloadContext {
+            api: &api,
+            client: &client,
+            settings: &settings,
+            job_id: "job-1",
+            cancel_message: "canceled",
+            fresh_download: false,
+        },
+        &repo_dir,
+        "main",
+        &snapshot,
+        &mut progress,
+    )
+    .await
+    .expect("a matching digest is accepted");
+
+    let marker = temp
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let reread: Vec<_> = crate::downloads::VERIFY_FILE_HASHES
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|path| path.to_string_lossy().contains(&marker))
+        .cloned()
+        .collect();
+    assert_eq!(
+        reread.len(),
+        1,
+        "only the blob's verification reads it back: {reread:?}"
+    );
+    assert!(
+        reread[0].to_string_lossy().contains("blobs"),
+        "the snapshot entry is never re-hashed: {reread:?}"
+    );
+
+    let entry = repo_dir
+        .join("snapshots")
+        .join(&commit)
+        .join("model.safetensors");
+    assert_eq!(tokio::fs::read(&entry).await.unwrap(), b"weights!!");
+    let mut work = Vec::new();
+    let pin = gen_core::PinnedWeightsFile::pin_with_progress(
+        &entry,
+        || Ok(()),
+        |progress| work.push((progress.acquisition, progress.hashed_bytes)),
+    )
+    .expect("the snapshot entry pins");
+    assert_eq!(
+        pin.require_content_sha256()
+            .expect("download pin carries content sha256")
+            .as_slice(),
+        digest.as_slice()
+    );
+    assert!(
+        work.iter().all(|(acquisition, hashed)| {
+            *hashed == 0 && *acquisition != gen_core::runtime::ArtifactSealAcquisition::ColdContentRead
+        }),
+        "the first load seal redeems the download's proof instead of hashing: {work:?}"
+    );
+}
+
+/// Admission's hash-once record describes the SEALED snapshot entry, never whatever occupies its
+/// path when the record is stamped: a different file swapped in before the stamp — even one with an
+/// older mtime, which the record's own racy rule would trust — records nothing.
+#[test]
+fn an_entry_replaced_before_admission_stamps_it_is_never_recorded() {
+    let temp = tempdir().expect("tempdir creates");
+    let data_dir = temp.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let entry = temp.path().join("model.safetensors");
+    std::fs::write(&entry, b"proven-bytes").unwrap();
+    let seal = gen_core::PinnedWeightsFile::pin(&entry).expect("the proven entry seals");
+
+    let forged = temp.path().join("forged.safetensors");
+    std::fs::write(&forged, b"forged-bytes").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&forged)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(86_400))
+        .unwrap();
+    std::fs::rename(&forged, &entry).unwrap();
+
+    assert!(
+        !crate::downloads::record_sealed_entry_for_admission(&data_dir, &entry, &seal),
+        "a replaced entry must not inherit the sealed file's digest"
+    );
+    let cache = sceneworks_core::verified_source_cache::VerifiedSourceCache::for_data_dir(&data_dir);
+    assert_eq!(cache.recorded(&std::fs::canonicalize(&entry).unwrap()), None);
+
+    // The same entry, sealed as it now is, records normally.
+    let resealed = gen_core::PinnedWeightsFile::pin(&entry).unwrap();
+    assert!(crate::downloads::record_sealed_entry_for_admission(
+        &data_dir, &entry, &resealed
+    ));
 }
 
 #[tokio::test]
@@ -1323,9 +1527,19 @@ async fn spawn_tree_stub_with_bodies(
     ) -> Response {
         use sceneworks_core::jobs_store::{CreateJob, JobsStore, RegisterWorker};
         assert_eq!(job.job_type, super::JobType::ModelImport);
-        let temp = tempfile::tempdir().unwrap();
-        let store = JobsStore::new(temp.path().join("claims.db"));
-        store.initialize().unwrap();
+        let mut claims = claims.lock().unwrap();
+        // A new retry ID needs its prior claimed row for ancestry verification. A deliberate
+        // same-ID rerun in another fixture assertion starts a fresh mock store instead.
+        if claims
+            .as_ref()
+            .is_none_or(|(_, store)| store.get_job(&job.id).is_ok())
+        {
+            let temp = tempfile::tempdir().unwrap();
+            let store = JobsStore::new(temp.path().join("claims.db"));
+            store.initialize().unwrap();
+            *claims = Some((temp, store));
+        }
+        let (_, store) = claims.as_ref().unwrap();
         store
             .create_job_with_id(
                 job.id.clone(),
@@ -1339,6 +1553,7 @@ async fn spawn_tree_stub_with_bodies(
                     duplicate_of_job_id: job.duplicate_of_job_id,
                     attempts: job.attempts,
                     initial_status: None,
+                    memory_warning: None,
                 },
             )
             .unwrap();
@@ -1358,7 +1573,6 @@ async fn spawn_tree_stub_with_bodies(
             .unwrap()
             .expect("actual fixture row is claimable");
         assert_eq!(claimed.id, job.id);
-        *claims.lock().unwrap() = Some((temp, store));
         Json(claimed).into_response()
     }
     async fn progress_route(
@@ -1368,6 +1582,52 @@ async fn spawn_tree_stub_with_bodies(
     ) -> Response {
         posts.lock().expect("posts lock").push(body);
         Json(job_snapshot_json(&job_id, false)).into_response()
+    }
+    async fn import_claim_route(
+        State((_, claims)): State<StubState>,
+        axum::extract::Path(claimed_job_id): axum::extract::Path<String>,
+        Json(request): Json<Value>,
+    ) -> Response {
+        use sceneworks_core::jobs_store::IMPORT_CLAIM_CAPABILITY_KEY;
+        let claims = claims.lock().unwrap();
+        let Some((_, store)) = claims.as_ref() else {
+            return axum::http::StatusCode::FORBIDDEN.into_response();
+        };
+        let Ok(mut current) = store.get_job(&claimed_job_id) else {
+            return axum::http::StatusCode::FORBIDDEN.into_response();
+        };
+        let worker_id = request["workerId"].as_str();
+        let capability = request["capability"].as_str();
+        let target_id = request["targetJobId"].as_str();
+        if current.job_type != super::JobType::ModelImport
+            || current.worker_id.as_deref() != worker_id
+            || !sceneworks_core::jobs_store::ACTIVE_STATUSES.contains(&current.status.as_str())
+            || current.payload.get(IMPORT_CLAIM_CAPABILITY_KEY).and_then(Value::as_str) != capability
+            || capability.is_none_or(|value| value.len() != 64)
+        {
+            return axum::http::StatusCode::FORBIDDEN.into_response();
+        }
+        let mut target_found = false;
+        for _ in 0..64 {
+            if Some(current.id.as_str()) == target_id {
+                target_found = true;
+                break;
+            }
+            let Some(parent) = current.source_job_id.as_deref() else {
+                break;
+            };
+            let Ok(parent_row) = store.get_job(parent) else {
+                break;
+            };
+            current = parent_row;
+        }
+        if !target_found {
+            return axum::http::StatusCode::FORBIDDEN.into_response();
+        }
+        let payload_matches = request["commitment"].as_str()
+            == Some(crate::imports::model_import_commitment(&current.payload).as_str());
+        current.payload.remove(IMPORT_CLAIM_CAPABILITY_KEY);
+        Json(json!({"job": current, "payloadMatches": payload_matches})).into_response()
     }
     async fn heartbeat_route(
         axum::extract::Path(worker_id): axum::extract::Path<String>,
@@ -1384,6 +1644,7 @@ async fn spawn_tree_stub_with_bodies(
         .route("/:owner/:repo/resolve/:revision/*path", get(blob_route))
         .merge(crate::test_api_stub::job_progress_routes(job_route, progress_route))
         .route("/fixture/claimed-model-import", post(claim_fixture_job))
+        .route("/api/v1/jobs/:job_id/import-claim", post(import_claim_route))
         .route(
             "/api/v1/workers/:worker_id/heartbeat",
             post(heartbeat_route),
@@ -1847,16 +2108,64 @@ async fn download_snapshot_into_cache_confines_a_path_escaping_revision() {
 /// carried into the assertions rather than mirrored beside them.
 #[tokio::test]
 async fn pinned_snapshot_layout_materializes_without_network() {
+    assert_pinned_snapshot_layout(false).await;
+}
+
+/// The same pinned-layout download, with a worker keepalive heartbeat forced to land while a
+/// post-download verify hash is running.
+///
+/// Every post-download hash runs under `heartbeat_while_blocking`, whose clock is the
+/// PROCESS-WIDE last-heartbeat time for the worker id. Under the full parallel suite another test
+/// heartbeating as the shared `test-worker` id, or a hash slowed past one 5 s interval on a loaded
+/// runner, makes that keepalive POST mid-download. The stub used to answer only the HF GET/HEAD
+/// routes, so that POST got a 405 and failed the download (`Api { status: 405 }`), a flake on the
+/// candle-worker lane unrelated to the PRs it failed. This variant holds the first verify hash open
+/// until the stub has received a heartbeat, so the keepalive tick is certain rather than
+/// load-dependent, and the download must still materialize the exact layout.
+#[tokio::test]
+async fn pinned_snapshot_layout_survives_a_keepalive_heartbeat_mid_verify() {
+    assert_pinned_snapshot_layout(true).await;
+}
+
+async fn assert_pinned_snapshot_layout(force_keepalive_tick: bool) {
     let pin = crate::manifest_pins::builtin_model_pin("whisper_base");
     let temp = tempdir().expect("tempdir creates");
     // A file the manifest does NOT allow-list. whisper-base really does ship many more files
     // upstream, so serving one here makes "only the allow-listed files materialize" a
     // DISCRIMINATING assertion rather than a tautology over a stub that offered nothing else.
     let decoy = "pytorch_model.bin";
-    let (base_url, contents) = spawn_pinned_repo_stub(&pin, decoy).await;
+    let (base_url, contents, beats) = spawn_pinned_repo_stub(&pin, decoy).await;
 
     let mut settings = test_settings(base_url.clone(), None);
     settings.api_url = base_url;
+    let gate_marker = temp
+        .path()
+        .file_name()
+        .expect("tempdir has a name")
+        .to_string_lossy()
+        .into_owned();
+    if force_keepalive_tick {
+        // The last-heartbeat clock is process-wide per worker id; keep this test's clock its own
+        // so the tick below comes from this download's keepalive, not another test's heartbeat.
+        settings.worker_id = "worker-pinned-snapshot-keepalive".to_owned();
+        let gate_beats = beats.clone();
+        crate::downloads::VERIFY_HASH_GATES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((
+                gate_marker.clone(),
+                Box::new(move || {
+                    // Bounded so a regression that never heartbeats fails the assertion below
+                    // instead of hanging the suite.
+                    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+                    while gate_beats.load(Ordering::SeqCst) == 0
+                        && std::time::Instant::now() < deadline
+                    {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                }),
+            ));
+    }
     let api = ApiClient::new(&settings);
     let client = reqwest::Client::new();
     let repo_dir = temp.path().join(pin.repo_slug());
@@ -1948,18 +2257,39 @@ async fn pinned_snapshot_layout_materializes_without_network() {
         !snapshot_dir.join(decoy).exists(),
         "the non-allow-listed {decoy} must never be fetched"
     );
+
+    if force_keepalive_tick {
+        assert!(
+            !crate::downloads::VERIFY_HASH_GATES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .any(|(marker, _)| marker == &gate_marker),
+            "a verify hash of this download must have run through the gate"
+        );
+        assert!(
+            beats.load(Ordering::SeqCst) >= 1,
+            "the keepalive must have heartbeated mid-verify (got {})",
+            beats.load(Ordering::SeqCst)
+        );
+    }
 }
 
 /// Serve one pinned HF repo — the tree listing plus the file bytes — from a local socket, so the
-/// real download seam can run with no internet. Returns the base URL and the exact bytes served for
-/// each allow-listed file, so the caller can assert content round-trips through the placement.
+/// real download seam can run with no internet. Returns the base URL, the exact bytes served for
+/// each allow-listed file (so the caller can assert content round-trips through the placement),
+/// and a count of the worker heartbeats it answered.
 ///
 /// The HEAD mirrors the metadata `download_snapshot_into_cache` reads: `x-repo-commit` (set to the
 /// PINNED sha, so the layout is asserted against the pin) and an `ETag` that names the blob.
+///
+/// The same socket is the worker's `api_url`, so it also answers the worker API routes a download
+/// can reach: the job snapshot/progress routes and the worker heartbeat the verify keepalive
+/// (`heartbeat_while_blocking`) posts whenever a hash outlasts the heartbeat interval.
 async fn spawn_pinned_repo_stub(
     pin: &crate::manifest_pins::ManifestPin,
     decoy: &str,
-) -> (String, HashMap<String, Vec<u8>>) {
+) -> (String, HashMap<String, Vec<u8>>, Arc<AtomicUsize>) {
     // Deterministic per-file content, distinct per name so a mixed-up placement is detectable.
     let mut contents: HashMap<String, Vec<u8>> = pin
         .files
@@ -1972,6 +2302,7 @@ async fn spawn_pinned_repo_stub(
     struct PinnedRepoState {
         contents: HashMap<String, Vec<u8>>,
         revision: String,
+        beats: Arc<AtomicUsize>,
     }
 
     // The tree API lists the allow-listed files AND the decoy; `resolve` applies the filter.
@@ -2038,22 +2369,24 @@ async fn spawn_pinned_repo_stub(
         response
     }
 
+    let beats = Arc::new(AtomicUsize::new(0));
     let state = PinnedRepoState {
         contents: contents.clone(),
         revision: pin.revision.clone(),
+        beats: beats.clone(),
     };
-    let app = Router::new()
-        .route("/api/models/:owner/:repo/tree/:revision", get(tree))
-        .route("/*path", get(file_get).head(file_head))
-        .with_state(state);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("listener binds");
-    let address = listener.local_addr().expect("listener has address");
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.expect("stub serves");
-    });
-    (format!("http://{address}"), contents)
+    let app = crate::test_api_stub::routes(
+        |_: &PinnedRepoState, id, _| job_snapshot_json(id, false),
+        |_, _, _| {},
+        |state, id| {
+            state.beats.fetch_add(1, Ordering::SeqCst);
+            worker_snapshot_json(id)
+        },
+    )
+    .route("/api/models/:owner/:repo/tree/:revision", get(tree))
+    .route("/*path", get(file_get).head(file_head))
+    .with_state(state);
+    (crate::test_api_stub::serve(app).await, contents, beats)
 }
 
 /// A tree stub that paginates: page 1 (no cursor) returns bf16/q4 files plus a `Link: rel="next"`
@@ -2201,13 +2534,17 @@ async fn run_claimed_model_import_fixture(
     client: &reqwest::Client,
     job: &JobSnapshot,
 ) -> super::WorkerResult<()> {
-    claim_model_import_fixture(api, job).await?;
-    super::model_jobs::run_model_import_job(api, settings, client, job).await
+    let claimed = claim_model_import_fixture(api, job).await?;
+    super::model_jobs::run_model_import_job(api, settings, client, &claimed).await
 }
 
-async fn claim_model_import_fixture(api: &ApiClient, job: &JobSnapshot) -> super::WorkerResult<()> {
+async fn claim_model_import_fixture(
+    api: &ApiClient,
+    job: &JobSnapshot,
+) -> super::WorkerResult<JobSnapshot> {
     let claimed: JobSnapshot = api.post_json("/fixture/claimed-model-import", job).await?;
-    super::model_jobs::validate_import_publication_claim(&api.worker_id, job, &claimed)
+    super::model_jobs::validate_import_publication_claim(&api.worker_id, job, &claimed)?;
+    Ok(claimed)
 }
 
 struct ManagedImportFixture {
@@ -3393,23 +3730,27 @@ async fn manually_rerunning_a_snapshot_is_not_authenticated_import_recovery() {
     )
     .unwrap();
     std::fs::remove_dir_all(&source).unwrap();
-    super::model_jobs::run_model_import_job(
+    let error = super::model_jobs::run_model_import_job(
         &ApiClient::new(&fixture.settings),
         &fixture.settings,
         &reqwest::Client::new(),
         &job,
     )
     .await
-    .unwrap();
+    .expect_err("an unclaimed snapshot cannot authenticate import recovery");
+    assert!(
+        matches!(&error, WorkerError::InvalidPayload(message) if message.contains("private worker proof")),
+        "{error:?}"
+    );
     assert!(
         fixture.manifest_entry().is_none(),
         "a client-side old snapshot cannot authenticate recovery"
     );
-    assert!(posts
+    assert!(!posts
         .lock()
         .unwrap()
         .iter()
-        .any(|post| post["status"] == "failed"));
+        .any(|post| post["status"] == "completed"));
     assert_eq!(
         std::fs::read(
             staged
@@ -3574,12 +3915,13 @@ fn uploaded_h3_retry_survives_real_dispatch_failure_then_releases_input_on_succe
                     std::fs::create_dir(&fixture.manifest_path).unwrap();
                     let api = ApiClient::new(&fixture.settings);
                     let client = reqwest::Client::new();
-                    claim_model_import_fixture(&api, &job).await.unwrap();
+                    let claimed = claim_model_import_fixture(&api, &job).await.unwrap();
                     super::run_utility_job(
                         &api,
                         &fixture.settings,
                         &client,
-                        job.clone(),
+                        claimed,
+                        None,
                         gen_core::CancelFlag::new(),
                     )
                     .await;
@@ -3602,13 +3944,14 @@ fn uploaded_h3_retry_survives_real_dispatch_failure_then_releases_input_on_succe
                     retry.id = "job-upload-retry".into();
                     retry.source_job_id = Some(job.id.clone());
                     retry.attempts = job.attempts.checked_add(1).unwrap();
-                    claim_model_import_fixture(&api, &retry).await.unwrap();
+                    let claimed_retry = claim_model_import_fixture(&api, &retry).await.unwrap();
                     posts.lock().unwrap().clear();
                     super::run_utility_job(
                         &api,
                         &fixture.settings,
                         &client,
-                        retry,
+                        claimed_retry,
+                        None,
                         gen_core::CancelFlag::new(),
                     )
                     .await;
@@ -3709,5 +4052,186 @@ async fn convrot_h3_worker_import_stamps_only_inventory_proven_native_precision(
         );
         assert_eq!(entry["importQuantFormat"], "convrot_int8");
         assert_eq!(std::fs::read(&source).unwrap(), original);
+    }
+}
+
+/// A Hugging Face hub install: the downloader verifies the blob, and the snapshot file admission
+/// resolves is a link to that blob.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_downloaded_blob_verdict_serves_the_first_admission_check() {
+    use sceneworks_core::verified_source_cache::{SourceVerification, VerifiedSourceCache};
+    use sha2::{Digest, Sha256};
+
+    let temp = tempdir().expect("tempdir creates");
+    let mut settings = test_settings("http://127.0.0.1:1".to_owned(), None);
+    settings.data_dir = temp.path().join("data");
+    let repo = temp.path().join("hub/models--owner--model");
+    let blob = repo.join("blobs/etag");
+    std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    std::fs::write(&blob, b"weights").unwrap();
+    // A multi-GB download's last write is long past by the time its hash ends; a fixture this
+    // small needs its mtime aged to stand outside the stamp's racy window.
+    let settle = |path: &Path| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(10))
+            .unwrap();
+    };
+    settle(&blob);
+    let snapshot = repo.join("snapshots/rev/model.safetensors");
+    std::fs::create_dir_all(snapshot.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("../../blobs/etag", &snapshot).unwrap();
+    let digest = format!("{:x}", Sha256::digest(b"weights"));
+    let api = ApiClient::new(&settings);
+
+    crate::downloads::verify_file_sha256(&api, &settings, "job-1", &blob, &digest, "model.safetensors")
+        .await
+        .expect("the downloaded blob matches its declared digest");
+
+    // Admission checks the snapshot file's real path against the pinned digest: it reads nothing.
+    let cache = VerifiedSourceCache::for_data_dir(&settings.data_dir);
+    let real = std::fs::canonicalize(&snapshot).unwrap();
+    let pinned = format!("sha256:{digest}");
+    assert_eq!(
+        cache.verify(&real, &pinned, &|| Ok(())).unwrap(),
+        SourceVerification::Reused
+    );
+
+    // Modified after the download: hashed again and refused.
+    std::fs::write(&blob, b"WEIGHTS").unwrap();
+    settle(&blob);
+    assert_eq!(
+        cache.verify(&real, &pinned, &|| Ok(())).unwrap_err().kind(),
+        std::io::ErrorKind::InvalidData
+    );
+}
+
+/// A settled blob and the path its hub snapshot entry will take. A hard link moves `ctime` on
+/// Unix just as it moves the NTFS change time on Windows, so these tests run on every platform,
+/// including the Windows lane.
+fn snapshot_entry_fixture(temp: &Path) -> (Settings, PathBuf, PathBuf, String) {
+    use sha2::{Digest, Sha256};
+    let mut settings = test_settings("http://127.0.0.1:1".to_owned(), None);
+    settings.data_dir = temp.join("data");
+    let repo = temp.join("hub/models--owner--model");
+    let blob = repo.join("blobs/etag");
+    std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    std::fs::write(&blob, b"weights").unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&blob)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(10))
+        .unwrap();
+    let entry = repo.join("snapshots/rev/model.safetensors");
+    std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    let digest = format!("{:x}", Sha256::digest(b"weights"));
+    (settings, blob, entry, digest)
+}
+
+/// Verify the hard-linked `entry` the way the downloader does after linking it.
+async fn verify_linked_entry(
+    settings: &Settings,
+    blob: &Path,
+    entry: &Path,
+    digest: &str,
+) -> crate::error::WorkerResult<()> {
+    let api = ApiClient::new(settings);
+    let client = reqwest::Client::new();
+    let context = crate::downloads::DownloadContext {
+        api: &api,
+        client: &client,
+        settings,
+        job_id: "job-1",
+        cancel_message: "canceled",
+        fresh_download: false,
+    };
+    let progress = crate::downloads::DownloadProgress::new(
+        "model.safetensors",
+        0,
+        Some(7),
+        Duration::from_secs(5),
+    );
+    crate::downloads::verify_snapshot_entry(
+        &context,
+        blob,
+        entry,
+        Some(digest),
+        "model.safetensors",
+        &progress,
+    )
+    .await
+}
+
+/// A snapshot entry that is its own directory entry for the blob (a Windows hard link, or the
+/// copy fallback) is verified again at download time and recorded under the entry's own path, the
+/// path admission resolves, so the first admission after the download reads no bytes.
+#[tokio::test]
+async fn a_hard_linked_snapshot_entry_is_verified_at_download_time() {
+    use sceneworks_core::verified_source_cache::{SourceVerification, VerifiedSourceCache};
+    let temp = tempdir().expect("tempdir creates");
+    let (settings, blob, entry, digest) = snapshot_entry_fixture(temp.path());
+    let api = ApiClient::new(&settings);
+    crate::downloads::verify_file_sha256(&api, &settings, "job-1", &blob, &digest, "model.safetensors")
+        .await
+        .expect("the downloaded blob matches its declared digest");
+    std::fs::hard_link(&blob, &entry).unwrap();
+    verify_linked_entry(&settings, &blob, &entry, &digest)
+        .await
+        .expect("the linked entry holds the downloaded bytes");
+    assert_eq!(
+        VerifiedSourceCache::for_data_dir(&settings.data_dir)
+            .verify(
+                &std::fs::canonicalize(&entry).unwrap(),
+                &format!("sha256:{digest}"),
+                &|| Ok(())
+            )
+            .unwrap(),
+        SourceVerification::Reused,
+        "the first admission after the download reads no bytes"
+    );
+}
+
+/// A blob rewritten between its verification and its link — same length, modified time restored
+/// — fails the download, and the old digest is never recorded against the rewritten bytes.
+#[tokio::test]
+async fn a_blob_rewritten_before_its_link_fails_the_download() {
+    use sceneworks_core::verified_source_cache::VerifiedSourceCache;
+    let temp = tempdir().expect("tempdir creates");
+    let (settings, blob, entry, digest) = snapshot_entry_fixture(temp.path());
+    let api = ApiClient::new(&settings);
+    crate::downloads::verify_file_sha256(&api, &settings, "job-1", &blob, &digest, "model.safetensors")
+        .await
+        .expect("the downloaded blob matches its declared digest");
+    let modified = std::fs::metadata(&blob).unwrap().modified().unwrap();
+    std::fs::write(&blob, b"WEIGHTS").unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&blob)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    std::fs::hard_link(&blob, &entry).unwrap();
+    let error = verify_linked_entry(&settings, &blob, &entry, &digest)
+        .await
+        .expect_err("substituted bytes fail the download");
+    assert!(
+        error.to_string().contains("failed its integrity check"),
+        "{error}"
+    );
+    let store = VerifiedSourceCache::for_data_dir(&settings.data_dir);
+    let pinned = format!("sha256:{digest}");
+    for path in [&blob, &entry] {
+        if let Ok(real) = std::fs::canonicalize(path) {
+            assert_ne!(
+                store.recorded(&real).as_deref(),
+                Some(pinned.as_str()),
+                "{} is never recorded as the old digest",
+                path.display()
+            );
+        }
     }
 }

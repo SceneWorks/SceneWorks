@@ -89,12 +89,11 @@ pub(super) async fn reconcile_deleted_source(
     }
 }
 
-/// Drop the plan-store documents and cached derivatives a deleted LINKED model owned.
+/// Drop the plan-store documents and cached derivatives a deleted import owned.
 ///
-/// Keyed on `importPlan.checkpointId` — the same discriminator the scheduler and the worker's
-/// route selection use — so a model that is not plan-backed does nothing here. Never touches the
-/// linked library and never removes the approved root: only this checkpoint's record, plan,
-/// bindings and derivatives.
+/// Plan-backed imports use their checkpoint identity; older dense imports use their model ID,
+/// matching saved quantization provenance. Only plan-backed entries invalidate plan documents.
+/// Never touches the linked library or removes its approved root.
 ///
 /// Failures become warnings rather than failing the delete: the manifest entry is already gone by
 /// this point, so refusing here would leave the catalog and the plan store disagreeing with no way
@@ -102,11 +101,15 @@ pub(super) async fn reconcile_deleted_source(
 pub(super) async fn forget_linked_checkpoint(state: &AppState, entry: &Value) -> Vec<String> {
     let Some(checkpoint_id) = entry
         .as_object()
-        .and_then(sceneworks_core::jobs_store::checkpoint_plan_checkpoint_id)
+        .and_then(sceneworks_core::quantization_cache::source_identity)
         .map(str::to_owned)
     else {
         return Vec::new();
     };
+    let has_plan = entry
+        .as_object()
+        .and_then(sceneworks_core::jobs_store::checkpoint_plan_checkpoint_id)
+        .is_some();
     let manifest = state
         .settings
         .config_dir
@@ -116,7 +119,7 @@ pub(super) async fn forget_linked_checkpoint(state: &AppState, entry: &Value) ->
             if entries.iter().any(|entry| {
                 entry
                     .as_object()
-                    .and_then(sceneworks_core::jobs_store::checkpoint_plan_checkpoint_id)
+                    .and_then(sceneworks_core::quantization_cache::source_identity)
                     == Some(checkpoint_id.as_str())
             }) =>
         {
@@ -132,8 +135,15 @@ pub(super) async fn forget_linked_checkpoint(state: &AppState, entry: &Value) ->
     }
     let data_dir = state.settings.data_dir.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        sceneworks_core::checkpoint_derivative::CheckpointDerivativeStore::open(&data_dir)?
-            .invalidate_checkpoint(&checkpoint_id)
+        let store =
+            sceneworks_core::checkpoint_derivative::CheckpointDerivativeStore::open(&data_dir)?;
+        if has_plan {
+            store.invalidate_checkpoint(&checkpoint_id).map(|_| ())
+        } else {
+            store
+                .remove_derivatives_for_checkpoint(&checkpoint_id)
+                .map(|_| ())
+        }
     })
     .await;
     match outcome {
@@ -158,9 +168,10 @@ pub(crate) async fn delete_model(
 ) -> Result<Json<Value>, ApiError> {
     let permanent = query.permanent.unwrap_or(false);
     let catalogs = JobCatalogSnapshot::default();
-    let model = catalogs
-        .models(&state)
-        .await?
+    // Populate the request's ordinary model view before cleanup can invalidate the cache.
+    catalogs.models(&state).await?;
+    let ownership_catalog = model_catalog_for_cleanup(&state).await?;
+    let model = ownership_catalog
         .iter()
         .find(|item| item.get("id").and_then(Value::as_str) == Some(model_id.as_str()))
         .cloned()
@@ -202,7 +213,7 @@ pub(crate) async fn delete_model(
             .to_owned(),
     ];
     let removal = match remove_whole_model_artifacts(
-        catalogs.models(&state).await?,
+        &ownership_catalog,
         &model_id,
         cleanup_source,
         &state.settings.data_dir,
@@ -615,19 +626,105 @@ pub(super) async fn remove_whole_model_artifacts(
     allowed_roots: &[PathBuf],
     permanent: bool,
 ) -> Result<ArtifactRemoval, ApiError> {
+    let default_repo = model_download(cleanup_source).and_then(|download| {
+        download
+            .get("repo")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    });
+    let mut removal = remove_default_repo_artifacts(
+        catalog,
+        model_id,
+        cleanup_source,
+        default_repo.as_deref(),
+        data_dir,
+        allowed_roots,
+        permanent,
+    )
+    .await?;
+    // A model may own primaries in MORE than one repository on this host: the CUDA `minimax_h3`
+    // row serves q4/q8 from the rehost and its dense bf16 tier from upstream `transformer/`.
+    // [`model_artifact_paths`] names only the default primary's repository, so those other tiers
+    // were never reclaimed. Their repositories also hold co-requisites (here the shared component
+    // floor), which a model delete never removes, so they are always removed SCOPED to this
+    // entry's own primary files.
+    for repo in owned_source_repositories(cleanup_source)
+        .into_iter()
+        .filter(|repo| default_repo.as_deref() != Some(repo.as_str()))
+    {
+        let Some(own_files) = model_repo_file_scopes(cleanup_source, &repo) else {
+            continue;
+        };
+        let mut retained_files =
+            other_entries_repo_file_scopes(catalog, model_id, &repo).retained_files(&own_files);
+        for download in cleanup_source
+            .get("downloads")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|download| {
+                is_co_requisite_download(download)
+                    && download.get("repo").and_then(Value::as_str) == Some(repo.as_str())
+            })
+        {
+            for file in string_array_field(download, "files") {
+                if !retained_files.contains(&file) {
+                    retained_files.push(file);
+                }
+            }
+        }
+        let scoped = remove_tier_artifacts(
+            huggingface_repo_cache_path(data_dir, &repo),
+            Some(data_dir.join("models").join(safe_download_dir(&repo))),
+            &own_files,
+            &retained_files,
+            allowed_roots,
+            permanent,
+        )
+        .await?;
+        removal.removed_paths.extend(scoped.removed_paths);
+        removal.retained_paths.extend(scoped.retained_paths);
+        removal.trash_failed_paths.extend(scoped.trash_failed_paths);
+    }
+    // SW-7285: an install that predates a repository retirement still holds the legacy tier, which
+    // no row names any more; deleting the model reclaims it too (exact legacy revision only).
+    let retired = reclaim_retired_repo_tiers(
+        catalog,
+        cleanup_source
+            .get("downloads")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten(),
+        data_dir,
+        allowed_roots,
+        false,
+    )
+    .await?;
+    removal.removed_paths.extend(retired.removed_paths);
+    removal.retained_paths.extend(retired.retained_paths);
+    removal
+        .trash_failed_paths
+        .extend(retired.trash_failed_paths);
+    Ok(removal)
+}
+
+/// The default primary repository's share of [`remove_whole_model_artifacts`], plus every other
+/// path [`model_artifact_paths`] names.
+async fn remove_default_repo_artifacts(
+    catalog: &[Value],
+    model_id: &str,
+    cleanup_source: &Value,
+    default_repo: Option<&str>,
+    data_dir: &FsPath,
+    allowed_roots: &[PathBuf],
+    permanent: bool,
+) -> Result<ArtifactRemoval, ApiError> {
     let all_paths = model_artifact_paths(cleanup_source, data_dir);
-    let shared = model_download(cleanup_source)
-        .and_then(|download| {
-            download
-                .get("repo")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
-        .and_then(|repo| {
-            let siblings = other_entries_repo_file_scopes(catalog, model_id, &repo);
-            let own = model_repo_file_scopes(cleanup_source, &repo)?;
-            (!siblings.is_empty()).then_some((repo, own, siblings))
-        });
+    let shared = default_repo.and_then(|repo| {
+        let siblings = other_entries_repo_file_scopes(catalog, model_id, repo);
+        let own = model_repo_file_scopes(cleanup_source, repo)?;
+        (!siblings.is_empty()).then(|| (repo.to_owned(), own, siblings))
+    });
     let Some((repo, own_files, sibling_scopes)) = shared else {
         return remove_owned_artifacts(all_paths, allowed_roots, permanent).await;
     };
@@ -750,7 +847,7 @@ pub(crate) async fn delete_model_variant(
         let repo_cache = huggingface_repo_cache_path(data_dir, &scope.repo);
         let managed_dir = Some(data_dir.join("models").join(safe_download_dir(&scope.repo)));
         // Always permanent (skip the OS trash) — see the fn doc (sc-12088).
-        remove_tier_artifacts(
+        let mut tier = remove_tier_artifacts(
             repo_cache,
             managed_dir,
             &scope.files,
@@ -758,7 +855,22 @@ pub(crate) async fn delete_model_variant(
             &allowed_roots,
             true,
         )
-        .await
+        .await;
+        // SW-7285: the tier's retired predecessor (an install made before the repository moved) is
+        // this tier's bytes too; the per-tier delete reclaims it at its exact legacy revision.
+        if let Ok(removal) = tier.as_mut() {
+            let (catalog, _) = crate::models::merged_model_manifest_entries(&state).await?;
+            let retired =
+                reclaim_retired_repo_tiers(&catalog, [&download], data_dir, &allowed_roots, false)
+                    .await?;
+            removal.removed_paths.extend(retired.removed_paths);
+            removal.retained_paths.extend(retired.retained_paths);
+            removal
+                .trash_failed_paths
+                .extend(retired.trash_failed_paths);
+            removal.reclaimed_bytes += retired.reclaimed_bytes;
+        }
+        tier
     } else if model_has_convert_tier(&model, &variant) {
         // Convert-at-install: the tier is a real dir under the converted MLX tree. Prefer the
         // catalog's resolved `mlxConvertedPath`; fall back to the canonical convert output dir.
@@ -976,7 +1088,151 @@ pub(crate) async fn remove_tier_artifacts(
             scan_dirs.push(managed_dir.clone());
         }
     }
+    remove_tier_artifacts_from(
+        scan_dirs,
+        &[],
+        repo_cache,
+        managed_dir,
+        tier_files,
+        retained_files,
+        allowed_roots,
+        permanent,
+    )
+    .await
+}
 
+/// [`remove_tier_artifacts`] confined to ONE exact snapshot revision of a repo cache (SW-7285): a
+/// retired repository's tier is reclaimed at its declared revision only, never another snapshot.
+///
+/// Only entries of the declared revision are SELECTED, but every other snapshot of the repo is
+/// still read for the blobs it references: on macOS/Linux two revisions that share a file's etag
+/// symlink to ONE `blobs/<etag>`, so reclaiming the legacy entry must leave a blob any other
+/// snapshot (and so any tier still installed there) still resolves to.
+pub(crate) async fn remove_tier_artifacts_at_revision(
+    repo_cache: Option<PathBuf>,
+    revision: &str,
+    tier_files: &[String],
+    allowed_roots: &[PathBuf],
+    permanent: bool,
+) -> Result<TierRemoval, ApiError> {
+    let immutable = revision.len() == 40
+        && revision
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    if tier_files.is_empty() || !immutable {
+        return Ok(TierRemoval::default());
+    }
+    let snapshots = repo_cache
+        .as_ref()
+        .filter(|repo_cache| huggingface_repo_cache_exists(repo_cache))
+        .map(|repo_cache| huggingface_snapshot_dirs(repo_cache))
+        .unwrap_or_default();
+    let (scan_dirs, protected_dirs): (Vec<PathBuf>, Vec<PathBuf>) = snapshots
+        .into_iter()
+        .partition(|snapshot| snapshot_revision(snapshot) == Some(revision));
+    if scan_dirs.is_empty() {
+        return Ok(TierRemoval::default());
+    }
+    remove_tier_artifacts_from(
+        scan_dirs,
+        &protected_dirs,
+        repo_cache,
+        None,
+        tier_files,
+        &[],
+        allowed_roots,
+        permanent,
+    )
+    .await
+}
+
+/// The revision a `snapshots/<revision>` directory holds. The snapshots come from the shared
+/// snapshot scan rather than a hand-built path, so the reclaim reads exactly the snapshots every
+/// other model-cache consumer sees.
+fn snapshot_revision(snapshot: &FsPath) -> Option<&str> {
+    snapshot.file_name().and_then(|name| name.to_str())
+}
+
+/// The `snapshots/<revision>` directory of one repo cache, through the same shared snapshot scan.
+fn snapshot_at_revision(repo_cache: &FsPath, revision: &str) -> Option<PathBuf> {
+    huggingface_snapshot_dirs(repo_cache)
+        .into_iter()
+        .find(|snapshot| snapshot_revision(snapshot) == Some(revision))
+}
+
+/// Reclaim the RETIRED repository tiers the `rows` supersede (SW-7285,
+/// [`sceneworks_core::hf_revision_supersessions::HuggingFaceRepoRetirement`]): for each row whose
+/// repo, revision and `files` match a declaration exactly, remove that declaration's legacy tier at
+/// its exact legacy revision — and nothing else. Skipped while any `catalog` row still names the
+/// legacy repository, and (`require_replacement`) until the superseding tier is on disk, so a user
+/// who has not fetched the replacement keeps the only copy they have.
+pub(crate) async fn reclaim_retired_repo_tiers<'a>(
+    catalog: &[Value],
+    rows: impl IntoIterator<Item = &'a Value>,
+    data_dir: &FsPath,
+    allowed_roots: &[PathBuf],
+    require_replacement: bool,
+) -> Result<TierRemoval, ApiError> {
+    use sceneworks_core::hf_revision_supersessions::{
+        exact_huggingface_repo_retirement, repository_bound_by_any_row, retirement_tier,
+    };
+    let mut total = TierRemoval::default();
+    for row in rows {
+        let (Some(repo), Some(revision)) = (
+            row.get("repo").and_then(Value::as_str),
+            row.get("revision").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let files = string_array_field(row, "files");
+        let Some(retirement) = exact_huggingface_repo_retirement(repo, revision, &files) else {
+            continue;
+        };
+        let Some(tier) = retirement_tier(retirement) else {
+            continue;
+        };
+        if repository_bound_by_any_row(catalog, retirement.legacy_repo) {
+            continue;
+        }
+        if require_replacement {
+            let replacement = huggingface_repo_cache_path(data_dir, retirement.current_repo)
+                .and_then(|root| snapshot_at_revision(&root, retirement.current_revision))
+                .map(|snapshot| snapshot.join(tier));
+            let installed = replacement.is_some_and(|tier_dir| {
+                std::fs::read_dir(tier_dir).is_ok_and(|mut entries| entries.next().is_some())
+            });
+            if !installed {
+                continue;
+            }
+        }
+        let removal = remove_tier_artifacts_at_revision(
+            huggingface_repo_cache_path(data_dir, retirement.legacy_repo),
+            retirement.legacy_revision,
+            &[format!("{tier}/*")],
+            allowed_roots,
+            true,
+        )
+        .await?;
+        total.removed_paths.extend(removal.removed_paths);
+        total.retained_paths.extend(removal.retained_paths);
+        total.trash_failed_paths.extend(removal.trash_failed_paths);
+        total.reclaimed_bytes += removal.reclaimed_bytes;
+    }
+    Ok(total)
+}
+
+/// The shared body of [`remove_tier_artifacts`] over an explicit set of scan directories.
+#[allow(clippy::too_many_arguments)]
+async fn remove_tier_artifacts_from(
+    scan_dirs: Vec<PathBuf>,
+    protected_dirs: &[PathBuf],
+    repo_cache: Option<PathBuf>,
+    managed_dir: Option<PathBuf>,
+    tier_files: &[String],
+    retained_files: &[String],
+    allowed_roots: &[PathBuf],
+    permanent: bool,
+) -> Result<TierRemoval, ApiError> {
     // Split every file under the scan dirs into this tier's entries vs the retained rest. A
     // retained file's real data (blob) must survive even if a tier symlink shares its etag.
     let mut tier_entries: Vec<PathBuf> = Vec::new();
@@ -996,6 +1252,15 @@ pub(crate) async fn remove_tier_artifacts(
                 if let Ok(real) = tokio::fs::canonicalize(&abs).await {
                     retained_reals.insert(real);
                 }
+            }
+        }
+    }
+    // Snapshots outside the removal's scope select nothing, but every blob they reference is
+    // protected: a removal scoped to one revision must not delete a blob another revision shares.
+    for dir in protected_dirs {
+        for rel in snapshot_files(dir) {
+            if let Ok(real) = tokio::fs::canonicalize(dir.join(&rel)).await {
+                retained_reals.insert(real);
             }
         }
     }
@@ -1226,4 +1491,53 @@ pub(super) fn converted_tier_real_bytes(tier_dir: &FsPath) -> u64 {
         }
     }
     total
+}
+
+/// SW-7285: once a `model_download` that installs a SUPERSEDING tier completes, reclaim the
+/// retired repository's exact legacy tier it replaces (no row installs it any more). Best-effort
+/// and off the request path: a refusal or I/O error leaves the cache untouched and is logged, and a
+/// download of any other row is a no-op. Like a supersession's cache-local carry, the user is not
+/// prompted — the superseding tier is already on disk, so nothing they can load is removed.
+pub(crate) fn spawn_retired_tier_reclaim(state: AppState, payload: serde_json::Map<String, Value>) {
+    let row = Value::Object(payload);
+    let declared = sceneworks_core::hf_revision_supersessions::exact_huggingface_repo_retirement(
+        row.get("repo").and_then(Value::as_str).unwrap_or_default(),
+        row.get("revision")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        &string_array_field(&row, "files"),
+    )
+    .is_some();
+    if !declared {
+        return;
+    }
+    tokio::spawn(async move {
+        let data_dir = state.settings.data_dir.clone();
+        let allowed_roots = vec![
+            data_dir.join("models"),
+            sceneworks_core::hf_home::model_source_library(&data_dir)
+                .root()
+                .to_owned(),
+        ];
+        let catalog = match crate::models::merged_model_manifest_entries(&state).await {
+            Ok((catalog, _)) => catalog,
+            Err(error) => {
+                tracing::warn!(error = %error.detail, "retired tier reclaim skipped: catalog unavailable");
+                return;
+            }
+        };
+        match reclaim_retired_repo_tiers(&catalog, [&row], &data_dir, &allowed_roots, true).await {
+            Ok(removal) if !removal.removed_paths.is_empty() => {
+                tracing::info!(
+                    reclaimed_bytes = removal.reclaimed_bytes,
+                    "reclaimed a retired repository tier superseded by a completed download"
+                );
+                state.model_catalog_cache.invalidate();
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(error = %error.detail, "retired tier reclaim failed; cache left as is");
+            }
+        }
+    });
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-check-dlss5"
+description = "Enables the check_dlss5 command without any pre-configured scope."
+commands.allow = ["check_dlss5"]
+
+[[permission]]
+identifier = "deny-check-dlss5"
+description = "Denies the check_dlss5 command without any pre-configured scope."
+commands.deny = ["check_dlss5"]

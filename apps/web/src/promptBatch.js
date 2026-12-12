@@ -1,4 +1,5 @@
 import { parseResolution } from "./resolutionMatch.js";
+import { resolutionFor } from "./aspectResolution.js";
 
 // Prompt-batch template engine (sc-9953 / sc-9958, epic 9952 — Batch Prompt Processing).
 // Pure, mode-agnostic logic: parse a prompt line into text + {{placeholder}} tokens and
@@ -179,6 +180,17 @@ export function splitPromptLines(text) {
   return blocks.filter((block) => block !== "");
 }
 
+// The inverse of splitPromptLines: the authoring text for a prompt list. Single-line prompts are
+// one per line. Once any prompt spans lines the text is in block mode (prompts separated by `---`
+// lines), and a lone multi-line prompt gets a trailing `---` line: without one the text has no
+// delimiter, so splitPromptLines would read each of its lines back as a separate prompt.
+export function joinPromptLines(prompts) {
+  const list = (Array.isArray(prompts) ? prompts : []).filter((prompt) => typeof prompt === "string");
+  if (!list.some((prompt) => prompt.includes("\n"))) return list.join("\n");
+  const text = list.join("\n---\n");
+  return list.length === 1 ? `${text}\n---` : text;
+}
+
 // Unique NAMED `{{key}}` names referenced across the prompts, in first-seen order. Inline
 // (`{{a|b}}`) and linked (`{{p:a|b}}`) placeholders are NOT keys — they carry their own
 // values inline — so they never surface a chip editor.
@@ -248,31 +260,55 @@ export function firstResolvedPrompt(prompts, variables) {
   ).prompt;
 }
 
+// Only the leading directive can change a render's dimensions. Keep its template
+// tokens, but leave prompt-body axes out of live dimension checks.
+export function leadingResolutionTemplate(prompt) {
+  if (typeof prompt !== "string") return "prompt";
+  const start = prompt.search(/\S/);
+  if (start < 0) return "prompt";
+  if (prompt[start] !== "[" && prompt.slice(start, start + 2) !== "{{") return "prompt";
+  let insidePlaceholder = false;
+  for (let index = start; index < prompt.length; index += 1) {
+    if (prompt.slice(index, index + 2) === "{{") { insidePlaceholder = true; index += 1; continue; }
+    if (insidePlaceholder && prompt.slice(index, index + 2) === "}}") {
+      insidePlaceholder = false;
+      index += 1;
+      if (prompt[start] !== "[" && prompt[index + 1] !== "[") return prompt.slice(0, index + 1);
+      continue;
+    }
+    if (!insidePlaceholder && prompt[index] === "]") return prompt.slice(0, index + 1);
+  }
+  return "prompt";
+}
+
 // A leading `[WxH]` renders a prompt at an exact size, overriding the Studio Aspect
-// (sc-10063); `[W:H]` instead selects the largest available size near the requested
-// aspect ratio. Non-numeric brackets stay literal. Returns the stripped prompt and {width,height}
-// (or null for no directive / no numeric options). The caller validates exact dimensions
-// against the selected model's range and stride.
+// (sc-10063); `[W:H]` instead selects the largest size the model renders at that aspect ratio.
+// Non-numeric brackets stay literal. Returns the stripped prompt and {width,height} (or null for
+// no directive / no numeric options). The caller validates exact dimensions against the selected
+// model's range and stride.
+//
+// Given the Studio's size `envelope` (aspectResolution.js `resolutionEnvelope`), a ratio resolves
+// exactly as the ratio + megapixel picker does at its ceiling: that shape, at the model's maximum
+// megapixels, on its grid and inside its side and area bounds — Krea 2's [21:9] is 3120x1344, not
+// the 2048x1152 (16:9) the preset ladder's nearest bucket gave. Without one (callers outside Image
+// Studio), the largest preset near the ratio is used, as before.
 const RESOLUTION_DIRECTIVE = /^\s*\[\s*(\d{2,5})\s*[x×X]\s*(\d{2,5})\s*\]\s*/;
 const RATIO_DIRECTIVE = /^\s*\[\s*([1-9]\d{0,4})\s*:\s*([1-9]\d{0,4})\s*\]\s*/;
 
-// Prefer the largest bucket within a 10% multiplicative aspect-ratio tolerance.
-// Log distance treats portrait and landscape symmetrically. If no bucket is close
-// enough, use the closest aspect, preferring more pixels on ties. Use the Studio's
-// effective options so model and device limits remain authoritative.
-const RATIO_ASPECT_TOLERANCE = Math.log(1.1);
-
-function resolutionForRatio(width, height, options) {
+// Shared by prompt-ratio directives and dataset image edits. Prefer the largest supported
+// pixel area within 10% of the source ratio; otherwise the closest ratio, with area breaking ties.
+// Log distance treats portrait and landscape symmetrically. Use the effective, memory-gated sizes.
+export function largestResolutionForRatio(width, height, options = []) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
   const target = Math.log(width / height);
+  const tolerance = Math.log(1.1);
   let best = null;
   let distance = Infinity;
   let pixels = 0;
   for (const option of options) {
     const dims = parseResolution(option);
     if (!dims) continue;
-    const aspectDistance = Math.abs(Math.log(dims.width / dims.height) - target);
-    // All close-enough aspects share rank zero, so pixel count decides among them.
-    const nextDistance = Math.max(0, aspectDistance - RATIO_ASPECT_TOLERANCE);
+    const nextDistance = Math.max(0, Math.abs(Math.log(dims.width / dims.height) - target) - tolerance);
     const nextPixels = dims.width * dims.height;
     if (nextDistance < distance - 1e-12 ||
         (Math.abs(nextDistance - distance) <= 1e-12 && nextPixels > pixels)) {
@@ -284,15 +320,26 @@ function resolutionForRatio(width, height, options) {
   return best;
 }
 
-export function parsePromptResolution(text, resolutionOptions = []) {
+// The largest size the envelope draws at `width:height`, or null when there is no envelope.
+function envelopeResolutionForRatio(width, height, envelope) {
+  if (!envelope) return null;
+  const value = envelope.fixed
+    ? envelope.fixedResolution
+    : resolutionFor({ width, height }, envelope.maxMegapixels, envelope);
+  return parseResolution(value);
+}
+
+export function parsePromptResolution(text, resolutionOptions = [], envelope = null) {
   if (typeof text !== "string") return { prompt: "", resolution: null };
   const match = RESOLUTION_DIRECTIVE.exec(text);
   if (!match) {
     const ratio = RATIO_DIRECTIVE.exec(text);
     if (!ratio) return { prompt: text, resolution: null };
+    const [width, height] = [Number(ratio[1]), Number(ratio[2])];
     return {
       prompt: text.slice(ratio[0].length),
-      resolution: resolutionForRatio(Number(ratio[1]), Number(ratio[2]), resolutionOptions),
+      resolution: envelopeResolutionForRatio(width, height, envelope)
+        ?? largestResolutionForRatio(width, height, resolutionOptions),
     };
   }
   return {

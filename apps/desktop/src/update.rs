@@ -304,10 +304,10 @@ fn install_update(app: &AppHandle, update: Update, bytes: Vec<u8>) {
             .title("Update failed")
             .kind(MessageDialogKind::Error)
             .blocking_show();
-        app.restart();
+        crate::setup::restart_after_teardown(app);
     }
     tracing::info!("auto-update: installed, restarting");
-    app.restart()
+    crate::setup::restart_after_teardown(app)
 }
 
 #[cfg(test)]

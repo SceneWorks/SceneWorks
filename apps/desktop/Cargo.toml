@@ -39,14 +39,15 @@ tauri-plugin-shell = "2"
 # Installation stays in the Rust shell; the loopback UI uses app commands.
 tauri-plugin-updater = "2"
 
-# Hourly update checks and bounded CUDA preflight, using Tauri's existing runtime.
-tokio = { workspace = true, features = ["time"] }
+# Hourly update checks, bounded CUDA preflight and the DLSS 5 tool's own check, using Tauri's
+# existing runtime.
+tokio = { workspace = true, features = ["process", "time"] }
 
 [dev-dependencies]
 # Shared provisioning tests use local HTTP and inert wheel fixtures on every host.
 # Shipping macOS keeps these downloader/archive dependencies platform-gated below.
 reqwest = { workspace = true, features = ["stream"] }
-zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+zip = { workspace = true, features = ["deflate"] }
 sha2 = { workspace = true }
 futures-util = { workspace = true, features = ["alloc"] }
 # Test fixtures that own their scratch directory and remove it on Drop (sc-17707).
@@ -73,7 +74,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 # from pinned PyPI wheels (zips), sha256-verified, and unzipped into %APPDATA%. Feature
 # sets preserve the existing downloader; zip 9 fixes unsafe archive extraction upstream.
 reqwest = { workspace = true, features = ["stream"] }
-zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+zip = { workspace = true, features = ["deflate"] }
 sha2 = { workspace = true }
 # Stream the wheel download chunk-by-chunk (StreamExt::next over reqwest's
 # bytes_stream) so a ~660 MB wheel is hashed + written to disk incrementally rather than
@@ -87,18 +88,29 @@ futures-util = { workspace = true, features = ["alloc"] }
 # Object, so no orphan can outlive the desktop and pin the API's listening port on the
 # next launch (sc-11946). Already in the workspace lock (pulled transitively by tauri),
 # so no new locked version is added.
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 # Recover the UI when WebView2 kills its render process (webview_resilience.rs;
-# 2026-10-22 incident). Pinned to the exact version wry 0.55 builds against so the
+# 2026-10-22 incident). Pinned to the exact version wry 0.57 builds against so the
 # ICoreWebView2Controller handed out by tauri's PlatformWebview and our handler
 # types are the same crate; both entries already sit in the workspace lock.
-webview2-com = "0.38.2"
-windows-core = "0.61"
+webview2-com = "0.39.1"
+windows-core = "0.62"
+# Check the DLSS 5 tool's NVIDIA signature and match each GPU to its Direct3D adapter (dlss5.rs).
+# The version tauri already builds; only these API groups are added.
+windows = { version = "0.62.2", features = [
+  "Wdk_Graphics_Direct3D",
+  "Win32_Foundation",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Security_Cryptography_Catalog",
+  "Win32_Security_Cryptography_Sip",
+  "Win32_Security_WinTrust",
+] }
 
 [lints.rust]
 # Tauri's generate_context!/Builder can emit unsafe at the webview FFI boundary,
-# so the workspace-wide forbid(unsafe_code) is relaxed for this GUI shell crate
-# only. All other crates keep the forbid.
+# so the workspace-wide deny(unsafe_code) is relaxed for this GUI shell crate.
+# The crates that use the workspace lints keep it; sceneworks-core allows unsafe
+# only on its one Windows FFI function (checkpoint_plan_store::windows_change_time).
 unsafe_code = "allow"
 
 [lints.clippy]

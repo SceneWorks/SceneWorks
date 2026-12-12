@@ -243,6 +243,56 @@ function digestsFor(revisions, revision = "r1") {
   });
 }
 
+test("a derivation reuses immutable manifest reads without changing any provider output", () => {
+  const revision = "1".repeat(40);
+  const nextRevision = "2".repeat(40);
+  const revisions = {
+    [revision]: workspace(),
+    [nextRevision]: workspace({
+      "crates/shared/Cargo.toml":
+        '[package]\nname = "shared"\n[dependencies]\nunused-elsewhere = { path = "../unused" }\n',
+    }),
+    main: workspace(),
+  };
+  const repo = "/fake";
+  const readBodies = fakeBodies(revisions);
+  const readGit = fakeGit(revisions);
+  const manifestReads = [];
+  const runGit = (target, args) => {
+    assert.equal(target, repo);
+    if (args[0] === "show" && args[1].endsWith("/Cargo.toml")) manifestReads.push(args[1]);
+    return readGit(target, args);
+  };
+
+  const compareWithUncached = (rev) => {
+    const options = { repo, revision: rev, readBodies, runGit };
+    const expected = new Map(Object.entries(PROVIDERS).map(([provider, crateDir]) => [
+      provider, providerClosureDigest({ ...options, provider, crateDir }),
+    ]));
+    const uncachedReads = manifestReads.splice(0);
+    const uniqueReads = [...new Set(uncachedReads)];
+    // The shared crate is reached by both providers and visited again at the patch fixpoint.
+    assert.equal(uncachedReads.filter((read) => read === rev + ":crates/shared/Cargo.toml").length, 3);
+    assert.ok(uncachedReads.length > uniqueReads.length);
+
+    const actual = digestsAtRevision({ ...options, providers: PROVIDERS });
+    assert.deepEqual(actual, expected);
+    assert.notEqual(actual.get("provider_a").digest, actual.get("provider_b").digest);
+    const expectedReads = rev === "main" ? uncachedReads : uniqueReads;
+    assert.deepEqual(manifestReads.splice(0).sort(), expectedReads.sort());
+    return actual;
+  };
+
+  const initial = compareWithUncached(revision);
+  assert.deepEqual(compareWithUncached(revision), initial);
+  const next = compareWithUncached(nextRevision);
+  for (const provider of Object.keys(PROVIDERS)) {
+    assert.notEqual(next.get(provider).digest, initial.get(provider).digest);
+    assert.ok(next.get(provider).crates.includes("crates/unused"));
+  }
+  compareWithUncached("main");
+});
+
 test("a provider's closure is its crate plus what it links, and nothing else", () => {
   const digests = digestsFor({ r1: workspace() });
   // `crates/vendor/patched` is linked, just not through a dependency edge — it replaces a package
@@ -567,11 +617,78 @@ test("a provider named through gen_core::<family>::PROVIDER_ID is still checked,
   sources["crates/m/src/lib.rs"] = "provider_id: mlx_gen::gen_core_checkpoint::fam2::PROVIDER_ID,";
   assert.doesNotThrow(() => assertFor("fam2_img"));
   assert.throws(() => assertFor("fam_img"), /never names it/);
+  // SW-7158: the native family can re-export one serde-only policy owner.
+  sources["crates/contracts/gen-core-checkpoint/src/fam2.rs"] =
+    "pub use gen_core_fam2_policy::PROVIDER_ID;\n";
+  sources["crates/contracts/gen-core-fam2-policy/src/lib.rs"] =
+    'pub const PROVIDER_ID: &str = "fam2_img";\n';
+  assert.doesNotThrow(() => assertFor("fam2_img"));
+  assert.throws(() => assertFor("fam_img"), /never names it/);
+  sources["crates/contracts/gen-core-fam2-policy/src/lib.rs"] =
+    'pub const PROVIDER_ID: &str = "wrong_img";\n';
+  assert.throws(() => assertFor("fam2_img"), /never names it/);
+  delete sources["crates/contracts/gen-core-fam2-policy/src/lib.rs"];
+  assert.throws(() => assertFor("fam2_img"), /never names it/);
+  sources["crates/contracts/gen-core-fam2-policy/src/lib.rs"] =
+    'pub const PROVIDER_ID: &str = "fam2_img";\n';
+  sources["crates/contracts/gen-core-checkpoint/src/fam2.rs"] =
+    "use gen_core_fam2_policy::PROVIDER_ID;\n";
+  assert.throws(() => assertFor("fam2_img"), /never names it/);
   // A sibling reference to a family the sibling crate does not declare still refuses.
   sources["crates/m/src/lib.rs"] = "provider_id: mlx_gen::gen_core_checkpoint::fam::PROVIDER_ID,";
   assert.throws(() => assertFor("fam_img"), /never names it/);
   sources["crates/m/src/lib.rs"] = "provider_id: mlx_gen::gen_core::absent::PROVIDER_ID,";
   assert.throws(() => assertFor("fam_img"), /never names it/);
+  // SW-F363: one hop of `pub use gen_core_<crate>::PROVIDER_ID;` (inference 4effdfb5 moved the
+  // Supra2 literal into gen-core-supra2-policy) is followed to that crate's lib.rs — and only to a
+  // declaration of exactly this provider id there.
+  sources["crates/m/src/lib.rs"] = "provider_id: gen_core_checkpoint::fam3::PROVIDER_ID,";
+  sources["crates/contracts/gen-core-checkpoint/src/fam3.rs"] = "pub use gen_core_fam3_policy::PROVIDER_ID;\n";
+  assert.throws(() => assertFor("fam3_img"), /never names it/, "no policy crate yet");
+  sources["crates/contracts/gen-core-fam3-policy/src/lib.rs"] = 'pub const PROVIDER_ID: &str = "fam3_img";\n';
+  assert.doesNotThrow(() => assertFor("fam3_img"));
+  assert.throws(() => assertFor("other_img"), /never names it/);
+  // SW-6985: rustfmt-grouped multi-line `use gen_core_checkpoint::{ supra2::{ ..., PROVIDER_ID } };`
+  // resolves through the same verified policy-owner chain without trusting unverified crates.
+  const groupedSources = {
+    "crates/m/src/model.rs": [
+      "use gen_core_checkpoint::{",
+      "    supra2 as s2,",
+      "    supra2::{",
+      "        BundleCheck, PROVIDER_ID, TEXT_ENCODER_COMPONENT,",
+      "    },",
+      "};",
+    ].join("\n"),
+    "crates/contracts/gen-core-checkpoint/src/supra2.rs": "pub use gen_core_supra2_policy::PROVIDER_ID;\n",
+    "crates/contracts/gen-core-supra2-policy/src/lib.rs": 'pub const PROVIDER_ID: &str = "supra2_img";\n',
+  };
+  const groupedRunGit = (_repo, args) => {
+    if (args[0] === "grep" && args.includes("-F")) {
+      const err = new Error("no match");
+      err.status = 1;
+      throw err;
+    }
+    if (args[0] === "grep" && args.includes("-o")) return "";
+    if (args[0] === "grep" && args.includes("-l")) {
+      return Object.keys(groupedSources)
+        .filter((f) => f.startsWith(args.at(-1)))
+        .map((f) => `r1:${f}`)
+        .join("\n");
+    }
+    if (args[0] === "show") {
+      const file = args[1].split(":")[1];
+      if (!(file in groupedSources)) throw new Error(`no ${file}`);
+      return groupedSources[file];
+    }
+    throw new Error(`unexpected git ${args.join(" ")}`);
+  };
+  assert.doesNotThrow(() =>
+    assertProviderIsDeclaredInCrate({ repo: "/fake", revision: "r1", provider: "supra2_img", crateDir: "crates/m", runGit: groupedRunGit }),
+  );
+  assert.throws(
+    () => assertProviderIsDeclaredInCrate({ repo: "/fake", revision: "r1", provider: "wrong_img", crateDir: "crates/m", runGit: groupedRunGit }),
+    /never names it/,
+  );
 });
 
 test("two providers in the SAME crate get distinct digests", () => {

@@ -12,7 +12,7 @@ describe("route-owned hydration contract (sc-14783)", () => {
   });
 
   it.each([
-    ["Image", ["assets", "models", "loras", "presets", "promptBatches", "characters"]],
+    ["Image", ["assets", "models", "loras", "presets", "promptBatches", "characters", "trainingDatasets"]],
     ["Video", ["assets", "models", "loras", "presets", "characters", "personTracks"]],
     ["Audio", ["assets", "models", "savedVoices"]],
     ["Characters", ["assets", "characters", "models", "loras", "presets", "trainingDatasets"]],
@@ -31,11 +31,13 @@ describe("route-owned hydration contract (sc-14783)", () => {
     ["Models", ["models", "loras"]],
     ["Editor", ["assets", "characters", "models", "loras", "presets", "timelines"]],
     ["ImageEditor", ["assets", "characters", "models", "loras"]],
+    ["VectorStudio", ["assets", "models"]],
     ["Queue", ["assets"]],
     ["Stats", []],
     ["Logs", []],
     ["Settings", []],
     ["Licenses", []],
+    ["Help", []],
   ])("declares every required domain for %s", (route, domains) => {
     expect(hydrationDomainsForRoute(route)).toEqual(domains);
   });
@@ -45,6 +47,7 @@ describe("route-owned hydration contract (sc-14783)", () => {
     expect(hydrationDomainsForRoute("Library", { deferred: true })).toEqual([
       "characters",
       "models",
+      "trainingDatasets",
     ]);
   });
 
@@ -57,6 +60,7 @@ describe("route-owned hydration contract (sc-14783)", () => {
     ["queue", []],
     ["settings", []],
     ["licenses", []],
+    ["help", []],
   ])("keeps Simple %s demand-driven", (route, domains) => {
     expect(hydrationDomainsForRoute(route, { simple: true })).toEqual(domains);
   });

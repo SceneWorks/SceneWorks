@@ -1,3 +1,4 @@
+import { isFlux3ImageModel } from "./modelEligibility.js";
 // Generation-time quant-tier selection (sc-8515, epic 8506). When a user has MORE THAN ONE
 // quant tier of a model INSTALLED, the studio lets them toggle which tier generates, for A/B
 // comparison. This module derives the picker's options from the model's per-variant install
@@ -68,6 +69,17 @@ export const NVFP4_TIER = "nvfp4";
 // Rotated FP8 is a distinct native numeric format, never an mlxQuantize bit count.
 export const FP8R_TIER = "fp8r";
 
+// The candle-only Krea 2 W4A8 tier key (SW-6135, feature SW-F287): ConvRot-rotated int4 weights with
+// int8 activations on the int8 tensor cores (CUDA sm_80+), published prebuilt at
+// `SceneWorks/krea-2-turbo-w4a8`. Not a bits-based quant either: `4` would select the int4-affine q4
+// tier, so it is absent from TIER_QUANTIZE and rides the distinct `advanced.quantTier: "w4a8"` label
+// (see imageJobAdvanced.js), like NVFP4.
+export const W4A8_TIER = "w4a8";
+
+export function isW4a8Tier(tier) {
+  return tier === W4A8_TIER;
+}
+
 export function isFp8rTier(tier) {
   return tier === FP8R_TIER;
 }
@@ -77,11 +89,14 @@ export function isFp8rTier(tier) {
 export function nativeTierEligibility(model, workers = []) {
   const has = (cap) => workers.some((worker) => worker?.status !== "offline" &&
     Array.isArray(worker?.capabilities) && worker.capabilities.includes(cap));
-  const flux3 = model?.id === "flux3_klein" || model?.id === "flux3_klein_base";
+  const flux3 = isFlux3ImageModel(model);
   return {
-    convRotEligible: has("int8_convrot"),
+    convRotEligible: model?.id === "ideogram_4_6_dev" ? has("ideogram_4_6_convrot") : has("int8_convrot"),
+    ideogramFp8Eligible: has("ideogram_4_6_fp8"),
+    ideogramNf4Eligible: has("ideogram_4_6_nf4"),
     nvfp4Eligible: has(flux3 ? "flux3_nvfp4" : "nvfp4"),
     fp8rEligible: has("fp8r"),
+    w4a8Eligible: has("w4a8"),
   };
 }
 
@@ -92,12 +107,14 @@ export function isNvfp4Tier(tier) {
 
 // Human labels for the picker, keyed by tier. Unknown/"default" tiers fall back to the raw key.
 // "training" is NOT a quant tier: it's the flat-diffusers LoRA-training base some tiered models
-// (lens, sc-8797) additionally host on macOS. It's absent from TIER_QUANTIZE, so the generation
+// additionally host. It's absent from TIER_QUANTIZE, so the generation
 // picker and RAM suggestion ignore it; only the Models download panel lists it (with this label).
 const TIER_LABELS = {
   bf16: "Full precision (bf16)",
   q8: "Q8 (balanced)",
   q4: "Q4 (smallest)",
+  fp8: "FP8 (row-scaled weights)",
+  nf4: "NF4",
   training: "LoRA training base (bf16 diffusers)",
   // Candle-only (Windows/Linux, sm_89+). Online-rotation int8 DiT — closer to bf16 than Q4 (sc-9300).
   [INT8_CONVROT_TIER]: "INT8-ConvRot (candle, sm_89+)",
@@ -105,14 +122,18 @@ const TIER_LABELS = {
   // from Q4 on purpose — it is a different numeric regime, not a faster q4.
   [NVFP4_TIER]: "NVFP4 (candle, Blackwell sm_120+)",
   [FP8R_TIER]: "FP8R (candle, sm_89+)",
+  // Candle-only (Windows/Linux, sm_80+). int4 weights x int8 activations (SW-6135): PSNR 31.3 dB vs
+  // bf16 on Krea 2 Turbo, between NVFP4 and INT8-ConvRot.
+  [W4A8_TIER]: "W4A8 (candle, sm_80+)",
 };
 
 // Display order (smallest → largest); tiers not in this list sort after, alphabetically. int8-convrot
 // sits between q4 and q8 by footprint/fidelity (int8 DiT, PSNR 34.4 dB — better than Q4's 22.7 dB).
 // nvfp4 sits just above q4: ~4.5 effective bits/weight vs q4's 4, with weight accuracy measured at
 // roughly the int4 tier's (spike sc-11038: rel-RMS ~0.094) — so it is the nearest neighbour above q4
-// and below the int8 tier by footprint.
-const TIER_ORDER = ["q4", NVFP4_TIER, INT8_CONVROT_TIER, FP8R_TIER, "q8", "bf16"];
+// and below the int8 tier by footprint. w4a8 (int4 weights, 16.5 GB Krea DiT, PSNR 31.3 dB) sits between
+// nvfp4 and int8-convrot by both footprint and fidelity.
+const TIER_ORDER = ["q4", NVFP4_TIER, W4A8_TIER, INT8_CONVROT_TIER, FP8R_TIER, "q8", "bf16"];
 
 // Map a tier key to its `advanced.mlxQuantize` value, or null when the key isn't a known quant
 // tier (e.g. "default" on a single-variant model — such models never render the picker).
@@ -140,6 +161,11 @@ export function tierLabel(tier) {
   return TIER_LABELS[tier] ?? tier;
 }
 
+export function sourcePrecisionLabel(model) {
+  const label = model?.sourcePrecision?.label;
+  return typeof label === "string" && label ? label : null;
+}
+
 const PRECISION_FLOOR_COMPONENT_LABELS = {
   textEncoder: "text encoder layers",
   transformerHead: "transformer head",
@@ -149,6 +175,7 @@ const PRECISION_FLOOR_COMPONENT_LABELS = {
 /// A q4 Mage tier is mixed-width by design, so presenting it as plain Q4 would hide the same
 /// substitution the worker records in asset telemetry and memory evidence.
 export function effectiveTierLabel(tier, model) {
+  if (model?.id === "ideogram_4_6_dev" && tier === "int8-convrot") return "INT8 ConvRot";
   const floors = (model?.precisionFloors ?? []).filter(
     (floor) => floor?.selectedTier === tier && floor?.residentTier,
   );
@@ -166,25 +193,30 @@ export function effectiveTierLabel(tier, model) {
 }
 
 // Whether a tier key is a user-selectable generation tier: a known bits-based quant (bf16/q8/q4) OR one
-// of the candle-only non-bits tiers (INT8-ConvRot, NVFP4). Excludes the "default" pseudo-variant of a
+// of the candle-only non-bits tiers (INT8-ConvRot, NVFP4, FP8R, W4A8). Excludes the "default" pseudo-variant of a
 // single-variant model and non-generation pseudo-tiers like "training". Distinct from `tierQuantize`
 // (which returns null for both non-bits tiers because they have no mlxQuantize value — they still
 // select, via `advanced.convRot` / `advanced.quantTier`).
 export function isSelectableTier(tier) {
-  return tierQuantize(tier) !== null || isConvRotTier(tier) || isNvfp4Tier(tier) || isFp8rTier(tier);
+  return tier === "fp8" || tier === "nf4" || tierQuantize(tier) !== null || isConvRotTier(tier) || isNvfp4Tier(tier) || isFp8rTier(tier) ||
+    isW4a8Tier(tier);
 }
 
 // Whether a tier survives the per-host capability gates: the candle-only tiers are hidden when no live
 // worker can serve them; every bits-based tier is unaffected. Both flags default true, which keeps a
-// caller that knows nothing about worker capabilities behaving exactly as before.
+// caller that knows nothing about worker capabilities behaving exactly as before. The newer FP8R and
+// W4A8 flags default false: a tier added after those call sites existed stays hidden until a caller
+// forwards a live worker's capability for it.
 //
 // Extracted so the THREE readers of this rule share one spelling — `installedTiers`, `allPossibleTiers`,
-// and (sc-15400) `tierSuggestion`'s per-tier memory floor, which must not size a host against a tier
-// that host cannot serve.
+// and (sc-15400) the Simple Models floor label, which must not size a host against a tier that host
+// cannot serve.
 export function tierHostEligible(tier, options = {}) {
-  const { convRotEligible = true, nvfp4Eligible = true, fp8rEligible = false } = options;
-  return (convRotEligible || !isConvRotTier(tier)) &&
-    (nvfp4Eligible || !isNvfp4Tier(tier)) && (fp8rEligible || !isFp8rTier(tier));
+  const { convRotEligible = true, nvfp4Eligible = true, fp8rEligible = false, w4a8Eligible = false } = options;
+  return (tier !== "fp8" || options.ideogramFp8Eligible === true) && (tier !== "nf4" || options.ideogramNf4Eligible === true) &&
+    (convRotEligible || !isConvRotTier(tier)) &&
+    (nvfp4Eligible || !isNvfp4Tier(tier)) && (fp8rEligible || !isFp8rTier(tier)) &&
+    (w4a8Eligible || !isW4a8Tier(tier));
 }
 
 // The installed, selectable quant tiers of a model, in display order. A tier is selectable when it is
@@ -226,6 +258,7 @@ export function installedTiers(model, options = {}) {
 // Installed and displayed tiers use the same source precedence and host gates. Only the
 // installed-only predicate differs; keep it here so the two public views cannot drift.
 function selectModelTiers(model, options, installedOnly) {
+  if (sourcePrecisionLabel(model)) return [];
   const hostEligible = (tier) => tierHostEligible(tier, options);
   // Imported same-shape providers can quantize the caller-owned checkpoint at load without a
   // separate downloaded tier. The API projects exactly the provider descriptor's supported set;
@@ -330,6 +363,18 @@ export function tierPickerOptions(model, options = {}) {
   const stateFor = tierStateLookup(model);
   return allPossibleTiers(model, options).map((tier) => {
     if (installed.has(tier)) {
+      const conversion = model?.sourceConversion;
+      if (conversion?.persistence === "resolved_artifact_cache") {
+        if (conversion.targetTiers?.includes(tier)) {
+          return {
+            tier, label: `${effectiveTierLabel(tier, model)} — quantize & save`, disabled: false,
+            conversionHint: `First use quantizes and saves a ${tier.toUpperCase()} copy. Later generations reuse the saved weights. Uses additional disk space.`,
+          };
+        }
+        if (tier === "bf16" && conversion.sourceLabel) {
+          return { tier, label: `${conversion.sourceLabel} (source)`, disabled: false };
+        }
+      }
       return { tier, label: effectiveTierLabel(tier, model), disabled: false };
     }
     // A tier present-but-torn reports cacheState "incomplete" (never "installed"); a cleanly-absent one
@@ -476,4 +521,63 @@ export function defaultTierSelection(model, lastUsed, options = {}) {
     }
   }
   return tiers[0];
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Served memory guidance (SW-7032). The API owns every memory number behind the tier suggestion,
+// the per-tier over-budget flag, the host floor labels and the high-resolution gate: it serves them
+// as host-independent thresholds on `model.memoryGuidance.{mlx,candle}`
+// (`sceneworks_core::memory_guidance`). The web holds no headroom constant and does no memory
+// arithmetic; it compares a served threshold with its own host-memory probe and selects the rows of
+// the tiers it has installed.
+//
+// SUGGEST, NEVER WITHHOLD (epic 8506 decision 1): an unknown host reading or a null threshold always
+// fits. BEFORE THE API HAS SERVED GUIDANCE (no `memoryGuidance` on the entry — an older sidecar
+// during an app update), every reader is a no-op: no suggestion (so `defaultTierSelection` takes its
+// documented no-signal base), no over-budget flag, no floor label, and every resolution offered.
+// ---------------------------------------------------------------------------------------------------
+
+// The served guidance for `backend`'s lane (`"candle"` selects Candle; anything else is MLX), or null.
+export function memoryLane(model, backend) {
+  const lane = model?.memoryGuidance?.[backend === "candle" ? "candle" : "mlx"];
+  return lane && typeof lane === "object" ? lane : null;
+}
+
+// Whether a host with `hostMemoryGb` meets a served `minHostGb` threshold.
+export function hostMeets(minHostGb, hostMemoryGb) {
+  return (
+    hostMemoryGb == null ||
+    !Number.isFinite(hostMemoryGb) ||
+    typeof minHostGb !== "number" ||
+    hostMemoryGb >= minHostGb
+  );
+}
+
+// Whether `variant`'s tier fits `hostMemoryGb` on `options.backend` for `options.model`. Advisory:
+// every tier stays installable.
+export function tierFits(variant, hostMemoryGb, options = {}) {
+  const row = memoryLane(options.model, options.backend)?.tiers?.[variant?.variant];
+  return hostMeets(row?.minHostGb, hostMemoryGb);
+}
+
+// The suggested default download tier: the highest-fidelity declared tier (served order) that fits
+// `hostMemoryGb`, else the smallest declared tier so there is always a suggestion. Null when the model
+// has no quant matrix or the API has not served guidance. Never affects installability.
+export function suggestTier(model, hostMemoryGb, options = {}) {
+  const served = memoryLane(model, options.backend)?.suggestion;
+  if (!model?.hasVariantMatrix || !Array.isArray(model.variants) || !Array.isArray(served)) {
+    return null;
+  }
+  const declared = new Set(model.variants.map((variant) => variant?.variant));
+  const order = served.filter((entry) => declared.has(entry?.tier));
+  if (order.length === 0) {
+    return null;
+  }
+  return (order.find((entry) => hostMeets(entry.minHostGb, hostMemoryGb)) ?? order[order.length - 1]).tier;
+}
+
+// The served measured-endpoint guidance for `tier` on `backend`, or null.
+export function endpointEstimate(model, tier, backend) {
+  const estimate = memoryLane(model, backend)?.endpointEstimate;
+  return estimate && estimate.tier === tier ? estimate : null;
 }

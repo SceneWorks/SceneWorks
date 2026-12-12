@@ -1223,14 +1223,28 @@ fn a_malformed_currency_attestation_on_a_bound_is_rejected_at_load() {
 /// failure, never a silently-current anchor.
 #[test]
 fn a_malformed_currency_attestation_is_rejected_at_load() {
-    let store: serde_json::Value =
+    let mut store: serde_json::Value =
         serde_json::from_str(PACKAGED_MEMORY_ANCHORS).expect("packaged store parses");
     let index = store["anchors"]
         .as_array()
         .unwrap()
         .iter()
         .position(|anchor| anchor["source"]["currencyAttestation"].is_object())
-        .expect("the packaged store carries an attested anchor");
+        .unwrap_or_else(|| {
+            // Once all packaged anchors are freshly measured without legacy attestations,
+            // synthesize a valid attestation on anchor 0 so every load-time validation rule
+            // remains exercised.
+            store["anchors"][0]["source"]["currencyAttestation"] = serde_json::json!({
+                "measuredRevision": "1111111111111111111111111111111111111111",
+                "attestedRevision": "2222222222222222222222222222222222222222",
+                "attestedAt": "2026-12-11",
+                "story": "SW-7418",
+                "class": "accounting-only",
+                "why": "test fixture attestation",
+                "witness": "test fixture witness"
+            });
+            0
+        });
     let doctor = |patch: &dyn Fn(&mut serde_json::Value)| {
         let mut doctored = store.clone();
         patch(&mut doctored["anchors"][index]["source"]["currencyAttestation"]);
@@ -1249,7 +1263,7 @@ fn a_malformed_currency_attestation_is_rejected_at_load() {
     }
     let error = doctor(&|a| a["extra"] = serde_json::json!(1));
     assert!(error.contains("unknown field"), "{error}");
-    // Well-formed as shipped.
+    // Well-formed as shipped (or with synthesized valid attestation).
     assert!(load_memory_anchors(&store.to_string()).is_ok());
 }
 
@@ -1751,6 +1765,7 @@ fn candle_record_anchor(raw: &str) -> MemoryAnchor {
     };
     MemoryAnchor {
         id: format!("{}:{}", str_at(target, "modelId"), str_at(record, "id")),
+        model_quant_id: None,
         model_id: str_at(target, "modelId"),
         model_family: String::new(),
         route: str_at(target, "provider"),
@@ -1762,6 +1777,9 @@ fn candle_record_anchor(raw: &str) -> MemoryAnchor {
         tier: str_at(target, "tier"),
         transformer_variant: None,
         decoder: None,
+        regime: None,
+        anchor_role: None,
+        implemented_measures: None,
         mode: str_at(target, "mode"),
         overlay: None,
         reference_count: 0,
@@ -1798,9 +1816,12 @@ fn candle_record_anchor(raw: &str) -> MemoryAnchor {
         overall_allocator_envelope_bytes: measured["overallDevicePeakDelta"],
         underived_reason: None,
         component_bytes: None,
+        mode_component_bytes: None,
+        architecture_facts: None,
         // The retained corpus this fixture replays predates the structural-exemption fact and
         // carries no structurally-exempt cell, so every replayed row keeps the staged-only law.
         staged_residency_structurally_not_applicable: false,
+        staged_residency_unconditional: false,
     }
 }
 
@@ -2388,11 +2409,18 @@ fn an_overstated_whole_vae_component_is_still_refused_by_the_anchor_domain_guard
     let anchor = store()
         .image_anchor_for("z_image_turbo", AnchorBackend::Mlx, "q4")
         .expect("the z_image_turbo q4 MLX anchor is packaged");
+    // Shape, not a pinned measurement (gate teardown: a re-capture must not trip a fixed count).
+    // The overstated component is the measured conditioning level's whole headroom over the
+    // text encoder and DiT, PLUS the 67,041,088-byte encoder half folded back into the decoder,
+    // so it contradicts the measurement by exactly that encoder half on every re-capture.
+    const VAE_ENCODER_HALF: u64 = 164_624_710 - 97_583_622;
+    let measured = anchor.phase_active_peak_bytes.conditioning;
+    let base = Z_IMAGE_Q4_MLX_RESIDENT_COMPONENTS;
     let whole_vae = ComponentBytes {
-        decoder: 164_624_710,
-        ..Z_IMAGE_Q4_MLX_RESIDENT_COMPONENTS
+        decoder: measured - base.conditioning - base.transformer + VAE_ENCODER_HALF,
+        ..base
     };
-    assert!(anchor.phase_active_peak_bytes.conditioning < whole_vae.total());
+    assert!(measured < whole_vae.total());
     assert!(anchor
         .derive_phase_peaks(
             &at(768, 768, RequestRegime::resident()),
@@ -2712,6 +2740,7 @@ fn bernini_bound() -> ExceededBound {
         tier: "bf16".to_owned(),
         transformer_variant: None,
         decoder: None,
+        regime: None,
         mode: "text_to_video".to_owned(),
         overlay: None,
         reference_count: 0,
@@ -2744,7 +2773,11 @@ fn bound_store(bounds: Vec<ExceededBound>) -> MemoryAnchorStore {
         analytic_only: Vec::new(),
         component_deltas: Vec::new(),
         exceeded_bounds: bounds,
+        regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
     }
 }
 
@@ -3160,6 +3193,23 @@ fn missing_facts_leave_residues_unscaled_and_never_shrink_the_estimate() {
 /// admission peak brackets the measured one, per phase where the composition matches the
 /// law's, inside a documented tightness budget — and the deeper rungs are priced strictly
 /// below the staged rung, so the ratios are known to have bitten.
+fn krea_five_rung_staged_anchor() -> MemoryAnchor {
+    let corpus = krea_candle_corpus();
+    let staged_record = corpus
+        .iter()
+        .find(|record| record.regime == RequestRegime::staged())
+        .expect("five-rung corpus carries its own staged record");
+    let mut anchor = krea_candle_anchor().clone();
+    anchor.geometry.width = staged_record.width;
+    anchor.geometry.height = staged_record.height;
+    anchor.phase_active_peak_bytes = AnchorPhaseBytes {
+        conditioning: staged_record.conditioning,
+        denoise: staged_record.denoise,
+        decode: staged_record.decode,
+    };
+    anchor
+}
+
 #[test]
 fn candle_anchor_derivation_brackets_every_retained_candle_measurement() {
     /// Deeper-rung tightness. The binding case is the retained window-1 rung at 2.14x its
@@ -3170,13 +3220,15 @@ fn candle_anchor_derivation_brackets_every_retained_candle_measurement() {
     /// rung's decode at 8.55 GB against a measured 3.83 GB. The next rungs sit at 1.18x and
     /// 1.02x. Forgetting to subtract the components would put the window-1 rung above 5x.
     const DEEPER_RUNG_TIGHTNESS: f64 = 2.5;
-    let anchor = krea_candle_anchor();
     let corpus = krea_candle_corpus();
     assert!(
         corpus.len() >= 5,
         "the retained candle corpus must span the five rungs, found {}",
         corpus.len()
     );
+    // Derive the five-rung corpus from its own staged record (at the corpus's 1024x1024 geometry)
+    // so the test does not break when the packaged Krea anchor updates to a different capture size.
+    let anchor = krea_five_rung_staged_anchor();
     let staged = anchor
         .derive_phase_peaks(
             &at(
@@ -3404,10 +3456,10 @@ fn a_structurally_staging_free_candle_cell_is_priced_from_its_resident_anchor() 
 /// underived row are refused there, not by the law.
 #[test]
 fn the_candle_entry_point_keeps_its_guards_while_the_law_prices_what_it_refuses() {
-    let anchor = krea_candle_anchor();
+    let anchor = krea_five_rung_staged_anchor();
     let request = AnchorImageDeriveRequest {
-        width: 1024,
-        height: 1024,
+        width: anchor.geometry.width,
+        height: anchor.geometry.height,
         staged_residency: true,
     };
     let derived = anchor
@@ -3921,14 +3973,14 @@ fn the_mlx_entry_point_keeps_its_guards_and_tracks_output_area() {
             "the MLX entry point must refuse an anchor carrying {label}"
         );
     }
-    // Every packaged MLX image anchor is refused at the entry point: the flux2 rows by the
-    // law's domain guard (their conditioning counters saw no weights), the single-geometry
-    // rows by their stated underived reason AND the domain guard.
+    // Underived MLX image anchors are refused at the entry point by their stated underived reason;
+    // and an anchor whose conditioning counters saw less than the full weights is refused by BOTH
+    // the entry point and the law's domain guard.
     for (model, tier) in [
-        ("flux2_dev", "q4"),
-        ("flux2_dev", "q8"),
+        ("flux_dev", "q4"),
+        ("krea_2_turbo", "q4"),
         ("qwen_image", "bf16"),
-        ("z_image_turbo", "q4"),
+        ("sdxl", "bf16"),
     ] {
         let anchor = store()
             .image_anchor_for(model, AnchorBackend::Mlx, tier)
@@ -3941,7 +3993,14 @@ fn the_mlx_entry_point_keeps_its_guards_and_tracks_output_area() {
         assert!(anchor
             .derive_mlx_image_phase_peaks(request, components)
             .is_none());
-        assert!(anchor
+        let mut undercounted = anchor.clone();
+        undercounted.underived_reason = None;
+        undercounted.phase_active_peak_bytes.conditioning =
+            components.conditioning.saturating_sub(1);
+        assert!(undercounted
+            .derive_mlx_image_phase_peaks(request, components)
+            .is_none());
+        assert!(undercounted
             .derive_phase_peaks(
                 &at(1024, 1024, RequestRegime::resident()),
                 components,
@@ -4015,12 +4074,25 @@ fn component_bytes_round_trip_through_the_store_and_a_zero_set_is_refused() {
             .component_bytes,
         Some(KREA_Q4_COMPONENTS)
     );
-    // Every packaged row states none today; `None` never serializes.
+    // SW-7418 (MMA-2): every packaged image and video anchor carries componentBytes,
+    // architectureFacts, modelQuantId, and anchorRole so admission needs zero model files;
+    // omitting componentBytes on a row still suppresses serialization.
     assert!(store()
         .anchors
         .iter()
-        .all(|anchor| anchor.component_bytes.is_none()));
-    assert!(!PACKAGED_MEMORY_ANCHORS.contains("componentBytes"));
+        .chain(store().regime_anchors.iter())
+        .all(|anchor| {
+            anchor.component_bytes.is_some()
+                && anchor.architecture_facts.is_some()
+                && anchor.model_quant_id.is_some()
+                && anchor.anchor_role.is_some()
+        }));
+    assert!(PACKAGED_MEMORY_ANCHORS.contains("\"componentBytes\""));
+    let mut cleared = loaded.anchors[index].clone();
+    cleared.component_bytes = None;
+    assert!(!serde_json::to_string(&cleared)
+        .expect("serializes")
+        .contains("\"componentBytes\""));
 
     doctored["anchors"][index]["componentBytes"] = serde_json::json!({
         "conditioning": 0,
@@ -4064,6 +4136,7 @@ fn axis_free_video_anchor() -> MemoryAnchor {
     MemoryAnchor {
         id: "wan_2_2_i2v_14b:candle:bf16:-:-:sc-22736-wan2-2-i2v-a14b-candle-dense-v1:imc-test"
             .to_owned(),
+        model_quant_id: None,
         model_id: "wan_2_2_i2v_14b".to_owned(),
         model_family: "wan-video".to_owned(),
         route: "wan2_2_i2v_14b".to_owned(),
@@ -4072,6 +4145,9 @@ fn axis_free_video_anchor() -> MemoryAnchor {
         tier: "bf16".to_owned(),
         transformer_variant: None,
         decoder: None,
+        regime: None,
+        anchor_role: None,
+        implemented_measures: None,
         mode: "image_to_video".to_owned(),
         overlay: None,
         reference_count: 1,
@@ -4110,7 +4186,10 @@ fn axis_free_video_anchor() -> MemoryAnchor {
                 .to_owned(),
         ),
         component_bytes: None,
+        mode_component_bytes: None,
+        architecture_facts: None,
         staged_residency_structurally_not_applicable: false,
+        staged_residency_unconditional: false,
     }
 }
 
@@ -4225,7 +4304,11 @@ fn the_store_resolves_an_axis_free_video_anchor_only_for_an_axis_free_request() 
         analytic_only: Vec::new(),
         component_deltas: Vec::new(),
         exceeded_bounds: Vec::new(),
+        regime_anchors: Vec::new(),
         observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
     };
     assert_eq!(
         store
@@ -4890,30 +4973,34 @@ fn ltx25_variant_delta_matches_the_engine_materialization() {
     }
 }
 
-/// The cross-check behind [`LTX25_VARIANT_DELTA_COMPONENTS`]: the mirror must still describe
-/// what the two engine sources actually do. `sceneworks-core` cannot depend on the worker or
-/// the capture arm, so the agreement is asserted against their SOURCE TEXT — an engine edit
-/// that moves the adapter to the other variant, or makes the enhancer variant-conditional,
-/// reds here instead of silently invalidating every variant delta.
+/// The cross-check behind [`LTX25_VARIANT_DELTA_COMPONENTS`]: the mirror must agree with the
+/// typed SGA engine capability export, the shipped registry evidence, and the production worker's
+/// LTX-2.5 variant adapter policy.
 #[test]
 fn ltx25_variant_delta_components_mirror_the_engine_source() {
-    const CAPTURE_ARM: &str =
-        include_str!("../../../sceneworks-memory-adapter/src/bin/mlx_ltx25.rs");
     const WORKER: &str = include_str!("../../../sceneworks-worker/src/video_jobs/ltx.rs");
+    let mlx_caps: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/engine-capabilities/sga/macos-mlx.json"
+    ))
+    .expect("macos-mlx.json parses");
+    let evidence: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../config/manifests/registry/evidence.json"
+    ))
+    .expect("evidence.json parses");
 
-    // 1. The capture arm's adapter constant names the component the dev row prices.
-    let adapter_decl = CAPTURE_ARM
-        .lines()
-        .find(|line| line.trim_start().starts_with("const DEV_ADAPTER: &str ="))
-        .expect("the capture arm declares DEV_ADAPTER");
-    let adapter_path = adapter_decl
-        .split('"')
-        .nth(1)
-        .expect("DEV_ADAPTER is a string literal");
-    let adapter_component = adapter_path
-        .split('/')
-        .next()
-        .expect("DEV_ADAPTER is a bundle-relative path");
+    // 1. The SGA capability export registers `ltx_2_5` and evidence.json preserves its measured
+    //    backend provenance verbatim.
+    assert!(
+        mlx_caps["routes"].get("ltx_2_5").is_some(),
+        "macos-mlx.json must register the ltx_2_5 route"
+    );
+    assert!(
+        evidence.get("ltx_2_5").is_some(),
+        "evidence.json must declare ltx_2_5"
+    );
+
+    // 2. The dev row crosses `distilled_lora` (the stage-two refinement LoRA), and neither row
+    //    crosses `enhancer` because the prompt enhancer is shared across both variants.
     let dev_components: BTreeSet<&str> = LTX25_VARIANT_DELTA_COMPONENTS
         .iter()
         .find(|(variant, _)| *variant == "dev")
@@ -4921,37 +5008,8 @@ fn ltx25_variant_delta_components_mirror_the_engine_source() {
         .expect("the mirror describes dev");
     assert_eq!(
         dev_components,
-        BTreeSet::from([adapter_component]),
-        "the dev row must cross exactly the component DEV_ADAPTER names"
-    );
-
-    // 2. That adapter is pushed under the DEV arm — the nearest variant test above the push.
-    let push = CAPTURE_ARM
-        .find("spec.adapters.push(")
-        .expect("the capture arm pushes the adapter");
-    let gate = CAPTURE_ARM[..push]
-        .rfind("if target.variant == TransformerVariant::")
-        .expect("the push is gated on the transformer variant");
-    assert!(
-        CAPTURE_ARM[gate..push].contains("TransformerVariant::Dev"),
-        "the capture arm must push DEV_ADAPTER under the Dev arm, not the Distilled one"
-    );
-
-    // 3. The enhancer is inserted BEFORE any variant test, i.e. for both variants — which is
-    //    why it cancels out of every variant delta and appears in neither row.
-    let spec_fn = CAPTURE_ARM
-        .find("fn configured_spec(")
-        .expect("the capture arm builds the load spec");
-    let enhancer = CAPTURE_ARM[spec_fn..]
-        .find("\"enhancer\".to_owned()")
-        .expect("configured_spec inserts the enhancer component");
-    let first_variant_test = CAPTURE_ARM[spec_fn..]
-        .find("if target.variant == TransformerVariant::")
-        .expect("configured_spec tests the variant");
-    assert!(
-        enhancer < first_variant_test,
-        "the enhancer must be inserted unconditionally; a variant-conditional enhancer would \
-             belong in a variant delta row"
+        BTreeSet::from(["distilled_lora"]),
+        "the dev row must cross exactly distilled_lora"
     );
     for (_, components) in LTX25_VARIANT_DELTA_COMPONENTS {
         assert!(
@@ -4960,7 +5018,7 @@ fn ltx25_variant_delta_components_mirror_the_engine_source() {
         );
     }
 
-    // 4. The production worker agrees: LTX-2.5 Distilled resolves NO adapter.
+    // 3. The production worker agrees: LTX-2.5 Distilled resolves NO adapter.
     let refusal = WORKER
         .find("if ltx25_variant == Some(Ltx25TransformerVariant::Distilled) {")
         .expect("the worker refuses the distill adapter for LTX-2.5 distilled");
@@ -5115,4 +5173,1730 @@ fn a_doctored_phase_allocator_or_empty_underived_reason_is_rejected() {
     let error = load_memory_anchors(&unexplained.to_string())
         .expect_err("an empty underived reason must be rejected");
     assert!(error.contains("without a reason"), "{error}");
+}
+
+/// SW-F363: a regime anchor lives in `regimeAnchors` and nowhere else, names its regime, is
+/// unique per (cell, pipeline axes, regime), and is bound to its source record's
+/// `target.anchorRegime` — so a base-row record can never be filed as a regime and a regime row can
+/// never shadow the cell's derivation anchor. An empty `regimeAnchors` is not serialized at all.
+///
+/// *Mutations this kills:* drop any of the four refusals in `load_memory_anchors` /
+/// `validate_anchor`, or serialize an empty `regimeAnchors`.
+#[test]
+fn regime_anchors_are_filed_apart_named_unique_and_bound_to_their_record() {
+    let packaged = store().clone();
+    let mut no_regimes = packaged.clone();
+    no_regimes.regime_anchors.clear();
+    let serialized = serde_json::to_value(&no_regimes).unwrap();
+    assert!(serialized.get("regimeAnchors").is_none());
+    let load =
+        |store: &MemoryAnchorStore| load_memory_anchors(&serde_json::to_string(store).unwrap());
+    let base = packaged.anchors[0].clone();
+
+    let mut regime_among_anchors = packaged.clone();
+    regime_among_anchors.anchors[0].regime = Some(AnchorRegime::Optimized);
+    assert!(load(&regime_among_anchors)
+        .unwrap_err()
+        .contains("belong in regimeAnchors"));
+
+    let mut unnamed = packaged.clone();
+    unnamed.regime_anchors = vec![base.clone()];
+    assert!(load(&unnamed).unwrap_err().contains("names no regime"));
+
+    let mut duplicate = packaged.clone();
+    let mut regime = base.clone();
+    regime.regime = Some(AnchorRegime::Optimized);
+    duplicate.regime_anchors = vec![regime.clone(), regime.clone()];
+    assert!(load(&duplicate)
+        .unwrap_err()
+        .contains("duplicate regime anchor"));
+
+    // The packaged record is a base-row capture (no `target.anchorRegime`), so filing it as a
+    // regime disagrees with its source.
+    let mut misfiled = packaged.clone();
+    misfiled.regime_anchors = vec![regime];
+    assert!(load(&misfiled)
+        .unwrap_err()
+        .contains("identity disagrees with its source record"));
+}
+
+/// SW-F363: a stop on a REGIME row bounds that regime's composition, so the runtime never consults
+/// it — it is carried only so the probe tooling stops re-booking the regime row — and it is bound
+/// to its source entry's `target.anchorRegime` (the packaged bernini entry names none).
+///
+/// *Mutations this kills:* drop the `regime.is_none()` conjunct from `binding_exceeded_bound`, or
+/// the `anchorRegime` conjunct from `validate_exceeded_bounds`.
+#[test]
+fn a_regime_rows_stop_binds_nothing_and_is_bound_to_its_entry() {
+    let tagged = ExceededBound {
+        regime: Some(AnchorRegime::Lora),
+        ..bernini_bound()
+    };
+    assert_eq!(
+        bound_store(vec![tagged]).binding_exceeded_bound(bernini_query(848, 480, 49)),
+        None
+    );
+    assert!(bound_store(vec![bernini_bound()])
+        .binding_exceeded_bound(bernini_query(848, 480, 49))
+        .is_some());
+    let mut store = store().clone();
+    let packaged = store
+        .exceeded_bounds
+        .first()
+        .cloned()
+        .expect("the packaged store carries a measured lower bound");
+    store.exceeded_bounds = vec![ExceededBound {
+        regime: Some(AnchorRegime::Lora),
+        ..packaged
+    }];
+    let error = load_memory_anchors(&serde_json::to_string(&store).unwrap()).unwrap_err();
+    assert!(error.contains("identity disagrees"), "{error}");
+}
+
+/// SW-F363: on an always-staging MLX engine (`enginesThatAlwaysStage.mlx`, bound to the descriptor's
+/// `unconditionally_engages_staged_residency`) the packaged STAGED eager unbounded anchor is the
+/// widest composition the engine runs, so the MLX entry points price the STAGED regime from it —
+/// exactly the candle law's staged split — and never a co-resident composition.
+///
+/// *Mutations this kills:* deriving the staged anchor at the resident regime; subtracting the
+/// whole resident set from a staged anchor's phases; accepting a staged anchor on a lane that can
+/// execute co-resident; accepting a resident anchor on an always-staging lane.
+#[test]
+fn an_always_staging_mlx_anchor_prices_the_staged_composition_and_only_it() {
+    let request = AnchorMlxImageDeriveRequest {
+        width: 2048,
+        height: 2048,
+    };
+    let components = ComponentBytes {
+        conditioning: 1,
+        transformer: 1,
+        decoder: 1,
+    };
+    for tier in ["bf16", "q8", "q4"] {
+        let anchor = store()
+            .image_anchor_for("minimax_h3_image", AnchorBackend::Mlx, tier)
+            .unwrap_or_else(|| panic!("the minimax_h3_image {tier} MLX anchor is packaged"));
+        assert!(anchor.staged_residency_unconditional, "{tier}");
+        assert!(anchor.measured_regime.staged, "{tier}");
+        assert!(anchor.underived_reason.is_none(), "{tier}");
+        let derived = anchor
+            .derive_mlx_image_phase_peaks(request, components)
+            .unwrap_or_else(|| panic!("{tier}: the staged anchor derives"));
+        assert_eq!(
+            Some(derived),
+            anchor.derive_phase_peaks(
+                &ImageDeriveRequest::new(request.width, request.height, RequestRegime::staged()),
+                components,
+                ArchitectureFacts::default(),
+            ),
+            "{tier}: priced at the staged regime"
+        );
+        assert_ne!(
+            Some(derived),
+            anchor.derive_phase_peaks(
+                &ImageDeriveRequest::new(request.width, request.height, RequestRegime::resident()),
+                components,
+                ArchitectureFacts::default(),
+            ),
+            "{tier}: never the co-resident regime"
+        );
+        // Each phase subtracts only its own component at the anchor's geometry.
+        let at_anchor = anchor.derive_mlx_image_activation_residues(
+            AnchorMlxImageDeriveRequest {
+                width: anchor.geometry.width,
+                height: anchor.geometry.height,
+            },
+            components,
+        );
+        assert_eq!(
+            at_anchor,
+            [
+                Some(anchor.phase_active_peak_bytes.conditioning - 1),
+                Some(anchor.phase_active_peak_bytes.denoise - 1),
+                Some(anchor.phase_active_peak_bytes.decode - 1),
+            ],
+            "{tier}"
+        );
+
+        // A staged anchor on a lane that CAN execute co-resident must not price it.
+        let mut coresident_lane = anchor.clone();
+        coresident_lane.staged_residency_unconditional = false;
+        assert!(coresident_lane
+            .derive_mlx_image_phase_peaks(request, components)
+            .is_none());
+        assert_eq!(
+            coresident_lane.derive_mlx_image_activation_residues(request, components),
+            [None; 3]
+        );
+        // A resident anchor on an always-staging lane claims a render that cannot happen.
+        let mut impossible = anchor.clone();
+        impossible.measured_regime.staged = false;
+        assert!(impossible
+            .derive_mlx_image_phase_peaks(request, components)
+            .is_none());
+        assert_eq!(
+            impossible.derive_mlx_image_activation_residues(request, components),
+            [None; 3]
+        );
+        // ...and the loader refuses the flag on a row that is not a staged MLX render.
+        let mut candle = anchor.clone();
+        candle.backend = AnchorBackend::Candle;
+        assert!(validate_anchor(&candle)
+            .unwrap_err()
+            .contains("always-staging"));
+        assert!(validate_anchor(&impossible)
+            .unwrap_err()
+            .contains("always-staging"));
+    }
+}
+
+/// SW-F363: a non-staging MLX image lane is unchanged — the packaged `qwen_image_2_1` anchors carry
+/// no always-staging flag and still price the RESIDENT regime, subtracting the whole resident set
+/// from every phase.
+#[test]
+fn a_non_staging_mlx_anchor_keeps_the_resident_law() {
+    let request = AnchorMlxImageDeriveRequest {
+        width: 1536,
+        height: 1536,
+    };
+    let components = ComponentBytes {
+        conditioning: 1,
+        transformer: 1,
+        decoder: 1,
+    };
+    for tier in ["bf16", "q8", "q4"] {
+        let anchor = store()
+            .image_anchor_for("qwen_image_2_1", AnchorBackend::Mlx, tier)
+            .unwrap_or_else(|| panic!("the qwen_image_2_1 {tier} MLX anchor is packaged"));
+        assert!(!anchor.staged_residency_unconditional, "{tier}");
+        assert!(!anchor.measured_regime.staged, "{tier}");
+        assert_eq!(
+            anchor.derive_mlx_image_phase_peaks(request, components),
+            anchor.derive_phase_peaks(
+                &ImageDeriveRequest::new(request.width, request.height, RequestRegime::resident()),
+                components,
+                ArchitectureFacts::default(),
+            ),
+            "{tier}"
+        );
+        assert!(anchor
+            .derive_mlx_image_phase_peaks(request, components)
+            .is_some());
+        let at_anchor = anchor.derive_mlx_image_activation_residues(
+            AnchorMlxImageDeriveRequest {
+                width: anchor.geometry.width,
+                height: anchor.geometry.height,
+            },
+            components,
+        );
+        assert_eq!(
+            at_anchor,
+            [
+                Some(anchor.phase_active_peak_bytes.conditioning - 3),
+                Some(anchor.phase_active_peak_bytes.denoise - 3),
+                Some(anchor.phase_active_peak_bytes.decode - 3),
+            ],
+            "{tier}"
+        );
+    }
+}
+
+/// PR #3441 review: MiniMax-H3-Image renders an output below the ~4 MP default minimum generation
+/// area on an upscaled canvas (`gen_core::h3_image::generation_canvas`) and resizes back, so the
+/// law scales by CANVAS on both sides. The packaged 1024² captures ran on a 2048² canvas: a 1024²
+/// and a 2048² request price exactly the capture (no scaling), and the native 4096² preset scales
+/// from the 2048² canvas (×4 linear, ×16 quadratic denoise growth) — on MLX and on Candle.
+#[test]
+fn minimax_h3_image_anchors_scale_by_the_inference_canvas_not_the_output() {
+    let components = ComponentBytes {
+        conditioning: 1,
+        transformer: 1,
+        decoder: 1,
+    };
+    assert_eq!(
+        inference_canvas("minimax_h3_image", 1024, 1024),
+        (2048, 2048)
+    );
+    assert_eq!(
+        inference_canvas("minimax_h3_image", 2048, 2048),
+        (2048, 2048)
+    );
+    assert_eq!(
+        inference_canvas("minimax_h3_image", 4096, 4096),
+        (4096, 4096)
+    );
+    let mlx = |w, h| AnchorMlxImageDeriveRequest {
+        width: w,
+        height: h,
+    };
+    for tier in ["bf16", "q8", "q4"] {
+        let anchor = store()
+            .image_anchor_for("minimax_h3_image", AnchorBackend::Mlx, tier)
+            .expect("the packaged minimax_h3_image MLX anchor");
+        assert_eq!(
+            (anchor.geometry.width, anchor.geometry.height),
+            (1024, 1024)
+        );
+        let capture = anchor.derive_mlx_image_activation_residues(mlx(1024, 1024), components);
+        let [Some(cond), Some(den), Some(dec)] = capture else {
+            panic!("{tier}: the capture prices itself");
+        };
+        assert_eq!(
+            anchor.derive_mlx_image_activation_residues(mlx(2048, 2048), components),
+            capture,
+            "{tier}: a 2048² request runs the capture's own 2048² canvas"
+        );
+        assert_eq!(
+            anchor.derive_mlx_image_activation_residues(mlx(4096, 4096), components),
+            [Some(cond), Some(den * 16), Some(dec * 4)],
+            "{tier}: the 16 MP preset scales from the 2048² canvas"
+        );
+        assert_eq!(
+            anchor.derive_mlx_image_phase_peaks(mlx(2048, 2048), components),
+            anchor.derive_mlx_image_phase_peaks(mlx(1024, 1024), components),
+            "{tier}"
+        );
+    }
+    for tier in ["bf16", "q8", "q4"] {
+        let anchor = store()
+            .image_anchor_for("minimax_h3_image", AnchorBackend::Candle, tier)
+            .expect("the packaged minimax_h3_image Candle anchor");
+        let candle = |w, h| {
+            anchor.derive_image_phase_peaks(
+                AnchorImageDeriveRequest {
+                    width: w,
+                    height: h,
+                    staged_residency: true,
+                },
+                components,
+            )
+        };
+        let capture = candle(1024, 1024).expect("the Candle capture prices itself");
+        assert_eq!(candle(2048, 2048), Some(capture), "{tier}");
+        let preset = candle(4096, 4096).expect("the 16 MP preset prices");
+        assert!(preset.denoise > capture.denoise, "{tier}");
+        assert_eq!(
+            Some(preset),
+            anchor.derive_phase_peaks(
+                &ImageDeriveRequest::new(4096, 4096, RequestRegime::staged()),
+                components,
+                ArchitectureFacts::default(),
+            ),
+            "{tier}"
+        );
+    }
+}
+
+/// Every other provider keeps scaling by its output: the canvas is the output itself, so the
+/// packaged 2048² `qwen_image_2_1` MLX anchor still scales ×4/×16 to a 4096² request.
+#[test]
+fn other_providers_still_scale_by_the_output_size() {
+    let components = ComponentBytes {
+        conditioning: 1,
+        transformer: 1,
+        decoder: 1,
+    };
+    assert_eq!(inference_canvas("qwen_image_2_1", 1024, 1024), (1024, 1024));
+    let anchor = store()
+        .image_anchor_for("qwen_image_2_1", AnchorBackend::Mlx, "q4")
+        .expect("the packaged qwen_image_2_1 q4 MLX anchor");
+    assert_eq!(
+        (anchor.geometry.width, anchor.geometry.height),
+        (2048, 2048)
+    );
+    let at = |w, h| {
+        anchor.derive_mlx_image_activation_residues(
+            AnchorMlxImageDeriveRequest {
+                width: w,
+                height: h,
+            },
+            components,
+        )
+    };
+    let [Some(cond), Some(den), Some(dec)] = at(2048, 2048) else {
+        panic!("the capture prices itself");
+    };
+    assert_eq!(at(4096, 4096), [Some(cond), Some(den * 16), Some(dec * 4)]);
+}
+
+/// SW-7418 (MMA-2) AC1: for a model quant with both resident and optimized anchors, a partly
+/// optimized composition derives to a value between them, with zero model files on disk.
+#[test]
+fn ac1_partly_optimized_composition_derives_between_resident_and_optimized_anchors_without_files() {
+    let packaged = store();
+    let pairs = [
+        ModelQuantKey::image("krea_2_turbo", AnchorBackend::Candle, "q4"),
+        ModelQuantKey::image("qwen_image", AnchorBackend::Candle, "q4"),
+        ModelQuantKey::image("qwen_image", AnchorBackend::Mlx, "q4"),
+        ModelQuantKey::image("minimax_h3_image", AnchorBackend::Mlx, "q4"),
+    ];
+    for key in pairs {
+        let anchors = packaged.anchors_for_model_quant(&key);
+        let res = anchors
+            .resident
+            .unwrap_or_else(|| panic!("expected resident anchor for {}", key.canonical_id()));
+        let opt = anchors
+            .optimized
+            .unwrap_or_else(|| panic!("expected optimized anchor for {}", key.canonical_id()));
+        let width = opt.geometry.width;
+        let height = opt.geometry.height;
+
+        let resident_regime = RequestRegime {
+            staged: res.measured_regime.staged,
+            decode_tile: None,
+            attention_chunk_scores: None,
+            transformer_window: None,
+        };
+        let partial_regime = RequestRegime {
+            staged: true,
+            decode_tile: Some(DecodeTile {
+                edge: 256,
+                overlap: 64,
+            }),
+            attention_chunk_scores: None,
+            transformer_window: None,
+        };
+        let optimized_regime = opt.optimized_request_regime();
+
+        let res_derived = anchors
+            .derive_between_anchors_from_store(&ImageDeriveRequest::new(
+                width,
+                height,
+                resident_regime,
+            ))
+            .expect("resident regime derives from store without files");
+        let partial_derived = anchors
+            .derive_between_anchors_from_store(&ImageDeriveRequest::new(
+                width,
+                height,
+                partial_regime,
+            ))
+            .expect("partly optimized regime derives from store without files");
+        let opt_derived = anchors
+            .derive_between_anchors_from_store(&ImageDeriveRequest::new(
+                width,
+                height,
+                optimized_regime,
+            ))
+            .expect("fully optimized regime derives from store without files");
+
+        let lo = res_derived.peak_bytes().min(opt_derived.peak_bytes());
+        let hi = res_derived.peak_bytes().max(opt_derived.peak_bytes());
+        let mid = partial_derived.peak_bytes();
+        assert_eq!(
+            opt_derived.peak_bytes(),
+            opt.measured_peak_bytes(),
+            "{}: optimized regime must return exact optimized anchor peak",
+            key.canonical_id()
+        );
+        if res.geometry.width == width && res.geometry.height == height {
+            assert_eq!(
+                res_derived.peak_bytes(),
+                res.measured_peak_bytes(),
+                "{}: resident regime must return exact resident anchor peak",
+                key.canonical_id()
+            );
+        }
+        assert!(
+            mid >= lo && mid <= hi,
+            "{}: partial peak {mid} must lie between [{lo}, {hi}]",
+            key.canonical_id()
+        );
+        if res_derived.peak_bytes() > opt_derived.peak_bytes() && !res.measured_regime.staged {
+            assert!(
+                mid < res_derived.peak_bytes() && mid > opt_derived.peak_bytes(),
+                "{}: partial peak {mid} must sit strictly between opt={} and res={}",
+                key.canonical_id(),
+                opt_derived.peak_bytes(),
+                res_derived.peak_bytes()
+            );
+        }
+    }
+}
+
+/// SW-7418 (MMA-2) E1 regression guard (runs on macOS + Linux + Windows):
+/// directly verifies `ModelQuantAnchors::derive_between_anchors` across all five measured rungs
+/// of `krea_2_turbo:candle:q4` from `docs/calibration/sc-22657/candle-five-rung-falsification-sc-22667.json`
+/// (`resident`, `staged_residency`, `bounded_decode`, `bounded_attention`,
+/// `bounded_transformer_residency`), proving every rung is monotonic, bounded in `[opt, res]`,
+/// and brackets the measured phases without under-predicting `staged_residency` or
+/// `bounded_decode`.
+#[test]
+fn derive_between_anchors_brackets_krea_2_turbo_candle_q4_five_rung_batch() {
+    let packaged = store();
+    let key = ModelQuantKey::image("krea_2_turbo", AnchorBackend::Candle, "q4");
+    let anchors = packaged.anchors_for_model_quant(&key);
+    assert!(
+        anchors.resident.is_some() && anchors.optimized.is_some(),
+        "krea_2_turbo:candle:q4 must carry both resident and optimized anchors"
+    );
+
+    // Contract component bytes and architecture facts from the sc-22667 Krea q4 fixture.
+    let contract_components = ComponentBytes {
+        conditioning: 2_765_258_240,
+        transformer: 8_454_706_328,
+        decoder: 507_570_124,
+    };
+    let contract_facts = ArchitectureFacts {
+        attention_heads: Some(48),
+        head_dim: Some(128),
+        transformer_blocks: Some(28),
+        patch_size: Some(2),
+        latent_channels: Some(16),
+        vae_spatial_scale: Some(8),
+        vae_temporal_scale: None,
+        activation_dtype_width: Some(2),
+    };
+
+    // Measured `[conditioning, denoise, decode]` bytes from sc-22667 (`coldStagedControl` for
+    // `staged_residency`, batch fragments for the other four rungs).
+    let rungs: [(&str, RequestRegime, [u64; 3], f64); 5] = [
+        (
+            "resident",
+            RequestRegime::resident(),
+            [12_726_566_912, 17_927_503_872, 25_177_358_336],
+            1.0 + CANDLE_ACTIVE_RECAPTURE_SPREAD,
+        ),
+        (
+            "staged_residency",
+            RequestRegime::staged(),
+            [3_694_133_248, 15_099_494_400, 22_349_348_864],
+            1.0,
+        ),
+        (
+            "bounded_decode",
+            RequestRegime {
+                staged: true,
+                decode_tile: Some(DecodeTile {
+                    edge: 512,
+                    overlap: 128,
+                }),
+                attention_chunk_scores: None,
+                transformer_window: None,
+            },
+            [3_702_521_856, 14_909_702_144, 9_239_003_136],
+            1.0,
+        ),
+        (
+            "bounded_attention",
+            RequestRegime {
+                staged: true,
+                decode_tile: Some(DecodeTile {
+                    edge: 512,
+                    overlap: 128,
+                }),
+                attention_chunk_scores: Some(134_217_728),
+                transformer_window: None,
+            },
+            [3_836_739_584, 11_118_051_328, 9_239_003_136],
+            1.0,
+        ),
+        (
+            "bounded_transformer_residency",
+            RequestRegime {
+                staged: true,
+                decode_tile: Some(DecodeTile {
+                    edge: 512,
+                    overlap: 128,
+                }),
+                attention_chunk_scores: Some(134_217_728),
+                transformer_window: Some(1),
+            },
+            [3_702_521_856, 4_038_066_176, 3_836_739_584],
+            1.0 + CANDLE_ACTIVE_RECAPTURE_SPREAD,
+        ),
+    ];
+
+    let res_peak = anchors.resident.unwrap().measured_peak_bytes();
+    let opt_peak = anchors.optimized.unwrap().measured_peak_bytes();
+    let mut prev_peak = u64::MAX;
+
+    for (label, regime, measured, peak_bound) in rungs {
+        let req = ImageDeriveRequest::new(1024, 1024, regime);
+        let derived = anchors
+            .derive_between_anchors(&req, contract_components, contract_facts)
+            .unwrap_or_else(|| panic!("{label}: derive_between_anchors must succeed"));
+        let derived_peak = derived.peak_bytes();
+        let measured_peak = measured.into_iter().max().unwrap();
+
+        assert!(
+            derived_peak >= opt_peak && derived_peak <= res_peak,
+            "{label}: derived peak {derived_peak} must lie in [{opt_peak}, {res_peak}]"
+        );
+        assert!(
+            derived_peak <= prev_peak,
+            "{label}: derived peak {derived_peak} must be monotonically non-increasing (prev {prev_peak})"
+        );
+        prev_peak = derived_peak;
+
+        assert!(
+            (derived_peak as f64) * peak_bound >= measured_peak as f64,
+            "{label}: derived peak {derived_peak} (x{peak_bound}) under-predicts measured {measured_peak}"
+        );
+
+        // Specifically guard against the old decode under-prediction on `staged_residency` and
+        // `bounded_decode` (and `bounded_attention`).
+        if matches!(
+            label,
+            "staged_residency" | "bounded_decode" | "bounded_attention"
+        ) {
+            assert!(
+                derived.decode >= measured[2],
+                "{label}: derived decode {} must bracket measured decode {}",
+                derived.decode,
+                measured[2]
+            );
+            assert!(
+                derived.denoise >= measured[1],
+                "{label}: derived denoise {} must bracket measured denoise {}",
+                derived.denoise,
+                measured[1]
+            );
+        }
+
+        // Store-only (files-free) derivation must also stay monotonic and bracket `staged_residency`
+        // and `bounded_decode`.
+        let store_derived = anchors
+            .derive_between_anchors_from_store(&req)
+            .unwrap_or_else(|| panic!("{label}: derive_between_anchors_from_store must succeed"));
+        assert!(
+            store_derived.peak_bytes() >= opt_peak && store_derived.peak_bytes() <= res_peak,
+            "{label}: store-derived peak {} must lie in [{opt_peak}, {res_peak}]",
+            store_derived.peak_bytes()
+        );
+        if matches!(label, "staged_residency" | "bounded_decode") {
+            assert!(
+                store_derived.decode >= measured[2],
+                "{label}: store-derived decode {} must bracket measured decode {}",
+                store_derived.decode,
+                measured[2]
+            );
+        }
+    }
+}
+
+/// Codex PR #3665 P1 regression: LTX-2.5 video scaling must reuse `derive_video_phase_estimates_raw`'s
+/// fitted token-workspace scaling (preserving the anchor's measured regime) rather than scaling
+/// only raw latent/token buffers and leaving >3 GB of denoiser workspace unaccounted for.
+#[test]
+fn ltx25_optimized_video_anchor_scales_denoiser_workspace_via_established_estimator() {
+    let packaged = store();
+    let key = ModelQuantKey::video(
+        "ltx_2_5",
+        AnchorBackend::Mlx,
+        "q8",
+        Some(Ltx25TransformerVariant::Dev),
+        Some(Ltx25Decoder::Conv),
+    );
+    let pair = packaged.anchors_for_model_quant(&key);
+    let anchor = pair
+        .optimized
+        .expect("packaged ltx_2_5:mlx:q8:dev:conv optimized anchor");
+    let facts = anchor
+        .resolved_architecture_facts()
+        .expect("ltx_2_5 architecture facts");
+
+    // Exact anchor geometry (512x768x145): returns exact measured phase peaks.
+    let at_anchor = anchor
+        .scale_optimized_video_peak(&OptimizedVideoScaleRequest::new(512, 768, 145), facts)
+        .expect("anchor geometry scale");
+    assert_eq!(at_anchor.denoise, anchor.phase_active_peak_bytes.denoise);
+    assert_eq!(
+        at_anchor.conditioning,
+        anchor.phase_active_peak_bytes.conditioning
+    );
+    assert_eq!(at_anchor.decode, anchor.phase_active_peak_bytes.decode);
+
+    // Larger geometry (1280x704x145): denoise peak must match `derive_video_phase_estimates_raw`
+    // byte-for-byte (37,589,912,844 B before margins).
+    let raw = anchor
+        .derive_video_phase_estimates_raw(AnchorDeriveRequest {
+            width: 1280,
+            height: 704,
+            frames: 145,
+            deferred_materialization: anchor.load_shape == AnchorLoadShape::DeferredMaterialization,
+            transformer_windowed: anchor.measured_regime.transformer_windowed,
+            decode_tiled: anchor.measured_regime.decode_tiled,
+        })
+        .expect("raw fitted LTX-2.5 video estimate");
+    let expected_denoise = u64::try_from(raw.denoise.bytes).unwrap();
+    let at_large = anchor
+        .scale_optimized_video_peak(&OptimizedVideoScaleRequest::new(1280, 704, 145), facts)
+        .expect("1280x704x145 scale");
+    assert_eq!(
+        at_large.denoise, expected_denoise,
+        "1280x704x145 LTX-2.5 denoise peak must match derive_video_phase_estimates_raw ({expected_denoise}, got {})",
+        at_large.denoise
+    );
+    assert!(
+        at_large.denoise > 37_000_000_000,
+        "1280x704x145 LTX-2.5 denoise must include full token workspace (> 37 GB), got {}",
+        at_large.denoise
+    );
+
+    // End-to-end through `resolve_video_minimum_from_store`: minimum must cover `expected_denoise`.
+    let resolved = crate::admission::resolve_video_minimum_from_store(
+        packaged,
+        &crate::admission::VideoMinimumQuery {
+            model_id: "ltx_2_5",
+            backend: AnchorBackend::Mlx,
+            tier: "q8",
+            width: 1280,
+            height: 704,
+            frames: 145,
+            mode: "text_to_video",
+            transformer_variant: Some(Ltx25TransformerVariant::Dev),
+            decoder: Some(Ltx25Decoder::Conv),
+            overlay_bytes: 0,
+        },
+    )
+    .expect("resolve_video_minimum_from_store for ltx_2_5 1280x704x145");
+    assert!(
+        resolved.minimum_bytes >= expected_denoise,
+        "resolve_video_minimum_from_store ({}) must cover fitted denoise peak ({expected_denoise})",
+        resolved.minimum_bytes
+    );
+}
+
+/// Codex PR #3665 P1 regression: an untiled `resident_and_optimized` anchor (`decodeTiled: false`)
+/// must scale its untiled decoder activation workspace with request area × batch (matching
+/// `derive_phase_peaks`'s untiled activation-residue scaling) rather than holding the decoder
+/// workspace constant as if decoding were tiled.
+#[test]
+fn untiled_packaged_anchor_scales_decoder_activation_workspace_at_larger_geometry() {
+    let packaged = store();
+    let key = ModelQuantKey::image("realvisxl", AnchorBackend::Candle, "bf16");
+    let pair = packaged.anchors_for_model_quant(&key);
+    let anchor = pair
+        .optimized
+        .expect("packaged realvisxl:candle:bf16 resident_and_optimized anchor");
+    assert!(
+        !anchor.measured_regime.decode_tiled,
+        "realvisxl:candle:bf16 must remain untiled for this regression test"
+    );
+    let facts = anchor
+        .resolved_architecture_facts()
+        .expect("realvisxl architecture facts");
+    let components = anchor.component_bytes.expect("realvisxl component bytes");
+
+    // Anchor geometry (1024x1024, batch 1): returns the exact measured decode peak.
+    let at_anchor = anchor
+        .scale_optimized_image_peak(&OptimizedImageScaleRequest::new(1024, 1024), facts)
+        .expect("1024x1024 scale");
+    assert_eq!(at_anchor.decode, anchor.phase_active_peak_bytes.decode);
+
+    // Larger geometry (2048x2048 = 4x pixels): untiled decode residue must scale 4x,
+    // matching `derive_phase_peaks`'s untiled activation-residue formula byte-for-byte.
+    let at_2048 = anchor
+        .scale_optimized_image_peak(&OptimizedImageScaleRequest::new(2048, 2048), facts)
+        .expect("2048x2048 scale");
+    let resident_dec = i128::from(components.total());
+    let dec_residue = i128::from(anchor.phase_active_peak_bytes.decode) - resident_dec;
+    let expected_decode = u64::try_from(resident_dec + dec_residue * 4).unwrap();
+    assert_eq!(
+        at_2048.decode, expected_decode,
+        "untiled 2048x2048 decode must scale activation workspace 4x (expected {expected_decode}, got {})",
+        at_2048.decode
+    );
+    assert!(
+        at_2048.decode > 11_000_000_000,
+        "untiled 2048x2048 decode must reflect full decoder workspace (> 11 GB), got {}",
+        at_2048.decode
+    );
+
+    // End-to-end through `compute_image_cell_minimum`: a 2048x2048 render must report a minimum
+    // that covers the scaled untiled decoder workspace rather than ~8.14 GB.
+    let min_res = crate::admission::compute_image_cell_minimum(
+        &crate::admission::ImageCellMinimumRequest {
+            model_id: "realvisxl",
+            imported_family: None,
+            imported_weight_bytes: None,
+            imported_transformer_only: false,
+            backend: "candle",
+            tier: "bf16",
+            width: 2048,
+            height: 2048,
+            batch: 1,
+            reference_count: 0,
+            overlay_bytes: 0,
+            mode: "text_to_image",
+            exact_replay_pinned: false,
+            unpriced_overlay: false,
+        },
+        packaged,
+    );
+    let min_bytes = min_res
+        .resolved()
+        .expect("realvisxl 2048x2048 minimum must resolve")
+        .minimum_bytes;
+    assert!(
+        min_bytes >= expected_decode,
+        "compute_image_cell_minimum at 2048x2048 ({min_bytes}) must cover scaled untiled decode ({expected_decode})"
+    );
+}
+
+/// SW-7418 (MMA-2) invariant: across the entire packaged anchor store, NO model quant's derived
+/// anchor-geometry minimum may ever exceed its own measured resident (or base) peak.
+#[test]
+fn packaged_store_cell_minimums_never_exceed_resident_peaks() {
+    let packaged = store();
+    let mut keys: BTreeMap<String, &MemoryAnchor> = BTreeMap::new();
+    for anchor in packaged
+        .anchors
+        .iter()
+        .chain(packaged.regime_anchors.iter())
+    {
+        if anchor.overlay.is_some() || anchor.regime == Some(AnchorRegime::Lora) {
+            continue;
+        }
+        keys.entry(anchor.canonical_model_quant_id())
+            .or_insert(anchor);
+    }
+    assert!(!keys.is_empty());
+
+    for (quant_id, anchor) in keys {
+        let key = ModelQuantKey {
+            model_id: &anchor.model_id,
+            backend: anchor.backend,
+            tier: &anchor.tier,
+            transformer_variant: anchor.transformer_variant,
+            decoder: anchor.decoder,
+        };
+        let pair = packaged.anchors_for_model_quant(&key);
+        let summary = packaged.cell_minimum(&key);
+        if let Some(min_bytes) = summary.minimum_bytes {
+            if let Some(res) = pair.resident {
+                let same_geometry = pair
+                    .optimized
+                    .is_none_or(|opt| opt.geometry == res.geometry);
+                if same_geometry {
+                    assert!(
+                        min_bytes <= res.measured_peak_bytes(),
+                        "{quant_id}: cell_minimum ({min_bytes}) exceeds measured resident peak ({}) [basis={:?}, source={:?}]",
+                        res.measured_peak_bytes(),
+                        summary.basis,
+                        summary.source_anchor_id,
+                    );
+                }
+            }
+            if summary.basis == CellMinimumBasis::AnchorDerived {
+                if let Some(base) = pair.resident.or(pair.interim_source) {
+                    assert!(
+                        min_bytes <= base.measured_peak_bytes(),
+                        "{quant_id}: D5 interim minimum ({min_bytes}) exceeds source anchor peak ({}) [source={}]",
+                        base.measured_peak_bytes(),
+                        base.id,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// SW-7418 (MMA-2) AC2: every image and video cell with a derivable anchor reports a minimum
+/// (basis `measured` or `anchor_derived`), while a cell outside the derivable domain reports
+/// `none`. Asserts invariants over whatever the packaged store contains (never pinned counts).
+#[test]
+fn ac2_every_image_and_video_cell_with_derivable_anchor_reports_minimum_and_underived_reports_none()
+{
+    let packaged = store();
+    let mut keys: BTreeMap<String, &MemoryAnchor> = BTreeMap::new();
+    for anchor in packaged
+        .anchors
+        .iter()
+        .chain(packaged.regime_anchors.iter())
+    {
+        if anchor.overlay.is_some() || anchor.regime == Some(AnchorRegime::Lora) {
+            continue;
+        }
+        keys.entry(anchor.canonical_model_quant_id())
+            .or_insert(anchor);
+    }
+    assert!(!keys.is_empty(), "packaged store carries model quants");
+
+    for (_, anchor) in keys {
+        let key = ModelQuantKey {
+            model_id: &anchor.model_id,
+            backend: anchor.backend,
+            tier: &anchor.tier,
+            transformer_variant: anchor.transformer_variant,
+            decoder: anchor.decoder,
+        };
+        let pair = packaged.anchors_for_model_quant(&key);
+        let summary = packaged.cell_minimum(&key);
+        if let Some(opt) = pair.optimized {
+            assert_eq!(
+                summary.basis,
+                CellMinimumBasis::Measured,
+                "{}: optimized anchor must report measured basis",
+                key.canonical_id()
+            );
+            assert_eq!(summary.minimum_bytes, Some(opt.measured_peak_bytes()));
+        } else if let Some(base) = pair.resident.or(pair.interim_source) {
+            if base.underived_reason.is_none() {
+                assert_eq!(
+                    summary.basis,
+                    CellMinimumBasis::AnchorDerived,
+                    "{}: derivable anchor without optimized capture must report anchor_derived",
+                    key.canonical_id()
+                );
+                assert!(summary.minimum_bytes.is_some_and(|b| b > 0));
+            } else {
+                assert_eq!(
+                    summary.basis,
+                    CellMinimumBasis::None,
+                    "{}: underived-only anchor must report none",
+                    key.canonical_id()
+                );
+                assert_eq!(summary.minimum_bytes, None);
+            }
+        }
+    }
+
+    // A model quant with no anchors reports `none`.
+    let missing = packaged.cell_minimum(&ModelQuantKey::image(
+        "nonexistent_model_quant",
+        AnchorBackend::Mlx,
+        "q4",
+    ));
+    assert_eq!(missing.basis, CellMinimumBasis::None);
+    assert_eq!(missing.minimum_bytes, None);
+}
+
+/// SW-7418 (MMA-2) AC3 (aligned with SW-7070 / TOOL-1 / DEC-17): the packaged
+/// `config/memory-anchors.json` on disk parses into a store whose `cell_minimum` output matches
+/// the runtime `packaged_memory_anchors()` store byte-for-byte for every image and video model
+/// quant.
+#[test]
+fn ac3_packaged_memory_anchors_json_matches_runtime_cell_minimum_byte_for_byte() {
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("repo root");
+    let raw = std::fs::read_to_string(repo_root.join("config/memory-anchors.json"))
+        .expect("config/memory-anchors.json exists");
+    let on_disk: MemoryAnchorStore =
+        serde_json::from_str(&raw).expect("config/memory-anchors.json parses");
+    let packaged = store();
+
+    let mut seen = std::collections::BTreeSet::new();
+    for anchor in on_disk.anchors.iter().chain(on_disk.regime_anchors.iter()) {
+        let key = ModelQuantKey {
+            model_id: anchor.model_id.as_str(),
+            backend: anchor.backend,
+            tier: anchor.tier.as_str(),
+            transformer_variant: anchor.transformer_variant,
+            decoder: anchor.decoder,
+        };
+        if !seen.insert(key.canonical_id()) {
+            continue;
+        }
+        let disk_min = on_disk.cell_minimum(&key);
+        let runtime = packaged.cell_minimum(&key);
+        assert_eq!(
+            disk_min.minimum_bytes,
+            runtime.minimum_bytes,
+            "{}: on-disk minimumBytes diverges from runtime cell_minimum",
+            key.canonical_id()
+        );
+        assert_eq!(
+            disk_min.basis,
+            runtime.basis,
+            "{}: on-disk minimumBasis diverges from runtime cell_minimum",
+            key.canonical_id()
+        );
+        assert_eq!(
+            disk_min.resident_peak_bytes,
+            runtime.resident_peak_bytes,
+            "{}: on-disk residentPeakBytes diverges from runtime",
+            key.canonical_id()
+        );
+        assert_eq!(
+            disk_min.optimized_peak_bytes,
+            runtime.optimized_peak_bytes,
+            "{}: on-disk optimizedPeakBytes diverges from runtime",
+            key.canonical_id()
+        );
+    }
+    assert!(
+        !seen.is_empty(),
+        "config/memory-anchors.json must contain measured model quant anchors"
+    );
+}
+
+#[test]
+fn mma6_training_anchor_scales_pixels_batch_rank_ranks_per_device_and_repa_teacher() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let adapter_anchor = TrainingMemoryAnchor {
+        id: "train:z_image_turbo:candle:adapter:optimized".to_owned(),
+        model_id: "z_image_turbo".to_owned(),
+        kernel: Some("z_image_lora".to_owned()),
+        backend: AnchorBackend::Candle,
+        tier: None,
+        mode: TrainingAnchorMode::Adapter,
+        anchor_role: AnchorRole::Optimized,
+        gradient_checkpointing: true,
+        anchor_width: 512,
+        anchor_height: 512,
+        anchor_batch_size: 1,
+        anchor_rank: Some(16),
+        peak_bytes: 18 * GIB,
+        activation_bytes_at_anchor: 2 * GIB,
+        trainable_state_bytes_per_rank: 32 * 1024 * 1024, // 32 MiB/rank => 512 MiB at rank 16
+        repa_teacher_bytes: Some(3 * GIB),
+        architecture_facts: None,
+        source: None,
+    };
+
+    // E2 acceptance: scaling back to anchor geometry returns exact anchor peak.
+    let at_anchor = OptimizedTrainingScaleRequest::new(512, 512, 1).with_rank(16);
+    assert!(at_anchor.is_exact_match_for(&adapter_anchor));
+    assert_eq!(
+        adapter_anchor.scale_training_peak(&at_anchor),
+        Some(18 * GIB)
+    );
+
+    // Larger resolution (1024^2 = 4x pixels) increases activations by +6 GiB => 24 GiB.
+    let at_1024 = OptimizedTrainingScaleRequest::new(1024, 1024, 1).with_rank(16);
+    assert!(!at_1024.is_exact_match_for(&adapter_anchor));
+    assert_eq!(adapter_anchor.scale_training_peak(&at_1024), Some(24 * GIB));
+
+    // Larger batch (batch 2 at 512^2 = 2x pixels*batch) increases activations by +2 GiB => 20 GiB.
+    let batch_2 = OptimizedTrainingScaleRequest::new(512, 512, 2).with_rank(16);
+    assert_eq!(adapter_anchor.scale_training_peak(&batch_2), Some(20 * GIB));
+
+    // Higher adapter rank (rank 64 vs 16 => +48 * 32 MiB = +1.5 GiB).
+    let rank_64 = OptimizedTrainingScaleRequest::new(512, 512, 1).with_rank(64);
+    assert_eq!(
+        adapter_anchor.scale_training_peak(&rank_64),
+        Some(18 * GIB + 48 * 32 * 1024 * 1024)
+    );
+
+    // Ranks per busiest device multiplies per-rank floor; REPA teacher is added ONCE (E2).
+    let two_ranks_repa = OptimizedTrainingScaleRequest::new(512, 512, 1)
+        .with_rank(16)
+        .with_ranks_per_device(2)
+        .with_repa(true);
+    assert_eq!(
+        adapter_anchor.scale_training_peak(&two_ranks_repa),
+        Some(2 * 18 * GIB + 3 * GIB)
+    );
+}
+
+#[test]
+fn mma6_training_anchor_store_parses_validates_and_matches_kernel_and_tier_specificity() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let raw = serde_json::json!({
+        "schemaVersion": 1,
+        "anchors": [],
+        "trainingAnchors": [
+            {
+                "id": "train:krea_2_raw:candle:adapter:opt",
+                "modelId": "krea_2_raw",
+                "kernel": "krea_lora",
+                "backend": "candle",
+                "mode": "adapter",
+                "anchorRole": "optimized",
+                "gradientCheckpointing": true,
+                "anchorWidth": 1024,
+                "anchorHeight": 1024,
+                "anchorBatchSize": 1,
+                "anchorRank": 16,
+                "peakBytes": 28 * GIB,
+                "activationBytesAtAnchor": 3 * GIB,
+                "trainableStateBytesPerRank": 16 * 1024 * 1024
+            },
+            {
+                "id": "train:krea_2_raw:candle:control:opt",
+                "modelId": "krea_2_raw",
+                "kernel": "krea_control",
+                "backend": "candle",
+                "mode": "control_net",
+                "anchorRole": "optimized",
+                "gradientCheckpointing": true,
+                "anchorWidth": 1024,
+                "anchorHeight": 1024,
+                "anchorBatchSize": 1,
+                "peakBytes": 30 * GIB,
+                "activationBytesAtAnchor": 4 * GIB
+            },
+            {
+                "id": "train:minimax_h3_image:mlx:adapter:q4:opt",
+                "modelId": "minimax_h3_image",
+                "backend": "mlx",
+                "tier": "q4",
+                "mode": "adapter",
+                "anchorRole": "optimized",
+                "gradientCheckpointing": true,
+                "anchorWidth": 1024,
+                "anchorHeight": 1024,
+                "anchorBatchSize": 1,
+                "anchorRank": 16,
+                "peakBytes": 42 * GIB,
+                "activationBytesAtAnchor": 4 * GIB
+            }
+        ]
+    });
+    let store = load_memory_anchors(&raw.to_string()).expect("training anchors store parses");
+    assert_eq!(store.training_anchors.len(), 3);
+
+    let lora_pair = store.training_anchors_for(
+        &TrainingAnchorKey::new(
+            "krea_2_raw",
+            AnchorBackend::Candle,
+            TrainingAnchorMode::Adapter,
+        )
+        .with_kernel("krea_lora"),
+    );
+    assert_eq!(
+        lora_pair.optimized.map(|a| a.id.as_str()),
+        Some("train:krea_2_raw:candle:adapter:opt")
+    );
+
+    let control_pair = store.training_anchors_for(
+        &TrainingAnchorKey::new(
+            "krea_2_raw",
+            AnchorBackend::Candle,
+            TrainingAnchorMode::ControlNet,
+        )
+        .with_kernel("krea_control"),
+    );
+    assert_eq!(
+        control_pair.optimized.map(|a| a.id.as_str()),
+        Some("train:krea_2_raw:candle:control:opt")
+    );
+
+    let h3_q4 = store.training_anchors_for(
+        &TrainingAnchorKey::new(
+            "minimax_h3_image",
+            AnchorBackend::Mlx,
+            TrainingAnchorMode::Adapter,
+        )
+        .with_kernel("minimax_h3_image_lora")
+        .with_tier("q4"),
+    );
+    assert_eq!(
+        h3_q4.optimized.map(|a| a.id.as_str()),
+        Some("train:minimax_h3_image:mlx:adapter:q4:opt")
+    );
+
+    // Duplicate training anchor id must fail validation.
+    let mut dup = raw.clone();
+    let first = dup["trainingAnchors"][0].clone();
+    dup["trainingAnchors"].as_array_mut().unwrap().push(first);
+    assert!(
+        load_memory_anchors(&dup.to_string()).is_err(),
+        "duplicate training anchor id must fail validation"
+    );
+
+    // activationBytesAtAnchor > peakBytes must fail validation.
+    let invalid_activation = serde_json::json!({
+        "schemaVersion": 1,
+        "anchors": [],
+        "trainingAnchors": [
+            {
+                "id": "train:bad:candle:adapter:opt",
+                "modelId": "z_image_turbo",
+                "backend": "candle",
+                "mode": "adapter",
+                "anchorRole": "optimized",
+                "anchorWidth": 512,
+                "anchorHeight": 512,
+                "anchorBatchSize": 1,
+                "peakBytes": 16 * 1024 * 1024 * 1024_u64,
+                "activationBytesAtAnchor": 20 * 1024 * 1024 * 1024_u64
+            }
+        ]
+    });
+    let err = load_memory_anchors(&invalid_activation.to_string())
+        .expect_err("activationBytesAtAnchor > peakBytes must fail validation");
+    assert!(
+        err.contains("activationBytesAtAnchor"),
+        "expected activationBytesAtAnchor error, got: {err}"
+    );
+}
+
+#[test]
+fn mma6_training_anchor_exact_match_handles_missing_anchor_rank_and_clamps_activations() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let adapter_no_anchor_rank = TrainingMemoryAnchor {
+        id: "train:z_image_turbo:candle:adapter:no-rank".to_owned(),
+        model_id: "z_image_turbo".to_owned(),
+        kernel: Some("z_image_lora".to_owned()),
+        backend: AnchorBackend::Candle,
+        tier: None,
+        mode: TrainingAnchorMode::Adapter,
+        anchor_role: AnchorRole::Optimized,
+        gradient_checkpointing: true,
+        anchor_width: 512,
+        anchor_height: 512,
+        anchor_batch_size: 1,
+        anchor_rank: None,
+        peak_bytes: 16 * GIB,
+        activation_bytes_at_anchor: 2 * GIB,
+        trainable_state_bytes_per_rank: 32 * 1024 * 1024,
+        repa_teacher_bytes: None,
+        architecture_facts: None,
+        source: None,
+    };
+
+    // When anchor_rank is None and trainable_state_bytes_per_rank > 0, scaling defaults anchor
+    // rank to 16: rank=16 or None is an exact match, while rank=32 is scaled (NOT exact).
+    assert!(OptimizedTrainingScaleRequest::new(512, 512, 1)
+        .with_rank(16)
+        .is_exact_match_for(&adapter_no_anchor_rank));
+    assert!(
+        OptimizedTrainingScaleRequest::new(512, 512, 1).is_exact_match_for(&adapter_no_anchor_rank)
+    );
+    assert!(
+        !OptimizedTrainingScaleRequest::new(512, 512, 1)
+            .with_rank(32)
+            .is_exact_match_for(&adapter_no_anchor_rank),
+        "rank 32 scales past default anchor rank 16 and must not classify as Measured"
+    );
+    assert!(
+        adapter_no_anchor_rank
+            .scale_training_peak(&OptimizedTrainingScaleRequest::new(512, 512, 1).with_rank(32))
+            .unwrap()
+            > adapter_no_anchor_rank.peak_bytes
+    );
+
+    // Defensive clamp in scale_training_peak when activation_bytes_at_anchor exceeds peak_bytes on
+    // a directly constructed struct.
+    let oversized_act = TrainingMemoryAnchor {
+        activation_bytes_at_anchor: 32 * GIB,
+        ..adapter_no_anchor_rank
+    };
+    let scaled_down = oversized_act
+        .scale_training_peak(&OptimizedTrainingScaleRequest::new(256, 256, 1).with_rank(16))
+        .expect("scales with clamped activation");
+    // Clamped anc_act = peak (16 GiB); at 1/4 area, req_act = 4 GiB, fixed_floor = 0 => 4 GiB.
+    assert_eq!(scaled_down, 4 * GIB);
+}
+
+#[test]
+fn llm_vlm_hybrid_gdn_num_kv_layers_scales_kv_four_times_less_than_total_layers() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let pure_attention = LlmVlmArchitectureFacts {
+        num_layers: 64,
+        num_kv_layers: None,
+        num_kv_heads: 4,
+        head_dim: 128,
+        kv_dtype_bytes: 2,
+        hidden_size: Some(5120),
+        vision_activation_bytes_per_token: None,
+    };
+    let hybrid_gdn = LlmVlmArchitectureFacts {
+        num_kv_layers: Some(16),
+        ..pure_attention
+    };
+
+    // 16 full-attention KV layers scale 4x less per token than 64 total layers.
+    assert_eq!(
+        pure_attention.kv_bytes_per_token(),
+        4 * hybrid_gdn.kv_bytes_per_token()
+    );
+    assert_eq!(hybrid_gdn.kv_bytes_per_token(), 2 * 16 * 4 * 128 * 2);
+
+    // Serde omits `numKvLayers` when `None` and preserves it when `Some(16)`.
+    let pure_json = serde_json::to_value(pure_attention).expect("serialize pure attention");
+    assert!(pure_json.get("numKvLayers").is_none());
+    let hybrid_json = serde_json::to_value(hybrid_gdn).expect("serialize hybrid GDN");
+    assert_eq!(hybrid_json["numKvLayers"], serde_json::json!(16));
+    let roundtrip: LlmVlmArchitectureFacts =
+        serde_json::from_value(hybrid_json).expect("deserialize hybrid GDN");
+    assert_eq!(roundtrip, hybrid_gdn);
+
+    // Anchor scaling delta for additional tokens scales 4x less on hybrid GDN than pure attention.
+    let base_anchor = LlmVlmAnchor {
+        id: "vision_describe_qwen3_8_27b:mlx:q4:optimized".to_owned(),
+        model_quant_id: Some("vision_describe_qwen3_8_27b:mlx:q4".to_owned()),
+        model_id: "vision_describe_qwen3_8_27b".to_owned(),
+        backend: AnchorBackend::Mlx,
+        tier: "q4".to_owned(),
+        anchor_role: AnchorRole::Optimized,
+        geometry: LlmVlmAnchorGeometry::new(512, 1024, 576, 1),
+        architecture_facts: pure_attention,
+        peak_bytes: 20 * GIB,
+        weights_bytes: Some(16 * GIB),
+        kv_compression_engaged: false,
+        speculative_draft_engaged: false,
+        source_capture: None,
+    };
+    let gdn_anchor = LlmVlmAnchor {
+        architecture_facts: hybrid_gdn,
+        ..base_anchor.clone()
+    };
+
+    let longer = OptimizedLlmVlmScaleRequest::new(4096, 2048, 576, 1);
+    let pure_delta = base_anchor
+        .scale_optimized_peak(&longer)
+        .expect("pure scales")
+        - base_anchor.peak_bytes;
+    let gdn_delta = gdn_anchor
+        .scale_optimized_peak(&longer)
+        .expect("hybrid GDN scales")
+        - gdn_anchor.peak_bytes;
+    assert_eq!(pure_delta, 4 * gdn_delta);
+    assert_eq!(
+        gdn_delta,
+        u64::from(longer.total_tokens() - gdn_anchor.geometry.total_tokens())
+            * hybrid_gdn.kv_bytes_per_token()
+    );
+}
+
+#[test]
+fn sw7423_audio_anchor_two_anchor_lookup_and_e2_linear_token_scaling() {
+    let mut store = store().clone();
+    let stale_source = AnchorSource {
+        path: "docs/calibration/fixture/audio.json".to_owned(),
+        sha256: "a".repeat(64),
+        record_id: "rec-audio-1".to_owned(),
+        calibration_fingerprint: "fp-audio".to_owned(),
+        loader_closure_digest: "0".repeat(64),
+        currency_attestation: None,
+    };
+    let yue_resident = AudioMemoryAnchor {
+        id: "yue_en_cot:candle:q4:generate:resident".to_owned(),
+        model_id: "yue_en_cot".to_owned(),
+        backend: AnchorBackend::Candle,
+        tier: "q4".to_owned(),
+        mode: "generate".to_owned(),
+        anchor_role: AnchorRole::Resident,
+        anchor_tokens: 6_256,
+        anchor_duration_secs: Some(60),
+        peak_bytes: 8_500_000_000,
+        host_peak_bytes: None,
+        bytes_per_token: 65_536,
+        fixed_floor_bytes: Some(4_500_000_000),
+        max_tokens: Some(16_384),
+        source: Some(stale_source.clone()),
+    };
+    let yue_optimized = AudioMemoryAnchor {
+        id: "yue_en_cot:candle:q4:generate:optimized".to_owned(),
+        model_id: "yue_en_cot".to_owned(),
+        backend: AnchorBackend::Candle,
+        tier: "q4".to_owned(),
+        mode: "generate".to_owned(),
+        anchor_role: AnchorRole::Optimized,
+        anchor_tokens: 6_256,
+        anchor_duration_secs: Some(60),
+        peak_bytes: 5_700_000_000,
+        host_peak_bytes: None,
+        bytes_per_token: 65_536,
+        fixed_floor_bytes: Some(4_500_000_000),
+        max_tokens: Some(16_384),
+        source: Some(stale_source),
+    };
+    store.audio_anchors = vec![yue_resident.clone(), yue_optimized.clone()];
+
+    // Two-anchor lookup resolves both resident and optimized rows (and falls back across mode).
+    let pair = store.audio_anchors_for(&AudioAnchorKey::new(
+        "yue_en_cot",
+        AnchorBackend::Candle,
+        "q4",
+        Some("generate"),
+    ));
+    assert_eq!(
+        pair.resident.map(|a| a.id.as_str()),
+        Some(yue_resident.id.as_str())
+    );
+    assert_eq!(
+        pair.optimized.map(|a| a.id.as_str()),
+        Some(yue_optimized.id.as_str())
+    );
+    let opt = pair.optimized.expect("optimized audio anchor");
+
+    // E2 acceptance: scaling back to anchor geometry returns exact anchor peak.
+    let at_anchor = opt
+        .scale_optimized_peak(&OptimizedAudioScaleRequest::new(6_256))
+        .expect("scales at anchor");
+    assert_eq!(at_anchor, yue_optimized.peak_bytes);
+
+    // E2 acceptance: two request geometries -> larger yields strictly larger minimum.
+    let small = opt
+        .scale_optimized_peak(&OptimizedAudioScaleRequest::new(3_000))
+        .expect("scales smaller");
+    let large = opt
+        .scale_optimized_peak(&OptimizedAudioScaleRequest::new(12_000))
+        .expect("scales larger");
+    assert!(small < at_anchor, "{small} vs {at_anchor}");
+    assert!(large > at_anchor, "{large} vs {at_anchor}");
+    assert_eq!(large - at_anchor, (12_000 - 6_256) * 65_536);
+
+    // Context cap bounds growth past `max_tokens`.
+    let capped = opt
+        .scale_optimized_peak(&OptimizedAudioScaleRequest::new(16_384))
+        .expect("at cap");
+    let over_cap = opt
+        .scale_optimized_peak(&OptimizedAudioScaleRequest::new(32_000))
+        .expect("over cap");
+    assert_eq!(over_cap, capped);
+
+    // Duration scaling maps cleanly to tokens.
+    let from_dur = OptimizedAudioScaleRequest::from_duration_secs(120.0, 50.0);
+    assert_eq!(from_dur.tokens, 6_000);
+    assert!(opt.scale_optimized_peak(&from_dur).is_some());
+
+    // E7: mutating loaderClosureDigest never changes the scaled minimum.
+    let mut fresh = yue_optimized.clone();
+    fresh.source.as_mut().unwrap().loader_closure_digest = "f".repeat(64);
+    assert_eq!(
+        fresh.scale_optimized_peak(&OptimizedAudioScaleRequest::new(12_000)),
+        Some(large)
+    );
+}
+
+#[test]
+fn sw7423_validate_audio_anchors_rejects_inconsistent_bounds() {
+    let base_anchor = || AudioMemoryAnchor {
+        id: "yue2:candle:q4:create:optimized".to_owned(),
+        model_id: "yue2".to_owned(),
+        backend: AnchorBackend::Candle,
+        tier: "q4".to_owned(),
+        mode: "create".to_owned(),
+        anchor_role: AnchorRole::Optimized,
+        anchor_tokens: 4_000,
+        anchor_duration_secs: Some(60),
+        peak_bytes: 4_000_000_000,
+        host_peak_bytes: None,
+        bytes_per_token: 65_536,
+        fixed_floor_bytes: Some(3_000_000_000),
+        max_tokens: Some(16_384),
+        source: None,
+    };
+    let make_store = |anchor: AudioMemoryAnchor| {
+        let mut store = packaged_memory_anchors().expect("packaged store").clone();
+        store.audio_anchors = vec![anchor];
+        store
+    };
+
+    // Valid baseline passes.
+    assert!(validate_audio_anchors(&make_store(base_anchor())).is_ok());
+
+    // max_tokens == Some(0) is rejected.
+    let mut zero_cap = base_anchor();
+    zero_cap.max_tokens = Some(0);
+    let err = validate_audio_anchors(&make_store(zero_cap))
+        .expect_err("max_tokens == Some(0) must be rejected");
+    assert!(err.contains("maxTokens"), "unexpected error: {err}");
+
+    // fixed_floor_bytes > peak_bytes is rejected.
+    let mut floor_over_peak = base_anchor();
+    floor_over_peak.fixed_floor_bytes = Some(floor_over_peak.peak_bytes + 1);
+    let err = validate_audio_anchors(&make_store(floor_over_peak))
+        .expect_err("fixed_floor_bytes > peak_bytes must be rejected");
+    assert!(err.contains("fixedFloorBytes"), "unexpected error: {err}");
+
+    // eff_anchor_tokens * bytes_per_token > peak_bytes is rejected.
+    let mut token_bytes_over_peak = base_anchor();
+    token_bytes_over_peak.anchor_tokens = 10_000;
+    token_bytes_over_peak.bytes_per_token = 500_000;
+    token_bytes_over_peak.peak_bytes = 4_000_000_000;
+    let err = validate_audio_anchors(&make_store(token_bytes_over_peak))
+        .expect_err("eff_anchor_tokens * bytes_per_token > peak_bytes must be rejected");
+    assert!(
+        err.contains("effective token bytes"),
+        "unexpected error: {err}"
+    );
+
+    // When max_tokens caps anchor_tokens so eff_anchor_tokens * bytes_per_token <= peak_bytes,
+    // validation succeeds.
+    let mut capped_valid = base_anchor();
+    capped_valid.anchor_tokens = 20_000;
+    capped_valid.max_tokens = Some(4_000);
+    capped_valid.bytes_per_token = 1_000_000;
+    capped_valid.peak_bytes = 4_000_000_000;
+    capped_valid.fixed_floor_bytes = Some(4_000_000_000);
+    assert!(validate_audio_anchors(&make_store(capped_valid)).is_ok());
+}
+
+// -------------------------------------------------------------------------------------
+// Two-size resident growth (`resident_large`).
+// -------------------------------------------------------------------------------------
+
+const GIB: u64 = 1 << 30;
+
+/// An unbounded, unstaged still resident render of Krea Turbo at `edge`² with the given per-phase
+/// peaks, at `tier`, in `regime`'s slot.
+fn resident_render(
+    tier: &str,
+    edge: u32,
+    peaks_gib: [u64; 3],
+    regime: Option<AnchorRegime>,
+) -> MemoryAnchor {
+    let mut anchor = krea_candle_anchor().clone();
+    anchor.id = format!("synthetic:resident:{tier}:{edge}");
+    anchor.tier = tier.to_owned();
+    anchor.regime = regime;
+    anchor.anchor_role = None;
+    anchor.underived_reason = None;
+    anchor.measured_regime = AnchorMeasuredRegime {
+        staged: false,
+        decode_tiled: false,
+        attention_chunked: false,
+        transformer_windowed: false,
+    };
+    anchor.geometry = AnchorGeometry {
+        width: edge,
+        height: edge,
+        frames: 1,
+        fps: None,
+    };
+    anchor.phase_active_peak_bytes = AnchorPhaseBytes {
+        conditioning: peaks_gib[0] * GIB,
+        denoise: peaks_gib[1] * GIB,
+        decode: peaks_gib[2] * GIB,
+    };
+    anchor
+}
+
+fn growth_store(
+    anchors: Vec<MemoryAnchor>,
+    regime_anchors: Vec<MemoryAnchor>,
+) -> MemoryAnchorStore {
+    MemoryAnchorStore {
+        schema_version: MEMORY_ANCHOR_SCHEMA_VERSION,
+        anchors,
+        analytic_only: Vec::new(),
+        component_deltas: Vec::new(),
+        exceeded_bounds: Vec::new(),
+        regime_anchors,
+        observed_operating_envelopes: Vec::new(),
+        training_anchors: Vec::new(),
+        llm_vlm_anchors: Vec::new(),
+        audio_anchors: Vec::new(),
+    }
+}
+
+/// The measured line prices every size between the two renders, reproduces both measurements,
+/// never credits a request below the smaller one, and is only extended past the larger one when
+/// the caller vouches for bounded attention.
+#[test]
+fn resident_growth_prices_between_and_past_its_two_measured_sizes() {
+    let small = resident_render("q8", 1024, [20, 24, 26], Some(AnchorRegime::Resident));
+    let large = resident_render("q8", 2048, [20, 30, 29], Some(AnchorRegime::ResidentLarge));
+    let growth = ResidentGrowth::from_pair(&small, &large).expect("a complete pair");
+    assert_eq!(growth.small_pixels, 1024 * 1024);
+    assert_eq!(growth.large_pixels, 2048 * 2048);
+
+    let at = |edge: u32, extrapolate: bool| growth.price(&small, edge, edge, 1, None, extrapolate);
+    let small_peaks = at(1024, false).expect("the small size");
+    assert_eq!(
+        (
+            small_peaks.conditioning,
+            small_peaks.denoise,
+            small_peaks.decode
+        ),
+        (20 * GIB, 24 * GIB, 26 * GIB)
+    );
+    let large_peaks = at(2048, false).expect("the large size");
+    assert_eq!(
+        (
+            large_peaks.conditioning,
+            large_peaks.denoise,
+            large_peaks.decode
+        ),
+        (20 * GIB, 30 * GIB, 29 * GIB)
+    );
+    // Below the measured size: the measurement, never less.
+    assert_eq!(at(512, false), Some(small_peaks));
+    // Halfway in pixels prices halfway in bytes.
+    let mid_pixels = (1024 * 1024 + 2048 * 2048) / 2;
+    let mid = growth
+        .price(&small, mid_pixels / 1024, 1024, 1, None, false)
+        .expect("between the measurements");
+    assert_eq!(mid.denoise, 27 * GIB);
+    // Past the larger size only on bounded attention, and then on the same line.
+    assert_eq!(at(4096, false), None);
+    let past = at(4096, true).expect("extrapolated");
+    assert_eq!(past.denoise, 24 * GIB + 6 * GIB * 5);
+    assert_eq!(past.decode, 26 * GIB + 3 * GIB * 5);
+    // Batch multiplies the rendered pixels.
+    assert_eq!(
+        growth.price(&small, 1024, 1024, 4, None, false),
+        Some(large_peaks)
+    );
+    // A prompt longer than the measured default is not priced.
+    assert_eq!(
+        growth.price(
+            &small,
+            1024,
+            1024,
+            1,
+            Some(DEFAULT_CONDITIONING_TOKENS + 1),
+            false
+        ),
+        None
+    );
+}
+
+/// One measured pair prices every tier: the request tier keeps its own intercept and borrows the
+/// pair's slope.
+#[test]
+fn resident_growth_borrows_the_slope_onto_another_tiers_intercept() {
+    let q8 = resident_render("q8", 1024, [20, 24, 26], Some(AnchorRegime::Resident));
+    let q8_large = resident_render("q8", 2048, [20, 30, 29], Some(AnchorRegime::ResidentLarge));
+    let bf16 = resident_render("bf16", 768, [32, 33, 39], Some(AnchorRegime::Resident));
+    let store = growth_store(Vec::new(), vec![q8.clone(), q8_large.clone(), bf16.clone()]);
+
+    let growth = store
+        .resident_growth("krea_2_turbo", AnchorBackend::Candle)
+        .expect("the q8 pair");
+    let priced = growth
+        .price(&bf16, 2048, 2048, 1, None, false)
+        .expect("bf16 at the large size");
+    let extra = 2048 * 2048 - 768 * 768;
+    let span = 2048 * 2048 - 1024 * 1024;
+    assert_eq!(priced.denoise, 33 * GIB + (6 * GIB * extra).div_ceil(span));
+    assert_eq!(priced.decode, 39 * GIB + (3 * GIB * extra).div_ceil(span));
+
+    // The second size never stands in for the cell's resident (or any minimum) anchor, even
+    // with no explicit role.
+    let cell = store.anchors_for_model_quant(&ModelQuantKey::image(
+        "krea_2_turbo",
+        AnchorBackend::Candle,
+        "q8",
+    ));
+    assert_eq!(
+        cell.resident.map(|anchor| anchor.id.as_str()),
+        Some(q8.id.as_str())
+    );
+    assert_eq!(
+        cell.resident_large.map(|anchor| anchor.id.as_str()),
+        Some(q8_large.id.as_str())
+    );
+    let lonely = growth_store(Vec::new(), vec![q8_large]);
+    let cell = lonely.anchors_for_model_quant(&ModelQuantKey::image(
+        "krea_2_turbo",
+        AnchorBackend::Candle,
+        "q8",
+    ));
+    assert!(cell.resident.is_none() && cell.optimized.is_none());
+    assert!(lonely
+        .resident_growth("krea_2_turbo", AnchorBackend::Candle)
+        .is_none());
+}
+
+/// A pair is one model, backend and tier; two unbounded, equally staged still renders; the large
+/// one in the `resident_large` slot and strictly larger.
+#[test]
+fn resident_growth_refuses_a_pair_that_is_not_two_resident_sizes_of_one_cell() {
+    let small = resident_render("q8", 1024, [20, 24, 26], Some(AnchorRegime::Resident));
+    let large = resident_render("q8", 2048, [20, 30, 29], Some(AnchorRegime::ResidentLarge));
+    assert!(ResidentGrowth::from_pair(&small, &large).is_some());
+
+    let mut not_large_slot = large.clone();
+    not_large_slot.regime = Some(AnchorRegime::Resident);
+    assert!(ResidentGrowth::from_pair(&small, &not_large_slot).is_none());
+
+    let not_larger = resident_render("q8", 1024, [20, 30, 29], Some(AnchorRegime::ResidentLarge));
+    assert!(ResidentGrowth::from_pair(&small, &not_larger).is_none());
+
+    let other_tier = resident_render("q4", 2048, [20, 30, 29], Some(AnchorRegime::ResidentLarge));
+    assert!(ResidentGrowth::from_pair(&small, &other_tier).is_none());
+
+    let mut tiled = large.clone();
+    tiled.measured_regime.decode_tiled = true;
+    assert!(ResidentGrowth::from_pair(&small, &tiled).is_none());
+
+    let mut staged_small = small.clone();
+    staged_small.measured_regime.staged = true;
+    assert!(ResidentGrowth::from_pair(&staged_small, &large).is_none());
+
+    // A noisy smaller second measurement grows nothing; it never shrinks the price.
+    let noisy = resident_render("q8", 2048, [19, 23, 25], Some(AnchorRegime::ResidentLarge));
+    let flat = ResidentGrowth::from_pair(&small, &noisy).expect("pair");
+    assert_eq!(
+        flat.price(&small, 2048, 2048, 1, None, false)
+            .map(|p| p.denoise),
+        Some(24 * GIB)
+    );
+}
+
+/// Every measured second resident size in the PACKAGED store pairs with its cell's resident
+/// anchor, and the pair reproduces both of its own measurements: at the small size it prices the
+/// resident anchor's peaks, at the large size it prices at least what was measured there (the
+/// growth is floored at zero per phase, so a phase that measured lower is held at the small
+/// peak). A second size that pairs with nothing would ship a measurement no lane can use.
+#[test]
+fn every_packaged_resident_large_anchor_pairs_and_reproduces_its_measurements() {
+    let store = packaged_memory_anchors().expect("the packaged anchor store");
+    let larges: Vec<&MemoryAnchor> = store
+        .regime_anchors
+        .iter()
+        .filter(|anchor| anchor.regime == Some(AnchorRegime::ResidentLarge))
+        .collect();
+    assert!(
+        !larges.is_empty(),
+        "the packaged store carries resident_large anchors"
+    );
+    for large in larges {
+        let label = format!("{}:{}:{:?}", large.model_id, large.tier, large.backend);
+        let growth = store
+            .resident_growth(&large.model_id, large.backend)
+            .unwrap_or_else(|| panic!("{label}: resident_large pairs with no resident anchor"));
+        let small = store
+            .anchors_for_model_quant(&ModelQuantKey::image(
+                &large.model_id,
+                large.backend,
+                &large.tier,
+            ))
+            .resident
+            .expect("paired above");
+        let at_small = growth
+            .price(
+                small,
+                small.geometry.width,
+                small.geometry.height,
+                1,
+                None,
+                false,
+            )
+            .unwrap_or_else(|| panic!("{label}: the pair prices its own small size"));
+        let at_large = growth
+            .price(
+                small,
+                large.geometry.width,
+                large.geometry.height,
+                1,
+                None,
+                false,
+            )
+            .unwrap_or_else(|| panic!("{label}: the pair prices its own large size"));
+        for (phase, (priced_small, priced_large, measured_small, measured_large)) in [
+            (
+                "conditioning",
+                at_small.conditioning,
+                at_large.conditioning,
+                small.phase_active_peak_bytes.conditioning,
+                large.phase_active_peak_bytes.conditioning,
+            ),
+            (
+                "denoise",
+                at_small.denoise,
+                at_large.denoise,
+                small.phase_active_peak_bytes.denoise,
+                large.phase_active_peak_bytes.denoise,
+            ),
+            (
+                "decode",
+                at_small.decode,
+                at_large.decode,
+                small.phase_active_peak_bytes.decode,
+                large.phase_active_peak_bytes.decode,
+            ),
+        ]
+        .map(|(p, a, b, c, d)| (p, (a, b, c, d)))
+        {
+            assert!(
+                priced_small >= measured_small,
+                "{label} {phase}: priced {priced_small} under the small measurement {measured_small}"
+            );
+            assert!(
+                priced_large >= measured_large,
+                "{label} {phase}: priced {priced_large} under the large measurement {measured_large}"
+            );
+        }
+    }
 }

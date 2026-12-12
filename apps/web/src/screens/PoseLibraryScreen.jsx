@@ -1,20 +1,24 @@
+import { usePageLeaveGuard } from "../hooks/usePageLeaveGuard.js";
 import { useMediaTicket } from "../hooks/useMediaTicket.js";
 import { isImageUpload } from "../uploadFiles.js";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAbortError } from "../api.js";
-import { posePreviewUrl } from "../api/media.js";
-import { AssetDetail, AssetGrid, FullscreenPreview, emptyTrash } from "../components/assetPanels.jsx";
+import { posePreviewUrl } from "../api/poses.js";
+import { AssetDetail, AssetGrid, FullscreenPreview, EmptyTrashButton } from "../components/assetPanels.jsx";
 import { AssetThumbnail } from "../components/assetMedia.jsx";
 import { DatasetAddDialog } from "../components/DatasetAddDialog.jsx";
 import { ModelAvailabilityGate } from "../components/ModelAvailabilityGate.jsx";
 import { useAppLive, useAppStatic } from "../context/AppContext.js";
-import { DEFAULT_MAC_CAPABILITIES, macFeatureBlock } from "../macGating.js";
+import { DEFAULT_CAPABILITIES, featureBlock } from "../modelEligibility.js";
 import { POSE_DETECT_MODEL_ID } from "../constants.js";
 import { downloadOffersFor, modelInstallComplete, poseDetectModelUsable } from "../modelEligibility.js";
 import { deletePose, loadPoseAssets, purgePose, savePoses, setPoseStatus, setPoseTags, stagePoseSources } from "../poseLibrary.js";
 import { useCaptureLifecycle } from "../useCaptureLifecycle.js";
 import { WorkPanel } from "../components/WorkPanel.jsx";
 import { appConfirm } from "../appConfirm.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { poseLibraryHelp } from "./poseLibrary.help.js";
 
 // The Pose Library screen (epic 2282). Two tabs:
 //  - "Poses": manage the global pose store — user-created type:"pose" assets in the
@@ -132,7 +136,7 @@ function PoseCreatePanel({ hidden, categories, onSaved, existingPoses }) {
     characters = [],
     requestedGpu,
     models = [],
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     createModelDownloadJob,
     jobAction,
     setActiveView,
@@ -261,19 +265,22 @@ function PoseCreatePanel({ hidden, categories, onSaved, existingPoses }) {
   // Explicit, desktop-safe discard of the whole review (sc-11971). Confirms via appConfirm
   // (NOT window.confirm — a no-op in the Tauri WebView) before dropping detected poses +
   // edits, so a completed detection isn't lost on a stray click.
-  const discardSession = useCallback(async () => {
-    if (hasUnsavedWork) {
-      const ok = await appConfirm({
+  const discardSessionConfirm = useCallback(() => !hasUnsavedWork || appConfirm({
         title: "Discard detected poses?",
         message: "Discard the detected poses and your category / tag edits? This can't be undone.",
         confirmLabel: "Discard",
         cancelLabel: "Keep editing",
         tone: "danger",
-      });
+      }), [hasUnsavedWork]);
+  usePageLeaveGuard(discardSessionConfirm);
+
+  const discardSession = useCallback(async () => {
+    if (hasUnsavedWork) {
+      const ok = await discardSessionConfirm();
       if (!ok) return;
     }
     resetSession();
-  }, [hasUnsavedWork, resetSession]);
+  }, [discardSessionConfirm, hasUnsavedWork, resetSession]);
 
   const save = useCallback(async () => {
     const keep = candidates.filter((candidate) => candidate.keep);
@@ -463,11 +470,15 @@ function PoseCreatePanel({ hidden, categories, onSaved, existingPoses }) {
             <DatasetAddDialog
               assets={assets}
               characters={characters}
+              eyebrow="Create poses"
+              fileAccept="image/*"
+              fileHint="Drag photos here, or"
               importing={importing}
               memberIds={sources.filter((source) => source.kind === "asset").map((source) => source.assetId)}
               onAdd={handleAdd}
               onClose={() => setDialogOpen(false)}
               onImport={handleImport}
+              title="Add photos"
             />
           ) : null}
         </div>
@@ -477,18 +488,24 @@ function PoseCreatePanel({ hidden, categories, onSaved, existingPoses }) {
 }
 
 export function PoseLibraryScreen() {
-  const { token, macCapabilities = DEFAULT_MAC_CAPABILITIES } = useAppStatic();
-  // Mac UI gating (sc-3486): photo→skeleton pose detection runs on Python onnxruntime (DWPose),
-  // with no in-process Rust path yet (sc-3487), so the Create tab is disabled on a gated Mac.
-  const macPoseDetectBlock = macFeatureBlock(macCapabilities, "poseFromPhoto");
-  const [activeTab, setActiveTab] = useState("poses");
+  const { token, macCapabilities = DEFAULT_CAPABILITIES } = useAppStatic();
+  // Photo→skeleton pose detection surface gating from served capabilities.
+  const macPoseDetectBlock = featureBlock(macCapabilities, "poseFromPhoto");
+  // Back from Help returns to this tab and the trashcan view (E4).
+  const restoredTab = useRestoredSubView(poseLibraryHelp, "tab");
+  const restoredCollection = useRestoredSubView(poseLibraryHelp, "collection");
+  const [activeTab, setActiveTab] = useState(restoredTab ?? "poses");
   const [poses, setPoses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [previewId, setPreviewId] = useState(null);
-  const [assetMode, setAssetMode] = useState("assets");
+  const [assetMode, setAssetMode] = useState(restoredCollection ?? "assets");
   const [categoryFilter, setCategoryFilter] = useState("all");
+  useHelpSubView(poseLibraryHelp, {
+    collection: activeTab === "poses" && assetMode === "trashcan" ? "trashcan" : null,
+    tab: activeTab,
+  });
 
   const refresh = useCallback(
     async (signal) => {
@@ -634,14 +651,7 @@ export function PoseLibraryScreen() {
             </button>
           </div>
           {assetMode === "trashcan" ? (
-            <button
-              className="danger-action empty-trash-button"
-              disabled={!trashedInView.length}
-              onClick={() => emptyTrash(trashedInView, purgeAsset)}
-              type="button"
-            >
-              Empty Trash ({trashedInView.length})
-            </button>
+            <EmptyTrashButton assets={trashedInView} purgeAsset={purgeAsset} />
           ) : null}
         </div>
 
@@ -653,9 +663,14 @@ export function PoseLibraryScreen() {
               <div className="empty-panel">Loading poses…</div>
             ) : !visible.length ? (
               <div className="empty-panel">
-                {assetMode === "trashcan"
-                  ? "Trashcan is empty."
-                  : "No saved poses yet — create some from photos in the Create tab."}
+                {assetMode === "trashcan" ? (
+                  "Trashcan is empty."
+                ) : (
+                  <>
+                    No saved poses yet — create some from photos in the Create tab.{" "}
+                    <HelpLink anchor="create" topic="pose-library">How to create poses</HelpLink>
+                  </>
+                )}
               </div>
             ) : (
               groups.map(([category, items]) => (

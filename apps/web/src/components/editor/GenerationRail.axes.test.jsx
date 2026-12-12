@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { click, setInput } from "../../testUtils/dom.js";
 
-vi.mock("../generationStudio.jsx", () => ({
+vi.mock("../generationStudio.jsx", async (importOriginal) => ({
+  ...await importOriginal(),
   LoraPickerSection: () => null,
 }));
 
@@ -21,6 +22,7 @@ function generationState(capabilities) {
     model: "video-model",
     setModel: vi.fn(),
     qualityChoices: [["balanced", "Balanced"]],
+    showQualitySegment: false,
     quality: "balanced",
     setQuality: vi.fn(),
     resolution: "1280x720",
@@ -32,9 +34,6 @@ function generationState(capabilities) {
     duration: 6,
     durationOptions: [6],
     setDuration: vi.fn(),
-    motion: "Balanced",
-    motionPct: 50,
-    setMotion: vi.fn(),
     prompt: "A fox",
     setPrompt: vi.fn(),
     seed: "",
@@ -102,6 +101,17 @@ describe("GenerationRail catalog axes (sc-15441)", () => {
     render(generationState({ supportsGuidance: false, supportsNegativePrompt: true }));
     expect(container.textContent).not.toContain("Guidance");
     expect(container.textContent).toContain("Negative prompt");
+  });
+
+  // SW-7506: the Quality segment follows `showQualitySegment` (SVD only), and the rail draws no
+  // Motion field.
+  it("draws the Quality segment only when the model reads it, and no Motion field", () => {
+    render(generationState());
+    expect(container.querySelector('[role="radiogroup"][aria-label="Quality"]')).toBeNull();
+    expect(container.textContent).not.toContain("Motion");
+
+    render(generationState({ showQualitySegment: true }));
+    expect(container.querySelector('[role="radiogroup"][aria-label="Quality"]')).not.toBeNull();
   });
 
   it("catches a rejected preset save and shows a safe fallback", async () => {

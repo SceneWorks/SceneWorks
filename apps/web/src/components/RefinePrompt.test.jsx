@@ -1,8 +1,12 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const feedbackState = vi.hoisted(() => ({ value: { state: "valid" } }));
+vi.mock("../hooks/usePortableFeedback.js", () => ({ usePortableFeedback: (_kind, _payload, _entry, enabled = true) => enabled ? feedbackState.value : null }));
 import { settle } from "../testUtils/dom.js";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RefinePromptControl } from "./RefinePromptControl.jsx";
+import { AppContext } from "../context/AppContext.js";
 
 
 
@@ -19,6 +23,7 @@ describe("RefinePromptControl", () => {
   let root;
 
   beforeEach(() => {
+    feedbackState.value = { state: "valid" };
     global.IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -35,6 +40,120 @@ describe("RefinePromptControl", () => {
     root = createRoot(container);
     act(() => root.render(ui));
   }
+
+  it.each(["q4", "q8", "bf16"])("refines with the exact installed Qwen3.8-27B %s tier and exclusions", async (tier) => {
+    const refinePrompt = vi.fn(async () => "A rewritten scene");
+    const qwenModel = { id: "vision_describe_qwen3_8_27b", variants: [
+      { variant: "q4", installState: "installed" },
+      { variant: "q8", installState: "installed" },
+      { variant: "bf16", installState: "installed" },
+    ] };
+    render(<RefinePromptControl prompt="a portrait" workflow="image" refinePrompt={refinePrompt} onApply={vi.fn()} qwenModel={qwenModel} />);
+    await act(async () => {
+      const select = container.querySelector("select");
+      select.value = `qwen38:${tier}`;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => container.querySelector('input[type="checkbox"]').click());
+    await act(async () => refineButton(container).click());
+    expect(refinePrompt).toHaveBeenCalledWith(expect.objectContaining({
+      model: "huihui-ai/Huihui-Qwen3.8-27B-abliterated", variant: tier,
+      promptExclusions: ["identifyingCharacteristics"], workflow: "image",
+    }));
+    await act(async () => root.render(<RefinePromptControl prompt="a portrait" workflow="image" refinePrompt={refinePrompt} onApply={vi.fn()} qwenModel={{ ...qwenModel, variants: [] }} />));
+    expect(refineButton(container).disabled).toBe(true);
+    expect(container.textContent).toContain("no longer installed");
+  });
+
+  it("does not offer an installed Qwen4 or Gemma 4 describer, which only describe images", () => {
+    const variants = [{ variant: "q8", installState: "installed" }];
+    render(<AppContext.Provider value={{ models: [
+      { id: "vision_describe_qwen3_8_27b", variants },
+      { id: "vision_describe_qwen4_35b_a3b", variants },
+      { id: "vision_describe_gemma4_31b", variants },
+      { id: "vision_describe_gemma4_26b_a4b", variants },
+    ] }}>
+      <RefinePromptControl prompt="a portrait" refinePrompt={vi.fn()} onApply={vi.fn()} />
+    </AppContext.Provider>);
+    expect([...container.querySelectorAll("option")].map((row) => row.value)).toEqual(["default", "qwen38:q8"]);
+  });
+
+  it("offers only installed Qwen3.8 tiers", () => {
+    render(<RefinePromptControl prompt="a portrait" refinePrompt={vi.fn()} onApply={vi.fn()}
+      qwenModel={{ variants: [{ variant: "q4", installState: "missing" }, { variant: "q8", installState: "installed" }, { variant: "bf16", installState: "missing" }] }} />);
+    expect([...container.querySelectorAll("option")].map((row) => row.value)).toEqual(["default", "qwen38:q8"]);
+  });
+
+  it("discovers installed tiers from the live catalog and waits for a model choice before auto-start", () => {
+    const refinePrompt = vi.fn();
+    render(<AppContext.Provider value={{ models: [{ id: "vision_describe_qwen3_8_27b", variants: [{ variant: "q8", installState: "installed" }] }] }}>
+      <RefinePromptControl autoStart prompt="a portrait" refinePrompt={refinePrompt} onApply={vi.fn()} />
+    </AppContext.Provider>);
+    expect(container.querySelector('option[value="qwen38:q8"]')).not.toBeNull();
+    expect(refinePrompt).not.toHaveBeenCalled();
+  });
+
+  it("combines optional exclusions and removes deselected options from the rewrite request", async () => {
+    const refinePrompt = vi.fn(async () => "A revised scene");
+    render(<RefinePromptControl prompt="a portrait in a room" workflow="image" refinePrompt={refinePrompt} onApply={vi.fn()} />);
+    const options = [...container.querySelectorAll('input[type="checkbox"]')];
+    expect(options).toHaveLength(5);
+    expect(options.every((option) => !option.checked)).toBe(true);
+    for (const option of options) await act(async () => option.click());
+    await act(async () => options[2].click());
+    await act(async () => refineButton(container).click());
+    expect(refinePrompt).toHaveBeenCalledWith(expect.objectContaining({
+      promptExclusions: ["identifyingCharacteristics", "clothingAndAccessories", "style", "textAndWatermarks"],
+    }));
+  });
+
+  it.each(["pending", "server-required", "invalid"])("waits through %s before auto-starting the confirmed draft once", async (state) => {
+    feedbackState.value = { state, refusal: { code: "invalid_option", field: "prompt", detail: "Fix this prompt" } };
+    const refinePrompt = vi.fn(async () => "A confirmed rewrite");
+    const ui = <RefinePromptControl autoStart prompt="neon street" modelId="z" workflow="image" refinePrompt={refinePrompt} onApply={vi.fn()} />;
+    render(ui);
+    expect(refineButton(container).disabled).toBe(true);
+    if (state === "pending") expect(container.querySelector('[role="status"]')).toBeNull();
+    else expect(container.textContent).toContain(state === "server-required" ? "Reconnect to continue" : "Fix this prompt");
+    await act(async () => refineButton(container).click());
+    expect(refinePrompt).not.toHaveBeenCalled();
+    feedbackState.value = { state: "valid" };
+    await act(async () => root.render(React.cloneElement(ui)));
+    expect(refinePrompt).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(React.cloneElement(ui)));
+    expect(refinePrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["image", "video"])("reviews a Loop rewrite at the selected tier in %s", async (workflow) => {
+    const refinePrompt = vi.fn(async () => "A revised fox prompt");
+    const onApply = vi.fn();
+    const download = vi.fn(async () => ({ id: "download" }));
+    render(<RefinePromptControl autoStart={workflow === "image"} prompt="a fox" modelId="target"
+      workflow={workflow} refinePrompt={refinePrompt} onApply={onApply}
+      loopModel={{ id: "vision_sensenova_loop_9b", name: "SenseNova-Loop-9B", variants: [
+        { variant: "q4", installState: "installed" }, { variant: "bf16", installState: "missing" },
+      ] }} onDownloadLoopModel={download} />);
+    const choose = async (index, value) => act(async () => {
+      const select = container.querySelectorAll("select")[index];
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(refinePrompt).not.toHaveBeenCalled();
+    await choose(0, "loop");
+    await choose(1, "bf16");
+    expect(refineButton(container).disabled).toBe(true);
+    expect(container.textContent).toContain("save a Hugging Face token");
+    await act(async () => buttonByText(container, "Download").click());
+    expect(download).toHaveBeenCalledWith(expect.objectContaining({ id: "vision_sensenova_loop_9b" }), { variant: "bf16" });
+    await choose(1, "q4");
+    await act(async () => refineButton(container).click());
+    expect(refinePrompt).toHaveBeenCalledWith(expect.objectContaining({
+      model: "sensenova/SenseNova-Loop-9B", variant: "q4", modelId: "target", workflow,
+    }));
+    expect(onApply).not.toHaveBeenCalled();
+    await act(async () => buttonByText(container, "Apply").click());
+    expect(onApply).toHaveBeenCalledWith("A revised fox prompt");
+  });
 
   it("disables the button when the prompt is empty", () => {
     render(<RefinePromptControl prompt="   " guidePath="/prompt-guides/z.md" modelId="z" workflow="image" refinePrompt={vi.fn()} onApply={vi.fn()} />);

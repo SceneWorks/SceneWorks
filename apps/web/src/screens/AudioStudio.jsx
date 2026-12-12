@@ -5,6 +5,8 @@ import { AudioGenerationSettings } from "./audioStudio/AudioGenerationSettings.j
 import { AudioAdvancedPanel } from "./audioStudio/AudioAdvancedPanel.jsx";
 import { useAudioSettingsWriter } from "./audioStudio/useAudioSettingsWriter.js";
 import { useAudioSubmission } from "./audioStudio/useAudioSubmission.js";
+import { usePortableFeedback } from "../hooks/usePortableFeedback.js";
+import { portableFeedbackBlocks, portableFeedbackStatus } from "../portableFeedbackState.js";
 import { useAudioModelDefaults } from "./audioStudio/useAudioModelDefaults.js";
 import { useAudioScript } from "./audioStudio/useAudioScript.js";
 import { useAudioVoiceLibrary } from "./audioStudio/useAudioVoiceLibrary.js";
@@ -29,7 +31,14 @@ import { useQuantTierPicker } from "../components/generationStudio.jsx";
 import { installedTiers, tierPickerOptions } from "../quantTier.js";
 import { YueReferenceBand } from "./audioYueControls.jsx";
 import { genreTagsPrompt, isIclSongModel, isSegmentedSongModel, yueLyricsForSubmit } from "../yueSong.js";
-import { Yue2SongLab } from "./audioYue2Lab.jsx";
+import { GeneratedOptionPanel } from "../optionPanels/GeneratedOptionPanel.jsx";
+import { AUDIO_OPTION_REGISTRY } from "../optionPanels/audioSchema.js";
+import { buildOptionContext } from "../optionPanels/predicates.js";
+import { AUDIO_CUSTOM_RENDERERS } from "./audioStudio/audioOptionRenderers.jsx";
+import { issue, summarize } from "../validation/issues.js";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView } from "../help/useHelpSubView.js";
+import { audioStudioHelp } from "./audioStudio/audioStudio.help.js";
 
 export function AudioStudio() {
   const {
@@ -43,6 +52,7 @@ export function AudioStudio() {
     recentAudioAssets = [],
     jobAction,
     createAudioJob,
+    importAsset,
     refinePrompt,
     createModelDownloadJob,
     rememberLocalGenerationJob,
@@ -131,8 +141,6 @@ export function AudioStudio() {
     setEditRegionStartSecs,
     editRegionEndSecs,
     setEditRegionEndSecs,
-    editStrength,
-    setEditStrength,
     referenceAudioAssetId,
     setReferenceAudioAssetId,
     matchStrength,
@@ -176,6 +184,14 @@ export function AudioStudio() {
   // user was.
   const [surface, setSurface] = useState(saved.songLab === true ? "yue2" : "standard");
   const [guideOpen, setGuideOpen] = useState(false);
+  // The help icon opens the section for the Song Lab or the active mode tab (SW-7501). The lab
+  // reports its own tab and licence screen. A mode is reported only when a standard model serves the
+  // modes; while a model gate shows, the icon opens the page topic.
+  useHelpSubView(audioStudioHelp, {
+    dialog: guideOpen ? "guide" : null,
+    surface: (modelReady || songLabInstalled) && surface === "yue2" ? surface : null,
+    mode: modelReady && surface === "standard" ? mode : null,
+  });
   // Guards a Speech run in flight so a second submit (double-click / ⌘↵) can't double-enqueue
   // (mirrors VideoStudio's `submitting`). Cleared in submit's finally.
   const [submitting, setSubmitting] = useState(false);
@@ -398,7 +414,6 @@ export function AudioStudio() {
   sourceAudioAssetId,
   editRegionStartSecs,
   editRegionEndSecs,
-  editStrength,
   referenceAudioAssetId,
   matchStrength,
   yueSections,
@@ -447,7 +462,8 @@ export function AudioStudio() {
 
   const {
     runAgain,
-    submit
+    submit,
+    draft: portableDraft,
   } = useAudioSubmission({
     createAudioJob,
   rememberLocalGenerationJob,
@@ -501,10 +517,18 @@ export function AudioStudio() {
   editMode,
   editRegionStartSecs,
   editRegionEndSecs,
-  editStrength,
   referenceAudioAssetId,
   selectedIsNativeClone,
   matchStrength
+  });
+  const portableFeedback = usePortableFeedback("audio", portableDraft, selectedModel, canGenerate);
+  const portableRefusal = portableFeedback?.state === "invalid" ? portableFeedback.refusal : null;
+  const panelValidationSummary = portableRefusal
+    ? summarize([issue.error(portableRefusal.field, portableRefusal.detail)])
+    : null;
+  const yue2OptionContext = buildOptionContext({
+    operation: "create",
+    model: songLabModel ?? { type: "audio", family: "yue2" },
   });
 
   // The picker must contain only models that can generate in the active mode. Utility-only or
@@ -564,7 +588,12 @@ export function AudioStudio() {
       ready={modelReady || songLabInstalled}
       initializing={modelCatalogStatus === "idle" || modelCatalogStatus === "loading"}
       title="Audio Studio needs an audio model"
-      description="Download a recommended audio model to start generating speech, music and sound."
+      description={
+        <>
+          Download a recommended audio model to start generating speech, music and sound.{" "}
+          <HelpLink anchor="models-you-need" topic="audio-studio">Which model does what</HelpLink>
+        </>
+      }
       offers={modelOffers}
       downloadJobs={modelDownloadJobs}
       onDownload={createModelDownloadJob}
@@ -591,7 +620,13 @@ export function AudioStudio() {
               <ModelAvailabilityGate
                 ready={false}
                 title="No standard audio model installed"
-                description="Speech, Music, Sound FX and Voice Clone need a standard audio model. The experimental Song Lab (YuE2) is separate and does not serve them."
+                description={
+                  <>
+                    Speech, Music, Sound FX and Voice Clone need a standard audio model. The experimental Song Lab
+                    (YuE2) is separate and does not serve them.{" "}
+                    <HelpLink anchor="models-you-need" topic="audio-studio">Which model does what</HelpLink>
+                  </>
+                }
                 offers={modelOffers}
                 downloadJobs={modelDownloadJobs}
                 onDownload={createModelDownloadJob}
@@ -619,10 +654,12 @@ export function AudioStudio() {
             addSegment={addSegment}
             setPrompt={setPrompt}
             prompt={prompt}
-            canGenerate={canGenerate}
+            canGenerate={canGenerate && !portableFeedbackBlocks(portableFeedback)}
             setGenreTags={setGenreTags}
             songPrompt={songPrompt}
           />
+            {portableRefusal ? <p className="inline-warning" role="alert">{portableRefusal.detail}</p> : null}
+            {portableFeedbackStatus(portableFeedback) ? <p role="status">{portableFeedbackStatus(portableFeedback)}</p> : null}
 
             {/* Settings bar (epic 14361 / sc-14363). The row is a FIXED 4-column grid — Model ·
                 Voice · Language · Length — with `align-items: end`, and the model's capability
@@ -632,6 +669,8 @@ export function AudioStudio() {
                 neighbours and the field overflowed them. Mode-dependent extra fields keep their
                 capability gating and simply become cells in the same grid. */}
             <AudioGenerationSettings
+            importAsset={importAsset}
+            projectId={activeProject?.id}
             setModel={setModel}
             selectedModel={selectedModel}
             pickerModels={pickerModels}
@@ -674,8 +713,7 @@ export function AudioStudio() {
             editRegionStartSecs={editRegionStartSecs}
             setEditRegionEndSecs={setEditRegionEndSecs}
             editRegionEndSecs={editRegionEndSecs}
-            setEditStrength={setEditStrength}
-            editStrength={editStrength}
+            validationSummary={panelValidationSummary}
           />
 
             {/* Voice Clone (sc-13411 C4 → sc-13412): reference-voice band + (conversion-only) match
@@ -687,6 +725,8 @@ export function AudioStudio() {
                 capability is discoverable, but ENABLED only for an `_icl` checkpoint. */}
             {songModel ? (
               <YueReferenceBand
+                importAsset={importAsset}
+                projectId={activeProject?.id}
                 audioAssets={audioAssets}
                 enabled={songIcl}
                 endSecs={iclEndSecs}
@@ -708,6 +748,8 @@ export function AudioStudio() {
 
             {showVoiceClone ? (
               <AudioVoiceReferencePanel
+            importAsset={importAsset}
+            projectId={activeProject?.id}
             audioAssets={audioAssets}
             setReferenceAudioAssetId={setReferenceAudioAssetId}
             referenceAudioAssetId={referenceAudioAssetId}
@@ -777,6 +819,7 @@ export function AudioStudio() {
             setNegativePrompt={setNegativePrompt}
             negativePrompt={negativePrompt}
             sampleRates={sampleRates}
+            validationSummary={panelValidationSummary}
           />
             </AdvancedSection>
           </WorkPanel>
@@ -802,7 +845,22 @@ export function AudioStudio() {
           />
         </form>
         {surface === "yue2" ? (
-          <Yue2SongLab header={<div className="prompt-hero-top">{modeTabs}</div>} />
+          <GeneratedOptionPanel
+            as={React.Fragment}
+            context={yue2OptionContext}
+            customRenderers={AUDIO_CUSTOM_RENDERERS}
+            items={[
+              {
+                id: "yue2.kind",
+                skipPredicate: true,
+                binding: {
+                  renderer: "yue2Lab",
+                  header: <div className="prompt-hero-top">{modeTabs}</div>,
+                },
+              },
+            ]}
+            registry={AUDIO_OPTION_REGISTRY}
+          />
         ) : null}
         {guideOpen ? (
           <PromptGuideModal

@@ -1,6 +1,26 @@
-const ARTIFACT_PROVENANCE_MARKER: &str = ".sceneworks-artifact-provenance.json";
+const ARTIFACT_PROVENANCE_MARKER: &str =
+    sceneworks_core::produced_artifacts::ARTIFACT_PROVENANCE_MARKER;
 const ARTIFACT_PROVENANCE_SCHEMA_VERSION: u32 = 1;
-const ARTIFACT_PROVENANCE_LOCK: &str = ".sceneworks-artifact-provenance.lock";
+const ARTIFACT_PROVENANCE_LOCK: &str =
+    sceneworks_core::produced_artifacts::ARTIFACT_PROVENANCE_LOCK;
+
+pub use sceneworks_core::produced_artifacts::ProducedArtifactReceipt;
+
+fn map_artifact_receipt_error(
+    error: sceneworks_core::produced_artifacts::ArtifactReceiptError,
+) -> WorkerError {
+    match error {
+        sceneworks_core::produced_artifacts::ArtifactReceiptError::Invalid(detail) => {
+            WorkerError::InvalidPayload(detail)
+        }
+        sceneworks_core::produced_artifacts::ArtifactReceiptError::Io(error) => {
+            WorkerError::Io(error)
+        }
+        sceneworks_core::produced_artifacts::ArtifactReceiptError::Json(error) => {
+            WorkerError::Json(error)
+        }
+    }
+}
 
 fn lock_app_managed_receipt(root: &Path) -> std::io::Result<FileLock> {
     FileLock::open_exclusive(&root.join(ARTIFACT_PROVENANCE_LOCK))
@@ -18,30 +38,9 @@ struct AppManagedArtifactReceipt {
     tree_stamp: String,
 }
 
-pub(crate) fn resolved_artifact_fingerprint(
-    repository: &str,
-    revision: &str,
-    variant: &str,
-) -> String {
-    format!("{repository}@{revision}:{variant}")
-}
-
-fn supported_artifact_tier(tier: &str) -> Option<String> {
-    matches!(tier, "q4" | "q8" | "nvfp4" | "bf16" | "fp32").then(|| tier.to_owned())
-}
-
-pub(crate) fn is_sha256_fingerprint(value: &str) -> bool {
-    value.strip_prefix("sha256:").is_some_and(|digest| {
-        digest.len() == 64
-            && digest
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    })
-}
-
-fn receipt_tier(variant: &str) -> Option<String> {
-    supported_artifact_tier(variant.rsplit('-').next().unwrap_or(variant))
-}
+pub(crate) use sceneworks_core::produced_artifacts::{
+    is_sha256_fingerprint, receipt_tier, supported_artifact_tier,
+};
 
 pub(crate) fn download_payload_resolved_tier(payload: &JsonObject) -> Option<String> {
     payload
@@ -50,94 +49,14 @@ pub(crate) fn download_payload_resolved_tier(payload: &JsonObject) -> Option<Str
         .and_then(receipt_tier)
 }
 
-fn artifact_files(root: &Path) -> WorkerResult<Vec<PathBuf>> {
-    fn visit(
-        root: &Path,
-        dir: &Path,
-        active_dirs: &mut Vec<PathBuf>,
-        files: &mut Vec<PathBuf>,
-    ) -> WorkerResult<()> {
-        let canonical_dir = std::fs::canonicalize(dir)?;
-        if active_dirs.contains(&canonical_dir) {
-            return Ok(());
-        }
-        active_dirs.push(canonical_dir);
-        for entry in std::fs::read_dir(dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            let relative = path.strip_prefix(root).map_err(|_| {
-                WorkerError::InvalidPayload(format!(
-                    "artifact entry {} escaped {}",
-                    path.display(),
-                    root.display()
-                ))
-            })?;
-            if relative == Path::new(ARTIFACT_PROVENANCE_MARKER)
-                || relative == Path::new(ARTIFACT_PROVENANCE_LOCK)
-            {
-                continue;
-            }
-            let metadata = std::fs::symlink_metadata(&path)?;
-            if metadata.file_type().is_dir() {
-                visit(root, &path, active_dirs, files)?;
-            } else {
-                files.push(path.clone());
-                if metadata.file_type().is_symlink() && std::fs::metadata(&path)?.is_dir() {
-                    // Converted layouts legitimately expose component directories through links
-                    // into a shared cache. Walk the loader-visible alias while retaining the link
-                    // itself in the digest. `active_dirs` breaks ancestor cycles without suppressing
-                    // a second independent alias of the same component.
-                    visit(root, &path, active_dirs, files)?;
-                }
-            }
-        }
-        active_dirs.pop();
-        Ok(())
-    }
-
-    let mut files = Vec::new();
-    visit(root, root, &mut Vec::new(), &mut files)?;
-    files.sort_by(|left, right| {
-        left.strip_prefix(root)
-            .unwrap_or(left)
-            .cmp(right.strip_prefix(root).unwrap_or(right))
-    });
-    Ok(files)
-}
-
-use sceneworks_core::download_receipt::update_metadata_stamp;
-
 fn artifact_tree_stamp(root: &Path) -> WorkerResult<String> {
-    artifact_tree_stamp_format(root, false)
+    sceneworks_core::produced_artifacts::artifact_tree_stamp(root)
+        .map_err(map_artifact_receipt_error)
 }
 
 fn artifact_tree_stamp_format(root: &Path, legacy: bool) -> WorkerResult<String> {
-    let update_metadata_stamp = if legacy {
-        sceneworks_core::download_receipt::update_legacy_metadata_stamp
-    } else {
-        update_metadata_stamp
-    };
-    let mut digest = Sha256::new();
-    for path in artifact_files(root)? {
-        let relative = path.strip_prefix(root).map_err(|_| {
-            WorkerError::InvalidPayload(format!(
-                "artifact entry {} escaped {}",
-                path.display(),
-                root.display()
-            ))
-        })?;
-        let metadata = std::fs::symlink_metadata(&path)?;
-        digest.update(relative.to_string_lossy().as_bytes());
-        digest.update([0]);
-        update_metadata_stamp(&mut digest, &metadata);
-        if metadata.file_type().is_symlink() {
-            digest.update(std::fs::read_link(&path)?.to_string_lossy().as_bytes());
-            digest.update(b"followed-target");
-            update_metadata_stamp(&mut digest, &std::fs::metadata(&path)?);
-        }
-        digest.update([0xff]);
-    }
-    Ok(format!("sha256:{:x}", digest.finalize()))
+    sceneworks_core::produced_artifacts::artifact_tree_stamp_format(root, legacy)
+        .map_err(map_artifact_receipt_error)
 }
 
 pub(crate) fn resolved_files_tree_stamp(
@@ -148,29 +67,47 @@ pub(crate) fn resolved_files_tree_stamp(
 }
 
 fn artifact_content_fingerprint(root: &Path) -> WorkerResult<String> {
-    let mut digest = Sha256::new();
-    for path in artifact_files(root)? {
-        let relative = path.strip_prefix(root).map_err(|_| {
-            WorkerError::InvalidPayload(format!(
-                "artifact entry {} escaped {}",
-                path.display(),
-                root.display()
-            ))
-        })?;
-        let metadata = std::fs::symlink_metadata(&path)?;
-        digest.update(relative.to_string_lossy().as_bytes());
-        digest.update([0]);
-        if metadata.file_type().is_symlink() {
-            digest.update(std::fs::read_link(&path)?.to_string_lossy().as_bytes());
-            if std::fs::metadata(&path)?.is_file() {
-                sceneworks_core::hashing::update_sha256(std::fs::File::open(&path)?, &mut digest)?;
-            }
-        } else if metadata.is_file() {
-            sceneworks_core::hashing::update_sha256(std::fs::File::open(&path)?, &mut digest)?;
-        }
-        digest.update([0xff]);
-    }
-    Ok(format!("sha256:{:x}", digest.finalize()))
+    sceneworks_core::produced_artifacts::artifact_content_fingerprint(root)
+        .map_err(map_artifact_receipt_error)
+}
+
+/// Stamp a completed local derivative before its job reports success or its catalog entry is
+/// published. The exact output bytes and producer identity travel together in one atomic marker.
+pub fn write_produced_artifact_receipt(
+    root: &Path,
+    producer_job_id: &str,
+    source_artifact_id: &str,
+    output_model_id: &str,
+) -> WorkerResult<ProducedArtifactReceipt> {
+    sceneworks_core::produced_artifacts::write_produced_artifact_receipt(
+        root,
+        producer_job_id,
+        source_artifact_id,
+        output_model_id,
+    )
+    .map_err(map_artifact_receipt_error)
+}
+
+/// Admit a local derivative only while its complete bytes still match the producer's receipt.
+/// Callers also verify that `producer_job_id` names a completed job for the expected source.
+///
+/// The content fingerprint is computed at most once per host while every file under `root` keeps
+/// its stamp: `cache` (the host's shared store) holds the last fingerprint for that exact tree.
+pub fn verify_produced_artifact_receipt(
+    cache: &sceneworks_core::verified_source_cache::VerifiedSourceCache,
+    root: &Path,
+    producer_job_id: &str,
+    source_artifact_id: &str,
+    output_model_id: &str,
+) -> WorkerResult<ProducedArtifactReceipt> {
+    sceneworks_core::produced_artifacts::verify_produced_artifact_receipt(
+        cache,
+        root,
+        producer_job_id,
+        source_artifact_id,
+        output_model_id,
+    )
+    .map_err(map_artifact_receipt_error)
 }
 
 /// Write worker-owned provenance while an app-managed artifact is being installed or converted.
@@ -286,7 +223,99 @@ pub(crate) fn app_managed_artifact_provenance(
 #[cfg(test)]
 mod artifact_provenance_tests {
     use super::*;
+    use sceneworks_core::verified_source_cache::VerifiedSourceCache;
     use serde_json::json;
+
+    #[test]
+    fn produced_receipt_binds_job_source_and_exact_output_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let weight = root.path().join("transformer/model.safetensors");
+        std::fs::create_dir_all(weight.parent().unwrap()).unwrap();
+        std::fs::write(&weight, b"trained weights").unwrap();
+        let produced =
+            write_produced_artifact_receipt(root.path(), "job-7", "mage_flow_base", "finetune-7")
+                .unwrap();
+        assert!(produced.content_sha256.starts_with("sha256:"));
+        let verified = tempfile::tempdir().unwrap();
+        let cache = VerifiedSourceCache::for_data_dir(verified.path());
+        assert_eq!(
+            verify_produced_artifact_receipt(
+                &cache,
+                root.path(),
+                "job-7",
+                "mage_flow_base",
+                "finetune-7"
+            )
+            .unwrap()
+            .content_sha256,
+            produced.content_sha256
+        );
+        assert!(verify_produced_artifact_receipt(
+            &cache,
+            root.path(),
+            "job-8",
+            "mage_flow_base",
+            "finetune-7"
+        )
+        .is_err());
+        std::fs::write(&weight, b"substituted").unwrap();
+        assert!(verify_produced_artifact_receipt(
+            &cache,
+            root.path(),
+            "job-7",
+            "mage_flow_base",
+            "finetune-7"
+        )
+        .is_err());
+    }
+
+    fn settle(path: &Path) {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(10))
+            .unwrap();
+    }
+
+    #[test]
+    fn an_unchanged_produced_tree_is_fingerprinted_once_per_host() {
+        let root = tempfile::tempdir().unwrap();
+        let weight = root.path().join("transformer/model.safetensors");
+        std::fs::create_dir_all(weight.parent().unwrap()).unwrap();
+        std::fs::write(&weight, b"trained weights").unwrap();
+        settle(&weight);
+        write_produced_artifact_receipt(root.path(), "job-7", "base", "out").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let verify = |cache: &VerifiedSourceCache| {
+            verify_produced_artifact_receipt(cache, root.path(), "job-7", "base", "out")
+        };
+        let real_root = std::fs::canonicalize(root.path()).unwrap();
+        let fingerprinted_trees =
+            || sceneworks_core::verified_source_cache::read_counts::of(&real_root);
+        let start = fingerprinted_trees();
+        verify(&VerifiedSourceCache::for_data_dir(data.path())).unwrap();
+        assert_eq!(fingerprinted_trees(), start + 1);
+        // A second check, through a second handle on the same host store (the other side's
+        // view), reads no file bytes.
+        verify(&VerifiedSourceCache::for_data_dir(data.path())).unwrap();
+        assert_eq!(fingerprinted_trees(), start + 1, "the unchanged tree is not read");
+
+        // Same-size substitution, an added file and a removed file are each refused.
+        let cache = VerifiedSourceCache::for_data_dir(data.path());
+        std::fs::write(&weight, b"TRAINED WEIGHTS").unwrap();
+        settle(&weight);
+        let error = verify(&cache).unwrap_err();
+        assert!(error.to_string().contains("produced artifact receipt does not match"));
+        std::fs::write(&weight, b"trained weights").unwrap();
+        settle(&weight);
+        let extra = root.path().join("extra.json");
+        std::fs::write(&extra, b"{}").unwrap();
+        assert!(verify(&cache).is_err(), "an added file is refused");
+        std::fs::remove_file(&extra).unwrap();
+        std::fs::remove_file(&weight).unwrap();
+        assert!(verify(&cache).is_err(), "a removed file is refused");
+    }
 
     #[test]
     fn receipt_migration_rechecks_legacy_baseline_and_rejects_malformed_file_lists() {
@@ -299,6 +328,8 @@ mod artifact_provenance_tests {
         std::fs::create_dir_all(&snapshot).unwrap();
         let weight = snapshot.join("model.safetensors");
         std::fs::write(&weight, b"original").unwrap();
+        // The later same-size rewrite must move the metadata stamp even on a coarse clock.
+        settle(&weight);
         let files = ["model.safetensors"];
         let old_stamp = artifact_tree_stamp_format(&snapshot, true).unwrap();
         let receipt = json!({"repo":repo,"modelId":"fixture","variant":"q4",
@@ -1062,44 +1093,6 @@ pub(crate) fn huggingface_receipt_weights_dir(
     )
 }
 
-/// Resolve a receipt-backed snapshot only when its worker-owned provenance proves the exact
-/// immutable revision the caller requested. This is stricter than
-/// [`huggingface_receipt_weights_dir`], whose legacy compatibility path may return an unproven
-/// receipt: native providers whose architecture contract is revision-pinned must never load that
-/// compatibility fallback or infer identity from a directory name.
-pub(crate) fn huggingface_receipt_weights_dir_at_revision(
-    data_dir: &Path,
-    repo: &str,
-    revision: &str,
-    model_id: Option<&str>,
-    variant: Option<&str>,
-) -> Option<PathBuf> {
-    // An exact-revision native provider is itself a provenance consumer. A source-produced v2
-    // receipt may predate download-time tree stamping (or have crossed a verified offline-library
-    // materialization boundary), so establish the canonical locked/atomic baseline when the stamp
-    // is absent. Before any repair write, require the v2 receipt to name the complete identity the
-    // native provider requested. Existing stamp drift is never repaired.
-    let resolved = huggingface_receipt_weights_with_revision(
-        data_dir,
-        repo,
-        model_id,
-        variant,
-        Some(revision),
-        ProvenanceRepair::Allow,
-    )?;
-    let identity = &resolved.provenance.as_ref()?.identity;
-    if identity.repository != repo || identity.revision != revision {
-        return None;
-    }
-    let library = sceneworks_core::hf_home::model_source_library(data_dir);
-    Some(
-        sceneworks_core::model_artifacts::local_preference::redirect_source_library_path(
-            library.root(),
-            &resolved.path,
-        )
-        .unwrap_or(resolved.path),
-    )
-}
 
 /// Exact PUP package handoff: every file the native package can consume must belong to the
 /// verified download inventory, including an optional shipped system-prompt override. A compatible
@@ -1202,88 +1195,24 @@ pub(crate) fn huggingface_receipt_weights(
     huggingface_receipt_weights_with_revision(data_dir, repo, model_id, variant, None, repair)
 }
 
-fn huggingface_receipt_weights_with_revision(
-    data_dir: &Path,
-    repo: &str,
-    model_id: Option<&str>,
-    variant: Option<&str>,
-    required_revision: Option<&str>,
-    repair: ProvenanceRepair,
-) -> Option<ResolvedWeights> {
-    let models_dir = data_dir.join("models");
-    let repo_marker = models_dir
-        .join(safe_download_dir(repo))
-        .join(INSTALL_MARKER);
-    let mut targeted = vec![repo_marker];
-    if let Some(model_id) = model_id {
-        targeted.push(
-            models_dir
-                .join(safe_download_dir(model_id))
-                .join(INSTALL_MARKER),
-        );
-    }
-    targeted.dedup();
+pub(crate) use sceneworks_core::produced_artifacts::huggingface_receipt_weights_dir_at_revision;
+#[cfg(any(test, native_lane))]
+pub(crate) use sceneworks_core::produced_artifacts::{
+    huggingface_receipt_weights_with_revision, ProvenanceRepair,
+};
 
-    // The repo/model marker is the overwhelmingly common path. Resolve it before walking every
-    // installed model directory; a targeted hit makes this lookup O(1) in the catalog size.
-    for marker in &targeted {
-        if let Some(weights_dir) = receipt_weights_dir_from_marker(
-            data_dir,
-            marker,
-            repo,
-            model_id,
-            variant,
-            required_revision,
-            repair,
-        ) {
-            return Some(weights_dir);
-        }
-    }
+#[cfg(test)]
+pub(crate) use sceneworks_core::produced_artifacts::{
+    receipt_markers_read, reset_receipt_markers_read,
+};
 
-    let entries = std::fs::read_dir(&models_dir).ok()?;
-    for marker in entries
-        .flatten()
-        .map(|entry| entry.path().join(INSTALL_MARKER))
-        .filter(|marker| !targeted.contains(marker))
-    {
-        if let Some(weights_dir) = receipt_weights_dir_from_marker(
-            data_dir,
-            &marker,
-            repo,
-            model_id,
-            variant,
-            required_revision,
-            repair,
-        ) {
-            return Some(weights_dir);
-        }
-    }
-    None
-}
-
-/// Whether a resolver call may establish a tree-stamp baseline for an install that never got one.
-///
-/// A receipt written before download-time stamping — every `backfilled` receipt, plus any download
-/// whose payload lacked `memoryCalibrationProvenanceRequired` — resolves a loadable artifact and
-/// yields NO provenance, and nothing else ever recomputes the stamp. That permanently pins the
-/// install to the legacy admission selector, which is not a decision anyone made (sc-16482).
-///
-/// `Allow` stamps the artifact AS IT STANDS and persists that baseline, so mutation is detected from
-/// then on. It cannot prove the artifact was untouched between download and repair — no
-/// after-the-fact check can — but it is the same guarantee shape the download path itself gives
-/// (it stamps what the hub client just wrote, without re-reading content), just anchored later. The
-/// receipt records `artifactTreeStampSource` so the weaker anchor is never mistaken for the original.
-///
-/// A present but mismatched stamp stays unproven here. It may reflect file drift or a changed
-/// mount number in an old stamp; only independent content verification may replace that baseline.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProvenanceRepair {
-    Allow,
-    #[cfg(any(test, native_lane))]
-    Skip,
-}
+#[cfg(test)]
+use sceneworks_core::hf_snapshot::{
+    materialize_snapshot_hardlinks, resolve_huggingface_snapshot_dir,
+};
 
 /// Stamp an unstamped receipt in place and return the baseline that was established.
+#[cfg(any(test, native_lane))]
 fn establish_receipt_tree_stamp(
     marker: &Path,
     receipt: &Value,
@@ -1292,453 +1221,13 @@ fn establish_receipt_tree_stamp(
     source: &str,
     verified_stamp: Option<&str>,
 ) -> WorkerResult<String> {
-    let _receipt_lock = sceneworks_core::download_receipt::lock(
-        marker
-            .parent()
-            .ok_or_else(|| WorkerError::InvalidPayload("receipt has no parent".to_owned()))?,
-    )?;
-    let stamp = resolved_files_tree_stamp(snapshot, files)?;
-    if verified_stamp.is_some_and(|verified| verified != stamp) {
-        return Err(WorkerError::InvalidPayload(
-            "artifact changed during content verification".to_owned(),
-        ));
-    }
-    if source == "verified-legacy-metadata" {
-        let matches = receipt
-            .get("artifactTreeStamp")
-            .and_then(Value::as_str)
-            .is_some_and(|expected| {
-                sceneworks_core::download_receipt::resolved_files_tree_stamp_matches(
-                    snapshot, files, expected,
-                )
-                .unwrap_or(false)
-            });
-        if !matches || resolved_files_tree_stamp(snapshot, files)? != stamp {
-            return Err(WorkerError::InvalidPayload(
-                "artifact changed since its legacy baseline was verified".to_owned(),
-            ));
-        }
-    }
-    let revision = snapshot
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| {
-            WorkerError::InvalidPayload(format!("unreadable snapshot name {}", snapshot.display()))
-        })?;
-    let identity = |candidate: &Value| {
-        candidate.get("repo") == receipt.get("repo")
-            && candidate.get("modelId") == receipt.get("modelId")
-            && candidate.get("variant") == receipt.get("variant")
-    };
-    let patch = |entry: &mut Value| {
-        let Some(object) = entry.as_object_mut() else {
-            return;
-        };
-        object.insert("artifactTreeStamp".to_owned(), Value::String(stamp.clone()));
-        object.insert(
-            "artifactTreeStampSource".to_owned(),
-            Value::String(source.to_owned()),
-        );
-        // A backfilled receipt carries no revision, so resolution leans on the exact file set
-        // identifying exactly one snapshot. Record what we just resolved to remove that ambiguity.
-        if object.get("snapshotRevision").is_none_or(|value| {
-            value.is_null()
-                || value
-                    .as_str()
-                    .is_some_and(|revision| revision.trim().is_empty())
-        }) {
-            object.insert(
-                "snapshotRevision".to_owned(),
-                Value::String(revision.to_owned()),
-            );
-        }
-    };
-
-    let mut top = serde_json::from_slice::<Value>(&std::fs::read(marker)?).map_err(|error| {
-        WorkerError::InvalidPayload(format!(
-            "invalid install receipt at {}: {error}",
-            marker.display()
-        ))
-    })?;
-    // The caller read before acquiring the write lock. A concurrent download or discovery
-    // repair may have replaced that identity; never stamp the replacement with the old tree.
-    let current = top
-        .get("receipts")
-        .and_then(Value::as_array)
-        .map(|entries| entries.iter().collect::<Vec<_>>())
-        .unwrap_or_else(|| vec![&top]);
-    if !current.iter().any(|entry| identity(entry))
-        || current.iter().filter(|entry| identity(entry)).any(|entry| {
-            [
-                "schemaVersion",
-                "resolvedFiles",
-                "snapshotRevision",
-                "artifactTreeStamp",
-            ]
-            .iter()
-            .any(|key| entry.get(*key) != receipt.get(*key))
-        })
-    {
-        return Err(WorkerError::InvalidPayload(
-            "install receipt changed during provenance repair".to_owned(),
-        ));
-    }
-    // `write_model_download_receipt` mirrors the newest receipt at the top level AND in `receipts`.
-    // Patch both when they name the same artifact, so neither copy contradicts the other.
-    if identity(&top) {
-        patch(&mut top);
-    }
-    if let Some(entries) = top.get_mut("receipts").and_then(Value::as_array_mut) {
-        for entry in entries.iter_mut().filter(|entry| identity(entry)) {
-            patch(entry);
-        }
-    }
-    sceneworks_core::download_receipt::write(marker, &top)?;
-    Ok(stamp)
-}
-
-fn receipt_weights_dir_from_marker(
-    data_dir: &Path,
-    marker: &Path,
-    repo: &str,
-    model_id: Option<&str>,
-    variant: Option<&str>,
-    required_revision: Option<&str>,
-    repair: ProvenanceRepair,
-) -> Option<ResolvedWeights> {
-    #[cfg(test)]
-    RECEIPT_MARKERS_READ.with(|count| count.set(count.get() + 1));
-    let bytes = std::fs::read(marker).ok()?;
-    let top = serde_json::from_slice::<Value>(&bytes).ok()?;
-    let receipts = top
-        .get("receipts")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_else(|| vec![top]);
-    for receipt in receipts {
-        if receipt.get("repo").and_then(Value::as_str) != Some(repo) {
-            continue;
-        }
-        // Exact native handoffs may establish a missing tree stamp, but only after the receipt
-        // already proves the complete requested identity. This keeps an A lookup from stamping an
-        // unstamped B receipt and excludes permissive legacy receipts from the repair path.
-        if let Some(revision) = required_revision {
-            if receipt.get("schemaVersion").and_then(Value::as_u64) != Some(2)
-                || receipt.get("modelId").and_then(Value::as_str) != model_id
-                || receipt.get("variant").and_then(Value::as_str)
-                    != Some(variant.unwrap_or("default"))
-                || receipt.get("snapshotRevision").and_then(Value::as_str) != Some(revision)
-            {
-                continue;
-            }
-        }
-        if let Some(model_id) = model_id {
-            if receipt
-                .get("modelId")
-                .and_then(Value::as_str)
-                .is_some_and(|id| id != model_id)
-            {
-                continue;
-            }
-        }
-        if let Some(variant) = variant {
-            if receipt.get("variant").and_then(Value::as_str) != Some(variant) {
-                continue;
-            }
-        }
-        let Some(files) = receipt
-            .get("resolvedFiles")
-            .and_then(Value::as_array)
-            .and_then(|files| files.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
-        else {
-            continue;
-        };
-        if files.is_empty() {
-            continue;
-        }
-        let repo_dir = huggingface_repo_cache_path(data_dir, repo)?;
-        let snapshots = repo_dir.join("snapshots");
-        let snapshot_entries = std::fs::read_dir(&snapshots).ok()?;
-        let recorded_revision = crate::payload::trimmed_string(receipt.get("snapshotRevision"));
-        let matching = snapshot_entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|snapshot| {
-                snapshot.is_dir() && files.iter().all(|file| snapshot.join(file).is_file())
-            })
-            .filter(|snapshot| {
-                recorded_revision.is_none_or(|revision| {
-                    snapshot.file_name().and_then(|name| name.to_str()) == Some(revision)
-                })
-            })
-            .collect::<Vec<_>>();
-        // Schema-v2 receipts written before snapshotRevision are accepted only when their exact
-        // file set identifies one revision unambiguously. Never guess by filesystem order.
-        if recorded_revision.is_none() && matching.len() != 1 {
-            continue;
-        }
-        if let Some(snapshot) = matching.into_iter().next() {
-            let receipt_tree_stamp = receipt
-                .get("artifactTreeStamp")
-                .and_then(Value::as_str)
-                .filter(|stamp| is_sha256_fingerprint(stamp));
-            let tree_stamp_matches = match receipt_tree_stamp {
-                // A stamp exists: retain its baseline. Cold content verification owns recovery
-                // when metadata changes; this synchronous lookup never repairs over a mismatch.
-                Some(expected) => {
-                    sceneworks_core::download_receipt::resolved_files_tree_stamp_matches(
-                        &snapshot, &files, expected,
-                    )
-                    .unwrap_or(false)
-                }
-                // No stamp was ever recorded (sc-16482). Establish one now when the caller allows
-                // it, so this install can reach the evidence path instead of being pinned to legacy
-                // forever. A repair failure is never fatal — it just leaves provenance unproven.
-                None if repair == ProvenanceRepair::Allow => {
-                    match establish_receipt_tree_stamp(
-                        marker, &receipt, &snapshot, &files, "repair", None,
-                    ) {
-                        Ok(stamp) => {
-                            tracing::info!(
-                                event = "artifact_tree_stamp_repaired",
-                                repo,
-                                marker = %marker.display(),
-                                snapshot = %snapshot.display(),
-                                stamp,
-                                "established a tree-stamp baseline for a previously unstamped install"
-                            );
-                            true
-                        }
-                        Err(error) => {
-                            tracing::warn!(
-                                event = "artifact_tree_stamp_repair_failed",
-                                repo,
-                                marker = %marker.display(),
-                                error = %error,
-                                "left the install unproven; it stays on the legacy selector"
-                            );
-                            false
-                        }
-                    }
-                }
-                None => false,
-            };
-            // Tier receipts are self-contained below a tier directory. Only descend when every
-            // file belongs to that same recorded tier; otherwise return the snapshot root.
-            if let Some(variant) = receipt.get("variant").and_then(Value::as_str) {
-                let tier = snapshot.join(variant);
-                let prefix = format!("{variant}/");
-                if files.iter().all(|file| file.starts_with(&prefix)) && tier.is_dir() {
-                    let revision = snapshot.file_name()?.to_str()?.to_owned();
-                    let variant = variant.to_owned();
-                    return Some(ResolvedWeights {
-                        receipt: receipt.clone(),
-                        marker: marker.to_path_buf(),
-                        snapshot: snapshot.clone(),
-                        path: tier,
-                        provenance: tree_stamp_matches.then(|| ResolvedArtifactProvenance {
-                            identity: ResolvedArtifactIdentity {
-                                repository: repo.to_owned(),
-                                revision: revision.clone(),
-                                variant: variant.clone(),
-                                fingerprint: resolved_artifact_fingerprint(
-                                    repo, &revision, &variant,
-                                ),
-                            },
-                            fixed_artifact_tier: receipt_tier(&variant).or_else(|| {
-                                receipt
-                                    .get("resolvedTier")
-                                    .and_then(Value::as_str)
-                                    .and_then(supported_artifact_tier)
-                            }),
-                        }),
-                    });
-                }
-            }
-            let revision = snapshot.file_name()?.to_str()?.to_owned();
-            let variant = receipt
-                .get("variant")
-                .and_then(Value::as_str)
-                .unwrap_or("default")
-                .to_owned();
-            return Some(ResolvedWeights {
-                receipt: receipt.clone(),
-                marker: marker.to_path_buf(),
-                snapshot: snapshot.clone(),
-                path: snapshot,
-                provenance: tree_stamp_matches.then(|| ResolvedArtifactProvenance {
-                    identity: ResolvedArtifactIdentity {
-                        repository: repo.to_owned(),
-                        revision: revision.clone(),
-                        variant: variant.clone(),
-                        fingerprint: resolved_artifact_fingerprint(repo, &revision, &variant),
-                    },
-                    fixed_artifact_tier: receipt
-                        .get("resolvedTier")
-                        .and_then(Value::as_str)
-                        .and_then(supported_artifact_tier)
-                        .or_else(|| receipt_tier(&variant)),
-                }),
-            });
-        }
-    }
-    None
-}
-
-#[cfg(test)]
-thread_local! {
-    static RECEIPT_MARKERS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(crate) fn reset_receipt_markers_read() {
-    RECEIPT_MARKERS_READ.with(|count| count.set(0));
-}
-
-#[cfg(test)]
-pub(crate) fn receipt_markers_read() -> usize {
-    RECEIPT_MARKERS_READ.with(std::cell::Cell::get)
-}
-
-fn resolve_huggingface_snapshot_dir(data_dir: &Path, repo: &str) -> Option<PathBuf> {
-    let resolver = sceneworks_core::model_artifacts::ModelArtifactResolver::new(
-        sceneworks_core::hf_home::model_source_library(data_dir),
-    );
-    let repo_dir = resolver.source_library().repository_root(repo).ok()?;
-    let snapshots = repo_dir.join("snapshots");
-    // Prefer `refs/main`, but ONLY when the snapshot it names actually holds files. A polluted
-    // `refs/main` — e.g. a test that clobbered it to an empty placeholder snapshot (sc-13834) —
-    // must not strand the model on an empty dir. This is best-effort defense in depth, not a
-    // substitute for a correct `refs/main`: it distinguishes a materialized snapshot from an
-    // empty/torn one, not dummy fixture weights from real ones.
-    if let Ok(rev) = std::fs::read_to_string(repo_dir.join("refs").join("main")) {
-        let revision = rev.trim();
-        let candidate = snapshots.join(revision);
-        if snapshot_has_any_file(&candidate) {
-            // The name is read off disk, so it is resolved as an installed snapshot rather than
-            // admitted as a caller-supplied revision: an install materialized under a mutable name
-            // (the endpoint omitted `X-Repo-Commit`) is still installed. Demanding an immutable
-            // name here returned `None` for it — and, because this arm returns, without even
-            // trying the fallback scan below.
-            return resolver
-                .source_library()
-                .discover_installed_snapshot_path(repo, revision)
-                .ok();
-        }
-    }
-    // Fallback: the cached snapshot with the most files, so an empty/partial one never wins over a
-    // fully materialized sibling (the old "first dir wins" scan happily returned an empty snapshot).
-    let from_source_library = std::fs::read_dir(&snapshots)
-        .ok()
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .map(|path| (snapshot_file_count(&path), path))
-        .filter(|(count, _)| *count > 0)
-        .max_by_key(|(count, _)| *count)
-        .and_then(|(_, path)| {
-            let revision = path.file_name()?.to_str()?;
-            resolver
-                .source_library()
-                .discover_installed_snapshot_path(repo, revision)
-                .ok()
-        });
-    if from_source_library.is_some() {
-        return from_source_library;
-    }
-    // Last resort (sc-19707): the configured library cannot name a revision at all — it is
-    // disconnected, or was never installed here. The typed resolver answers from a leased
-    // app-owned bundle when exactly one revision of this repository is being served, which is what
-    // keeps a complete local model loadable while the drive is unplugged. With no active lease it
-    // still returns nothing, so an uninstalled model keeps its established behavior.
-    resolver
-        .discover_source_snapshot(repo, None)
-        .ok()
-        .map(|(_, path)| path)
-}
-
-/// Short-circuiting presence probe for the hot `refs/main` path. Unlike
-/// [`snapshot_file_count`], it stops at the first file instead of walking a large snapshot tree on
-/// every model resolve.
-fn snapshot_has_any_file(dir: &Path) -> bool {
-    snapshot_tree_contains(dir, &|_| true)
-}
-
-/// Recursively count regular files under `dir` (symlinks counted as files — HF snapshots link into
-/// `blobs/`), returning 0 when it is absent, unreadable, or holds only empty subdirectories. Lets
-/// [`resolve_huggingface_snapshot_dir`] tell a fully materialized snapshot from an empty placeholder.
-fn snapshot_file_count(dir: &Path) -> usize {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return 0;
-    };
-    let mut count = 0;
-    for entry in entries.flatten() {
-        match entry.file_type() {
-            Ok(file_type) if file_type.is_dir() => count += snapshot_file_count(&entry.path()),
-            Ok(_) => count += 1,
-            Err(_) => {}
-        }
-    }
-    count
-}
-
-/// Replace the relative `snapshots/<rev>/… -> ../blobs/<etag>` symlinks under a resolved
-/// HF snapshot dir with hardlinks to the same blob. **Windows-only** (a no-op
-/// elsewhere): the candle worker process cannot traverse those reparse points — the
-/// open fails with `ERROR_UNTRUSTED_MOUNT_POINT` (os error 448, see
-/// [`downloaded_model_detection_io_error_is_inconclusive`]) — but a hardlink is a plain
-/// directory entry to the blob data (no reparse, same volume, still deduped) and reads
-/// fine. Caches our downloader writes now hardlink from the start
-/// ([`crate::downloads`]); this repairs caches already materialized as symlinks (e.g. by
-/// `huggingface_hub`). Best-effort and idempotent: once converted there is nothing left
-/// to do, and any per-file failure leaves that entry untouched for the loader to
-/// surface. Compiled on `test` too so the conversion is unit-testable off-Windows.
-#[cfg(any(windows, test))]
-fn materialize_snapshot_hardlinks(dir: &Path) {
-    fn repair(dir: &Path) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            let path = entry.path();
-            if file_type.is_symlink() {
-                relink_to_blob(&path);
-            } else if file_type.is_dir() {
-                repair(&path);
-            }
-        }
-    }
-    repair(dir);
-}
-
-/// Replace a single snapshot symlink with a hardlink (or, failing that, a copy) to its
-/// blob, so the entry is always present afterward. The symlink target is read **without
-/// traversing it** (`read_link`), so resolving the blob never hits the os-448 path; the
-/// symlink is removed only once its blob is confirmed to exist.
-#[cfg(any(windows, test))]
-fn relink_to_blob(link: &Path) {
-    let Ok(target) = std::fs::read_link(link) else {
-        return;
-    };
-    let Some(parent) = link.parent() else {
-        return;
-    };
-    // `canonicalize` resolves the `..` segments and confirms the blob exists; it opens
-    // the blob (a plain file, not a reparse point) so it does not hit the os-448 path.
-    let Ok(blob) = std::fs::canonicalize(parent.join(target)) else {
-        return;
-    };
-    if std::fs::remove_file(link).is_err() {
-        return;
-    }
-    if std::fs::hard_link(&blob, link).is_err() {
-        // Cross-volume or a filesystem without hardlinks: fall back to a real copy so
-        // the entry is never left missing.
-        let _ = std::fs::copy(&blob, link);
-    }
+    sceneworks_core::produced_artifacts::establish_receipt_tree_stamp(
+        marker,
+        receipt,
+        snapshot,
+        files,
+        source,
+        verified_stamp,
+    )
+    .map_err(map_artifact_receipt_error)
 }

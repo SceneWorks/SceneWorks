@@ -200,7 +200,7 @@ describe("SceneWorks app shell", () => {
     });
     await settle();
 
-    expect(container.textContent).toContain("Cancelled");
+    expect(container.querySelector(".worker-progress-card__status.canceled").textContent).toBe("Canceled");
     expect(container.textContent).toContain("Canceled before a worker started.");
     expect(container.textContent).not.toContain("Queued");
     expect(container.textContent).not.toContain("Waiting for an available GPU worker.");
@@ -1060,4 +1060,72 @@ describe("SceneWorks app shell", () => {
     expect(container.textContent).not.toContain("20.0 GiB");
   });
 
+  it("keeps one training continuation action and preserves its form across Queue refreshes", async () => {
+    root = createRoot(container);
+    const job = {
+      id: "completed-training", type: "lora_train", status: "completed", attempts: 1,
+      payload: { dryRun: false, plan: { target: { outputKind: "lora" }, config: { steps: 500 } } },
+      result: { stepsCompleted: 500 },
+    };
+    const jobAction = vi.fn(async () => true);
+    const refresh = async (tick) => act(async () => root.render(withAppContext({
+      filteredJobs: [{ ...job, updatedAt: `2026-12-06T12:00:${String(tick).padStart(2, "0")}Z` }],
+      gpuOptions: ["auto"], projects: [], requestedGpu: "auto", projectFilter: "all",
+      visibleWorkers: [], jobAction,
+    }, <QueueScreen />)));
+    const actionButtons = () => [...container.querySelectorAll(".worker-progress-card__actions button")];
+
+    for (let tick = 0; tick < 5; tick += 1) {
+      await refresh(tick);
+      expect(container.querySelectorAll(".worker-progress-card")).toHaveLength(1);
+      expect(actionButtons().map((button) => button.textContent))
+        .toEqual(["Continue training", "Restart from step 0", "Duplicate"]);
+    }
+
+    await act(async () => actionButtons()[0].click());
+    const form = container.querySelector('[aria-label="Continue training"]');
+    const input = form.querySelector("input");
+    act(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(input, "250");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    for (let tick = 5; tick < 10; tick += 1) {
+      await refresh(tick);
+      expect(container.querySelectorAll(".training-continue-form")).toHaveLength(1);
+      expect(container.querySelector(".training-continue-form")).toBe(form);
+      expect(input.value).toBe("250");
+      expect(actionButtons().map((button) => button.textContent))
+        .toEqual(["Start continued run", "Cancel", "Restart from step 0", "Duplicate"]);
+    }
+
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(jobAction).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: job.id, updatedAt: "2026-12-06T12:00:09Z" }),
+      "continue-training", { body: { additionalSteps: 250 } },
+    );
+    expect(actionButtons().map((button) => button.textContent))
+      .toEqual(["Continue training", "Restart from step 0", "Duplicate"]);
+  });
+
+  it("keeps replay actions and refusals inside their job cards and gates unsupported history", async () => {
+    root = createRoot(container);
+    const supported = { id: "can-replay", type: "image_generate", status: "completed", payload: {}, exactReplay: { supported: true } };
+    const unsupported = { ...supported, id: "cannot-replay", exactReplay: { supported: false, reason: "execution_unavailable" } };
+    const jobAction = vi.fn(async () => ({ code: "replay_unavailable", context: { reason: "device_unavailable" } }));
+    await act(async () => root.render(withAppContext({
+      filteredJobs: [supported, unsupported], gpuOptions: ["auto"], projects: [],
+      requestedGpu: "auto", projectFilter: "all", visibleWorkers: [], jobAction,
+    }, <QueueScreen />)));
+    const cards = [...container.querySelectorAll(".worker-progress-card")];
+    expect(cards).toHaveLength(2);
+    const [replay, disabledReplay] = cards.map((card) => [...card.querySelectorAll("button")].find((button) => button.textContent === "Exact replay"));
+    expect(replay.closest(".worker-progress-card__actions")).not.toBeNull();
+    expect(replay.disabled).toBe(false);
+    expect(disabledReplay.disabled).toBe(true);
+    expect(disabledReplay.title).toContain("Use Duplicate to generate again.");
+    await act(async () => replay.click());
+    expect(jobAction).toHaveBeenCalledWith(supported, "exact-replay");
+    expect(cards[0].querySelector('[role="alert"]').textContent).toBe("The original worker is unavailable.");
+    expect(cards[1].querySelector('[role="alert"]')).toBeNull();
+  });
 });

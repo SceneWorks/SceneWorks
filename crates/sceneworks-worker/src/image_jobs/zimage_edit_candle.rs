@@ -1,5 +1,5 @@
+use super::artifact_resolution::standard_tier_dir_for_repo;
 use super::conditioning::non_empty;
-use super::standard_tier_subdir;
 use super::ImageRequest;
 use crate::huggingface_snapshot_dir;
 use crate::resolve_app_managed_model_dir;
@@ -31,10 +31,15 @@ pub(super) fn resolve_zimage_edit_candle_base(
     settings: &Settings,
 ) -> WorkerResult<Option<PathBuf>> {
     if let Some(path) = request
-        .advanced
-        .get("modelPath")
-        .or_else(|| request.model_manifest_entry.get("modelPath"))
-        .and_then(crate::payload::trimmed_value_str)
+        .advanced_text("modelPath")
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .or_else(|| {
+            request
+                .model_manifest_entry
+                .get("modelPath")
+                .and_then(crate::payload::trimmed_value_str)
+        })
         .map(str::to_owned)
     {
         return resolve_app_managed_model_dir(settings, &path, "Z-Image edit modelPath").map(Some);
@@ -44,8 +49,12 @@ pub(super) fn resolve_zimage_edit_candle_base(
             crate::engines::default_repo_for(&request.model)
                 .unwrap_or(ZIMAGE_EDIT_CANDLE_DEFAULT_REPO)
         });
-    Ok(huggingface_snapshot_dir(&settings.data_dir, repo)
-        .map(|root| standard_tier_subdir(&root, request)))
+    Ok(standard_tier_dir_for_repo(
+        settings,
+        request,
+        repo,
+        huggingface_snapshot_dir(&settings.data_dir, repo),
+    ))
 }
 
 /// True when this is a candle-eligible Z-Image edit job: a z-image-family `edit_image` job with a source

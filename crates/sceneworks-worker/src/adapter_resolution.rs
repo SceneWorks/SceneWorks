@@ -41,7 +41,31 @@ fn selected_adapter_path(lora: &Value, settings: &Settings, model: &str) -> Work
     // Legacy direct-file routes have always owned the original lexical entry, so a symlink
     // retarget between selection and dispatch must still invalidate their prepared token.
     // Confinement and shared selection above remain mandatory before retaining that entry.
-    let candidate = if !matches!(model, "flux3_klein" | "flux3_klein_base") && !confined.is_dir() {
+    if model == sceneworks_core::training::ideogram::BASE_ID {
+        use sceneworks_core::{lora_family, model_family};
+        let header = lora_family::read_safetensors_header(&candidate).map_err(|error| {
+            WorkerError::InvalidPayload(format!("Invalid Ideogram 4.6 LoRA file: {error}"))
+        })?;
+        lora_family::validate_ideogram_46_adapter_header(&header)
+            .map_err(WorkerError::InvalidPayload)?;
+        if lora_family::detect_lora_family(&header).as_deref()
+            != Some(model_family::IDEOGRAM_4_6_DEV)
+            && lora
+                .get("family")
+                .and_then(Value::as_str)
+                .and_then(model_family::exact_identity)
+                != Some(model_family::IDEOGRAM_4_6_DEV)
+        {
+            return Err(WorkerError::InvalidPayload(
+                "This LoRA does not identify its base. Import it with the Ideogram 4.6 Dev family if it was trained on that model.".to_owned(),
+            ));
+        }
+    }
+    let candidate = if !matches!(
+        model,
+        "flux3_klein" | "flux3_klein_base" | sceneworks_core::training::ideogram::BASE_ID
+    ) && !confined.is_dir()
+    {
         raw
     } else {
         candidate

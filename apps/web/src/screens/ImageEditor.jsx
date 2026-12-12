@@ -1,4 +1,7 @@
+import { usePageLeaveGuard } from "../hooks/usePageLeaveGuard.js";
 import { useMediaTicket } from "../hooks/useMediaTicket.js";
+import { useImageAiAnalysis } from "../hooks/useImageAiAnalysis.js";
+import { ImageAiAnalysisDialog } from "../components/ImageAiAnalysisDialog.jsx";
 import {
   useMoveToolPanel,
   useTransformToolPanel,
@@ -7,6 +10,7 @@ import {
   useDetailToolPanel,
   useColorToolPanel,
   useCutoutToolPanel,
+  useDeAiToolPanel,
   useEditToolPanel,
   useBoxesToolPanel
 } from "./imageEditor/useImageEditorPanels.js";
@@ -33,7 +37,7 @@ export { HISTORY_LIMIT, emptyHistory, historyCheckpoint, historyUndo, historyRed
 import { InlineLayerName } from "./imageEditor/InlineLayerName.jsx";
 export { InlineLayerName } from "./imageEditor/InlineLayerName.jsx";
 import { JOB_PATHS } from "../api/jobs.js";
-import { mediaResponseWithTicketRetry } from "../api/media.js";
+import { mediaResponseWithTicketRetry } from "../api/mediaTicketRetry.js";
 import { blobToImage } from "../imageDimensions.js";
 import React, { useInsertionEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -44,7 +48,7 @@ import { useAppContext } from "../context/AppContext.js";
 import { useScreenActive } from "../context/ScreenActiveContext.js";
 import { appConfirm } from "../appConfirm.jsx";
 
-import { DEFAULT_MAC_CAPABILITIES, macFeatureBlock } from "../macGating.js";
+import { DEFAULT_CAPABILITIES, featureBlock } from "../modelEligibility.js";
 import { assetUrl, assetCanRenderAsImage } from "../components/assetMedia.jsx";
 // sc-24113 — the per-model ordered-reference ceiling. See `imageReferenceLimits.js`.
 import { maxReferencesForModel } from "../imageReferenceLimits.js";
@@ -57,13 +61,17 @@ import { findModelEditLora, loraIsInstalled } from "../presetUtils.js";
 
 import { mossAdvancedDefaults } from "../mossImageAdvanced.js";
 import { mossAdvancedIssue } from "../mossImageAdvancedValidation.js";
+import { nativeTierEligibility, tierPickerOptions } from "../quantTier.js";
+import { isIdeogram46, ideogram46Defaults } from "../ideogram46.js";
 import { isMossImage, mossEditDefaults, mossEditGenerationDefaults, mossComponentState, mossEditWireOptions, mossEditControlsError } from "../mossImage.js";
-import { BLEND_MODES, activeLayerOf, drawLayerIntoCrop, identityTransform, layerById, replaceLayerBitmap, replaceLayerWithCroppedBitmap, singleLayerWorking } from "../imageLayers.js";
+import { BLEND_MODES, activeLayerOf, drawLayerIntoCrop, identityTransform, layerById, replaceLayerBitmap, replaceLayerWithCroppedBitmap, singleLayerWorking, suppressedLayerIds } from "../imageLayers.js";
 
 // Pure job builders + model/engine helpers (sc-6112) — extracted to a konva-free module
 // so the Library batch flow can reuse them; imported for internal use and re-exported
 // below to keep this module's public surface (and its tests) unchanged.
-import { buildDetailJobBody, buildEditJobBody, buildUpscaleJobBody, detailCapableModels, editCapableModels, tileControlNetInstalled, tileControlNetModel, TILE_CONTROLNET_MODEL_ID, sam3SegmentInstalled, sam3SegmentModel, SAM3_SEGMENT_MODEL_ID, upscaleEngineHasSoftness, upscaleFactorsForEngine } from "../imageJobs.js";
+import { DLSS5_DEFAULTS } from "./imageEditor/dlss5.js";
+import { tileControlNetInstalled, tileControlNetModel, TILE_CONTROLNET_MODEL_ID, sam3SegmentInstalled, sam3SegmentModel, SAM3_SEGMENT_MODEL_ID } from "./imageEditor/editorDependencies.js";
+import { buildDetailJobBody, buildEditJobBody, buildUpscaleJobBody, detailCapableModels, editCapableModels, upscaleEngineHasSoftness, upscaleFactorsForEngine } from "../imageJobs.js";
 import {
   availableUpscaleEngines as upscaleEnginesForPlatform,
   useUpscaleEngineFallback,
@@ -75,6 +83,7 @@ import { IRIS_RESTORE_DEFAULTS } from "../irisRestore.js";
 // helpers are re-exported here so this module's public surface (and ImageEditor.test.jsx's
 // imports) stay byte-for-byte unchanged.
 import { useColorGradeTool } from "./imageEditor/useColorGradeTool.js";
+import { useDeAiTool } from "./imageEditor/useDeAiTool.js";
 import { useBoxesTool } from "./imageEditor/useBoxesTool.js";
 import { useMaskTool } from "./imageEditor/useMaskTool.js";
 
@@ -123,6 +132,10 @@ import {
   ImageEditorToolPanel,
 } from "./imageEditor/ImageEditorToolPanel.jsx";
 import { EditorDepthPanel } from "./imageEditor/EditorDepthPanel.jsx";
+import { EditorDlss5Panel } from "./imageEditor/EditorDlss5Panel.jsx";
+import { HelpLink } from "../help/HelpLink.jsx";
+import { useHelpSubView, useRestoredSubView } from "../help/useHelpSubView.js";
+import { imageEditorHelp } from "./imageEditor/imageEditor.help.js";
 
 import { editTransparencyFor, imageBytesCarryAlpha } from "../qwenAlpha.js";
 
@@ -194,6 +207,7 @@ export function ImageEditor() {
     token,
     requestedGpu,
     jobs,
+    jobAction,
     importAsset,
     confirmWorkflowEmbeddingBeforeGeneration,
     purgeAsset,
@@ -204,6 +218,7 @@ export function ImageEditor() {
     releaseEditorScratchOp,
     registerEditorScratchClaim,
     imageModels,
+    visibleWorkers = [],
     // Full catalog (all types incl. utility) + downloader — the Detail tool's tile ControlNet is a
     // `type:"utility"` entry, so it is absent from the image-only `imageModels`; we look it up here to
     // gate the run and offer a one-click install (sc-2437/sc-2438 provisioning gap).
@@ -211,7 +226,7 @@ export function ImageEditor() {
     createModelDownloadJob,
     editorLaunch = null,
     clearEditorLaunch,
-    macCapabilities = DEFAULT_MAC_CAPABILITIES,
+    macCapabilities = DEFAULT_CAPABILITIES,
     // Project LoRA catalog (sc-10254): fed to the AI Edit LoRA picker, gated to the
     // edit model's compatible families.
     loras = [],
@@ -230,7 +245,7 @@ export function ImageEditor() {
   // Mac UI gating (sc-3486): the upscale tool itself runs in-process on Rust (Real-ESRGAN,
   // sc-3489), so it is available on a gated Mac — this block is a defensive guard that stays
   // null. The second engine (AuraSR) is dropped on Mac (sc-3668) and gated per-engine below.
-  const macUpscaleBlock = macFeatureBlock(macCapabilities, "imageUpscale");
+  const macUpscaleBlock = featureBlock(macCapabilities, "imageUpscale");
   // Smart-select is cache-only at job time: backend capability and a complete
   // Model-Manager SAM3 install are both required before the UI offers a run.
   const smartSelectCapabilitySupported = macCapabilities?.features?.imageSegment?.supported === true;
@@ -255,6 +270,18 @@ export function ImageEditor() {
   // Each live layer owns its decoded `image` + `objectUrl` (revoked on eviction).
   const [working, setWorking] = useState(null);
   const [status, setStatus] = useState({ loading: false, error: "" });
+  const analysisAssetId = working?.source?.assetId;
+  const analysisAsset = useMemo(() => (
+    analysisAssetId ? assets?.find((asset) => asset.id === analysisAssetId) : null
+  ), [analysisAssetId, assets]);
+  const analysis = useImageAiAnalysis({
+    asset: analysisAsset,
+    assetId: analysisAssetId,
+    projectId: working?.source?.projectId ?? activeProject?.id,
+    file: working?.source?.originalUpload,
+    sourceName: working?.source?.name,
+    enabled: screenActive && !status.loading,
+  });
   const [pickerOpen, setPickerOpen] = useState(false);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   const launchAttemptRef = useRef(null);
@@ -357,9 +384,19 @@ export function ImageEditor() {
   // Guidance override (sc-10275): "" = use the edit model's default (shown as the
   // input placeholder); a finite value rides advanced.guidanceScale.
   const [editGuidance, setEditGuidance] = useState("");
+  const [devControls, setIdeogram46] = useState(ideogram46Defaults);
   const [mossImageEdit, setMossImageEdit] = useState(mossEditDefaults);
   const [mossEditSettings, setMossEditSettings] = useState(() => ({ ...mossEditGenerationDefaults(), max_sequence_length: 4096, training_shift: 1, negativePrompt: "", mossImageAdvanced: mossAdvancedDefaults() }));
-  const mossEdit = isMossImage(editModel);
+  // The chosen edit model + whether it accepts an inpaint mask (gates the mask tool).
+  const selectedEditModel = editModels.find((model) => model.id === editModel) ?? null;
+  const devTiers = useMemo(() => isIdeogram46(selectedEditModel)
+    ? tierPickerOptions(selectedEditModel, nativeTierEligibility(selectedEditModel, visibleWorkers)) : [], [selectedEditModel, visibleWorkers]);
+  const ideogram46 = useMemo(() => {
+    const enabled = devTiers.filter((row) => !row.disabled);
+    const tier = enabled.find((row) => row.tier === devControls.tier)?.tier ?? enabled.find((row) => row.tier === "bf16")?.tier ?? enabled[0]?.tier;
+    return { ...devControls, tier };
+  }, [devControls, devTiers]);
+  const mossEdit = isMossImage(selectedEditModel ?? editModel);
   // Canvas-extend / outpaint (sc-2556): target output aspect (default "match" = the
   // working size) and how to fill it (crop trims, pad bars, outpaint generates).
   const [editAspect, setEditAspect] = useState("match");
@@ -376,6 +413,7 @@ export function ImageEditor() {
   // structure-lock (controlnet scale). Defaults are the sc-2437 spike's locked recipe.
   const detailModels = detailCapableModels(imageModels);
   const [detailModel, setDetailModel] = useState("");
+  const [dlss5Settings, setDlss5Settings] = useState(DLSS5_DEFAULTS);
   const [detailStrength, setDetailStrength] = useState(0.55);
   const [detailCnScale, setDetailCnScale] = useState(0.7);
   // The tile ControlNet is a hard co-requisite of every detail run (worker `detail.rs`), but it ships as
@@ -423,8 +461,6 @@ export function ImageEditor() {
     if (caps.length && !caps.some((model) => model.id === detailModel)) setDetailModel(caps[0].id);
   }, [imageModels, detailModel]);
 
-  // The chosen edit model + whether it accepts an inpaint mask (gates the mask tool).
-  const selectedEditModel = editModels.find((model) => model.id === editModel) ?? null;
   const mossEditReady = !mossEdit || mossComponentState(selectedEditModel, null, "edit_image").ready;
   let mossEditError = "";
   if (mossEdit) {
@@ -498,7 +534,7 @@ export function ImageEditor() {
   //
   // `MAX_EDIT_REFERENCES` remains the fallback rather than being replaced, so every model that
   // declares nothing keeps exactly the cap it had and nothing about FLUX.2 / SenseNova / Krea moves.
-  const maxEditReferences = maxReferencesForModel(selectedEditModel, MAX_EDIT_REFERENCES);
+  const maxEditReferences = isIdeogram46(editModel) ? Infinity : maxReferencesForModel(selectedEditModel, MAX_EDIT_REFERENCES);
   // Drop any attached references when the model can't use them (switched away from a multiReference
   // model), so a stale selection never rides a job that would ignore it.
   useEffect(() => {
@@ -521,6 +557,24 @@ export function ImageEditor() {
   const [edits, setEdits] = useState([]);
 
   const [savedAssetId, setSavedAssetId] = useState(null);
+  // Help sub-view (SW-7499): the shortcuts list while open, then the selected tool once an image
+  // is open (with no image the tools are idle and the page section applies). Back from Help
+  // reopens the image (E4, SW-7511): the last saved copy or the library image, else the opened
+  // upload or blank canvas. Unsaved edits are not kept: Help only opens once the page leave guard
+  // below has had them discarded.
+  const workingSource = working?.source;
+  const keptImage = useMemo(() => {
+    const assetId = savedAssetId ?? (workingSource?.kind === "asset" ? workingSource.assetId : null);
+    if (assetId) return { assetId };
+    const blob = workingSource?.originalUpload ?? workingSource?.originalExport?.blob;
+    return blob ? { blob, kind: workingSource.kind, name: workingSource.name } : null;
+  }, [savedAssetId, workingSource]);
+  useHelpSubView(imageEditorHelp, {
+    dialog: shortcutsOpen ? "shortcuts" : null,
+    tool: working ? tool : null,
+  }, keptImage);
+  const restoredImage = useRestoredSubView(imageEditorHelp);
+  const restoredTool = useRestoredSubView(imageEditorHelp, "tool");
   // An in-flight AI op (upscale now; AI-edit / detail later) on the working image.
   // The seam (sc-2432): stage the working bitmap as a scratch asset, run a worker
   // job against it, load the result back, then purge the scratch + result so the
@@ -859,6 +913,7 @@ export function ImageEditor() {
 
   const {
     historyFlags,
+    isRestoringRef,
     checkpoint,
     resetHistory,
     undo,
@@ -886,6 +941,28 @@ export function ImageEditor() {
   aiOpRef
   });
 
+  const deAiTool = useDeAiTool({
+    working,
+    workingRef,
+    tool,
+    checkpoint,
+    nextLayerId,
+    isRestoringRef,
+    setWorking,
+    setTool,
+    setEdits,
+    setDirty,
+    setStatus,
+  });
+  // Every render lands in the same canvas, so Konva has to be told its pixels changed.
+  const deAiNodeRef = useRef(null);
+  useEffect(() => { deAiNodeRef.current?.getLayer()?.batchDraw(); }, [deAiTool.deAiPreview]);
+  const suppressedLayers = suppressedLayerIds(working?.layers ?? []);
+  const hiddenDuringPreview = deAiTool.deAiPreview?.hidden ?? [];
+  const suppressedDuringPreview = hiddenDuringPreview.length
+    ? suppressedLayerIds(working.layers, hiddenDuringPreview)
+    : suppressedLayers;
+
   // ── Keyboard shortcuts (sc-6111) ───────────────────────────────────────────
   // One editor-scoped window keydown handler. Held behind a ref so the listener is
   // subscribed once (no add/remove churn during the high-frequency re-renders of a
@@ -901,7 +978,7 @@ export function ImageEditor() {
     // shortcut on the active flag — a backgrounded editor must never undo/redo, delete a
     // box, switch tools, or toggle the reference in response to keys meant for the visible
     // screen (sc-13589). The handler is refreshed after each commit, so `screenActive` is current.
-    if (!screenActive) return;
+    if (!screenActive || analysis.dialog) return;
     const tag = event.target?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable) return;
 
@@ -993,6 +1070,8 @@ export function ImageEditor() {
 
   const openFromBlob = useCallback(
     async (blob, source, generation = invalidateOpen()) => {
+      // Keep the incoming file by reference before decoding or preparing a canvas proxy.
+      const originalUpload = source?.kind === "upload" ? blob : undefined;
       const isCurrent = () => mountedRef.current && generation === openGeneration.current;
       const controller = openController.current ?? new AbortController();
       openController.current = controller;
@@ -1023,6 +1102,7 @@ export function ImageEditor() {
         setEditTransparentChoice(null);
         const preparedSource = {
           ...source,
+          ...(originalUpload ? { originalUpload } : null),
           ...(prepared.downscaled ? { editorDownscaled: prepared.downscaled } : null),
           ...(opened ? { originalExport: { ...opened, installedBlob: prepared.blob } } : null),
         };
@@ -1067,10 +1147,11 @@ export function ImageEditor() {
         const res = await mediaResponseWithTicketRetry(() => assetUrl(asset), { signal: controller.signal });
         if (!res.ok) throw new Error(`Failed to load asset (${res.status})`);
         const blob = await res.blob();
-        if (!isCurrent()) return;
-        await openFromBlob(blob, {
+        if (!isCurrent()) return false;
+        return await openFromBlob(blob, {
           kind: "asset",
           assetId: asset.id,
+          projectId: asset.projectId,
           name: asset.displayName ?? asset.id,
         }, generation);
       } catch (err) {
@@ -1550,8 +1631,10 @@ export function ImageEditor() {
           sourceAssetId: scratch.id,
           mossImageEdit,
           mossEditSettings,
-          referenceAssetIds: mossEdit ? [scratch.id, ...refAssetIds] : null,
+          ideogram46,
+          referenceAssetIds: mossEdit || isIdeogram46(editModel) ? [scratch.id, ...refAssetIds] : null,
           model: editModel,
+          modelEntry: selectedEditModel,
           prompt,
           seed: editSeed,
           width: working.width,
@@ -1643,6 +1726,7 @@ export function ImageEditor() {
     runAiOp,
     runUpscale,
     runDetail,
+    runDlss5,
     runEdit
   } = useEditorAiOps({
     working,
@@ -1669,6 +1753,7 @@ export function ImageEditor() {
   detailModel,
   detailStrength,
   detailCnScale,
+  ideogram46,
   mossEdit,
   editPrompt,
   mossEditSettings,
@@ -1699,6 +1784,8 @@ export function ImageEditor() {
   workingRef,
   replaceLayerImage,
   installWorkingImage,
+  setWorking,
+  nextLayerId,
   setEdits,
   setDirty,
   releaseEditorScratchOp
@@ -1769,17 +1856,14 @@ export function ImageEditor() {
     setStatus({ loading: false, error: "" });
   }, [resetHistory, invalidateOpen]);
 
-  // Warn before a browser CLOSE/REFRESH that would drop unsaved edits OR an in-flight AI op
-  // (sc-2434 / sc-8850 / sc-11968). Under keep-alive an in-app navigation away does NOT
-  // unmount this editor (App keeps it resident), so unsaved edits, undo history, and an
-  // in-flight op all SURVIVE the nav and the op's result lands back on return — a plain nav
-  // is non-destructive and shows NO prompt. Only a real unload drops the in-memory state, so
-  // just the beforeunload guard arms here (even when backgrounded). Starting an AI op does
-  // NOT set `dirty` — its result only lands on success — so the guard must also arm while
-  // `aiOp` is non-null, else an unload mid-op silently loses the result. The intentional
-  // lose-work prompts live elsewhere: the explicit Close/Discard button (closeDoc) and the
-  // open-new / flatten confirms, all via the desktop-safe appConfirm dialog.
+  // Both browser unload and navigation release the working canvas. Resolve
+  // dirty edits/in-flight operations before the page can be unmounted.
   const aiOpPending = Boolean(aiOp);
+  usePageLeaveGuard(() => {
+    const message = closeConfirmMessage({ dirty, aiOpPending });
+    return message ? appConfirm({ title: "Leave Image Editor?", message,
+      confirmLabel: "Discard & leave", cancelLabel: "Stay", tone: "danger" }) : true;
+  });
   useEffect(() => {
     const { beforeUnload } = leaveGuardArming({ dirty, aiOpPending });
     if (!beforeUnload) return undefined;
@@ -1822,6 +1906,9 @@ export function ImageEditor() {
 
   // ── Redesign shell derived values / dispatch (epic 10243) ──────────────────
   const activeMeta = EDITOR_TOOL_META[tool];
+  // DLSS 5 runs on Windows hosts only, so a Mac never shows it.
+  const editorTools =
+    macCapabilities?.platform === "macos" ? EDITOR_TOOL_ORDER.filter((key) => key !== "dlss5") : EDITOR_TOOL_ORDER;
   const zoomPct = Math.round(view.scale * 100);
   const layerCount = working ? working.layers.length : 0;
   const docName = working ? working.source.name : "No image open";
@@ -1850,6 +1937,28 @@ export function ImageEditor() {
     else if (key === "boxes") selectBoxTool();
     else setTool(key);
   }
+  // Back from Help (E4, SW-7511): reopen the kept image, then select its tool once the open has
+  // reset the overlays.
+  const restoringRef = useRef(null);
+  useEffect(() => {
+    if (!restoredImage) return;
+    const restoring = { tool: restoredTool };
+    restoringRef.current = restoring;
+    const opening = restoredImage.assetId
+      ? openAsset(restoredImage.assetId)
+      : openFromBlob(restoredImage.blob, { kind: restoredImage.kind, name: restoredImage.name });
+    opening.then((opened) => {
+      if (!opened && restoringRef.current === restoring) restoringRef.current = null;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    const restoring = restoringRef.current;
+    if (!working || !restoring) return;
+    restoringRef.current = null;
+    if (restoring.tool) selectTool(restoring.tool);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [working]);
   // Accordion header: clicking the open tool collapses it; any other selects + expands.
   function onAccordionHead(key) {
     if (tool === key) setAccCollapsed((v) => !v);
@@ -1865,6 +1974,8 @@ export function ImageEditor() {
     upscale: "Pick an engine and factor, then run",
     detail: "Tune detail & structure, then enhance",
     color: "Grade with adjust, levels or curves",
+    dlss5: "Pick a look, then add it as a new layer",
+    deai: "Adjust the look, then apply it as a new layer",
     cutout: maskMode
       ? (maskSubTool === "select" ? "Drag a box to select an object with SAM3" : "Paint to refine the cutout selection")
       : (colorKeySeed ? "Adjust the key, then apply the alpha cutout" : "Click the background color to preview a cutout"),
@@ -1970,6 +2081,11 @@ export function ImageEditor() {
     resetActiveColorMode,
     applyColorGrade
   });
+  const deAiPanel = useDeAiToolPanel({
+    working,
+    actualSize,
+    ...deAiTool
+  });
   const cutoutPanel = useCutoutToolPanel({
     colorKeySeed,
     colorKeyGlobal,
@@ -2006,6 +2122,9 @@ export function ImageEditor() {
     setTool
   });
   const editPanel = useEditToolPanel({
+    ideogram46,
+    setIdeogram46,
+    devTiers,
     mossEdit,
     mossEditReady,
     mossEditError,
@@ -2078,6 +2197,9 @@ export function ImageEditor() {
     importTensorAsset: importAsset
   });
   const boxesPanel = useBoxesToolPanel({
+    ideogram46,
+    setIdeogram46,
+    devTiers,
     mossEdit,
     mossEditReady,
     mossEditError,
@@ -2116,10 +2238,18 @@ export function ImageEditor() {
     setSelectedBoxId,
     importTensorAsset: importAsset
   });
-  const toolPanels = { move: movePanel, transform: transformPanel, crop: cropPanel, upscale: upscalePanel, detail: detailPanel, color: colorPanel, cutout: cutoutPanel, edit: editPanel, boxes: boxesPanel };
+  const toolPanels = { move: movePanel, transform: transformPanel, crop: cropPanel, upscale: upscalePanel, detail: detailPanel, color: colorPanel, deai: deAiPanel, cutout: cutoutPanel, edit: editPanel, boxes: boxesPanel };
   const renderToolPanel = (key) =>
     key === "depth" ? (
       <EditorDepthPanel dirty={dirty} working={working} />
+    ) : key === "dlss5" ? (
+      <EditorDlss5Panel
+        busy={Boolean(aiOp)}
+        onChange={setDlss5Settings}
+        onRun={() => runDlss5(dlss5Settings)}
+        settings={dlss5Settings}
+        working={working}
+      />
     ) : (
       <ImageEditorToolPanel panelKey={key} {...toolPanels[key]} />
     );
@@ -2169,7 +2299,9 @@ export function ImageEditor() {
                         event.stopPropagation();
                         toggleLayerVisible(layer.id);
                       }}
-                      title="Toggle visibility"
+                      title={suppressedLayers.has(layer.id)
+                        ? "Hide the De-AI result to see this source layer"
+                        : "Toggle visibility"}
                       type="button"
                     >
                       {layer.visible ? <IeEyeOpen /> : <IeEyeOff />}
@@ -2179,7 +2311,8 @@ export function ImageEditor() {
                         alt=""
                         className="ie-layer-thumb"
                         src={layer.objectUrl}
-                        style={layer.visible ? undefined : { opacity: 0.35, filter: "grayscale(1)" }}
+                        style={layer.visible && !suppressedLayers.has(layer.id)
+                          ? undefined : { opacity: 0.35, filter: "grayscale(1)" }}
                       />
                     ) : (
                       <span className="ie-layer-thumb" />
@@ -2258,7 +2391,7 @@ export function ImageEditor() {
 
   const renderInspectorBody = () => (
     <div className="ie-insp-body">
-      {EDITOR_TOOL_ORDER.map((key) => {
+      {editorTools.map((key) => {
         const open = tool === key && panelOpen;
         return (
           <React.Fragment key={key}>
@@ -2318,6 +2451,11 @@ export function ImageEditor() {
             type="button"
           >
             Source
+          </button>
+        ) : null}
+        {analysis.available ? (
+          <button className="ie-btn sm ghost" onClick={analysis.start} type="button">
+            Analyze for AI
           </button>
         ) : null}
         <button
@@ -2451,7 +2589,7 @@ export function ImageEditor() {
       {working ? (
         <nav className="ie-rail" aria-label="Tools">
           <div className="ie-rail-cap">Tools</div>
-          {EDITOR_TOOL_ORDER.map((key) => (
+          {editorTools.map((key) => (
             <button
               className="ie-tool"
               data-active={tool === key}
@@ -2554,7 +2692,7 @@ export function ImageEditor() {
                     rotation={t.rotation}
                     scaleX={t.scaleX}
                     scaleY={t.scaleY}
-                    visible={layer.visible}
+                    visible={layer.visible && !suppressedDuringPreview.has(layer.id) && !hiddenDuringPreview.includes(layer)}
                     width={layer.image.naturalWidth}
                     x={t.x}
                     y={t.y}
@@ -2574,6 +2712,14 @@ export function ImageEditor() {
                   />
                 );
               })}
+              {deAiTool.deAiPreview ? (
+                <KonvaImage
+                  globalCompositeOperation={deAiTool.deAiPreview.blendMode}
+                  image={deAiTool.deAiPreview.canvas}
+                  listening={false}
+                  ref={deAiNodeRef}
+                />
+              ) : null}
               {tool === "transform" ? (
                 // Per-layer transform (sc-6120): move / scale / rotate the active layer.
                 <Transformer anchorSize={8} borderStroke="#ffffff" ref={layerTransformerRef} rotateEnabled />
@@ -2748,6 +2894,9 @@ export function ImageEditor() {
                   </button>{" "}
                   to compose with boxes.
                 </p>
+                <p className="ie-note">
+                  <HelpLink anchor="opening-an-image" topic="image-editor" />
+                </p>
               </>
             )}
           </div>
@@ -2793,7 +2942,9 @@ export function ImageEditor() {
                       ? "Enhancing detail…"
                       : aiOp.label === "smart select"
                         ? "Segmenting…"
-                        : "Working…"}
+                        : aiOp.label === "DLSS 5"
+                          ? "Applying DLSS 5…"
+                          : "Working…"}
               </p>
               <p className="ie-busy-msg">
                 {activeAiJob?.message ||
@@ -2806,6 +2957,16 @@ export function ImageEditor() {
                   <div className="ie-busy-fill" />
                 )}
               </div>
+              {activeAiJob ? (
+                <button
+                  className="ie-btn block"
+                  disabled={activeAiJob.cancelRequested}
+                  onClick={() => jobAction?.(activeAiJob, "cancel")}
+                  type="button"
+                >
+                  {activeAiJob.cancelRequested ? "Canceling…" : "Cancel"}
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -2984,6 +3145,7 @@ export function ImageEditor() {
             document.body,
           )
         : null}
+      {analysis.dialog ? <ImageAiAnalysisDialog {...analysis.dialog} /> : null}
     </section>
   );
 }
