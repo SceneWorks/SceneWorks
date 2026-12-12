@@ -512,7 +512,11 @@ fn flux3_image_request(
     } else {
         FLUX3_DISTILLED_STEPS
     };
-    let guidance = (model == FLUX3_BASE).then_some(FLUX3_BASE_GUIDANCE);
+    let mut advanced = serde_json::json!({"quantTier": tier, "steps": steps});
+    // The distilled model has no guidance. Option binding refuses a null, so omit the key.
+    if model == FLUX3_BASE {
+        advanced["guidanceScale"] = FLUX3_BASE_GUIDANCE.into();
+    }
     let payload = serde_json::json!({
         "projectId": "sc-26243-footprint",
         "model": model,
@@ -524,7 +528,7 @@ fn flux3_image_request(
         "height": FLUX3_HEIGHT,
         "count": 1,
         "seed": FLUX3_SEED,
-        "advanced": {"quantTier": tier, "steps": steps, "guidanceScale": guidance},
+        "advanced": advanced,
         "modelManifestEntry": entry,
     });
     let payload = payload
@@ -532,6 +536,21 @@ fn flux3_image_request(
         .expect("footprint payload is a JSON object");
     sceneworks_core::image_request::ImageRequest::from_resolved(payload, payload)
         .expect("footprint options bind")
+}
+
+/// Both models' requests must bind without weights or hardware, so a payload the option binder
+/// refuses fails here instead of at the start of a campaign cell.
+#[test]
+fn flux3_footprint_requests_bind_their_options() {
+    for (model, guidance) in [
+        (FLUX3_DISTILLED, None),
+        (FLUX3_BASE, Some(f64::from(FLUX3_BASE_GUIDANCE))),
+    ] {
+        let request = flux3_image_request(model, "q4", &flux3_manifest_entry(model));
+        assert_eq!(request.advanced_f64("guidanceScale"), guidance, "{model}");
+        assert_eq!(request.advanced_text("quantTier"), Some("q4"), "{model}");
+        assert_eq!(request.advanced_text("modelPath"), None, "{model}");
+    }
 }
 
 fn flux3_generation_request(model: &str) -> GenerationRequest {
