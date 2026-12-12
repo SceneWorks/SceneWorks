@@ -2665,7 +2665,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
         plan_tier,
         width,
         height,
-        request.image_count().max(1),
+        request.execution_batch(),
         0,
         overlay_bytes,
         &request.mode,

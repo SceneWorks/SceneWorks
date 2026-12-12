@@ -698,7 +698,7 @@ pub(super) async fn generate_candle_bernini_image_stream(
         tier_key,
         request.width,
         request.height,
-        request.count.max(1),
+        request.execution_batch(),
         reference_count,
         adapter_resident_bytes,
         shared_admission_mode,

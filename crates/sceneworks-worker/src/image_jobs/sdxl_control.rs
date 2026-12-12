@@ -702,7 +702,7 @@ pub(super) async fn generate_sdxl_control_stream(
         cell_tier,
         request.width,
         request.height,
-        request.count.max(1),
+        request.execution_batch(),
         1,
         overlay_bytes,
         &request.mode,
