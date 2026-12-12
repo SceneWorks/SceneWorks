@@ -548,15 +548,15 @@ It retains the exact worker from source `6435067bd5c57aab4e7f0e8722bd53ea6c39ba9
 the original Docker build checked its sm_80/sm_90/sm_120 cubins and sm_120 PTX
 before producing the staged image.
 
-The current `0.11.1` base was built by
-[Actions run 42498547124](https://github.com/SceneWorks/SceneWorks/actions/runs/42498547124)
-from source `703d8d884056de9752a2d415d408cc5209483ce9`, after the version bump.
+The current `0.11.2` base was built by
+[Actions run 49009239173](https://github.com/SceneWorks/SceneWorks/actions/runs/49009239173)
+from source `716cc32ca36240acdba91a25db6d3189ff3d5f39`, after the version bump.
 Its full source tag is
-`ghcr.io/sceneworks/sceneworks-runpod:candle-prebuilt-703d8d884056de9752a2d415d408cc5209483ce9`.
+`ghcr.io/sceneworks/sceneworks-runpod:candle-prebuilt-716cc32ca36240acdba91a25db6d3189ff3d5f39`.
 The Dockerfile pins its `linux/amd64` image manifest
-`sha256:36e0a3fc5bf6a25eb4eaead33e3d07cfb3c10c1db969ecf5955be9737d664d44`
+`sha256:9ed228be2079a6ca7ffa528093bf846986637929e62a3ccebe029db8374fbcaf`
 within OCI index
-`sha256:70a68a018893e8d91ef1c45a61921ef97f49af19e9e68ef863b8fc456aea69ff`.
+`sha256:09c9a28981a6f30f22303ff9d68f6a27ceac3ad80ad06d49d6ab8b59efc6346c`.
 The build passed the same sm_80/sm_90/sm_120 cubin and sm_120 PTX checks. The
 source guard includes version metadata, so a version bump also requires a fresh
 worker when it changes those inputs. Moving a human-readable registry tag cannot
