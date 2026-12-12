@@ -7136,6 +7136,7 @@ fn a_grown_resident_price_is_an_adapter_charged_anchor_derived_estimate() {
             0,
             0,
             None,
+            None,
         )
     };
     let headroom = (crate::vram_gate::HEADROOM_GB * BYTES_PER_GIB).ceil() as u64;
