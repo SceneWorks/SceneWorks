@@ -218,11 +218,11 @@ fn flux3_image_request(
         "advanced": {"quantTier": tier, "steps": steps, "guidanceScale": guidance},
         "modelManifestEntry": entry,
     });
-    sceneworks_core::image_request::ImageRequest::from_payload(
-        payload
-            .as_object()
-            .expect("footprint payload is a JSON object"),
-    )
+    let payload = payload
+        .as_object()
+        .expect("footprint payload is a JSON object");
+    sceneworks_core::image_request::ImageRequest::from_resolved(payload, payload)
+        .expect("footprint options bind")
 }
 
 fn flux3_generation_request(model: &str) -> GenerationRequest {

@@ -86,16 +86,14 @@ fn render_pid(spec: &LoadSpec, w: u32, h: u32, steps: u32, prompt: &str) -> Imag
 /// Build the `ImageRequest` a `pidTarget` job carries, so the tier resolution below runs the REAL parse
 /// (`advanced.pidTarget` → `PidOutputTier`) and not a hand-rolled copy.
 fn request_with_tier(tier: &str) -> ImageRequest {
-    ImageRequest::from_payload(
-        json!({
-            "model": "z_image_turbo",
-            "width": 1024,
-            "height": 1024,
-            "advanced": { "usePid": true, "pidTarget": tier },
-        })
-        .as_object()
-        .unwrap(),
-    )
+    let payload = json!({
+        "model": "z_image_turbo",
+        "width": 1024,
+        "height": 1024,
+        "advanced": { "usePid": true, "pidTarget": tier },
+    });
+    let payload = payload.as_object().unwrap();
+    ImageRequest::from_resolved(payload, payload).expect("smoke options bind")
 }
 
 #[test]

@@ -148,7 +148,8 @@ fn flux2_klein_9b_q4_mlx_gpu_smoke() {
             "advanced": advanced,
             "modelManifestEntry": manifest,
         });
-        ImageRequest::from_payload(payload.as_object().unwrap())
+        let payload = payload.as_object().unwrap();
+        ImageRequest::from_resolved(payload, payload).expect("smoke options bind")
     };
     let default_job = request_for(json!({}));
     let q4_job = request_for(json!({ "mlxQuantize": 4, "mlxQuantizeExplicit": true }));

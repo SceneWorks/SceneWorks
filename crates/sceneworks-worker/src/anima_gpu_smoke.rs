@@ -276,7 +276,8 @@ fn anima_worker_lane_gpu_smoke() {
         // A minimal job payload — resolve_weights_dir keys off `model` (+ absent modelPath), the exact
         // shape the router hands `generate_candle_stream`. No `mlxQuantize`: the web UI never sends it.
         let payload = json!({ "model": id, "prompt": prompt, "width": 1024, "height": 1024 });
-        let request = ImageRequest::from_payload(payload.as_object().unwrap());
+        let payload = payload.as_object().unwrap();
+        let request = ImageRequest::from_resolved(payload, payload).expect("smoke options bind");
 
         // THE worker resolver (my sc-10676 change): off-Mac Anima → the dense `split_files/` tree, never
         // a converted tier (there is none off-Mac). This is the seam the engine-only smoke skips.
