@@ -36400,6 +36400,80 @@
       }
     },
     {
+      "id": "regime:wan_2_2_i2v_14b:candle:bf16:base:base:resident:sc-22736-wan2-2-i2v-a14b-candle-dense-v1:imc-5a3aa8d2c29f2fca611f",
+      "modelQuantId": "wan_2_2_i2v_14b:candle:bf16",
+      "modelId": "wan_2_2_i2v_14b",
+      "modelFamily": "wan-video",
+      "route": "wan2_2_i2v_14b",
+      "provider": "wan2_2_i2v_14b",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident_and_optimized",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "mode": "image_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/wan-2-2-i2v-14b-bf16-candle-resident-evidence.json",
+        "sha256": "d98acc52ef987fa23375275ce8bbae0888ba2fdef4282d707f77b2da1f0ef357",
+        "recordId": "imc-5a3aa8d2c29f2fca611f",
+        "calibrationFingerprint": "sc-22736-wan2-2-i2v-a14b-candle-dense-v1",
+        "loaderClosureDigest": "11967a7080e7cbc879fd541c589220e9a270b42b409f229c2f56be66816f7ee0"
+      },
+      "geometry": {
+        "width": 1280,
+        "height": 720,
+        "frames": 77,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 91292172288,
+        "denoise": 91929706496,
+        "decode": 83406880768
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 91292172288,
+        "denoise": 91929706496,
+        "decode": 83406880768
+      },
+      "overallAllocatorEnvelopeBytes": 91929706496,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 25022200000,
+        "transformer": 46469800000,
+        "decoder": 508000000
+      },
+      "modeComponentBytes": {
+        "extend_clip": 254000000,
+        "video_bridge": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 40,
+        "headDim": 128,
+        "transformerBlocks": 40,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:z_image:candle:bf16:base:base:optimized:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-bad14900af1145f8fa22",
       "modelQuantId": "z_image:candle:bf16",
       "modelId": "z_image",
