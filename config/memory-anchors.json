@@ -11973,6 +11973,78 @@
       }
     },
     {
+      "id": "scail2_14b:mlx:q4:base:base:scail2-14b-q4-mlx-resident-eager-v1:imc-ae96098a0ffdf5bde8fc",
+      "modelQuantId": "scail2_14b:mlx:q4",
+      "modelId": "scail2_14b",
+      "modelFamily": "scail2",
+      "route": "scail2_14b",
+      "provider": "scail2_14b",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident_and_optimized",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "mode": "animation",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/scail2-14b-q4-mlx-evidence.json",
+        "sha256": "d9a2aae3315711898c9920498334e3d17a59bd467b2514b3fde0c2c47bbfda9f",
+        "recordId": "imc-ae96098a0ffdf5bde8fc",
+        "calibrationFingerprint": "scail2-14b-q4-mlx-resident-eager-v1",
+        "loaderClosureDigest": "b453459259bc50acc72b063952b5234582519af3b1ab9ccc63b4cb96a2b72255"
+      },
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "frames": 77,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 24403887688,
+        "denoise": 24435885640,
+        "decode": 79838004820
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 45572251896,
+        "denoise": 24435885640,
+        "decode": 79838004820
+      },
+      "overallAllocatorEnvelopeBytes": 101006369028,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 7045527992,
+        "transformer": 16439565314,
+        "decoder": 508000000
+      },
+      "modeComponentBytes": {
+        "replace_person": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 40,
+        "headDim": 128,
+        "transformerBlocks": 40,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "sd3_5_large:candle:bf16:base:base:sd35-large-candle-resident-staged-v1:imc-0731a51cc804757615ba",
       "modelQuantId": "sd3_5_large:candle:bf16",
       "modelId": "sd3_5_large",
@@ -18867,17 +18939,6 @@
       "evidence": null
     },
     {
-      "id": "analytic:scail2_14b:mlx:q4",
-      "modelId": "scail2_14b",
-      "modelFamily": "scail2",
-      "route": "scail2_14b",
-      "backend": "mlx",
-      "tier": "q4",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
       "id": "analytic:scail2_14b:mlx:q8",
       "modelId": "scail2_14b",
       "modelFamily": "scail2",
@@ -19517,38 +19578,6 @@
         "sha256": "18f614a65cc897ef99af3771872f827452033292828804a12ad57443869eb35d",
         "recordId": "exc-894dddc3cb0dc5215472",
         "calibrationFingerprint": "scail2-14b-bf16-mlx-resident-eager-v1",
-        "loaderClosureDigest": "973a84206d5fc49295161f9c6cfc8ae19d90ad9294bb8e65476649251bc8f1cb"
-      }
-    },
-    {
-      "id": "exceeded:scail2_14b:mlx:q4:base:base:scail2-14b-q4-mlx-resident-eager-v1:exc-48fbd21b5f3a0b3a8121",
-      "modelId": "scail2_14b",
-      "modelFamily": "scail2",
-      "route": "scail2_14b",
-      "provider": "scail2_14b",
-      "backend": "mlx",
-      "tier": "q4",
-      "transformerVariant": null,
-      "decoder": null,
-      "mode": "animation",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "geometry": {
-        "width": 832,
-        "height": 480,
-        "frames": 77,
-        "fps": null
-      },
-      "observedFootprintBytes": 95299408488,
-      "ceilingBytes": 94822600832,
-      "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_95299408488",
-      "source": {
-        "path": "docs/calibration/sc-22738/scail2-14b-q4-mlx-exceeded-evidence.json",
-        "sha256": "55ca81ed9c41f7d8785173f2ce59d7d5b122ddeb5a2e061d518ac0686f0cbfe3",
-        "recordId": "exc-48fbd21b5f3a0b3a8121",
-        "calibrationFingerprint": "scail2-14b-q4-mlx-resident-eager-v1",
         "loaderClosureDigest": "973a84206d5fc49295161f9c6cfc8ae19d90ad9294bb8e65476649251bc8f1cb"
       }
     },
