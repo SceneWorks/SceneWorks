@@ -1419,6 +1419,8 @@ fn portable_owner_module(file: &str) -> bool {
             | "crates/sceneworks-options/src/image_limits.rs"
             | "crates/sceneworks-options/src/image_request.rs"
             | "crates/sceneworks-options/src/image_request/flux3.rs"
+            // Checks authored dimensions, references and sampler settings before typed execution.
+            | "crates/sceneworks-options/src/image_request/ideogram46.rs"
             | "crates/sceneworks-options/src/image_sampling_controls.rs"
             | "crates/sceneworks-options/src/limits.rs"
             | "crates/sceneworks-options/src/chained_denoise_passes.rs"

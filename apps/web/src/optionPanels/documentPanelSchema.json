@@ -457,6 +457,9 @@
       "appliesWhen": {
         "any": [
           {
+            "family": "ideogram-4-6-dev"
+          },
+          {
             "modelField": "ui.promptEnhance"
           },
           {
@@ -478,6 +481,9 @@
       },
       "appliesWhen": {
         "any": [
+          {
+            "family": "ideogram-4-6-dev"
+          },
           {
             "modelField": "ui.promptEnhance"
           },
@@ -506,6 +512,9 @@
       },
       "appliesWhen": {
         "any": [
+          {
+            "family": "ideogram-4-6-dev"
+          },
           {
             "modelField": "ui.promptEnhance"
           },

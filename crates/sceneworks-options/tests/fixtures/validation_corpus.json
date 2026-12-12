@@ -15163,7 +15163,7 @@
         "refusal": {
           "code": "invalid_generation_option",
           "field": "advanced.enhancePrompt",
-          "detail": "advanced.enhancePrompt is supported only by FLUX.2-dev and FLUX 3 Image Klein; FLUX.2-Klein and other models reject it",
+          "detail": "advanced.enhancePrompt is supported only by FLUX.2-dev, FLUX 3 Image Klein and Ideogram 4.6 Dev; FLUX.2-Klein and other models reject it",
           "context": {
             "kind": "image",
             "model": "flux_dev",
