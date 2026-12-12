@@ -147,7 +147,7 @@ How the model applies **Guidance**. **CFG (standard)** is ordinary classifier-fr
 
 Optional TeaCache / First-Block Cache acceleration for supported multi-step diffusion transformers. Off by default; skips transformer block evaluations on low-change denoising steps for faster renders with slight output differences.
 
-- **Models:** 5 of 51: FLUX.2 [dev], Ideogram 4, Qwen Image 2.1, Stable Diffusion 3.5 Large, Stable Diffusion 3.5 Medium.
+- **Models:** 5 of 52: FLUX.2 [dev], Ideogram 4, Qwen Image 2.1, Stable Diffusion 3.5 Large, Stable Diffusion 3.5 Medium.
 - **Setting key:** `advanced.stepCache`
 
 ### Low-res start
