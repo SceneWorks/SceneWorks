@@ -292,6 +292,13 @@ impl BackendAdapterHooks for MlxAdapterHooks<'_> {
                 )
                 .map_err(|error| format!("prepare the {route_id} load spec: {error}"))
             }
+            "scail2_14b" => {
+                // `mlx-gen-scail2` reads its tier from the already-packed snapshot directory and
+                // refuses/withholds its production memory receipt whenever `spec.quantize` is set
+                // (unlike `candle-gen-scail2`, which requires `spec.quantize == packed_quant`).
+                spec.quantize = None;
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
