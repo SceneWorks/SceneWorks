@@ -5858,7 +5858,7 @@ fn ltx25_optimized_video_anchor_scales_denoiser_workspace_via_established_estima
     );
 }
 
-/// Codex PR #3665 P1 regression: an untiled `resident_and_optimized` anchor (`decodeTiled: false`)
+/// Codex PR #3665 P1 regression: an untiled packaged anchor (`decodeTiled: false`)
 /// must scale its untiled decoder activation workspace with request area × batch (matching
 /// `derive_phase_peaks`'s untiled activation-residue scaling) rather than holding the decoder
 /// workspace constant as if decoding were tiled.
@@ -5869,7 +5869,8 @@ fn untiled_packaged_anchor_scales_decoder_activation_workspace_at_larger_geometr
     let pair = packaged.anchors_for_model_quant(&key);
     let anchor = pair
         .optimized
-        .expect("packaged realvisxl:candle:bf16 resident_and_optimized anchor");
+        .or(pair.resident)
+        .expect("packaged realvisxl:candle:bf16 untiled anchor");
     assert!(
         !anchor.measured_regime.decode_tiled,
         "realvisxl:candle:bf16 must remain untiled for this regression test"
@@ -5936,33 +5937,42 @@ fn untiled_packaged_anchor_scales_decoder_activation_workspace_at_larger_geometr
 }
 
 /// Codex PR #3678 P1 regression: `wan_2_2_i2v_14b:candle:bf16` must keep its unoptimized resident
-/// capture (~91.93 GB) as `Resident` and its staged capture (~48.68 GB) as `Optimized`, so
-/// `resolve_video_minimum_from_store` at exact anchor geometry (1280x720x77) returns the staged
-/// minimum rather than overstating the minimum by ~43 GB.
+/// capture (~91.93 GB) as `Resident` and its staged-only capture (~48.68 GB) as `Interim` (because
+/// `candle-cuda.json` also declares equivalent `bounded_decode`, `bounded_attention`, and
+/// `block_residency` features), while `resolve_video_minimum_from_store` at exact anchor geometry
+/// (1280x720x77) selects the tighter staged interim capture rather than overstating the minimum by
+/// ~43 GB.
 #[test]
-fn wan_2_2_i2v_14b_bf16_candle_exact_geometry_minimum_uses_staged_optimized_anchor() {
+fn wan_2_2_i2v_14b_bf16_candle_exact_geometry_minimum_uses_staged_interim_anchor() {
     let packaged = store();
     let key = ModelQuantKey::video("wan_2_2_i2v_14b", AnchorBackend::Candle, "bf16", None, None);
     let pair = packaged.anchors_for_model_quant(&key);
-    let optimized = pair
-        .optimized
-        .expect("wan_2_2_i2v_14b:candle:bf16 optimized (staged) anchor");
+    assert!(
+        pair.optimized.is_none(),
+        "staging-only wan_2_2_i2v_14b:candle:bf16 capture must remain interim until deeper rungs are measured"
+    );
+    let staged = pair
+        .interim_source
+        .expect("wan_2_2_i2v_14b:candle:bf16 staged interim anchor");
     let resident = pair
         .resident
         .expect("wan_2_2_i2v_14b:candle:bf16 resident anchor");
 
-    assert_eq!(optimized.anchor_role, Some(AnchorRole::Optimized));
-    assert!(optimized.measured_regime.staged);
+    assert_eq!(staged.anchor_role, Some(AnchorRole::Interim));
+    assert!(staged.measured_regime.staged);
+    assert!(!staged.measured_regime.decode_tiled);
+    assert!(!staged.measured_regime.attention_chunked);
+    assert!(!staged.measured_regime.transformer_windowed);
     assert_eq!(resident.anchor_role, Some(AnchorRole::Resident));
     assert!(!resident.measured_regime.staged);
     assert_ne!(
-        optimized.id, resident.id,
-        "staged optimized and unoptimized resident anchors must stay distinct"
+        staged.id, resident.id,
+        "staged interim and unoptimized resident anchors must stay distinct"
     );
     assert!(
-        optimized.phase_active_peak_bytes.denoise < resident.phase_active_peak_bytes.denoise,
-        "staged optimized denoise ({}) must be below resident denoise ({})",
-        optimized.phase_active_peak_bytes.denoise,
+        staged.phase_active_peak_bytes.denoise < resident.phase_active_peak_bytes.denoise,
+        "staged denoise ({}) must be below resident denoise ({})",
+        staged.phase_active_peak_bytes.denoise,
         resident.phase_active_peak_bytes.denoise,
     );
 
@@ -5984,7 +5994,12 @@ fn wan_2_2_i2v_14b_bf16_candle_exact_geometry_minimum_uses_staged_optimized_anch
     .expect("resolve_video_minimum_from_store for wan_2_2_i2v_14b:candle:bf16 at 1280x720x77");
 
     let max_phase = |p: AnchorPhaseBytes| p.conditioning.max(p.denoise).max(p.decode);
-    let expected_staged_peak = max_phase(optimized.phase_active_peak_bytes);
+    let expected_staged_peak = max_phase(staged.phase_active_peak_bytes);
+    assert_eq!(
+        resolved.basis,
+        crate::admission::EvidenceBasis::AnchorDerived,
+        "staged-only interim anchor must report AnchorDerived until fully optimized anchor lands"
+    );
     assert_eq!(
         resolved.minimum_bytes,
         expected_staged_peak,
@@ -5995,6 +6010,75 @@ fn wan_2_2_i2v_14b_bf16_candle_exact_geometry_minimum_uses_staged_optimized_anch
         resolved.minimum_bytes < 55_000_000_000,
         "exact-geometry minimum ({}) must stay near the ~48.68 GB staged peak, not ~91.93 GB resident",
         resolved.minimum_bytes,
+    );
+}
+
+/// Codex PR #3678 P1 (#2) regression: `krea_2_raw:candle:bf16` supports `staged_residency`,
+/// `bounded_decode`, `bounded_attention`, and `block_residency` (`candle-cuda.json`), so its
+/// staging-only base capture (~33.78 GB) must stay `Interim` (never promoted to `Optimized`), and
+/// `compute_image_cell_minimum` must unlock D5 deeper-rung savings (`BoundedTransformerResidency`)
+/// below the staged-only peak.
+#[test]
+fn krea_2_raw_bf16_candle_staged_only_anchor_stays_interim_and_unlocks_d5_savings() {
+    let packaged = store();
+    let key = ModelQuantKey::image("krea_2_raw", AnchorBackend::Candle, "bf16");
+    let pair = packaged.anchors_for_model_quant(&key);
+    assert!(
+        pair.optimized.is_none(),
+        "staging-only krea_2_raw:candle:bf16 capture must not be promoted to Optimized"
+    );
+    let staged = pair
+        .interim_source
+        .expect("krea_2_raw:candle:bf16 staged interim anchor");
+    let resident = pair
+        .resident
+        .expect("krea_2_raw:candle:bf16 resident anchor");
+    assert_eq!(staged.anchor_role, Some(AnchorRole::Interim));
+    assert_eq!(resident.anchor_role, Some(AnchorRole::Resident));
+    let impl_measures = staged
+        .implemented_measures
+        .expect("krea_2_raw:candle:bf16 implementedMeasures");
+    assert!(impl_measures.staged);
+    assert!(impl_measures.decode_tiled);
+    assert!(impl_measures.attention_chunked);
+    assert!(impl_measures.transformer_windowed);
+
+    let min_res = crate::admission::compute_image_cell_minimum(
+        &crate::admission::ImageCellMinimumRequest {
+            model_id: "krea_2_raw",
+            imported_family: None,
+            imported_weight_bytes: None,
+            imported_transformer_only: false,
+            backend: "candle",
+            tier: "bf16",
+            width: 1024,
+            height: 1024,
+            batch: 1,
+            reference_count: 0,
+            overlay_bytes: 0,
+            mode: "text_to_image",
+            exact_replay_pinned: false,
+            unpriced_overlay: false,
+        },
+        packaged,
+    );
+    let computed = min_res
+        .resolved()
+        .expect("krea_2_raw:candle:bf16 D5 interim minimum must resolve");
+    assert_eq!(
+        computed.basis,
+        crate::admission::EvidenceBasis::AnchorDerived
+    );
+    assert_eq!(
+        computed.optimized_strategy,
+        gen_core::MemoryStrategy::BoundedTransformerResidency,
+        "D5 derivation must target the full supported optimization ladder, not staged-only"
+    );
+    let staged_peak = staged.measured_peak_bytes();
+    assert!(
+        computed.minimum_bytes < staged_peak,
+        "D5 minimum ({}) must sit strictly below the staged-only peak ({staged_peak})",
+        computed.minimum_bytes
     );
 }
 

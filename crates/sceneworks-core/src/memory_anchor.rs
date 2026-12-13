@@ -6969,39 +6969,56 @@ impl<'a> ModelQuantAnchors<'a> {
             };
         }
 
-        if let Some(base) = self.resident.or(self.interim_source) {
-            if base.underived_reason.is_none() {
-                let derived = if base.geometry.frames == 1 {
-                    base.resolved_component_bytes().and_then(|components| {
-                        let facts = base.resolved_architecture_facts().unwrap_or_default();
-                        let req = OptimizedImageScaleRequest::new(
-                            base.geometry.width,
-                            base.geometry.height,
-                        );
-                        base.derive_d5_interim_image_minimum(&req, components, facts)
-                    })
-                } else {
-                    base.derive_d5_interim_video_minimum(
-                        base.geometry.width,
-                        base.geometry.height,
-                        base.geometry.frames,
-                        None,
-                        0,
-                    )
+        let mut best_d5: Option<(&MemoryAnchor, u64)> = None;
+        for candidate in [self.interim_source, self.resident].into_iter().flatten() {
+            if candidate.underived_reason.is_some() {
+                continue;
+            }
+            let derived = if candidate.geometry.frames == 1 {
+                candidate.resolved_component_bytes().and_then(|components| {
+                    let facts = candidate.resolved_architecture_facts().unwrap_or_default();
+                    let req = OptimizedImageScaleRequest::new(
+                        candidate.geometry.width,
+                        candidate.geometry.height,
+                    );
+                    candidate.derive_d5_interim_image_minimum(&req, components, facts)
+                })
+            } else {
+                candidate.derive_d5_interim_video_minimum(
+                    candidate.geometry.width,
+                    candidate.geometry.height,
+                    candidate.geometry.frames,
+                    None,
+                    0,
+                )
+            };
+            if let Some(phases) = derived {
+                let mut candidate_min = phases.peak_bytes().min(candidate.measured_peak_bytes());
+                if let Some(res) = self.resident {
+                    if res.geometry == candidate.geometry {
+                        candidate_min = candidate_min.min(res.measured_peak_bytes());
+                    }
+                }
+                let replace = match best_d5 {
+                    None => true,
+                    Some((_, current_min)) => candidate_min < current_min,
                 };
-                if let Some(phases) = derived {
-                    return CellMinimumSummary {
-                        minimum_bytes: Some(phases.peak_bytes().min(base.measured_peak_bytes())),
-                        basis: CellMinimumBasis::AnchorDerived,
-                        source_anchor_id: Some(base.id.clone()),
-                        resident_anchor_id,
-                        resident_peak_bytes,
-                        optimized_anchor_id,
-                        optimized_peak_bytes,
-                        resident_derived_optimized_bytes: None,
-                    };
+                if replace {
+                    best_d5 = Some((candidate, candidate_min));
                 }
             }
+        }
+        if let Some((base, minimum_bytes)) = best_d5 {
+            return CellMinimumSummary {
+                minimum_bytes: Some(minimum_bytes),
+                basis: CellMinimumBasis::AnchorDerived,
+                source_anchor_id: Some(base.id.clone()),
+                resident_anchor_id,
+                resident_peak_bytes,
+                optimized_anchor_id,
+                optimized_peak_bytes,
+                resident_derived_optimized_bytes: None,
+            };
         }
 
         CellMinimumSummary {

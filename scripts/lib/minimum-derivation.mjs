@@ -556,36 +556,54 @@ export function computeModelQuantMinimum(pair) {
     };
   }
 
-  const base = pair.resident ?? pair.interimSource;
-  if (base && !base.underivedReason) {
+  let bestD5 = null;
+  for (const candidate of [pair.interimSource, pair.resident]) {
+    if (!candidate || candidate.underivedReason) continue;
     const derived =
-      base.geometry.frames === 1
-        ? deriveD5InterimImageMinimum(base, base.geometry.width, base.geometry.height)
+      candidate.geometry.frames === 1
+        ? deriveD5InterimImageMinimum(candidate, candidate.geometry.width, candidate.geometry.height)
         : deriveD5InterimVideoMinimum(
-            base,
-            base.geometry.width,
-            base.geometry.height,
-            base.geometry.frames,
+            candidate,
+            candidate.geometry.width,
+            candidate.geometry.height,
+            candidate.geometry.frames,
           );
-    if (derived) {
-      return {
-        modelQuantId: pair.modelQuantId,
-        modelId: pair.modelId,
-        backend: pair.backend,
-        tier: pair.tier,
-        transformerVariant: pair.transformerVariant,
-        decoder: pair.decoder,
-        residentAnchorId,
-        residentPeakBytes,
-        optimizedAnchorId,
-        optimizedPeakBytes,
-        minimumBytes: Math.max(derived.conditioning, derived.denoise, derived.decode),
-        minimumBasis: "anchor_derived",
-        minimumSource: `config/memory-anchors.json#${base.id}`,
-        residentDerivedOptimizedBytes: null,
-        residentDerivedGapBytes: null,
-      };
+    if (!derived) continue;
+    let candidateMin = Math.min(
+      Math.max(derived.conditioning, derived.denoise, derived.decode),
+      measuredPeakBytes(candidate),
+    );
+    if (
+      pair.resident != null &&
+      pair.resident.geometry?.width === candidate.geometry?.width &&
+      pair.resident.geometry?.height === candidate.geometry?.height &&
+      pair.resident.geometry?.frames === candidate.geometry?.frames &&
+      pair.resident.geometry?.fps === candidate.geometry?.fps
+    ) {
+      candidateMin = Math.min(candidateMin, residentPeakBytes);
     }
+    if (bestD5 == null || candidateMin < bestD5.minimumBytes) {
+      bestD5 = { base: candidate, minimumBytes: candidateMin };
+    }
+  }
+  if (bestD5) {
+    return {
+      modelQuantId: pair.modelQuantId,
+      modelId: pair.modelId,
+      backend: pair.backend,
+      tier: pair.tier,
+      transformerVariant: pair.transformerVariant,
+      decoder: pair.decoder,
+      residentAnchorId,
+      residentPeakBytes,
+      optimizedAnchorId,
+      optimizedPeakBytes,
+      minimumBytes: bestD5.minimumBytes,
+      minimumBasis: "anchor_derived",
+      minimumSource: `config/memory-anchors.json#${bestD5.base.id}`,
+      residentDerivedOptimizedBytes: null,
+      residentDerivedGapBytes: null,
+    };
   }
 
   return {

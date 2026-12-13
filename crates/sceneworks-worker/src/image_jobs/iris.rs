@@ -1668,13 +1668,12 @@ mod tests {
     // ---------------------------------------------------------------------------------------
 
     /// A budget that admits a weightless 1024² image but not a 2048² one: on MLX the generic estimate
-    /// scales its activation term with output megapixels; on Candle, `SW-F398` measured the staged
-    /// 1024² peak at 9.23 GB (so a 16 GB card / 14 GiB effective VRAM admits 1024² while still
-    /// refusing 2048² before load, matching `a_16_gb_card_runs_1024_staged_and_refuses_what_does_not_fit`).
+    /// scales its activation term with output megapixels; on Candle the gate adds
+    /// `candle.imageActivationGbPerMegapixel × (MP − 1)` (2048²: +18 GB on the 24 GB floor).
     #[cfg(target_os = "macos")]
     const AREA_ADMISSION_CAP_GB: &str = "40";
     #[cfg(not(target_os = "macos"))]
-    const AREA_ADMISSION_CAP_GB: &str = "16";
+    const AREA_ADMISSION_CAP_GB: &str = "28";
 
     /// The limits allow 2048² but every floor was declared at 1024²: a 4 MP request is admitted
     /// against its area — refused BEFORE load on a budget that fits 1024² — never admitted on the

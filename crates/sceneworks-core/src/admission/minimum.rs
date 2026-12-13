@@ -624,50 +624,70 @@ pub fn compute_image_cell_minimum(
         });
     }
 
-    // 2. D5 interim minimum: derive optimized composition from a derivable resident/staged
-    //    anchor using its recorded component bytes and architecture facts (zero file reads).
-    if let Some(base) = anchors.resident.or(anchors.interim_source) {
+    // 2. D5 interim minimum: derive optimized composition from any derivable resident or interim
+    //    anchor using its recorded component bytes and architecture facts (zero file reads). When
+    //    both a resident and a partly optimized (e.g. staged-only) interim anchor exist, prefer
+    //    the tighter derived peak so a staged capture's measured phase separation is not masked by
+    //    resident progressive-materialization residue.
+    let mut best_d5: Option<(
+        &crate::memory_anchor::MemoryAnchor,
+        crate::memory_anchor::AnchorDerivedPhases,
+        crate::memory_anchor::ComponentBytes,
+        crate::memory_anchor::ArchitectureFacts,
+    )> = None;
+    for candidate in [anchors.interim_source, anchors.resident]
+        .into_iter()
+        .flatten()
+    {
         if let (Some(components), Some(facts)) = (
-            base.resolved_component_bytes(),
-            base.resolved_architecture_facts(),
+            candidate.resolved_component_bytes(),
+            candidate.resolved_architecture_facts(),
         ) {
             if let Some(derived) =
-                base.derive_d5_interim_image_minimum(&scale_req, components, facts)
+                candidate.derive_d5_interim_image_minimum(&scale_req, components, facts)
             {
-                let regime = base.optimized_request_regime();
-                let (optimized_strategy, optimized_parameters) =
-                    optimized_composition_from_regime(regime);
-                let mut phases = derived;
-                if imported_from_family {
-                    if let Some(import_bytes) = request.imported_weight_bytes {
-                        phases = adjust_phases_by_import_weight_delta(
-                            phases,
-                            import_bytes,
-                            components,
-                            request.imported_transformer_only,
-                            regime,
-                            facts,
-                        );
-                    }
+                let replace = match &best_d5 {
+                    None => true,
+                    Some((_, current, _, _)) => derived.peak_bytes() < current.peak_bytes(),
+                };
+                if replace {
+                    best_d5 = Some((candidate, derived, components, facts));
                 }
-                let minimum_bytes = phases.peak_bytes();
-                return MinimumResolution::Resolved(ComputedMinimum {
-                    job_kind: MinimumJobKind::Image,
-                    model_id: request.model_id.to_owned(),
-                    tier: request.tier.to_owned(),
-                    backend: backend_key.to_owned(),
-                    domain,
-                    minimum_bytes,
-                    basis: EvidenceBasis::AnchorDerived,
-                    source_anchor_id: Some(base.id.clone()),
-                    reserve_rule: MinimumReserveRule::BackendDefault,
-                    exact_replay_pinned: request.exact_replay_pinned,
-                    unpriced_overlay: request.unpriced_overlay,
-                    optimized_strategy,
-                    optimized_parameters,
-                });
             }
         }
+    }
+    if let Some((base, derived, components, facts)) = best_d5 {
+        let regime = base.optimized_request_regime();
+        let (optimized_strategy, optimized_parameters) = optimized_composition_from_regime(regime);
+        let mut phases = derived;
+        if imported_from_family {
+            if let Some(import_bytes) = request.imported_weight_bytes {
+                phases = adjust_phases_by_import_weight_delta(
+                    phases,
+                    import_bytes,
+                    components,
+                    request.imported_transformer_only,
+                    regime,
+                    facts,
+                );
+            }
+        }
+        let minimum_bytes = phases.peak_bytes();
+        return MinimumResolution::Resolved(ComputedMinimum {
+            job_kind: MinimumJobKind::Image,
+            model_id: request.model_id.to_owned(),
+            tier: request.tier.to_owned(),
+            backend: backend_key.to_owned(),
+            domain,
+            minimum_bytes,
+            basis: EvidenceBasis::AnchorDerived,
+            source_anchor_id: Some(base.id.clone()),
+            reserve_rule: MinimumReserveRule::BackendDefault,
+            exact_replay_pinned: request.exact_replay_pinned,
+            unpriced_overlay: request.unpriced_overlay,
+            optimized_strategy,
+            optimized_parameters,
+        });
     }
 
     MinimumResolution::None {
@@ -889,28 +909,85 @@ pub fn resolve_video_minimum_from_store(
         });
     }
 
-    if let Some(base) = anchors.resident.or(anchors.interim_source) {
-        if base.underived_reason.is_none() {
-            if let Some(derived) = base.derive_d5_interim_video_minimum(
+    let mut best_d5: Option<(
+        &crate::memory_anchor::MemoryAnchor,
+        crate::memory_anchor::AnchorDerivedPhases,
+    )> = None;
+    for candidate in [anchors.interim_source, anchors.resident]
+        .into_iter()
+        .flatten()
+    {
+        if candidate.underived_reason.is_none() {
+            if let Some(derived) = candidate.derive_d5_interim_video_minimum(
                 query.width,
                 query.height,
                 query.frames,
                 Some(canonical_mode),
                 query.overlay_bytes,
             ) {
-                let source_component_total_bytes = base.resolved_component_bytes().map(|c| {
-                    c.conditioning
-                        .saturating_add(c.transformer)
-                        .saturating_add(c.decoder)
-                });
-                return Some(ResolvedVideoAnchorMinimum {
-                    minimum_bytes: derived.peak_bytes(),
-                    basis: EvidenceBasis::AnchorDerived,
-                    source_anchor_id: base.id.clone(),
-                    source_component_total_bytes,
-                });
+                let replace = match &best_d5 {
+                    None => true,
+                    Some((_, current)) => derived.peak_bytes() < current.peak_bytes(),
+                };
+                if replace {
+                    best_d5 = Some((candidate, derived));
+                }
             }
         }
+    }
+    if let Some((base, derived)) = best_d5 {
+        let source_component_total_bytes = base.resolved_component_bytes().map(|c| {
+            c.conditioning
+                .saturating_add(c.transformer)
+                .saturating_add(c.decoder)
+        });
+        return Some(ResolvedVideoAnchorMinimum {
+            minimum_bytes: derived.peak_bytes(),
+            basis: EvidenceBasis::AnchorDerived,
+            source_anchor_id: base.id.clone(),
+            source_component_total_bytes,
+        });
+    }
+
+    // 3. Measured non-LTX interim or resident video anchor (e.g. Wan 2.2 / SCAIL2 staged or
+    //    resident captures awaiting a deeper `:optimized` capture): scale via
+    //    `scale_optimized_video_peak` and prefer the tighter measured anchor (so a staged capture
+    //    takes precedence over an unoptimized resident capture), reporting `AnchorDerived`.
+    let mut best_scaled: Option<(
+        &crate::memory_anchor::MemoryAnchor,
+        crate::memory_anchor::AnchorDerivedPhases,
+    )> = None;
+    for candidate in [anchors.interim_source, anchors.resident]
+        .into_iter()
+        .flatten()
+    {
+        let facts = candidate.resolved_architecture_facts().unwrap_or_default();
+        let mut scale_req =
+            OptimizedVideoScaleRequest::new(query.width, query.height, query.frames);
+        scale_req.overlay_bytes = query.overlay_bytes;
+        scale_req.mode = Some(canonical_mode.to_owned());
+        if let Some(derived) = candidate.scale_optimized_video_peak(&scale_req, facts) {
+            let replace = match &best_scaled {
+                None => true,
+                Some((_, current)) => derived.peak_bytes() < current.peak_bytes(),
+            };
+            if replace {
+                best_scaled = Some((candidate, derived));
+            }
+        }
+    }
+    if let Some((base, derived)) = best_scaled {
+        let source_component_total_bytes = base.resolved_component_bytes().map(|c| {
+            c.conditioning
+                .saturating_add(c.transformer)
+                .saturating_add(c.decoder)
+        });
+        return Some(ResolvedVideoAnchorMinimum {
+            minimum_bytes: derived.peak_bytes(),
+            basis: EvidenceBasis::AnchorDerived,
+            source_anchor_id: base.id.clone(),
+            source_component_total_bytes,
+        });
     }
 
     None
@@ -2348,21 +2425,25 @@ impl MinimumProvider for LlmVlmMinimumProvider {
             if target.is_sensenova {
                 let sn_key = ModelQuantKey::image(&target.model_id, anchor_backend, &target.tier);
                 let sn_anchors = store.anchors_for_model_quant(&sn_key);
-                if let Some(opt) = sn_anchors.optimized {
-                    let facts = opt.resolved_architecture_facts().unwrap_or_default();
+                if let Some(anchor) = sn_anchors
+                    .optimized
+                    .or(sn_anchors.interim_source)
+                    .or(sn_anchors.resident)
+                {
+                    let facts = anchor.resolved_architecture_facts().unwrap_or_default();
                     let (width, height) = (
                         ctx.payload
                             .get("width")
                             .and_then(Value::as_u64)
                             .and_then(|v| u32::try_from(v).ok())
                             .filter(|&v| v > 0)
-                            .unwrap_or(opt.geometry.width),
+                            .unwrap_or(anchor.geometry.width),
                         ctx.payload
                             .get("height")
                             .and_then(Value::as_u64)
                             .and_then(|v| u32::try_from(v).ok())
                             .filter(|&v| v > 0)
-                            .unwrap_or(opt.geometry.height),
+                            .unwrap_or(anchor.geometry.height),
                     );
                     let mut scale_req = OptimizedImageScaleRequest::new(width, height);
                     scale_req.reference_count = target.image_count;
@@ -2371,7 +2452,22 @@ impl MinimumProvider for LlmVlmMinimumProvider {
                     } else {
                         "interleave".to_owned()
                     });
-                    if let Some(derived) = opt.scale_optimized_image_peak(&scale_req, facts) {
+                    let derived = if sn_anchors.optimized.is_some() {
+                        anchor.scale_optimized_image_peak(&scale_req, facts)
+                    } else {
+                        anchor
+                            .resolved_component_bytes()
+                            .zip(anchor.resolved_architecture_facts())
+                            .and_then(|(components, resolved_facts)| {
+                                anchor.derive_d5_interim_image_minimum(
+                                    &scale_req,
+                                    components,
+                                    resolved_facts,
+                                )
+                            })
+                            .or_else(|| anchor.scale_optimized_image_peak(&scale_req, facts))
+                    };
+                    if let Some(derived) = derived {
                         return Some(MinimumResolution::Resolved(ComputedMinimum {
                             job_kind: MinimumJobKind::LlmVlm,
                             model_id: target.model_id,
@@ -2380,7 +2476,7 @@ impl MinimumProvider for LlmVlmMinimumProvider {
                             domain,
                             minimum_bytes: derived.peak_bytes(),
                             basis: EvidenceBasis::AnchorDerived,
-                            source_anchor_id: Some(opt.id.clone()),
+                            source_anchor_id: Some(anchor.id.clone()),
                             reserve_rule: MinimumReserveRule::BackendDefault,
                             exact_replay_pinned,
                             unpriced_overlay: false,
@@ -6076,6 +6172,9 @@ mod tests {
         assert!(ltx25_candle_min.minimum_bytes > 0);
 
         // 3. Packaged scail2_14b Candle q4 (mode animate_character canonicalizes to animation).
+        //    Its staged capture (~33.18 GB) stays `interim` until deeper equivalent rungs are
+        //    measured, so minimum resolution selects the staged interim anchor (`AnchorDerived`)
+        //    rather than the ~85.53 GB unoptimized resident capture.
         let scail_payload = json_obj(json!({
             "model": "scail2_14b",
             "mode": "animate_character",
@@ -6094,7 +6193,12 @@ mod tests {
             .resolved()
             .expect("scail2_14b Candle q4 min")
             .clone();
-        assert_eq!(scail_min.basis, EvidenceBasis::Measured);
+        assert_eq!(scail_min.basis, EvidenceBasis::AnchorDerived);
+        assert!(
+            scail_min.minimum_bytes < 40 * BYTES_PER_GIB,
+            "scail2_14b Candle q4 must resolve from its staged interim capture (~33.18 GB), got {}",
+            scail_min.minimum_bytes
+        );
     }
 
     #[test]
