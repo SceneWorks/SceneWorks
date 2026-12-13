@@ -220,7 +220,7 @@ pub(super) async fn admit_candle_base(
         tier,
         request.width,
         request.height,
-        request.count.max(1),
+        request.execution_batch(),
         0,
         adapter_resident_bytes,
         &request.mode,

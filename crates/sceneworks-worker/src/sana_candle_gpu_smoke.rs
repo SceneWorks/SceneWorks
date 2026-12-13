@@ -98,7 +98,8 @@ fn sana_worker_lane_gpu_smoke() {
     // A minimal job payload — resolve_weights_dir keys off `model` (+ absent modelPath), the exact shape
     // the router hands `generate_candle_stream`. No `mlxQuantize`: the candle SANA base path is dense.
     let payload = json!({ "model": "sana_1600m", "prompt": prompt, "width": w, "height": h });
-    let request = ImageRequest::from_payload(payload.as_object().unwrap());
+    let payload = payload.as_object().unwrap();
+    let request = ImageRequest::from_resolved(payload, payload).expect("smoke options bind");
 
     // THE worker resolver (the sc-11780 change): off-Mac SANA → the whole diffusers snapshot ROOT, never
     // the MLX turnkey and never a tier subdir. This is the seam an engine-only smoke skips.
@@ -249,7 +250,8 @@ fn sana_sprint_worker_lane_gpu_smoke() {
     // the router hands `generate_candle_stream`. No `mlxQuantize`: the candle Sprint path is dense.
     let payload =
         json!({ "model": "sana_sprint_1600m", "prompt": prompt, "width": w, "height": h });
-    let request = ImageRequest::from_payload(payload.as_object().unwrap());
+    let payload = payload.as_object().unwrap();
+    let request = ImageRequest::from_resolved(payload, payload).expect("smoke options bind");
 
     // THE worker resolver (the sc-11781 change): off-Mac SANA-Sprint → the whole diffusers snapshot ROOT,
     // never the MLX turnkey and never a tier subdir.

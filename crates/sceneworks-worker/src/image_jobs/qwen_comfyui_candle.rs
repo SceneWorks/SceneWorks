@@ -407,7 +407,7 @@ pub(super) async fn generate_candle_qwen_comfyui_stream(
         "bf16",
         request.width,
         request.height,
-        request.count.max(1),
+        request.execution_batch(),
         0,
         overlay_bytes,
         &request.mode,

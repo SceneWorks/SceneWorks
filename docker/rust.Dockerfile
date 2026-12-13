@@ -12,7 +12,7 @@
 
 # Immutable CUDA worker base for the RunPod target. Its source inputs are
 # checked by scripts/check-runpod-prebuilt-inputs.mjs before publication.
-ARG RUNPOD_PREBUILT_CANDLE_IMAGE=ghcr.io/sceneworks/sceneworks-runpod@sha256:cab97ba4931374744f48ee41f6d1c9614b8310915bbcf1bb49c903775f408ee4
+ARG RUNPOD_PREBUILT_CANDLE_IMAGE=ghcr.io/sceneworks/sceneworks-runpod@sha256:9ed228be2079a6ca7ffa528093bf846986637929e62a3ccebe029db8374fbcaf
 
 # Production SPA bundle for the opt-in rust-api-embed target. The plain rust-api
 # target has no dependency on this stage, so it neither installs Node packages nor
@@ -476,8 +476,8 @@ CMD ["sceneworks-rust-worker"]
 # disjoint capabilities, so generation cannot leak onto the utility lane and
 # downloads/imports/exports cannot occupy the GPU lane.
 #
-# This digest is the 0.11.1 worker built from source 703d8d884056de9752a2d415d408cc5209483ce9
-# by build-runpod-candle-base.yml (Actions run 42498547124). It contains the CUDA/Candle
+# This digest is the 0.11.2 worker built from source 716cc32ca36240acdba91a25db6d3189ff3d5f39
+# by build-runpod-candle-base.yml (Actions run 49009239173). It contains the CUDA/Candle
 # worker and the validated CUDA 12.9.1 + cuDNN 9 + onnxruntime-gpu runtime. The
 # publication workflow rejects changes to its worker build inputs before this
 # stage is used; only the API/web and RunPod wrapper are rebuilt here. Refresh

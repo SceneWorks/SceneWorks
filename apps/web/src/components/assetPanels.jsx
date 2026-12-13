@@ -122,6 +122,90 @@ export function clampPan(view, stageWidth, stageHeight) {
   };
 }
 
+// One zoomable/pannable image. The view is owned by the caller, so the compare panes can
+// share a single one: a wheel or drag on either pane moves both. Remounting with the
+// element keeps the native wheel listener on the live node (sc-21905).
+//
+// `uniformFit` scales the image to fill its viewport whatever its pixel size. The shared
+// view is in viewport pixels, so without it an original and an edit of different
+// resolutions would fit at different sizes and the same view would show different places.
+const PreviewZoomViewport = React.forwardRef(function PreviewZoomViewport({ asset, view, setView, uniformFit = false }, ref) {
+  const nodeRef = React.useRef(null);
+  React.useImperativeHandle(ref, () => nodeRef.current, []);
+  const dragRef = React.useRef(null);
+  const [imageRatio, setImageRatio] = React.useState(null);
+
+  // Wheel-to-zoom anchored at the cursor. Native (non-passive) listener so we can
+  // preventDefault the page scroll; React's onWheel is passive in some browsers.
+  React.useEffect(() => {
+    const node = nodeRef.current;
+    const onWheel = (event) => {
+      event.preventDefault();
+      const rect = node.getBoundingClientRect();
+      const pointer = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      const factor = event.deltaY > 0 ? 1 / PREVIEW_ZOOM_STEP : PREVIEW_ZOOM_STEP;
+      setView((current) => clampPan(zoomView(current, pointer, factor), rect.width, rect.height));
+    };
+    node.addEventListener("wheel", onWheel, { passive: false });
+    return () => node.removeEventListener("wheel", onWheel);
+  }, [setView]);
+
+  const onPointerDown = (event) => {
+    if (view.scale <= PREVIEW_MIN_SCALE) {
+      return; // no pan at fit scale
+    }
+    dragRef.current = { startX: event.clientX, startY: event.clientY, originX: view.x, originY: view.y };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+
+  const onPointerMove = (event) => {
+    const drag = dragRef.current;
+    if (!drag) {
+      return;
+    }
+    const { width, height } = event.currentTarget.getBoundingClientRect();
+    const next = { scale: view.scale, x: drag.originX + (event.clientX - drag.startX), y: drag.originY + (event.clientY - drag.startY) };
+    setView(clampPan(next, width, height));
+  };
+
+  const endDrag = (event) => {
+    if (dragRef.current) {
+      dragRef.current = null;
+      event.currentTarget?.releasePointerCapture?.(event.pointerId);
+    }
+  };
+
+  // `load` does not bubble, so catch the <img>'s in the capture phase.
+  const onLoadCapture = (event) => {
+    const { naturalWidth, naturalHeight } = event.target;
+    setImageRatio(naturalWidth && naturalHeight ? naturalWidth / naturalHeight : null);
+  };
+
+  const fitted = uniformFit && imageRatio;
+  return (
+    <div
+      className={`preview-zoom-viewport${view.scale > PREVIEW_MIN_SCALE ? " zoomed" : ""}`}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      ref={nodeRef}
+    >
+      <div
+        className={`preview-zoom-inner${fitted ? " uniform-fit" : ""}`}
+        onLoadCapture={uniformFit ? onLoadCapture : undefined}
+        style={{
+          transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+          transformOrigin: "0 0",
+          ...(fitted ? { "--image-ratio": imageRatio } : {}),
+        }}
+      >
+        <AssetMedia asset={asset} />
+      </div>
+    </div>
+  );
+});
+
 // Permanently purge every discarded asset in a single Trashcan view. The caller
 // passes only the assets visible in that view, so per-character and per-filter
 // trashcans empty their own scope and nothing else. Confirms first through the
@@ -1212,24 +1296,21 @@ function FullscreenPreviewComponent({
   }, [asset.id]);
   const compareActive = canCompare && compareMode;
 
+  // The mounted zoom viewport, measured by the Zoom in/out buttons. In compare mode this is
+  // the original's pane; the two panes are the same size, so either one measures both.
   const viewportRef = React.useRef(null);
-  // Compare mode replaces the zoom viewport instead of merely hiding it. Keep the
-  // mounted node in state so the native wheel listener follows that replacement.
-  const [viewportNode, setViewportNode] = React.useState(null);
-  const setViewportRef = React.useCallback((node) => {
-    viewportRef.current = node;
-    setViewportNode(node);
-  }, []);
+  // One view for the whole preview: both compare panes render and drive it.
   const [view, setView] = React.useState(PREVIEW_FIT_VIEW);
-  const dragRef = React.useRef(null);
 
   const fitToView = React.useCallback(() => setView(PREVIEW_FIT_VIEW), []);
 
   // Reset to fit whenever the displayed image changes: prev/next navigation
-  // (asset.id) OR a variant toggle (variantMode / the variant's own id).
+  // (asset.id) OR a variant toggle (variantMode / the variant's own id). Entering or
+  // leaving compare resets too — pan offsets are in viewport pixels and the panes are
+  // a different size from the single view.
   React.useEffect(() => {
     fitToView();
-  }, [asset.id, variantMode, displayedAsset?.id, fitToView]);
+  }, [asset.id, variantMode, displayedAsset?.id, compareActive, fitToView]);
 
   const stageSize = React.useCallback(() => {
     const rect = viewportRef.current?.getBoundingClientRect?.();
@@ -1247,51 +1328,6 @@ function FullscreenPreviewComponent({
 
   const zoomIn = React.useCallback(() => zoomAtCenter(PREVIEW_ZOOM_STEP), [zoomAtCenter]);
   const zoomOut = React.useCallback(() => zoomAtCenter(1 / PREVIEW_ZOOM_STEP), [zoomAtCenter]);
-
-  // Wheel-to-zoom anchored at the cursor. Native (non-passive) listener so we can
-  // preventDefault the page scroll; React's onWheel is passive in some browsers.
-  React.useEffect(() => {
-    const node = viewportNode;
-    if (!node || isVideo || isTensor) {
-      return undefined;
-    }
-    const onWheel = (event) => {
-      event.preventDefault();
-      const rect = node.getBoundingClientRect();
-      const pointer = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-      const factor = event.deltaY > 0 ? 1 / PREVIEW_ZOOM_STEP : PREVIEW_ZOOM_STEP;
-      setView((current) => clampPan(zoomView(current, pointer, factor), rect.width, rect.height));
-    };
-    node.addEventListener("wheel", onWheel, { passive: false });
-    return () => node.removeEventListener("wheel", onWheel);
-  }, [isVideo, isTensor, displayedAsset?.id, viewportNode]);
-
-  const onPointerDown = (event) => {
-    if (view.scale <= PREVIEW_MIN_SCALE) {
-      return; // no pan at fit scale
-    }
-    dragRef.current = { startX: event.clientX, startY: event.clientY, originX: view.x, originY: view.y };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  };
-
-  const onPointerMove = (event) => {
-    const drag = dragRef.current;
-    if (!drag) {
-      return;
-    }
-    const { width, height } = stageSize();
-    const next = { scale: view.scale, x: drag.originX + (event.clientX - drag.startX), y: drag.originY + (event.clientY - drag.startY) };
-    setView(clampPan(next, width, height));
-  };
-
-  const endDrag = (event) => {
-    if (dragRef.current) {
-      dragRef.current = null;
-      event.currentTarget?.releasePointerCapture?.(event.pointerId);
-    }
-  };
-
-  const zoomed = view.scale > PREVIEW_MIN_SCALE;
 
   const goPrevious = previousItem ? () => showItem(previousItem, "previous") : null;
   const goNext = nextItem ? () => showItem(nextItem, "next") : null;
@@ -1514,33 +1550,18 @@ function FullscreenPreviewComponent({
           {compareActive ? (
             <div className="preview-compare" key="compare-viewport" role="group" aria-label="Original and edited image side by side">
               <figure className="preview-compare-pane">
-                <AssetMedia asset={sourceAsset} controls={false} />
+                <PreviewZoomViewport asset={sourceAsset} ref={viewportRef} setView={setView} uniformFit view={view} />
                 <figcaption>Original</figcaption>
               </figure>
               <figure className="preview-compare-pane">
-                <AssetMedia asset={asset} controls={false} />
+                <PreviewZoomViewport asset={asset} setView={setView} uniformFit view={view} />
                 <figcaption>Edited</figcaption>
               </figure>
             </div>
           ) : isVideo || isTensor ? (
             <AssetMedia asset={displayedAsset} />
           ) : (
-            <div
-              className={`preview-zoom-viewport${zoomed ? " zoomed" : ""}`}
-              key="zoom-viewport"
-              onPointerDown={onPointerDown}
-              onPointerMove={onPointerMove}
-              onPointerUp={endDrag}
-              onPointerCancel={endDrag}
-              ref={setViewportRef}
-            >
-              <div
-                className="preview-zoom-inner"
-                style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, transformOrigin: "0 0" }}
-              >
-                <AssetMedia asset={displayedAsset} />
-              </div>
-            </div>
+            <PreviewZoomViewport asset={displayedAsset} key="zoom-viewport" ref={viewportRef} setView={setView} view={view} />
           )}
           <LikenessBadge asset={asset} />
           <AudioTrackBadge asset={asset} />
@@ -1553,7 +1574,7 @@ function FullscreenPreviewComponent({
           >
             <Icon.ArrowRight size={18} />
           </button>
-          {isVideo || isTensor || compareActive ? null : (
+          {isVideo || isTensor ? null : (
             <div className="preview-zoom-controls" role="group" aria-label="Zoom controls">
               <button
                 aria-label="Zoom out"
