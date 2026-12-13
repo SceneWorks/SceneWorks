@@ -8873,7 +8873,8 @@ struct DispatchScore {
     memory_usage_percent: f64,
     gpu_load_percent: f64,
     warm_model: bool,
-    warm_llm: bool,
+    /// The worker holds the exact model and tier this job loads: an LLM or an image/video generator.
+    warm_resident: bool,
 }
 
 fn dispatch_score(job: &JobSnapshot, worker: &WorkerSnapshot) -> DispatchScore {
@@ -8909,7 +8910,9 @@ fn dispatch_score(job: &JobSnapshot, worker: &WorkerSnapshot) -> DispatchScore {
         memory_usage_percent,
         gpu_load_percent: gpu_load.unwrap_or(0.0),
         warm_model,
-        warm_llm: warm_model && !llm_model_affinity_keys(&job.job_type, &job.payload).is_empty(),
+        warm_resident: (warm_model
+            && !llm_model_affinity_keys(&job.job_type, &job.payload).is_empty())
+            || job_matches_resident_generator(job, worker),
     }
 }
 
@@ -8918,13 +8921,13 @@ fn dispatch_score_is_better(candidate: DispatchScore, current: DispatchScore) ->
         return false;
     }
 
-    // A resident LLM accounts for most of its GPU's used memory. Comparing free VRAM first
+    // A resident model accounts for most of its GPU's used memory. Comparing free VRAM first
     // would send the next request to an empty GPU and load another copy. Preserve healthy warm
     // residency ahead of memory relief; still allow another worker when that GPU is under load.
-    let candidate_warm =
-        candidate.warm_llm && candidate.gpu_load_percent < DISPATCH_HIGH_LOAD_THRESHOLD_PERCENT;
+    let candidate_warm = candidate.warm_resident
+        && candidate.gpu_load_percent < DISPATCH_HIGH_LOAD_THRESHOLD_PERCENT;
     let current_warm =
-        current.warm_llm && current.gpu_load_percent < DISPATCH_HIGH_LOAD_THRESHOLD_PERCENT;
+        current.warm_resident && current.gpu_load_percent < DISPATCH_HIGH_LOAD_THRESHOLD_PERCENT;
     if candidate_warm != current_warm {
         return candidate_warm;
     }
@@ -9158,6 +9161,13 @@ fn job_matches_loaded_model(job: &JobSnapshot, worker: &WorkerSnapshot) -> bool 
     routing_model_keys_match_loaded(&desired_model_keys(&job.job_type, &job.payload), worker)
 }
 
+/// Whether an idle GPU already holds the image/video generator an auto-GPU job will load.
+fn job_matches_resident_generator(job: &JobSnapshot, worker: &WorkerSnapshot) -> bool {
+    job.requested_gpu == "auto"
+        && generator_affinity_key(&job.job_type, &job.payload)
+            .is_some_and(|key| worker.loaded_models.contains(&key))
+}
+
 fn routing_model_keys_match_loaded(keys: &[String], worker: &WorkerSnapshot) -> bool {
     if worker.loaded_models.is_empty() {
         return false;
@@ -9217,6 +9227,32 @@ pub fn llm_model_affinity_keys(job_type: &JobType, payload: &Map<String, Value>)
         "llm:{}",
         crate::hashing::sha256_bytes(identity.as_bytes())
     )]
+}
+
+/// Scheduling hint for image/video generation, shared by auto-GPU dispatch and the generator
+/// cache's heartbeat: the catalog model and the tier the request names, e.g. `minimax_h3_image:q8`.
+/// LoRAs, prompts and sizes are left out because they do not decide which base weights are loaded.
+/// Like the LLM keys, it never bypasses the cache's load identity or request memory admission, and
+/// it is not a claim header key: it picks between idle GPUs and does not reorder the queue.
+pub fn generator_affinity_key(job_type: &JobType, payload: &Map<String, Value>) -> Option<String> {
+    if !matches!(
+        job_type,
+        JobType::ImageGenerate
+            | JobType::ImageEdit
+            | JobType::VideoGenerate
+            | JobType::VideoExtend
+            | JobType::VideoBridge
+            | JobType::PersonReplace
+    ) {
+        return None;
+    }
+    let model = payload.get("model").and_then(Value::as_str)?.trim();
+    // The public worker inventory shows this key, so only a catalog id is published, never a path.
+    if model.is_empty() || model.contains(['/', '\\', ':']) {
+        return None;
+    }
+    let tier = crate::model_artifacts::artifact_selection::requested_runtime_variant(payload);
+    Some(format!("{model}:{}", tier.as_deref().unwrap_or("default")))
 }
 
 fn desired_model_keys(job_type: &JobType, payload: &Map<String, Value>) -> Vec<String> {

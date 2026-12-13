@@ -2028,6 +2028,13 @@ impl IdleHeartbeat {
 
 pub use sceneworks_core::worker_scope::api_utility_supports_image_analysis;
 
+/// What this worker holds warm, for auto-GPU dispatch: the resident LLM and the resident generator.
+fn resident_models() -> Vec<String> {
+    let mut models = crate::refine_model_cache::loaded_models();
+    models.extend(crate::generator_cache::loaded_model());
+    models
+}
+
 async fn register_worker(
     api: &ApiClient,
     settings: &Settings,
@@ -2049,7 +2056,7 @@ async fn register_worker(
             portable_source_claims: Some(Vec::new()),
             gpu_name: Some(gpu.name.clone()),
             capabilities,
-            loaded_models: crate::refine_model_cache::loaded_models(),
+            loaded_models: resident_models(),
             utilization: gpu.utilization.clone(),
             extra: portable_worker_proof_extra(settings),
         },
@@ -2127,7 +2134,7 @@ pub(crate) async fn heartbeat_with_reason(
     let mut request = WorkerHeartbeatRequest {
         status,
         current_job_id: current_job_id.map(str::to_owned),
-        loaded_models: crate::refine_model_cache::loaded_models(),
+        loaded_models: resident_models(),
         utilization: gpu_utilization(&settings.gpu_id).await,
         status_reason,
         portable_source_claims: portable_claims.as_ref().map(|(_, claims)| claims.clone()),

@@ -846,7 +846,7 @@ pub(crate) mod tests {
             ("third", cache_thread::CacheAccess::Warm),
         ] {
             let count = loads.clone();
-            crate::load_progress::with_job_model_keys(&api, job_id, keys.clone(), async {
+            crate::load_progress::with_job_model_keys(&api, job_id, keys.clone(), None, async {
                 let load = spec("/models/llm");
                 let reqs = ModelRequirements::default();
                 assert_eq!(

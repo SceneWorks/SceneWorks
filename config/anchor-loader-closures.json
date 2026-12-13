@@ -1,7 +1,7 @@
 {
   "_comment": "Per-model loader-closure digests: the memory anchor currency key (sc-22511). An anchor is CURRENT while the digest it recorded still equals the digest here for its (model, backend lane). The unit is the source files the model's loader reaches, and nothing else — not the pin, not sibling models, not shared crates the loader never reaches. Regenerate when the pinned inference revision changes: node scripts/anchor-loader-closure.mjs --repo <inference> --write. A regeneration that leaves the digests unchanged is the expected case. A catalog alias (a model id the inference tree never names, such as z_image_edit) declares the engine id it resolves to as engineId; the alias is part of its hashed closure text.",
   "digestVersion": "anchor-loader-closure v2",
-  "inferenceRevision": "33f89f9c1478b01d9139ab16a3a3a07a03debc0a",
+  "inferenceRevision": "fe389bc7c972c8411e22274553264a0047c98bbd",
   "models": {
     "bernini:candle": {
       "entryPoints": [
@@ -40871,7 +40871,7 @@
         "crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/model.rs"
       ],
-      "digest": "6a773b93c01f391f5b6db501808906dd10deb57ea5f2ca1717a35976b0801cbc",
+      "digest": "b1a619e4f6833c3440632adaae3d64e3520206b525f8a23ba9a064053fc3bc0c",
       "closureFileCount": 1171,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -42764,7 +42764,7 @@
         "crates/media/candle-gen/candle-gen-minimax-h3/src/image_memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/image_model.rs"
       ],
-      "digest": "c30cb3abf600fe42aeaf7fed781f043161dd6626de5e1598b8ec5592f47d259f",
+      "digest": "b4c2c68984d845ac960dcdfe93e5026dfac03bb49fe10f0f94cff02a7c1777e0",
       "closureFileCount": 1171,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",
@@ -44658,7 +44658,7 @@
         "crates/media/candle-gen/candle-gen-minimax-h3/src/memory_strategy.rs",
         "crates/media/candle-gen/candle-gen-minimax-h3/src/model.rs"
       ],
-      "digest": "80c32bc8324ee97392de57804042b4abc67a3808437379e30e31361355d5625b",
+      "digest": "4a987d3bb6a9c051077808a4e2fab8d0f0931b58c1273b6c572c4de182171653",
       "closureFileCount": 1171,
       "closureFiles": [
         "crates/contracts/core-llm/src/adapter.rs",

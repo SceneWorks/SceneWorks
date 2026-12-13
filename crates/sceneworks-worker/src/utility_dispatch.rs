@@ -183,6 +183,7 @@ pub(super) async fn run_utility_job(
         api,
         &job_id,
         sceneworks_core::jobs_store::llm_model_affinity_keys(&job.job_type, &job.payload),
+        sceneworks_core::jobs_store::generator_affinity_key(&job.job_type, &job.payload),
         Box::pin(run_utility_job_inner(
             api,
             settings,
