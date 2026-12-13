@@ -12550,16 +12550,21 @@ input.dataset-name-input.boxed:focus {
   gap: 8px;
 }
 
-.preview-compare-pane img,
-.preview-compare-pane video {
-  width: 100%;
-  min-width: 0;
-  max-height: 100%;
-  justify-self: center;
-  object-fit: contain;
+/* Both panes share one zoom/pan view in viewport pixels, so both images must fit their
+   pane the same way whatever their resolution: scale each to fill the pane, up as well
+   as down. Sizing the box to the bitmap's ratio (rather than `object-fit` in a 100% box)
+   keeps the transparency checkerboard out of the letterbox bars. */
+.preview-compare-pane .preview-zoom-viewport {
+  container-type: size;
 }
 
+.preview-compare-pane .preview-zoom-inner.uniform-fit img {
+  width: min(100cqw, 100cqh * var(--image-ratio));
+}
+
+/* Centred under each pane, clear of the zoom controls at the middle of the stage. */
 .preview-compare-pane figcaption {
+  text-align: center;
   font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.05em;
@@ -12585,12 +12590,6 @@ input.dataset-name-input.boxed:focus {
 .preview-compare-toggle.active {
   color: var(--text);
   background: color-mix(in oklch, var(--accent) 20%, var(--surface-2));
-}
-
-/* In compare mode both panes must fit the black fullscreen stage without cropping. */
-.preview-modal.is-fullscreen .preview-compare-pane img,
-.preview-modal.is-fullscreen .preview-compare-pane video {
-  max-height: 100%;
 }
 
 .preview-actions {
@@ -19387,8 +19386,8 @@ button.audio-wave {
    repeated verbatim here anyway, because "same selector, later in the file" stays true
    if either block moves, where "different selector, tied specificity, happens to be
    further down" is something a reader has to re-derive. It also covers both modal
-   layouts (the zoom viewport's `.preview-zoom-inner img` and the side-by-side
-   `.preview-compare-pane` images are both inside the stage), and it is `img`-only so a
+   layouts (the single view and the side-by-side `.preview-compare-pane` images are both
+   inside the stage; the compare panes then set their own ratio-matched width), and it is `img`-only so a
    <video> still fills the stage. `transparencyBackdrop.test.js` resolves the winner
    rather than trusting either reading. */
 .preview-modal-stage img {

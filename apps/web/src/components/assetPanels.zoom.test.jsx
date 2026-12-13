@@ -71,6 +71,18 @@ async function wheel(node) {
   });
 }
 
+const panes = () => [...document.body.querySelectorAll(".preview-compare-pane .preview-zoom-viewport")];
+const transforms = () => panes().map((pane) => pane.querySelector(".preview-zoom-inner").style.transform);
+const control = (label) => document.body.querySelector(`.preview-zoom-controls [aria-label="${label}"]`);
+const click = (node) => act(async () => node.click());
+const toggleCompare = () => click(document.body.querySelector(".preview-compare-toggle"));
+
+async function pointer(node, type, clientX, clientY) {
+  await act(async () => {
+    node.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, clientY }));
+  });
+}
+
 beforeEach(() => {
   global.IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement("div");
@@ -96,7 +108,7 @@ describe("FullscreenPreview zoom viewport lifecycle (sc-21905)", () => {
       await act(async () => {
         document.body.querySelector(".preview-compare-toggle").click();
       });
-      expect(viewport()).toBeNull();
+      expect(firstViewport.isConnected).toBe(false);
 
       await act(async () => {
         document.body.querySelector(".preview-compare-toggle").click();
@@ -118,6 +130,84 @@ describe("FullscreenPreview zoom viewport lifecycle (sc-21905)", () => {
     } finally {
       addSpy.mockRestore();
       removeSpy.mockRestore();
+    }
+  });
+});
+
+describe("FullscreenPreview compare zoom", () => {
+  // Two 400x300 panes, the edited one to the right of the original.
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function rect() {
+      const left = panes().indexOf(this) === 1 ? 412 : 0;
+      return { left, top: 0, width: 400, height: 300, right: left + 400, bottom: 300, x: left, y: 0 };
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ["original", 0, 100],
+    ["edited", 1, 512],
+  ])("zooms both panes at the same image point from a wheel over the %s", async (_name, index, clientX) => {
+    await renderPreview();
+    await toggleCompare();
+    expect(panes()).toHaveLength(2);
+
+    await act(async () => {
+      panes()[index].dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX, clientY: 50, deltaY: -1 }),
+      );
+    });
+
+    // Anchored at (100, 50) within whichever pane was under the cursor.
+    const [first, second] = transforms();
+    expect(first).toBe("translate(-20px, -10px) scale(1.2)");
+    expect(second).toBe(first);
+  });
+
+  it.each([
+    ["original", 0],
+    ["edited", 1],
+  ])("pans both panes when the %s is dragged", async (_name, index) => {
+    await renderPreview();
+    await toggleCompare();
+    await click(control("Zoom in"));
+    expect(transforms()).toEqual(Array(2).fill("translate(-40px, -30px) scale(1.2)"));
+
+    const pane = panes()[index];
+    await pointer(pane, "pointerdown", 200, 100);
+    await pointer(pane, "pointermove", 215, 90);
+    await pointer(pane, "pointerup", 215, 90);
+    await pointer(pane, "pointermove", 300, 300);
+    expect(transforms()).toEqual(Array(2).fill("translate(-25px, -40px) scale(1.2)"));
+  });
+
+  it("drives both panes from the zoom controls and resets when compare is left", async () => {
+    await renderPreview();
+    await toggleCompare();
+    await click(control("Zoom in"));
+    await click(control("Fit to view"));
+    expect(transforms()).toEqual(Array(2).fill("translate(0px, 0px) scale(1)"));
+
+    await click(control("Zoom in"));
+    await toggleCompare();
+    expect(panes()).toHaveLength(0);
+    expect(viewport().classList).not.toContain("zoomed");
+  });
+
+  it("fits images of different resolutions to their panes by ratio", async () => {
+    await renderPreview();
+    await toggleCompare();
+    const sizes = [[4000, 3000], [1024, 768]];
+    for (const [index, pane] of panes().entries()) {
+      const img = pane.querySelector("img");
+      Object.defineProperty(img, "naturalWidth", { value: sizes[index][0] });
+      Object.defineProperty(img, "naturalHeight", { value: sizes[index][1] });
+      await act(async () => img.dispatchEvent(new Event("load")));
+    }
+    for (const pane of panes()) {
+      const inner = pane.querySelector(".preview-zoom-inner");
+      expect(inner.classList).toContain("uniform-fit");
+      expect(Number(inner.style.getPropertyValue("--image-ratio"))).toBeCloseTo(4 / 3);
     }
   });
 });
