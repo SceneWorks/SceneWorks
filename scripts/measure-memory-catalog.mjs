@@ -6289,12 +6289,22 @@ export async function measureAnchor(row, context) {
   const sourceRoot = row.sourceCapture ? ["--source-root", rawLogDir] : [];
   try {
     await exec(process.execPath, [HARNESS, "check", "--input", captureOutput, ...sourceRoot], { log });
-    if (row.modelId === "ideogram_4_6_dev") {
-      const { records } = JSON.parse(await readFile(captureOutput, "utf8"));
-      const [record] = records;
-      if (records.length !== 1 || !["runtime_complete", "complete"].includes(record.status)) {
+    const rawBundle = await readFile(captureOutput, "utf8").catch((err) => {
+      if (row.modelId === "ideogram_4_6_dev") throw err;
+      return null;
+    });
+    if (rawBundle !== null) {
+      const { records } = JSON.parse(rawBundle);
+      const [record] = records ?? [];
+      const ideogramIncomplete =
+        row.modelId === "ideogram_4_6_dev"
+        && (!Array.isArray(records) || records.length !== 1 || !["runtime_complete", "complete"].includes(record?.status));
+      const gatedBeforeExecution =
+        Array.isArray(records)
+        && records.some((item) => item?.status === "gated" || item?.diagnostics?.execution === "gated_before_execution");
+      if (ideogramIncomplete || gatedBeforeExecution) {
         const blockers = record?.diagnostics?.blockers?.join("; ");
-        fail(blockers || "Ideogram 4.6 anchor did not complete a measured render");
+        fail(blockers || `${row.key} anchor did not complete a measured render (status=${record?.status ?? "missing"})`);
       }
     }
   } catch (error) {

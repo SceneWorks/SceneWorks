@@ -12,12 +12,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "reference_to_video",
       "overlay": null,
@@ -84,12 +84,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "reference_to_video",
       "overlay": null,
@@ -158,10 +158,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -225,10 +225,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -292,10 +292,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -362,7 +362,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -430,7 +430,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -498,7 +498,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -563,10 +563,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -630,10 +630,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -697,10 +697,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -767,7 +767,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -835,7 +835,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -903,7 +903,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -968,10 +968,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -1035,10 +1035,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -1102,10 +1102,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -1172,7 +1172,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -1240,7 +1240,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -1308,7 +1308,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -1586,10 +1586,10 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -1657,10 +1657,10 @@
       "decoder": null,
       "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -1945,8 +1945,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -2017,8 +2017,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -2089,8 +2089,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -2377,8 +2377,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -2449,8 +2449,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -2521,8 +2521,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -2803,8 +2803,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -2874,8 +2874,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -2945,8 +2945,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -3217,8 +3217,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -3285,8 +3285,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -3353,8 +3353,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -3631,12 +3631,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -3702,12 +3702,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -3773,12 +3773,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -4660,12 +4660,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -4731,12 +4731,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -4802,12 +4802,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -4875,10 +4875,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -4945,10 +4945,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5015,10 +5015,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5088,7 +5088,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5159,7 +5159,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5230,7 +5230,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5298,10 +5298,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5368,10 +5368,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5438,10 +5438,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5511,7 +5511,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5582,7 +5582,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5653,7 +5653,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5723,8 +5723,8 @@
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5851,10 +5851,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5919,10 +5919,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -5987,10 +5987,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -6058,7 +6058,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -6126,7 +6126,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -6194,7 +6194,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -6259,10 +6259,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -6329,10 +6329,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -6399,10 +6399,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -6470,8 +6470,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -6540,8 +6540,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -6610,8 +6610,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -6890,8 +6890,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -6961,8 +6961,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -7032,8 +7032,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -7100,12 +7100,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -7175,10 +7175,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "image_to_video",
       "overlay": null,
@@ -7247,12 +7247,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "image_to_video",
       "overlay": null,
@@ -7324,9 +7324,9 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": false
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -7399,9 +7399,9 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": false
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -7474,9 +7474,9 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": false
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -7548,10 +7548,10 @@
       "decoder": "conv",
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -7622,10 +7622,10 @@
       "decoder": "conv",
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -7696,10 +7696,10 @@
       "decoder": "conv",
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -7771,8 +7771,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
+        "transformerWindowed": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_video",
@@ -7845,8 +7845,8 @@
       "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
+        "transformerWindowed": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_video",
@@ -7919,8 +7919,8 @@
       "anchorRole": "optimized",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
+        "transformerWindowed": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_video",
@@ -7993,8 +7993,8 @@
       "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
+        "transformerWindowed": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_video",
@@ -8067,8 +8067,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
+        "transformerWindowed": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_video",
@@ -8141,8 +8141,8 @@
       "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
+        "transformerWindowed": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_video",
@@ -8215,8 +8215,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
+        "transformerWindowed": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_video",
@@ -8289,8 +8289,8 @@
       "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
+        "transformerWindowed": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_video",
@@ -8577,7 +8577,7 @@
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
-        "staged": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -8649,7 +8649,7 @@
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
-        "staged": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -8721,7 +8721,7 @@
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
-        "staged": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -8990,12 +8990,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9058,12 +9058,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9126,12 +9126,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9196,10 +9196,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9267,10 +9267,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9338,10 +9338,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9410,9 +9410,9 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9481,9 +9481,9 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9552,9 +9552,9 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9622,10 +9622,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9693,10 +9693,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9764,10 +9764,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9836,9 +9836,9 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9907,9 +9907,9 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -9978,9 +9978,9 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10259,8 +10259,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "edit_image",
@@ -10330,8 +10330,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "edit_image",
@@ -10401,8 +10401,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "edit_image",
@@ -10471,10 +10471,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10541,10 +10541,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10611,10 +10611,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10684,7 +10684,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10755,7 +10755,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10826,7 +10826,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10894,10 +10894,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -10958,10 +10958,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -11022,10 +11022,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -11089,7 +11089,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -11154,7 +11154,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -11219,7 +11219,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -11281,10 +11281,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -11352,8 +11352,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -11422,8 +11422,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -11492,8 +11492,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -11561,10 +11561,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -11632,8 +11632,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -11702,8 +11702,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -11772,8 +11772,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -11841,10 +11841,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "animation",
       "overlay": null,
@@ -11911,12 +11911,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "animation",
       "overlay": null,
@@ -11973,6 +11973,150 @@
       }
     },
     {
+      "id": "scail2_14b:mlx:q4:base:base:scail2-14b-q4-mlx-resident-eager-v1:imc-ae96098a0ffdf5bde8fc",
+      "modelQuantId": "scail2_14b:mlx:q4",
+      "modelId": "scail2_14b",
+      "modelFamily": "scail2",
+      "route": "scail2_14b",
+      "provider": "scail2_14b",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "animation",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/scail2-14b-q4-mlx-evidence.json",
+        "sha256": "d9a2aae3315711898c9920498334e3d17a59bd467b2514b3fde0c2c47bbfda9f",
+        "recordId": "imc-ae96098a0ffdf5bde8fc",
+        "calibrationFingerprint": "scail2-14b-q4-mlx-resident-eager-v1",
+        "loaderClosureDigest": "b453459259bc50acc72b063952b5234582519af3b1ab9ccc63b4cb96a2b72255"
+      },
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "frames": 77,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 24403887688,
+        "denoise": 24435885640,
+        "decode": 79838004820
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 45572251896,
+        "denoise": 24435885640,
+        "decode": 79838004820
+      },
+      "overallAllocatorEnvelopeBytes": 101006369028,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 7045527992,
+        "transformer": 16439565314,
+        "decoder": 508000000
+      },
+      "modeComponentBytes": {
+        "replace_person": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 40,
+        "headDim": 128,
+        "transformerBlocks": 40,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "scail2_14b:mlx:q8:base:base:scail2-14b-q8-mlx-resident-eager-v1:imc-438a271cbd492215fb42",
+      "modelQuantId": "scail2_14b:mlx:q8",
+      "modelId": "scail2_14b",
+      "modelFamily": "scail2",
+      "route": "scail2_14b",
+      "provider": "scail2_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "animation",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/scail2-14b-q8-mlx-evidence.json",
+        "sha256": "b64c75b601a78790227a1dade3a74332a29cfcce75f150ac7f6dd8357e57bfae",
+        "recordId": "imc-438a271cbd492215fb42",
+        "calibrationFingerprint": "scail2-14b-q8-mlx-resident-eager-v1",
+        "loaderClosureDigest": "b453459259bc50acc72b063952b5234582519af3b1ab9ccc63b4cb96a2b72255"
+      },
+      "geometry": {
+        "width": 832,
+        "height": 480,
+        "frames": 77,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 32478076488,
+        "denoise": 32510074440,
+        "decode": 79548784212
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 53646465272,
+        "denoise": 32510074440,
+        "decode": 79548784212
+      },
+      "overallAllocatorEnvelopeBytes": 100717172996,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 9467739381,
+        "transformer": 22091391888,
+        "decoder": 508000000
+      },
+      "modeComponentBytes": {
+        "replace_person": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 40,
+        "headDim": 128,
+        "transformerBlocks": 40,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "sd3_5_large:candle:bf16:base:base:sd35-large-candle-resident-staged-v1:imc-0731a51cc804757615ba",
       "modelQuantId": "sd3_5_large:candle:bf16",
       "modelId": "sd3_5_large",
@@ -11985,10 +12129,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -12052,10 +12196,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -12119,10 +12263,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -12187,8 +12331,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -12254,8 +12398,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -12321,8 +12465,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -12387,10 +12531,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -12454,10 +12598,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -12521,10 +12665,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -12589,8 +12733,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -12656,8 +12800,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -12723,8 +12867,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -12789,10 +12933,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -12856,10 +13000,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -12923,10 +13067,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -12991,8 +13135,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -13058,8 +13202,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -13125,8 +13269,8 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -13191,10 +13335,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -13261,10 +13405,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -13331,10 +13475,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -13404,7 +13548,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -13475,7 +13619,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -13546,7 +13690,7 @@
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -13612,12 +13756,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -13678,12 +13822,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -13744,12 +13888,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -13810,12 +13954,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -13876,12 +14020,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -13942,12 +14086,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14008,12 +14152,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14074,12 +14218,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14140,12 +14284,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14206,12 +14350,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14272,12 +14416,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14338,12 +14482,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14404,12 +14548,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14470,12 +14614,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14536,12 +14680,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14602,12 +14746,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14668,12 +14812,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14734,12 +14878,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14800,12 +14944,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14866,12 +15010,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14932,12 +15076,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -14998,12 +15142,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15064,12 +15208,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15130,12 +15274,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15196,12 +15340,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15262,12 +15406,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15328,12 +15472,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15394,12 +15538,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15460,12 +15604,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15526,12 +15670,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15592,12 +15736,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15658,12 +15802,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15724,12 +15868,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15790,12 +15934,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15856,12 +16000,12 @@
       "tier": "q4",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15922,12 +16066,12 @@
       "tier": "q8",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -15990,10 +16134,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -16055,12 +16199,12 @@
       "tier": "bf16",
       "transformerVariant": null,
       "decoder": null,
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -16124,10 +16268,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -16200,10 +16344,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -16276,10 +16420,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -16353,9 +16497,9 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -16429,9 +16573,9 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -16505,9 +16649,9 @@
       "anchorRole": "resident",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -16568,6 +16712,79 @@
       }
     },
     {
+      "id": "wan_2_2_i2v_14b:candle:bf16:base:base:sc-22736-wan2-2-i2v-a14b-candle-dense-v1:imc-6a5e45f4819b5d894143",
+      "modelQuantId": "wan_2_2_i2v_14b:candle:bf16",
+      "modelId": "wan_2_2_i2v_14b",
+      "modelFamily": "wan-video",
+      "route": "wan2_2_i2v_14b",
+      "provider": "wan2_2_i2v_14b",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "interim",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "image_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": true,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/wan-2-2-i2v-14b-bf16-candle-evidence.json",
+        "sha256": "c916216543c6a6388542035a8bffe5cfb7248f12d85143715f4df2bf2a2363e3",
+        "recordId": "imc-6a5e45f4819b5d894143",
+        "calibrationFingerprint": "sc-22736-wan2-2-i2v-a14b-candle-dense-v1",
+        "loaderClosureDigest": "11967a7080e7cbc879fd541c589220e9a270b42b409f229c2f56be66816f7ee0"
+      },
+      "geometry": {
+        "width": 1280,
+        "height": 720,
+        "frames": 77,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 12068061184,
+        "denoise": 48678043648,
+        "decode": 32404144128
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 12068061184,
+        "denoise": 48678043648,
+        "decode": 32404144128
+      },
+      "overallAllocatorEnvelopeBytes": 48678043648,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 25022200000,
+        "transformer": 46469800000,
+        "decoder": 508000000
+      },
+      "modeComponentBytes": {
+        "extend_clip": 254000000,
+        "video_bridge": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 40,
+        "headDim": 128,
+        "transformerBlocks": 40,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "wan_2_2_t2v_14b:candle:q4:base:base:sc-22736-wan2-2-t2v-a14b-candle-q4-v1:imc-5d7b09000cf98eca0b0b",
       "modelQuantId": "wan_2_2_t2v_14b:candle:q4",
       "modelId": "wan_2_2_t2v_14b",
@@ -16580,10 +16797,10 @@
       "decoder": null,
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -16623,6 +16840,144 @@
       "componentBytes": {
         "conditioning": 10248186800,
         "transformer": 19032346914,
+        "decoder": 508000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 40,
+        "headDim": 128,
+        "transformerBlocks": 40,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "wan_2_2_t2v_14b:mlx:q4:base:base:sc-22736-wan2-2-t2v-a14b-mlx-q4-v1:imc-2df263050386a8cc8516",
+      "modelQuantId": "wan_2_2_t2v_14b:mlx:q4",
+      "modelId": "wan_2_2_t2v_14b",
+      "modelFamily": "wan-video",
+      "route": "wan2_2_t2v_14b",
+      "provider": "wan2_2_t2v_14b",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/wan-2-2-t2v-14b-q4-mlx-evidence.json",
+        "sha256": "ee39bd0938396c8dfc870cd9fd9a0da322cc818958b892f23ecbb3bdac1c51d2",
+        "recordId": "imc-2df263050386a8cc8516",
+        "calibrationFingerprint": "sc-22736-wan2-2-t2v-a14b-mlx-q4-v1",
+        "loaderClosureDigest": "1a90b42df75a859b020247f0c35ff7c0cb95c3bf58814f3d9b6a61b8f6f04dc2"
+      },
+      "geometry": {
+        "width": 1280,
+        "height": 720,
+        "frames": 77,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 49387504576,
+        "denoise": 49498895324,
+        "decode": 75391363892
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 100726227372,
+        "denoise": 118671422172,
+        "decode": 75391363892
+      },
+      "overallAllocatorEnvelopeBytes": 144563890740,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 9847684397,
+        "transformer": 18288556737,
+        "decoder": 508000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 40,
+        "headDim": 128,
+        "transformerBlocks": 40,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "wan_2_2_t2v_14b:mlx:q8:base:base:sc-22736-wan2-2-t2v-a14b-mlx-q8-v1:imc-60f30868897bd2a2c6ff",
+      "modelQuantId": "wan_2_2_t2v_14b:mlx:q8",
+      "modelId": "wan_2_2_t2v_14b",
+      "modelFamily": "wan-video",
+      "route": "wan2_2_t2v_14b",
+      "provider": "wan2_2_t2v_14b",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/wan-2-2-t2v-14b-q8-mlx-evidence.json",
+        "sha256": "35869d3f5ecb315a2cd204a890ff84711fb577fc8edbe195937646a931a728a5",
+        "recordId": "imc-60f30868897bd2a2c6ff",
+        "calibrationFingerprint": "sc-22736-wan2-2-t2v-a14b-mlx-q8-v1",
+        "loaderClosureDigest": "1a90b42df75a859b020247f0c35ff7c0cb95c3bf58814f3d9b6a61b8f6f04dc2"
+      },
+      "geometry": {
+        "width": 1280,
+        "height": 720,
+        "frames": 77,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 62705652064,
+        "denoise": 63550120924,
+        "decode": 75391363892
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 114044374860,
+        "denoise": 146773873372,
+        "decode": 75391363892
+      },
+      "overallAllocatorEnvelopeBytes": 158615116340,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 14765507184,
+        "transformer": 27421656198,
         "decoder": 508000000
       },
       "architectureFacts": {
@@ -18794,28 +19149,6 @@
       "evidence": null
     },
     {
-      "id": "analytic:scail2_14b:mlx:q4",
-      "modelId": "scail2_14b",
-      "modelFamily": "scail2",
-      "route": "scail2_14b",
-      "backend": "mlx",
-      "tier": "q4",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:scail2_14b:mlx:q8",
-      "modelId": "scail2_14b",
-      "modelFamily": "scail2",
-      "route": "scail2_14b",
-      "backend": "mlx",
-      "tier": "q8",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
       "id": "analytic:svd:candle:default",
       "modelId": "svd",
       "modelFamily": "svd",
@@ -18836,27 +19169,6 @@
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
-    },
-    {
-      "id": "analytic:wan_2_2_i2v_14b:candle:bf16",
-      "modelId": "wan_2_2_i2v_14b",
-      "modelFamily": "wan-video",
-      "route": "wan2_2_i2v_14b",
-      "backend": "candle",
-      "tier": "bf16",
-      "basis": "manifest_tier_declaration",
-      "reason": "no retained render for this cell; the catalog manifest declares a measured per-tier envelope, which is a whole-render figure with no phase decomposition",
-      "evidence": {
-        "repo": null,
-        "revision": null,
-        "path": "config/manifests/registry/evidence.json#wan_2_2_i2v_14b/candle",
-        "sha256": "c6501206c1abcffddc669ef9f3ce8afb78f24a4560d1d6606609371d929799de",
-        "recordId": null,
-        "envelopeBytes": null,
-        "values": {
-          "vramGbByTier": "38.62"
-        }
-      }
     },
     {
       "id": "analytic:wan_2_2_i2v_14b:candle:q4",
@@ -18982,28 +19294,6 @@
       "route": "wan2_2_t2v_14b",
       "backend": "mlx",
       "tier": "bf16",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:wan_2_2_t2v_14b:mlx:q4",
-      "modelId": "wan_2_2_t2v_14b",
-      "modelFamily": "wan-video",
-      "route": "wan2_2_t2v_14b",
-      "backend": "mlx",
-      "tier": "q4",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:wan_2_2_t2v_14b:mlx:q8",
-      "modelId": "wan_2_2_t2v_14b",
-      "modelFamily": "wan-video",
-      "route": "wan2_2_t2v_14b",
-      "backend": "mlx",
-      "tier": "q8",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
@@ -19469,71 +19759,7 @@
       }
     },
     {
-      "id": "exceeded:scail2_14b:mlx:q4:base:base:scail2-14b-q4-mlx-resident-eager-v1:exc-48fbd21b5f3a0b3a8121",
-      "modelId": "scail2_14b",
-      "modelFamily": "scail2",
-      "route": "scail2_14b",
-      "provider": "scail2_14b",
-      "backend": "mlx",
-      "tier": "q4",
-      "transformerVariant": null,
-      "decoder": null,
-      "mode": "animation",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "geometry": {
-        "width": 832,
-        "height": 480,
-        "frames": 77,
-        "fps": null
-      },
-      "observedFootprintBytes": 95299408488,
-      "ceilingBytes": 94822600832,
-      "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_95299408488",
-      "source": {
-        "path": "docs/calibration/sc-22738/scail2-14b-q4-mlx-exceeded-evidence.json",
-        "sha256": "55ca81ed9c41f7d8785173f2ce59d7d5b122ddeb5a2e061d518ac0686f0cbfe3",
-        "recordId": "exc-48fbd21b5f3a0b3a8121",
-        "calibrationFingerprint": "scail2-14b-q4-mlx-resident-eager-v1",
-        "loaderClosureDigest": "973a84206d5fc49295161f9c6cfc8ae19d90ad9294bb8e65476649251bc8f1cb"
-      }
-    },
-    {
-      "id": "exceeded:scail2_14b:mlx:q8:base:base:scail2-14b-q8-mlx-resident-eager-v1:exc-b66d77965d2999ba9bcc",
-      "modelId": "scail2_14b",
-      "modelFamily": "scail2",
-      "route": "scail2_14b",
-      "provider": "scail2_14b",
-      "backend": "mlx",
-      "tier": "q8",
-      "transformerVariant": null,
-      "decoder": null,
-      "mode": "animation",
-      "overlay": null,
-      "referenceCount": 0,
-      "loadShape": "eager_materialization",
-      "geometry": {
-        "width": 832,
-        "height": 480,
-        "frames": 77,
-        "fps": null
-      },
-      "observedFootprintBytes": 104236837336,
-      "ceilingBytes": 94822600832,
-      "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_104236837336",
-      "source": {
-        "path": "docs/calibration/sc-22738/scail2-14b-q8-mlx-exceeded-evidence.json",
-        "sha256": "a332b7ef1fa295e02be4da089e25cae0f067852b9b2654f4cd0d91bd70e62963",
-        "recordId": "exc-b66d77965d2999ba9bcc",
-        "calibrationFingerprint": "scail2-14b-q8-mlx-resident-eager-v1",
-        "loaderClosureDigest": "973a84206d5fc49295161f9c6cfc8ae19d90ad9294bb8e65476649251bc8f1cb"
-      }
-    },
-    {
-      "id": "exceeded:wan_2_2_i2v_14b:mlx:bf16:base:base:sc-22736-wan2-2-i2v-a14b-mlx-dense-v1:exc-8071db4312d55971c74b",
+      "id": "exceeded:wan_2_2_i2v_14b:mlx:bf16:base:base:sc-22736-wan2-2-i2v-a14b-mlx-dense-v1:exc-4c4cfb96e417c53b3fc7",
       "modelId": "wan_2_2_i2v_14b",
       "modelFamily": "wan-video",
       "route": "wan2_2_i2v_14b",
@@ -19552,20 +19778,20 @@
         "frames": 77,
         "fps": null
       },
-      "observedFootprintBytes": 106174403704,
+      "observedFootprintBytes": 95863837928,
       "ceilingBytes": 94822600832,
       "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_106174403704",
+      "reason": "physical_footprint_at_or_above_94822600832:observed_95863837928",
       "source": {
-        "path": "docs/calibration/sc-22738/wan-2-2-i2v-14b-bf16-mlx-exceeded-evidence.json",
-        "sha256": "faeee6a3503e3586f1895862f050ea8ac8f92b68f04fa42bb6d76c133e344d97",
-        "recordId": "exc-8071db4312d55971c74b",
+        "path": "docs/calibration/sw-f398/wan-2-2-i2v-14b-bf16-mlx-exceeded-evidence.json",
+        "sha256": "c355ec34c68e56592105f76a0dd862f34e8154ad1366baa04ab8ee539ef87596",
+        "recordId": "exc-4c4cfb96e417c53b3fc7",
         "calibrationFingerprint": "sc-22736-wan2-2-i2v-a14b-mlx-dense-v1",
-        "loaderClosureDigest": "c344ac5cf322fe884fa0227ffa45e31c48af31118d3a8c41f599ab61b27e8095"
+        "loaderClosureDigest": "63f02a8dc5904369d40a849c9233cff8db3e735a046fa1df82f2f31770982c30"
       }
     },
     {
-      "id": "exceeded:wan_2_2_i2v_14b:mlx:q4:base:base:sc-22736-wan2-2-i2v-a14b-mlx-q4-v1:exc-a4760f3cf30e39b2cf16",
+      "id": "exceeded:wan_2_2_i2v_14b:mlx:q4:base:base:sc-22736-wan2-2-i2v-a14b-mlx-q4-v1:exc-473545f6cc58b79900bf",
       "modelId": "wan_2_2_i2v_14b",
       "modelFamily": "wan-video",
       "route": "wan2_2_i2v_14b",
@@ -19584,20 +19810,20 @@
         "frames": 77,
         "fps": null
       },
-      "observedFootprintBytes": 105509080336,
+      "observedFootprintBytes": 106964924336,
       "ceilingBytes": 94822600832,
       "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_105509080336",
+      "reason": "physical_footprint_at_or_above_94822600832:observed_106964924336",
       "source": {
-        "path": "docs/calibration/sc-22738/wan-2-2-i2v-14b-q4-mlx-exceeded-evidence.json",
-        "sha256": "65cdb5aaa2d42ce62050377561417a1ab37cbaf929ebadc506d688d6c2d2cccf",
-        "recordId": "exc-a4760f3cf30e39b2cf16",
+        "path": "docs/calibration/sw-f398/wan-2-2-i2v-14b-q4-mlx-exceeded-evidence.json",
+        "sha256": "02d911e7f5bb419396f9cb01b2c1475a9ad1272c2b8b75769919a73cfdf0d8f1",
+        "recordId": "exc-473545f6cc58b79900bf",
         "calibrationFingerprint": "sc-22736-wan2-2-i2v-a14b-mlx-q4-v1",
-        "loaderClosureDigest": "be4ac7bd5a2f220f549ce09e5eac983e0354ed87a1e045f194035901d91867f0"
+        "loaderClosureDigest": "63f02a8dc5904369d40a849c9233cff8db3e735a046fa1df82f2f31770982c30"
       }
     },
     {
-      "id": "exceeded:wan_2_2_i2v_14b:mlx:q8:base:base:sc-22736-wan2-2-i2v-a14b-mlx-q8-v1:exc-1d3d441eb7342aefa724",
+      "id": "exceeded:wan_2_2_i2v_14b:mlx:q8:base:base:sc-22736-wan2-2-i2v-a14b-mlx-q8-v1:exc-c184b26ce5aa6b0d0db9",
       "modelId": "wan_2_2_i2v_14b",
       "modelFamily": "wan-video",
       "route": "wan2_2_i2v_14b",
@@ -19616,20 +19842,20 @@
         "frames": 77,
         "fps": null
       },
-      "observedFootprintBytes": 104798013776,
+      "observedFootprintBytes": 100637199136,
       "ceilingBytes": 94822600832,
       "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_104798013776",
+      "reason": "physical_footprint_at_or_above_94822600832:observed_100637199136",
       "source": {
-        "path": "docs/calibration/sc-22738/wan-2-2-i2v-14b-q8-mlx-exceeded-evidence.json",
-        "sha256": "fa579b59b7b60d5770c638c65474cebfd4aa2a463c10a0635b21f622b01eab7f",
-        "recordId": "exc-1d3d441eb7342aefa724",
+        "path": "docs/calibration/sw-f398/wan-2-2-i2v-14b-q8-mlx-exceeded-evidence.json",
+        "sha256": "2bfbe1a86bd5407a93be5d6ad74aa07b7f1295596a76593bbb91cd69f03cdb6b",
+        "recordId": "exc-c184b26ce5aa6b0d0db9",
         "calibrationFingerprint": "sc-22736-wan2-2-i2v-a14b-mlx-q8-v1",
-        "loaderClosureDigest": "be4ac7bd5a2f220f549ce09e5eac983e0354ed87a1e045f194035901d91867f0"
+        "loaderClosureDigest": "63f02a8dc5904369d40a849c9233cff8db3e735a046fa1df82f2f31770982c30"
       }
     },
     {
-      "id": "exceeded:wan_2_2_t2v_14b:mlx:bf16:base:base:sc-22736-wan2-2-t2v-a14b-mlx-dense-v1:exc-c467ba8757f6cdc2b255",
+      "id": "exceeded:wan_2_2_t2v_14b:mlx:bf16:base:base:sc-22736-wan2-2-t2v-a14b-mlx-dense-v1:exc-1ec18966890ad4e6733f",
       "modelId": "wan_2_2_t2v_14b",
       "modelFamily": "wan-video",
       "route": "wan2_2_t2v_14b",
@@ -19648,16 +19874,16 @@
         "frames": 77,
         "fps": null
       },
-      "observedFootprintBytes": 94989839944,
+      "observedFootprintBytes": 100284772856,
       "ceilingBytes": 94822600832,
       "hostMemoryBytes": 137438953472,
-      "reason": "physical_footprint_at_or_above_94822600832:observed_94989839944",
+      "reason": "physical_footprint_at_or_above_94822600832:observed_100284772856",
       "source": {
-        "path": "docs/calibration/sc-22738/wan-2-2-t2v-14b-bf16-mlx-exceeded-evidence.json",
-        "sha256": "1871faef18f8677801a039fb4dea59629313ee426ef8c36565aa874bf701cb3b",
-        "recordId": "exc-c467ba8757f6cdc2b255",
+        "path": "docs/calibration/sw-f398/wan-2-2-t2v-14b-bf16-mlx-exceeded-evidence.json",
+        "sha256": "1ad799c0b584c5fad5c841a49ebc2acc52465affc82bdd93ed1e4016dcc2f3af",
+        "recordId": "exc-1ec18966890ad4e6733f",
         "calibrationFingerprint": "sc-22736-wan2-2-t2v-a14b-mlx-dense-v1",
-        "loaderClosureDigest": "43de50db8e96e563c52fc639e4d9fa20775d9fe597bc40f0ee774fbfac9242fc"
+        "loaderClosureDigest": "1a90b42df75a859b020247f0c35ff7c0cb95c3bf58814f3d9b6a61b8f6f04dc2"
       }
     }
   ],
@@ -19674,12 +19900,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -19746,12 +19972,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -19818,12 +20044,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -19890,12 +20116,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -19958,12 +20184,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20026,12 +20252,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20094,12 +20320,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20163,12 +20389,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20232,12 +20458,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20301,12 +20527,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20369,12 +20595,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20437,12 +20663,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20505,12 +20731,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20574,12 +20800,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20643,12 +20869,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20712,12 +20938,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20780,12 +21006,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20848,12 +21074,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20916,12 +21142,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -20985,12 +21211,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -21054,12 +21280,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -21555,12 +21781,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -21628,12 +21854,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -22212,11 +22438,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -22286,11 +22512,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -22360,11 +22586,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -22872,11 +23098,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -22946,11 +23172,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -23020,11 +23246,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -23591,11 +23817,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -23663,11 +23889,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -23735,11 +23961,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -24283,11 +24509,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -24352,11 +24578,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -24421,11 +24647,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -25969,12 +26195,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -26040,12 +26266,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -26111,12 +26337,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -26182,12 +26408,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -26254,12 +26480,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -26326,12 +26552,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -26398,12 +26624,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -26469,12 +26695,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -26540,12 +26766,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -26611,12 +26837,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -26683,12 +26909,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -26755,12 +26981,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -26894,12 +27120,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -26963,12 +27189,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -27032,12 +27258,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -27101,12 +27327,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -27171,12 +27397,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -27241,12 +27467,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -27311,12 +27537,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -27382,12 +27608,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -27453,12 +27679,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -27526,10 +27752,10 @@
       "regime": "resident_large",
       "anchorRole": "interim",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -27595,11 +27821,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -27667,11 +27893,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -27739,11 +27965,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -28308,11 +28534,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -28380,11 +28606,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -28452,11 +28678,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -28524,12 +28750,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "image_to_video",
       "overlay": null,
@@ -28599,12 +28825,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": false
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -28675,12 +28901,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": false
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -28751,12 +28977,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
-        "attentionChunked": false
+        "transformerWindowed": true,
+        "staged": false,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -28827,12 +29053,12 @@
       "transformerVariant": "distilled",
       "decoder": "conv",
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -28902,12 +29128,12 @@
       "transformerVariant": "distilled",
       "decoder": "conv",
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -28977,12 +29203,12 @@
       "transformerVariant": "distilled",
       "decoder": "conv",
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -29052,11 +29278,11 @@
       "transformerVariant": "dev",
       "decoder": "conv",
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
+        "transformerWindowed": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_video",
@@ -29127,11 +29353,11 @@
       "transformerVariant": "dev",
       "decoder": "conv",
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
+        "transformerWindowed": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_video",
@@ -29202,11 +29428,11 @@
       "transformerVariant": "dev",
       "decoder": "conv",
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": true,
+        "transformerWindowed": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_video",
@@ -29785,7 +30011,7 @@
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
-        "staged": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -29859,7 +30085,7 @@
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
-        "staged": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -29932,7 +30158,7 @@
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
-        "staged": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -30006,7 +30232,7 @@
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
-        "staged": true,
+        "staged": false,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -30541,6 +30767,213 @@
       }
     },
     {
+      "id": "regime:qwen_image:mlx:bf16:base:base:optimized:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-5ea462dfe3101260a9b1",
+      "modelQuantId": "qwen_image:mlx:bf16",
+      "modelId": "qwen_image",
+      "modelFamily": "qwen-image",
+      "route": "qwen_image",
+      "provider": "qwen_image",
+      "backend": "mlx",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/generated/memory-calibration-evidence.json",
+        "sha256": "e8b3474d0c05c3d91f309ac75c1bc38eeaad99baa20c36bedca4233a5be49359",
+        "recordId": "imc-5ea462dfe3101260a9b1",
+        "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
+        "loaderClosureDigest": "58e2dc8d64f0083ec699b51f2cdc340555b674208226a9e3bf0269426e7d20ed"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 15977625784,
+        "denoise": 2062996304,
+        "decode": 4518122638
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 15977625784,
+        "denoise": 2214269800,
+        "decode": 4518122638
+      },
+      "overallAllocatorEnvelopeBytes": 16128899280,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 20117286291,
+        "transformer": 37360674541,
+        "decoder": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 60,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:qwen_image:mlx:q4:base:base:optimized:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-08e925c50d9c290ed53d",
+      "modelQuantId": "qwen_image:mlx:q4",
+      "modelId": "qwen_image",
+      "modelFamily": "qwen-image",
+      "route": "qwen_image",
+      "provider": "qwen_image",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/generated/memory-calibration-evidence.json",
+        "sha256": "e8b3474d0c05c3d91f309ac75c1bc38eeaad99baa20c36bedca4233a5be49359",
+        "recordId": "imc-08e925c50d9c290ed53d",
+        "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
+        "loaderClosureDigest": "58e2dc8d64f0083ec699b51f2cdc340555b674208226a9e3bf0269426e7d20ed"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 15977625784,
+        "denoise": 951497552,
+        "decode": 4459918478
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 15977625784,
+        "denoise": 951726928,
+        "decode": 4459918478
+      },
+      "overallAllocatorEnvelopeBytes": 15977855160,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 9846779488,
+        "transformer": 18286876192,
+        "decoder": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 60,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:qwen_image:mlx:q8:base:base:optimized:qwen-image-mlx-shared-ladder-2026-08-01-v1:imc-4426a6e84c4d39d9bff3",
+      "modelQuantId": "qwen_image:mlx:q8",
+      "modelId": "qwen_image",
+      "modelFamily": "qwen-image",
+      "route": "qwen_image",
+      "provider": "qwen_image",
+      "backend": "mlx",
+      "tier": "q8",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "optimized",
+      "anchorRole": "optimized",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "text_to_image",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "deferred_materialization",
+      "measuredRegime": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "source": {
+        "path": "docs/generated/memory-calibration-evidence.json",
+        "sha256": "e8b3474d0c05c3d91f309ac75c1bc38eeaad99baa20c36bedca4233a5be49359",
+        "recordId": "imc-4426a6e84c4d39d9bff3",
+        "calibrationFingerprint": "qwen-image-mlx-shared-ladder-2026-08-01-v1",
+        "loaderClosureDigest": "a4c2f95fa9a88b6a31fb6233e467506065a72510852a806bb0610644ca24e620"
+      },
+      "geometry": {
+        "width": 1024,
+        "height": 1024,
+        "frames": 1,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 15977625784,
+        "denoise": 1056682832,
+        "decode": 4480169102
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 15977625784,
+        "denoise": 1056912208,
+        "decode": 4480169102
+      },
+      "overallAllocatorEnvelopeBytes": 15977855160,
+      "underivedReason": "the anchor render engaged bounded rungs (or deferred materialization), so it does not measure the widest composition the MLX image law upper-bounds the ladder from; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 13415371429,
+        "transformer": 24914261226,
+        "decoder": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 24,
+        "headDim": 128,
+        "transformerBlocks": 60,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "regime:qwen_image_2_1:candle:bf16:base:base:resident:qwen-image-2-1-candle-derived-2026-09-22-v1:imc-17b73ba2139cf652cebf",
       "modelQuantId": "qwen_image_2_1:candle:bf16",
       "modelId": "qwen_image_2_1",
@@ -30552,12 +30985,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -30624,12 +31057,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -30696,12 +31129,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -30768,12 +31201,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -30841,12 +31274,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -30914,12 +31347,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -30987,12 +31420,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -31059,12 +31492,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -31131,12 +31564,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -31203,12 +31636,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -31276,12 +31709,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -31349,12 +31782,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -31919,11 +32352,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "edit_image",
@@ -31991,11 +32424,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "edit_image",
@@ -32063,11 +32496,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "edit_image",
@@ -32135,12 +32568,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "edit_image",
       "overlay": "lora",
@@ -32206,12 +32639,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "edit_image",
       "overlay": "lora",
@@ -32277,12 +32710,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "edit_image",
       "overlay": "lora",
@@ -32348,11 +32781,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "edit_image",
@@ -32420,11 +32853,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "edit_image",
@@ -32492,11 +32925,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "edit_image",
@@ -32564,12 +32997,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -32635,12 +33068,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -32706,12 +33139,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -32777,12 +33210,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -32849,12 +33282,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -32921,12 +33354,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -32993,12 +33426,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -33058,12 +33491,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -33123,12 +33556,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -33188,12 +33621,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -33254,12 +33687,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -33320,12 +33753,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -33386,12 +33819,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -33457,11 +33890,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -33529,11 +33962,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -33601,11 +34034,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -33673,12 +34106,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -33744,11 +34177,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -33816,11 +34249,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -33888,11 +34321,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -33960,12 +34393,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
+        "decodeTiled": true,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "animation",
       "overlay": null,
@@ -34033,12 +34466,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -34101,12 +34534,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -34169,12 +34602,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -34237,11 +34670,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -34306,11 +34739,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -34375,11 +34808,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -34444,12 +34877,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -34512,12 +34945,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -34580,12 +35013,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -34648,11 +35081,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -34717,11 +35150,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -34786,11 +35219,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -34855,12 +35288,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -34923,12 +35356,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -34991,12 +35424,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -35059,11 +35492,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -35128,11 +35561,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -35197,11 +35630,11 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
-        "staged": false,
+        "transformerWindowed": true,
+        "staged": true,
         "attentionChunked": true
       },
       "mode": "text_to_image",
@@ -35266,12 +35699,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -35337,12 +35770,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -35408,12 +35841,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -35479,12 +35912,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -35551,12 +35984,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -35623,12 +36056,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
         "transformerWindowed": true,
         "staged": true,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -35700,7 +36133,7 @@
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -35767,7 +36200,7 @@
         "decodeTiled": false,
         "transformerWindowed": false,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -35829,12 +36262,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
+        "decodeTiled": true,
         "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_image",
       "overlay": null,
@@ -35897,12 +36330,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -35974,12 +36407,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -36051,12 +36484,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "resident",
-      "anchorRole": "resident_and_optimized",
+      "anchorRole": "resident",
       "implementedMeasures": {
-        "decodeTiled": false,
-        "transformerWindowed": false,
-        "staged": false,
-        "attentionChunked": false
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -36128,12 +36561,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -36205,12 +36638,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -36282,12 +36715,12 @@
       "transformerVariant": null,
       "decoder": null,
       "regime": "optimized",
-      "anchorRole": "optimized",
+      "anchorRole": "interim",
       "implementedMeasures": {
         "decodeTiled": true,
-        "transformerWindowed": false,
+        "transformerWindowed": true,
         "staged": false,
-        "attentionChunked": false
+        "attentionChunked": true
       },
       "mode": "text_to_video",
       "overlay": null,
@@ -36343,6 +36776,80 @@
         "patchSize": 2,
         "latentChannels": 48,
         "vaeSpatialScale": 16,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
+      "id": "regime:wan_2_2_i2v_14b:candle:bf16:base:base:resident:sc-22736-wan2-2-i2v-a14b-candle-dense-v1:imc-5a3aa8d2c29f2fca611f",
+      "modelQuantId": "wan_2_2_i2v_14b:candle:bf16",
+      "modelId": "wan_2_2_i2v_14b",
+      "modelFamily": "wan-video",
+      "route": "wan2_2_i2v_14b",
+      "provider": "wan2_2_i2v_14b",
+      "backend": "candle",
+      "tier": "bf16",
+      "transformerVariant": null,
+      "decoder": null,
+      "regime": "resident",
+      "anchorRole": "resident",
+      "implementedMeasures": {
+        "decodeTiled": true,
+        "transformerWindowed": true,
+        "staged": true,
+        "attentionChunked": true
+      },
+      "mode": "image_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/wan-2-2-i2v-14b-bf16-candle-resident-evidence.json",
+        "sha256": "d98acc52ef987fa23375275ce8bbae0888ba2fdef4282d707f77b2da1f0ef357",
+        "recordId": "imc-5a3aa8d2c29f2fca611f",
+        "calibrationFingerprint": "sc-22736-wan2-2-i2v-a14b-candle-dense-v1",
+        "loaderClosureDigest": "11967a7080e7cbc879fd541c589220e9a270b42b409f229c2f56be66816f7ee0"
+      },
+      "geometry": {
+        "width": 1280,
+        "height": 720,
+        "frames": 77,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 91292172288,
+        "denoise": 91929706496,
+        "decode": 83406880768
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 91292172288,
+        "denoise": 91929706496,
+        "decode": 83406880768
+      },
+      "overallAllocatorEnvelopeBytes": 91929706496,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 25022200000,
+        "transformer": 46469800000,
+        "decoder": 508000000
+      },
+      "modeComponentBytes": {
+        "extend_clip": 254000000,
+        "video_bridge": 254000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 40,
+        "headDim": 128,
+        "transformerBlocks": 40,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
         "vaeTemporalScale": 4,
         "activationDtypeWidth": 2
       }

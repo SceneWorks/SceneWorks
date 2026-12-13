@@ -31,6 +31,8 @@ import {
   cellKey,
   envelopeEvidence,
   identityKey,
+  implementedMeasuresByLane,
+  classifyAnchorRole,
   inferencePin,
   isDerivable,
   inferenceProviderConstants,
@@ -2155,4 +2157,188 @@ test("every packaged image and video anchor carries model-quant identity, role, 
       }
     }
   }
+});
+
+test("PR #3678 regression: implementedMeasures derives from typed SGA capabilities and keeps staging-only partial captures interim", () => {
+  // Unit check: when `resolvedMatrix.coverage` is absent (typed loadMemoryCatalog), the complete
+  // implemented measure set comes from `resolvedMatrix.capabilities` (selectable staged residency
+  // + applicable `class: "equivalent"` features), never from whichever subset a partial base
+  // capture happened to engage.
+  const syntheticMatrix = {
+    models: [
+      {
+        id: "krea_2_raw",
+        backends: ["candle"],
+        resolvedRoutes: { candle: "krea_2_raw" },
+      },
+      {
+        id: "staged_only_lane",
+        backends: ["candle"],
+        resolvedRoutes: { candle: "staged_only_lane" },
+      },
+      {
+        id: "minimax_h3_image",
+        backends: ["mlx"],
+        resolvedRoutes: { mlx: "minimax_h3_image" },
+      },
+    ],
+    capabilities: {
+      candle: {
+        routes: {
+          krea_2_raw: {
+            memory: { staged_residency_availability: "selectable" },
+            features: [
+              { feature_id: "bounded_decode", class: "equivalent", applicable: true },
+              { feature_id: "bounded_attention", class: "equivalent", applicable: true },
+              { feature_id: "block_residency", class: "equivalent", applicable: true },
+              { feature_id: "cfg_zero_star", class: "recipe", applicable: true },
+            ],
+          },
+          staged_only_lane: {
+            memory: { staged_residency_availability: "selectable" },
+            features: [
+              { feature_id: "bounded_decode", class: "equivalent", applicable: false },
+            ],
+          },
+        },
+      },
+      mlx: {
+        routes: {
+          minimax_h3_image: {
+            memory: { staged_residency_availability: "unconditionally_engaged" },
+            features: [],
+          },
+        },
+      },
+    },
+  };
+  const impl = implementedMeasuresByLane(syntheticMatrix, new Map());
+  assert.deepEqual(impl.get("krea_2_raw:candle"), [
+    "bounded_attention",
+    "bounded_decode",
+    "bounded_transformer_residency",
+    "staged_residency",
+  ]);
+  assert.deepEqual(impl.get("staged_only_lane:candle"), ["staged_residency"]);
+  assert.deepEqual(impl.get("minimax_h3_image:mlx"), []);
+
+  // A staging-only capture on a lane supporting deeper equivalent features MUST stay `interim`
+  // whether it is a base capture OR explicitly tagged `regime: "optimized"`, and its unoptimized
+  // resident capture MUST stay `resident` (never `resident_and_optimized`).
+  assert.equal(
+    classifyAnchorRole({
+      measuredRegime: { staged: true, decodeTiled: false, attentionChunked: false, transformerWindowed: false },
+      regime: null,
+      implementedMeasures: impl.get("krea_2_raw:candle"),
+    }),
+    "interim",
+  );
+  assert.equal(
+    classifyAnchorRole({
+      measuredRegime: { staged: true, decodeTiled: false, attentionChunked: false, transformerWindowed: false },
+      regime: "optimized",
+      implementedMeasures: impl.get("krea_2_raw:candle"),
+    }),
+    "interim",
+  );
+  assert.equal(
+    classifyAnchorRole({
+      measuredRegime: { staged: true, decodeTiled: true, attentionChunked: true, transformerWindowed: true },
+      regime: "optimized",
+      implementedMeasures: impl.get("krea_2_raw:candle"),
+    }),
+    "optimized",
+  );
+  assert.equal(
+    classifyAnchorRole({
+      measuredRegime: { staged: false, decodeTiled: false, attentionChunked: false, transformerWindowed: false },
+      regime: "resident",
+      implementedMeasures: impl.get("krea_2_raw:candle"),
+    }),
+    "resident",
+  );
+  // A staging-only capture on a lane that truly supports only selectable staging IS `optimized`.
+  assert.equal(
+    classifyAnchorRole({
+      measuredRegime: { staged: true, decodeTiled: false, attentionChunked: false, transformerWindowed: false },
+      regime: null,
+      implementedMeasures: impl.get("staged_only_lane:candle"),
+    }),
+    "optimized",
+  );
+  // An unconditionally-staged lane with no further equivalent features is `resident_and_optimized`.
+  assert.equal(
+    classifyAnchorRole({
+      measuredRegime: { staged: true, decodeTiled: false, attentionChunked: false, transformerWindowed: false },
+      regime: null,
+      implementedMeasures: impl.get("minimax_h3_image:mlx"),
+      stagedResidencyUnconditional: true,
+    }),
+    "resident_and_optimized",
+  );
+
+  // Store checks:
+  // 1) `krea_2_raw:candle:bf16` keeps its staging-only capture as `interim` (not `optimized`),
+  //    with all four capability-declared measures recorded, and its resident capture as `resident`.
+  const kreaStaged = store.anchors.find(
+    (row) => row.modelId === "krea_2_raw" && row.backend === "candle" && row.tier === "bf16",
+  );
+  const kreaResident = (store.regimeAnchors ?? []).find(
+    (row) =>
+      row.modelId === "krea_2_raw"
+      && row.backend === "candle"
+      && row.tier === "bf16"
+      && row.regime === "resident",
+  );
+  assert.ok(kreaStaged, "packaged krea_2_raw:candle:bf16 staged base anchor");
+  assert.ok(kreaResident, "packaged krea_2_raw:candle:bf16 resident regime anchor");
+  assert.equal(kreaStaged.anchorRole, "interim");
+  assert.deepEqual(kreaStaged.implementedMeasures, {
+    decodeTiled: true,
+    transformerWindowed: true,
+    staged: true,
+    attentionChunked: true,
+  });
+  assert.equal(kreaResident.anchorRole, "resident");
+
+  // 2) `wan_2_2_i2v_14b:candle:bf16` keeps its staging-only capture (~48.68 GB) as `interim` and
+  //    its resident capture (~91.93 GB) as `resident`, never `resident_and_optimized`.
+  const wanStaged = store.anchors.find(
+    (row) => row.modelId === "wan_2_2_i2v_14b" && row.backend === "candle" && row.tier === "bf16",
+  );
+  const wanResident = (store.regimeAnchors ?? []).find(
+    (row) =>
+      row.modelId === "wan_2_2_i2v_14b"
+      && row.backend === "candle"
+      && row.tier === "bf16"
+      && row.regime === "resident",
+  );
+  assert.ok(wanStaged, "packaged wan_2_2_i2v_14b:candle:bf16 staged base anchor");
+  assert.ok(wanResident, "packaged wan_2_2_i2v_14b:candle:bf16 resident regime anchor");
+  assert.equal(wanStaged.anchorRole, "interim");
+  assert.deepEqual(wanStaged.implementedMeasures, {
+    decodeTiled: true,
+    transformerWindowed: true,
+    staged: true,
+    attentionChunked: true,
+  });
+  assert.equal(wanResident.anchorRole, "resident");
+  assert.ok(
+    wanStaged.phaseActivePeakBytes.denoise < wanResident.phaseActivePeakBytes.denoise,
+    "staged denoise peak must be strictly smaller than resident denoise peak",
+  );
+
+  // 3) Explicitly tagged `regime: "optimized"` partial capture (`flux2_dev:mlx:q4`, staging-only
+  //    against a 4-rung capability set) must be revalidated and retained as `interim`.
+  const flux2PartialOpt = (store.regimeAnchors ?? []).find(
+    (row) =>
+      row.modelId === "flux2_dev"
+      && row.backend === "mlx"
+      && row.tier === "q4"
+      && row.regime === "optimized",
+  );
+  assert.ok(flux2PartialOpt, "packaged flux2_dev:mlx:q4 explicit optimized regime anchor");
+  assert.equal(flux2PartialOpt.measuredRegime.staged, true);
+  assert.equal(flux2PartialOpt.measuredRegime.transformerWindowed, false);
+  assert.equal(flux2PartialOpt.anchorRole, "interim");
 });

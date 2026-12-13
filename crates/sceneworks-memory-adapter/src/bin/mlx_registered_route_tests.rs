@@ -1472,3 +1472,37 @@ fn watchdog_emits_provider_phases_at_real_boundaries_even_when_render_is_interru
         ]
     );
 }
+
+#[test]
+fn scail2_prepare_load_spec_clears_quantize_so_mlx_scail2_seals_production_receipt() {
+    let closures = packaged_anchor_loader_closures().expect("packaged closures");
+    let hooks = MlxAdapterHooks {
+        store: None,
+        closures: &closures,
+        watchdog: None,
+    };
+    let mut spec = LoadSpec::new(runtime_macos::gen_core::WeightsSource::Dir(
+        std::path::PathBuf::from("/tmp/scail2-q4"),
+    ));
+    spec.quantize = Some(Quant::Q4);
+    hooks
+        .prepare_load_spec("scail2_14b", &mut spec)
+        .expect("prepare_load_spec for scail2_14b");
+    assert_eq!(
+        spec.quantize, None,
+        "mlx-gen-scail2 determines tier from the snapshot directory and requires spec.quantize = None"
+    );
+
+    let mut unrelated = LoadSpec::new(runtime_macos::gen_core::WeightsSource::Dir(
+        std::path::PathBuf::from("/tmp/wan-ti2v-5b"),
+    ));
+    unrelated.quantize = Some(Quant::Q4);
+    hooks
+        .prepare_load_spec("wan2_2_ti2v_5b", &mut unrelated)
+        .expect("prepare_load_spec for unrelated route");
+    assert_eq!(
+        unrelated.quantize,
+        Some(Quant::Q4),
+        "non-SCAIL-2 routes must preserve their requested quantize setting"
+    );
+}

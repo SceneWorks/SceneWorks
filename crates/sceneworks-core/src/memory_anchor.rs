@@ -2855,6 +2855,14 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/scail2-14b-q4-candle-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/scail2-14b-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/scail2-14b-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/scail2-14b-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/scail2-14b-q8-mlx-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/sd3-5-large-bf16-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/sd3-5-large-bf16-candle-evidence.json"),
     ),
@@ -3243,6 +3251,34 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/wan-2-2-bf16-mlx-optimized-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/wan-2-2-i2v-14b-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-i2v-14b-bf16-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-i2v-14b-bf16-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/wan-2-2-i2v-14b-bf16-candle-resident-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-i2v-14b-bf16-mlx-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/wan-2-2-i2v-14b-bf16-mlx-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-i2v-14b-q4-mlx-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/wan-2-2-i2v-14b-q4-mlx-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-i2v-14b-q8-mlx-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/wan-2-2-i2v-14b-q8-mlx-exceeded-evidence.json"
+        ),
+    ),
+    (
         "docs/calibration/sw-f398/wan-2-2-q4-candle-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/wan-2-2-q4-candle-evidence.json"),
     ),
@@ -3273,6 +3309,20 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     (
         "docs/calibration/sw-f398/wan-2-2-q8-mlx-optimized-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/wan-2-2-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-t2v-14b-bf16-mlx-exceeded-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/wan-2-2-t2v-14b-bf16-mlx-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-t2v-14b-q4-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-t2v-14b-q4-mlx-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-t2v-14b-q8-mlx-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-t2v-14b-q8-mlx-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/z-image-bf16-candle-evidence.json",
@@ -6315,16 +6365,21 @@ impl MemoryAnchorStore {
                     .find(|anchor| matches_quant(anchor) && is_true_resident(anchor))
             });
 
-        // Base derivation row (e.g. Candle staged lane-default row) usable as a D5 interim
-        // derivation source before the campaign captures the optimized anchor.
-        let interim_source = self.anchors.iter().find(|anchor| {
-            matches_quant(anchor)
-                && match anchor.anchor_role {
-                    Some(AnchorRole::Interim) => true,
-                    Some(_) => false,
-                    None => !is_fully_optimized(anchor),
-                }
-        });
+        // Base or regime derivation row (e.g. Candle staged lane-default row or an explicitly
+        // tagged partial `:optimized` capture retained as `Interim`) usable as a D5 interim
+        // derivation source before the campaign captures the full optimized endpoint.
+        let interim_source = self
+            .anchors
+            .iter()
+            .chain(self.regime_anchors.iter())
+            .find(|anchor| {
+                matches_quant(anchor)
+                    && match anchor.anchor_role {
+                        Some(AnchorRole::Interim) => true,
+                        Some(_) => false,
+                        None => !is_fully_optimized(anchor),
+                    }
+            });
 
         let resident_large = self.regime_anchors.iter().find(|anchor| {
             anchor.model_id == key.model_id
@@ -6898,10 +6953,19 @@ impl<'a> ModelQuantAnchors<'a> {
                     .map(AnchorDerivedPhases::peak_bytes)
                 }
             });
+            let (minimum_bytes, source_anchor_id) = match self.resident {
+                Some(res)
+                    if res.geometry == opt.geometry
+                        && res.measured_peak_bytes() < opt.measured_peak_bytes() =>
+                {
+                    (res.measured_peak_bytes(), res.id.clone())
+                }
+                _ => (opt.measured_peak_bytes(), opt.id.clone()),
+            };
             return CellMinimumSummary {
-                minimum_bytes: Some(opt.measured_peak_bytes()),
+                minimum_bytes: Some(minimum_bytes),
                 basis: CellMinimumBasis::Measured,
-                source_anchor_id: Some(opt.id.clone()),
+                source_anchor_id: Some(source_anchor_id),
                 resident_anchor_id,
                 resident_peak_bytes,
                 optimized_anchor_id,
@@ -6910,39 +6974,56 @@ impl<'a> ModelQuantAnchors<'a> {
             };
         }
 
-        if let Some(base) = self.resident.or(self.interim_source) {
-            if base.underived_reason.is_none() {
-                let derived = if base.geometry.frames == 1 {
-                    base.resolved_component_bytes().and_then(|components| {
-                        let facts = base.resolved_architecture_facts().unwrap_or_default();
-                        let req = OptimizedImageScaleRequest::new(
-                            base.geometry.width,
-                            base.geometry.height,
-                        );
-                        base.derive_d5_interim_image_minimum(&req, components, facts)
-                    })
-                } else {
-                    base.derive_d5_interim_video_minimum(
-                        base.geometry.width,
-                        base.geometry.height,
-                        base.geometry.frames,
-                        None,
-                        0,
-                    )
+        let mut best_d5: Option<(&MemoryAnchor, u64)> = None;
+        for candidate in [self.interim_source, self.resident].into_iter().flatten() {
+            if candidate.underived_reason.is_some() {
+                continue;
+            }
+            let derived = if candidate.geometry.frames == 1 {
+                candidate.resolved_component_bytes().and_then(|components| {
+                    let facts = candidate.resolved_architecture_facts().unwrap_or_default();
+                    let req = OptimizedImageScaleRequest::new(
+                        candidate.geometry.width,
+                        candidate.geometry.height,
+                    );
+                    candidate.derive_d5_interim_image_minimum(&req, components, facts)
+                })
+            } else {
+                candidate.derive_d5_interim_video_minimum(
+                    candidate.geometry.width,
+                    candidate.geometry.height,
+                    candidate.geometry.frames,
+                    None,
+                    0,
+                )
+            };
+            if let Some(phases) = derived {
+                let mut candidate_min = phases.peak_bytes().min(candidate.measured_peak_bytes());
+                if let Some(res) = self.resident {
+                    if res.geometry == candidate.geometry {
+                        candidate_min = candidate_min.min(res.measured_peak_bytes());
+                    }
+                }
+                let replace = match best_d5 {
+                    None => true,
+                    Some((_, current_min)) => candidate_min < current_min,
                 };
-                if let Some(phases) = derived {
-                    return CellMinimumSummary {
-                        minimum_bytes: Some(phases.peak_bytes().min(base.measured_peak_bytes())),
-                        basis: CellMinimumBasis::AnchorDerived,
-                        source_anchor_id: Some(base.id.clone()),
-                        resident_anchor_id,
-                        resident_peak_bytes,
-                        optimized_anchor_id,
-                        optimized_peak_bytes,
-                        resident_derived_optimized_bytes: None,
-                    };
+                if replace {
+                    best_d5 = Some((candidate, candidate_min));
                 }
             }
+        }
+        if let Some((base, minimum_bytes)) = best_d5 {
+            return CellMinimumSummary {
+                minimum_bytes: Some(minimum_bytes),
+                basis: CellMinimumBasis::AnchorDerived,
+                source_anchor_id: Some(base.id.clone()),
+                resident_anchor_id,
+                resident_peak_bytes,
+                optimized_anchor_id,
+                optimized_peak_bytes,
+                resident_derived_optimized_bytes: None,
+            };
         }
 
         CellMinimumSummary {

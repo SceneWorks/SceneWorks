@@ -1,0 +1,193 @@
+{
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [
+    {
+      "artifact": {
+        "repository": "SceneWorks/wan2.2-t2v-a14b-mlx",
+        "resolvedRevision": "991eb255c544bbb2e1f1e07da4355c2f0a5337b7",
+        "variant": "q8"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sc-22736-wan2-2-t2v-a14b-mlx-q8-v1",
+      "capturedAt": "2026-12-13T16:31:14Z",
+      "diagnostics": {
+        "adapter": "memory-mlx-adapter",
+        "blockers": [
+          "registered-route runtime capture measures live memory and replay without synthetic fault injection"
+        ],
+        "execution": "executed",
+        "measurements": [
+          {
+            "name": "conditioningActivePeak",
+            "unit": "bytes",
+            "value": 62705652064
+          },
+          {
+            "name": "denoiseActivePeak",
+            "unit": "bytes",
+            "value": 63550120924
+          },
+          {
+            "name": "decodeActivePeak",
+            "unit": "bytes",
+            "value": 75391363892
+          },
+          {
+            "name": "overallAllocatorEnvelope",
+            "unit": "bytes",
+            "value": 158615116340
+          },
+          {
+            "name": "registeredRouteExecuted",
+            "unit": "count",
+            "value": 1
+          }
+        ]
+      },
+      "evidenceScope": "authoritative",
+      "fixture": "wan-2-2-t2v-a14b-mlx-q8-1280x720-f77-fps16-seed22736",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "imc-60f30868897bd2a2c6ff",
+      "loadShape": "eager_materialization",
+      "loadability": {
+        "resolvedPathFingerprint": "SceneWorks/wan2.2-t2v-a14b-mlx@991eb255c544bbb2e1f1e07da4355c2f0a5337b7:q8",
+        "result": "passed"
+      },
+      "logicalCaseId": "implan-14bdd2659f3c38ab6b0b",
+      "negativeMutation": null,
+      "observedMemory": {
+        "conditioning": {
+          "activeBytes": 62705652064,
+          "allocatorBytes": 114044374860,
+          "reclaimableBytes": 51338722796
+        },
+        "decode": {
+          "activeBytes": 75391363892,
+          "allocatorBytes": 75391363892,
+          "reclaimableBytes": 0
+        },
+        "denoise": {
+          "activeBytes": 63550120924,
+          "allocatorBytes": 146773873372,
+          "reclaimableBytes": 83223752448
+        },
+        "overall": {
+          "activeBytes": 75391363892,
+          "allocatorBytes": 158615116340,
+          "reclaimableBytes": 83223752448
+        }
+      },
+      "predictedPeakBytes": {
+        "conditioning": 65900904448,
+        "decode": 79188459520,
+        "denoise": 66773319680,
+        "overall": 79188459520
+      },
+      "quality": {
+        "contract": "registered route single-render capture; NOT MEASURED: sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+        "maximumErrorThreshold": 0.011764705882352941,
+        "meanErrorThreshold": 0.00392156862745098,
+        "result": "not_run",
+        "rootMeanSquareErrorThreshold": 0.0058823529411764705,
+        "warmPasses": 0
+      },
+      "repositories": {
+        "inference": {
+          "closureDigest": "8b66c918038abc6ab8ae323dfdcb330abc798145b41317ba55ffb18c84749fe5",
+          "dirty": false,
+          "revision": "33f89f9c1478b01d9139ab16a3a3a07a03debc0a"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:653a6c0ca924f01f277e1e5a3e781319d2faef69",
+          "revision": "0b393eb7cba22f06b227af11deaa5e04e7e30af8"
+        }
+      },
+      "scenarios": [
+        {
+          "effectiveBudgetBytes": 79188459520,
+          "name": "exact_fit",
+          "predictedBytes": 79188459520,
+          "reason": "the loaded provider accepted exact-fit equality between predicted peak and effective budget",
+          "result": "passed"
+        },
+        {
+          "name": "unknown_budget",
+          "reason": "the loaded provider rejected a zero/unknown budget",
+          "result": "passed"
+        },
+        {
+          "name": "stale_evidence",
+          "reason": "the loaded provider rejected a mutated calibration fingerprint",
+          "result": "passed"
+        },
+        {
+          "name": "warm_repeat",
+          "reason": "sc-22738 (2026-09-08): a video capture is ONE measured render; the clean warm control and warm repeat are not run on the video lane. The anchor's phase peaks come from the first render, and the two warm passes cost 2x the render on video (witnessed: scail2_14b:bf16:mlx 8,709 s per three-render capture, wan_2_2_t2v_14b:bf16:mlx 13,411 s, wan_2_2_t2v_14b:q4:mlx unfinished at 16,200 s). Output determinism, the warm-peak bound and post-cleanup retention are therefore NOT MEASURED for this record; nothing here is a zero",
+          "result": "not_run"
+        },
+        {
+          "name": "cancel",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "error",
+          "reason": "registered-route runtime capture measures live memory and replay without synthetic fault injection",
+          "result": "not_run"
+        },
+        {
+          "name": "loadability",
+          "result": "passed"
+        },
+        {
+          "name": "overlay",
+          "reason": "the calibration target declares overlay \"none\"; registered media generator route wan2_2_t2v_14b (text_to_video) executes no overlay, so this record has no second resident network to measure",
+          "result": "not_applicable"
+        }
+      ],
+      "status": "runtime_complete",
+      "strategy": {
+        "engagedRungs": [
+          "resident"
+        ],
+        "parameters": {},
+        "rung": "resident"
+      },
+      "sweep": {
+        "axes": [],
+        "cases": [
+          {
+            "parameters": {},
+            "result": "passed"
+          }
+        ],
+        "rangeVerified": true
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 77,
+          "height": 720,
+          "width": 1280
+        },
+        "mode": "text_to_video",
+        "modelId": "wan_2_2_t2v_14b",
+        "overlay": "none",
+        "provider": "wan2_2_t2v_14b",
+        "tier": "q8"
+      }
+    }
+  ],
+  "schemaVersion": 6
+}

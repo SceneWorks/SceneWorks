@@ -1,0 +1,62 @@
+{
+  "exceededBounds": [
+    {
+      "artifact": {
+        "inventorySha256": "e08b360d4f36a0e227060069c0c7f8339c0168964e9652452b3b64dee560af6b",
+        "repository": "SceneWorks/wan2.2-t2v-a14b-mlx",
+        "resolvedRevision": "991eb255c544bbb2e1f1e07da4355c2f0a5337b7",
+        "variant": "bf16"
+      },
+      "backend": "mlx",
+      "calibrationFingerprint": "sc-22736-wan2-2-t2v-a14b-mlx-dense-v1",
+      "capturedAt": "2026-12-12T11:16:10.316Z",
+      "ceilingBytes": 94822600832,
+      "eventFileSha256": "3f6f324716ccb3b4aa34d139f3507f3e496f5b80f44deedf5935cca1d883143f",
+      "hardware": {
+        "chip": "Apple M5 Max",
+        "memoryBytes": 137438953472,
+        "metalDevice": "Apple M5 Max",
+        "mlxMemoryLimitBytes": 130567005798,
+        "model": "Mac17,6",
+        "osVersion": "27.2.1",
+        "probe": "sysctl + sw_vers + system_profiler + mlx_rs::memory::get_memory_limit; wired=mlx_default_memory_limit/1.5",
+        "wiredLimitBytes": 87044670532
+      },
+      "harnessVersion": "sceneworks-memory-v5",
+      "id": "exc-1ec18966890ad4e6733f",
+      "loadShape": "eager_materialization",
+      "logicalCaseId": "implan-7c9b35cfe40d6559e2ed",
+      "observedFootprintBytes": 100284772856,
+      "reason": "physical_footprint_at_or_above_94822600832:observed_100284772856",
+      "referenceCount": 0,
+      "repositories": {
+        "inference": {
+          "closureDigest": "8b66c918038abc6ab8ae323dfdcb330abc798145b41317ba55ffb18c84749fe5",
+          "dirty": false,
+          "revision": "33f89f9c1478b01d9139ab16a3a3a07a03debc0a"
+        },
+        "sceneWorks": {
+          "dirty": false,
+          "matrixSourceRevision": "source-tree:8e7aebd8bf43348b414b11896319faaf0f009cd0",
+          "revision": "2c447810af99924c9bb781ef31ff3428d46edc10"
+        }
+      },
+      "target": {
+        "geometry": {
+          "batch": 1,
+          "frames": 77,
+          "height": 720,
+          "width": 1280
+        },
+        "mode": "text_to_video",
+        "modelId": "wan_2_2_t2v_14b",
+        "overlay": "none",
+        "provider": "wan2_2_t2v_14b",
+        "tier": "bf16"
+      }
+    }
+  ],
+  "harnessVersion": "sceneworks-memory-v5",
+  "records": [],
+  "schemaVersion": 6
+}

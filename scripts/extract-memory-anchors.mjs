@@ -733,36 +733,76 @@ export function currencyAttestationFor(previousStore, anchorId) {
   return recorded && typeof recorded === "object" ? recorded : null;
 }
 
+const SGA_EQUIVALENT_FEATURE_TO_RUNG = Object.freeze({
+  bounded_decode: "bounded_decode",
+  bounded_attention: "bounded_attention",
+  block_residency: "bounded_transformer_residency",
+});
+
 /**
  * Return the sorted list of non-resident memory-saving measures implemented for each
- * `<modelId>:<backend>` lane (SW-7418 / MMA-2). Combines the matrix's contract coverage with any
- * explicit `regime: "optimized"` captures retained in the packaged corpora so a lane whose
- * optimized capture engages deeper rungs than its manifest ladder still reflects every implemented
- * measure.
+ * `<modelId>:<backend>` lane (SW-7418 / MMA-2). Derives the complete implemented set from:
+ * - any explicit `resolvedMatrix.coverage` rows;
+ * - the typed SGA engine capabilities (`resolvedMatrix.capabilities[backend]`):
+ *   `memory.staged_residency_availability === "selectable"` (excluding `"unconditionally_engaged"`
+ *   engines where staging is the baseline resident fit and `"absent"` engines) plus every
+ *   applicable `class === "equivalent"` feature (`bounded_decode`, `bounded_attention`,
+ *   `block_residency` -> `bounded_transformer_residency`); and
+ * - any explicit `regime: "optimized"` captures retained in the packaged corpora.
  */
 export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new Map()) {
   const byLane = new Map();
-  for (const row of resolvedMatrix?.coverage ?? []) {
-    const key = `${row.modelId}:${row.backend}`;
+  const ensureLane = (key) => {
     let set = byLane.get(key);
     if (!set) {
       set = new Set();
       byLane.set(key, set);
     }
+    return set;
+  };
+  for (const row of resolvedMatrix?.coverage ?? []) {
+    const set = ensureLane(`${row.modelId}:${row.backend}`);
     if (row.implemented > 0 && row.rung !== "resident") {
       set.add(row.rung);
+    }
+  }
+  const unconditionalStagedLanes = new Set();
+  for (const model of resolvedMatrix?.models ?? []) {
+    for (const backend of model.backends ?? []) {
+      const route = model.resolvedRoutes?.[backend];
+      const cap = resolvedMatrix?.capabilities?.[backend];
+      const entry = route && cap
+        ? (cap.routes?.[route]
+          ?? cap.feature_routes?.[route]
+          ?? cap.transforms?.[route]
+          ?? cap.transforms?.image?.[route]
+          ?? null)
+        : null;
+      if (!entry) continue;
+      const laneKey = `${model.id}:${backend}`;
+      const set = ensureLane(laneKey);
+      if (entry.memory?.staged_residency_availability === "unconditionally_engaged") {
+        unconditionalStagedLanes.add(laneKey);
+      } else if (entry.memory?.staged_residency_availability === "selectable") {
+        set.add("staged_residency");
+      }
+      for (const feature of entry.features ?? []) {
+        if (feature?.applicable === true && feature?.class === "equivalent") {
+          const rung = SGA_EQUIVALENT_FEATURE_TO_RUNG[feature.feature_id];
+          if (rung) set.add(rung);
+        }
+      }
     }
   }
   for (const candidates of byRegimeIdentity.values()) {
     for (const candidate of candidates) {
       if (candidate.regime !== "optimized") continue;
-      const key = `${candidate.modelId}:${candidate.backend}`;
-      let set = byLane.get(key);
-      if (!set) {
-        set = new Set();
-        byLane.set(key, set);
-      }
-      if (candidate.measuredRegime?.staged) set.add("staged_residency");
+      const laneKey = `${candidate.modelId}:${candidate.backend}`;
+      const set = ensureLane(laneKey);
+      const stagedUnconditional =
+        unconditionalStagedLanes.has(laneKey)
+        || (candidate.backend === "mlx" && ENGINES_THAT_ALWAYS_STAGE.mlx.has(candidate.provider));
+      if (candidate.measuredRegime?.staged && !stagedUnconditional) set.add("staged_residency");
       if (candidate.measuredRegime?.decodeTiled) set.add("bounded_decode");
       if (candidate.measuredRegime?.attentionChunked) set.add("bounded_attention");
       if (candidate.measuredRegime?.transformerWindowed) set.add("bounded_transformer_residency");
@@ -777,8 +817,9 @@ export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new
  * Classify an anchor row's two-anchor role (SW-7418 / MMA-2 / D1):
  * - `resident`: least-optimized composition (no measures engaged, or `staged_residency` alone on
  *   an unconditionally-staged lane).
- * - `optimized`: every implemented measure for the lane is engaged (or an explicit `optimized`
- *   regime capture).
+ * - `optimized`: every implemented measure for the lane is engaged (including explicit `optimized`
+ *   regime captures, which are revalidated against the complete capability-derived measure set so
+ *   partial captures stay `interim`).
  * - `resident_and_optimized`: both conditions hold (a lane with no memory-saving measures beyond
  *   its least-optimized composition).
  * - `interim`: a partly optimized composition, an overlay witness (`regime: "lora"`), or the
@@ -808,7 +849,7 @@ export function classifyAnchorRole({
 
   const isOptimized =
     regime === "optimized"
-      ? true
+      ? implementedMeasures.length === 0 || implementedMeasures.every((rung) => engaged.has(rung))
       : regime === "resident"
         ? implementedMeasures.length === 0
         : implementedMeasures.length > 0

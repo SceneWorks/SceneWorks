@@ -419,7 +419,8 @@ export function indexModelQuantAnchors(store) {
     return entry;
   };
 
-  const isEligible = (anchor) => anchor.overlay == null && anchor.regime !== "lora";
+  const isEligible = (anchor) =>
+    anchor.overlay == null && anchor.regime !== "lora" && anchor.regime !== "resident_large";
 
   const isFullyOptimized = (anchor) => {
     if (anchor.anchorRole != null) {
@@ -466,7 +467,10 @@ export function indexModelQuantAnchors(store) {
     }
   }
 
-  // 2. `anchors` fallback for `optimized` and `resident`, plus `interimSource` filter.
+  // 2. `anchors` fallback for `optimized` and `resident`, plus `interimSource` (preferring base
+  //    anchors, then falling back to `regimeAnchors` such as partial explicit `:optimized` rows).
+  const isInterimRow = (anchor) =>
+    anchor.anchorRole != null ? anchor.anchorRole === "interim" : !isFullyOptimized(anchor);
   for (const anchor of store?.anchors ?? []) {
     if (!isEligible(anchor)) continue;
     const entry = getOrCreate(anchor);
@@ -476,9 +480,14 @@ export function indexModelQuantAnchors(store) {
     if (entry.resident === null && isTrueResident(anchor)) {
       entry.resident = anchor;
     }
-    const isInterim =
-      anchor.anchorRole != null ? anchor.anchorRole === "interim" : !isFullyOptimized(anchor);
-    if (entry.interimSource === null && isInterim) {
+    if (entry.interimSource === null && isInterimRow(anchor)) {
+      entry.interimSource = anchor;
+    }
+  }
+  for (const anchor of store?.regimeAnchors ?? []) {
+    if (!isEligible(anchor)) continue;
+    const entry = getOrCreate(anchor);
+    if (entry.interimSource === null && isInterimRow(anchor)) {
       entry.interimSource = anchor;
     }
   }
@@ -524,6 +533,19 @@ export function computeModelQuantMinimum(pair) {
       residentDerivedOptimizedBytes != null
         ? residentDerivedOptimizedBytes - optimizedPeakBytes
         : null;
+    const sameGeometryResidentLower =
+      pair.resident != null &&
+      pair.resident.geometry?.width === pair.optimized.geometry?.width &&
+      pair.resident.geometry?.height === pair.optimized.geometry?.height &&
+      pair.resident.geometry?.frames === pair.optimized.geometry?.frames &&
+      pair.resident.geometry?.fps === pair.optimized.geometry?.fps &&
+      residentPeakBytes < optimizedPeakBytes;
+    const effectiveMinimumBytes = sameGeometryResidentLower
+      ? residentPeakBytes
+      : optimizedPeakBytes;
+    const effectiveMinimumSourceId = sameGeometryResidentLower
+      ? pair.resident.id
+      : pair.optimized.id;
     return {
       modelQuantId: pair.modelQuantId,
       modelId: pair.modelId,
@@ -535,44 +557,62 @@ export function computeModelQuantMinimum(pair) {
       residentPeakBytes,
       optimizedAnchorId,
       optimizedPeakBytes,
-      minimumBytes: optimizedPeakBytes,
+      minimumBytes: effectiveMinimumBytes,
       minimumBasis: "measured",
-      minimumSource: `config/memory-anchors.json#${pair.optimized.id}`,
+      minimumSource: `config/memory-anchors.json#${effectiveMinimumSourceId}`,
       residentDerivedOptimizedBytes,
       residentDerivedGapBytes,
     };
   }
 
-  const base = pair.resident ?? pair.interimSource;
-  if (base && !base.underivedReason) {
+  let bestD5 = null;
+  for (const candidate of [pair.interimSource, pair.resident]) {
+    if (!candidate || candidate.underivedReason) continue;
     const derived =
-      base.geometry.frames === 1
-        ? deriveD5InterimImageMinimum(base, base.geometry.width, base.geometry.height)
+      candidate.geometry.frames === 1
+        ? deriveD5InterimImageMinimum(candidate, candidate.geometry.width, candidate.geometry.height)
         : deriveD5InterimVideoMinimum(
-            base,
-            base.geometry.width,
-            base.geometry.height,
-            base.geometry.frames,
+            candidate,
+            candidate.geometry.width,
+            candidate.geometry.height,
+            candidate.geometry.frames,
           );
-    if (derived) {
-      return {
-        modelQuantId: pair.modelQuantId,
-        modelId: pair.modelId,
-        backend: pair.backend,
-        tier: pair.tier,
-        transformerVariant: pair.transformerVariant,
-        decoder: pair.decoder,
-        residentAnchorId,
-        residentPeakBytes,
-        optimizedAnchorId,
-        optimizedPeakBytes,
-        minimumBytes: Math.max(derived.conditioning, derived.denoise, derived.decode),
-        minimumBasis: "anchor_derived",
-        minimumSource: `config/memory-anchors.json#${base.id}`,
-        residentDerivedOptimizedBytes: null,
-        residentDerivedGapBytes: null,
-      };
+    if (!derived) continue;
+    let candidateMin = Math.min(
+      Math.max(derived.conditioning, derived.denoise, derived.decode),
+      measuredPeakBytes(candidate),
+    );
+    if (
+      pair.resident != null &&
+      pair.resident.geometry?.width === candidate.geometry?.width &&
+      pair.resident.geometry?.height === candidate.geometry?.height &&
+      pair.resident.geometry?.frames === candidate.geometry?.frames &&
+      pair.resident.geometry?.fps === candidate.geometry?.fps
+    ) {
+      candidateMin = Math.min(candidateMin, residentPeakBytes);
     }
+    if (bestD5 == null || candidateMin < bestD5.minimumBytes) {
+      bestD5 = { base: candidate, minimumBytes: candidateMin };
+    }
+  }
+  if (bestD5) {
+    return {
+      modelQuantId: pair.modelQuantId,
+      modelId: pair.modelId,
+      backend: pair.backend,
+      tier: pair.tier,
+      transformerVariant: pair.transformerVariant,
+      decoder: pair.decoder,
+      residentAnchorId,
+      residentPeakBytes,
+      optimizedAnchorId,
+      optimizedPeakBytes,
+      minimumBytes: bestD5.minimumBytes,
+      minimumBasis: "anchor_derived",
+      minimumSource: `config/memory-anchors.json#${bestD5.base.id}`,
+      residentDerivedOptimizedBytes: null,
+      residentDerivedGapBytes: null,
+    };
   }
 
   return {

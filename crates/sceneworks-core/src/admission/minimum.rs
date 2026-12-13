@@ -690,51 +690,71 @@ pub fn compute_image_cell_minimum(
         });
     }
 
-    // 2. D5 interim minimum: derive optimized composition from a derivable resident/staged
-    //    anchor using its recorded component bytes and architecture facts (zero file reads).
-    if let Some(base) = anchors.resident.or(anchors.interim_source) {
+    // 2. D5 interim minimum: derive optimized composition from any derivable resident or interim
+    //    anchor using its recorded component bytes and architecture facts (zero file reads). When
+    //    both a resident and a partly optimized (e.g. staged-only) interim anchor exist, prefer
+    //    the tighter derived peak so a staged capture's measured phase separation is not masked by
+    //    resident progressive-materialization residue.
+    let mut best_d5: Option<(
+        &crate::memory_anchor::MemoryAnchor,
+        crate::memory_anchor::AnchorDerivedPhases,
+        crate::memory_anchor::ComponentBytes,
+        crate::memory_anchor::ArchitectureFacts,
+    )> = None;
+    for candidate in [anchors.interim_source, anchors.resident]
+        .into_iter()
+        .flatten()
+    {
         if let (Some(components), Some(facts)) = (
-            base.resolved_component_bytes(),
-            base.resolved_architecture_facts(),
+            candidate.resolved_component_bytes(),
+            candidate.resolved_architecture_facts(),
         ) {
             if let Some(derived) =
-                base.derive_d5_interim_image_minimum(&scale_req, components, facts)
+                candidate.derive_d5_interim_image_minimum(&scale_req, components, facts)
             {
-                let regime = base.optimized_request_regime();
-                let (optimized_strategy, optimized_parameters) =
-                    optimized_composition_from_regime(regime);
-                let mut phases = derived;
-                if imported_from_family {
-                    if let Some(import_bytes) = request.imported_weight_bytes {
-                        phases = adjust_phases_by_import_weight_delta(
-                            phases,
-                            import_bytes,
-                            components,
-                            request.imported_transformer_only,
-                            regime,
-                            facts,
-                        );
-                    }
+                let replace = match &best_d5 {
+                    None => true,
+                    Some((_, current, _, _)) => derived.peak_bytes() < current.peak_bytes(),
+                };
+                if replace {
+                    best_d5 = Some((candidate, derived, components, facts));
                 }
-                let (minimum_bytes, source_anchor_id) =
-                    bounded_minimum(phases.peak_bytes(), &base.id, EvidenceBasis::AnchorDerived);
-                return MinimumResolution::Resolved(ComputedMinimum {
-                    job_kind: MinimumJobKind::Image,
-                    model_id: request.model_id.to_owned(),
-                    tier: request.tier.to_owned(),
-                    backend: backend_key.to_owned(),
-                    domain,
-                    minimum_bytes,
-                    basis: EvidenceBasis::AnchorDerived,
-                    source_anchor_id: Some(source_anchor_id),
-                    reserve_rule: MinimumReserveRule::BackendDefault,
-                    exact_replay_pinned: request.exact_replay_pinned,
-                    unpriced_overlay: request.unpriced_overlay,
-                    optimized_strategy,
-                    optimized_parameters,
-                });
             }
         }
+    }
+    if let Some((base, derived, components, facts)) = best_d5 {
+        let regime = base.optimized_request_regime();
+        let (optimized_strategy, optimized_parameters) = optimized_composition_from_regime(regime);
+        let mut phases = derived;
+        if imported_from_family {
+            if let Some(import_bytes) = request.imported_weight_bytes {
+                phases = adjust_phases_by_import_weight_delta(
+                    phases,
+                    import_bytes,
+                    components,
+                    request.imported_transformer_only,
+                    regime,
+                    facts,
+                );
+            }
+        }
+        let (minimum_bytes, source_anchor_id) =
+            bounded_minimum(phases.peak_bytes(), &base.id, EvidenceBasis::AnchorDerived);
+        return MinimumResolution::Resolved(ComputedMinimum {
+            job_kind: MinimumJobKind::Image,
+            model_id: request.model_id.to_owned(),
+            tier: request.tier.to_owned(),
+            backend: backend_key.to_owned(),
+            domain,
+            minimum_bytes,
+            basis: EvidenceBasis::AnchorDerived,
+            source_anchor_id: Some(source_anchor_id),
+            reserve_rule: MinimumReserveRule::BackendDefault,
+            exact_replay_pinned: request.exact_replay_pinned,
+            unpriced_overlay: request.unpriced_overlay,
+            optimized_strategy,
+            optimized_parameters,
+        });
     }
 
     MinimumResolution::None {
@@ -956,28 +976,84 @@ pub fn resolve_video_minimum_from_store(
         });
     }
 
-    if let Some(base) = anchors.resident.or(anchors.interim_source) {
-        if base.underived_reason.is_none() {
-            if let Some(derived) = base.derive_d5_interim_video_minimum(
+    let mut best_d5: Option<(
+        &crate::memory_anchor::MemoryAnchor,
+        crate::memory_anchor::AnchorDerivedPhases,
+    )> = None;
+    for candidate in [anchors.interim_source, anchors.resident]
+        .into_iter()
+        .flatten()
+    {
+        if candidate.underived_reason.is_none() {
+            if let Some(derived) = candidate.derive_d5_interim_video_minimum(
                 query.width,
                 query.height,
                 query.frames,
                 Some(canonical_mode),
                 query.overlay_bytes,
             ) {
-                let source_component_total_bytes = base.resolved_component_bytes().map(|c| {
-                    c.conditioning
-                        .saturating_add(c.transformer)
-                        .saturating_add(c.decoder)
-                });
-                return Some(ResolvedVideoAnchorMinimum {
-                    minimum_bytes: derived.peak_bytes(),
-                    basis: EvidenceBasis::AnchorDerived,
-                    source_anchor_id: base.id.clone(),
-                    source_component_total_bytes,
-                });
+                let replace = match &best_d5 {
+                    None => true,
+                    Some((_, current)) => derived.peak_bytes() < current.peak_bytes(),
+                };
+                if replace {
+                    best_d5 = Some((candidate, derived));
+                }
             }
         }
+    }
+    if let Some((base, derived)) = best_d5 {
+        let source_component_total_bytes = base.resolved_component_bytes().map(|c| {
+            c.conditioning
+                .saturating_add(c.transformer)
+                .saturating_add(c.decoder)
+        });
+        return Some(ResolvedVideoAnchorMinimum {
+            minimum_bytes: derived.peak_bytes(),
+            basis: EvidenceBasis::AnchorDerived,
+            source_anchor_id: base.id.clone(),
+            source_component_total_bytes,
+        });
+    }
+
+    // 3. Exact-point replay for non-derivable (`underived_reason.is_some()`) interim or resident
+    //    video anchors when no fully optimized anchor exists: return the tighter measured peak at
+    //    the exact measured `(width, height, frames, mode, overlay=0)` coordinate as
+    //    `AnchorDerived`, but never extrapolate an underived row to larger/different geometry.
+    let mut best_exact: Option<(&crate::memory_anchor::MemoryAnchor, u64)> = None;
+    for candidate in [anchors.interim_source, anchors.resident]
+        .into_iter()
+        .flatten()
+    {
+        let exact_anchor_match = query.width == candidate.geometry.width
+            && query.height == candidate.geometry.height
+            && query.frames == candidate.geometry.frames
+            && query.overlay_bytes == 0
+            && canonical_mode == candidate.mode;
+        if !exact_anchor_match {
+            continue;
+        }
+        let peak = candidate.measured_peak_bytes();
+        let replace = match best_exact {
+            None => true,
+            Some((_, current_peak)) => peak < current_peak,
+        };
+        if replace {
+            best_exact = Some((candidate, peak));
+        }
+    }
+    if let Some((base, minimum_bytes)) = best_exact {
+        let source_component_total_bytes = base.resolved_component_bytes().map(|c| {
+            c.conditioning
+                .saturating_add(c.transformer)
+                .saturating_add(c.decoder)
+        });
+        return Some(ResolvedVideoAnchorMinimum {
+            minimum_bytes,
+            basis: EvidenceBasis::AnchorDerived,
+            source_anchor_id: base.id.clone(),
+            source_component_total_bytes,
+        });
     }
 
     None
@@ -2412,6 +2488,8 @@ impl MinimumProvider for LlmVlmMinimumProvider {
             }
 
             // 2. Measured SenseNova-U1 unified anchor from the image anchor store (E2 cross-mode).
+            //    Require a measured optimized endpoint (two-anchor rule) before cross-mode
+            //    derivation; a resident-only capture falls through to the catalog floor below.
             if target.is_sensenova {
                 let sn_key = ModelQuantKey::image(&target.model_id, anchor_backend, &target.tier);
                 let sn_anchors = store.anchors_for_model_quant(&sn_key);
@@ -5844,13 +5922,25 @@ mod tests {
             .resolved()
             .is_some());
 
-        // 3. SenseNova-U1 VQA & Interleave resolve from packaged anchors (cross-mode E2).
+        // 3. SenseNova-U1 VQA & Interleave: a resident-only packaged SenseNova store (where
+        //    `bounded_attention` is implemented but no optimized endpoint is measured) must NOT
+        //    supply an anchor-derived VQA minimum — it falls back to the catalog floor. Once a
+        //    paired optimized endpoint is present, cross-mode E2 derivation resolves `AnchorDerived`.
         let vqa_payload = json_obj(json!({
             "model": "sensenova_u1_8b",
             "variant": "q4",
             "question": "What is in the image?",
         }));
-        let vqa_min = registry
+        let sn_pair = store.anchors_for_model_quant(&ModelQuantKey::image(
+            "sensenova_u1_8b",
+            AnchorBackend::Candle,
+            "q4",
+        ));
+        assert!(
+            sn_pair.resident.is_some() && sn_pair.optimized.is_none(),
+            "packaged sensenova_u1_8b:candle:q4 must be resident-only for this regression"
+        );
+        let vqa_floor = registry
             .compute(&MinimumLookupContext::new(
                 &JobType::ImageVqa,
                 &vqa_payload,
@@ -5858,7 +5948,32 @@ mod tests {
                 Some(store),
             ))
             .resolved()
-            .expect("SenseNova VQA Candle q4")
+            .expect("SenseNova VQA Candle q4 floor fallback")
+            .clone();
+        assert_eq!(vqa_floor.model_id, "sensenova_u1_8b");
+        assert_eq!(vqa_floor.tier, "q4");
+        assert_eq!(vqa_floor.basis, EvidenceBasis::Floor);
+        assert!(vqa_floor.source_anchor_id.is_none());
+
+        let mut paired_sn_store = store.clone();
+        let mut sn_opt = sn_pair
+            .resident
+            .expect("packaged sensenova_u1_8b:candle:q4 resident")
+            .clone();
+        sn_opt.id = "regime:sensenova_u1_8b:candle:q4:base:base:optimized:test".to_owned();
+        sn_opt.regime = Some(crate::memory_calibration::AnchorRegime::Optimized);
+        sn_opt.anchor_role = Some(crate::memory_anchor::AnchorRole::Optimized);
+        sn_opt.measured_regime.attention_chunked = true;
+        paired_sn_store.regime_anchors.push(sn_opt);
+        let vqa_min = registry
+            .compute(&MinimumLookupContext::new(
+                &JobType::ImageVqa,
+                &vqa_payload,
+                "candle",
+                Some(&paired_sn_store),
+            ))
+            .resolved()
+            .expect("SenseNova VQA Candle q4 paired optimized anchor")
             .clone();
         assert_eq!(vqa_min.model_id, "sensenova_u1_8b");
         assert_eq!(vqa_min.tier, "q4");
@@ -6046,31 +6161,35 @@ mod tests {
         let store = packaged_memory_anchors().expect("packaged store loads");
         let registry = MinimumRegistry::default_providers();
 
-        // 1. Packaged optimized anchor: ltx_2_3 MLX q8 (at its actual measured anchor geometry).
+        // 1. Packaged optimized anchor: ltx_2_5 MLX bf16 distilled/conv (engages every
+        //    capability-declared equivalent optimization). Exact anchor geometry returns
+        //    `Measured` at the exact peak; larger geometry scales via `AnchorDerived`.
         let opt = store
             .optimized_anchor_for(&ModelQuantKey::video(
-                "ltx_2_3",
+                "ltx_2_5",
                 AnchorBackend::Mlx,
-                "q8",
-                None,
-                None,
+                "bf16",
+                Some(Ltx25TransformerVariant::Distilled),
+                Some(Ltx25Decoder::Conv),
             ))
-            .expect("ltx_2_3 MLX q8 optimized anchor");
+            .expect("ltx_2_5 MLX bf16 distilled/conv optimized anchor");
         let anchor_payload = json_obj(json!({
-            "model": "ltx_2_3",
+            "model": "ltx_2_5",
             "mode": "text_to_video",
             "width": opt.geometry.width,
             "height": opt.geometry.height,
             "frames": opt.geometry.frames,
-            "variant": "q8",
+            "variant": "bf16",
+            "advanced": { "transformerVariant": "distilled", "vaeDecoder": "conv" }
         }));
         let larger_payload = json_obj(json!({
-            "model": "ltx_2_3",
+            "model": "ltx_2_5",
             "mode": "text_to_video",
-            "width": 3840,
-            "height": 2160,
-            "frames": 961,
-            "variant": "q8",
+            "width": 1920,
+            "height": 1088,
+            "frames": 241,
+            "variant": "bf16",
+            "advanced": { "transformerVariant": "distilled", "vaeDecoder": "conv" }
         }));
         let min_anchor = registry
             .compute(&MinimumLookupContext::new(
@@ -6080,7 +6199,7 @@ mod tests {
                 Some(store),
             ))
             .resolved()
-            .expect("ltx_2_3 MLX q8 anchor min")
+            .expect("ltx_2_5 MLX bf16 anchor min")
             .clone();
         let min_larger = registry
             .compute(&MinimumLookupContext::new(
@@ -6090,7 +6209,7 @@ mod tests {
                 Some(store),
             ))
             .resolved()
-            .expect("ltx_2_3 MLX q8 larger min")
+            .expect("ltx_2_5 MLX bf16 larger min")
             .clone();
 
         assert_eq!(min_anchor.basis, EvidenceBasis::Measured);
@@ -6107,9 +6226,8 @@ mod tests {
             min_anchor.minimum_bytes
         );
 
-        // 2. Packaged optimized anchor: ltx_2_5 MLX bf16 distilled/conv (1280x704, 145 frames)
-        //    + D5 interim Candle bf16.
-        let ltx25_mlx = json_obj(json!({
+        // 2. D5 interim video minimum: ltx_2_5 Candle bf16 distilled/conv.
+        let ltx25_candle = json_obj(json!({
             "model": "ltx_2_5",
             "mode": "text_to_video",
             "width": 1280,
@@ -6118,21 +6236,10 @@ mod tests {
             "variant": "bf16",
             "advanced": { "transformerVariant": "distilled", "vaeDecoder": "conv" }
         }));
-        let ltx25_mlx_min = registry
-            .compute(&MinimumLookupContext::new(
-                &JobType::VideoGenerate,
-                &ltx25_mlx,
-                "mlx",
-                Some(store),
-            ))
-            .resolved()
-            .expect("ltx_2_5 MLX bf16 min")
-            .clone();
-        assert_eq!(ltx25_mlx_min.basis, EvidenceBasis::Measured);
         let ltx25_candle_min = registry
             .compute(&MinimumLookupContext::new(
                 &JobType::VideoGenerate,
-                &ltx25_mlx,
+                &ltx25_candle,
                 "candle",
                 Some(store),
             ))
@@ -6143,6 +6250,9 @@ mod tests {
         assert!(ltx25_candle_min.minimum_bytes > 0);
 
         // 3. Packaged scail2_14b Candle q4 (mode animate_character canonicalizes to animation).
+        //    Its staged capture (~33.18 GB) stays `interim` until deeper equivalent rungs are
+        //    measured, so minimum resolution selects the staged interim anchor (`AnchorDerived`)
+        //    rather than the ~85.53 GB unoptimized resident capture.
         let scail_payload = json_obj(json!({
             "model": "scail2_14b",
             "mode": "animate_character",
@@ -6161,7 +6271,12 @@ mod tests {
             .resolved()
             .expect("scail2_14b Candle q4 min")
             .clone();
-        assert_eq!(scail_min.basis, EvidenceBasis::Measured);
+        assert_eq!(scail_min.basis, EvidenceBasis::AnchorDerived);
+        assert!(
+            scail_min.minimum_bytes < 40 * BYTES_PER_GIB,
+            "scail2_14b Candle q4 must resolve from its staged interim capture (~33.18 GB), got {}",
+            scail_min.minimum_bytes
+        );
     }
 
     #[test]
@@ -7262,7 +7377,12 @@ mod tests {
             .resolved_component_bytes()
             .expect("component bytes")
             .transformer;
-        let minimum = |width, height, reference_count, overlay_bytes, import: Option<u64>| {
+        let minimum_from = |target_store: &MemoryAnchorStore,
+                            width,
+                            height,
+                            reference_count,
+                            overlay_bytes,
+                            import: Option<u64>| {
             compute_image_cell_minimum(
                 &ImageCellMinimumRequest {
                     model_id: "my_fine_tune",
@@ -7280,7 +7400,7 @@ mod tests {
                     exact_replay_pinned: false,
                     unpriced_overlay: false,
                 },
-                store,
+                target_store,
             )
             .resolved()
             .expect("imported krea minimum")
@@ -7290,6 +7410,44 @@ mod tests {
             .price(resident, 1664, 2496, 1, None, false)
             .expect("inside the measured pair")
             .peak_bytes();
+
+        // Packaged store with capability-derived D5 interim optimizations stays well below the
+        // measured resident ceiling.
+        let packaged_plain = minimum_from(store, 1664, 2496, 0, 0, None);
+        assert!(packaged_plain.minimum_bytes <= measured);
+        assert_eq!(packaged_plain.basis, EvidenceBasis::AnchorDerived);
+        assert!(packaged_plain.minimum_bytes < gib_to_bytes(45.0));
+
+        // When a cell's single-anchor derivation WOULD exceed the measured resident pair (e.g.
+        // without deeper optimization measures), `measured_resident_ceiling` clamps it exactly to
+        // `measured` while still charging adapters and checkpoint weight deltas in full.
+        let mut unoptimized_store = store.clone();
+        unoptimized_store.anchors.retain(|a| {
+            !(a.model_id == "krea_2_raw" && a.backend == AnchorBackend::Candle && a.tier == "bf16")
+        });
+        for anchor in &mut unoptimized_store.regime_anchors {
+            if anchor.model_id == "krea_2_raw"
+                && anchor.backend == AnchorBackend::Candle
+                && anchor.tier == "bf16"
+            {
+                anchor.implemented_measures = Some(crate::memory_anchor::AnchorMeasuredRegime {
+                    decode_tiled: false,
+                    transformer_windowed: false,
+                    staged: false,
+                    attention_chunked: false,
+                });
+            }
+        }
+        let minimum = |width, height, reference_count, overlay_bytes, import: Option<u64>| {
+            minimum_from(
+                &unoptimized_store,
+                width,
+                height,
+                reference_count,
+                overlay_bytes,
+                import,
+            )
+        };
 
         let plain = minimum(1664, 2496, 0, 0, None);
         assert_eq!(plain.minimum_bytes, measured);
