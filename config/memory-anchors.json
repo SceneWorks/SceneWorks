@@ -16854,6 +16854,75 @@
       }
     },
     {
+      "id": "wan_2_2_t2v_14b:mlx:q4:base:base:sc-22736-wan2-2-t2v-a14b-mlx-q4-v1:imc-2df263050386a8cc8516",
+      "modelQuantId": "wan_2_2_t2v_14b:mlx:q4",
+      "modelId": "wan_2_2_t2v_14b",
+      "modelFamily": "wan-video",
+      "route": "wan2_2_t2v_14b",
+      "provider": "wan2_2_t2v_14b",
+      "backend": "mlx",
+      "tier": "q4",
+      "transformerVariant": null,
+      "decoder": null,
+      "anchorRole": "resident_and_optimized",
+      "implementedMeasures": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "mode": "text_to_video",
+      "overlay": null,
+      "referenceCount": 0,
+      "loadShape": "eager_materialization",
+      "measuredRegime": {
+        "decodeTiled": false,
+        "transformerWindowed": false,
+        "staged": false,
+        "attentionChunked": false
+      },
+      "source": {
+        "path": "docs/calibration/sw-f398/wan-2-2-t2v-14b-q4-mlx-evidence.json",
+        "sha256": "ee39bd0938396c8dfc870cd9fd9a0da322cc818958b892f23ecbb3bdac1c51d2",
+        "recordId": "imc-2df263050386a8cc8516",
+        "calibrationFingerprint": "sc-22736-wan2-2-t2v-a14b-mlx-q4-v1",
+        "loaderClosureDigest": "1a90b42df75a859b020247f0c35ff7c0cb95c3bf58814f3d9b6a61b8f6f04dc2"
+      },
+      "geometry": {
+        "width": 1280,
+        "height": 720,
+        "frames": 77,
+        "fps": null
+      },
+      "phaseActivePeakBytes": {
+        "conditioning": 49387504576,
+        "denoise": 49498895324,
+        "decode": 75391363892
+      },
+      "phaseAllocatorEnvelopeBytes": {
+        "conditioning": 100726227372,
+        "denoise": 118671422172,
+        "decode": 75391363892
+      },
+      "overallAllocatorEnvelopeBytes": 144563890740,
+      "underivedReason": "the source record states no (transformer variant, decoder) pipeline axes and the video law's per-token coefficients are keyed on them; this anchor validates its measured point and prices nothing beyond it",
+      "componentBytes": {
+        "conditioning": 9847684397,
+        "transformer": 18288556737,
+        "decoder": 508000000
+      },
+      "architectureFacts": {
+        "attentionHeads": 40,
+        "headDim": 128,
+        "transformerBlocks": 40,
+        "patchSize": 2,
+        "latentChannels": 16,
+        "vaeSpatialScale": 8,
+        "vaeTemporalScale": 4,
+        "activationDtypeWidth": 2
+      }
+    },
+    {
       "id": "z_image:candle:bf16:base:base:z-image-cuda-staged-tiled-decode-bounded-attention-device-format-blocks-v2:imc-77368bd5bc1d2af78b98",
       "modelQuantId": "z_image:candle:bf16",
       "modelId": "z_image",
@@ -19156,17 +19225,6 @@
       "route": "wan2_2_t2v_14b",
       "backend": "mlx",
       "tier": "bf16",
-      "basis": "no_retained_evidence",
-      "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
-      "evidence": null
-    },
-    {
-      "id": "analytic:wan_2_2_t2v_14b:mlx:q4",
-      "modelId": "wan_2_2_t2v_14b",
-      "modelFamily": "wan-video",
-      "route": "wan2_2_t2v_14b",
-      "backend": "mlx",
-      "tier": "q4",
       "basis": "no_retained_evidence",
       "reason": "no retained render, provider constant or measured manifest declaration covers this cell; its peak is derived analytically from architecture facts alone",
       "evidence": null
