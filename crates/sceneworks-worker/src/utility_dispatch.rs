@@ -3935,7 +3935,7 @@ mod minimum_admission_pre_guard_tests {
                 .as_object()
                 .cloned()
                 .unwrap();
-            let sn_candle_min = crate::admission::MinimumRegistry::default_providers()
+            let sn_candle_resolved = crate::admission::MinimumRegistry::default_providers()
                 .compute(&crate::admission::MinimumLookupContext::new(
                     &job_type,
                     &sn_payload,
@@ -3944,8 +3944,11 @@ mod minimum_admission_pre_guard_tests {
                 ))
                 .resolved()
                 .expect("SenseNova Candle q4 min")
-                .minimum_bytes;
-            let reserve = crate::admission::budget::candle_vram_reserve_bytes();
+                .clone();
+            let sn_candle_min = sn_candle_resolved.minimum_bytes;
+            let reserve = sn_candle_resolved
+                .reserve_rule
+                .resolve_reserve_bytes(crate::admission::budget::candle_vram_reserve_bytes());
             let sn_candle_below = crate::admission::image::SnapshotBackendBudget::single(
                 "candle",
                 Ok(MemoryBudgetSnapshot::single_domain(
@@ -4003,15 +4006,46 @@ mod minimum_admission_pre_guard_tests {
                 PreGuardDecision::Fits { .. }
             ));
 
-            let sn_mlx_min = crate::admission::MinimumRegistry::default_providers()
+            // Resident-only SenseNova MLX (no measured optimized endpoint and no MLX floor)
+            // abstains cleanly (`D3`), whereas a paired optimized SenseNova MLX anchor resolves
+            // and Warns below minimum (`D8`).
+            let sn_mlx_resident_only = crate::admission::MinimumRegistry::default_providers()
                 .compute(&crate::admission::MinimumLookupContext::new(
                     &job_type,
                     &sn_payload,
                     "mlx",
                     store,
+                ));
+            assert!(
+                sn_mlx_resident_only.resolved().is_none(),
+                "resident-only SenseNova MLX {:?} without floor must abstain until optimized endpoint lands",
+                job_type
+            );
+            let mut paired_sn_mlx_store = store.expect("packaged store").clone();
+            let mut sn_mlx_opt = paired_sn_mlx_store
+                .anchors_for_model_quant(&sceneworks_core::memory_anchor::ModelQuantKey::image(
+                    "sensenova_u1_8b",
+                    sceneworks_core::memory_anchor::AnchorBackend::Mlx,
+                    "q4",
+                ))
+                .resident
+                .expect("packaged sensenova_u1_8b:mlx:q4 resident anchor")
+                .clone();
+            sn_mlx_opt.id = "regime:sensenova_u1_8b:mlx:q4:base:base:optimized:test".to_owned();
+            sn_mlx_opt.regime = Some(sceneworks_core::memory_calibration::AnchorRegime::Optimized);
+            sn_mlx_opt.anchor_role = Some(sceneworks_core::memory_anchor::AnchorRole::Optimized);
+            sn_mlx_opt.measured_regime.attention_chunked = true;
+            paired_sn_mlx_store.regime_anchors.push(sn_mlx_opt);
+
+            let sn_mlx_min = crate::admission::MinimumRegistry::default_providers()
+                .compute(&crate::admission::MinimumLookupContext::new(
+                    &job_type,
+                    &sn_payload,
+                    "mlx",
+                    Some(&paired_sn_mlx_store),
                 ))
                 .resolved()
-                .expect("SenseNova MLX q4 min")
+                .expect("paired SenseNova MLX q4 min")
                 .minimum_bytes;
             let sn_mlx_below = crate::admission::image::SnapshotBackendBudget::single(
                 "mlx",
@@ -4029,7 +4063,7 @@ mod minimum_admission_pre_guard_tests {
                         &sn_payload,
                         "mlx",
                         1,
-                        store,
+                        Some(&paired_sn_mlx_store),
                         &sn_mlx_below,
                     ),
                     PreGuardDecision::Warn { .. }
@@ -4213,6 +4247,17 @@ mod minimum_admission_pre_guard_tests {
             480,
             121,
             16 * GIB,
+        ));
+        store.anchors.push(make_anchor(
+            "ltx_2_3",
+            "ltx-video",
+            AnchorBackend::Mlx,
+            "q8",
+            "text_to_video",
+            768,
+            512,
+            177,
+            22 * GIB,
         ));
         store.anchors.push(make_anchor(
             "wan_2_2_t2v_14b",
