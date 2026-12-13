@@ -134,8 +134,9 @@ The full preview shows the asset large over a row of actions.
 - For images, **Zoom in**, **Zoom out** and **Fit to view** control the picture. **Full
   screen** fills the display; press **Esc** to leave it.
 - **Original** and **Upscaled** switch between the two versions when an image has an upscale.
-  **Compare original** shows an edited image beside the image it was edited from; choose
-  **Exit compare** to return.
+  **Compare original** shows an edited image beside the image it was edited from. Zooming or
+  dragging either image moves both, so you see the same place in each. Choose **Exit compare**
+  to return.
 - Right-click the picture for **Save As…**, **Analyze for AI**, **Full screen**,
   **Compare with original**, **Zoom In**, **Zoom Out**, **Fit to View**, and an **Edit in**
   submenu with **Image Editor** and **Image Studio**. In the desktop app the menu also has
