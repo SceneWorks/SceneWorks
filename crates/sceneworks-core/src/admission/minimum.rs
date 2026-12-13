@@ -949,41 +949,40 @@ pub fn resolve_video_minimum_from_store(
         });
     }
 
-    // 3. Measured non-LTX interim or resident video anchor (e.g. Wan 2.2 / SCAIL2 staged or
-    //    resident captures awaiting a deeper `:optimized` capture): scale via
-    //    `scale_optimized_video_peak` and prefer the tighter measured anchor (so a staged capture
-    //    takes precedence over an unoptimized resident capture), reporting `AnchorDerived`.
-    let mut best_scaled: Option<(
-        &crate::memory_anchor::MemoryAnchor,
-        crate::memory_anchor::AnchorDerivedPhases,
-    )> = None;
+    // 3. Exact-point replay for non-derivable (`underived_reason.is_some()`) interim or resident
+    //    video anchors when no fully optimized anchor exists: return the tighter measured peak at
+    //    the exact measured `(width, height, frames, mode, overlay=0)` coordinate as
+    //    `AnchorDerived`, but never extrapolate an underived row to larger/different geometry.
+    let mut best_exact: Option<(&crate::memory_anchor::MemoryAnchor, u64)> = None;
     for candidate in [anchors.interim_source, anchors.resident]
         .into_iter()
         .flatten()
     {
-        let facts = candidate.resolved_architecture_facts().unwrap_or_default();
-        let mut scale_req =
-            OptimizedVideoScaleRequest::new(query.width, query.height, query.frames);
-        scale_req.overlay_bytes = query.overlay_bytes;
-        scale_req.mode = Some(canonical_mode.to_owned());
-        if let Some(derived) = candidate.scale_optimized_video_peak(&scale_req, facts) {
-            let replace = match &best_scaled {
-                None => true,
-                Some((_, current)) => derived.peak_bytes() < current.peak_bytes(),
-            };
-            if replace {
-                best_scaled = Some((candidate, derived));
-            }
+        let exact_anchor_match = query.width == candidate.geometry.width
+            && query.height == candidate.geometry.height
+            && query.frames == candidate.geometry.frames
+            && query.overlay_bytes == 0
+            && canonical_mode == candidate.mode;
+        if !exact_anchor_match {
+            continue;
+        }
+        let peak = candidate.measured_peak_bytes();
+        let replace = match best_exact {
+            None => true,
+            Some((_, current_peak)) => peak < current_peak,
+        };
+        if replace {
+            best_exact = Some((candidate, peak));
         }
     }
-    if let Some((base, derived)) = best_scaled {
+    if let Some((base, minimum_bytes)) = best_exact {
         let source_component_total_bytes = base.resolved_component_bytes().map(|c| {
             c.conditioning
                 .saturating_add(c.transformer)
                 .saturating_add(c.decoder)
         });
         return Some(ResolvedVideoAnchorMinimum {
-            minimum_bytes: derived.peak_bytes(),
+            minimum_bytes,
             basis: EvidenceBasis::AnchorDerived,
             source_anchor_id: base.id.clone(),
             source_component_total_bytes,
@@ -6075,31 +6074,35 @@ mod tests {
         let store = packaged_memory_anchors().expect("packaged store loads");
         let registry = MinimumRegistry::default_providers();
 
-        // 1. Packaged optimized anchor: ltx_2_3 MLX q8 (at its actual measured anchor geometry).
+        // 1. Packaged optimized anchor: ltx_2_5 MLX bf16 distilled/conv (engages every
+        //    capability-declared equivalent optimization). Exact anchor geometry returns
+        //    `Measured` at the exact peak; larger geometry scales via `AnchorDerived`.
         let opt = store
             .optimized_anchor_for(&ModelQuantKey::video(
-                "ltx_2_3",
+                "ltx_2_5",
                 AnchorBackend::Mlx,
-                "q8",
-                None,
-                None,
+                "bf16",
+                Some(Ltx25TransformerVariant::Distilled),
+                Some(Ltx25Decoder::Conv),
             ))
-            .expect("ltx_2_3 MLX q8 optimized anchor");
+            .expect("ltx_2_5 MLX bf16 distilled/conv optimized anchor");
         let anchor_payload = json_obj(json!({
-            "model": "ltx_2_3",
+            "model": "ltx_2_5",
             "mode": "text_to_video",
             "width": opt.geometry.width,
             "height": opt.geometry.height,
             "frames": opt.geometry.frames,
-            "variant": "q8",
+            "variant": "bf16",
+            "advanced": { "transformerVariant": "distilled", "vaeDecoder": "conv" }
         }));
         let larger_payload = json_obj(json!({
-            "model": "ltx_2_3",
+            "model": "ltx_2_5",
             "mode": "text_to_video",
-            "width": 3840,
-            "height": 2160,
-            "frames": 961,
-            "variant": "q8",
+            "width": 1920,
+            "height": 1088,
+            "frames": 241,
+            "variant": "bf16",
+            "advanced": { "transformerVariant": "distilled", "vaeDecoder": "conv" }
         }));
         let min_anchor = registry
             .compute(&MinimumLookupContext::new(
@@ -6109,7 +6112,7 @@ mod tests {
                 Some(store),
             ))
             .resolved()
-            .expect("ltx_2_3 MLX q8 anchor min")
+            .expect("ltx_2_5 MLX bf16 anchor min")
             .clone();
         let min_larger = registry
             .compute(&MinimumLookupContext::new(
@@ -6119,7 +6122,7 @@ mod tests {
                 Some(store),
             ))
             .resolved()
-            .expect("ltx_2_3 MLX q8 larger min")
+            .expect("ltx_2_5 MLX bf16 larger min")
             .clone();
 
         assert_eq!(min_anchor.basis, EvidenceBasis::Measured);
@@ -6136,9 +6139,8 @@ mod tests {
             min_anchor.minimum_bytes
         );
 
-        // 2. Packaged optimized anchor: ltx_2_5 MLX bf16 distilled/conv (1280x704, 145 frames)
-        //    + D5 interim Candle bf16.
-        let ltx25_mlx = json_obj(json!({
+        // 2. D5 interim video minimum: ltx_2_5 Candle bf16 distilled/conv.
+        let ltx25_candle = json_obj(json!({
             "model": "ltx_2_5",
             "mode": "text_to_video",
             "width": 1280,
@@ -6147,21 +6149,10 @@ mod tests {
             "variant": "bf16",
             "advanced": { "transformerVariant": "distilled", "vaeDecoder": "conv" }
         }));
-        let ltx25_mlx_min = registry
-            .compute(&MinimumLookupContext::new(
-                &JobType::VideoGenerate,
-                &ltx25_mlx,
-                "mlx",
-                Some(store),
-            ))
-            .resolved()
-            .expect("ltx_2_5 MLX bf16 min")
-            .clone();
-        assert_eq!(ltx25_mlx_min.basis, EvidenceBasis::Measured);
         let ltx25_candle_min = registry
             .compute(&MinimumLookupContext::new(
                 &JobType::VideoGenerate,
-                &ltx25_mlx,
+                &ltx25_candle,
                 "candle",
                 Some(store),
             ))

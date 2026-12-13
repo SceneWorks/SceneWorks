@@ -2222,8 +2222,9 @@ test("PR #3678 regression: implementedMeasures derives from typed SGA capabiliti
   assert.deepEqual(impl.get("staged_only_lane:candle"), ["staged_residency"]);
   assert.deepEqual(impl.get("minimax_h3_image:mlx"), []);
 
-  // A staging-only capture on a lane supporting deeper equivalent features MUST stay `interim`,
-  // and its unoptimized resident capture MUST stay `resident` (never `resident_and_optimized`).
+  // A staging-only capture on a lane supporting deeper equivalent features MUST stay `interim`
+  // whether it is a base capture OR explicitly tagged `regime: "optimized"`, and its unoptimized
+  // resident capture MUST stay `resident` (never `resident_and_optimized`).
   assert.equal(
     classifyAnchorRole({
       measuredRegime: { staged: true, decodeTiled: false, attentionChunked: false, transformerWindowed: false },
@@ -2231,6 +2232,22 @@ test("PR #3678 regression: implementedMeasures derives from typed SGA capabiliti
       implementedMeasures: impl.get("krea_2_raw:candle"),
     }),
     "interim",
+  );
+  assert.equal(
+    classifyAnchorRole({
+      measuredRegime: { staged: true, decodeTiled: false, attentionChunked: false, transformerWindowed: false },
+      regime: "optimized",
+      implementedMeasures: impl.get("krea_2_raw:candle"),
+    }),
+    "interim",
+  );
+  assert.equal(
+    classifyAnchorRole({
+      measuredRegime: { staged: true, decodeTiled: true, attentionChunked: true, transformerWindowed: true },
+      regime: "optimized",
+      implementedMeasures: impl.get("krea_2_raw:candle"),
+    }),
+    "optimized",
   );
   assert.equal(
     classifyAnchorRole({
@@ -2310,4 +2327,18 @@ test("PR #3678 regression: implementedMeasures derives from typed SGA capabiliti
     wanStaged.phaseActivePeakBytes.denoise < wanResident.phaseActivePeakBytes.denoise,
     "staged denoise peak must be strictly smaller than resident denoise peak",
   );
+
+  // 3) Explicitly tagged `regime: "optimized"` partial capture (`flux2_dev:mlx:q4`, staging-only
+  //    against a 4-rung capability set) must be revalidated and retained as `interim`.
+  const flux2PartialOpt = (store.regimeAnchors ?? []).find(
+    (row) =>
+      row.modelId === "flux2_dev"
+      && row.backend === "mlx"
+      && row.tier === "q4"
+      && row.regime === "optimized",
+  );
+  assert.ok(flux2PartialOpt, "packaged flux2_dev:mlx:q4 explicit optimized regime anchor");
+  assert.equal(flux2PartialOpt.measuredRegime.staged, true);
+  assert.equal(flux2PartialOpt.measuredRegime.transformerWindowed, false);
+  assert.equal(flux2PartialOpt.anchorRole, "interim");
 });

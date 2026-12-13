@@ -6365,16 +6365,21 @@ impl MemoryAnchorStore {
                     .find(|anchor| matches_quant(anchor) && is_true_resident(anchor))
             });
 
-        // Base derivation row (e.g. Candle staged lane-default row) usable as a D5 interim
-        // derivation source before the campaign captures the optimized anchor.
-        let interim_source = self.anchors.iter().find(|anchor| {
-            matches_quant(anchor)
-                && match anchor.anchor_role {
-                    Some(AnchorRole::Interim) => true,
-                    Some(_) => false,
-                    None => !is_fully_optimized(anchor),
-                }
-        });
+        // Base or regime derivation row (e.g. Candle staged lane-default row or an explicitly
+        // tagged partial `:optimized` capture retained as `Interim`) usable as a D5 interim
+        // derivation source before the campaign captures the full optimized endpoint.
+        let interim_source = self
+            .anchors
+            .iter()
+            .chain(self.regime_anchors.iter())
+            .find(|anchor| {
+                matches_quant(anchor)
+                    && match anchor.anchor_role {
+                        Some(AnchorRole::Interim) => true,
+                        Some(_) => false,
+                        None => !is_fully_optimized(anchor),
+                    }
+            });
 
         let resident_large = self.regime_anchors.iter().find(|anchor| {
             anchor.model_id == key.model_id

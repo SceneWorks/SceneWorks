@@ -983,7 +983,15 @@ fn bernini_inputs<'a>(overlay: Option<&'a str>) -> VideoAdmissionInputs<'a> {
 #[test]
 fn a_generator_with_no_contract_leaves_the_request_untouched() {
     let generator = fixture_generator(None);
-    let outcome = admit_video_generation(&generator, inputs(241, budget(8.0), 18 * GIB));
+    let mut request = inputs(241, budget(8.0), 18 * GIB);
+    request.model_id = "ltx_2_5";
+    request.route = "ltx_2_5";
+    request.tier = MemoryNumericTier {
+        precision: Precision::Bf16,
+        quant: None,
+        component_precision_floors: &[],
+    };
+    let outcome = admit_video_generation(&generator, request);
     assert_eq!(
         (outcome.memory, outcome.context, outcome.refusal),
         (None, None, None),
@@ -7519,26 +7527,33 @@ async fn mma4_ac2_wan_and_ltx_fail_open_below_minimum_record_memory_context_and_
         }
     }
 
-    // 1. LTX-2.3 MLX q8 in `image_to_video` mode hits the fail-open branch
+    // 1. LTX-2.5 MLX bf16 (distilled/conv) in `image_to_video` mode hits the fail-open branch
     //    (`video_admission.rs:2382-2423`) because packaged evidence only covers T2V.
     let anchors =
         sceneworks_core::memory_anchor::packaged_memory_anchors().expect("packaged anchors");
     let ltx_opt = anchors
         .optimized_anchor_for(&sceneworks_core::memory_anchor::ModelQuantKey::video(
-            "ltx_2_3",
+            "ltx_2_5",
             sceneworks_core::memory_anchor::AnchorBackend::Mlx,
-            "q8",
-            None,
-            None,
+            "bf16",
+            Some(Ltx25TransformerVariant::Distilled),
+            Some(Ltx25Decoder::Conv),
         ))
-        .expect("ltx_2_3 MLX q8 optimized anchor");
+        .expect("ltx_2_5 MLX bf16 distilled/conv optimized anchor");
 
     let mut ltx_i2v = inputs(177, None, 18 * GIB);
+    ltx_i2v.model_id = "ltx_2_5";
+    ltx_i2v.route = "ltx_2_5";
+    ltx_i2v.tier = MemoryNumericTier {
+        precision: Precision::Bf16,
+        quant: None,
+        component_precision_floors: &[],
+    };
     ltx_i2v.mode = "image_to_video";
     ltx_i2v.reference_count = 1;
     ltx_i2v.reference_shape = "image";
-    ltx_i2v.width = 704;
-    ltx_i2v.height = 1280;
+    ltx_i2v.width = 1280;
+    ltx_i2v.height = 704;
     ltx_i2v.frames = 177;
     let ltx_min = resolve_video_request_minimum(&ltx_i2v)
         .expect("cross-mode LTX I2V resolves minimum from model quant");

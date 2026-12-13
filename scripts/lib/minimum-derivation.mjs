@@ -419,7 +419,8 @@ export function indexModelQuantAnchors(store) {
     return entry;
   };
 
-  const isEligible = (anchor) => anchor.overlay == null && anchor.regime !== "lora";
+  const isEligible = (anchor) =>
+    anchor.overlay == null && anchor.regime !== "lora" && anchor.regime !== "resident_large";
 
   const isFullyOptimized = (anchor) => {
     if (anchor.anchorRole != null) {
@@ -466,7 +467,10 @@ export function indexModelQuantAnchors(store) {
     }
   }
 
-  // 2. `anchors` fallback for `optimized` and `resident`, plus `interimSource` filter.
+  // 2. `anchors` fallback for `optimized` and `resident`, plus `interimSource` (preferring base
+  //    anchors, then falling back to `regimeAnchors` such as partial explicit `:optimized` rows).
+  const isInterimRow = (anchor) =>
+    anchor.anchorRole != null ? anchor.anchorRole === "interim" : !isFullyOptimized(anchor);
   for (const anchor of store?.anchors ?? []) {
     if (!isEligible(anchor)) continue;
     const entry = getOrCreate(anchor);
@@ -476,9 +480,14 @@ export function indexModelQuantAnchors(store) {
     if (entry.resident === null && isTrueResident(anchor)) {
       entry.resident = anchor;
     }
-    const isInterim =
-      anchor.anchorRole != null ? anchor.anchorRole === "interim" : !isFullyOptimized(anchor);
-    if (entry.interimSource === null && isInterim) {
+    if (entry.interimSource === null && isInterimRow(anchor)) {
+      entry.interimSource = anchor;
+    }
+  }
+  for (const anchor of store?.regimeAnchors ?? []) {
+    if (!isEligible(anchor)) continue;
+    const entry = getOrCreate(anchor);
+    if (entry.interimSource === null && isInterimRow(anchor)) {
       entry.interimSource = anchor;
     }
   }

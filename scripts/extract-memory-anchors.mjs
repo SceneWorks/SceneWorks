@@ -766,6 +766,7 @@ export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new
       set.add(row.rung);
     }
   }
+  const unconditionalStagedLanes = new Set();
   for (const model of resolvedMatrix?.models ?? []) {
     for (const backend of model.backends ?? []) {
       const route = model.resolvedRoutes?.[backend];
@@ -778,8 +779,11 @@ export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new
           ?? null)
         : null;
       if (!entry) continue;
-      const set = ensureLane(`${model.id}:${backend}`);
-      if (entry.memory?.staged_residency_availability === "selectable") {
+      const laneKey = `${model.id}:${backend}`;
+      const set = ensureLane(laneKey);
+      if (entry.memory?.staged_residency_availability === "unconditionally_engaged") {
+        unconditionalStagedLanes.add(laneKey);
+      } else if (entry.memory?.staged_residency_availability === "selectable") {
         set.add("staged_residency");
       }
       for (const feature of entry.features ?? []) {
@@ -793,9 +797,11 @@ export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new
   for (const candidates of byRegimeIdentity.values()) {
     for (const candidate of candidates) {
       if (candidate.regime !== "optimized") continue;
-      const set = ensureLane(`${candidate.modelId}:${candidate.backend}`);
+      const laneKey = `${candidate.modelId}:${candidate.backend}`;
+      const set = ensureLane(laneKey);
       const stagedUnconditional =
-        candidate.backend === "mlx" && ENGINES_THAT_ALWAYS_STAGE.mlx.has(candidate.provider);
+        unconditionalStagedLanes.has(laneKey)
+        || (candidate.backend === "mlx" && ENGINES_THAT_ALWAYS_STAGE.mlx.has(candidate.provider));
       if (candidate.measuredRegime?.staged && !stagedUnconditional) set.add("staged_residency");
       if (candidate.measuredRegime?.decodeTiled) set.add("bounded_decode");
       if (candidate.measuredRegime?.attentionChunked) set.add("bounded_attention");
@@ -811,8 +817,9 @@ export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new
  * Classify an anchor row's two-anchor role (SW-7418 / MMA-2 / D1):
  * - `resident`: least-optimized composition (no measures engaged, or `staged_residency` alone on
  *   an unconditionally-staged lane).
- * - `optimized`: every implemented measure for the lane is engaged (or an explicit `optimized`
- *   regime capture).
+ * - `optimized`: every implemented measure for the lane is engaged (including explicit `optimized`
+ *   regime captures, which are revalidated against the complete capability-derived measure set so
+ *   partial captures stay `interim`).
  * - `resident_and_optimized`: both conditions hold (a lane with no memory-saving measures beyond
  *   its least-optimized composition).
  * - `interim`: a partly optimized composition, an overlay witness (`regime: "lora"`), or the
@@ -842,7 +849,7 @@ export function classifyAnchorRole({
 
   const isOptimized =
     regime === "optimized"
-      ? true
+      ? implementedMeasures.length === 0 || implementedMeasures.every((rung) => engaged.has(rung))
       : regime === "resident"
         ? implementedMeasures.length === 0
         : implementedMeasures.length > 0
