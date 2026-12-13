@@ -30,6 +30,7 @@ struct Latest {
 pub(crate) struct Session {
     job_id: String,
     model_keys: Vec<String>,
+    generator_key: Option<String>,
     state: Mutex<Latest>,
     changed: watch::Sender<u64>,
     post_order: AsyncMutex<()>,
@@ -244,6 +245,12 @@ pub(crate) fn current(job_id: &str) -> Option<Arc<Session>> {
 
 pub(crate) fn model_affinity_keys() -> Vec<String> {
     current_session().map_or_else(Vec::new, |session| session.model_keys.clone())
+}
+
+/// The generator this job asked for. Kept apart from [`model_affinity_keys`] because one image job
+/// can load both a generator and a prompt-expansion LLM, and each cache may only publish its own.
+pub(crate) fn generator_affinity_key() -> Option<String> {
+    current_session().and_then(|session| session.generator_key.clone())
 }
 
 #[cfg(any(native_lane, test))]
@@ -573,13 +580,14 @@ pub(crate) fn with_job<F: Future>(
     job_id: &str,
     future: F,
 ) -> impl Future<Output = F::Output> {
-    with_job_model_keys(api, job_id, Vec::new(), future)
+    with_job_model_keys(api, job_id, Vec::new(), None, future)
 }
 
 pub(crate) fn with_job_model_keys<F: Future>(
     api: &ApiClient,
     job_id: &str,
     model_keys: Vec<String>,
+    generator_key: Option<String>,
     future: F,
 ) -> impl Future<Output = F::Output> {
     // The handler contains the platform's complete job dispatch. Heap-own it before constructing
@@ -593,6 +601,7 @@ pub(crate) fn with_job_model_keys<F: Future>(
         let session = Arc::new(Session {
             job_id,
             model_keys,
+            generator_key,
             state: Mutex::new(Latest::default()),
             changed,
             post_order: AsyncMutex::new(()),
@@ -895,7 +904,7 @@ mod tests {
     async fn model_affinity_context_reaches_async_and_blocking_cache_owners() {
         let (api, _, server) = api().await;
         let keys = vec!["llm:requested-tier".to_owned()];
-        with_job_model_keys(&api, "affinity-job", keys.clone(), async {
+        with_job_model_keys(&api, "affinity-job", keys.clone(), None, async {
             assert_eq!(model_affinity_keys(), keys);
             let on_async = spawn(async { spawn_blocking(model_affinity_keys).await.unwrap() })
                 .await
