@@ -6948,10 +6948,19 @@ impl<'a> ModelQuantAnchors<'a> {
                     .map(AnchorDerivedPhases::peak_bytes)
                 }
             });
+            let (minimum_bytes, source_anchor_id) = match self.resident {
+                Some(res)
+                    if res.geometry == opt.geometry
+                        && res.measured_peak_bytes() < opt.measured_peak_bytes() =>
+                {
+                    (res.measured_peak_bytes(), res.id.clone())
+                }
+                _ => (opt.measured_peak_bytes(), opt.id.clone()),
+            };
             return CellMinimumSummary {
-                minimum_bytes: Some(opt.measured_peak_bytes()),
+                minimum_bytes: Some(minimum_bytes),
                 basis: CellMinimumBasis::Measured,
-                source_anchor_id: Some(opt.id.clone()),
+                source_anchor_id: Some(source_anchor_id),
                 resident_anchor_id,
                 resident_peak_bytes,
                 optimized_anchor_id,

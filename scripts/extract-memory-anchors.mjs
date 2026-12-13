@@ -735,37 +735,78 @@ export function currencyAttestationFor(previousStore, anchorId) {
 
 /**
  * Return the sorted list of non-resident memory-saving measures implemented for each
- * `<modelId>:<backend>` lane (SW-7418 / MMA-2). Combines the matrix's contract coverage with any
- * explicit `regime: "optimized"` captures retained in the packaged corpora so a lane whose
- * optimized capture engages deeper rungs than its manifest ladder still reflects every implemented
- * measure.
+ * `<modelId>:<backend>` lane (SW-7418 / MMA-2). Combines any explicit matrix coverage rows with:
+ * - every non-resident rung engaged by explicit `regime: "optimized"` captures; and
+ * - every non-resident rung engaged by selected overlay-free base captures (`selectedByIdentity`),
+ *   where `staged_residency` is recorded only when the lane's typed SGA capability declares
+ *   `staged_residency_availability === "selectable"` (excluding both `"unconditionally_engaged"`
+ *   engines, where staging is the baseline resident fit, and `"absent"` engines such as Candle
+ *   SDXL whose components remain resident across phases).
  */
-export function implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity = new Map()) {
+export function implementedMeasuresByLane(
+  resolvedMatrix,
+  byRegimeIdentity = new Map(),
+  selectedByIdentity = new Map(),
+) {
   const byLane = new Map();
-  for (const row of resolvedMatrix?.coverage ?? []) {
-    const key = `${row.modelId}:${row.backend}`;
+  const ensureLane = (key) => {
     let set = byLane.get(key);
     if (!set) {
       set = new Set();
       byLane.set(key, set);
     }
+    return set;
+  };
+  const routeByLane = new Map();
+  for (const model of resolvedMatrix?.models ?? []) {
+    for (const backend of model.backends ?? []) {
+      const route = model.resolvedRoutes?.[backend];
+      if (route) routeByLane.set(`${model.id}:${backend}`, route);
+    }
+  }
+  const capabilityFor = (candidate) => {
+    const cap = resolvedMatrix?.capabilities?.[candidate.backend];
+    if (!cap) return null;
+    const route = routeByLane.get(`${candidate.modelId}:${candidate.backend}`) ?? candidate.route ?? candidate.provider;
+    return (
+      cap.routes?.[route]
+      ?? cap.feature_routes?.[route]
+      ?? cap.transforms?.[route]
+      ?? cap.transforms?.image?.[route]
+      ?? null
+    );
+  };
+  for (const row of resolvedMatrix?.coverage ?? []) {
+    const set = ensureLane(`${row.modelId}:${row.backend}`);
     if (row.implemented > 0 && row.rung !== "resident") {
       set.add(row.rung);
     }
   }
+  const recordMeasuredRungs = (candidate, { gateStagedOnCapability = false } = {}) => {
+    const set = ensureLane(`${candidate.modelId}:${candidate.backend}`);
+    const stagedUnconditional =
+      candidate.backend === "mlx" && ENGINES_THAT_ALWAYS_STAGE.mlx.has(candidate.provider);
+    if (candidate.measuredRegime?.staged && !stagedUnconditional) {
+      const cap = gateStagedOnCapability ? capabilityFor(candidate) : null;
+      const stagedAllowed = !gateStagedOnCapability
+        || !resolvedMatrix?.capabilities
+        || cap?.memory?.staged_residency_availability === "selectable";
+      if (stagedAllowed) set.add("staged_residency");
+    }
+    if (candidate.measuredRegime?.decodeTiled) set.add("bounded_decode");
+    if (candidate.measuredRegime?.attentionChunked) set.add("bounded_attention");
+    if (candidate.measuredRegime?.transformerWindowed) set.add("bounded_transformer_residency");
+  };
   for (const candidates of byRegimeIdentity.values()) {
     for (const candidate of candidates) {
       if (candidate.regime !== "optimized") continue;
-      const key = `${candidate.modelId}:${candidate.backend}`;
-      let set = byLane.get(key);
-      if (!set) {
-        set = new Set();
-        byLane.set(key, set);
-      }
-      if (candidate.measuredRegime?.staged) set.add("staged_residency");
-      if (candidate.measuredRegime?.decodeTiled) set.add("bounded_decode");
-      if (candidate.measuredRegime?.attentionChunked) set.add("bounded_attention");
-      if (candidate.measuredRegime?.transformerWindowed) set.add("bounded_transformer_residency");
+      recordMeasuredRungs(candidate);
+    }
+  }
+  for (const candidates of selectedByIdentity.values()) {
+    for (const candidate of candidates) {
+      if (candidate.overlay !== null) continue;
+      recordMeasuredRungs(candidate, { gateStagedOnCapability: true });
     }
   }
   return new Map(
@@ -2185,8 +2226,7 @@ export async function buildAnchorStore({
       else byIdentity.set(key, [candidate]);
     }
   }
-  const implementedByLane = implementedMeasuresByLane(resolvedMatrix, byRegimeIdentity);
-  const extracted = new Map();
+  const selectedByIdentity = new Map();
   for (const [key, candidates] of byIdentity) {
     const chosen = selectRepresentative(candidates, stagedExemptLanes);
     // A cell whose every retained render is in a composition the lane's law refuses is NOT
@@ -2194,6 +2234,15 @@ export async function buildAnchorStore({
     // admitting nothing. It falls through to the analytic-only pass below, where its largest
     // envelope is cited as `measured_envelope` — the honest classification for it.
     if (!isDerivable(chosen, stagedExemptLanes)) continue;
+    selectedByIdentity.set(key, [chosen]);
+  }
+  const implementedByLane = implementedMeasuresByLane(
+    resolvedMatrix,
+    byRegimeIdentity,
+    selectedByIdentity,
+  );
+  const extracted = new Map();
+  for (const [key, [chosen]] of selectedByIdentity) {
     const cell = catalogByCell.get(
       cellKey(chosen.modelId, chosen.backend, chosen.tier),
     );

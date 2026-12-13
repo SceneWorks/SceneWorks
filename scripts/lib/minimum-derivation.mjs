@@ -524,6 +524,19 @@ export function computeModelQuantMinimum(pair) {
       residentDerivedOptimizedBytes != null
         ? residentDerivedOptimizedBytes - optimizedPeakBytes
         : null;
+    const sameGeometryResidentLower =
+      pair.resident != null &&
+      pair.resident.geometry?.width === pair.optimized.geometry?.width &&
+      pair.resident.geometry?.height === pair.optimized.geometry?.height &&
+      pair.resident.geometry?.frames === pair.optimized.geometry?.frames &&
+      pair.resident.geometry?.fps === pair.optimized.geometry?.fps &&
+      residentPeakBytes < optimizedPeakBytes;
+    const effectiveMinimumBytes = sameGeometryResidentLower
+      ? residentPeakBytes
+      : optimizedPeakBytes;
+    const effectiveMinimumSourceId = sameGeometryResidentLower
+      ? pair.resident.id
+      : pair.optimized.id;
     return {
       modelQuantId: pair.modelQuantId,
       modelId: pair.modelId,
@@ -535,9 +548,9 @@ export function computeModelQuantMinimum(pair) {
       residentPeakBytes,
       optimizedAnchorId,
       optimizedPeakBytes,
-      minimumBytes: optimizedPeakBytes,
+      minimumBytes: effectiveMinimumBytes,
       minimumBasis: "measured",
-      minimumSource: `config/memory-anchors.json#${pair.optimized.id}`,
+      minimumSource: `config/memory-anchors.json#${effectiveMinimumSourceId}`,
       residentDerivedOptimizedBytes,
       residentDerivedGapBytes,
     };

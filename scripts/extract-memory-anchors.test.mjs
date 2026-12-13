@@ -31,6 +31,8 @@ import {
   cellKey,
   envelopeEvidence,
   identityKey,
+  implementedMeasuresByLane,
+  classifyAnchorRole,
   inferencePin,
   isDerivable,
   inferenceProviderConstants,
@@ -2155,4 +2157,88 @@ test("every packaged image and video anchor carries model-quant identity, role, 
       }
     }
   }
+});
+
+test("PR #3678 regression: staged Candle base anchors stay distinct from unoptimized resident anchors", () => {
+  // Unit check: when `resolvedMatrix.coverage` is absent (typed loadMemoryCatalog), engaged rungs
+  // from selected overlay-free base captures populate `implementedMeasuresByLane`, while
+  // unconditionally-staged MLX engines do not count `staged_residency` as an extra optimization.
+  const selectedByIdentity = new Map([
+    [
+      "wan_2_2_i2v_14b:candle:bf16:base:base",
+      [
+        {
+          modelId: "wan_2_2_i2v_14b",
+          backend: "candle",
+          provider: "wan2_2_i2v_14b",
+          overlay: null,
+          measuredRegime: {
+            staged: true,
+            decodeTiled: false,
+            attentionChunked: false,
+            transformerWindowed: false,
+          },
+        },
+      ],
+    ],
+    [
+      "minimax_h3_image:mlx:q4:base:base",
+      [
+        {
+          modelId: "minimax_h3_image",
+          backend: "mlx",
+          provider: "minimax_h3_image",
+          overlay: null,
+          measuredRegime: {
+            staged: true,
+            decodeTiled: false,
+            attentionChunked: false,
+            transformerWindowed: false,
+          },
+        },
+      ],
+    ],
+  ]);
+  const impl = implementedMeasuresByLane({ models: [] }, new Map(), selectedByIdentity);
+  assert.deepEqual(impl.get("wan_2_2_i2v_14b:candle"), ["staged_residency"]);
+  assert.deepEqual(impl.get("minimax_h3_image:mlx"), []);
+  assert.equal(
+    classifyAnchorRole({
+      measuredRegime: { staged: true, decodeTiled: false, attentionChunked: false, transformerWindowed: false },
+      regime: null,
+      implementedMeasures: impl.get("wan_2_2_i2v_14b:candle"),
+    }),
+    "optimized",
+  );
+  assert.equal(
+    classifyAnchorRole({
+      measuredRegime: { staged: false, decodeTiled: false, attentionChunked: false, transformerWindowed: false },
+      regime: "resident",
+      implementedMeasures: impl.get("wan_2_2_i2v_14b:candle"),
+    }),
+    "resident",
+  );
+
+  // Store check: packaged `wan_2_2_i2v_14b:candle:bf16` keeps its staged capture as `optimized`
+  // (~48.68 GB) and its resident capture as `resident` (~91.93 GB), never `resident_and_optimized`.
+  const staged = store.anchors.find(
+    (row) => row.modelId === "wan_2_2_i2v_14b" && row.backend === "candle" && row.tier === "bf16",
+  );
+  const resident = (store.regimeAnchors ?? []).find(
+    (row) =>
+      row.modelId === "wan_2_2_i2v_14b"
+      && row.backend === "candle"
+      && row.tier === "bf16"
+      && row.regime === "resident",
+  );
+  assert.ok(staged, "packaged wan_2_2_i2v_14b:candle:bf16 staged base anchor");
+  assert.ok(resident, "packaged wan_2_2_i2v_14b:candle:bf16 resident regime anchor");
+  assert.equal(staged.anchorRole, "optimized");
+  assert.equal(staged.implementedMeasures.staged, true);
+  assert.equal(resident.anchorRole, "resident");
+  assert.equal(resident.implementedMeasures.staged, true);
+  assert.ok(
+    staged.phaseActivePeakBytes.denoise < resident.phaseActivePeakBytes.denoise,
+    "staged denoise peak must be strictly smaller than resident denoise peak",
+  );
 });

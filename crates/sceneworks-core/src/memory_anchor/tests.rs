@@ -5935,6 +5935,69 @@ fn untiled_packaged_anchor_scales_decoder_activation_workspace_at_larger_geometr
     );
 }
 
+/// Codex PR #3678 P1 regression: `wan_2_2_i2v_14b:candle:bf16` must keep its unoptimized resident
+/// capture (~91.93 GB) as `Resident` and its staged capture (~48.68 GB) as `Optimized`, so
+/// `resolve_video_minimum_from_store` at exact anchor geometry (1280x720x77) returns the staged
+/// minimum rather than overstating the minimum by ~43 GB.
+#[test]
+fn wan_2_2_i2v_14b_bf16_candle_exact_geometry_minimum_uses_staged_optimized_anchor() {
+    let packaged = store();
+    let key = ModelQuantKey::video("wan_2_2_i2v_14b", AnchorBackend::Candle, "bf16", None, None);
+    let pair = packaged.anchors_for_model_quant(&key);
+    let optimized = pair
+        .optimized
+        .expect("wan_2_2_i2v_14b:candle:bf16 optimized (staged) anchor");
+    let resident = pair
+        .resident
+        .expect("wan_2_2_i2v_14b:candle:bf16 resident anchor");
+
+    assert_eq!(optimized.anchor_role, Some(AnchorRole::Optimized));
+    assert!(optimized.measured_regime.staged);
+    assert_eq!(resident.anchor_role, Some(AnchorRole::Resident));
+    assert!(!resident.measured_regime.staged);
+    assert_ne!(
+        optimized.id, resident.id,
+        "staged optimized and unoptimized resident anchors must stay distinct"
+    );
+    assert!(
+        optimized.phase_active_peak_bytes.denoise < resident.phase_active_peak_bytes.denoise,
+        "staged optimized denoise ({}) must be below resident denoise ({})",
+        optimized.phase_active_peak_bytes.denoise,
+        resident.phase_active_peak_bytes.denoise,
+    );
+
+    let resolved = crate::admission::resolve_video_minimum_from_store(
+        packaged,
+        &crate::admission::VideoMinimumQuery {
+            model_id: "wan_2_2_i2v_14b",
+            backend: AnchorBackend::Candle,
+            tier: "bf16",
+            width: 1280,
+            height: 720,
+            frames: 77,
+            mode: "image_to_video",
+            transformer_variant: None,
+            decoder: None,
+            overlay_bytes: 0,
+        },
+    )
+    .expect("resolve_video_minimum_from_store for wan_2_2_i2v_14b:candle:bf16 at 1280x720x77");
+
+    let max_phase = |p: AnchorPhaseBytes| p.conditioning.max(p.denoise).max(p.decode);
+    let expected_staged_peak = max_phase(optimized.phase_active_peak_bytes);
+    assert_eq!(
+        resolved.minimum_bytes,
+        expected_staged_peak,
+        "exact-geometry minimum must match the staged capture ({expected_staged_peak} B), not the resident capture ({} B)",
+        max_phase(resident.phase_active_peak_bytes),
+    );
+    assert!(
+        resolved.minimum_bytes < 55_000_000_000,
+        "exact-geometry minimum ({}) must stay near the ~48.68 GB staged peak, not ~91.93 GB resident",
+        resolved.minimum_bytes,
+    );
+}
+
 /// SW-7418 (MMA-2) invariant: across the entire packaged anchor store, NO model quant's derived
 /// anchor-geometry minimum may ever exceed its own measured resident (or base) peak.
 #[test]
@@ -6031,7 +6094,13 @@ fn ac2_every_image_and_video_cell_with_derivable_anchor_reports_minimum_and_unde
                 "{}: optimized anchor must report measured basis",
                 key.canonical_id()
             );
-            assert_eq!(summary.minimum_bytes, Some(opt.measured_peak_bytes()));
+            let expected_min = match pair.resident {
+                Some(res) if res.geometry == opt.geometry => {
+                    opt.measured_peak_bytes().min(res.measured_peak_bytes())
+                }
+                _ => opt.measured_peak_bytes(),
+            };
+            assert_eq!(summary.minimum_bytes, Some(expected_min));
         } else if let Some(base) = pair.resident.or(pair.interim_source) {
             if base.underived_reason.is_none() {
                 assert_eq!(
