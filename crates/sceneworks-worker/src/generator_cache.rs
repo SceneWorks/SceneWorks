@@ -9,9 +9,7 @@ use gen_core::{
     OffloadPolicy, PinnedWeightsFile, Precision, Quant, WeightsSource,
 };
 
-#[cfg(any(native_lane, test))]
-use crate::cache_thread::CacheThread;
-use crate::cache_thread::{self, CacheAccess, CacheJob, Fingerprint, SeamMessages};
+use crate::cache_thread::{self, CacheAccess, CacheJob, CacheThread, Fingerprint, SeamMessages};
 use crate::WorkerResult;
 
 /// The generator cache is a single-resident [`crate::cache_thread::CacheThread`] keyed by
@@ -667,7 +665,9 @@ impl GeneratorCacheHandle {
     #[cfg(test)]
     pub(crate) fn isolated() -> (Self, thread::JoinHandle<()>) {
         let (worker, rx) = mpsc::channel();
-        let join = thread::spawn(move || run_generator_cache_worker_with_residency(rx, None, None));
+        let join = thread::spawn(move || {
+            run_generator_cache_worker_with_residency(rx, None, None, Default::default())
+        });
         (
             Self {
                 worker,
@@ -681,6 +681,22 @@ impl GeneratorCacheHandle {
     pub(crate) fn evict(&self) -> impl std::future::Future<Output = WorkerResult<bool>> + '_ {
         evict_cached_generator_on(&self.worker)
     }
+}
+
+type ResidentGeneratorKey = std::sync::Arc<std::sync::RwLock<Option<String>>>;
+
+fn resident_generator_key() -> &'static ResidentGeneratorKey {
+    static KEY: OnceLock<ResidentGeneratorKey> = OnceLock::new();
+    KEY.get_or_init(Default::default)
+}
+
+/// The resident generator's scheduling key, published only by the cache owner and readable without
+/// waiting for a render, so a heartbeat never queues behind one.
+pub(crate) fn loaded_model() -> Option<String> {
+    resident_generator_key()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 fn generator_worker() -> &'static mpsc::Sender<GeneratorJob> {
@@ -697,6 +713,7 @@ fn generator_worker() -> &'static mpsc::Sender<GeneratorJob> {
                         CachedGenerator::observed_residency_bytes,
                         crate::admission::budget::record_cached_generator_residency_bytes,
                     )),
+                    resident_generator_key().clone(),
                 );
             })
             .expect("start MLX generator cache worker");
@@ -709,21 +726,31 @@ fn generator_worker() -> &'static mpsc::Sender<GeneratorJob> {
 /// Used by isolated tests that should not mutate the process-wide cached-residency global.
 #[cfg(test)]
 fn run_generator_cache_worker(rx: mpsc::Receiver<GeneratorJob>, idle_timeout: Option<Duration>) {
-    run_generator_cache_worker_with_residency(rx, idle_timeout, None);
+    run_generator_cache_worker_with_residency(rx, idle_timeout, None, Default::default());
 }
 
 fn run_generator_cache_worker_with_residency(
     rx: mpsc::Receiver<GeneratorJob>,
     idle_timeout: Option<Duration>,
     residency_observer: Option<cache_thread::ResidencyObserver<CachedGenerator>>,
+    resident_key: ResidentGeneratorKey,
 ) {
     crate::generator_panic::on_generator_owner(|| {
-        cache_thread::run_cache_worker_with_panic_policy_and_residency(
+        let cache =
+            CacheThread::with_residency_observer(GENERATOR_EVICT_BEFORE_LOAD, residency_observer)
+                .with_fatal_panics(cfg!(target_os = "macos"))
+                .with_key_observer(move |key: Option<&LoadIdentity>| {
+                    // A job without a key (an upscale, say) clears the previous one: the generator
+                    // it loaded replaced the one that key named.
+                    *resident_key
+                        .write()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        key.and_then(|_| crate::load_progress::generator_affinity_key());
+                });
+        cache_thread::run_cache_worker_with_cache(
             rx,
             idle_timeout,
-            GENERATOR_EVICT_BEFORE_LOAD,
-            cfg!(target_os = "macos"),
-            residency_observer,
+            cache,
             |key: &LoadIdentity, idle_seconds| {
                 // Documented event (docs/observability.md): expected idle-timeout eviction, so info
                 // level with the engine + idle window.
@@ -5853,6 +5880,61 @@ mod tests {
         }
     }
 
+    /// Auto-GPU dispatch reads this key from the heartbeat. It must follow what is resident through a
+    /// warm reuse, a replacement by a job that names no generator, and an eviction, and it must never
+    /// pick up the prompt-expansion LLM's key from the same job.
+    #[tokio::test]
+    async fn the_resident_generator_key_follows_the_cache_slot() {
+        let (tx, rx) = mpsc::channel::<GeneratorJob>();
+        let resident = ResidentGeneratorKey::default();
+        let published = resident.clone();
+        let worker = thread::spawn(move || {
+            run_generator_cache_worker_with_residency(rx, None, None, published)
+        });
+        let api = crate::ApiClient::new(&crate::tests::test_settings(
+            crate::test_env::OFFLINE_URL.to_owned(),
+            None,
+        ));
+        let weights = tempfile::tempdir().expect("weights tempdir");
+        let other = tempfile::tempdir().expect("weights tempdir");
+        let h3 = Some("minimax_h3_image:q8".to_owned());
+        for (job, path, key, expected) in [
+            ("cold", weights.path(), h3.clone(), MemoryCacheState::Cold),
+            ("warm", weights.path(), h3.clone(), MemoryCacheState::Warm),
+            ("upscale", other.path(), None, MemoryCacheState::Cold),
+            ("reload", weights.path(), h3.clone(), MemoryCacheState::Cold),
+        ] {
+            let state = crate::load_progress::with_job_model_keys(
+                &api,
+                job,
+                vec!["llm:prompt-expander".to_owned()],
+                key.clone(),
+                with_cached_generator_for_request_using_on(
+                    &tx,
+                    no_transform_eviction(),
+                    "sc3724_stub",
+                    LoadSpec::new(WeightsSource::Dir(path.to_path_buf())),
+                    "stub load",
+                    |_id, spec| stub_load(spec),
+                    |_, state, _, warm_policy: crate::execution_planner::WarmPolicyProposal, _, _| {
+                        warm_policy.decline(
+                            crate::execution_planner::ServedAsIsReason::RouteHasNoRequestScopedMemory,
+                        );
+                        Ok(state)
+                    },
+                ),
+            )
+            .await
+            .expect("request");
+            assert_eq!(state, expected, "{job}");
+            assert_eq!(*resident.read().unwrap(), key, "{job}");
+        }
+        assert!(evict_cached_generator_on(&tx).await.unwrap());
+        assert_eq!(*resident.read().unwrap(), None);
+        drop(tx);
+        worker.join().expect("cache worker exits");
+    }
+
     /// A resident provider's warm set (`Generator::retained_weight_bytes`) is what the pre-load
     /// image gate credits; an empty slot or a provider that retains nothing reports `None`.
     #[tokio::test]
@@ -6239,6 +6321,7 @@ mod tests {
                     CachedGenerator::observed_residency_bytes,
                     record_cached_generator_residency_bytes,
                 )),
+                Default::default(),
             );
         });
 
@@ -6357,6 +6440,7 @@ mod tests {
                     CachedGenerator::observed_residency_bytes,
                     record_cached_generator_residency_bytes,
                 )),
+                Default::default(),
             );
         });
         with_cached_generator_for_request_after_cold_admission_using_on(

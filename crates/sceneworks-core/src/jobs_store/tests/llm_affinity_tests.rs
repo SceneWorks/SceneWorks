@@ -37,21 +37,39 @@ fn register(store: &JobsStore, gpu: &str, tier: Option<&str>, free: u64, load: f
 }
 
 fn enqueue(store: &JobsStore, tier: &str, gpu: &str) -> JobSnapshot {
+    enqueue_bound(
+        store,
+        JobType::DatasetBatchDescribe,
+        payload(tier),
+        (
+            QWEN4_35B_A3B_DESCRIBER.repo,
+            QWEN4_35B_A3B_DESCRIBER.model_id,
+        ),
+        tier,
+        gpu,
+    )
+}
+
+/// Queue a job with the portable model binding a claim requires.
+pub(super) fn enqueue_bound(
+    store: &JobsStore,
+    job_type: JobType,
+    payload: Map<String, Value>,
+    (repo, model_id): (&str, &str),
+    tier: &str,
+    gpu: &str,
+) -> JobSnapshot {
     use crate::model_artifacts::portable_binding::{
         canonical_authored_options_sha256, PortableArtifactFile, PortableArtifactMember,
         PortableJobBinding, PortableModelBinding, PortableRouteBinding, PortableSourceIdentity,
     };
-    let authored = Value::Object(payload(tier));
+    let authored = Value::Object(payload.clone());
     let member = PortableArtifactMember {
         role: crate::model_artifacts::ArtifactMemberRole::Primary,
         component_id: None,
         source: PortableSourceIdentity::Revision {
-            identity: crate::model_artifacts::ArtifactIdentity::pinned(
-                QWEN4_35B_A3B_DESCRIBER.repo,
-                "1".repeat(40),
-                tier,
-            )
-            .unwrap(),
+            identity: crate::model_artifacts::ArtifactIdentity::pinned(repo, "1".repeat(40), tier)
+                .unwrap(),
         },
         tier: Some(tier.into()),
         files: vec![PortableArtifactFile {
@@ -62,7 +80,7 @@ fn enqueue(store: &JobsStore, tier: &str, gpu: &str) -> JobSnapshot {
     };
     let model = PortableModelBinding::new(
         "modelManifestEntries/0",
-        QWEN4_35B_A3B_DESCRIBER.model_id,
+        model_id,
         "candle",
         tier,
         Some(tier.into()),
@@ -82,10 +100,10 @@ fn enqueue(store: &JobsStore, tier: &str, gpu: &str) -> JobSnapshot {
     store
         .create_job_with_portable_binding(
             CreateJob {
-                job_type: JobType::DatasetBatchDescribe,
+                job_type,
                 project_id: None,
                 project_name: None,
-                payload: payload(tier),
+                payload,
                 requested_gpu: gpu.into(),
                 source_job_id: None,
                 duplicate_of_job_id: None,
@@ -100,7 +118,7 @@ fn enqueue(store: &JobsStore, tier: &str, gpu: &str) -> JobSnapshot {
         .unwrap()
 }
 
-fn claim(store: &JobsStore, worker: &str) -> Option<JobSnapshot> {
+pub(super) fn claim(store: &JobsStore, worker: &str) -> Option<JobSnapshot> {
     store
         .claim_next_job_routed_with_portable_binding(
             worker,

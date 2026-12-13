@@ -271,6 +271,12 @@ where
         self
     }
 
+    /// Retire the process on a contained panic instead of evicting (the MLX generator owner).
+    pub(crate) fn with_fatal_panics(mut self, fatal_panics: bool) -> Self {
+        self.fatal_panics = fatal_panics;
+        self
+    }
+
     pub(crate) fn with_residency_observer(
         evict_before_load: bool,
         residency_observer: Option<ResidencyObserver<M>>,
