@@ -16,6 +16,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runNpm } from "./run-npm.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -32,11 +33,10 @@ if (!version) {
 // package-lock.json move together. --allow-same-version makes an already-aligned
 // package a no-op (idempotent re-runs).
 for (const dir of ["apps/desktop", "apps/web"]) {
-  execFileSync(
-    "npm",
-    ["version", version, "--no-git-tag-version", "--allow-same-version"],
-    { cwd: join(repoRoot, dir), stdio: "inherit" },
-  );
+  runNpm(["version", version, "--no-git-tag-version", "--allow-same-version"], {
+    cwd: join(repoRoot, dir),
+    stdio: "inherit",
+  });
 }
 
 // tauri.conf.json has no lockfile — surgical replace of the first `"version": "…"`

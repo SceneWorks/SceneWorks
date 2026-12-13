@@ -36,6 +36,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
+import { runNpm } from "./run-npm.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -89,7 +90,7 @@ async function bumpPhase(bump) {
 
   // Bump + sync every version-bearing file, but do NOT commit or tag: the tag
   // has to wait for the merged commit (phase 2).
-  run("npm", ["version", bump, "--no-git-tag-version"], repoRoot);
+  runNpm(["version", bump, "--no-git-tag-version"], { cwd: repoRoot, stdio: "inherit" });
   const newVersion = readRootVersion();
   if (newVersion === currentVersion) {
     // Restore and bail rather than leave the tree dirty.
