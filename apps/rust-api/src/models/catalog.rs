@@ -751,6 +751,10 @@ pub(super) fn apply_imported_provider_surface(object: &mut JsonObject) {
     let mlx_lane = cfg!(target_os = "macos");
     apply_imported_provider_surface_for_lanes(object, mlx_lane, !mlx_lane);
     apply_imported_lossy_attention_capability(object);
+    sceneworks_core::registry::project_backend_low_res_start(
+        object,
+        if mlx_lane { "mlx" } else { "candle" },
+    );
 }
 
 /// SW-6132: an imported image checkpoint runs on the same candle provider as its family, so it takes
@@ -2956,6 +2960,13 @@ mod pag_catalog_tests {
                 .and_then(|pag| pag.get("numBlocks")),
             Some(&json!(28)),
             "imported krea_2 transformer_file must inherit krea_2_turbo PAG metadata"
+        );
+        assert_eq!(
+            imported_krea
+                .get("features")
+                .is_some_and(|features| features["low_res_start"] == json!(true)),
+            !cfg!(target_os = "macos"),
+            "imported krea_2 offers Low Res Start on Candle hosts only"
         );
 
         let mut imported_comfy = json!({

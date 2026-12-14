@@ -1922,6 +1922,7 @@ pub(super) fn krea_imported_pass_request(
     };
     req.features.pag = sampling.features.pag.clone();
     req.features.nag = sampling.features.nag.clone();
+    req.features.low_res_start = sampling.features.low_res_start;
     if let Some(gain) = text_style_gain {
         req.extensions.krea_mut().text_style_gain = Some(gain);
     }
@@ -1956,6 +1957,7 @@ fn render_krea_imported_pass(
     let reports = super::render::GuidanceReports {
         pag: report.pag,
         nag: report.nag,
+        low_res_start: report.low_res_start,
     };
     match report.output {
         Some(GenerationOutput::Images(mut images)) => {
@@ -2197,7 +2199,7 @@ impl PreparedKreaHires {
         let [first_context, refine_context] = contexts;
         let steps = first.steps.unwrap_or(0);
         let refine_steps = refine.steps.unwrap_or(0);
-        let (base_nag, (width, height, pixels, mut reports)) = drive_hires_passes(
+        let (base_reports, (width, height, pixels, mut reports)) = drive_hires_passes(
             steps,
             refine_steps,
             refine_plan.output_size(),
@@ -2218,7 +2220,7 @@ impl PreparedKreaHires {
                         height,
                         pixels,
                     },
-                    base_reports.nag,
+                    base_reports,
                 ))
             },
             |reference, progress| {
@@ -2238,7 +2240,8 @@ impl PreparedKreaHires {
                 )
             },
         )?;
-        reports.nag = super::render::combine_nag_pass_reports(base_nag, reports.nag);
+        reports.nag = super::render::combine_nag_pass_reports(base_reports.nag, reports.nag);
+        reports.low_res_start = base_reports.low_res_start;
         Ok((width, height, pixels, reports))
     }
 }
@@ -2756,6 +2759,15 @@ pub(super) async fn generate_krea_imported_stream(
     sampling.features.nag = request
         .resolved_nag_with_capability(descriptor.capabilities.nag.as_ref(), sampling.guidance)
         .map_err(WorkerError::InvalidPayload)?;
+    let low_res_start_supported = descriptor.capabilities.supports_low_res_start
+        && sceneworks_core::options::image_sampling_controls::supports_low_res_start(
+            &request.model_manifest_entry,
+        );
+    let low_res_start_steps =
+        resolved_option_or_manifest_u32(request, "steps", KREA_IMPORTED_DEFAULT_STEPS, 1..=100);
+    sampling.features.low_res_start = request
+        .resolved_low_res_start_spec(low_res_start_supported, low_res_start_steps)
+        .map_err(WorkerError::InvalidPayload)?;
     let (quant, quant_bits) = imported_model_quant(request, &descriptor, "Imported Krea 2")?;
 
     // img2img reference-guided latent-init (sc-14071): the SAME generic seam the builtin Krea Turbo
@@ -2920,14 +2932,26 @@ pub(super) async fn generate_krea_imported_stream(
                 .collect();
             (work, None)
         };
-    let nag_workspace = crate::execution_planner::request_hires_nag_workspace_bytes(
+    let request_workspace = crate::execution_planner::request_hires_nag_workspace_bytes(
         request,
         width,
         height,
         hires_fix.map(|h| (h.width(), h.height())),
         1,
+    )
+    .saturating_add(
+        crate::execution_planner::low_res_start_workspace_bytes_with_source(
+            engine_id,
+            None,
+            width,
+            height,
+            1,
+            steps,
+            sampling.features.low_res_start.as_ref(),
+        )?,
     );
-    let phase_pag_workspace = phase_pag_workspace.map(|bytes| bytes.saturating_add(nag_workspace));
+    let phase_pag_workspace =
+        phase_pag_workspace.map(|bytes| bytes.saturating_add(request_workspace));
     let first_hires = work.iter().find_map(|(_, item)| match item {
         KreaImportedItem::Hires(render) => Some(render),
         _ => None,
@@ -2950,7 +2974,7 @@ pub(super) async fn generate_krea_imported_stream(
         })
         .transpose()?;
     let hires_memory = hires_memory.map(|mut memory| {
-        memory.pag_workspace_bytes = memory.pag_workspace_bytes.saturating_add(nag_workspace);
+        memory.pag_workspace_bytes = memory.pag_workspace_bytes.saturating_add(request_workspace);
         memory
     });
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
@@ -3028,7 +3052,7 @@ pub(super) async fn generate_krea_imported_stream(
         let floor = floor.with_pag_workspace(
             phase_pag_workspace
                 .or_else(|| hires_memory.as_ref().map(|hires| hires.pag_workspace_bytes))
-                .unwrap_or(nag_workspace),
+                .unwrap_or(request_workspace),
         );
         let floor = if let Some((cold_bytes, ..)) = hires_weights {
             floor.with_hires_workspace(cold_bytes, hires_workspace_bytes)
@@ -3172,7 +3196,7 @@ pub(super) async fn generate_krea_imported_stream(
                         &gpu_id,
                         adapter_phase_bound
                             .request_device_bytes
-                            .saturating_add(phase_pag_workspace.unwrap_or(nag_workspace)),
+                            .saturating_add(phase_pag_workspace.unwrap_or(request_workspace)),
                         cell_minimum.as_ref(),
                         exact_replay_pin.as_ref(),
                     ))?

@@ -1486,11 +1486,13 @@ pub(super) fn combine_step_cache_pass_reports(
 pub(super) struct GuidanceReports {
     pub(super) pag: Option<gen_core::PagExecutionReport>,
     pub(super) nag: Option<gen_core::NagExecutionReport>,
+    pub(super) low_res_start: Option<gen_core::LowResStartExecutionReport>,
 }
 impl GuidanceReports {
     pub(super) fn record(&self, facts: &mut crate::JsonObject) {
         lane_controls::record_pag_execution_report(facts, self.pag.as_ref());
         lane_controls::record_nag_execution_report(facts, self.nag.as_ref());
+        lane_controls::record_low_res_start_execution_report(facts, self.low_res_start.as_ref());
     }
 }
 pub(super) type GuidedPixels = (u32, u32, Vec<u8>, GuidanceReports);

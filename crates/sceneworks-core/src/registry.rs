@@ -356,6 +356,44 @@ mod parity_contract_tests;
 #[cfg(test)]
 mod tests;
 
+/// Add `low_res_start` to an image entry when only the host's `backend` supports it. The compiled
+/// `features` list what every backend of a model supports, so an engine that gained the feature on
+/// one backend is otherwise invisible there. An imported checkpoint takes the fact from the provider
+/// that generates it, for the one family whose imported lane carries the option (Krea 2).
+pub fn project_backend_low_res_start(object: &mut Map<String, Value>, backend: &str) {
+    const FEATURE: &str = "low_res_start";
+    if object.get("type").and_then(Value::as_str) != Some("image") {
+        return;
+    }
+    let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
+    let spec = builtin_model_spec(id).or_else(|| {
+        (object.get("family").and_then(Value::as_str) == Some("krea_2"))
+            .then(|| crate::jobs_store::imported_entry_routes(backend, object))?
+            .into_iter()
+            .find(|route| route.operation == "generate")
+            .and_then(|route| builtin_model_spec(&route.provider_id))
+    });
+    let Some(detail) = spec
+        .and_then(|spec| spec.routes.get(backend))
+        .and_then(|route| route.features.get(FEATURE))
+        .filter(|detail| detail.get("applicable") == Some(&Value::Bool(true)))
+    else {
+        return;
+    };
+    for (key, value) in [
+        ("features", Value::Bool(true)),
+        ("feature_details", detail.clone()),
+    ] {
+        if let Some(values) = object
+            .entry(key)
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+        {
+            values.insert(FEATURE.to_owned(), value);
+        }
+    }
+}
+
 /// Replace reserved routing and capability facts with compiled policy; imported/user rows cannot
 /// forge lanes or native Perturbed-Attention Guidance support.
 pub fn project_option_route_facts(entry: &mut Value) {

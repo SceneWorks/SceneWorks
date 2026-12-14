@@ -334,17 +334,33 @@ export const LOW_RES_START_MAX_SCALE = 0.9;
 export const LOW_RES_START_QUANTUM = 16;
 export const LOW_RES_START_MIN_DIM = 256;
 
+// Krea 2 starts low-res from noise only and must reach full size by the middle of its schedule.
+const isKrea2 = (model) => model?.family === "krea_2";
+
 export function supportsLowResStart(
   model,
-  { mode = "text_to_image", multiPhaseActive = false, controlActive = false, hasPoses = false } = {},
+  {
+    mode = "text_to_image",
+    multiPhaseActive = false,
+    controlActive = false,
+    hasPoses = false,
+    img2imgActive = false,
+    chainedPassesActive = false,
+  } = {},
 ) {
   return Boolean(
     model?.features?.low_res_start === true &&
       mode === "text_to_image" &&
       !multiPhaseActive &&
       !controlActive &&
-      !hasPoses,
+      !hasPoses &&
+      !(isKrea2(model) && (img2imgActive || chainedPassesActive)),
   );
+}
+
+export function lowResStartMaxK(model, executedSteps) {
+  const m = Number.isFinite(Number(executedSteps)) ? Math.trunc(Number(executedSteps)) : 0;
+  return Math.max(0, isKrea2(model) ? Math.floor(m / 2) : m - 1);
 }
 
 export function lowResStartDefaults() {
@@ -357,6 +373,15 @@ export function lowResStartDefaults() {
 }
 
 // Executed step count `M` after ordinary single-source img2img strength truncation (`§6.13`).
+// An imported checkpoint has no `defaults.steps`; its provider's default is in the feature facts.
+export function lowResStartDefaultSteps(model) {
+  const steps = Number(
+    model?.defaults?.steps ??
+      model?.feature_details?.low_res_start?.parameter_schema?.k?.default_executed_steps,
+  );
+  return Number.isInteger(steps) && steps > 0 ? steps : null;
+}
+
 export function resolveLowResStartExecutedSteps({
   model,
   stepsOverride,
@@ -365,12 +390,7 @@ export function resolveLowResStartExecutedSteps({
   chainedPassesActive = false,
   firstChainedPassSteps = null,
 } = {}) {
-  const defaultSteps =
-    Number.isInteger(Number(model?.defaults?.steps)) && Number(model?.defaults?.steps) > 0
-      ? Number(model.defaults.steps)
-      : model?.id === "flux_schnell"
-        ? 4
-        : 25;
+  const defaultSteps = lowResStartDefaultSteps(model) ?? (model?.id === "flux_schnell" ? 4 : 25);
   const rawSteps =
     stepsOverride !== "" && stepsOverride != null && Number.isFinite(Number(stepsOverride))
       ? Math.max(1, Math.trunc(Number(stepsOverride)))
@@ -458,6 +478,7 @@ export function resolveLowResStartDimensions({
 }
 
 export function resolveLowResStart({
+  model = null,
   supported = false,
   options,
   executedSteps = 25,
@@ -465,6 +486,7 @@ export function resolveLowResStart({
   height = 1024,
 } = {}) {
   const m = Number.isFinite(Number(executedSteps)) ? Math.max(0, Math.trunc(Number(executedSteps))) : 0;
+  const maxK = lowResStartMaxK(model, m);
   const defaultK = defaultLowResStartK(m);
   const rawK = options?.k;
   const effectiveK =
@@ -484,6 +506,7 @@ export function resolveLowResStart({
       error: null,
       effectiveK,
       executedSteps: m,
+      maxK,
       effectiveScale: Number.isFinite(effectiveScale) ? effectiveScale : LOW_RES_START_DEFAULT_SCALE,
       dimensions: dims,
     };
@@ -495,17 +518,20 @@ export function resolveLowResStart({
       error: `Low-res start requires at least 2 executed steps (current M = ${m}).`,
       effectiveK,
       executedSteps: m,
+      maxK,
       effectiveScale,
       dimensions: dims,
     };
   }
 
-  if (!Number.isInteger(effectiveK) || effectiveK < 1 || effectiveK >= m) {
+  if (!Number.isInteger(effectiveK) || effectiveK < 1 || effectiveK > maxK) {
+    const range = maxK < m - 1 ? `1 ≤ K ≤ ${maxK} (half of ${m} steps)` : `1 ≤ K < ${m}`;
     return {
       block: null,
-      error: `Low-res steps K (${rawK === "" || rawK == null ? effectiveK : rawK}) must be an integer with 1 ≤ K < ${m}.`,
+      error: `Low-res steps K (${rawK === "" || rawK == null ? effectiveK : rawK}) must be an integer with ${range}.`,
       effectiveK,
       executedSteps: m,
+      maxK,
       effectiveScale,
       dimensions: dims,
     };
@@ -517,6 +543,7 @@ export function resolveLowResStart({
       error: dims.error,
       effectiveK,
       executedSteps: m,
+      maxK,
       effectiveScale,
       dimensions: dims,
     };
@@ -531,6 +558,7 @@ export function resolveLowResStart({
     error: null,
     effectiveK,
     executedSteps: m,
+    maxK,
     effectiveScale: f32Decimal(effectiveScale),
     dimensions: dims,
   };

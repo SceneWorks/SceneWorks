@@ -499,9 +499,8 @@ pub(crate) fn resolve_lane_request_controls_with_pid(
             }
         }
     }
-    let low_res_start_supported = !caps.supports_phases
-        && (caps.supports_low_res_start
-            || caps.conditioning != [gen_core::ConditioningKind::Control])
+    let low_res_start_supported = (caps.supports_low_res_start
+        || (!caps.supports_phases && caps.conditioning != [gen_core::ConditioningKind::Control]))
         && request
             .model_manifest_entry
             .get("features")

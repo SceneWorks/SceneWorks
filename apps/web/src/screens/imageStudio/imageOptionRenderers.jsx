@@ -94,7 +94,7 @@ function LowResStartRenderer({ label, tooltip, binding }) {
             Low-res steps (K)
             <input
               aria-label="Low-res steps (K)"
-              max={Math.max(1, (lowResStartResolved?.executedSteps ?? 2) - 1)}
+              max={Math.max(1, lowResStartResolved?.maxK ?? 1)}
               min={1}
               onChange={(event) =>
                 setLowResStart((current) => ({
@@ -116,7 +116,7 @@ function LowResStartRenderer({ label, tooltip, binding }) {
             <input
               aria-label="Low-res K / M slider"
               disabled={(lowResStartResolved?.executedSteps ?? 0) < 2}
-              max={Math.max(1, (lowResStartResolved?.executedSteps ?? 2) - 1)}
+              max={Math.max(1, lowResStartResolved?.maxK ?? 1)}
               min={1}
               onChange={(event) =>
                 setLowResStart((current) => ({
@@ -128,7 +128,7 @@ function LowResStartRenderer({ label, tooltip, binding }) {
               type="range"
               value={Math.min(
                 Math.max(1, Number(lowResStartResolved?.effectiveK ?? 1)),
-                Math.max(1, (lowResStartResolved?.executedSteps ?? 2) - 1),
+                Math.max(1, lowResStartResolved?.maxK ?? 1),
               )}
             />
             <span>{`${lowResStartResolved?.effectiveK ?? 1} / ${lowResStartResolved?.executedSteps ?? 0}`}</span>

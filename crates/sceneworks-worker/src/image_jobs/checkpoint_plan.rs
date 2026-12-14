@@ -2784,6 +2784,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
         let reports = super::render::GuidanceReports {
             pag: report.generation.pag,
             nag: report.generation.nag,
+            low_res_start: report.generation.low_res_start,
         };
         match report.generation.output {
             Some(GenerationOutput::Images(mut images)) => {

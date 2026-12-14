@@ -2441,14 +2441,16 @@ export function ImageStudio() {
     block: outgoingChainedDenoisePasses,
     error: chainedDenoisePassesError,
   } = chainedDenoisePassesResolved;
+  const lowResStartImg2imgActive =
+    mode === "text_to_image" && Boolean(supportsImg2img && img2imgReferenceAssetId);
   const showLowResStart = supportsLowResStart(selectedModel, {
     mode,
     multiPhaseActive,
     controlActive: Boolean(controlPreprocessSourceId || controlPassthroughId),
     hasPoses: posePayload.length > 0,
+    img2imgActive: lowResStartImg2imgActive,
+    chainedPassesActive: Boolean(outgoingChainedDenoisePasses),
   });
-  const lowResStartImg2imgActive =
-    mode === "text_to_image" && Boolean(supportsImg2img && img2imgReferenceAssetId);
   const lowResStartExecutedSteps = resolveLowResStartExecutedSteps({
     model: selectedModel,
     stepsOverride: stepsFixed ? "" : stepsOverride,
@@ -2458,6 +2460,7 @@ export function ImageStudio() {
     firstChainedPassSteps: outgoingChainedDenoisePasses?.passes?.[0]?.steps ?? null,
   });
   const lowResStartResolved = resolveLowResStart({
+    model: selectedModel,
     supported: showLowResStart,
     options: lowResStart,
     executedSteps: lowResStartExecutedSteps,

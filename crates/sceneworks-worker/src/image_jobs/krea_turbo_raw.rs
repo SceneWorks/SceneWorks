@@ -298,6 +298,7 @@ fn krea_turbo_on_raw_generate_one(
     let reports = super::render::GuidanceReports {
         pag: completed.generation.pag,
         nag: completed.generation.nag,
+        low_res_start: completed.generation.low_res_start,
     };
     match completed.generation.output {
         Some(GenerationOutput::Images(mut images)) => {

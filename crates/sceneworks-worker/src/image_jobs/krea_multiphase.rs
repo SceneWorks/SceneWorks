@@ -751,6 +751,7 @@ impl PreparedKreaMultiphase {
         let reports = super::render::GuidanceReports {
             pag: report.pag,
             nag: report.nag,
+            low_res_start: report.low_res_start,
         };
         match report.output {
             Some(GenerationOutput::Images(mut images)) => {
