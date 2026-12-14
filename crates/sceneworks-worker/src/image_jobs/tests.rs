@@ -4072,7 +4072,9 @@ fn imported_krea_low_res_start_reaches_only_the_first_pass() {
         "width": 512,
         "height": 768,
         "modelManifestEntry": {
+            "type": "image",
             "family": "krea_2",
+            "importSourceShape": "transformer_file",
             "ui": { "img2img": true },
             "features": { "low_res_start": true }
         },
@@ -4083,7 +4085,15 @@ fn imported_krea_low_res_start_reaches_only_the_first_pass() {
         }
     }));
     let mut sampling = super::sampling::explicit_sampling_request(&req);
-    sampling.features.low_res_start = req.resolved_low_res_start_spec(true, 8).unwrap();
+    // Plain renders take the checkpoint-plan lane and Hires.fix the imported one; both resolve here.
+    let descriptor = super::krea_imported::krea_imported_descriptor(&req).unwrap();
+    let resolve = |request: &_| {
+        super::checkpoint_plan::checkpoint_plan_low_res_start(request, &descriptor, 8)
+    };
+    sampling.features.low_res_start = resolve(&req).unwrap();
+    let mut unsupported = req.clone();
+    unsupported.model_manifest_entry.remove("features");
+    assert!(resolve(&unsupported).is_err());
     assert_eq!(sampling.features.low_res_start.map(|spec| spec.k), Some(4));
     let hires = super::krea_imported::krea_imported_hires_refinement(&req, 8, &sampling).unwrap();
     let first = super::krea_imported::krea_imported_pass_request(

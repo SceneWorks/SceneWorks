@@ -28,7 +28,7 @@ import { isIdeogram46 } from "./ideogram46.js";
 import { isFlux3ImageModel } from "./modelEligibility.js";
 import { reacquireMossTensors } from "./mossImageAdvanced.js";
 import { outgoingRefModComposition } from "./refModComposition.js";
-import { lowResStartDefaultSteps, lowResStartMaxK } from "./screens/imageStudio/samplingControls.js";
+import { lowResStartMaxK } from "./screens/imageStudio/samplingControls.js";
 export const WORKFLOW_STATUS_WORKFLOW = "workflow";
 export const WORKFLOW_STATUS_NO_WORKFLOW = "no_workflow";
 export const WORKFLOW_SHARE_SCHEMA_VERSION = 2;
@@ -590,7 +590,7 @@ export function revalidatePortableWorkflowShare(share, modelEntry = null, option
     const steps =
       Number.isInteger(firstPassSteps) && firstPassSteps > 0
         ? firstPassSteps
-        : Number(share.advanced?.steps ?? lowResStartDefaultSteps(effectiveModelEntry) ?? 0);
+        : Number(share.advanced?.steps ?? effectiveModelEntry?.defaults?.steps ?? 0);
     const stepsOk =
       !(Number.isFinite(steps) && steps > 0) || lowRes.k <= lowResStartMaxK(effectiveModelEntry, steps);
     const hasPhases = Array.isArray(share.advanced?.phases) && share.advanced.phases.length > 0;

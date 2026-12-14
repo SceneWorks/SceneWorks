@@ -373,15 +373,6 @@ export function lowResStartDefaults() {
 }
 
 // Executed step count `M` after ordinary single-source img2img strength truncation (`§6.13`).
-// An imported checkpoint has no `defaults.steps`; its provider's default is in the feature facts.
-export function lowResStartDefaultSteps(model) {
-  const steps = Number(
-    model?.defaults?.steps ??
-      model?.feature_details?.low_res_start?.parameter_schema?.k?.default_executed_steps,
-  );
-  return Number.isInteger(steps) && steps > 0 ? steps : null;
-}
-
 export function resolveLowResStartExecutedSteps({
   model,
   stepsOverride,
@@ -390,7 +381,12 @@ export function resolveLowResStartExecutedSteps({
   chainedPassesActive = false,
   firstChainedPassSteps = null,
 } = {}) {
-  const defaultSteps = lowResStartDefaultSteps(model) ?? (model?.id === "flux_schnell" ? 4 : 25);
+  const defaultSteps =
+    Number.isInteger(Number(model?.defaults?.steps)) && Number(model?.defaults?.steps) > 0
+      ? Number(model.defaults.steps)
+      : model?.id === "flux_schnell"
+        ? 4
+        : 25;
   const rawSteps =
     stepsOverride !== "" && stepsOverride != null && Number.isFinite(Number(stepsOverride))
       ? Math.max(1, Math.trunc(Number(stepsOverride)))

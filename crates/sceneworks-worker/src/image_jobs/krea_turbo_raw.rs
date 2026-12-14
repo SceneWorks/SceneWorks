@@ -335,6 +335,9 @@ pub(super) async fn generate_krea_turbo_on_raw_stream(
     asset_writes: &mut Vec<Value>,
 ) -> WorkerResult<()> {
     let request = &plan.request;
+    request
+        .reject_low_res_start("Krea Turbo-on-Raw")
+        .map_err(WorkerError::InvalidPayload)?;
     let pag = super::sampling::resolve_bespoke_pag(request)?;
     // The job's model is `krea_2_raw`: resolve the RAW weights + tier + repo. The accelerator LoRA
     // stacks ADDITIVELY on this frozen Raw DiT (the core reads rank off the tensor shapes at load,

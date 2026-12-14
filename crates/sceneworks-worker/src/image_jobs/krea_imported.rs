@@ -1014,6 +1014,9 @@ pub(super) async fn generate_krea_imported_control_stream(
     request
         .reject_chained_denoise_passes("Krea imported pose control")
         .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_low_res_start("Krea imported pose control")
+        .map_err(WorkerError::InvalidPayload)?;
     let PreparedKreaImportedControlSources {
         dit_pin,
         control_pin,
@@ -1335,6 +1338,9 @@ pub(super) async fn generate_krea_imported_control_stream(
         .map_err(WorkerError::InvalidPayload)?;
     request
         .reject_chained_denoise_passes("Krea imported pose control")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
+        .reject_low_res_start("Krea imported pose control")
         .map_err(WorkerError::InvalidPayload)?;
     let dit_pin = resolve_imported_krea_dit_pin(request, settings)?.ok_or_else(|| {
         WorkerError::InvalidPayload(
@@ -2759,15 +2765,11 @@ pub(super) async fn generate_krea_imported_stream(
     sampling.features.nag = request
         .resolved_nag_with_capability(descriptor.capabilities.nag.as_ref(), sampling.guidance)
         .map_err(WorkerError::InvalidPayload)?;
-    let low_res_start_supported = descriptor.capabilities.supports_low_res_start
-        && sceneworks_core::options::image_sampling_controls::supports_low_res_start(
-            &request.model_manifest_entry,
-        );
-    let low_res_start_steps =
-        resolved_option_or_manifest_u32(request, "steps", KREA_IMPORTED_DEFAULT_STEPS, 1..=100);
-    sampling.features.low_res_start = request
-        .resolved_low_res_start_spec(low_res_start_supported, low_res_start_steps)
-        .map_err(WorkerError::InvalidPayload)?;
+    sampling.features.low_res_start = super::checkpoint_plan::checkpoint_plan_low_res_start(
+        request,
+        &descriptor,
+        resolved_option_or_manifest_u32(request, "steps", KREA_IMPORTED_DEFAULT_STEPS, 1..=100),
+    )?;
     let (quant, quant_bits) = imported_model_quant(request, &descriptor, "Imported Krea 2")?;
 
     // img2img reference-guided latent-init (sc-14071): the SAME generic seam the builtin Krea Turbo

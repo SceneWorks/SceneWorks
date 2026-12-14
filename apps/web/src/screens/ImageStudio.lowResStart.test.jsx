@@ -143,14 +143,6 @@ describe("SW-6942 · Low-res start controls & M6 public catalog population prese
       expect(resolve(5).block).toBeNull();
       expect(resolve(5).error).toContain("half of 8 steps");
     }
-    // An imported checkpoint has no `defaults.steps`; blank Steps must still mean the provider's 8.
-    const imported = {
-      id: "imported_krea",
-      family: "krea_2",
-      defaults: { resolution: "1024x1024" },
-      feature_details: { low_res_start: { parameter_schema: { k: { default_executed_steps: 8 } } } },
-    };
-    expect(resolveLowResStartExecutedSteps({ model: imported, stepsOverride: "" })).toBe(8);
     // Other families keep their existing range and their img2img support.
     const flux = { id: "flux_dev", family: "flux", features: { low_res_start: true } };
     expect(supportsLowResStart(flux, { img2imgActive: true })).toBe(true);
