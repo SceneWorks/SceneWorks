@@ -226,7 +226,7 @@ async function execute() {
   }
   async function must(method, route, body, options) {
     const result = await exchange(method, route, body, options);
-    assert(result.status >= 200 && result.status < 300, `Owned API request failed (HTTP ${result.status})`);
+    assertAccepted(result);
     return result.value;
   }
   const jobs = id => '/api/v1/jobs/' + encodeURIComponent(id);
@@ -259,7 +259,7 @@ async function execute() {
   }
 
   async function submit(body, expectedSize, label) {
-    const accepted = await must('POST', '/api/v1/image/jobs', body);
+    const accepted = await submitJob(() => exchange('POST', '/api/v1/image/jobs', body), save, receipt);
     provePositive(accepted, body);
     receipt.events.push({ id: accepted.id, status: accepted.status, label });
     await save();
@@ -403,6 +403,26 @@ async function execute() {
   } finally {
     await save();
     console.log(`Evidence saved to ${evidence}`);
+  }
+}
+
+function assertAccepted({ status, value }) {
+  assert(status >= 200 && status < 300, `Owned API request failed (HTTP ${status}): ${value?.detail ?? 'no detail'}`);
+}
+
+// The API checks model files for at most five minutes per request, then asks for a retry. Files it
+// finished stay recorded, so each retry only hashes the rest.
+async function submitJob(send, save, receipt) {
+  for (let attempt = 1; ; attempt++) {
+    const result = await send();
+    const timedOut = result.status === 409 && result.value?.detail?.startsWith('Model-file verification timed out');
+    if (timedOut && attempt < 4) {
+      receipt.events.push({ label: 'model-file verification timed out; retrying', attempt });
+      await save();
+      continue;
+    }
+    assertAccepted(result);
+    return result.value;
   }
 }
 
