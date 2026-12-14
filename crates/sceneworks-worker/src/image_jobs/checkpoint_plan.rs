@@ -3,7 +3,6 @@ use super::conditioning::pose_entries;
 use super::events::consume_gen_events;
 use super::krea_imported::imported_model_quant;
 use super::krea_imported::resolve_krea_imported_base_tier;
-#[cfg(target_os = "macos")]
 use super::krea_imported::KREA_IMPORTED_DEFAULT_STEPS;
 use super::krea_multiphase::request_has_multiphase;
 #[cfg(not(target_os = "macos"))]
@@ -2508,6 +2507,22 @@ pub(super) fn checkpoint_plan_negative_prompt(
         .then(|| negative.to_owned())
 }
 
+/// Low Res Start for a plan-backed render, refused when the bound provider or the catalog entry does
+/// not offer it. `steps` is the count the provider will run.
+pub(super) fn checkpoint_plan_low_res_start(
+    request: &ImageRequest,
+    descriptor: &gen_core::ModelDescriptor,
+    steps: u32,
+) -> WorkerResult<Option<gen_core::LowResStartSpec>> {
+    let supported = descriptor.capabilities.supports_low_res_start
+        && sceneworks_core::image_sampling_controls::supports_low_res_start(
+            &request.model_manifest_entry,
+        );
+    request
+        .resolved_low_res_start_spec(supported, steps)
+        .map_err(WorkerError::InvalidPayload)
+}
+
 /// Request prototype shared by both plan-backed native lanes; omitted controls keep provider defaults.
 pub(super) fn checkpoint_plan_generation_request(request: &ImageRequest) -> GenerationRequest {
     GenerationRequest {
@@ -2601,6 +2616,11 @@ pub(super) async fn generate_checkpoint_plan_stream(
             prototype.guidance,
         )
         .map_err(WorkerError::InvalidPayload)?;
+    prototype.features.low_res_start = checkpoint_plan_low_res_start(
+        request,
+        &sources.descriptor,
+        prototype.steps.unwrap_or(KREA_IMPORTED_DEFAULT_STEPS),
+    )?;
     let steps = prototype.steps;
     let guidance = prototype.guidance;
     let raw_settings = checkpoint_plan_raw_settings(request, &sources, steps, guidance, quant_bits);
@@ -2682,12 +2702,23 @@ pub(super) async fn generate_checkpoint_plan_stream(
     #[cfg(target_os = "macos")]
     let memory_inputs = checkpoint_plan_memory_inputs(request, engine_id, &spec);
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
-    let nag_workspace =
-        crate::execution_planner::request_nag_workspace_bytes(request, width, height, 1);
+    let request_workspace =
+        crate::execution_planner::request_nag_workspace_bytes(request, width, height, 1)
+            .saturating_add(
+                crate::execution_planner::low_res_start_workspace_bytes_with_source(
+                    engine_id,
+                    None,
+                    width,
+                    height,
+                    1,
+                    steps.unwrap_or(KREA_IMPORTED_DEFAULT_STEPS),
+                    prototype.features.low_res_start.as_ref(),
+                )?,
+            );
     #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
     let cold_admission =
         prepare_checkpoint_plan_candle_floor(&request.model, settings, &sources, &spec)?
-            .with_pag_workspace(nag_workspace)
+            .with_pag_workspace(request_workspace)
             .with_minimum(cell_minimum)
             .with_exact_replay(exact_replay_pin)
             .with_warning_reporter(api, settings, &job.id);
@@ -2746,7 +2777,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
                         total_bytes: bytes(raw.total_gb),
                         committed_bytes: bytes((raw.total_gb - raw.free_gb).max(0.0)),
                         reclaimable_bytes: 0,
-                        reserved_headroom_bytes: bytes(crate::vram_gate::HEADROOM_GB).saturating_add(nag_workspace),
+                        reserved_headroom_bytes: bytes(crate::vram_gate::HEADROOM_GB).saturating_add(request_workspace),
                     },
                     _cache_state,
                 ))
@@ -2784,6 +2815,7 @@ pub(super) async fn generate_checkpoint_plan_stream(
         let reports = super::render::GuidanceReports {
             pag: report.generation.pag,
             nag: report.generation.nag,
+            low_res_start: report.generation.low_res_start,
         };
         match report.generation.output {
             Some(GenerationOutput::Images(mut images)) => {

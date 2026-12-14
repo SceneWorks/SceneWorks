@@ -71773,7 +71773,7 @@
       },
       "backend": "candle",
       "capabilities": {
-        "allows_low_res_start_single_ref_img2img": false,
+        "allows_low_res_start_single_ref_img2img": true,
         "approximation": {
           "characterization_bound": false,
           "denoise_feature_cache": {
@@ -71892,7 +71892,7 @@
         "supports_kv_cache": false,
         "supports_lokr": true,
         "supports_lora": true,
-        "supports_low_res_start": false,
+        "supports_low_res_start": true,
         "supports_multi_speaker": false,
         "supports_negative_prompt": true,
         "supports_output_limiter": false,
@@ -71993,10 +71993,10 @@
           "recommended_scale": 1.2000000476837158
         },
         "supports_expert_switching": false,
-        "supports_geometry_change": false,
+        "supports_geometry_change": true,
         "supports_multiphase_denoise": false,
-        "supports_read_only_boundary_estimate": false,
-        "supports_renoise_from_clean": false
+        "supports_read_only_boundary_estimate": true,
+        "supports_renoise_from_clean": true
       },
       "family": "krea_2",
       "features": [
@@ -72430,7 +72430,7 @@
           "version": 1
         },
         {
-          "applicable": false,
+          "applicable": true,
           "class": "recipe",
           "feature_id": "low_res_start",
           "hook_points": [
@@ -72464,12 +72464,7 @@
             },
             "version": 1
           },
-          "reasons": [
-            {
-              "code": "missing_clean_estimate_renoise_transition",
-              "message": "route 'krea_2_turbo' does not support clean-estimate spatial resize and re-noise phase transitions"
-            }
-          ],
+          "reasons": [],
           "relations": {
             "after": [],
             "before": [

@@ -38,6 +38,48 @@ pub struct LowResStartResolved {
     pub full_height: u32,
 }
 
+/// Krea 2 starts low-res from noise only, and must reach full size by the middle of its schedule: a
+/// later switch leaves a ghost outline. The engine refuses the same requests.
+fn is_krea_2(entry: &JsonObject) -> bool {
+    entry.get("family").and_then(Value::as_str) == Some("krea_2")
+}
+
+/// Whether Low Res Start on this model excludes plain img2img and chained denoise passes.
+pub fn low_res_start_is_text_to_image_only(entry: &JsonObject) -> bool {
+    is_krea_2(entry)
+}
+
+/// The latest step at which a render of `executed_steps` may switch to full size.
+pub fn low_res_start_max_k(entry: &JsonObject, executed_steps: u32) -> u32 {
+    if is_krea_2(entry) {
+        executed_steps / 2
+    } else {
+        executed_steps.saturating_sub(1)
+    }
+}
+
+/// Refuse a `k` outside `1..=max` for this model without clamping.
+pub fn validate_low_res_start_k(
+    entry: &JsonObject,
+    k: u32,
+    executed_steps: u32,
+) -> Result<(), ValidationRefusal> {
+    let max_k = low_res_start_max_k(entry, executed_steps);
+    if k >= 1 && k <= max_k {
+        return Ok(());
+    }
+    let detail = if is_krea_2(entry) {
+        format!(
+            "advanced.lowResStart.k must be at most half of the executed steps on Krea 2 (got k={k}, executed_steps={executed_steps})"
+        )
+    } else {
+        format!(
+            "advanced.lowResStart.k must satisfy 1 <= k < executed_steps (got k={k}, executed_steps={executed_steps})"
+        )
+    };
+    Err(ValidationRefusal::new("advanced.lowResStart.k", detail))
+}
+
 fn normalize_serde_path(raw_path: &str, detail: &str) -> String {
     if let Some(missing) = detail
         .strip_prefix("missing field `")
@@ -631,16 +673,22 @@ pub fn requested_low_res_start_with_pid_active(
         ));
     }
 
-    let executed_steps = resolve_executed_steps(model, payload, advanced, entry)?;
-    if executed_steps < 2 || wire.k >= executed_steps {
+    if low_res_start_is_text_to_image_only(entry)
+        && (has_nonempty_str(payload, "sourceAssetId")
+            || has_nonempty_str(payload, "referenceAssetId")
+            || has_nonnull(
+                advanced,
+                crate::chained_denoise_passes::CHAINED_DENOISE_PASSES_KEY,
+            ))
+    {
         return Err(ValidationRefusal::new(
-            "advanced.lowResStart.k",
-            format!(
-                "advanced.lowResStart.k must satisfy 1 <= k < executed_steps (got k={}, executed_steps={executed_steps})",
-                wire.k
-            ),
+            "advanced.lowResStart",
+            "Low Res Start on Krea 2 cannot be combined with a reference image or chained denoise passes.",
         ));
     }
+
+    let executed_steps = resolve_executed_steps(model, payload, advanced, entry)?;
+    validate_low_res_start_k(entry, wire.k, executed_steps)?;
 
     let (def_w, def_h) = crate::image_request::default_resolution(entry).unwrap_or((1024, 1024));
     let authored_width = crate::image_request::unsigned_or(payload.get("width"), def_w);
@@ -692,6 +740,44 @@ mod tests {
         .as_object()
         .unwrap()
         .clone()
+    }
+
+    #[test]
+    fn krea_2_switches_by_the_middle_and_is_text_to_image_only() {
+        let entry = json!({
+            "id": "imported_krea",
+            "family": "krea_2",
+            "ui": { "img2img": true },
+            "defaults": { "steps": 8, "resolution": "1664x2496" },
+            "features": { "low_res_start": true }
+        });
+        let entry = entry.as_object().unwrap();
+        let resolve = |steps: u32, k: u32, extra: Value| {
+            let mut payload = json!({
+                "mode": "text_to_image",
+                "advanced": {
+                    "steps": steps,
+                    "lowResStart": { "version": 1, "k": k, "scale": 0.5 }
+                }
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                payload[key] = value.clone();
+            }
+            let payload = payload.as_object().unwrap().clone();
+            let advanced = payload["advanced"].as_object().unwrap().clone();
+            requested_low_res_start("imported_krea", &payload, &advanced, entry)
+        };
+        for (steps, k, accepted) in [(8, 4, true), (8, 5, false), (10, 5, true), (10, 6, false)] {
+            let result = resolve(steps, k, json!({}));
+            assert_eq!(result.is_ok(), accepted, "switch at {k} of {steps}");
+            if let Err(error) = result {
+                assert_eq!(error.field, "advanced.lowResStart.k");
+            }
+        }
+        for source in ["sourceAssetId", "referenceAssetId"] {
+            let error = resolve(8, 2, json!({ source: "asset" })).unwrap_err();
+            assert_eq!(error.field, "advanced.lowResStart", "{source}");
+        }
     }
 
     #[test]

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../api.js", async (original) => ({ ...await original(), apiFetch: vi.fn(async () => ({})) }));
 import { currentCandidate } from "../testUtils/catalogBaseline/candidate.js";
 import { change, click, mount, submissionButton } from "../testUtils/catalogBaseline/harness.jsx";
+import { lowResStartMaxK } from "../lowResStart.js";
 import { applyPresetDefault, clearPresetDefault } from "../presetUtils.js";
 import {
   lowResStartDefaults,
@@ -117,6 +118,52 @@ describe("SW-6942 · Low-res start controls & M6 public catalog population prese
         k: 8,
         scale: 0.6,
       });
+    } finally {
+      await mounted.close();
+    }
+  });
+
+  it("caps Krea 2 at half the steps, for the builtin and imported checkpoints, and hides with a reference or chained passes", async () => {
+    for (const id of ["krea_2_turbo", "imported_krea"]) {
+      const model = { id, family: "krea_2", features: { low_res_start: true } };
+      expect(supportsLowResStart(model)).toBe(true);
+      expect(supportsLowResStart(model, { img2imgActive: true })).toBe(false);
+      expect(supportsLowResStart(model, { chainedPassesActive: true })).toBe(false);
+      expect(lowResStartMaxK(model, 8)).toBe(4);
+      const resolve = (k) =>
+        resolveLowResStart({
+          model,
+          supported: true,
+          options: { ...lowResStartDefaults(), enabled: true, k },
+          executedSteps: 8,
+          width: 1664,
+          height: 2496,
+        });
+      expect(resolve("").block).toEqual({ version: 1, k: 4, scale: 0.5 });
+      expect(resolve(5).block).toBeNull();
+      expect(resolve(5).error).toContain("half of 8 steps");
+    }
+    // Other families keep their existing range and their img2img support.
+    const flux = { id: "flux_dev", family: "flux", features: { low_res_start: true } };
+    expect(supportsLowResStart(flux, { img2imgActive: true })).toBe(true);
+    expect(lowResStartMaxK(flux, 8)).toBe(7);
+
+    const catalog = currentCandidate();
+    const krea = catalog.models.find((entry) => entry.id === "krea_2_turbo");
+    krea.features = { ...krea.features, low_res_start: true };
+    const mounted = await mount(catalog, {
+      platform: "linux",
+      studio: "image",
+      model: "krea_2_turbo",
+      mode: "text_to_image",
+    });
+    try {
+      const toggle = checkboxByLabel(mounted.container, "Low-res start");
+      expect(toggle?.checked).toBe(false);
+      await click(toggle);
+      expect(mounted.container.querySelector('input[aria-label="Low-res K / M slider"]').max).toBe("4");
+      await click(submissionButton(mounted.container, "image"));
+      expect(mounted.calls[0].payload.advanced.lowResStart).toEqual({ version: 1, k: 4, scale: 0.5 });
     } finally {
       await mounted.close();
     }

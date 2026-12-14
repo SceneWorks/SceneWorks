@@ -445,7 +445,12 @@ describe("studio restart-restore does not clobber the restored snapshot (sc-1196
         ? { items: [{ width: JSON.parse(options.body).width * 2, height: JSON.parse(options.body).height * 2 }] }
         : {},
     );
-    const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 260)); });
+    // The plan request is debounced behind lazily loaded controls, so wait for it rather than a delay.
+    const plannedWith = (expected) =>
+      vi.waitFor(async () => {
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+        expect(planBodies().at(-1)).toMatchObject(expected);
+      }, { timeout: 4000 });
     seedSnapshot("image", {
       ...IMAGE_SNAPSHOT,
       advancedOpen: true,
@@ -460,12 +465,11 @@ describe("studio restart-restore does not clobber the restored snapshot (sc-1196
         macCapabilities: { features: { imageUpscaleIris: { supported: true } } },
       }),
     ]);
-    await settle();
+    await plannedWith({ width: 1536, height: 1536, scale: 2 });
 
     // The pre-tab-strip snapshot opens Sampling; the Finish panel is mounted but hidden.
     expect(document.body.querySelector('.studio-settings-tablist [aria-selected="true"]')?.dataset.tab).toBe("sampling");
     expect(document.body.querySelector('.studio-settings-panel[data-panel="finish"]')?.hidden).toBe(true);
-    expect(planBodies().at(-1)).toMatchObject({ width: 1536, height: 1536, scale: 2 });
 
     // A size change from the Sampling tab replans without opening Upscale & finish.
     const widthOverride = [...document.body.querySelectorAll(".studio-settings-panel label")]
@@ -475,8 +479,7 @@ describe("studio restart-restore does not clobber the restored snapshot (sc-1196
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(widthOverride, "1024");
       widthOverride.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await settle();
-    expect(planBodies().at(-1)).toMatchObject({ width: 1024, height: 1536 });
+    await plannedWith({ width: 1024, height: 1536 });
     expect(document.body.querySelector('.studio-settings-panel[data-panel="finish"]')?.hidden).toBe(true);
     apiFetch.mockImplementation(async () => ({}));
   });

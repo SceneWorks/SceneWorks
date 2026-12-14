@@ -1252,6 +1252,15 @@ impl ImageRequest {
             ));
         }
         let has_source = has_source_asset_id || plain_img2img_reference_asset;
+        if sceneworks_options::low_res_start::low_res_start_is_text_to_image_only(
+            &self.model_manifest_entry,
+        ) && (has_source || options.chained_denoise_passes.is_some())
+        {
+            return Err(format!(
+                "{}: Low Res Start on Krea 2 cannot be combined with a reference image or chained denoise passes.",
+                self.model
+            ));
+        }
         let authored_strength = self.resolved_authored_img2img_strength()?;
         let executed_steps =
             sceneworks_options::low_res_start::executed_steps_after_img2img_strength(
@@ -1259,12 +1268,12 @@ impl ImageRequest {
                 has_source,
                 authored_strength,
             );
-        if executed_steps < 2 || wire.k >= executed_steps {
-            return Err(format!(
-                "{}: advanced.lowResStart.k must satisfy 1 <= k < executed_steps (got k={}, executed_steps={executed_steps})",
-                self.model, wire.k
-            ));
-        }
+        sceneworks_options::low_res_start::validate_low_res_start_k(
+            &self.model_manifest_entry,
+            wire.k,
+            executed_steps,
+        )
+        .map_err(|error| format!("{}: {}", self.model, error.detail))?;
         let (eff_width, eff_height) = self.pid_effective_base_dimensions(pid_active);
         sceneworks_options::low_res_start::quantize_low_res_dimensions(
             eff_width,

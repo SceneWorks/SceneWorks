@@ -4060,6 +4060,66 @@ fn imported_krea_hires_preserves_explicit_guidance_in_both_passes() {
     );
 }
 
+/// Low Res Start belongs to the first pass of an imported Krea render, and the engine's own planner
+/// accepts it there, alone or followed by Hires.fix.
+#[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
+#[test]
+fn imported_krea_low_res_start_reaches_only_the_first_pass() {
+    let req = request(json!({
+        "projectId": "p",
+        "model": "krea_2_imported",
+        "prompt": "editorial portrait",
+        "width": 512,
+        "height": 768,
+        "modelManifestEntry": {
+            "type": "image",
+            "family": "krea_2",
+            "importSourceShape": "transformer_file",
+            "ui": { "img2img": true },
+            "features": { "low_res_start": true }
+        },
+        "hiresFix": { "enabled": true, "upscaleBy": 2.0, "steps": 4 },
+        "advanced": {
+            "steps": 8,
+            "lowResStart": { "version": 1, "k": 4, "scale": 0.5 }
+        }
+    }));
+    let mut sampling = super::sampling::explicit_sampling_request(&req);
+    // Plain renders take the checkpoint-plan lane and Hires.fix the imported one; both resolve here.
+    let descriptor = super::krea_imported::krea_imported_descriptor(&req).unwrap();
+    let resolve = |request: &_| {
+        super::checkpoint_plan::checkpoint_plan_low_res_start(request, &descriptor, 8)
+    };
+    sampling.features.low_res_start = resolve(&req).unwrap();
+    let mut unsupported = req.clone();
+    unsupported.model_manifest_entry.remove("features");
+    assert!(resolve(&unsupported).is_err());
+    assert_eq!(sampling.features.low_res_start.map(|spec| spec.k), Some(4));
+    let hires = super::krea_imported::krea_imported_hires_refinement(&req, 8, &sampling).unwrap();
+    let first = super::krea_imported::krea_imported_pass_request(
+        &req.prompt,
+        req.width,
+        req.height,
+        42,
+        8,
+        &sampling,
+        Vec::new(),
+        None,
+    );
+    let prepared = super::krea_imported::PreparedKreaHires::prepare(
+        crate::inference_runtime::media(),
+        std::sync::Arc::new(gen_core::LoadSpec::new(gen_core::WeightsSource::Dir(
+            "/krea-base".into(),
+        ))),
+        first,
+        hires,
+    )
+    .expect("the engine plans Low Res Start on the first pass");
+    let [base, refine] = prepared.requests();
+    assert_eq!(base.features.low_res_start, sampling.features.low_res_start);
+    assert!(refine.features.low_res_start.is_none());
+}
+
 /// The generic lane's declared reference count must equal the count gen-core derives from the
 /// conditioning that lane really builds, for every shape it can build.
 ///

@@ -989,6 +989,34 @@ fn hook4_low_res_start_feature_projects_from_runtime_snapshot_and_flips_when_pre
         );
     }
 
+    // Krea 2 Turbo supports it on Candle only, so it appears on a Candle host for the builtin and
+    // for imported checkpoints, and nowhere else.
+    for (id, backend, shape, expected) in [
+        ("krea_2_turbo", "candle", None, true),
+        ("krea_2_turbo", "mlx", None, false),
+        ("krea_2_raw", "candle", None, false),
+        ("user_krea", "candle", Some("transformer_file"), true),
+        ("user_krea", "mlx", Some("transformer_file"), false),
+        ("user_krea", "candle", Some("comfy_ui_tree"), false),
+    ] {
+        let mut entry = json!({ "id": id, "type": "image", "family": "krea_2" });
+        if let Some(shape) = shape {
+            entry["importSourceShape"] = json!(shape);
+        }
+        project_backend_low_res_start(entry.as_object_mut().unwrap(), backend);
+        assert_eq!(
+            entry["features"]["low_res_start"] == true,
+            expected,
+            "{id}/{backend}/{shape:?}"
+        );
+    }
+
+    // A model that offers it on every backend keeps its own cross-backend details.
+    let mut offered = builtin_model_spec("z_image_turbo").unwrap().project(None);
+    let before = offered.clone();
+    project_backend_low_res_start(offered.as_object_mut().unwrap(), "candle");
+    assert_eq!(offered, before);
+
     // HOOK-4 end-to-end: removing a structural precondition in the sga.capabilities/2 export
     // flips availability in the assembled spec and catalog projection with zero table edits.
     let mut mlx: Value = serde_json::from_str(MLX).unwrap();

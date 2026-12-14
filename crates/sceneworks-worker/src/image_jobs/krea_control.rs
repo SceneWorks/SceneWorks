@@ -541,6 +541,9 @@ pub(super) async fn generate_krea_control_stream(
     } = target;
     let request = &plan.request;
     request
+        .reject_low_res_start("Krea pose control")
+        .map_err(WorkerError::InvalidPayload)?;
+    request
         .reject_active_pag("Krea pose control")
         .map_err(WorkerError::InvalidPayload)?;
     request

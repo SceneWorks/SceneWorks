@@ -213,6 +213,14 @@ pub fn facts_for_job(
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}));
         crate::registry::project_option_route_facts(&mut entry);
+        if let Some(object) = entry.as_object_mut() {
+            let backend = if cfg!(target_os = "macos") {
+                "mlx"
+            } else {
+                "candle"
+            };
+            crate::registry::project_backend_low_res_start(object, backend);
+        }
         entry.as_object().cloned().unwrap_or_default()
     }
 }

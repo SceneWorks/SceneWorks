@@ -1,5 +1,6 @@
 // Image Studio-only sampling controls (sc-25681). Kept out of the shared `samplerOptions` chunk:
 // only Image Studio renders them, so they ship inside its own chunk.
+import { isKrea2, lowResStartMaxK } from "../../lowResStart.js";
 import { guidanceIsOff } from "../../samplerOptions.js";
 
 // sc-25681: the caption-overflow menu labels (`image.captionOverflowPolicies`; "default" = the
@@ -336,14 +337,22 @@ export const LOW_RES_START_MIN_DIM = 256;
 
 export function supportsLowResStart(
   model,
-  { mode = "text_to_image", multiPhaseActive = false, controlActive = false, hasPoses = false } = {},
+  {
+    mode = "text_to_image",
+    multiPhaseActive = false,
+    controlActive = false,
+    hasPoses = false,
+    img2imgActive = false,
+    chainedPassesActive = false,
+  } = {},
 ) {
   return Boolean(
     model?.features?.low_res_start === true &&
       mode === "text_to_image" &&
       !multiPhaseActive &&
       !controlActive &&
-      !hasPoses,
+      !hasPoses &&
+      !(isKrea2(model) && (img2imgActive || chainedPassesActive)),
   );
 }
 
@@ -458,6 +467,7 @@ export function resolveLowResStartDimensions({
 }
 
 export function resolveLowResStart({
+  model = null,
   supported = false,
   options,
   executedSteps = 25,
@@ -465,6 +475,7 @@ export function resolveLowResStart({
   height = 1024,
 } = {}) {
   const m = Number.isFinite(Number(executedSteps)) ? Math.max(0, Math.trunc(Number(executedSteps))) : 0;
+  const maxK = lowResStartMaxK(model, m);
   const defaultK = defaultLowResStartK(m);
   const rawK = options?.k;
   const effectiveK =
@@ -484,6 +495,7 @@ export function resolveLowResStart({
       error: null,
       effectiveK,
       executedSteps: m,
+      maxK,
       effectiveScale: Number.isFinite(effectiveScale) ? effectiveScale : LOW_RES_START_DEFAULT_SCALE,
       dimensions: dims,
     };
@@ -495,17 +507,20 @@ export function resolveLowResStart({
       error: `Low-res start requires at least 2 executed steps (current M = ${m}).`,
       effectiveK,
       executedSteps: m,
+      maxK,
       effectiveScale,
       dimensions: dims,
     };
   }
 
-  if (!Number.isInteger(effectiveK) || effectiveK < 1 || effectiveK >= m) {
+  if (!Number.isInteger(effectiveK) || effectiveK < 1 || effectiveK > maxK) {
+    const range = maxK < m - 1 ? `1 ≤ K ≤ ${maxK} (half of ${m} steps)` : `1 ≤ K < ${m}`;
     return {
       block: null,
-      error: `Low-res steps K (${rawK === "" || rawK == null ? effectiveK : rawK}) must be an integer with 1 ≤ K < ${m}.`,
+      error: `Low-res steps K (${rawK === "" || rawK == null ? effectiveK : rawK}) must be an integer with ${range}.`,
       effectiveK,
       executedSteps: m,
+      maxK,
       effectiveScale,
       dimensions: dims,
     };
@@ -517,6 +532,7 @@ export function resolveLowResStart({
       error: dims.error,
       effectiveK,
       executedSteps: m,
+      maxK,
       effectiveScale,
       dimensions: dims,
     };
@@ -531,6 +547,7 @@ export function resolveLowResStart({
     error: null,
     effectiveK,
     executedSteps: m,
+    maxK,
     effectiveScale: f32Decimal(effectiveScale),
     dimensions: dims,
   };

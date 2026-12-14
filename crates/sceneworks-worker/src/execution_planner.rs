@@ -1314,8 +1314,8 @@ pub(crate) fn eng2_low_res_architecture_params(
             head_dim: 128,
         }),
         "chroma1_hd" | "chroma1_base" | "chroma1_flash" | "anima" | "anima_base"
-        | "anima_aesthetic" | "anima_turbo" | "qwen_image" | "z_image" | "z_image_turbo"
-        | "z_image_edit" => Some(Eng2LowResArchitectureParams {
+        | "anima_aesthetic" | "anima_turbo" | "krea_2_turbo" | "qwen_image" | "z_image"
+        | "z_image_turbo" | "z_image_edit" => Some(Eng2LowResArchitectureParams {
             latent_channels: 16,
             vae_spatial_scale: 8,
             patch_size: 2,
@@ -3993,6 +3993,7 @@ mod corpus_replay_tests {
             "anima_base",
             "anima_aesthetic",
             "anima_turbo",
+            "krea_2_turbo",
             "sd3_5_large",
             "sd3_5_large_turbo",
             "sd3_5_medium",
