@@ -28,7 +28,7 @@ import { isIdeogram46 } from "./ideogram46.js";
 import { isFlux3ImageModel } from "./modelEligibility.js";
 import { reacquireMossTensors } from "./mossImageAdvanced.js";
 import { outgoingRefModComposition } from "./refModComposition.js";
-import { lowResStartMaxK } from "./screens/imageStudio/samplingControls.js";
+import { lowResStartMaxK } from "./lowResStart.js";
 export const WORKFLOW_STATUS_WORKFLOW = "workflow";
 export const WORKFLOW_STATUS_NO_WORKFLOW = "no_workflow";
 export const WORKFLOW_SHARE_SCHEMA_VERSION = 2;

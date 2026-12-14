@@ -1,5 +1,6 @@
 // Image Studio-only sampling controls (sc-25681). Kept out of the shared `samplerOptions` chunk:
 // only Image Studio renders them, so they ship inside its own chunk.
+import { isKrea2, lowResStartMaxK } from "../../lowResStart.js";
 import { guidanceIsOff } from "../../samplerOptions.js";
 
 // sc-25681: the caption-overflow menu labels (`image.captionOverflowPolicies`; "default" = the
@@ -334,9 +335,6 @@ export const LOW_RES_START_MAX_SCALE = 0.9;
 export const LOW_RES_START_QUANTUM = 16;
 export const LOW_RES_START_MIN_DIM = 256;
 
-// Krea 2 starts low-res from noise only and must reach full size by the middle of its schedule.
-const isKrea2 = (model) => model?.family === "krea_2";
-
 export function supportsLowResStart(
   model,
   {
@@ -356,11 +354,6 @@ export function supportsLowResStart(
       !hasPoses &&
       !(isKrea2(model) && (img2imgActive || chainedPassesActive)),
   );
-}
-
-export function lowResStartMaxK(model, executedSteps) {
-  const m = Number.isFinite(Number(executedSteps)) ? Math.trunc(Number(executedSteps)) : 0;
-  return Math.max(0, isKrea2(model) ? Math.floor(m / 2) : m - 1);
 }
 
 export function lowResStartDefaults() {

@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../api.js", async (original) => ({ ...await original(), apiFetch: vi.fn(async () => ({})) }));
 import { currentCandidate } from "../testUtils/catalogBaseline/candidate.js";
 import { change, click, mount, submissionButton } from "../testUtils/catalogBaseline/harness.jsx";
+import { lowResStartMaxK } from "../lowResStart.js";
 import { applyPresetDefault, clearPresetDefault } from "../presetUtils.js";
 import {
   lowResStartDefaults,
   lowResStartFromRecipe,
-  lowResStartMaxK,
   resolveLowResStart,
   resolveLowResStartDimensions,
   resolveLowResStartExecutedSteps,
