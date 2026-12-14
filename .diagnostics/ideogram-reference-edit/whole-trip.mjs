@@ -41,6 +41,7 @@ const [
   load('scripts/qwen-image-2-1-app-lifecycle.mjs'),
   load('apps/web/src/ideogram46.js'),
 ]);
+const optionAliases = JSON.parse(await readFile(path.join(root, 'apps/web/src/optionUpgradeMetadata.json'), 'utf8')).aliases;
 
 function jobBody(projectId, catalog, { mode, prompt, referenceAssetIds, size, options, seed = 16402, tier = 'bf16',
   steps = 12, gpu }) {
@@ -117,6 +118,18 @@ function assertRecipe(recipe, body, size) {
     assert(typeof raw.promptEnhancement.effectivePrompt === 'string'
       && raw.promptEnhancement.effectivePrompt !== body.prompt, 'Magic Prompt must retain a separate effective caption');
   }
+}
+
+// The library upgrades old option names when it reads a recipe: it adds the current name and keeps
+// the old one. The sidecar and the job result keep the recipe as the worker wrote it.
+function asLibraryReads(recipe) {
+  const upgraded = structuredClone(recipe);
+  const raw = upgraded.rawAdapterSettings;
+  for (const { key, aliases } of optionAliases.filter(rule => rule.location === 'advanced')) {
+    const alias = aliases.find(name => Object.hasOwn(raw, name));
+    if (alias && !Object.hasOwn(raw, key)) raw[key] = raw[alias];
+  }
+  return upgraded;
 }
 
 async function git(...argv) {
@@ -279,16 +292,19 @@ async function execute() {
     const media = await ownedPath(path.join(project.path, asset.file.path), project.path);
     const side = await ownedPath(media.replace(/\.png$/, '.sceneworks.json'), project.path);
     const sidecar = JSON.parse(await readFile(side, 'utf8'));
-    assert.deepEqual(sidecar.recipe, asset.recipe, 'Library hydration changed the persisted recipe');
-    if (job.result.assets?.length) assert.deepEqual(job.result.assets[0].recipe, asset.recipe);
+    // Keep the result before any check can fail, so a failed check does not cost another GPU run.
+    const evidenceImage = label.replaceAll(' ', '-') + '.png';
+    await writeFile(path.join(evidence, evidenceImage), await readFile(media), { mode: 0o600, flag: 'wx' });
+    await writeFile(path.join(evidence, 'recipes.json'), JSON.stringify({ sidecar: sidecar.recipe,
+      library: asset.recipe, jobResult: job.result.assets?.[0]?.recipe ?? null }, null, 2), { mode: 0o600 });
+    assert.deepEqual(asLibraryReads(sidecar.recipe), asset.recipe, 'Library hydration changed the persisted recipe');
+    if (job.result.assets?.length) assert.deepEqual(asLibraryReads(job.result.assets[0].recipe), asset.recipe);
     if (job.result.generationSetId) assert.equal(asset.generationSetId, job.result.generationSetId);
     assert.deepEqual([asset.file.width, asset.file.height], expectedSize);
     assertRecipe(asset.recipe, body, expectedSize);
     const encoded = asset.file.path.split('/').map(encodeURIComponent).join('/');
     const bytes = await must('GET', projectRoute(body.projectId, '/files/' + encoded), undefined, { binary: true });
     assertServedPng(bytes, await readFile(media), ...expectedSize);
-    const evidenceImage = label.replaceAll(' ', '-') + '.png';
-    await writeFile(path.join(evidence, evidenceImage), bytes, { mode: 0o600, flag: 'wx' });
     await check(label, { evidenceImage, jobId: job.id, assetId: asset.id, sha256: sha(bytes),
       deliveredSize: expectedSize, orderedReferences: asset.recipe.normalizedSettings.referenceAssetIds,
       requestedSize: asset.recipe.rawAdapterSettings.ideogram46RequestedSize,
