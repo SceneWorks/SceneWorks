@@ -1219,12 +1219,12 @@ jobs:
       - name: Run one installed-weight edit through the local API and Metal worker
         working-directory: app-proof
         shell: bash
-        timeout-minutes: 55
+        timeout-minutes: 75
         run: |
           driver="$GITHUB_WORKSPACE/.diagnostics/ideogram-reference-edit"
           source scripts/ci/metal_execution_entry.sh
           metal_execution_entry 600 /usr/bin/sandbox-exec -f "$driver/loopback-only.sb" node "$driver/run.mjs"
-      - name: Retain only the output image and diagnostic receipt
+      - name: Retain the output image, diagnostic receipt and process logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

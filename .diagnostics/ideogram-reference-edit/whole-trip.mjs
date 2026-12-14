@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
 import { mkdir, mkdtemp, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -202,17 +203,21 @@ async function execute() {
 
   async function exchange(method, route, body, { binary = false } = {}) {
     alive();
-    const signal = AbortSignal.timeout(route === '/api/v1/models' ? 240_000 : 60_000);
+    // The first job in a fresh app state hashes all 38 GB of installed weights before the API answers.
+    const jobRoute = route === '/api/v1/image/jobs';
+    const limits = { '/api/v1/models': 240_000, '/api/v1/image/jobs': 900_000 };
+    const signal = AbortSignal.timeout(limits[route] ?? 60_000);
     let health, response;
     try { health = await fetch(url + '/api/v1/health', { signal, redirect: 'error' }); }
     catch { throw new Error('Owned API health endpoint is unavailable'); }
     assert.equal(health.status, 200);
     await assertOwnedHealth(await health.json(), state);
     try {
-      response = await fetch(url + route, { method, signal, redirect: 'error',
+      response = jobRoute ? await postJson(url + route, body, signal)
+        : await fetch(url + route, { method, signal, redirect: 'error',
         headers: body && !(body instanceof FormData) ? { 'content-type': 'application/json' } : undefined,
         body: body && !(body instanceof FormData) ? JSON.stringify(body) : body });
-    } catch { throw new Error('The owned API request did not finish: ' + method + ' ' + route); }
+    } catch (error) { throw new Error(`The owned API request did not finish (${error.name}): ${method} ${route}`); }
     const value = binary
       ? Buffer.from(await response.arrayBuffer())
       : await response.json().catch(() => null);
@@ -399,6 +404,22 @@ async function execute() {
     await save();
     console.log(`Evidence saved to ${evidence}`);
   }
+}
+
+// Built-in fetch stops after 300 seconds without response headers, whatever its signal allows.
+function postJson(target, body, signal) {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(target, { method: 'POST', signal, headers: { 'content-type': 'application/json' } }, async response => {
+      try {
+        const chunks = [];
+        for await (const chunk of response) chunks.push(chunk);
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve({ status: response.statusCode, json: async () => JSON.parse(text) });
+      } catch (error) { reject(error); }
+    });
+    request.once('error', reject);
+    request.end(JSON.stringify(body));
+  });
 }
 
 async function ownedPath(file, root) {

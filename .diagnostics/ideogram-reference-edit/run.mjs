@@ -93,4 +93,10 @@ try {
   for (const {child} of processes.reverse()) if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
   await Promise.race([Promise.allSettled(processes.map(x => x.done)),delay(3500)]);
   for (const {child} of processes) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  // The workflow deletes the state directory, so keep the logs with the uploaded evidence.
+  const logs = join(scratch, 'whole-trip-evidence', 'logs');
+  await mkdir(logs, {recursive:true});
+  for (const name of ['api', 'worker', 'client']) {
+    await cp(join(state, name + '.log'), join(logs, name + '.log')).catch(error => console.error(`No ${name} log: ${error.code}`));
+  }
 }
