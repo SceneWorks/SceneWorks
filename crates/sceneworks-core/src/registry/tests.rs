@@ -1011,6 +1011,12 @@ fn hook4_low_res_start_feature_projects_from_runtime_snapshot_and_flips_when_pre
         );
     }
 
+    // A model that offers it on every backend keeps its own cross-backend details.
+    let mut offered = builtin_model_spec("z_image_turbo").unwrap().project(None);
+    let before = offered.clone();
+    project_backend_low_res_start(offered.as_object_mut().unwrap(), "candle");
+    assert_eq!(offered, before);
+
     // HOOK-4 end-to-end: removing a structural precondition in the sga.capabilities/2 export
     // flips availability in the assembled spec and catalog projection with zero table edits.
     let mut mlx: Value = serde_json::from_str(MLX).unwrap();

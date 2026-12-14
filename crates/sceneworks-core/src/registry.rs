@@ -362,7 +362,11 @@ mod tests;
 /// that generates it, for the one family whose imported lane carries the option (Krea 2).
 pub fn project_backend_low_res_start(object: &mut Map<String, Value>, backend: &str) {
     const FEATURE: &str = "low_res_start";
-    if object.get("type").and_then(Value::as_str) != Some("image") {
+    let already_offered = object
+        .get("features")
+        .and_then(|features| features.get(FEATURE))
+        == Some(&Value::Bool(true));
+    if already_offered || object.get("type").and_then(Value::as_str) != Some("image") {
         return;
     }
     let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
