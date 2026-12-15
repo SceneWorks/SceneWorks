@@ -633,9 +633,9 @@ pub enum JobsStoreError {
         job_id: String,
         version: i64,
     },
-    /// `create_job` was asked to create a job in a status other than the two
-    /// legal pre-worker statuses (`queued` / `pending_caption`), e.g. a
-    /// mid-lifecycle or terminal status. A programmer error, not user input.
+    /// `create_job` was asked to create a job in a status other than the legal pre-worker
+    /// statuses ([`PENDING_STATUSES`]), e.g. a mid-lifecycle or terminal status. A programmer
+    /// error, not user input.
     InvalidInitialStatus(String),
     /// A job result item a worker tried to store is malformed or over its size limit (SW-7082).
     InvalidResultItem(String),
@@ -730,7 +730,7 @@ impl std::fmt::Display for JobsStoreError {
             ),
             Self::InvalidInitialStatus(status) => write!(
                 formatter,
-                "A job can only be created in 'queued', 'pending_caption', or 'pending_workflow' status, not '{status}'."
+                "A job can only be created in 'queued', 'pending_caption', 'pending_workflow', or 'pending_verification' status, not '{status}'."
             ),
             Self::InvalidResultItem(detail) => write!(formatter, "{detail}"),
             Self::ReplayUnavailable(reason) => write!(formatter, "{}", reason.reason),
@@ -895,8 +895,8 @@ pub struct CreateJob {
     pub duplicate_of_job_id: Option<String>,
     pub attempts: u32,
     /// Status the job is created in. `None` means the default `queued` (immediately
-    /// claimable). `PendingCaption` and `PendingWorkflow` are the two API-owned,
-    /// non-claimable pre-dispatch states. Any other value is rejected so a job cannot be born
+    /// claimable). `PendingCaption`, `PendingWorkflow` and `PendingVerification` are the
+    /// API-owned, non-claimable pre-dispatch states. Any other value is rejected so a job cannot be born
     /// mid-lifecycle (for example `running`) or terminal.
     pub initial_status: Option<JobStatus>,
     /// Submit-time below-minimum memory warning (`SW-7417`, `E4`, `E5`), persisted atomically in
@@ -914,6 +914,7 @@ impl CreateJob {
             None | Some(JobStatus::Queued) => Ok("queued"),
             Some(JobStatus::PendingCaption) => Ok("pending_caption"),
             Some(JobStatus::PendingWorkflow) => Ok("pending_workflow"),
+            Some(JobStatus::PendingVerification) => Ok("pending_verification"),
             Some(other) => Err(JobsStoreError::InvalidInitialStatus(
                 other.as_str().to_owned(),
             )),
@@ -931,6 +932,9 @@ pub struct DuplicateJob {
 pub struct DuplicatePortableBinding<'a> {
     pub binding: Option<&'a Value>,
     pub allow_rebind: bool,
+    /// `None` (claimable) or `PendingVerification` while the API still verifies the model files
+    /// the duplicate binds (SW-7527).
+    pub initial_status: Option<JobStatus>,
 }
 
 /// Outcome of [`JobsStore::promote_pending_caption_job`] (sc-9120). `promoted` is `true` when the
@@ -944,8 +948,9 @@ pub struct PendingCaptionPromotion {
     pub job: JobSnapshot,
 }
 
-/// Guarded transition result for an API-owned composed workflow. `changed` is false when a
-/// concurrent cancel or terminal transition won the race.
+/// Guarded transition result for an API-owned pending job (a composed workflow, or a job whose
+/// model files are still being verified). `changed` is false when a concurrent cancel or terminal
+/// transition won the race.
 #[derive(Debug, Clone)]
 pub struct PendingWorkflowTransition {
     pub changed: bool,
@@ -2560,6 +2565,153 @@ impl JobsStore {
         })
     }
 
+    /// Every job still waiting on API-side model-file verification (SW-7527), so startup can
+    /// restart each verification: the task that owned it did not survive the restart.
+    pub fn pending_verification_jobs(&self) -> JobsStoreResult<Vec<JobSnapshot>> {
+        let connection = self.open_connection()?;
+        self.list_jobs_by_status_on_connection(&connection, &["pending_verification"])
+    }
+
+    /// Composed workflow parents still waiting for their portable binding: the parent was created
+    /// while its model files were being verified (SW-7527).
+    pub fn unbound_pending_workflow_jobs(&self) -> JobsStoreResult<Vec<JobSnapshot>> {
+        let connection = self.open_connection()?;
+        let mut statement = connection.prepare(
+            "select * from jobs where status = 'pending_workflow'
+               and portable_model_binding_json is null order by created_at asc",
+        )?;
+        let jobs = collect_jobs(statement.query_map([], row_to_job)?)?;
+        Ok(jobs)
+    }
+
+    /// Record model-file verification progress on a job that is still `pending_verification`.
+    pub fn update_pending_verification_progress(
+        &self,
+        job_id: &str,
+        progress: f64,
+        message: &str,
+    ) -> JobsStoreResult<PendingWorkflowTransition> {
+        let mut guard = self.lock.lock();
+        let connection = self.write_connection(&mut guard)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let affected = transaction.execute(
+            "update jobs set progress = ?1, message = ?2, updated_at = ?3
+              where id = ?4 and status = 'pending_verification'",
+            params![progress.clamp(0.0, 1.0), message, utc_now(), job_id],
+        )?;
+        let job = self.get_job_on_connection(&transaction, job_id)?;
+        transaction.commit()?;
+        Ok(PendingWorkflowTransition {
+            changed: affected > 0,
+            job,
+        })
+    }
+
+    /// Bind the verified model sources and move the job on in one transaction: to `queued`
+    /// (claimable), or to `pending_caption` when an Ideogram auto-caption still has to land. Only
+    /// a job that is still `pending_verification` moves, so a cancel that won the race stays
+    /// canceled. `binding` is `None` only for a model-free job; a binding written at creation (a
+    /// frozen replay) is kept when `binding` is `None`.
+    pub fn promote_pending_verification_job(
+        &self,
+        job_id: &str,
+        binding: Option<&Value>,
+        next: JobStatus,
+    ) -> JobsStoreResult<PendingWorkflowTransition> {
+        let message = match next {
+            JobStatus::Queued => "Waiting for an available worker.",
+            JobStatus::PendingCaption => "Preparing the prompt before dispatch.",
+            other => {
+                return Err(JobsStoreError::InvalidInitialStatus(
+                    other.as_str().to_owned(),
+                ))
+            }
+        };
+        if let Some(binding) = binding {
+            let typed: crate::model_artifacts::portable_binding::PortableJobBinding =
+                serde_json::from_value(binding.clone())?;
+            typed
+                .validate()
+                .map_err(|error| JobsStoreError::InvalidStatus(error.to_string()))?;
+        }
+        let encoded = binding.map(serde_json::to_string).transpose()?;
+        let mut guard = self.lock.lock();
+        let connection = self.write_connection(&mut guard)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let affected = transaction.execute(
+            "update jobs
+                set status = ?4, stage = ?4, progress = 0, message = ?5,
+                    portable_model_binding_json = coalesce(?1, portable_model_binding_json),
+                    updated_at = ?2
+              where id = ?3 and status = 'pending_verification'",
+            params![encoded, utc_now(), job_id, next.as_str(), message],
+        )?;
+        let job = self.get_job_on_connection(&transaction, job_id)?;
+        transaction.commit()?;
+        Ok(PendingWorkflowTransition {
+            changed: affected > 0,
+            job,
+        })
+    }
+
+    /// Fail a job whose model files did not verify. `error` is the verification's own message, so
+    /// the job names the file that failed and why.
+    pub fn fail_pending_verification_job(
+        &self,
+        job_id: &str,
+        error: &str,
+    ) -> JobsStoreResult<PendingWorkflowTransition> {
+        let mut guard = self.lock.lock();
+        let connection = self.write_connection(&mut guard)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = utc_now();
+        let affected = transaction.execute(
+            "update jobs
+                set status = 'failed', stage = 'failed', progress = 1,
+                    message = 'Model-file verification failed.', error = ?1,
+                    completed_at = ?2, updated_at = ?2
+              where id = ?3 and status = 'pending_verification'",
+            params![error, now, job_id],
+        )?;
+        let job = self.get_job_on_connection(&transaction, job_id)?;
+        transaction.commit()?;
+        Ok(PendingWorkflowTransition {
+            changed: affected > 0,
+            job,
+        })
+    }
+
+    /// Attach the verified portable binding to a composed workflow parent created while its model
+    /// files were still being verified. The parent stays `pending_workflow`; only an unbound parent
+    /// that is still pending is written.
+    pub fn bind_pending_workflow_job(
+        &self,
+        job_id: &str,
+        binding: &Value,
+    ) -> JobsStoreResult<PendingWorkflowTransition> {
+        let typed: crate::model_artifacts::portable_binding::PortableJobBinding =
+            serde_json::from_value(binding.clone())?;
+        typed
+            .validate()
+            .map_err(|error| JobsStoreError::InvalidStatus(error.to_string()))?;
+        let encoded = serde_json::to_string(binding)?;
+        let mut guard = self.lock.lock();
+        let connection = self.write_connection(&mut guard)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let affected = transaction.execute(
+            "update jobs set portable_model_binding_json = ?1, updated_at = ?2
+              where id = ?3 and status = 'pending_workflow'
+                and portable_model_binding_json is null",
+            params![encoded, utc_now(), job_id],
+        )?;
+        let job = self.get_job_on_connection(&transaction, job_id)?;
+        transaction.commit()?;
+        Ok(PendingWorkflowTransition {
+            changed: affected > 0,
+            job,
+        })
+    }
+
     /// Find an in-flight (non-terminal) `prompt_refine` job whose payload matches the given
     /// `prompt` + `aspect_ratio`, so a repeated Ideogram auto-caption (an impatient client
     /// re-POSTing the same image job) can REUSE an already-running magic-prompt expansion instead
@@ -3148,7 +3300,10 @@ impl JobsStore {
         // below that requests acknowledgement.
         if matches!(
             job.status,
-            JobStatus::Queued | JobStatus::PendingCaption | JobStatus::PendingWorkflow
+            JobStatus::Queued
+                | JobStatus::PendingCaption
+                | JobStatus::PendingWorkflow
+                | JobStatus::PendingVerification
         ) {
             transaction.execute(
                 "
@@ -3189,7 +3344,7 @@ impl JobsStore {
     /// can broadcast `job.updated` per job and hand the acting client the flipped
     /// cards immediately.
     ///
-    /// Deliberately scoped to the three API-owned pending states ([`PENDING_STATUSES`])
+    /// Deliberately scoped to the API-owned pending states ([`PENDING_STATUSES`])
     /// ONLY. An active (worker-owned) job needs cooperative acknowledgement and is
     /// left untouched — cancel those one at a time via [`cancel_job`] so the owning
     /// worker self-terminates; already-terminal jobs never match either. The
@@ -3351,6 +3506,29 @@ impl JobsStore {
         download_binding: Option<&Value>,
         portable_binding: Option<&Value>,
     ) -> JobsStoreResult<JobSnapshot> {
+        self.retry_job_with_admission(
+            job_id,
+            request,
+            provenance,
+            download_binding,
+            portable_binding,
+            None,
+        )
+    }
+
+    /// [`Self::retry_job_with_portable_binding`], created in `initial_status`: `None` (claimable)
+    /// or `PendingVerification` while the API still verifies the model files the retry binds
+    /// (SW-7527). A pending retry carries the frozen binding it replays, or none when the
+    /// verification will capture a fresh one.
+    pub fn retry_job_with_admission(
+        &self,
+        job_id: &str,
+        request: RetryJob,
+        provenance: Option<&Value>,
+        download_binding: Option<&Value>,
+        portable_binding: Option<&Value>,
+        initial_status: Option<JobStatus>,
+    ) -> JobsStoreResult<JobSnapshot> {
         let mut guard = self.lock.lock();
         let connection = self.write_connection(&mut guard)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -3435,8 +3613,9 @@ impl JobsStore {
                 attempts: job.attempts + 1,
                 // A retry re-enters the queue claimable: its payload is whatever the original
                 // ran with (already caption-rewritten if it was an Ideogram auto-caption job),
-                // so it never re-enters `pending_caption` (sc-9120).
-                initial_status: None,
+                // so it never re-enters `pending_caption` (sc-9120). It waits only while its
+                // model files are verified (SW-7527).
+                initial_status,
                 memory_warning: None,
             },
             None,
@@ -3515,6 +3694,7 @@ impl JobsStore {
             DuplicatePortableBinding {
                 binding: None,
                 allow_rebind: false,
+                initial_status: None,
             },
         )
     }
@@ -3553,6 +3733,12 @@ impl JobsStore {
                 ));
             }
         }
+        // A rebind whose fresh binding is still being verified (SW-7527) carries none yet. The API
+        // took this path only because the authored choices changed; the binding it captures from
+        // them is written when the duplicate is promoted out of `pending_verification`.
+        let rebind_pending = portable.allow_rebind
+            && portable.binding.is_none()
+            && portable.initial_status == Some(JobStatus::PendingVerification);
         if !portable.allow_rebind
             && previous_binding.is_some()
             && previous_binding.as_ref() != portable.binding
@@ -3568,6 +3754,7 @@ impl JobsStore {
             ));
         }
         if portable.allow_rebind
+            && !rebind_pending
             && !matches!(
                 (previous_binding.as_ref(), portable.binding),
                 (Some(previous), Some(next))
@@ -3592,8 +3779,9 @@ impl JobsStore {
                 duplicate_of_job_id: Some(job.id),
                 attempts: 1,
                 // A duplicate copies the (already-rewritten) payload and re-enters the queue
-                // claimable — never `pending_caption` (sc-9120).
-                initial_status: None,
+                // claimable — never `pending_caption` (sc-9120) — once its model files are
+                // verified (SW-7527).
+                initial_status: portable.initial_status,
                 memory_warning: None,
             },
             id,
@@ -6684,6 +6872,7 @@ impl JobsStore {
         let initial_message = match initial_status {
             "pending_caption" => "Preparing the prompt before dispatch.",
             "pending_workflow" => "Creating the source image before vectorization.",
+            "pending_verification" => "Verifying model files.",
             _ => "Waiting for an available worker.",
         };
         let automatically_prioritized = from_image_editor || is_language_model_job(&request);

@@ -347,6 +347,33 @@ describe("WorkerProgressCard layout", () => {
     expect(labels).toEqual(["Cancel"]);
   });
 
+  it("renders a pending_verification job with its verification progress, cancelable (SW-7527)", () => {
+    // The API is still hashing the job's model files: the card names the stage, shows the bytes
+    // the API wrote into `message`, fills the bar from `progress`, and offers only Cancel.
+    const job = {
+      id: "j",
+      type: "image_generate",
+      status: "pending_verification",
+      progress: 0.25,
+      message: "Verifying model files — 9.5 / 38.0 GB (model-00002.safetensors)",
+      attempts: 1,
+      payload: { prompt: "a red fox" },
+    };
+    const handlers = { onCancel: vi.fn(), onRetry: vi.fn(), onDuplicate: vi.fn() };
+    api = render(<WorkerProgressCard job={job} {...handlers} />, makeContext([]));
+    expect(api.container.querySelector(".status-badge").textContent).toBe("Verifying model files");
+    expect(api.container.querySelector(".worker-progress-card__status-message").textContent).toBe(
+      "Verifying model files — 9.5 / 38.0 GB (model-00002.safetensors)",
+    );
+    expect(
+      api.container.querySelector(".worker-progress-card__progress").getAttribute("aria-label"),
+    ).toBe("25% complete");
+    const labels = Array.from(
+      api.container.querySelectorAll(".worker-progress-card__actions button"),
+    ).map((b) => b.textContent);
+    expect(labels).toEqual(["Cancel"]);
+  });
+
   it("uses resume-first actions for failed model downloads", () => {
     const job = {
       id: "j",

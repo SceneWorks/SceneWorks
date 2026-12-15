@@ -7,6 +7,9 @@ pub(crate) struct GenerationJobAdmission {
     pub(crate) download_binding: Option<Value>,
     pub(crate) job_id: Option<String>,
     pub(crate) from_image_editor: bool,
+    /// Runs once the job holds its verified model binding in `initial_status`: right after
+    /// creation, or after a background model-file verification promotes it (SW-7527).
+    pub(crate) on_bound: Option<crate::model_verification::OnBound>,
 }
 
 pub(crate) async fn create_generation_job_with_binding(
@@ -23,6 +26,7 @@ pub(crate) async fn create_generation_job_with_binding(
         mut download_binding,
         job_id,
         from_image_editor,
+        on_bound,
     } = admission;
     model_sources::ensure_runtime_model_sources(&state, &job_type, &mut payload).await?;
     // sc-26687 / sc-26690: freeze the server-trusted provenance of the checkpoint this job
@@ -81,36 +85,48 @@ pub(crate) async fn create_generation_job_with_binding(
     let memory_warning =
         crate::jobs::evaluate_submit_memory_warning(&state, &job_type, &payload, &requested_gpu)
             .await?;
-    let portable_binding =
-        if let Some((_, parent_binding)) = vector_replay_raster_source(&state, &payload).await? {
-            let frozen = serde_json::from_value(parent_binding).map_err(|error| {
+    // A replayed vector raster child re-verifies the route its parent froze; every other job
+    // captures its binding. Either finishes in the background when it outlasts the inline wait
+    // (SW-7527).
+    let admitted = if let Some((_, parent_binding)) =
+        vector_replay_raster_source(&state, &payload).await?
+    {
+        let frozen: sceneworks_core::model_artifacts::portable_binding::PortableJobBinding =
+            serde_json::from_value(parent_binding).map_err(|error| {
                 ApiError::bad_request(format!("Invalid recorded vector source binding: {error}"))
             })?;
-            Some(
-                crate::portable_admission::derive_vector_raster_child_binding(
+        let capture = {
+            let state = state.clone();
+            let job_type = job_type.clone();
+            let payload = payload.clone();
+            let requested_gpu = requested_gpu.clone();
+            async move {
+                let binding = crate::portable_admission::derive_vector_raster_child_binding(
                     &state,
                     &job_type,
                     &payload,
                     &requested_gpu,
                     &frozen,
                 )
-                .await?,
-            )
-        } else {
-            crate::portable_admission::capture_portable_model_binding(
-                &state,
-                &job_type,
-                &payload,
-                &requested_gpu,
-            )
-            .await?
-        }
-        .map(|binding| {
-            serde_json::to_value(binding).map_err(|error| {
-                ApiError::internal(format!("Serialize portable model binding: {error}"))
-            })
-        })
-        .transpose()?;
+                .await?;
+                serde_json::to_value(binding).map(Some).map_err(|error| {
+                    ApiError::internal(format!("Serialize portable model binding: {error}"))
+                })
+            }
+        };
+        crate::model_verification::admit(&state, capture).await?
+    } else {
+        crate::model_verification::admit_portable_binding(
+            &state,
+            &job_type,
+            &payload,
+            &requested_gpu,
+        )
+        .await?
+    };
+    let bound_status = initial_status.clone().unwrap_or(JobStatus::Queued);
+    let initial_status = admitted.initial_status(initial_status);
+    let portable_binding = admitted.binding().cloned();
     let job = store_call(state.clone(), move |store, _timeout| {
         store.create_job_with_portable_binding_once(
             CreateJob {
@@ -133,6 +149,21 @@ pub(crate) async fn create_generation_job_with_binding(
         )
     })
     .await?;
+    match admitted {
+        crate::model_verification::AdmittedBinding::Pending(pending) => pending.finish(
+            state.clone(),
+            crate::model_verification::Completion::Promote {
+                job_id: job.id.clone(),
+                next: bound_status,
+                then: on_bound,
+            },
+        ),
+        crate::model_verification::AdmittedBinding::Ready(_) => {
+            if let Some(on_bound) = on_bound {
+                on_bound(state.clone(), job.clone());
+            }
+        }
+    }
     publish(&state, "job.updated", &public_job_snapshot(job.clone()));
     request_queue_publish(&state);
     Ok(job)
@@ -758,6 +789,16 @@ pub(crate) async fn create_image_job(
     // Create in `pending_caption` when an async caption is pending, else the default `queued`. The
     // POST returns 201 immediately either way — it never waits on the expansion (sc-9120).
     let initial_status = caption_request.as_ref().map(|_| JobStatus::PendingCaption);
+    // Kick off the async expansion + promotion once the job row holds its verified binding: right
+    // after creation, or after a background model-file verification moves it to `pending_caption`.
+    // The watcher always leaves the job claimable (rewritten to the rich caption, or degraded to
+    // the original prompt), and recovers to `queued` on an API restart if it is lost mid-flight, so
+    // the job can never sit un-claimable.
+    let on_bound = caption_request.map(|caption_request| {
+        Box::new(move |state: AppState, job: JobSnapshot| {
+            crate::ideogram::spawn_ideogram_caption_watcher(state, job.id, caption_request);
+        }) as crate::model_verification::OnBound
+    });
     let job = create_generation_job_with_binding(
         state.clone(),
         job_type,
@@ -768,16 +809,11 @@ pub(crate) async fn create_image_job(
         GenerationJobAdmission {
             initial_status,
             from_image_editor: payload.from_image_editor.unwrap_or_default(),
+            on_bound,
             ..Default::default()
         },
     )
     .await?;
-    // Kick off the async expansion + promotion AFTER the job row exists. The watcher always leaves the
-    // job claimable (rewritten to the rich caption, or degraded to the original prompt), and recovers to
-    // `queued` on an API restart if it is lost mid-flight, so the job can never sit un-claimable.
-    if let Some(caption_request) = caption_request {
-        crate::ideogram::spawn_ideogram_caption_watcher(state, job.id.clone(), caption_request);
-    }
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
 }
 
@@ -1330,15 +1366,29 @@ async fn enqueue_replayed_vector_raster_child(
         requested_gpu,
     )
     .await?;
-    crate::portable_admission::validate_frozen_replay_binding(
-        state,
-        &source.job.job_type,
-        &payload,
-        requested_gpu,
-        &frozen,
-    )
-    .await?;
     admit_lossy_attention_enqueue(state, &source.job.job_type, &payload)?;
+    // Re-verify the recorded child's frozen files; a verification that outlasts the inline wait
+    // finishes in the background on the created job, which carries the frozen binding (SW-7527).
+    let capture = {
+        let state = state.clone();
+        let job_type = source.job.job_type.clone();
+        let payload = payload.clone();
+        let requested_gpu = requested_gpu.to_owned();
+        let binding = source.binding.clone();
+        async move {
+            crate::portable_admission::validate_frozen_replay_binding(
+                &state,
+                &job_type,
+                &payload,
+                &requested_gpu,
+                &frozen,
+            )
+            .await?;
+            Ok(Some(binding))
+        }
+    };
+    let admitted = crate::model_verification::admit(state, capture).await?;
+    let initial_status = admitted.initial_status(None);
     let job = store_call(state.clone(), {
         let job_type = source.job.job_type.clone();
         let project_id = source.job.project_id.clone();
@@ -1358,7 +1408,7 @@ async fn enqueue_replayed_vector_raster_child(
                     source_job_id: None,
                     duplicate_of_job_id: None,
                     attempts: 1,
-                    initial_status: None,
+                    initial_status,
                     memory_warning,
                 },
                 provenance.as_ref(),
@@ -1368,6 +1418,7 @@ async fn enqueue_replayed_vector_raster_child(
         }
     })
     .await?;
+    admitted.continue_for(state, &job);
     publish(state, "job.updated", &public_job_snapshot(job.clone()));
     request_queue_publish(state);
     Ok(job)
@@ -1735,40 +1786,48 @@ async fn create_vector_prompt_workflow_internal(
         &payload.requested_gpu,
     )
     .await?;
-    let portable_binding = if let Some(source) = &replay_source {
-        let frozen: sceneworks_core::model_artifacts::portable_binding::PortableJobBinding =
-            serde_json::from_value(source.binding.clone()).map_err(|error| {
-                ApiError::bad_request(format!("Invalid recorded vector source binding: {error}"))
-            })?;
-        crate::portable_admission::validate_frozen_replay_binding(
-            &state,
-            &JobType::VectorGenerate,
-            &parent_payload,
-            &payload.requested_gpu,
-            &frozen,
-        )
-        .await?;
-        Some(source.binding.clone())
-    } else {
-        crate::portable_admission::capture_portable_model_binding(
-            &state,
-            &JobType::VectorGenerate,
-            &parent_payload,
-            &payload.requested_gpu,
-        )
-        .await?
-        .map(|binding| {
-            serde_json::to_value(binding).map_err(|error| {
-                ApiError::internal(format!("Serialize portable model binding: {error}"))
-            })
-        })
-        .transpose()?
+    // The parent verifies the files of both stages. When that outlasts the inline wait
+    // (SW-7527), the parent is created unbound in `pending_workflow` and bound in the background
+    // ([`finish_vector_parent_verification`]); the coordinator dispatches it only once bound.
+    let capture = {
+        let state = state.clone();
+        let parent_payload = parent_payload.clone();
+        let requested_gpu = payload.requested_gpu.clone();
+        let frozen = replay_source.as_ref().map(|source| source.binding.clone());
+        async move {
+            let binding = if let Some(frozen) = frozen {
+                let typed: sceneworks_core::model_artifacts::portable_binding::PortableJobBinding =
+                    serde_json::from_value(frozen.clone()).map_err(|error| {
+                        ApiError::bad_request(format!(
+                            "Invalid recorded vector source binding: {error}"
+                        ))
+                    })?;
+                crate::portable_admission::validate_frozen_replay_binding(
+                    &state,
+                    &JobType::VectorGenerate,
+                    &parent_payload,
+                    &requested_gpu,
+                    &typed,
+                )
+                .await?;
+                Some(frozen)
+            } else {
+                crate::model_verification::capture_binding_value(
+                    state,
+                    JobType::VectorGenerate,
+                    parent_payload,
+                    requested_gpu,
+                )
+                .await?
+            };
+            if binding.is_none() {
+                return Err(no_vector_workflow_binding());
+            }
+            Ok(binding)
+        }
     };
-    if portable_binding.is_none() {
-        return Err(ApiError::bad_request(
-            "The vector workflow has no complete portable model source binding.",
-        ));
-    }
+    let admitted = crate::model_verification::admit(&state, capture).await?;
+    let portable_binding = admitted.binding().cloned();
     let parent = store_call(state.clone(), {
         let parent_id = parent_id.clone();
         let project_id = payload.project_id.clone();
@@ -1796,6 +1855,14 @@ async fn create_vector_prompt_workflow_internal(
         }
     })
     .await?;
+    if let crate::model_verification::AdmittedBinding::Pending(pending) = admitted {
+        pending.finish(
+            state.clone(),
+            crate::model_verification::Completion::WorkflowParent {
+                parent_id: parent_id.clone(),
+            },
+        );
+    }
     publish(&state, "job.updated", &public_job_snapshot(parent.clone()));
     request_queue_publish(&state);
 
@@ -1876,6 +1943,68 @@ async fn create_vector_prompt_workflow_internal(
     publish(&state, "job.updated", &linked.job);
     spawn_vector_prompt_workflow_coordinator(state, parent_id);
     Ok(linked.job)
+}
+
+fn no_vector_workflow_binding() -> ApiError {
+    ApiError::bad_request("The vector workflow has no complete portable model source binding.")
+}
+
+/// Whether `job` is the parent of a prompt-to-vector workflow.
+pub(crate) fn is_vector_prompt_workflow_parent(job: &JobSnapshot) -> bool {
+    vector_prompt_workflow(&job.payload).is_some()
+}
+
+/// Record the outcome of a vector workflow parent's background model-file verification: bind the
+/// parent (it stays `pending_workflow` until its raster child finishes), or fail the workflow with
+/// the verification error and cancel its raster child.
+pub(crate) async fn finish_vector_parent_verification(
+    state: &AppState,
+    parent_id: &str,
+    outcome: Result<Option<Value>, ApiError>,
+) {
+    let result = async {
+        let parent = store_call(state.clone(), {
+            let parent_id = parent_id.to_owned();
+            move |store, _timeout| store.get_job(&parent_id)
+        })
+        .await?;
+        let binding = outcome.and_then(|binding| binding.ok_or_else(no_vector_workflow_binding));
+        match binding {
+            Ok(binding) => {
+                let transition = store_call(state.clone(), {
+                    let parent_id = parent_id.to_owned();
+                    move |store, _timeout| store.bind_pending_workflow_job(&parent_id, &binding)
+                })
+                .await?;
+                if transition.changed {
+                    publish(state, "job.updated", &public_job_snapshot(transition.job));
+                }
+            }
+            Err(error) => {
+                let terminal = terminate_vector_prompt_parent(
+                    state,
+                    &parent,
+                    JobStatus::Failed,
+                    "Model-file verification failed.",
+                    &error.detail,
+                )
+                .await?;
+                if terminal.status == JobStatus::Failed {
+                    cascade_cancel_vector_prompt_workflow(state, &terminal).await?;
+                }
+            }
+        }
+        Ok::<(), ApiError>(())
+    }
+    .await;
+    if let Err(error) = result {
+        tracing::error!(
+            event = "vector_workflow_verification_record_failed",
+            %parent_id,
+            error = %error.detail,
+            "could not record a vector workflow's background model-file verification"
+        );
+    }
 }
 
 pub(crate) async fn create_vector_prompt_workflow(
@@ -2174,6 +2303,18 @@ async fn run_vector_prompt_workflow_coordinator(
                     let _ = cleanup_vector_prompt_intermediate(state, &terminal).await?;
                     return Ok(());
                 };
+                // A parent whose model files are still verifying in the background (SW-7527)
+                // dispatches once bound; a failed verification fails it (handled above).
+                let bound = store_call(state.clone(), {
+                    let parent_id = parent.id.clone();
+                    move |store, _timeout| store.portable_model_binding(&parent_id)
+                })
+                .await?
+                .is_some();
+                if !bound {
+                    tokio::time::sleep(VECTOR_WORKFLOW_POLL_INTERVAL).await;
+                    continue;
+                }
                 match prepare_vector_parent_from_intermediate(state, &parent, &child, &asset_id)
                     .await
                 {

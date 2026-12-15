@@ -264,7 +264,7 @@ const STAGE_MESSAGES = [
 export function stageOf(snapshot) {
   const status = snapshot?.status;
   if (["completed", "failed", "canceled", "interrupted"].includes(status)) return status;
-  if (["queued", "pending_caption", "pending_workflow"].includes(status)) return "queued";
+  if (["queued", "pending_caption", "pending_workflow", "pending_verification"].includes(status)) return "queued";
   const message = String(snapshot?.message ?? "");
   // The API's own note while an active job waits for its worker to acknowledge a cancel.
   if (message.startsWith("Cancellation requested")) return "cancel-requested";
@@ -990,7 +990,7 @@ async function runIdentity(apiBin) {
   };
 }
 
-const ACTIVE_JOB_STATUSES = ["preparing", "downloading", "loading_model", "running", "saving", "queued", "pending_caption", "pending_workflow"];
+const ACTIVE_JOB_STATUSES = ["preparing", "downloading", "loading_model", "running", "saving", "queued", "pending_caption", "pending_workflow", "pending_verification"];
 
 class Service {
   constructor(options, paths) {

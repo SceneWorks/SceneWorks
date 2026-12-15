@@ -136,6 +136,8 @@ const STATUS_LABEL = {
   // before it becomes claimable. Non-terminal, so the card renders it as an in-flight job.
   pending_caption: "Preparing prompt",
   pending_workflow: "Creating source image",
+  // The API is still verifying the job's model files (SW-7527); `job.message` carries the bytes.
+  pending_verification: "Verifying model files",
   running: "Running",
   completed: "Complete",
   canceled: "Canceled",

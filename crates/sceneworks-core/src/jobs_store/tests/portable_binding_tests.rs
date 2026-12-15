@@ -782,6 +782,7 @@ fn retry_and_duplicate_cannot_replace_a_frozen_portable_binding() {
                 DuplicatePortableBinding {
                     binding: Some(&changed),
                     allow_rebind: true,
+                    initial_status: None,
                 },
             )
             .is_err(),
@@ -800,6 +801,7 @@ fn retry_and_duplicate_cannot_replace_a_frozen_portable_binding() {
             DuplicatePortableBinding {
                 binding: Some(&changed),
                 allow_rebind: false,
+                initial_status: None,
             },
         )
         .is_err());

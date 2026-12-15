@@ -311,9 +311,11 @@ pub(crate) async fn continue_training_job(
     payload.insert("outputName".into(), json!(output_name));
     payload.insert("plan".into(), json!(plan));
     payload.insert("dryRun".into(), json!(false));
-    // Do admission before materializing any copied state.
+    // Do admission before materializing any copied state. A verification that outlasts the inline
+    // wait finishes in the background on the created job (SW-7527), which fails if it fails.
     let requested_gpu = source.requested_gpu.clone();
-    portable_training_binding(&state, &JobType::LoraTrain, &payload, &requested_gpu).await?;
+    let admitted =
+        portable_training_binding(&state, &JobType::LoraTrain, &payload, &requested_gpu).await?;
     if !is_iris {
         let source_dir = original_dir;
         let destination = output_dir.clone();
@@ -348,6 +350,7 @@ pub(crate) async fn continue_training_job(
             source_job_id: Some(job_id),
         },
         scope_guard,
+        Some(admitted),
     )
     .await;
     if result.is_err() && !is_iris {

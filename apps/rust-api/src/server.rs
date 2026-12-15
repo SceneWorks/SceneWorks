@@ -163,7 +163,15 @@ pub struct Settings {
     /// remain allowed; wildcard listeners also enumerate interface addresses.
     /// Configure proxy/LAN hostnames here. An empty override never disables checks.
     pub mcp_allowed_hosts_extra: Vec<String>,
+    /// How long a job-creating request waits for its model-file verification before it creates the
+    /// job in `pending_verification` and finishes verifying in the background (SW-7527).
+    pub model_verification_inline_wait: Duration,
 }
+
+/// The default [`Settings::model_verification_inline_wait`]: verified records answer in well
+/// under a second, so only a first hash of large weights waits this long before going to the
+/// background.
+pub const DEFAULT_MODEL_VERIFICATION_INLINE_WAIT: Duration = Duration::from_secs(10);
 
 const API_CONNECTION_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -244,6 +252,10 @@ impl std::fmt::Debug for Settings {
             .field("mcp_job_timeout", &self.mcp_job_timeout)
             .field("external_model_roots", &self.external_model_roots)
             .field("mcp_allowed_hosts_extra", &self.mcp_allowed_hosts_extra)
+            .field(
+                "model_verification_inline_wait",
+                &self.model_verification_inline_wait,
+            )
             .finish()
     }
 }
@@ -332,6 +344,7 @@ impl Settings {
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned)
                 .collect(),
+            model_verification_inline_wait: DEFAULT_MODEL_VERIFICATION_INLINE_WAIT,
         })
     }
 

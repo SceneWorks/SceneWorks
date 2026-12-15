@@ -26,7 +26,10 @@ use sceneworks_core::model_artifacts::{
     confine_artifact_path, ArtifactIdentity, ArtifactMemberRole, ModelArtifactResolver,
 };
 use sceneworks_core::resolved_options::{RouteField, RouteOptionFacts, TrainingRouteFacts};
-use sceneworks_core::verified_source_cache::VerifiedSourceCache;
+use sceneworks_core::verification_progress::{
+    note_verified_without_reading, with_verification_progress,
+};
+use sceneworks_core::verified_source_cache::{SourceVerification, VerifiedSourceCache};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,9 +58,8 @@ pub(crate) struct PortableSourceChallenge {
 }
 
 const SOURCE_CHALLENGE_TIMEOUT: Duration = Duration::from_secs(3 * 60);
-// The initial capture can block in a filesystem call before there is a worker challenge.
-const SOURCE_CAPTURE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
+/// A worker's on-demand source proof did not arrive within [`SOURCE_CHALLENGE_TIMEOUT`].
 fn source_capture_timeout() -> ApiError {
     incomplete("Model-file verification timed out. Check that the model library is reachable, then retry Generate.")
 }
@@ -664,14 +666,20 @@ static PINNED_METADATA_CACHE: OnceLock<Mutex<BTreeMap<String, Vec<PortableArtifa
 /// Each installed file is read at most once per host while its filesystem stamp (size, mtime and,
 /// on Unix, device, inode and ctime) is unchanged: the verdict lives in the host's
 /// [`VerifiedSourceCache`], which the worker shares, and any stamp change re-hashes the file.
+/// The blocking task reports its hash progress to the verification that started it
+/// ([`crate::model_verification`]).
 async fn blocking_source_capture<T: Send + 'static>(
     capture: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(capture)
-        .await
-        .map_err(|error| {
-            ApiError::internal(format!("Model source verification task failed: {error}"))
-        })?
+    let progress = crate::model_verification::progress_sink();
+    tokio::task::spawn_blocking(move || {
+        let _installed = progress.as_ref().map(|progress| progress.install());
+        capture()
+    })
+    .await
+    .map_err(|error| {
+        ApiError::internal(format!("Model source verification task failed: {error}"))
+    })?
 }
 
 /// This host's hash-once verdict store, the same one the worker opens.
@@ -1285,6 +1293,10 @@ fn is_private_or_derived_field(key: &str) -> bool {
 /// Called only after the route has canonicalized its payload and source policy. A later worker
 /// claim selects one frozen backend/platform route; a retry compares this envelope with the
 /// persisted one before any queue mutation.
+///
+/// Hashing a large model's files for the first time takes as long as it takes: job-creating
+/// requests run this through [`crate::model_verification`], which finishes a long verification
+/// in the background instead of bounding it with a request timeout (SW-7527).
 pub(crate) async fn capture_portable_model_binding(
     state: &AppState,
     job_type: &JobType,
@@ -1293,19 +1305,15 @@ pub(crate) async fn capture_portable_model_binding(
 ) -> Result<Option<PortableJobBinding>, ApiError> {
     crate::models::ensure_payload_run_licenses_acknowledged(state, job_type, payload).await?;
     let requests = SourceProofRequests::default();
-    let first = tokio::time::timeout(
-        SOURCE_CAPTURE_TIMEOUT,
-        capture_portable_model_binding_inner(
-            state,
-            job_type,
-            payload,
-            requested_gpu,
-            None,
-            Some(&requests),
-        ),
+    let first = capture_portable_model_binding_inner(
+        state,
+        job_type,
+        payload,
+        requested_gpu,
+        None,
+        Some(&requests),
     )
-    .await
-    .map_err(|_| source_capture_timeout())?;
+    .await;
     finish_with_on_demand_source_proof(state, &requests, first, || {
         capture_portable_model_binding_inner(state, job_type, payload, requested_gpu, None, None)
     })
@@ -4271,38 +4279,42 @@ fn capture_receipted_local_files(
         return Err(missing_installed_files(repo, revision, &missing));
     }
     let cache = verified_source_cache(state);
-    let mut files = Vec::with_capacity(present.len());
-    for (relative, path, metadata) in present {
-        let cannot_hash =
-            |error| incomplete(format!("receipted model file cannot be hashed: {error}"));
-        let expected = pinned
-            .iter()
-            .find(|file| file.relative_path == Path::new(&relative));
-        let sha256 = match expected {
-            Some(expected) => match cache.verify(&path, &expected.sha256, &no_cancellation) {
-                Ok(_) => expected.sha256.clone(),
-                Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-                    return Err(incomplete(format!(
-                        "installed {repo}@{revision} files differ from the pinned source"
-                    )));
-                }
-                Err(error) => return Err(cannot_hash(error)),
-            },
-            // A file the ledger does not name fails the caller's comparison; hash it as before.
-            None => {
-                cache
-                    .sha256(&path, &no_cancellation)
-                    .map_err(cannot_hash)?
-                    .0
+    let sized = present
+        .iter()
+        .map(|(_, path, metadata)| (path.clone(), metadata.len()))
+        .collect::<Vec<_>>();
+    with_verification_progress(&sized, |progress| {
+        let mut files = Vec::with_capacity(present.len());
+        for (relative, path, metadata) in present {
+            let cannot_hash =
+                |error| incomplete(format!("receipted model file cannot be hashed: {error}"));
+            let expected = pinned
+                .iter()
+                .find(|file| file.relative_path == Path::new(&relative));
+            let (sha256, verification) = match expected {
+                Some(expected) => match cache.verify(&path, &expected.sha256, &no_cancellation) {
+                    Ok(verification) => (expected.sha256.clone(), verification),
+                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                        return Err(incomplete(format!(
+                            "installed {repo}@{revision} files differ from the pinned source: {relative} does not match its pinned SHA-256"
+                        )));
+                    }
+                    Err(error) => return Err(cannot_hash(error)),
+                },
+                // A file the ledger does not name fails the caller's comparison; hash it as before.
+                None => cache.sha256(&path, &no_cancellation).map_err(cannot_hash)?,
+            };
+            if verification == SourceVerification::Reused {
+                note_verified_without_reading(progress, &path, metadata.len());
             }
-        };
-        files.push(PortableArtifactFile {
-            relative_path: PathBuf::from(relative),
-            size_bytes: metadata.len(),
-            sha256,
-        });
-    }
-    Ok(Some(files))
+            files.push(PortableArtifactFile {
+                relative_path: PathBuf::from(relative),
+                size_bytes: metadata.len(),
+                sha256,
+            });
+        }
+        Ok(Some(files))
+    })
 }
 
 /// A non-HF imported, external, or trained entry is bound from its actual loader locators. A
@@ -4619,22 +4631,55 @@ fn capture_local_source_files(
     let canonical = confine_artifact_path(source, allowed_roots)
         .map_err(|error| incomplete(error.to_string()))?;
     let logical_source = preserve_confined_file_name(source, &canonical, allowed_roots);
-    let mut selected = Vec::new();
+    let mut listed = Vec::new();
     collect_source_files(
-        cache,
         &logical_source,
         &logical_source,
         allowed_roots,
-        &mut selected,
+        &mut listed,
         0,
     )?;
-    if selected.is_empty() {
+    if listed.is_empty() {
         return Err(incomplete(
             "selected local model source has no regular files",
         ));
     }
+    // List every file before hashing any, so verification progress counts the whole source.
+    let sized = listed
+        .iter()
+        .map(|file| (file.canonical.clone(), file.size_bytes))
+        .collect::<Vec<_>>();
+    let mut selected = with_verification_progress(&sized, |progress| {
+        listed
+            .into_iter()
+            .map(|file| {
+                // Hashed once per host while the file's stamp is unchanged (shared with the
+                // worker's check).
+                let (sha256, verification) = cache
+                    .sha256(&file.canonical, &no_cancellation)
+                    .map_err(|error| {
+                        incomplete(format!("local model file cannot be hashed: {error}"))
+                    })?;
+                if verification == SourceVerification::Reused {
+                    note_verified_without_reading(progress, &file.canonical, file.size_bytes);
+                }
+                Ok(PortableArtifactFile {
+                    relative_path: file.relative_path,
+                    size_bytes: file.size_bytes,
+                    sha256,
+                })
+            })
+            .collect::<Result<Vec<_>, ApiError>>()
+    })?;
     selected.sort();
     Ok(selected)
+}
+
+/// A regular file of a local model source, listed before it is hashed.
+struct ListedSourceFile {
+    relative_path: PathBuf,
+    canonical: PathBuf,
+    size_bytes: u64,
 }
 
 /// Preserve the loader-visible filename when `source` is an extension-bearing symlink inside a
@@ -4680,11 +4725,10 @@ async fn capture_local_source_files_offloaded(
 }
 
 fn collect_source_files(
-    cache: &VerifiedSourceCache,
     root: &Path,
     path: &Path,
     allowed_roots: &[PathBuf],
-    selected: &mut Vec<PortableArtifactFile>,
+    selected: &mut Vec<ListedSourceFile>,
     depth: usize,
 ) -> Result<(), ApiError> {
     if depth > 32 || selected.len() >= 10_000 {
@@ -4712,14 +4756,7 @@ fn collect_source_files(
             .map_err(|error| incomplete(format!("local model directory is unreadable: {error}")))?;
         children.sort();
         for child in children {
-            collect_source_files(
-                cache,
-                root,
-                &path.join(child),
-                allowed_roots,
-                selected,
-                depth + 1,
-            )?;
+            collect_source_files(root, &path.join(child), allowed_roots, selected, depth + 1)?;
         }
         return Ok(());
     }
@@ -4751,15 +4788,10 @@ fn collect_source_files(
         // markers. Keep the portable byte ledger identical to that content scope.
         return Ok(());
     }
-    let size_bytes = metadata.len();
-    // Hashed once per host while the file's stamp is unchanged (shared with the worker's check).
-    let (sha256, _) = cache
-        .sha256(&canonical, &no_cancellation)
-        .map_err(|error| incomplete(format!("local model file cannot be hashed: {error}")))?;
-    selected.push(PortableArtifactFile {
+    selected.push(ListedSourceFile {
         relative_path,
-        size_bytes,
-        sha256,
+        canonical,
+        size_bytes: metadata.len(),
     });
     Ok(())
 }

@@ -4,7 +4,7 @@
 //! are rate limited, and share an ordering lock with ordinary job progress, so an old loading
 //! report can never land after a newer compute/terminal phase.
 use crate::{ApiClient, JobSnapshot, JobStatus, ProgressRequest, ProgressStage, WorkerResult};
-use gen_core::{LoadActivity, LoadActivityContext, LoadActivityObserver, LoadActivityPhase};
+use gen_core::{LoadActivity, LoadActivityContext, LoadActivityObserver};
 use std::cell::RefCell;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -628,63 +628,10 @@ pub(crate) fn with_job_model_keys<F: Future>(
     }
 }
 
+/// The shared load-progress line ([`sceneworks_core::verification_progress`]), so the API's
+/// model-file verification reads exactly like the worker's.
 pub(crate) fn message(activity: Option<&LoadActivity>) -> String {
-    let Some(activity) = activity else {
-        return "Preparing model.".to_owned();
-    };
-    if activity.phase == LoadActivityPhase::Checking {
-        return match activity.total_files {
-            Some(total) => format!("Checking model files ({}/{total}).", activity.files_checked),
-            None => "Checking model files.".to_owned(),
-        };
-    }
-    let verb = match activity.phase {
-        LoadActivityPhase::Checking => unreachable!(),
-        LoadActivityPhase::Verifying => "Verifying",
-        LoadActivityPhase::Loading => "Loading",
-    };
-    let mut component = activity.component.replace(['_', '-'], " ");
-    if activity.component_total_bytes.is_none() {
-        if let Some(file) = activity.file.file_name().and_then(|name| name.to_str()) {
-            if file != activity.component {
-                component.push_str(&format!(" ({file})"));
-            }
-        }
-    }
-    let read = if activity.component_total_bytes.is_some() {
-        activity.component_bytes_read
-    } else {
-        activity.bytes_read
-    };
-    let total = activity.component_total_bytes.or(activity.total_bytes);
-    let bytes = total.map_or_else(
-        || byte_count(read),
-        |total| {
-            let unit = byte_unit(total);
-            format!(
-                "{:.1} / {:.1} {}",
-                read as f64 / unit.0,
-                total as f64 / unit.0,
-                unit.1
-            )
-        },
-    );
-    format!("{verb} {component} — {bytes}")
-}
-fn byte_unit(bytes: u64) -> (f64, &'static str) {
-    if bytes >= 1_000_000_000 {
-        (1_000_000_000.0, "GB")
-    } else if bytes >= 1_000_000 {
-        (1_000_000.0, "MB")
-    } else if bytes >= 1_000 {
-        (1_000.0, "KB")
-    } else {
-        (1.0, "bytes")
-    }
-}
-fn byte_count(bytes: u64) -> String {
-    let (divisor, unit) = byte_unit(bytes);
-    format!("{:.1} {unit}", bytes as f64 / divisor)
+    sceneworks_core::verification_progress::load_activity_message(activity)
 }
 
 pub(crate) fn generator_phase_stage(phase: gen_core::LoadPhase) -> (JobStatus, ProgressStage) {
@@ -781,6 +728,7 @@ mod tests {
         routing::post,
         Json, Router,
     };
+    use gen_core::LoadActivityPhase;
     use serde_json::Value;
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::sync::Notify;

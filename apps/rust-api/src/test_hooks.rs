@@ -48,6 +48,9 @@ pub(crate) struct TestHooks {
     /// Hold every pinned publisher metadata lookup until the watched value is `true`: a stalled
     /// Hugging Face answer, without a network endpoint or a real wait.
     pub(crate) pinned_metadata_gate: Arc<Mutex<Option<tokio::sync::watch::Receiver<bool>>>>,
+    /// Hold every model-file verification a request starts until the watched value is `true`: a
+    /// verification that outlasts the request's inline wait, whatever it reads (SW-7527).
+    pub(crate) model_verification_gate: Arc<Mutex<Option<tokio::sync::watch::Receiver<bool>>>>,
     /// The Hugging Face endpoint portable admission uses in this test (a loopback stub). Unit
     /// tests never read `SCENEWORKS_HUGGINGFACE_BASE_URL` for admission: it is process-wide, so a
     /// concurrent test would pick up another test's (possibly stopped) stub.

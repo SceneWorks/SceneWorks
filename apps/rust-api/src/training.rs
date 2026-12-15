@@ -5,22 +5,15 @@ pub(crate) use continuation::{
     continue_training_job, list_saved_training_runs, remove_saved_training_run,
 };
 
+/// The training job's portable model binding: verified within the request, or still verifying in
+/// the background, in which case the job is created `pending_verification` (SW-7527).
 async fn portable_training_binding(
     state: &AppState,
     job_type: &JobType,
     payload: &JsonObject,
     requested_gpu: &str,
-) -> Result<Option<Value>, ApiError> {
-    crate::portable_admission::capture_portable_model_binding(
-        state,
-        job_type,
-        payload,
-        requested_gpu,
-    )
-    .await?
-    .map(serde_json::to_value)
-    .transpose()
-    .map_err(|error| ApiError::internal(format!("portable model binding serialize: {error}")))
+) -> Result<crate::model_verification::AdmittedBinding, ApiError> {
+    crate::model_verification::admit_portable_binding(state, job_type, payload, requested_gpu).await
 }
 
 pub(crate) async fn list_training_targets() -> Json<TrainingTargetRegistry> {
@@ -936,13 +929,15 @@ pub(crate) async fn create_training_dataset_caption_job(
         &requested_gpu,
     )
     .await?;
-    let portable_binding = portable_training_binding(
+    let admitted = portable_training_binding(
         &state,
         &JobType::TrainingCaption,
         &job_payload,
         &requested_gpu,
     )
     .await?;
+    let initial_status = admitted.initial_status(None);
+    let portable_binding = admitted.binding().cloned();
     let job = store_call(state.clone(), move |store, _timeout| {
         store.create_job_with_portable_binding(
             CreateJob {
@@ -954,7 +949,7 @@ pub(crate) async fn create_training_dataset_caption_job(
                 source_job_id: None,
                 duplicate_of_job_id: None,
                 attempts: 1,
-                initial_status: None,
+                initial_status,
                 memory_warning,
             },
             None,
@@ -963,6 +958,7 @@ pub(crate) async fn create_training_dataset_caption_job(
         )
     })
     .await?;
+    admitted.continue_for(&state, &job);
     publish(&state, "job.updated", &job);
     request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
@@ -1134,9 +1130,11 @@ pub(crate) async fn create_training_dataset_parquet_import_job(
         &mut job_payload,
     )
     .await?;
-    let portable_binding =
+    let admitted =
         portable_training_binding(&state, &JobType::DatasetParquetImport, &job_payload, "auto")
             .await?;
+    let initial_status = admitted.initial_status(None);
+    let portable_binding = admitted.binding().cloned();
     let job = store_call(state.clone(), move |store, _timeout| {
         store.create_job_with_portable_binding(
             CreateJob {
@@ -1148,7 +1146,7 @@ pub(crate) async fn create_training_dataset_parquet_import_job(
                 source_job_id: None,
                 duplicate_of_job_id: None,
                 attempts: 1,
-                initial_status: None,
+                initial_status,
                 memory_warning: None,
             },
             None,
@@ -1157,6 +1155,7 @@ pub(crate) async fn create_training_dataset_parquet_import_job(
         )
     })
     .await?;
+    admitted.continue_for(&state, &job);
     publish(&state, "job.updated", &job);
     request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
@@ -1341,13 +1340,15 @@ pub(crate) async fn create_training_dataset_analysis_job(
         &mut job_payload,
     )
     .await?;
-    let portable_binding = portable_training_binding(
+    let admitted = portable_training_binding(
         &state,
         &JobType::DatasetAnalysis,
         &job_payload,
         &requested_gpu,
     )
     .await?;
+    let initial_status = admitted.initial_status(None);
+    let portable_binding = admitted.binding().cloned();
     let job = store_call(state.clone(), move |store, _timeout| {
         store.create_job_with_portable_binding(
             CreateJob {
@@ -1359,7 +1360,7 @@ pub(crate) async fn create_training_dataset_analysis_job(
                 source_job_id: None,
                 duplicate_of_job_id: None,
                 attempts: 1,
-                initial_status: None,
+                initial_status,
                 memory_warning: None,
             },
             None,
@@ -1368,6 +1369,7 @@ pub(crate) async fn create_training_dataset_analysis_job(
         )
     })
     .await?;
+    admitted.continue_for(&state, &job);
     publish(&state, "job.updated", &job);
     request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
@@ -1456,13 +1458,15 @@ pub(crate) async fn create_training_dataset_face_analysis_job(
         &mut job_payload,
     )
     .await?;
-    let portable_binding = portable_training_binding(
+    let admitted = portable_training_binding(
         &state,
         &JobType::DatasetFaceAnalysis,
         &job_payload,
         &requested_gpu,
     )
     .await?;
+    let initial_status = admitted.initial_status(None);
+    let portable_binding = admitted.binding().cloned();
     let job = store_call(state.clone(), move |store, _timeout| {
         store.create_job_with_portable_binding(
             CreateJob {
@@ -1474,7 +1478,7 @@ pub(crate) async fn create_training_dataset_face_analysis_job(
                 source_job_id: None,
                 duplicate_of_job_id: None,
                 attempts: 1,
-                initial_status: None,
+                initial_status,
                 memory_warning: None,
             },
             None,
@@ -1483,6 +1487,7 @@ pub(crate) async fn create_training_dataset_face_analysis_job(
         )
     })
     .await?;
+    admitted.continue_for(&state, &job);
     publish(&state, "job.updated", &job);
     request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
@@ -1664,13 +1669,15 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
         &requested_gpu,
     )
     .await?;
-    let portable_binding = portable_training_binding(
+    let admitted = portable_training_binding(
         &state,
         &JobType::DatasetSubjectMask,
         &job_payload,
         &requested_gpu,
     )
     .await?;
+    let initial_status = admitted.initial_status(None);
+    let portable_binding = admitted.binding().cloned();
     let job = store_call(state.clone(), move |store, _timeout| {
         store.create_job_with_portable_binding(
             CreateJob {
@@ -1682,7 +1689,7 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
                 source_job_id: None,
                 duplicate_of_job_id: None,
                 attempts: 1,
-                initial_status: None,
+                initial_status,
                 memory_warning,
             },
             None,
@@ -1691,6 +1698,7 @@ pub(crate) async fn create_training_dataset_subject_mask_job(
         )
     })
     .await?;
+    admitted.continue_for(&state, &job);
     publish(&state, "job.updated", &job);
     request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
@@ -1846,13 +1854,15 @@ pub(crate) async fn create_training_dataset_batch_describe_job(
     .await?;
     // Freeze the exact source each worker route loads (for a tiered describer, that tier's row on
     // that platform) now, like the other dataset jobs, so a claim runs only what was admitted.
-    let portable_binding = portable_training_binding(
+    let admitted = portable_training_binding(
         &state,
         &JobType::DatasetBatchDescribe,
         &job_payload,
         &requested_gpu,
     )
     .await?;
+    let initial_status = admitted.initial_status(None);
+    let portable_binding = admitted.binding().cloned();
     let job = store_call(state.clone(), move |store, _timeout| {
         store.create_job_with_portable_binding(
             CreateJob {
@@ -1864,7 +1874,7 @@ pub(crate) async fn create_training_dataset_batch_describe_job(
                 source_job_id: None,
                 duplicate_of_job_id: None,
                 attempts: 1,
-                initial_status: None,
+                initial_status,
                 memory_warning,
             },
             None,
@@ -1873,6 +1883,7 @@ pub(crate) async fn create_training_dataset_batch_describe_job(
         )
     })
     .await?;
+    admitted.continue_for(&state, &job);
     publish(&state, "job.updated", &job);
     request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
@@ -2389,13 +2400,15 @@ pub(crate) async fn create_training_dataset_upscale_job(
         &requested_gpu,
     )
     .await?;
-    let portable_binding = portable_training_binding(
+    let admitted = portable_training_binding(
         &state,
         &JobType::DatasetUpscale,
         &job_payload,
         &requested_gpu,
     )
     .await?;
+    let initial_status = admitted.initial_status(None);
+    let portable_binding = admitted.binding().cloned();
     let job = store_call(state.clone(), move |store, _timeout| {
         store.create_job_with_portable_binding(
             CreateJob {
@@ -2407,7 +2420,7 @@ pub(crate) async fn create_training_dataset_upscale_job(
                 source_job_id: None,
                 duplicate_of_job_id: None,
                 attempts: 1,
-                initial_status: None,
+                initial_status,
                 memory_warning,
             },
             None,
@@ -2416,6 +2429,7 @@ pub(crate) async fn create_training_dataset_upscale_job(
         )
     })
     .await?;
+    admitted.continue_for(&state, &job);
     publish(&state, "job.updated", &job);
     request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
@@ -2742,7 +2756,7 @@ pub(crate) async fn create_training_job(
     let validated = validate_training_submission(&payload)?;
     let prepared =
         prepare_training_submission(state.clone(), project_id, payload, validated).await?;
-    enqueue_training_submission(state, prepared, Some(dataset_guard)).await
+    enqueue_training_submission(state, prepared, Some(dataset_guard), None).await
 }
 struct ValidatedTrainingSubmission {
     target: TrainingTarget,
@@ -3497,10 +3511,13 @@ async fn prepare_training_submission(
     })
 }
 
+/// `admitted` carries a binding the caller already admitted for this exact payload (a training
+/// continuation admits before it copies any state); otherwise the binding is admitted here.
 async fn enqueue_training_submission(
     state: AppState,
     prepared: PreparedTrainingSubmission,
     dataset_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    admitted: Option<crate::model_verification::AdmittedBinding>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let PreparedTrainingSubmission {
         job_id,
@@ -3518,8 +3535,15 @@ async fn enqueue_training_submission(
         &requested_gpu,
     )
     .await?;
-    let portable_binding =
-        portable_training_binding(&state, &training_job_type, &job_payload, &requested_gpu).await?;
+    let admitted = match admitted {
+        Some(admitted) => admitted,
+        None => {
+            portable_training_binding(&state, &training_job_type, &job_payload, &requested_gpu)
+                .await?
+        }
+    };
+    let initial_status = admitted.initial_status(None);
+    let portable_binding = admitted.binding().cloned();
     let job = store_call(state.clone(), move |store, _timeout| {
         let _dataset_guard = dataset_guard;
         store.create_job_with_id_and_portable_binding(
@@ -3533,13 +3557,14 @@ async fn enqueue_training_submission(
                 source_job_id,
                 duplicate_of_job_id: None,
                 attempts: 1,
-                initial_status: None,
+                initial_status,
                 memory_warning,
             },
             portable_binding.as_ref(),
         )
     })
     .await?;
+    admitted.continue_for(&state, &job);
     publish(&state, "job.updated", &job);
     request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
