@@ -64,6 +64,319 @@ fn macos_volume_uuid_parser_is_exact_and_fail_closed() {
     assert!(unavailable.to_string().contains("diskutil is unavailable"));
 }
 
+/// SW-7526: a network share is identified by server and share. Every way the same share is
+/// commonly mounted agrees, and nothing that is not a share gets a network identity.
+#[test]
+fn network_share_volume_id_names_server_and_share() {
+    let tower = Some("network-share:smb:tower/models".to_owned());
+    for source in [
+        "//GUEST@Tower._smb._tcp.local/Models",
+        "//GUEST:@Tower._smb._tcp.local/Models",
+        "//michael@tower.local/models",
+        "//TOWER/Models/",
+        "//guest@tower:445/Models",
+    ] {
+        assert_eq!(network_share_volume_id(source), tower, "{source}");
+    }
+    // The share name is case-insensitive; a folder below it keeps its case.
+    assert_eq!(
+        network_share_volume_id("//tower/Models/HuggingFace"),
+        Some("network-share:smb:tower/models/HuggingFace".to_owned())
+    );
+    assert_ne!(
+        network_share_volume_id("//tower/Models/library-A"),
+        network_share_volume_id("//tower/Models/library-a")
+    );
+    // A non-default SMB port is another endpoint.
+    assert_eq!(
+        network_share_volume_id("//tower:1445/Models"),
+        Some("network-share:smb:tower:1445/models".to_owned())
+    );
+    assert_ne!(
+        network_share_volume_id("//tower:1445/Models"),
+        network_share_volume_id("//tower:2445/Models")
+    );
+    // An SMB share and an NFS export of the same name can be unrelated folders.
+    assert_ne!(
+        network_share_volume_id("//tower/models"),
+        network_share_volume_id("tower:/models")
+    );
+    assert_eq!(
+        network_share_volume_id("//192.168.4.20/Models"),
+        Some("network-share:smb:192.168.4.20/models".to_owned())
+    );
+    assert_eq!(
+        network_share_volume_id("//[fe80::1]:445/Models"),
+        Some("network-share:smb:[fe80::1]/models".to_owned())
+    );
+    // An NFS export path is case-sensitive and kept as given.
+    assert_eq!(
+        network_share_volume_id("Tower.local:/mnt/user/Models/"),
+        Some("network-share:nfs:tower/mnt/user/Models".to_owned())
+    );
+    // An NFS server's root export (an NFSv4 pseudo-root included) is a share of its own.
+    assert_eq!(
+        network_share_volume_id("tower:/"),
+        Some("network-share:nfs:tower/".to_owned())
+    );
+    assert_ne!(
+        network_share_volume_id("tower:/"),
+        network_share_volume_id("tower:/models")
+    );
+    assert_ne!(
+        network_share_volume_id("//tower/Models"),
+        network_share_volume_id("//tower/Backups")
+    );
+    assert_ne!(
+        network_share_volume_id("//tower/Models"),
+        network_share_volume_id("//nas2/Models")
+    );
+    for not_a_share in [
+        "/dev/disk3s5",
+        "/dev/sda1",
+        "map",
+        "devfs",
+        "//tower",
+        "//tower/",
+        "///Models",
+        ":/export",
+        "",
+    ] {
+        assert_eq!(
+            network_share_volume_id(not_a_share),
+            None,
+            "{not_a_share:?}"
+        );
+    }
+}
+
+/// The client echoes the replacement plan back through `JSON.parse`/`JSON.stringify`, which keep
+/// 53 bits. A directory id above that must survive the round trip, and a numeric id from an older
+/// client must still be read.
+#[test]
+fn replacement_plan_identity_survives_a_javascript_number_round_trip() {
+    let plan = LibraryReplacementPlan {
+        library_identity: ExternalLibraryPhysicalIdentity {
+            volume_id: "network-share:smb:tower/models".to_owned(),
+            directory_id: 17_093_312_004_528_912_345,
+        },
+        retained_repositories: vec!["owner/model".to_owned()],
+        demoted_repositories: Vec::new(),
+    };
+    let wire = serde_json::to_value(&plan).unwrap();
+    assert_eq!(
+        wire["libraryIdentity"]["directoryId"],
+        serde_json::json!("17093312004528912345")
+    );
+    assert_eq!(
+        serde_json::from_value::<LibraryReplacementPlan>(wire).unwrap(),
+        plan
+    );
+    let numeric = serde_json::json!({
+        "libraryIdentity": { "volumeId": "windows-volume:2", "directoryId": 7 },
+        "retainedRepositories": [],
+        "demotedRepositories": [],
+    });
+    assert_eq!(
+        serde_json::from_value::<LibraryReplacementPlan>(numeric)
+            .unwrap()
+            .library_identity
+            .directory_id,
+        7
+    );
+    let unknown = serde_json::json!({
+        "libraryIdentity": { "volumeId": "v", "directoryId": "7", "extra": 1 },
+        "retainedRepositories": [],
+        "demotedRepositories": [],
+    });
+    assert!(serde_json::from_value::<LibraryReplacementPlan>(unknown).is_err());
+}
+
+/// The app reads the literal `<HF_HOME>/hub`, so a pick is its parent's hub only when that path
+/// names it. `HUB` is the same folder as `hub` on a case-insensitive filesystem and a different one
+/// on a case-sensitive filesystem; the answer must follow the filesystem, not the spelling.
+#[test]
+fn a_hub_pick_maps_to_its_parent_only_when_parent_hub_names_it() {
+    let temp = TempDir::new().unwrap();
+    let cache = temp.path().join("cache");
+    let upper = cache.join("HUB");
+    std::fs::create_dir_all(&upper).unwrap();
+    let case_insensitive = cache.join("hub").is_dir();
+    assert_eq!(hub_folder_parent(&upper).is_some(), case_insensitive);
+    assert_eq!(
+        cache_home_for_picked_folder(&upper),
+        if case_insensitive {
+            cache.clone()
+        } else {
+            upper.clone()
+        }
+    );
+    // A folder that does not exist yet is matched by its exact name only.
+    let missing = temp.path().join("models");
+    assert_eq!(hub_folder_parent(&missing.join("HUB")), None);
+    assert_eq!(
+        hub_folder_parent(&missing.join("hub")),
+        Some(missing.clone())
+    );
+    assert_eq!(hub_folder_parent(&missing.join("hubble")), None);
+    assert_eq!(hub_folder_parent(Path::new("hub")), None);
+}
+
+#[test]
+fn a_fresh_cache_home_named_hub_that_holds_hub_is_the_home() {
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("hub");
+    std::fs::create_dir_all(home.join("hub")).unwrap();
+    let target = resolve_fresh_cache_home(&home).unwrap();
+    assert_eq!(target.hf_home, home);
+    assert_eq!(target.library_root, home.join("hub"));
+    // A plain `hub` pick still means its parent.
+    let plain = temp.path().join("cache").join("hub");
+    std::fs::create_dir_all(&plain).unwrap();
+    let target = resolve_fresh_cache_home(&plain).unwrap();
+    assert_eq!(target.hf_home, temp.path().join("cache"));
+    assert_eq!(target.library_root, plain);
+}
+
+#[test]
+fn network_share_directory_id_is_a_stable_function_of_the_path() {
+    let hub = Path::new("/Volumes/Models/huggingface/hub");
+    assert_eq!(
+        network_share_directory_id(hub),
+        network_share_directory_id(hub)
+    );
+    assert_ne!(
+        network_share_directory_id(hub),
+        network_share_directory_id(Path::new("/Volumes/Models/other/hub"))
+    );
+}
+
+#[test]
+fn linux_mountinfo_finds_the_network_mount_holding_the_path() {
+    let mountinfo = "\
+22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw
+40 22 0:50 / /mnt/nas rw,relatime shared:30 - cifs //tower/Models rw,vers=3.1.1
+41 22 0:51 / /mnt/nas2 rw,relatime shared:31 - nfs4 tower:/mnt/user/Backups rw
+42 40 8:17 / /mnt/nas/local rw,relatime shared:32 - ext4 /dev/sdb1 rw
+43 22 0:52 / /mnt/my\\040share rw,relatime shared:33 - smb3 //tower/My\\040Share rw
+";
+    let source = |path: &str| linux_network_mount_source(mountinfo, Path::new(path));
+    assert_eq!(
+        source("/mnt/nas/huggingface/hub").as_deref(),
+        Some("//tower/Models")
+    );
+    // Component-wise: `/mnt/nas2` is its own mount, not a child of `/mnt/nas`.
+    assert_eq!(
+        source("/mnt/nas2/hub").as_deref(),
+        Some("tower:/mnt/user/Backups")
+    );
+    // The deepest mount wins: a local disk mounted inside the share is local.
+    assert_eq!(source("/mnt/nas/local/hub"), None);
+    assert_eq!(source("/home/user/.cache/huggingface/hub"), None);
+    assert_eq!(
+        source("/mnt/my share/hub").as_deref(),
+        Some("//tower/My Share")
+    );
+    // A later mount on the same point hides the earlier one.
+    let remounted = format!("{mountinfo}44 22 0:53 / /mnt/nas rw - ext4 /dev/sdc1 rw\n");
+    assert_eq!(
+        linux_network_mount_source(&remounted, Path::new("/mnt/nas/hub")),
+        None
+    );
+    // A bind mount of a folder inside the share names that folder in the root field. Two such
+    // folders bind-mounted in turn at one place are different libraries.
+    let bound = |root: &str| {
+        let mountinfo = format!(
+            "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n50 22 0:60 {root} /srv/library rw - cifs //tower/Models rw\n"
+        );
+        linux_network_mount_source(&mountinfo, Path::new("/srv/library/hub"))
+    };
+    assert_eq!(
+        bound("/library-a").as_deref(),
+        Some("//tower/Models/library-a")
+    );
+    assert_eq!(bound("/").as_deref(), Some("//tower/Models"));
+    assert_ne!(
+        bound("/library-a").and_then(|source| network_share_volume_id(&source)),
+        bound("/library-b").and_then(|source| network_share_volume_id(&source))
+    );
+    let nfs_bound = "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n51 22 0:61 /sub /srv/nfs rw - nfs4 tower:/export rw\n";
+    assert_eq!(
+        linux_network_mount_source(nfs_bound, Path::new("/srv/nfs/hub")).as_deref(),
+        Some("tower:/export/sub")
+    );
+    // A later mount on a PARENT hides a deeper share mounted earlier.
+    let shadowed = "\
+22 1 8:1 / / rw - ext4 /dev/sda1 rw
+40 22 0:50 / /mnt/nas/sub rw - nfs4 tower:/export rw
+41 22 8:17 / /mnt/nas rw - ext4 /dev/sdb1 rw
+";
+    assert_eq!(
+        linux_network_mount_source(shadowed, Path::new("/mnt/nas/sub/hub")),
+        None
+    );
+}
+
+#[test]
+fn windows_unc_paths_name_their_server_and_share() {
+    assert_eq!(
+        windows_unc_share_source(r"\\?\UNC\Tower\Models\huggingface\hub").as_deref(),
+        Some("//Tower/Models")
+    );
+    assert_eq!(
+        windows_unc_share_source(r"\\tower\Models").as_deref(),
+        Some("//tower/Models")
+    );
+    for local in [
+        r"\\?\C:\models\hub",
+        r"C:\models\hub",
+        r"\\.\pipe\x",
+        r"\\?\UNC\tower",
+    ] {
+        assert_eq!(windows_unc_share_source(local), None, "{local}");
+    }
+}
+
+/// A binding recorded with the native identity of a share, before shares had their own, keeps
+/// probing as available while that native identity holds; any other identity still fails closed.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn a_pre_network_identity_binding_still_matches_its_native_identity() {
+    let temp = TempDir::new().unwrap();
+    let canonical = std::fs::canonicalize(temp.path()).unwrap();
+    let native = native_physical_identity(&canonical).unwrap();
+    let observed = ExternalLibraryPhysicalIdentity {
+        volume_id: "network-share:smb:tower/models".to_owned(),
+        directory_id: network_share_directory_id(&canonical),
+    };
+    let binding = |physical_identity| ExternalLibraryBinding {
+        schema_version: EXTERNAL_LIBRARY_CONTRACT_VERSION,
+        configured_path: canonical.clone(),
+        canonical_path: canonical.clone(),
+        physical_identity,
+        bound_at: 0,
+    };
+    assert!(binds_by_native_identity(
+        &canonical,
+        &observed,
+        &binding(native.clone())
+    ));
+    let mut other_disk = native;
+    other_disk.volume_id = "unix-dev:00000000000000ff".to_owned();
+    assert!(!binds_by_native_identity(
+        &canonical,
+        &observed,
+        &binding(other_disk)
+    ));
+    // A local observation never takes the fallback.
+    let local = native_physical_identity(&canonical).unwrap();
+    assert!(!binds_by_native_identity(
+        &canonical,
+        &local,
+        &binding(local.clone())
+    ));
+}
+
 fn requirement(repo: &str, file: &str) -> ExternalArtifactRequirement {
     ExternalArtifactRequirement {
         repository: repo.to_owned(),

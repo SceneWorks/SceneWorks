@@ -1200,12 +1200,70 @@ impl std::fmt::Display for LibraryRelocationError {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LibraryReplacementPlan {
     /// The physical directory the plan was computed on. Part of what the operator approves: the
-    /// same lists on a different volume are a different replacement.
+    /// same lists on a different volume are a different replacement. The client echoes it back, so
+    /// it travels in the form a JavaScript client can round-trip (see [`plan_identity_wire`]).
+    #[serde(with = "plan_identity_wire")]
     pub library_identity: ExternalLibraryPhysicalIdentity,
     /// Recorded models the chosen library fully carries; they stay installed.
     pub retained_repositories: Vec<String>,
     /// Recorded models the chosen library does not carry; they become not-installed.
     pub demoted_repositories: Vec<String>,
+}
+
+/// The replacement plan's identity as the web client sees it. A directory id is a full `u64` (an
+/// NTFS file index, an SMB server file id, a network-share path hash) and routinely exceeds 2^53, so
+/// a JSON number would come back from `JSON.parse`/`JSON.stringify` rounded, and the server would
+/// read the approval as a different plan every time. It is written as a decimal string and read as
+/// either a string or a number. The stored binding keeps its numeric form.
+mod plan_identity_wire {
+    use super::ExternalLibraryPhysicalIdentity;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct WireOut<'a> {
+        volume_id: &'a str,
+        directory_id: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct WireIn {
+        volume_id: String,
+        directory_id: WireDirectoryId,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum WireDirectoryId {
+        Number(u64),
+        Text(String),
+    }
+
+    pub(super) fn serialize<S: Serializer>(
+        identity: &ExternalLibraryPhysicalIdentity,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        WireOut {
+            volume_id: &identity.volume_id,
+            directory_id: identity.directory_id.to_string(),
+        }
+        .serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<ExternalLibraryPhysicalIdentity, D::Error> {
+        let wire = WireIn::deserialize(deserializer)?;
+        let directory_id = match wire.directory_id {
+            WireDirectoryId::Number(value) => value,
+            WireDirectoryId::Text(text) => text.parse().map_err(serde::de::Error::custom)?,
+        };
+        Ok(ExternalLibraryPhysicalIdentity {
+            volume_id: wire.volume_id,
+            directory_id,
+        })
+    }
 }
 
 struct CheckedReplacement {
@@ -1226,11 +1284,39 @@ pub struct RelocationTarget {
     pub hf_home: PathBuf,
 }
 
+/// The cache home whose `hub` is `picked`, when `picked` is a hub folder: the app reads models from
+/// the literal `<HF_HOME>/hub`, so `picked` is that folder only when `<parent>/hub` names it — the
+/// exact name `hub`, or another casing that resolves to the same directory on a case-insensitive
+/// filesystem. On a case-sensitive one, `HUB` is a different folder from `hub` and is not a hub.
+pub fn hub_folder_parent(picked: &Path) -> Option<PathBuf> {
+    let parent = picked
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())?;
+    let name = picked.file_name()?;
+    if !name.eq_ignore_ascii_case("hub") {
+        return None;
+    }
+    let addressed =
+        name == "hub" || same_file::is_same_file(parent.join("hub"), picked).unwrap_or(false);
+    addressed.then(|| parent.to_path_buf())
+}
+
+/// The `HF_HOME` for a folder the operator picked as a new model cache: the folder itself, unless it
+/// is the `hub` of its parent (see [`hub_folder_parent`]). A folder that holds its own `hub` is a
+/// cache home whatever it is named. Shared by the desktop first-run storage step and Settings, so
+/// the two can never choose different libraries for the same pick.
+pub fn cache_home_for_picked_folder(picked: &Path) -> PathBuf {
+    if picked.join("hub").is_dir() {
+        return picked.to_path_buf();
+    }
+    hub_folder_parent(picked).unwrap_or_else(|| picked.to_path_buf())
+}
+
 /// Map a folder the operator picked to the pair of paths a FRESH cache home needs — the shape used
 /// when this installation has no install evidence (see
 /// [`ExternalLibraryBindingStore::has_install_evidence`]). No repository layout is required: the
 /// picked folder is the cache home (its `hub` child is the library root, created by the caller
-/// when it adopts), unless the folder is itself named `hub`, in which case its parent is the home.
+/// when it adopts), unless it is its parent's `hub` (see [`cache_home_for_picked_folder`]).
 /// Everything else about the home/hub pairing matches [`resolve_relocation_target`].
 pub fn resolve_fresh_cache_home(
     picked: &Path,
@@ -1241,21 +1327,10 @@ pub fn resolve_fresh_cache_home(
     if !canonical.is_dir() {
         return Err(LibraryRelocationRejection::NotADirectory);
     }
-    let is_hub = picked
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("hub"));
-    if is_hub {
-        return match picked.parent() {
-            Some(home) => Ok(RelocationTarget {
-                hf_home: home.to_path_buf(),
-                library_root: picked,
-            }),
-            None => Err(LibraryRelocationRejection::HubDirectoryExpected),
-        };
-    }
+    let hf_home = cache_home_for_picked_folder(&picked);
     Ok(RelocationTarget {
-        library_root: picked.join("hub"),
-        hf_home: picked,
+        library_root: hf_home.join("hub"),
+        hf_home,
     })
 }
 
@@ -1288,16 +1363,12 @@ pub fn resolve_relocation_target(
     if !has_repository_layout(&canonical) {
         return Err(LibraryRelocationRejection::NotAModelLibrary);
     }
-    let is_hub = picked
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("hub"));
-    let parent = picked.parent().map(Path::to_path_buf);
-    match (is_hub, parent) {
-        (true, Some(home)) => Ok(RelocationTarget {
-            library_root: picked,
+    match hub_folder_parent(&picked) {
+        Some(home) => Ok(RelocationTarget {
+            library_root: home.join("hub"),
             hf_home: home,
         }),
-        _ => Err(LibraryRelocationRejection::HubDirectoryExpected),
+        None => Err(LibraryRelocationRejection::HubDirectoryExpected),
     }
 }
 
@@ -1681,7 +1752,10 @@ pub fn probe_binding(
         Ok(identity) => identity,
         Err(_) => return unknown_probe(),
     };
-    let status = if canonical == binding.canonical_path && identity == binding.physical_identity {
+    let status = if canonical == binding.canonical_path
+        && (identity == binding.physical_identity
+            || binds_by_native_identity(&canonical, &identity, binding))
+    {
         ExternalLibraryProbeStatus::Available
     } else {
         ExternalLibraryProbeStatus::IdentityMismatch
@@ -1838,15 +1912,248 @@ fn absolute_lexical(path: &Path) -> Result<PathBuf, ExternalLibraryError> {
     Ok(normalized)
 }
 
+/// Prefix of the volume identity of a library on a network share (SMB, AFP or NFS).
+const NETWORK_SHARE_VOLUME_PREFIX: &str = "network-share:";
+
+/// The durable identity of a network share, `network-share:<smb|nfs>:<host>/<share>`, from the source
+/// its mount names: `//[user@]host/share`
+/// (SMB and AFP on macOS, CIFS on Linux, UNC on Windows) or `host:/export` (NFS). `None` for
+/// anything else, including a local `/dev/...` device.
+///
+/// A network share has no disk UUID, and its device number is assigned per mount, so neither
+/// survives a remount or a reboot. The server and share do. The host is lower-cased, and the
+/// Bonjour service form (`Tower._smb._tcp.local`) and the `.local` mDNS name both reduce to the
+/// bare host name, so Finder's mount and a `tower.local` mount of the same share agree. The user
+/// part is dropped: signing in as someone else does not change which files are there. An SMB share
+/// name is case-insensitive and is lower-cased; an NFS export path is kept as given.
+fn network_share_volume_id(source: &str) -> Option<String> {
+    let source = source.trim();
+    let (protocol, host, share) = if let Some(rest) = source.strip_prefix("//") {
+        let (authority, share) = rest.split_once('/')?;
+        let host = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        // The default SMB port (`host:445`, or NetBIOS `host:139`) names the same share as no port;
+        // any other port is another endpoint and stays in the identity. A bracketed IPv6 host
+        // keeps its colons.
+        let host = match host.rsplit_once(':') {
+            Some((name, "445" | "139"))
+                if !name.contains(':') || (name.starts_with('[') && name.ends_with(']')) =>
+            {
+                name
+            }
+            _ => host,
+        };
+        // An SMB/AFP source must name a share; the server alone is not one. The share name is
+        // case-insensitive; a folder path below it (a Linux bind-mount root) is kept as given.
+        let share = share.trim_matches('/');
+        let (name, folder) = share.split_once('/').unwrap_or((share, ""));
+        if name.is_empty() {
+            return None;
+        }
+        let name = name.to_ascii_lowercase();
+        let share = if folder.is_empty() {
+            name
+        } else {
+            format!("{name}/{folder}")
+        };
+        ("smb", host, share)
+    } else {
+        if source.starts_with('/') {
+            return None;
+        }
+        // An NFS export may be the server's root (`tower:/`), an NFSv4 pseudo-root included.
+        let (host, export) = source.split_once(":/")?;
+        ("nfs", host, format!("/{}", export.trim_end_matches('/')))
+    };
+    let host = normalize_share_host(host)?;
+    // The protocol is part of the identity: an SMB share and an NFS export with the same name on
+    // one server can be unrelated folders.
+    Some(format!(
+        "{NETWORK_SHARE_VOLUME_PREFIX}{protocol}:{host}/{}",
+        share.trim_start_matches('/')
+    ))
+}
+
+fn normalize_share_host(host: &str) -> Option<String> {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let host = match host.strip_suffix("._tcp.local") {
+        // `<instance>._<service>._tcp.local`: keep the instance name.
+        Some(service) => service
+            .rsplit_once("._")
+            .map_or(service, |(instance, _)| instance),
+        None => host.strip_suffix(".local").unwrap_or(&host),
+    };
+    (!host.is_empty() && !host.contains(['/', ' '])).then(|| host.to_owned())
+}
+
+/// The directory half of a network-share identity: a hash of the library's canonical path.
+///
+/// A network share reports the server's file IDs as inode numbers, and some servers (Unraid user
+/// shares among them) renumber them when they restart, so the inode is not durable. The share in
+/// the volume identity plus the canonical path is what names the library; this value keeps that
+/// half of the identity deterministic.
+fn network_share_directory_id(path: &Path) -> u64 {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
+    u64::from_le_bytes(
+        digest[..8]
+            .try_into()
+            .expect("a SHA-256 digest has 8 bytes"),
+    )
+}
+
+/// The directory identity for `path` on a volume identified as `volume_id`: the native inode on a
+/// local disk, the path hash on a network share (see [`network_share_directory_id`]).
+#[cfg(target_os = "macos")]
+fn directory_id_for(volume_id: &str, path: &Path, native_id: u64) -> u64 {
+    if volume_id.starts_with(NETWORK_SHARE_VOLUME_PREFIX) {
+        network_share_directory_id(path)
+    } else {
+        native_id
+    }
+}
+
+/// The source of the network mount that holds `path`, from Linux's `/proc/self/mountinfo`, when
+/// that mount's filesystem is CIFS/SMB or NFS.
+///
+/// mountinfo lists mounts in the order they were made, and a mount hides everything mounted earlier
+/// under its mount point, so the mount that holds `path` is the LAST line whose mount point contains
+/// it, not the deepest one.
+///
+/// A bind mount of a folder inside the share keeps the share as its source and names the folder in
+/// the root field, so the root is appended: two folders of one share bind-mounted in turn at the
+/// same place are two libraries.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn linux_network_mount_source(mountinfo: &str, path: &Path) -> Option<String> {
+    const NETWORK_FILESYSTEMS: [&str; 4] = ["cifs", "smb3", "nfs", "nfs4"];
+    let mut holder: Option<(String, String, String)> = None;
+    for line in mountinfo.lines() {
+        let Some((mount_fields, filesystem_fields)) = line.split_once(" - ") else {
+            continue;
+        };
+        let mut mount_fields = mount_fields.split(' ').skip(3);
+        let (Some(root), Some(mount_point)) = (
+            mount_fields.next().map(unescape_mountinfo),
+            mount_fields.next().map(unescape_mountinfo),
+        ) else {
+            continue;
+        };
+        let mut filesystem_fields = filesystem_fields.split(' ');
+        let (Some(filesystem), Some(source)) = (filesystem_fields.next(), filesystem_fields.next())
+        else {
+            continue;
+        };
+        if path.starts_with(Path::new(&mount_point)) {
+            holder = Some((filesystem.to_owned(), unescape_mountinfo(source), root));
+        }
+    }
+    holder
+        .filter(|(filesystem, _, _)| NETWORK_FILESYSTEMS.contains(&filesystem.as_str()))
+        .map(|(_, source, root)| match root.trim_matches('/') {
+            "" => source,
+            root => format!("{}/{root}", source.trim_end_matches('/')),
+        })
+}
+
+/// mountinfo writes space, tab, newline and backslash as three-digit octal escapes.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn unescape_mountinfo(field: &str) -> String {
+    let bytes = field.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let escape = bytes
+            .get(index + 1..index + 4)
+            .filter(|_| bytes[index] == b'\\');
+        match escape
+            .and_then(|digits| u8::from_str_radix(std::str::from_utf8(digits).ok()?, 8).ok())
+        {
+            Some(byte) => {
+                out.push(byte);
+                index += 4;
+            }
+            None => {
+                out.push(bytes[index]);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The `//server/share` source of a Windows UNC path (`\\server\share\...` or the verbatim
+/// `\\?\UNC\server\share\...` that `canonicalize` returns for UNC paths and mapped network drives).
+#[cfg(any(windows, test))]
+fn windows_unc_share_source(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\UNC\").or_else(|| {
+        path.strip_prefix(r"\\")
+            .filter(|rest| !rest.starts_with(['?', '.']))
+    })?;
+    let mut parts = rest.split('\\');
+    let server = parts.next().filter(|server| !server.is_empty())?;
+    let share = parts.next().filter(|share| !share.is_empty())?;
+    Some(format!("//{server}/{share}"))
+}
+
+/// A binding written before network shares had their own identity recorded the native one: the
+/// mount's `st_dev` on Linux, the server-reported volume serial on Windows. Such a binding keeps
+/// matching while that native identity still holds, so this change never unbinds a library that
+/// probed as available before it. A rebind records the network-share identity.
+fn binds_by_native_identity(
+    canonical: &Path,
+    observed: &ExternalLibraryPhysicalIdentity,
+    binding: &ExternalLibraryBinding,
+) -> bool {
+    observed.volume_id.starts_with(NETWORK_SHARE_VOLUME_PREFIX)
+        && !binding
+            .physical_identity
+            .volume_id
+            .starts_with(NETWORK_SHARE_VOLUME_PREFIX)
+        && native_physical_identity(canonical).as_ref() == Some(&binding.physical_identity)
+}
+
+/// The identity this platform recorded for a network share before network shares had their own.
+/// macOS never recorded one: `diskutil` cannot identify a share, so no such binding exists.
+#[cfg(target_os = "macos")]
+fn native_physical_identity(_path: &Path) -> Option<ExternalLibraryPhysicalIdentity> {
+    None
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn native_physical_identity(path: &Path) -> Option<ExternalLibraryPhysicalIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::metadata(path).ok()?;
+    Some(ExternalLibraryPhysicalIdentity {
+        volume_id: format!("unix-dev:{:016x}", metadata.dev()),
+        directory_id: metadata.ino(),
+    })
+}
+
+#[cfg(windows)]
+fn native_physical_identity(path: &Path) -> Option<ExternalLibraryPhysicalIdentity> {
+    let information = windows_file_information(path).ok()?;
+    Some(ExternalLibraryPhysicalIdentity {
+        volume_id: format!("windows-volume:{:016x}", information.volume_serial_number()),
+        directory_id: information.file_index(),
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+fn native_physical_identity(_path: &Path) -> Option<ExternalLibraryPhysicalIdentity> {
+    None
+}
+
 #[cfg(target_os = "macos")]
 fn physical_identity(path: &Path) -> Result<ExternalLibraryPhysicalIdentity, ExternalLibraryError> {
     use std::os::unix::fs::MetadataExt;
 
     let directory = File::open(path)?;
     let metadata = directory.metadata()?;
+    let volume_id = macos_volume_id(path)?;
     Ok(ExternalLibraryPhysicalIdentity {
-        volume_id: macos_volume_id(path)?,
-        directory_id: metadata.ino(),
+        directory_id: directory_id_for(&volume_id, path, metadata.ino()),
+        volume_id,
     })
 }
 
@@ -1873,8 +2180,8 @@ fn observed_physical_identity(
     let volume_id =
         VOLUME_IDENTITY_MEMO.with(|memo| memo.volume_id(key, test_volume_identity_now, probe))?;
     Ok(ExternalLibraryPhysicalIdentity {
+        directory_id: directory_id_for(&volume_id, path, metadata.ino()),
         volume_id,
-        directory_id: metadata.ino(),
     })
 }
 
@@ -1918,6 +2225,11 @@ fn macos_volume_id(path: &Path) -> Result<String, ExternalLibraryError> {
         return Err(ExternalLibraryError(
             "df returned no exact external-library mount point".to_owned(),
         ));
+    }
+    // `diskutil` knows only disks. A network share (smbfs, afpfs, nfs) names its server in the
+    // mount source instead of a `/dev` node, and that source is its durable identity.
+    if let Some(volume_id) = network_share_volume_id(fields[0]) {
+        return Ok(volume_id);
     }
     let mount_point = fields[5..].join(" ");
     let output = macos_command_output(
@@ -2072,25 +2384,54 @@ fn macos_volume_uuid_from_diskutil(
 fn physical_identity(path: &Path) -> Result<ExternalLibraryPhysicalIdentity, ExternalLibraryError> {
     use std::os::unix::fs::MetadataExt;
     let metadata = std::fs::metadata(path)?;
-    Ok(ExternalLibraryPhysicalIdentity {
-        volume_id: format!("unix-dev:{:016x}", metadata.dev()),
-        directory_id: metadata.ino(),
+    // A CIFS or NFS mount gets a new `st_dev` every time it is mounted, so it is identified by
+    // its server and share instead. An unreadable mount table leaves the native identity.
+    let network_volume_id = std::fs::read_to_string("/proc/self/mountinfo")
+        .ok()
+        .and_then(|mountinfo| linux_network_mount_source(&mountinfo, path))
+        .and_then(|source| network_share_volume_id(&source));
+    Ok(match network_volume_id {
+        Some(volume_id) => ExternalLibraryPhysicalIdentity {
+            directory_id: network_share_directory_id(path),
+            volume_id,
+        },
+        None => ExternalLibraryPhysicalIdentity {
+            volume_id: format!("unix-dev:{:016x}", metadata.dev()),
+            directory_id: metadata.ino(),
+        },
     })
 }
 
 #[cfg(windows)]
-fn physical_identity(path: &Path) -> Result<ExternalLibraryPhysicalIdentity, ExternalLibraryError> {
+fn windows_file_information(
+    path: &Path,
+) -> Result<winapi_util::file::Information, ExternalLibraryError> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     let handle = OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)?;
-    let information = winapi_util::file::information(&handle)
-        .map_err(|error| ExternalLibraryError(error.to_string()))?;
-    Ok(ExternalLibraryPhysicalIdentity {
-        volume_id: format!("windows-volume:{:016x}", information.volume_serial_number()),
-        directory_id: information.file_index(),
+    winapi_util::file::information(&handle).map_err(|error| ExternalLibraryError(error.to_string()))
+}
+
+#[cfg(windows)]
+fn physical_identity(path: &Path) -> Result<ExternalLibraryPhysicalIdentity, ExternalLibraryError> {
+    // A share's volume serial and file index come from the server, which may change them, so a
+    // UNC path (mapped drives canonicalize to one) is identified by its server and share instead.
+    // The handle is still opened so an unreadable directory fails the same way on every volume.
+    let information = windows_file_information(path)?;
+    let network_volume_id = windows_unc_share_source(&path.to_string_lossy())
+        .and_then(|source| network_share_volume_id(&source));
+    Ok(match network_volume_id {
+        Some(volume_id) => ExternalLibraryPhysicalIdentity {
+            directory_id: network_share_directory_id(path),
+            volume_id,
+        },
+        None => ExternalLibraryPhysicalIdentity {
+            volume_id: format!("windows-volume:{:016x}", information.volume_serial_number()),
+            directory_id: information.file_index(),
+        },
     })
 }
 

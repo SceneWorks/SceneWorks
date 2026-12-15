@@ -114,8 +114,8 @@ export function SettingsTab({
                   <div className="settings-row-title">Model library (Hugging Face cache)</div>
                   <div className="settings-row-sub">
                     Downloaded model weights. Choose the Hugging Face cache folder (the one
-                    containing <code>hub</code>) — if you moved your cache to another drive, point
-                    SceneWorks at it here. Needs a restart.
+                    containing <code>hub</code>) — if your cache is on another drive or a network share,
+                    point SceneWorks at it here. Needs a restart.
                   </div>
                   <div className="settings-path">{modelLibraryPath ?? "…"}</div>
                   {modelLibraryFromEnvironment ? (
