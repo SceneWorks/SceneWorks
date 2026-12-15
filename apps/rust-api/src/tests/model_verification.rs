@@ -184,16 +184,22 @@ fn claim_route() -> TestPortableRoute {
     }
 }
 
+/// A worker on this host's route advertises its lane: a Candle worker carries the `candle`
+/// capability, as the shipped Candle worker does, or no Candle route treats it as Candle.
+fn worker_is_candle() -> bool {
+    !matches!(claim_route(), TestPortableRoute::MlxMacos)
+}
+
 async fn claim(app: &axum::Router) -> Value {
+    let mut capabilities = vec!["gpu", "audio_generate"];
+    if worker_is_candle() {
+        capabilities.push("candle");
+    }
     let (status, _) = request(
         app.clone(),
         "POST",
         "/api/v1/workers/register",
-        portable_test_worker_registration(
-            "verify-worker",
-            &["gpu", "audio_generate"],
-            claim_route(),
-        ),
+        portable_test_worker_registration("verify-worker", &capabilities, claim_route()),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -502,6 +508,15 @@ fn register_local_source_worker(state: &crate::AppState) {
         TestPortableRoute::CandleLinux => ("0", "linux"),
         TestPortableRoute::CandleWindows => ("0", "windows"),
     };
+    let mut capabilities = vec![
+        sceneworks_core::contracts::WorkerCapability::Gpu,
+        sceneworks_core::contracts::WorkerCapability::AudioGenerate,
+    ];
+    if worker_is_candle() {
+        capabilities.push(sceneworks_core::contracts::WorkerCapability::Unknown(
+            "candle".into(),
+        ));
+    }
     state
         .jobs_store
         .register_worker_with_portable_sources(
@@ -509,10 +524,7 @@ fn register_local_source_worker(state: &crate::AppState) {
                 worker_id: "local-source-worker".into(),
                 gpu_id: gpu_id.into(),
                 gpu_name: None,
-                capabilities: vec![
-                    sceneworks_core::contracts::WorkerCapability::Gpu,
-                    sceneworks_core::contracts::WorkerCapability::AudioGenerate,
-                ],
+                capabilities,
                 loaded_models: vec![],
                 utilization: None,
             },

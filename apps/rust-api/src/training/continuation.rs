@@ -64,29 +64,37 @@ pub(crate) struct ContinueTrainingRequest {
     additional_steps: u32,
 }
 
-/// Remove the output directory of a continuation whose model files failed to verify in the
-/// background (SW-7527). Continuing copies the source checkpoint into a fresh output directory
-/// before the job exists; a continuation that never runs must not leave that copy behind, as an
-/// admission failure inside the request does not. Every other job is left alone.
+/// Remove the directory the request that created `job` made for it, once its model files failed
+/// to verify in the background (SW-7527): a continuation copies the source checkpoint into a fresh
+/// output directory before the job exists, and a continuation that never runs must not leave that
+/// copy behind, as an admission failure inside the request does not. Only the creating request
+/// records that ownership, so a retry or replay, which reuses an earlier run's directory with its
+/// checkpoints, removes nothing.
 pub(crate) async fn discard_unverified_continuation_output(state: &AppState, job: &JobSnapshot) {
-    let continued_lora = job.job_type == JobType::LoraTrain
-        && job.status == JobStatus::Failed
-        && job.payload.contains_key("continuation");
-    let plan = job.payload.get("plan");
-    let iris = plan
-        .and_then(|plan| plan.pointer("/target/kernel"))
-        .and_then(Value::as_str)
-        .is_some_and(sceneworks_core::training::iris::is_iris_training_kernel);
-    let Some(output_dir) = plan
-        .and_then(|plan| plan.pointer("/output/outputDir"))
-        .and_then(Value::as_str)
-        .filter(|_| continued_lora && !iris)
-    else {
+    if job.status != JobStatus::Failed {
         return;
+    }
+    let owned = store_call(state.clone(), {
+        let job_id = job.id.clone();
+        move |store, _| store.model_verification_owned_output(&job_id)
+    })
+    .await;
+    let output_dir = match owned {
+        Ok(Some(output_dir)) => output_dir,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(
+                event = "continuation_output_cleanup_skipped",
+                job = %job.id,
+                error = %error.detail,
+                "could not read which output a failed verification owns; kept it"
+            );
+            return;
+        }
     };
     let output_dir = match sceneworks_core::training_paths::resolve_training_output_dir_under(
         &state.settings.data_dir,
-        output_dir,
+        &output_dir,
         "Continuation outputDir",
     ) {
         Ok(output_dir) => output_dir,
@@ -392,6 +400,9 @@ pub(crate) async fn continue_training_job(
         },
         scope_guard,
         Some(admitted),
+        // Only this request copied the checkpoint into a fresh directory; a retry of the
+        // continuation reuses it and never owns it.
+        (!is_iris).then(|| output_dir.display().to_string()),
     )
     .await;
     if result.is_err() && !is_iris {

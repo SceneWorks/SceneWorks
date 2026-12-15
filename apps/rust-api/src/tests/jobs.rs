@@ -21981,3 +21981,88 @@ async fn a_replayed_vector_raster_child_recovered_after_a_restart_derives_its_bi
     .await;
     assert!(fresh.is_err(), "{fresh:?}");
 }
+
+/// SW-7527: a vector workflow whose parent verified but whose raster child was canceled while its
+/// own files were still being verified froze the parent's bytes and none of the child's. Its retry
+/// derives a new raster child from the raster route the parent froze, instead of refusing for the
+/// child's missing binding.
+#[tokio::test]
+async fn a_vector_workflow_whose_child_was_canceled_while_verifying_replays() {
+    let (base_url, metadata_server) = vector_workflow_metadata_server().await;
+    let _metadata_env = HfCacheEnvGuard::set(&[("SCENEWORKS_HUGGINGFACE_BASE_URL", &base_url)]);
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let _cache_root = write_vector_workflow_test_manifest(
+        &temp_dir.path().join("config/manifests"),
+        "2222222222222222222222222222222222222222",
+    );
+    let settings = test_settings(&temp_dir);
+    let (app, state) = create_app_with_state(settings.clone()).expect("app creates");
+    *state.test_hooks.huggingface_base_url.lock() = Some(base_url.clone());
+    let (_, project) =
+        crate::tests::support::create_project(app.clone(), &"Unverified child").await;
+    let (status, original) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/vectorize/prompt/jobs",
+        json!({
+            "projectId": project["id"], "prompt": "a paper boat",
+            "rasterModel": "flux_schnell", "vectorModel": "starvector_test"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{original}");
+    let original_id = original["id"].as_str().unwrap().to_owned();
+    let child_id = original["payload"]["workflow"]["childJobId"]
+        .as_str()
+        .expect("child id")
+        .to_owned();
+    let (status, canceled) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{original_id}/cancel"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{canceled}");
+    // The parent's verification finished first; the child was canceled before its own finished,
+    // so it is left exactly as the store leaves such a child: no binding, its next status kept.
+    let connection = rusqlite::Connection::open(&settings.jobs_db_path).unwrap();
+    connection
+        .execute(
+            "UPDATE jobs SET portable_model_binding_json = NULL, \
+             model_verification_next = 'queued' WHERE id = ?1",
+            rusqlite::params![child_id],
+        )
+        .unwrap();
+    drop(connection);
+    assert!(state
+        .jobs_store
+        .model_verification_unfinished(&child_id)
+        .unwrap());
+    assert!(!state
+        .jobs_store
+        .model_verification_unfinished(&original_id)
+        .unwrap());
+
+    let (status, replay) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{original_id}/retry"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{replay}");
+    let replay_child = replay["payload"]["workflow"]["childJobId"]
+        .as_str()
+        .expect("replayed child id");
+    assert_ne!(replay_child, child_id);
+    let child = state.jobs_store.get_job(replay_child).unwrap();
+    assert_eq!(child.status, crate::JobStatus::Queued, "{child:?}");
+    assert!(crate::generation::is_replayed_vector_raster_child(&child));
+    assert!(state
+        .jobs_store
+        .portable_model_binding(replay_child)
+        .unwrap()
+        .is_some());
+    metadata_server.abort();
+}

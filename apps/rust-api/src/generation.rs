@@ -1317,11 +1317,21 @@ async fn vector_replay_source(
         let binding = store.portable_model_binding(&original_id)?.ok_or_else(|| {
             JobsStoreError::InvalidStatus("vector workflow has no frozen source binding".into())
         })?;
-        let child = parent
+        let child_id = parent
             .payload
             .get("workflow")
             .and_then(|workflow| workflow.get("childJobId"))
             .and_then(Value::as_str)
+            .map(str::to_owned);
+        // A raster child canceled or failed while its own files were still being verified
+        // (SW-7527) froze no bytes, even when its parent did: the replay derives its raster child
+        // from the route the parent froze, as for an original that never linked its child.
+        let child_id = match child_id {
+            Some(child_id) if store.model_verification_unfinished(&child_id)? => None,
+            child_id => child_id,
+        };
+        let child = child_id
+            .as_deref()
             .map(|child_id| {
                 let job = store.get_job(child_id)?;
                 sceneworks_core::request_validation::reject_retired_image_job(

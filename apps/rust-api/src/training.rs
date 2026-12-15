@@ -2757,7 +2757,7 @@ pub(crate) async fn create_training_job(
     let validated = validate_training_submission(&payload)?;
     let prepared =
         prepare_training_submission(state.clone(), project_id, payload, validated).await?;
-    enqueue_training_submission(state, prepared, Some(dataset_guard), None).await
+    enqueue_training_submission(state, prepared, Some(dataset_guard), None, None).await
 }
 struct ValidatedTrainingSubmission {
     target: TrainingTarget,
@@ -3514,11 +3514,14 @@ async fn prepare_training_submission(
 
 /// `admitted` carries a binding the caller already admitted for this exact payload (a training
 /// continuation admits before it copies any state); otherwise the binding is admitted here.
+/// `owned_output` is a directory the caller made for this job (a continuation's copied
+/// checkpoint), removed if the job's model files then fail to verify in the background.
 async fn enqueue_training_submission(
     state: AppState,
     prepared: PreparedTrainingSubmission,
     dataset_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
     admitted: Option<crate::model_verification::AdmittedBinding>,
+    owned_output: Option<String>,
 ) -> Result<(StatusCode, Json<JobSnapshot>), ApiError> {
     let PreparedTrainingSubmission {
         job_id,
@@ -3547,7 +3550,7 @@ async fn enqueue_training_submission(
     let portable_binding = admitted.binding().cloned();
     let job = store_call(state.clone(), move |store, _timeout| {
         let _dataset_guard = dataset_guard;
-        store.create_job_with_id_and_portable_binding(
+        store.create_job_with_id_owning_output(
             job_id,
             CreateJob {
                 job_type: training_job_type,
@@ -3562,6 +3565,7 @@ async fn enqueue_training_submission(
                 memory_warning,
             },
             portable_binding.as_ref(),
+            owned_output.as_deref(),
         )
     })
     .await?;

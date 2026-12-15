@@ -1425,6 +1425,15 @@ impl JobsStore {
         // to once they verify. Null on every other job, and cleared when the verified binding is
         // written, so a non-null value on a finished job means it never got its binding.
         ensure_column(&transaction, "jobs", "model_verification_next", "text")?;
+        // SW-7527: a directory the request that created a still-verifying job made for it (a
+        // training continuation's copied checkpoint), removed if the verification fails. Only the
+        // creating request sets it, so a retry or replay never owns an earlier run's directory.
+        ensure_column(
+            &transaction,
+            "jobs",
+            "model_verification_owned_output",
+            "text",
+        )?;
         // Durable per-row ordering for SSE reconciliation. updated_at is
         // intentionally second-granularity, so it cannot distinguish two
         // commits in the same second. The trigger advances revision for every
@@ -2427,13 +2436,49 @@ impl JobsStore {
         request: CreateJob,
         portable_binding: Option<&Value>,
     ) -> JobsStoreResult<JobSnapshot> {
+        self.create_job_with_id_owning_output(id, request, portable_binding, None)
+    }
+
+    /// [`Self::create_job_with_id_and_portable_binding`] for a request that made `owned_output`
+    /// for the job. When the job is created still verifying its model files (SW-7527), the
+    /// directory is recorded with it in the same transaction, so a failed verification removes
+    /// exactly that directory ([`Self::model_verification_owned_output`]).
+    pub fn create_job_with_id_owning_output(
+        &self,
+        id: String,
+        request: CreateJob,
+        portable_binding: Option<&Value>,
+        owned_output: Option<&str>,
+    ) -> JobsStoreResult<JobSnapshot> {
         let mut guard = self.lock.lock();
         let connection = self.write_connection(&mut guard)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let job = self.create_job_on_connection(&transaction, request, Some(id), None, false)?;
         Self::write_portable_binding(&transaction, &job.id, portable_binding)?;
+        if let Some(owned_output) =
+            owned_output.filter(|_| job.status == JobStatus::PendingVerification)
+        {
+            transaction.execute(
+                "update jobs set model_verification_owned_output = ?1 where id = ?2",
+                params![owned_output, job.id],
+            )?;
+        }
         transaction.commit()?;
         Ok(job)
+    }
+
+    /// The directory the request that created `job_id` made for it while its model files were
+    /// still being verified, if any (SW-7527). Cleared once the files verify.
+    pub fn model_verification_owned_output(&self, job_id: &str) -> JobsStoreResult<Option<String>> {
+        let connection = self.open_connection()?;
+        connection
+            .query_row(
+                "select model_verification_owned_output from jobs where id = ?1",
+                params![job_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .ok_or_else(|| JobsStoreError::NotFound(job_id.to_owned()))
     }
 
     /// [`Self::create_job_with_id_and_portable_binding`] for a job whose model files are still
@@ -2781,7 +2826,8 @@ impl JobsStore {
             "update jobs
                 set status = ?4, stage = ?4, progress = 0, message = ?5,
                     portable_model_binding_json = coalesce(?1, portable_model_binding_json),
-                    model_verification_next = null, updated_at = ?2
+                    model_verification_next = null, model_verification_owned_output = null,
+                    updated_at = ?2
               where id = ?3 and status = 'pending_verification'",
             params![encoded, utc_now(), job_id, next.as_str(), message],
         )?;
