@@ -49,6 +49,7 @@ mod claim_projection_tests;
 mod claim_scan_index_tests;
 mod connection_pool_tests;
 mod derive_job_title_truncate_tests;
+mod generator_affinity_tests;
 mod llm_affinity_tests;
 mod minimax_h3_import_routing_tests;
 mod mlx_routing_tests;
