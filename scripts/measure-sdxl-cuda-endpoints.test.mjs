@@ -499,10 +499,10 @@ test("admitted replay rejects malformed or incomplete selected physical GPU tele
   }
 });
 
-test("admitted replay workflow uses GPU1 only as bootstrap before selecting GPU0 or GPU1", async () => {
+test("admitted replay workflow uses GPU0 as bootstrap before selecting GPU0 or GPU1", async () => {
   const source = await readFile(new URL("../.github/workflows/memory-catalog-campaign.yml", import.meta.url), "utf8");
   assert.match(source, /- sdxl-cuda-admitted-replay/);
-  assert.match(source, /CUDA_VISIBLE_DEVICES: "1"/); assert.match(source, /SCENEWORKS_GPU_ID: "1"/);
+  assert.match(source, /CUDA_VISIBLE_DEVICES: "0"/); assert.match(source, /SCENEWORKS_GPU_ID: "0"/);
   assert.match(source, /cargo test --release --locked -p sceneworks-core --lib sdxl_endpoint_/);
   assert.match(source, /cargo test --release --locked -p sceneworks-worker --features backend-candle --lib candle_memory_strategy::tests::sdxl_/);
   // CI_IMPACT: one source assertion keeps the pure production-assembly regression ahead of the render.
