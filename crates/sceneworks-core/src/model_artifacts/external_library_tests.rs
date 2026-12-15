@@ -64,6 +64,167 @@ fn macos_volume_uuid_parser_is_exact_and_fail_closed() {
     assert!(unavailable.to_string().contains("diskutil is unavailable"));
 }
 
+/// SW-7526: a network share is identified by server and share. Every way the same share is
+/// commonly mounted agrees, and nothing that is not a share gets a network identity.
+#[test]
+fn network_share_volume_id_names_server_and_share() {
+    let tower = Some("network-share:tower/models".to_owned());
+    for source in [
+        "//GUEST@Tower._smb._tcp.local/Models",
+        "//GUEST:@Tower._smb._tcp.local/Models",
+        "//michael@tower.local/models",
+        "//TOWER/Models/",
+    ] {
+        assert_eq!(network_share_volume_id(source), tower, "{source}");
+    }
+    assert_eq!(
+        network_share_volume_id("//tower/Models/huggingface"),
+        Some("network-share:tower/models/huggingface".to_owned())
+    );
+    assert_eq!(
+        network_share_volume_id("//192.168.4.20/Models"),
+        Some("network-share:192.168.4.20/models".to_owned())
+    );
+    // An NFS export path is case-sensitive and kept as given.
+    assert_eq!(
+        network_share_volume_id("Tower.local:/mnt/user/Models/"),
+        Some("network-share:tower/mnt/user/Models".to_owned())
+    );
+    assert_ne!(
+        network_share_volume_id("//tower/Models"),
+        network_share_volume_id("//tower/Backups")
+    );
+    assert_ne!(
+        network_share_volume_id("//tower/Models"),
+        network_share_volume_id("//nas2/Models")
+    );
+    for not_a_share in [
+        "/dev/disk3s5",
+        "/dev/sda1",
+        "map",
+        "devfs",
+        "//tower",
+        "//tower/",
+        "///Models",
+        "tower:/",
+        ":/export",
+        "",
+    ] {
+        assert_eq!(
+            network_share_volume_id(not_a_share),
+            None,
+            "{not_a_share:?}"
+        );
+    }
+}
+
+#[test]
+fn network_share_directory_id_is_a_stable_function_of_the_path() {
+    let hub = Path::new("/Volumes/Models/huggingface/hub");
+    assert_eq!(
+        network_share_directory_id(hub),
+        network_share_directory_id(hub)
+    );
+    assert_ne!(
+        network_share_directory_id(hub),
+        network_share_directory_id(Path::new("/Volumes/Models/other/hub"))
+    );
+}
+
+#[test]
+fn linux_mountinfo_finds_the_network_mount_holding_the_path() {
+    let mountinfo = "\
+22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw
+40 22 0:50 / /mnt/nas rw,relatime shared:30 - cifs //tower/Models rw,vers=3.1.1
+41 22 0:51 / /mnt/nas2 rw,relatime shared:31 - nfs4 tower:/mnt/user/Backups rw
+42 40 8:17 / /mnt/nas/local rw,relatime shared:32 - ext4 /dev/sdb1 rw
+43 22 0:52 / /mnt/my\\040share rw,relatime shared:33 - smb3 //tower/My\\040Share rw
+";
+    let source = |path: &str| linux_network_mount_source(mountinfo, Path::new(path));
+    assert_eq!(
+        source("/mnt/nas/huggingface/hub").as_deref(),
+        Some("//tower/Models")
+    );
+    // Component-wise: `/mnt/nas2` is its own mount, not a child of `/mnt/nas`.
+    assert_eq!(
+        source("/mnt/nas2/hub").as_deref(),
+        Some("tower:/mnt/user/Backups")
+    );
+    // The deepest mount wins: a local disk mounted inside the share is local.
+    assert_eq!(source("/mnt/nas/local/hub"), None);
+    assert_eq!(source("/home/user/.cache/huggingface/hub"), None);
+    assert_eq!(
+        source("/mnt/my share/hub").as_deref(),
+        Some("//tower/My Share")
+    );
+    // A later mount on the same point hides the earlier one.
+    let remounted = format!("{mountinfo}44 22 0:53 / /mnt/nas rw - ext4 /dev/sdc1 rw\n");
+    assert_eq!(
+        linux_network_mount_source(&remounted, Path::new("/mnt/nas/hub")),
+        None
+    );
+}
+
+#[test]
+fn windows_unc_paths_name_their_server_and_share() {
+    assert_eq!(
+        windows_unc_share_source(r"\\?\UNC\Tower\Models\huggingface\hub").as_deref(),
+        Some("//Tower/Models")
+    );
+    assert_eq!(
+        windows_unc_share_source(r"\\tower\Models").as_deref(),
+        Some("//tower/Models")
+    );
+    for local in [
+        r"\\?\C:\models\hub",
+        r"C:\models\hub",
+        r"\\.\pipe\x",
+        r"\\?\UNC\tower",
+    ] {
+        assert_eq!(windows_unc_share_source(local), None, "{local}");
+    }
+}
+
+/// A binding recorded with the native identity of a share, before shares had their own, keeps
+/// probing as available while that native identity holds; any other identity still fails closed.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn a_pre_network_identity_binding_still_matches_its_native_identity() {
+    let temp = TempDir::new().unwrap();
+    let canonical = std::fs::canonicalize(temp.path()).unwrap();
+    let native = native_physical_identity(&canonical).unwrap();
+    let observed = ExternalLibraryPhysicalIdentity {
+        volume_id: "network-share:tower/models".to_owned(),
+        directory_id: network_share_directory_id(&canonical),
+    };
+    let binding = |physical_identity| ExternalLibraryBinding {
+        schema_version: EXTERNAL_LIBRARY_CONTRACT_VERSION,
+        configured_path: canonical.clone(),
+        canonical_path: canonical.clone(),
+        physical_identity,
+        bound_at: 0,
+    };
+    assert!(binds_by_native_identity(
+        &canonical,
+        &observed,
+        &binding(native.clone())
+    ));
+    let mut other_disk = native;
+    other_disk.volume_id = "unix-dev:00000000000000ff".to_owned();
+    assert!(!binds_by_native_identity(
+        &canonical,
+        &observed,
+        &binding(other_disk)
+    ));
+    // A local observation never takes the fallback.
+    let local = native_physical_identity(&canonical).unwrap();
+    assert!(!binds_by_native_identity(
+        &canonical,
+        &local,
+        &binding(local.clone())
+    ));
+}
+
 fn requirement(repo: &str, file: &str) -> ExternalArtifactRequirement {
     ExternalArtifactRequirement {
         repository: repo.to_owned(),

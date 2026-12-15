@@ -368,7 +368,7 @@ fn rejection_to_api_error(rejection: LibraryRelocationRejection) -> ApiError {
         }
         LibraryRelocationRejection::IdentityUnavailable { .. } => {
             "That volume's identity could not be read, so SceneWorks cannot bind it. Choose a \
-             library on a mounted local or external disk."
+             library on a mounted local disk, external disk or network share."
                 .to_owned()
         }
         LibraryRelocationRejection::ReplacementPlanChanged { .. } => {

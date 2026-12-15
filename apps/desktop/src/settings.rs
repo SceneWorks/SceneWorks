@@ -2,7 +2,7 @@
 //! keychain), detected GPU info, and a worker restart. Commands are invoked from
 //! the React settings screen when running inside the Tauri shell.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
@@ -305,6 +305,23 @@ fn storage_override_input_for(
     storage_override_path(trimmed, linux_absolute)
         .map(|_| Some(trimmed.to_owned()))
         .ok_or_else(|| format!("{name} must be an absolute path on Linux"))
+}
+
+/// The `HF_HOME` for a folder picked as the model cache. The app reads models from `<HF_HOME>/hub`,
+/// so picking the `hub` folder itself means its parent; storing it as given would read `hub/hub`.
+/// Settings → Model library already maps a `hub` pick this way (`resolve_fresh_cache_home`).
+fn hf_home_from_picked_folder(picked: &str) -> String {
+    let path = Path::new(picked);
+    let is_hub = path
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("hub"));
+    match path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        Some(parent) if is_hub => parent.to_string_lossy().into_owned(),
+        _ => picked.to_owned(),
+    }
 }
 
 fn storage_override_input(name: &str, value: &str) -> Result<Option<String>, String> {
@@ -1216,7 +1233,8 @@ fn save_storage_setup_blocking(
     hf_home: String,
 ) -> Result<AppSettings, String> {
     let data_dir = storage_override_input("SceneWorks data directory", &data_dir)?;
-    let hf_home = storage_override_input("Hugging Face cache directory", &hf_home)?;
+    let hf_home = storage_override_input("Hugging Face cache directory", &hf_home)?
+        .map(|hf_home| hf_home_from_picked_folder(&hf_home));
     let body = format!("Workspace directory: {:?}\nModel cache home: {:?}\n\nThis changes where SceneWorks reads and writes files. Continue only if you started this change in SceneWorks.",
         data_dir.clone().unwrap_or_else(|| default_data_dir().to_string_lossy().into_owned()),
         hf_home.clone().unwrap_or_else(|| shared_huggingface_home().to_string_lossy().into_owned()));
@@ -2189,6 +2207,30 @@ mod tests {
         let hf_error = storage_override_input_for("HF cache", "./huggingface", true)
             .expect_err("relative Linux HF cache must be rejected");
         assert!(hf_error.contains("absolute path on Linux"));
+    }
+
+    /// SW-7526: the first-run step stores the folder that CONTAINS `hub` as `HF_HOME`. A pick of
+    /// the `hub` folder itself means its parent; anything else is stored as given.
+    #[test]
+    fn first_run_hf_home_maps_a_hub_pick_to_its_parent() {
+        assert_eq!(
+            hf_home_from_picked_folder("/Volumes/Models/huggingface/hub"),
+            "/Volumes/Models/huggingface"
+        );
+        assert_eq!(
+            hf_home_from_picked_folder("/Volumes/Models/huggingface/HUB/"),
+            "/Volumes/Models/huggingface"
+        );
+        assert_eq!(
+            hf_home_from_picked_folder("/Volumes/Models/huggingface"),
+            "/Volumes/Models/huggingface"
+        );
+        assert_eq!(
+            hf_home_from_picked_folder("/Volumes/hubble"),
+            "/Volumes/hubble"
+        );
+        // A bare `hub` has no parent to name, so it is kept rather than emptied.
+        assert_eq!(hf_home_from_picked_folder("hub"), "hub");
     }
 
     /// sc-19709: relocating the model library writes the SAME `hf_home` override the first-run
