@@ -2009,15 +2009,23 @@ fn directory_id_for(volume_id: &str, path: &Path, native_id: u64) -> u64 {
 /// mountinfo lists mounts in the order they were made, and a mount hides everything mounted earlier
 /// under its mount point, so the mount that holds `path` is the LAST line whose mount point contains
 /// it, not the deepest one.
+///
+/// A bind mount of a folder inside the share keeps the share as its source and names the folder in
+/// the root field, so the root is appended: two folders of one share bind-mounted in turn at the
+/// same place are two libraries.
 #[cfg(any(all(unix, not(target_os = "macos")), test))]
 fn linux_network_mount_source(mountinfo: &str, path: &Path) -> Option<String> {
     const NETWORK_FILESYSTEMS: [&str; 4] = ["cifs", "smb3", "nfs", "nfs4"];
-    let mut holder: Option<(String, String)> = None;
+    let mut holder: Option<(String, String, String)> = None;
     for line in mountinfo.lines() {
         let Some((mount_fields, filesystem_fields)) = line.split_once(" - ") else {
             continue;
         };
-        let Some(mount_point) = mount_fields.split(' ').nth(4).map(unescape_mountinfo) else {
+        let mut mount_fields = mount_fields.split(' ').skip(3);
+        let (Some(root), Some(mount_point)) = (
+            mount_fields.next().map(unescape_mountinfo),
+            mount_fields.next().map(unescape_mountinfo),
+        ) else {
             continue;
         };
         let mut filesystem_fields = filesystem_fields.split(' ');
@@ -2026,12 +2034,15 @@ fn linux_network_mount_source(mountinfo: &str, path: &Path) -> Option<String> {
             continue;
         };
         if path.starts_with(Path::new(&mount_point)) {
-            holder = Some((filesystem.to_owned(), unescape_mountinfo(source)));
+            holder = Some((filesystem.to_owned(), unescape_mountinfo(source), root));
         }
     }
     holder
-        .filter(|(filesystem, _)| NETWORK_FILESYSTEMS.contains(&filesystem.as_str()))
-        .map(|(_, source)| source)
+        .filter(|(filesystem, _, _)| NETWORK_FILESYSTEMS.contains(&filesystem.as_str()))
+        .map(|(_, source, root)| match root.trim_matches('/') {
+            "" => source,
+            root => format!("{}/{root}", source.trim_end_matches('/')),
+        })
 }
 
 /// mountinfo writes space, tab, newline and backslash as three-digit octal escapes.

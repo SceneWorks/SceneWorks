@@ -264,6 +264,28 @@ fn linux_mountinfo_finds_the_network_mount_holding_the_path() {
         linux_network_mount_source(&remounted, Path::new("/mnt/nas/hub")),
         None
     );
+    // A bind mount of a folder inside the share names that folder in the root field. Two such
+    // folders bind-mounted in turn at one place are different libraries.
+    let bound = |root: &str| {
+        let mountinfo = format!(
+            "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n50 22 0:60 {root} /srv/library rw - cifs //tower/Models rw\n"
+        );
+        linux_network_mount_source(&mountinfo, Path::new("/srv/library/hub"))
+    };
+    assert_eq!(
+        bound("/library-a").as_deref(),
+        Some("//tower/Models/library-a")
+    );
+    assert_eq!(bound("/").as_deref(), Some("//tower/Models"));
+    assert_ne!(
+        bound("/library-a").and_then(|source| network_share_volume_id(&source)),
+        bound("/library-b").and_then(|source| network_share_volume_id(&source))
+    );
+    let nfs_bound = "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n51 22 0:61 /sub /srv/nfs rw - nfs4 tower:/export rw\n";
+    assert_eq!(
+        linux_network_mount_source(nfs_bound, Path::new("/srv/nfs/hub")).as_deref(),
+        Some("tower:/export/sub")
+    );
     // A later mount on a PARENT hides a deeper share mounted earlier.
     let shadowed = "\
 22 1 8:1 / / rw - ext4 /dev/sda1 rw
