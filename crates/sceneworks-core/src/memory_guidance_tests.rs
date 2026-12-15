@@ -316,6 +316,64 @@ fn resolution_thresholds_cover_only_declared_buckets_above_the_baseline() {
         .is_none());
 }
 
+/// Krea 2 on Candle carries a two-size resident pair (resident @768²/1024², `resident_large` @2048²),
+/// so its served high-resolution thresholds ARE the anchor estimator: each tier's resident anchor
+/// grown by the measured slope ([`ResidentGrowth::price`]), quoted at the host size that satisfies
+/// the Candle fit criterion — the law the worker prices the same resident request with. A bucket
+/// past the larger measured size has no anchor basis and no threshold (offered; the worker's fit
+/// gate decides), and the lane without a pair (MLX) keeps the shared single-pass law.
+///
+/// [`ResidentGrowth::price`]: crate::memory_anchor::ResidentGrowth::price
+#[test]
+fn shipped_krea_resolution_thresholds_are_the_anchor_estimator() {
+    use crate::memory_anchor::{packaged_memory_anchors, AnchorBackend, ModelQuantKey};
+    let store = packaged_memory_anchors().expect("packaged anchors");
+    for model_id in ["krea_2_turbo", "krea_2_raw"] {
+        let served = guidance(&shipped(model_id, "windows"));
+        let growth = store
+            .resident_growth(model_id, AnchorBackend::Candle)
+            .expect("Krea carries a resident_large pair");
+        let anchor_host = |tier: &str, side: u32| {
+            let base = store
+                .anchors_for_model_quant(&ModelQuantKey::image(
+                    model_id,
+                    AnchorBackend::Candle,
+                    tier,
+                ))
+                .resident
+                .unwrap();
+            let peak = growth.price(base, side, side, 1, None, false)?.peak_bytes() as f64;
+            host_gb_for_peak_gb(peak / BYTES_PER_GIB, Lane::Candle)
+        };
+        let mut lightest = f64::INFINITY;
+        for quant in ["q4", "q8", "bf16"] {
+            let row = &tier(&served, "candle", quant)["resolutionMinHostGb"];
+            let at_2048 = anchor_host(quant, 2048).expect("inside the measured pair");
+            assert_eq!(
+                row["2048x2048"],
+                json!(at_2048),
+                "{model_id}/{quant} @2048²"
+            );
+            lightest = lightest.min(at_2048);
+            // 4096² lies past the 2048² resident_large render: the store cannot price it.
+            assert_eq!(anchor_host(quant, 4096), None, "{model_id}/{quant} @4096²");
+            assert!(row.get("4096x4096").is_none(), "{model_id}/{quant} @4096²");
+            assert!(row.get("3072x3072").is_none(), "{model_id}/{quant} @3072²");
+        }
+        let lane = &served["candle"]["resolutionMinHostGb"];
+        assert_eq!(lane["2048x2048"], json!(lightest), "{model_id} lane @2048²");
+        assert!(lane.get("4096x4096").is_none(), "{model_id} lane @4096²");
+        // The MLX lane has no pair: the shared law still prices (and so still hides) 4096².
+        let mac = guidance(&shipped(model_id, "macos"));
+        assert!(
+            mac["mlx"]["resolutionMinHostGb"]["4096x4096"]
+                .as_f64()
+                .is_some_and(|gb| gb > 200.0),
+            "{model_id} MLX @4096²"
+        );
+    }
+}
+
 #[test]
 fn the_packaged_sdxl_endpoint_prices_its_own_coordinate_only() {
     let pair =

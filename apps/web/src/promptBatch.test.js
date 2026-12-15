@@ -442,9 +442,9 @@ describe("parsePromptResolution", () => {
     const resolutions = model.limits.resolutions;
     for (const ordered of [resolutions, [...resolutions].reverse()]) {
       expect(parsePromptResolution("[3:4] portrait", ordered).resolution)
-        .toEqual({ width: 1408, height: 2048 });
+        .toEqual({ width: 2816, height: 4096 });
       expect(parsePromptResolution("[4:3] landscape", ordered).resolution)
-        .toEqual({ width: 2048, height: 1408 });
+        .toEqual({ width: 4096, height: 2816 });
     }
   });
 
@@ -455,18 +455,19 @@ describe("parsePromptResolution", () => {
     const shipped = (id) => (Array.isArray(manifest) ? manifest : manifest.models).find((entry) => entry.id === id);
     const envelopeOf = (model) => resolutionEnvelope(model, model.limits.resolutions);
 
-    it("gives Krea 2 every shape at its 4 MP ceiling", () => {
+    it("gives Krea 2 every shape at its 16 MP ceiling, inside its 4096 sides", () => {
       const krea = shipped("krea_2_turbo");
       const envelope = envelopeOf(krea);
       const at = (ratio) => parsePromptResolution(`[${ratio}] scene`, krea.limits.resolutions, envelope).resolution;
-      expect(at("21:9")).toEqual({ width: 3120, height: 1344 });
-      expect(at("16:9")).toEqual({ width: 2720, height: 1536 });
-      expect(at("3:4")).toEqual({ width: 1776, height: 2352 });
-      expect(at("1:1")).toEqual({ width: 2048, height: 2048 });
+      // Wide shapes stop at the 4096 side before reaching 16 MP.
+      expect(at("21:9")).toEqual({ width: 4096, height: 1760 });
+      expect(at("16:9")).toEqual({ width: 4096, height: 2304 });
+      expect(at("3:4")).toEqual({ width: 3072, height: 4096 });
+      expect(at("1:1")).toEqual({ width: 4096, height: 4096 });
       // Any ratio, not only the picker's menu: 5:4 lands on its own shape too.
       const fiveFour = at("5:4");
       expect(fiveFour.width / fiveFour.height).toBeCloseTo(1.25, 2);
-      expect(fiveFour.width * fiveFour.height).toBeLessThanOrEqual(2048 * 2048);
+      expect(fiveFour.width * fiveFour.height).toBeLessThanOrEqual(4096 * 4096);
     });
 
     it("gives MiniMax-H3-Image its 24 MP ceiling, never the old 16 MP preset", () => {

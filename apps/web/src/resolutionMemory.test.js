@@ -31,9 +31,17 @@ describe("resolutionFitsMemory", () => {
   it("hides 2048² on a host below the served threshold, per lane", () => {
     expect(resolutionFitsMemory(krea(), "2048x2048", 48, { backend: "mlx" })).toBe(false);
     expect(resolutionFitsMemory(krea(), "2048x2048", 128, { backend: "mlx" })).toBe(true);
-    expect(resolutionFitsMemory(krea(), "2048x2048", 48, { backend: "candle" })).toBe(false);
-    expect(resolutionFitsMemory(krea(), "2048x2048", 80, { backend: "candle" })).toBe(true);
+    expect(resolutionFitsMemory(krea(), "2048x2048", 16, { backend: "candle" })).toBe(false);
+    expect(resolutionFitsMemory(krea(), "2048x2048", 48, { backend: "candle" })).toBe(true);
     expect(resolutionFitsMemory(krea(), "2048x2048", 64, { backend: "mlx" })).toBe(false);
+  });
+
+  it("offers a bucket the API leaves unpriced (past the measured resident pair)", () => {
+    // Krea's Candle anchors price up to their 2048² resident_large render; 4096² carries no
+    // threshold, so it is offered and the worker's fit gate decides. MLX still prices it.
+    expect(krea().memoryGuidance.candle.resolutionMinHostGb["4096x4096"]).toBeUndefined();
+    expect(resolutionFitsMemory(krea(), "4096x4096", 16, { backend: "candle" })).toBe(true);
+    expect(resolutionFitsMemory(krea(), "4096x4096", 128, { backend: "mlx" })).toBe(false);
   });
 
   it("admits exactly at the served threshold", () => {
@@ -76,7 +84,7 @@ describe("fitsResolutionOptions", () => {
     expect(filtered).not.toContain("2048x2048");
     expect(filtered).toContain("1536x1536");
     expect(filtered).toEqual(KREA_RES.filter((res) => filtered.includes(res)));
-    expect(fitsResolutionOptions(krea(), KREA_RES, 256, { backend: "mlx" })).toEqual(KREA_RES);
+    expect(fitsResolutionOptions(krea(), KREA_RES, 512, { backend: "mlx" })).toEqual(KREA_RES);
     expect(fitsResolutionOptions(krea(), KREA_RES, null, { backend: "mlx" })).toEqual(KREA_RES);
     expect(fitsResolutionOptions(krea(), undefined, 48, { backend: "mlx" })).toEqual([]);
   });
