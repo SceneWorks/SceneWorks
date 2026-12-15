@@ -2,7 +2,8 @@ use super::*;
 use sceneworks_core::training::{CaptionMode, TrainingModality};
 mod continuation;
 pub(crate) use continuation::{
-    continue_training_job, list_saved_training_runs, remove_saved_training_run,
+    continue_training_job, discard_unverified_continuation_output, list_saved_training_runs,
+    remove_saved_training_run,
 };
 
 /// The training job's portable model binding: verified within the request, or still verifying in

@@ -136,7 +136,9 @@ impl VerificationProgress {
 
 /// A load-progress context that hands every verification observation to `observe`. Install it on
 /// each thread that verifies files for one job ([`Self::install`]); every installation shares the
-/// same totals.
+/// same totals. The reported fraction never decreases: a later batch of files joins the totals
+/// after an earlier batch finished, and a file verified outside a batch reports its own bytes, so
+/// the raw ratio can drop between two observations of one verification.
 #[derive(Clone)]
 pub struct VerificationProgressSink {
     context: LoadActivityContext,
@@ -144,11 +146,17 @@ pub struct VerificationProgressSink {
 
 impl VerificationProgressSink {
     pub fn new(observe: impl Fn(VerificationProgress) + Send + Sync + 'static) -> Self {
+        let reported = std::sync::Mutex::new(0.0_f64);
         let installed = LoadActivityObserver::new(move |activity| {
-            if let Some(progress) = activity
+            if let Some(mut progress) = activity
                 .as_ref()
                 .and_then(VerificationProgress::from_activity)
             {
+                let mut reported = reported
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                *reported = reported.max(progress.fraction);
+                progress.fraction = *reported;
                 observe(progress);
             }
         });
@@ -196,6 +204,38 @@ mod tests {
             "Verifying model files — 3.5 / 4.0 GB (model-2.safetensors)"
         );
         assert!((last.fraction - 0.875).abs() < 1e-9, "{last:?}");
+    }
+
+    /// A second batch of files joins the totals after the first finished, and a file verified
+    /// outside any batch reports its own bytes: neither moves the reported fraction back.
+    #[test]
+    fn the_reported_fraction_never_decreases() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = VerificationProgressSink::new({
+            let seen = seen.clone();
+            move |progress: VerificationProgress| seen.lock().unwrap().push(progress.fraction)
+        });
+        let _installed = sink.install();
+        let transformer = PathBuf::from("/models/a/transformer.safetensors");
+        let encoder = PathBuf::from("/models/a/text_encoder.safetensors");
+        let loose = PathBuf::from("/models/b/vae.safetensors");
+        with_verification_progress(&[(transformer.clone(), 1_000)], |progress| {
+            note_verified_without_reading(progress, &transformer, 1_000);
+        });
+        with_verification_progress(&[(encoder.clone(), 3_000)], |progress| {
+            let reading = progress.file(LoadActivityPhase::Verifying, &encoder, Some(3_000));
+            reading.update(1_500);
+        });
+        let context = LoadActivityContext::capture();
+        let reading = context.file(LoadActivityPhase::Verifying, &loose, Some(4_000));
+        reading.update(1_000);
+        let seen = seen.lock().unwrap().clone();
+        assert!(seen.contains(&1.0), "the first batch finished: {seen:?}");
+        assert!(
+            seen.windows(2).all(|pair| pair[1] >= pair[0]),
+            "the fraction went back: {seen:?}"
+        );
+        assert!(seen.len() >= 3, "every observation is reported: {seen:?}");
     }
 
     #[test]

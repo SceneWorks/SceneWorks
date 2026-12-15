@@ -64,6 +64,54 @@ pub(crate) struct ContinueTrainingRequest {
     additional_steps: u32,
 }
 
+/// Remove the output directory of a continuation whose model files failed to verify in the
+/// background (SW-7527). Continuing copies the source checkpoint into a fresh output directory
+/// before the job exists; a continuation that never runs must not leave that copy behind, as an
+/// admission failure inside the request does not. Every other job is left alone.
+pub(crate) async fn discard_unverified_continuation_output(state: &AppState, job: &JobSnapshot) {
+    let continued_lora = job.job_type == JobType::LoraTrain
+        && job.status == JobStatus::Failed
+        && job.payload.contains_key("continuation");
+    let plan = job.payload.get("plan");
+    let iris = plan
+        .and_then(|plan| plan.pointer("/target/kernel"))
+        .and_then(Value::as_str)
+        .is_some_and(sceneworks_core::training::iris::is_iris_training_kernel);
+    let Some(output_dir) = plan
+        .and_then(|plan| plan.pointer("/output/outputDir"))
+        .and_then(Value::as_str)
+        .filter(|_| continued_lora && !iris)
+    else {
+        return;
+    };
+    let output_dir = match sceneworks_core::training_paths::resolve_training_output_dir_under(
+        &state.settings.data_dir,
+        output_dir,
+        "Continuation outputDir",
+    ) {
+        Ok(output_dir) => output_dir,
+        Err(error) => {
+            tracing::warn!(
+                event = "continuation_output_cleanup_skipped",
+                job = %job.id,
+                %error,
+                "kept the output of a continuation whose model files did not verify"
+            );
+            return;
+        }
+    };
+    if let Err(error) = tokio::fs::remove_dir_all(&output_dir).await {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(
+                event = "continuation_output_cleanup_failed",
+                job = %job.id,
+                %error,
+                "could not remove the output of a continuation whose model files did not verify"
+            );
+        }
+    }
+}
+
 /// A continuation is an independent job and adapter. All inputs come from the
 /// immutable completed plan; the caller can change only the additional step count.
 pub(crate) async fn continue_training_job(
@@ -165,25 +213,18 @@ pub(crate) async fn continue_training_job(
     }
     let source_output = plan.output.output_dir.clone();
     let output_in_use = store_call(state.clone(), move |store, _| {
-        for status in [
-            JobStatus::Queued,
-            JobStatus::Preparing,
-            JobStatus::Downloading,
-            JobStatus::LoadingModel,
-            JobStatus::Running,
-            JobStatus::Saving,
-        ] {
-            if store
-                .list_jobs(None, Some(status.as_str()), 500)?
-                .iter()
-                .any(|job| {
-                    job.payload
-                        .get("plan")
-                        .and_then(|plan| plan.pointer("/output/outputDir"))
-                        .and_then(Value::as_str)
-                        == Some(source_output.as_str())
-                })
-            {
+        // Every unfinished status, including a run still verifying its model files (SW-7527).
+        for status in JobStatus::pending_statuses()
+            .into_iter()
+            .chain(JobStatus::active_statuses())
+        {
+            if store.list_jobs(None, Some(status), 500)?.iter().any(|job| {
+                job.payload
+                    .get("plan")
+                    .and_then(|plan| plan.pointer("/output/outputDir"))
+                    .and_then(Value::as_str)
+                    == Some(source_output.as_str())
+            }) {
                 return Ok(true);
             }
         }

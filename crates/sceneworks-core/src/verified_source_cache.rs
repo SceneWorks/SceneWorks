@@ -132,6 +132,48 @@ pub mod shared_hash_waits {
     }
 }
 
+/// Hold every hash of a file at the start of its read until the guard drops, so a test can start
+/// a second check while the first is still reading, whatever layer starts the checks.
+#[cfg(any(test, feature = "test-support"))]
+pub mod held_reads {
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Condvar, Mutex};
+
+    static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    static RELEASED: Condvar = Condvar::new();
+
+    /// Reads of `path` (a real file path) wait at their start until the returned guard drops.
+    pub fn hold(path: &Path) -> HeldRead {
+        HELD.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(path.to_path_buf());
+        HeldRead(path.to_path_buf())
+    }
+
+    pub struct HeldRead(PathBuf);
+
+    impl Drop for HeldRead {
+        fn drop(&mut self) {
+            HELD.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&self.0);
+            RELEASED.notify_all();
+        }
+    }
+
+    pub(super) fn wait_while_held(path: &Path) {
+        let mut held = HELD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while held.contains(path) {
+            held = RELEASED
+                .wait(held)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+}
+
 /// The in-flight hashes of this process, keyed by the record key of the file being read.
 mod single_flight {
     use crate::checkpoint_plan_store::SourceStampV1;
@@ -500,6 +542,8 @@ impl VerifiedSourceCache {
     ) -> io::Result<(String, SourceStampV1)> {
         check()?;
         note_read(real_path);
+        #[cfg(any(test, feature = "test-support"))]
+        held_reads::wait_while_held(real_path);
         let stamp = || stamp_of(real_path);
         let (digest, held) = hash_stationary_source_without_change_time(
             real_path,

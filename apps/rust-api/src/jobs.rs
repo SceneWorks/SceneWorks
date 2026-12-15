@@ -1350,15 +1350,12 @@ async fn apply_training_retry_resume(
     if let Some(output_dir) = output_dir.as_deref() {
         let active = store_call(state.clone(), move |store, _timeout| {
             let mut active = Vec::new();
-            for status in [
-                JobStatus::Queued,
-                JobStatus::Preparing,
-                JobStatus::Downloading,
-                JobStatus::LoadingModel,
-                JobStatus::Running,
-                JobStatus::Saving,
-            ] {
-                active.extend(store.list_jobs(None, Some(status.as_str()), 500)?);
+            // Every unfinished status, including a run still verifying its model files (SW-7527).
+            for status in JobStatus::pending_statuses()
+                .into_iter()
+                .chain(JobStatus::active_statuses())
+            {
+                active.extend(store.list_jobs(None, Some(status), 500)?);
             }
             Ok(active)
         })
@@ -1785,12 +1782,13 @@ async fn validate_and_canonicalize_merged_generation_payload(
     ApiError,
 > {
     let job_id = job_id.to_owned();
-    let (job, download_binding, mut frozen_portable_binding) =
+    let (job, download_binding, mut frozen_portable_binding, unverified) =
         store_call(state.clone(), move |store, _timeout| {
             Ok((
                 store.get_job(&job_id)?,
                 store.download_binding(&job_id)?,
                 store.portable_model_binding(&job_id)?,
+                store.model_verification_unfinished(&job_id)?,
             ))
         })
         .await?;
@@ -2423,10 +2421,14 @@ async fn validate_and_canonicalize_merged_generation_payload(
         && frozen_portable_binding.is_some()
         && crate::portable_admission::portable_authored_options(&merged)
             != crate::portable_admission::portable_authored_options(&persisted_source_options);
+    // A job canceled or failed while its model files were still being verified (SW-7527) froze no
+    // bytes: unlike a historical job, its replay is admitted afresh, exactly as a new submission.
     let historical_new_selection = !retry
+        && !unverified
         && frozen_portable_binding.is_none()
         && merged.get("model") != persisted.get("model");
     let historical_same_selection = frozen_portable_binding.is_none()
+        && !unverified
         && !historical_new_selection
         && !sceneworks_core::model_artifacts::portable_binding::model_free_job(&job_type, &merged)
         && crate::portable_admission::portable_authored_options(&merged)
@@ -2501,6 +2503,7 @@ async fn validate_and_canonicalize_merged_generation_payload(
     // model-backed job can never pass the check below: refuse it before reading any file.
     if frozen_portable_binding.is_none()
         && !historical
+        && !unverified
         && !sceneworks_core::model_artifacts::portable_binding::model_free_job(&job_type, &merged)
     {
         return Err(no_historical_portable_binding());
@@ -2531,27 +2534,13 @@ async fn validate_and_canonicalize_merged_generation_payload(
                 requested_gpu,
             )
             .await?;
-            match (had_frozen, &candidate) {
+            if had_frozen {
                 // Only a fresh duplicate selection reaches a capture with a frozen binding. The
                 // store refuses a rebind whose authored choices did not change; a rebind that
                 // finishes in the background is checked here against the same stored binding.
-                (true, Some(candidate)) => {
-                    let previous = store_call(state.clone(), move |store, _timeout| {
-                        store.portable_model_binding(&source_job_id)
-                    })
-                    .await?;
-                    if previous.as_ref().is_some_and(|previous| {
-                        previous.get("authoredOptions") == candidate.get("authoredOptions")
-                    }) {
-                        return Err(ApiError::bad_request(
-                            "Portable source rebind requires changed authored choices",
-                        ));
-                    }
-                }
-                (true, None) => return Err(source_changed_since_admission()),
-                (false, Some(_)) if historical => {}
-                (false, Some(_)) => return Err(no_historical_portable_binding()),
-                (false, None) => {}
+                check_rebind_changed_choices(&state, source_job_id, candidate.as_ref()).await?;
+            } else if candidate.is_some() && !historical && !unverified {
+                return Err(no_historical_portable_binding());
             }
             Ok(candidate)
         }
@@ -2585,6 +2574,32 @@ pub(crate) struct ReplayBinding {
 impl ReplayBinding {
     fn initial_status(&self) -> Option<JobStatus> {
         self.admitted.initial_status(None)
+    }
+}
+
+/// A fresh duplicate selection of `source_job_id` rebinds its sources: refuse it when the source
+/// is bound and the new capture found no binding, or kept the same authored choices. Shared by the
+/// duplicate request and the restart of a duplicate whose verification an API restart interrupted.
+pub(crate) async fn check_rebind_changed_choices(
+    state: &AppState,
+    source_job_id: String,
+    candidate: Option<&Value>,
+) -> Result<(), ApiError> {
+    let previous = store_call(state.clone(), move |store, _timeout| {
+        store.portable_model_binding(&source_job_id)
+    })
+    .await?;
+    let Some(previous) = previous else {
+        return Ok(());
+    };
+    match candidate {
+        None => Err(source_changed_since_admission()),
+        Some(candidate) if previous.get("authoredOptions") == candidate.get("authoredOptions") => {
+            Err(ApiError::bad_request(
+                "Portable source rebind requires changed authored choices",
+            ))
+        }
+        Some(_) => Ok(()),
     }
 }
 

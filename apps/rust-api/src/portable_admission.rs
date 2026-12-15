@@ -59,9 +59,25 @@ pub(crate) struct PortableSourceChallenge {
 
 const SOURCE_CHALLENGE_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 
+const SOURCE_CAPTURE_TIMEOUT_MESSAGE: &str = "Model-file verification timed out. Check that the model library is reachable, then retry Generate.";
+
 /// A worker's on-demand source proof did not arrive within [`SOURCE_CHALLENGE_TIMEOUT`].
-fn source_capture_timeout() -> ApiError {
-    incomplete("Model-file verification timed out. Check that the model library is reachable, then retry Generate.")
+pub(crate) fn source_capture_timeout() -> ApiError {
+    incomplete(SOURCE_CAPTURE_TIMEOUT_MESSAGE)
+}
+
+/// The error a verification that finished after its request answered records on its job
+/// (SW-7527). The job already exists there, so a timeout asks for a retry of the job rather than
+/// a new Generate; every other error is the verification's own.
+pub(crate) fn background_verification_error(error: ApiError) -> ApiError {
+    if error.detail == SOURCE_CAPTURE_TIMEOUT_MESSAGE {
+        incomplete(
+            "Model-file verification timed out, so this job failed. Check that the model library \
+             is reachable, then retry the job.",
+        )
+    } else {
+        error
+    }
 }
 
 /// Preserve authored syntax for omission-sensitive source choices, then bind execution choices

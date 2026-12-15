@@ -169,10 +169,21 @@ async function main() {
     const db = new DatabaseSync(env.SCENEWORKS_JOBS_DB_PATH, { readOnly: true });
     let row;
     stage = 'query-job-row';
-    try { row = db.prepare('select status, portable_model_binding_json from jobs where id=?').get(accepted.id); }
+    try {
+      const query = db.prepare('select status, portable_model_binding_json from jobs where id=?');
+      row = query.get(accepted.id);
+      // SW-7527: a first verification of the model files that outlasts the request finishes on
+      // the created job, which then queues (or fails with the verification error).
+      stage = 'wait-model-verification';
+      const verificationDeadline = Date.now() + 30 * 60 * 1000;
+      while (row?.status === 'pending_verification' && Date.now() < verificationDeadline) {
+        await delay(1000);
+        row = query.get(accepted.id);
+      }
+    }
     finally { db.close(); }
     stage = 'check-queued-status';
-    failureHint = row ? (['queued', 'pending_caption', 'failed', 'canceled'].includes(row.status) ? row.status : 'unexpected-status') : 'missing-row';
+    failureHint = row ? (['queued', 'pending_caption', 'pending_verification', 'failed', 'canceled'].includes(row.status) ? row.status : 'unexpected-status') : 'missing-row';
     assert.equal(row?.status, 'queued', 'request was not left queued');
     failureHint = '';
     stage = 'parse-binding';

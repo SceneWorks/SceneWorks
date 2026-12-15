@@ -146,3 +146,75 @@ fn a_canceled_or_failed_verification_job_is_never_promoted() {
     register_download_worker(&store);
     assert_eq!(store.claim_next_job("w").expect("claim scan"), None);
 }
+
+/// A client-id repeat that arrives after the first request created its job in
+/// `pending_verification` is the same operation: the repeat's own verification may already have
+/// finished, but the stored job has no binding until its own finishes. A repeat once the job left
+/// verification without a binding is still refused.
+#[test]
+fn an_idempotent_repeat_during_verification_returns_the_verifying_job() {
+    let (_directory, store) = store();
+    let request = || CreateJob {
+        job_type: JobType::ModelDownload,
+        project_id: None,
+        project_name: None,
+        payload: json!({"model": "example", "repo": "fixture/model", "files": ["weights"]})
+            .as_object()
+            .expect("payload object")
+            .clone(),
+        requested_gpu: "auto".to_owned(),
+        source_job_id: None,
+        duplicate_of_job_id: None,
+        attempts: 1,
+        initial_status: None,
+        memory_warning: None,
+    };
+    let verifying = store
+        .create_job_verifying_once(
+            request(),
+            None,
+            None,
+            JobStatus::Queued,
+            Some("client-1"),
+            false,
+        )
+        .expect("verifying job creates");
+    assert_eq!(verifying.status, JobStatus::PendingVerification);
+    let binding = json!({"verified": "elsewhere"});
+    let repeat = store
+        .create_job_with_portable_binding_once(
+            request(),
+            None,
+            None,
+            Some(&binding),
+            Some("client-1"),
+            false,
+        )
+        .expect("a bound repeat during verification is the same job");
+    assert_eq!(repeat.id, verifying.id);
+    let repeat = store
+        .create_job_verifying_once(
+            request(),
+            None,
+            None,
+            JobStatus::Queued,
+            Some("client-1"),
+            false,
+        )
+        .expect("a verifying repeat is the same job");
+    assert_eq!(repeat.id, verifying.id);
+
+    store.cancel_job(&verifying.id).expect("cancels");
+    let refused = store.create_job_with_portable_binding_once(
+        request(),
+        None,
+        None,
+        Some(&binding),
+        Some("client-1"),
+        false,
+    );
+    assert!(
+        matches!(&refused, Err(JobsStoreError::InvalidStatus(message)) if message == "Idempotent job authorization changed"),
+        "{refused:?}"
+    );
+}

@@ -21724,3 +21724,260 @@ async fn image_dlss5_job_is_queued_without_a_model_and_publishes_an_image() {
     assert_eq!(status, StatusCode::OK, "{completed}");
     assert_eq!(completed["result"]["assetIds"], json!(["asset_dlss5"]));
 }
+
+/// Hold every model-file verification `state` starts from now on, and answer requests without
+/// waiting for them (SW-7527). Verifications run once the returned sender sends `true`.
+fn hold_model_verification(state: &crate::AppState) -> tokio::sync::watch::Sender<bool> {
+    let (open, gate) = tokio::sync::watch::channel(false);
+    *state.test_hooks.model_verification_gate.lock() = Some(gate);
+    *state.test_hooks.model_verification_inline_wait.lock() = Some(std::time::Duration::ZERO);
+    open
+}
+
+/// SW-7527: a prompt-to-vector workflow canceled while its model files were still being verified
+/// froze no bytes. Its retry admits both stages afresh, as a new workflow does, instead of
+/// refusing for a missing frozen binding.
+#[tokio::test]
+async fn a_vector_workflow_canceled_while_verifying_replays_afresh() {
+    let (base_url, metadata_server) = vector_workflow_metadata_server().await;
+    let _metadata_env = HfCacheEnvGuard::set(&[("SCENEWORKS_HUGGINGFACE_BASE_URL", &base_url)]);
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let _cache_root = write_vector_workflow_test_manifest(
+        &temp_dir.path().join("config/manifests"),
+        "2222222222222222222222222222222222222222",
+    );
+    let (app, state) = create_app_with_state(test_settings(&temp_dir)).expect("app creates");
+    *state.test_hooks.huggingface_base_url.lock() = Some(base_url.clone());
+    let open = hold_model_verification(&state);
+    let (_, project) =
+        crate::tests::support::create_project(app.clone(), &"Verifying vectors").await;
+    let (status, parent) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/vectorize/prompt/jobs",
+        json!({
+            "projectId": project["id"], "prompt": "a folded paper crane",
+            "rasterModel": "flux_schnell", "vectorModel": "starvector_test"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{parent}");
+    let parent_id = parent["id"].as_str().expect("parent id").to_owned();
+    assert!(state
+        .jobs_store
+        .portable_model_binding(&parent_id)
+        .unwrap()
+        .is_none());
+    let (status, canceled) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{parent_id}/cancel"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{canceled}");
+    open.send(true).unwrap();
+    // The parent's and the raster child's verifications finish without binding either.
+    crate::tests::model_verification::wait_for_background_verifications(&state, 2).await;
+    assert!(state
+        .jobs_store
+        .portable_model_binding(&parent_id)
+        .unwrap()
+        .is_none());
+
+    *state.test_hooks.model_verification_inline_wait.lock() =
+        Some(crate::server::DEFAULT_MODEL_VERIFICATION_INLINE_WAIT);
+    let (status, replay) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{parent_id}/retry"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{replay}");
+    assert_eq!(replay["sourceJobId"], parent_id);
+    assert!(state
+        .jobs_store
+        .portable_model_binding(replay["id"].as_str().unwrap())
+        .unwrap()
+        .is_some());
+    let child_id = replay["payload"]["workflow"]["childJobId"]
+        .as_str()
+        .expect("replayed child id");
+    assert_eq!(
+        state.jobs_store.get_job(child_id).unwrap().status,
+        crate::JobStatus::Queued
+    );
+    metadata_server.abort();
+}
+
+/// SW-7527: an API restart loses an Ideogram job's background verification. The restarted API
+/// verifies it again and then does what the request would have: it moves the job to
+/// `pending_caption` and starts the caption expansion, rather than queueing the plain prompt.
+#[tokio::test]
+async fn an_ideogram_job_recovered_after_a_restart_still_gets_its_caption() {
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let settings = test_settings(&temp_dir);
+    let (app, state) = create_app_with_state(settings.clone()).expect("app creates");
+    // The first API's verification stays held: the restart loses it.
+    let _held = hold_model_verification(&state);
+    let (status, image_job) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/jobs",
+        json!({
+            "projectId": "project-1", "mode": "text_to_image",
+            "prompt": "a red fox in a snowy forest", "model": "ideogram_4", "count": 1, "seed": 7
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{image_job}");
+    assert_eq!(image_job["status"], "pending_verification", "{image_job}");
+    let image_job_id = image_job["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        state
+            .jobs_store
+            .model_verification_next(&image_job_id)
+            .unwrap(),
+        Some(crate::JobStatus::PendingCaption)
+    );
+
+    let (restarted, restarted_state) =
+        create_app_with_state(settings).expect("restarted app creates");
+    let refine_id = wait_for_prompt_refine_job(&restarted).await;
+    let refine = restarted_state.jobs_store.get_job(&refine_id).unwrap();
+    assert_eq!(
+        refine.payload["prompt"], "a red fox in a snowy forest",
+        "{refine:?}"
+    );
+    assert_eq!(
+        restarted_state
+            .jobs_store
+            .get_job(&image_job_id)
+            .unwrap()
+            .status,
+        crate::JobStatus::PendingCaption
+    );
+}
+
+/// SW-7527: a vector workflow replay whose original never linked its raster child creates that
+/// child from the raster route the original froze. When an API restart loses both background
+/// verifications, the restarted API re-verifies the parent's frozen binding and derives the
+/// child's binding from it again, exactly as the replay request did.
+#[tokio::test]
+async fn a_replayed_vector_raster_child_recovered_after_a_restart_derives_its_binding() {
+    let (base_url, metadata_server) = vector_workflow_metadata_server().await;
+    let _metadata_env = HfCacheEnvGuard::set(&[("SCENEWORKS_HUGGINGFACE_BASE_URL", &base_url)]);
+    let temp_dir = tempfile::tempdir().expect("temp dir creates");
+    let _cache_root = write_vector_workflow_test_manifest(
+        &temp_dir.path().join("config/manifests"),
+        "2222222222222222222222222222222222222222",
+    );
+    let settings = test_settings(&temp_dir);
+    let (app, state) = create_app_with_state(settings.clone()).expect("app creates");
+    *state.test_hooks.huggingface_base_url.lock() = Some(base_url.clone());
+    let (_, project) = crate::tests::support::create_project(app.clone(), &"Recovered child").await;
+    let (status, original) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/image/vectorize/prompt/jobs",
+        json!({
+            "projectId": project["id"], "prompt": "a geometric hare",
+            "rasterModel": "flux_schnell", "vectorModel": "starvector_test"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{original}");
+    let original_id = original["id"].as_str().unwrap().to_owned();
+    let original_binding = state
+        .jobs_store
+        .portable_model_binding(&original_id)
+        .unwrap()
+        .expect("the original parent is bound");
+    // The original parent was persisted before its child was linked.
+    let connection = rusqlite::Connection::open(&settings.jobs_db_path).unwrap();
+    let mut payload = state.jobs_store.get_job(&original_id).unwrap().payload;
+    payload["workflow"]["childJobId"] = Value::Null;
+    connection
+        .execute(
+            "UPDATE jobs SET payload_json = ?1 WHERE id = ?2",
+            rusqlite::params![Value::Object(payload).to_string(), original_id],
+        )
+        .unwrap();
+    drop(connection);
+
+    let _held = hold_model_verification(&state);
+    let (status, replay) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{original_id}/retry"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{replay}");
+    let replay_id = replay["id"].as_str().unwrap().to_owned();
+    let child_id = replay["payload"]["workflow"]["childJobId"]
+        .as_str()
+        .expect("replayed child id")
+        .to_owned();
+    let child = state.jobs_store.get_job(&child_id).unwrap();
+    assert_eq!(child.status, crate::JobStatus::PendingVerification);
+    assert!(crate::generation::is_replayed_vector_raster_child(&child));
+
+    let (_restarted, restarted) = create_app_with_state(settings).expect("restarted app creates");
+    // After the restart the publisher lists no files: a fresh capture of the child cannot bind,
+    // while the derivation needs only the bytes the original froze. Set before the first await, so
+    // before the recovery task (spawned on this single-threaded test runtime) runs.
+    *restarted.test_hooks.huggingface_base_url.lock() = Some(base_url.clone());
+    *restarted.test_hooks.pinned_metadata_override.lock() =
+        Some(std::sync::Arc::new(|_, _, _| Vec::new()));
+    for _ in 0..1000 {
+        let child = restarted.jobs_store.get_job(&child_id).unwrap();
+        let parent_bound = restarted
+            .jobs_store
+            .portable_model_binding(&replay_id)
+            .unwrap()
+            .is_some();
+        if child.status != crate::JobStatus::PendingVerification && parent_bound {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let child = restarted.jobs_store.get_job(&child_id).unwrap();
+    assert_eq!(child.status, crate::JobStatus::Queued, "{child:?}");
+    assert_eq!(
+        restarted
+            .jobs_store
+            .portable_model_binding(&replay_id)
+            .unwrap(),
+        Some(original_binding.clone()),
+        "the replay parent keeps its original's frozen binding"
+    );
+    let derived = crate::portable_admission::derive_vector_raster_child_binding(
+        &restarted,
+        &child.job_type,
+        &child.payload,
+        &child.requested_gpu,
+        &serde_json::from_value(original_binding).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        restarted
+            .jobs_store
+            .portable_model_binding(&child_id)
+            .unwrap(),
+        Some(serde_json::to_value(derived).unwrap()),
+        "the child binding is derived from the original's raster route"
+    );
+    // The derivation is observable: a fresh capture of the child fails without the publisher.
+    metadata_server.abort();
+    let fresh = crate::model_verification::capture_binding_value(
+        restarted.clone(),
+        child.job_type.clone(),
+        child.payload.clone(),
+        child.requested_gpu.clone(),
+    )
+    .await;
+    assert!(fresh.is_err(), "{fresh:?}");
+}

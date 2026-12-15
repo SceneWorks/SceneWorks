@@ -33,15 +33,22 @@ impl Fixture {
         let temp = tempfile::tempdir().unwrap();
         let manifests = temp.path().join("config/manifests");
         std::fs::create_dir_all(&manifests).unwrap();
+        let data_dir = test_settings(&temp).data_dir;
+        // A second, user-registered model whose files are a local directory with no publisher.
+        let local = data_dir.join("models/local-tts");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join(FILE), WEIGHTS).unwrap();
         std::fs::write(
             manifests.join("user.models.jsonc"),
             json!({"schemaVersion":2,"models":[{"id":"custom_tts","name":"Custom TTS",
                 "type":"audio","family":"kokoro","adapter":"kokoro","downloads":[{
-                "provider":"huggingface","repo":REPO,"revision":revision(),"files":[FILE]}]}]})
+                "provider":"huggingface","repo":REPO,"revision":revision(),"files":[FILE]}]},
+                {"id":"local_tts","name":"Local TTS","type":"audio","family":"kokoro",
+                "adapter":"kokoro","catalogScope":"user","downloads":[],
+                "paths":{"model":local}}]})
             .to_string(),
         )
         .unwrap();
-        let data_dir = test_settings(&temp).data_dir;
         let snapshot = sceneworks_core::hf_home::huggingface_repo_cache_path(&data_dir, REPO)
             .unwrap()
             .join("snapshots")
@@ -111,15 +118,41 @@ impl Fixture {
 
 async fn create_audio_job(app: &axum::Router) -> Value {
     let (_, project) = create_project(app.clone(), &"Verification").await;
+    create_audio_job_in(app, &project["id"]).await
+}
+
+async fn create_audio_job_in(app: &axum::Router, project_id: &Value) -> Value {
     let (status, job) = request(
         app.clone(),
         "POST",
         "/api/v1/audio/jobs",
-        json!({"projectId": project["id"], "model": "custom_tts", "prompt": "hello"}),
+        json!({"projectId": project_id, "model": "custom_tts", "prompt": "hello"}),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
     job
+}
+
+/// Wait until `count` background verifications of this API have applied their outcome.
+pub(crate) async fn wait_for_background_verifications(state: &crate::AppState, count: u64) {
+    let hooks = &state.test_hooks;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let notified = hooks.model_verification_completed_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if hooks
+                .model_verification_completed
+                .load(std::sync::atomic::Ordering::SeqCst)
+                >= count
+            {
+                return;
+            }
+            notified.await;
+        }
+    })
+    .await
+    .expect("the background verifications finished");
 }
 
 /// Poll the store until `job_id` satisfies `done`, for at most ten seconds.
@@ -295,15 +328,8 @@ async fn a_canceled_verifying_job_is_never_promoted() {
 
     let reads = fixture.reads();
     open_metadata.send(true).unwrap();
-    for _ in 0..1000 {
-        if fixture.reads() > reads {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait_for_background_verifications(&state, 1).await;
     assert_eq!(fixture.reads(), reads + 1, "the verification still ran");
-    // Give the finished verification time to attempt its promotion.
-    tokio::time::sleep(Duration::from_millis(500)).await;
     let job = state.jobs_store.get_job(&job_id).unwrap();
     assert_eq!(job.status, crate::JobStatus::Canceled, "{job:?}");
     assert!(state
@@ -413,5 +439,246 @@ async fn a_retry_that_verifies_in_the_background_keeps_its_frozen_binding() {
     assert_eq!(
         state.jobs_store.portable_model_binding(&retry_id).unwrap(),
         Some(frozen)
+    );
+}
+
+/// Two Generate requests for one model whose files have no verdict yet: the second request's
+/// verification waits for the first one's read of each file and takes its digest, so every file
+/// is read once, and both jobs queue.
+#[tokio::test]
+async fn two_concurrent_requests_for_one_unverified_model_read_each_file_once() {
+    use sceneworks_core::verified_source_cache::{held_reads, shared_hash_waits};
+    let fixture = Fixture::new(WEIGHTS);
+    let (app, state, open_metadata) = fixture.app(Duration::ZERO);
+    let (_, project) = create_project(app.clone(), &"Two requests").await;
+    let reads = fixture.reads();
+    let waits = shared_hash_waits::of(&fixture.weights);
+    // The first read of the file stays open until the second verification has joined it.
+    let held = held_reads::hold(&fixture.weights);
+    let (first, second) = tokio::join!(
+        create_audio_job_in(&app, &project["id"]),
+        create_audio_job_in(&app, &project["id"])
+    );
+    for job in [&first, &second] {
+        assert_eq!(job["status"], "pending_verification", "{job}");
+    }
+    open_metadata.send(true).unwrap();
+    for _ in 0..1000 {
+        if shared_hash_waits::of(&fixture.weights) > waits {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(held);
+    for job in [&first, &second] {
+        let id = job["id"].as_str().unwrap();
+        wait_for_job(&state, id, |job| job.status == crate::JobStatus::Queued).await;
+    }
+    assert_eq!(fixture.reads(), reads + 1, "the file is read once for both");
+}
+
+/// A worker on this host's route that holds the local model's bytes, so a request can bind them.
+fn register_local_source_worker(state: &crate::AppState) {
+    use sceneworks_core::model_artifacts::portable_binding::{
+        portable_file_ledger_sha256, PortableSourceClaim, PortableSourceProvenance,
+    };
+    let files = vec![PortableArtifactFile {
+        relative_path: FILE.into(),
+        size_bytes: WEIGHTS.len() as u64,
+        sha256: sha(WEIGHTS),
+    }];
+    let source_id = sceneworks_core::portable_sources::registered_digest_claim_id(
+        "model",
+        "local_tts",
+        None,
+        &portable_file_ledger_sha256(&files).unwrap(),
+    )
+    .unwrap();
+    let claim =
+        PortableSourceClaim::new(source_id, PortableSourceProvenance::OperatorOverride, files)
+            .unwrap();
+    let (gpu_id, platform) = match claim_route() {
+        TestPortableRoute::MlxMacos => ("mlx", "macos"),
+        TestPortableRoute::CandleLinux => ("0", "linux"),
+        TestPortableRoute::CandleWindows => ("0", "windows"),
+    };
+    state
+        .jobs_store
+        .register_worker_with_portable_sources(
+            sceneworks_core::jobs_store::RegisterWorker {
+                worker_id: "local-source-worker".into(),
+                gpu_id: gpu_id.into(),
+                gpu_name: None,
+                capabilities: vec![
+                    sceneworks_core::contracts::WorkerCapability::Gpu,
+                    sceneworks_core::contracts::WorkerCapability::AudioGenerate,
+                ],
+                loaded_models: vec![],
+                utilization: None,
+            },
+            Some(platform),
+            Some(&[claim]),
+        )
+        .unwrap();
+}
+
+/// A job canceled while its files were still being verified froze no bytes. Its retry is admitted
+/// afresh, exactly as a new submission, even for a local model with no publisher, whose
+/// historical (unbound) replay would be refused for having no immutable byte authority.
+#[tokio::test]
+async fn a_retry_of_a_job_canceled_while_verifying_is_admitted_afresh() {
+    let fixture = Fixture::new(WEIGHTS);
+    let (app, state, open_metadata) = fixture.app(Duration::ZERO);
+    register_local_source_worker(&state);
+    let (_, project) = create_project(app.clone(), &"Local retry").await;
+    let (status, job) = request(
+        app.clone(),
+        "POST",
+        "/api/v1/audio/jobs",
+        json!({"projectId": project["id"], "model": "local_tts", "prompt": "hello"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["status"], "pending_verification", "{job}");
+    let job_id = job["id"].as_str().unwrap().to_owned();
+    let (status, canceled) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/cancel"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{canceled}");
+    open_metadata.send(true).unwrap();
+    wait_for_background_verifications(&state, 1).await;
+
+    *state.test_hooks.model_verification_inline_wait.lock() =
+        Some(crate::server::DEFAULT_MODEL_VERIFICATION_INLINE_WAIT);
+    let (status, retry) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{job_id}/retry"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{retry}");
+    assert_eq!(retry["status"], "queued", "{retry}");
+    assert!(state
+        .jobs_store
+        .portable_model_binding(retry["id"].as_str().unwrap())
+        .unwrap()
+        .is_some());
+}
+
+/// A verified binding the store refuses to record fails the job with that error instead of
+/// leaving it `pending_verification`.
+#[tokio::test]
+async fn a_verified_binding_the_store_refuses_fails_the_job() {
+    let fixture = Fixture::new(WEIGHTS);
+    let (_app, state, open_metadata) = fixture.app(Duration::ZERO);
+    let job = state
+        .jobs_store
+        .create_job(crate::CreateJob {
+            job_type: crate::JobType::ModelDownload,
+            project_id: None,
+            project_name: None,
+            payload: serde_json::Map::new(),
+            requested_gpu: "auto".to_owned(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: Some(crate::JobStatus::PendingVerification),
+            memory_warning: None,
+        })
+        .unwrap();
+    let admitted = crate::model_verification::admit(&state, async {
+        Ok(Some(json!({"not": "a portable binding"})))
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        admitted,
+        crate::model_verification::AdmittedBinding::Pending(_)
+    ));
+    admitted.continue_for(&state, &job);
+    open_metadata.send(true).unwrap();
+    wait_for_background_verifications(&state, 1).await;
+    let failed = state.jobs_store.get_job(&job.id).unwrap();
+    assert_eq!(failed.status, crate::JobStatus::Failed, "{failed:?}");
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("Could not record the verified model files"),
+        "{failed:?}"
+    );
+}
+
+/// The same for a prompt-to-vector workflow: a verified binding its parent cannot record fails
+/// the parent instead of leaving it waiting in `pending_workflow` for a binding.
+#[tokio::test]
+async fn a_verified_workflow_binding_the_store_refuses_fails_the_parent() {
+    let fixture = Fixture::new(WEIGHTS);
+    let (_app, state, _open_metadata) = fixture.app(Duration::ZERO);
+    let parent = state
+        .jobs_store
+        .create_job(crate::CreateJob {
+            job_type: crate::JobType::VectorGenerate,
+            project_id: None,
+            project_name: None,
+            payload: json!({"workflow": {"kind": "create_from_prompt", "childJobId": null}})
+                .as_object()
+                .unwrap()
+                .clone(),
+            requested_gpu: "auto".to_owned(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: Some(crate::JobStatus::PendingWorkflow),
+            memory_warning: None,
+        })
+        .unwrap();
+    crate::generation::finish_vector_parent_verification(
+        &state,
+        &parent.id,
+        Ok(Some(json!({"not": "a portable binding"}))),
+    )
+    .await;
+    let failed = state.jobs_store.get_job(&parent.id).unwrap();
+    assert_eq!(failed.status, crate::JobStatus::Failed, "{failed:?}");
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("Could not record the verified model files"),
+        "{failed:?}"
+    );
+}
+
+/// A source-proof timeout recorded on a job that already exists asks for a retry of that job,
+/// not a new Generate; any other verification error is recorded as it is.
+#[test]
+fn a_background_verification_timeout_asks_to_retry_the_job() {
+    let timeout = crate::portable_admission::background_verification_error(
+        crate::portable_admission::source_capture_timeout(),
+    );
+    assert!(
+        timeout.detail.contains("retry the job"),
+        "{}",
+        timeout.detail
+    );
+    assert!(
+        !timeout.detail.contains("retry Generate"),
+        "{}",
+        timeout.detail
+    );
+    let other = crate::portable_admission::background_verification_error(
+        crate::ApiError::bad_request("model.safetensors does not match its pinned SHA-256"),
+    );
+    assert_eq!(
+        other.detail,
+        "model.safetensors does not match its pinned SHA-256"
     );
 }

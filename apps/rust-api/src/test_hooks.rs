@@ -51,6 +51,13 @@ pub(crate) struct TestHooks {
     /// Hold every model-file verification a request starts until the watched value is `true`: a
     /// verification that outlasts the request's inline wait, whatever it reads (SW-7527).
     pub(crate) model_verification_gate: Arc<Mutex<Option<tokio::sync::watch::Receiver<bool>>>>,
+    /// Replaces `Settings::model_verification_inline_wait` for requests started after it is set,
+    /// so a test can create some jobs synchronously and others in `pending_verification`.
+    pub(crate) model_verification_inline_wait: Arc<Mutex<Option<std::time::Duration>>>,
+    /// Background model-file verifications that have applied their outcome to their job, and a
+    /// wake-up for each, so a test waits for that outcome instead of sleeping.
+    pub(crate) model_verification_completed: Arc<AtomicU64>,
+    pub(crate) model_verification_completed_notify: Arc<tokio::sync::Notify>,
     /// The Hugging Face endpoint portable admission uses in this test (a loopback stub). Unit
     /// tests never read `SCENEWORKS_HUGGINGFACE_BASE_URL` for admission: it is process-wide, so a
     /// concurrent test would pick up another test's (possibly stopped) stub.

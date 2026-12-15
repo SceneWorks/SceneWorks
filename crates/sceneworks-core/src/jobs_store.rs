@@ -928,6 +928,13 @@ pub struct DuplicateJob {
     pub requested_gpu: Option<String>,
 }
 
+/// The model-file admission a new job is created with: its verified binding (`None` for a
+/// model-free job), or still verifying, with the status the job moves to once verified (SW-7527).
+enum PortableAdmission<'a> {
+    Bound(Option<&'a Value>),
+    Verifying(JobStatus),
+}
+
 /// The portable source selected by canonical admission for a duplicate job.
 pub struct DuplicatePortableBinding<'a> {
     pub binding: Option<&'a Value>,
@@ -1414,6 +1421,10 @@ impl JobsStore {
         // SW-7417: below-minimum memory warning (submit / claim / run), persisted outside
         // `payload_json` so it is never a request input and never stripped with payloads.
         ensure_column(&transaction, "jobs", "memory_warning_json", "text")?;
+        // SW-7527: the status a job created while its model files were still being verified moves
+        // to once they verify. Null on every other job, and cleared when the verified binding is
+        // written, so a non-null value on a finished job means it never got its binding.
+        ensure_column(&transaction, "jobs", "model_verification_next", "text")?;
         // Durable per-row ordering for SSE reconciliation. updated_at is
         // intentionally second-granularity, so it cannot distinguish two
         // commits in the same second. The trigger advances revision for every
@@ -2006,6 +2017,52 @@ impl JobsStore {
         id: Option<&str>,
         from_image_editor: bool,
     ) -> JobsStoreResult<JobSnapshot> {
+        self.create_job_admitted_once(
+            request,
+            provenance,
+            download_binding,
+            PortableAdmission::Bound(portable_binding),
+            id,
+            from_image_editor,
+        )
+    }
+
+    /// [`Self::create_job_with_portable_binding_once`] for a job whose model files are still being
+    /// verified (SW-7527): created `pending_verification` without a binding, recording `next`, the
+    /// status [`Self::promote_pending_verification_job`] moves it to once they verify.
+    pub fn create_job_verifying_once(
+        &self,
+        mut request: CreateJob,
+        provenance: Option<&Value>,
+        download_binding: Option<&Value>,
+        next: JobStatus,
+        id: Option<&str>,
+        from_image_editor: bool,
+    ) -> JobsStoreResult<JobSnapshot> {
+        request.initial_status = Some(JobStatus::PendingVerification);
+        self.create_job_admitted_once(
+            request,
+            provenance,
+            download_binding,
+            PortableAdmission::Verifying(next),
+            id,
+            from_image_editor,
+        )
+    }
+
+    fn create_job_admitted_once(
+        &self,
+        request: CreateJob,
+        provenance: Option<&Value>,
+        download_binding: Option<&Value>,
+        portable: PortableAdmission<'_>,
+        id: Option<&str>,
+        from_image_editor: bool,
+    ) -> JobsStoreResult<JobSnapshot> {
+        let portable_binding = match portable {
+            PortableAdmission::Bound(binding) => binding,
+            PortableAdmission::Verifying(_) => None,
+        };
         let mut guard = self.lock.lock();
         let connection = self.write_connection(&mut guard)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -2023,11 +2080,29 @@ impl JobsStore {
                     let contexts: (Option<String>, Option<String>, Option<String>) = transaction.query_row(
                         "select model_provenance_json, download_binding_json, portable_model_binding_json from jobs where id = ?1",
                         [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
-                    for (stored, expected) in [
-                        (&contexts.0, provenance),
-                        (&contexts.1, download_binding),
-                        (&contexts.2, portable_binding),
-                    ] {
+                    let stored_binding: Option<Value> = contexts
+                        .2
+                        .as_deref()
+                        .map(serde_json::from_str)
+                        .transpose()?;
+                    // A repeat of a request whose model-file verification has not finished on one
+                    // side (SW-7527) carries no binding there yet: the existing job is the same
+                    // operation, and its own verification writes the binding.
+                    let binding_matches = match (&portable, stored_binding.as_ref()) {
+                        (PortableAdmission::Verifying(_), _) => true,
+                        (PortableAdmission::Bound(Some(_)), None) => {
+                            job.status == JobStatus::PendingVerification
+                        }
+                        (PortableAdmission::Bound(expected), stored) => stored == *expected,
+                    };
+                    if !binding_matches {
+                        return Err(JobsStoreError::InvalidStatus(
+                            "Idempotent job authorization changed".into(),
+                        ));
+                    }
+                    for (stored, expected) in
+                        [(&contexts.0, provenance), (&contexts.1, download_binding)]
+                    {
                         let stored: Option<Value> =
                             stored.as_deref().map(serde_json::from_str).transpose()?;
                         if stored.as_ref() != expected {
@@ -2056,8 +2131,54 @@ impl JobsStore {
         )?;
         Self::write_download_binding(&transaction, &job.id, download_binding)?;
         Self::write_portable_binding(&transaction, &job.id, portable_binding)?;
+        if let PortableAdmission::Verifying(next) = portable {
+            Self::write_model_verification_next(&transaction, &job.id, &next)?;
+        }
         transaction.commit()?;
         Ok(job)
+    }
+
+    /// Record the status a job awaiting model-file verification moves to once verified.
+    fn write_model_verification_next(
+        connection: &Connection,
+        job_id: &str,
+        next: &JobStatus,
+    ) -> JobsStoreResult<()> {
+        connection.execute(
+            "update jobs set model_verification_next = ?1 where id = ?2",
+            params![next.as_str(), job_id],
+        )?;
+        Ok(())
+    }
+
+    /// The status a job created while its model files were being verified moves to once they
+    /// verify (SW-7527). `None` for a job that never awaited verification, and for one whose
+    /// verified binding has been written.
+    pub fn model_verification_next(&self, job_id: &str) -> JobsStoreResult<Option<JobStatus>> {
+        let connection = self.open_connection()?;
+        let stored: Option<String> = connection
+            .query_row(
+                "select model_verification_next from jobs where id = ?1",
+                params![job_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| JobsStoreError::NotFound(job_id.to_owned()))?;
+        Ok(stored.map(|status| parse_string_enum(&status)))
+    }
+
+    /// Whether `job_id` was created while its model files were being verified and never got the
+    /// verified binding (it was canceled or failed first, SW-7527). A replay of such a job has no
+    /// admitted bytes to keep, so it captures its binding afresh.
+    pub fn model_verification_unfinished(&self, job_id: &str) -> JobsStoreResult<bool> {
+        let connection = self.open_connection()?;
+        // One line: the worker's literal-walker self-check caps this file's multi-line literals.
+        const UNFINISHED: &str = "select model_verification_next is not null and \
+                                  portable_model_binding_json is null from jobs where id = ?1";
+        connection
+            .query_row(UNFINISHED, params![job_id], |row| row.get::<_, bool>(0))
+            .optional()?
+            .ok_or_else(|| JobsStoreError::NotFound(job_id.to_owned()))
     }
 
     fn write_portable_binding(
@@ -2311,6 +2432,24 @@ impl JobsStore {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let job = self.create_job_on_connection(&transaction, request, Some(id), None, false)?;
         Self::write_portable_binding(&transaction, &job.id, portable_binding)?;
+        transaction.commit()?;
+        Ok(job)
+    }
+
+    /// [`Self::create_job_with_id_and_portable_binding`] for a job whose model files are still
+    /// being verified (SW-7527): no binding yet, and `next` recorded as the status it holds once
+    /// they verify (`pending_workflow` for a composed workflow parent that is created in it).
+    pub fn create_job_with_id_verifying(
+        &self,
+        id: String,
+        request: CreateJob,
+        next: JobStatus,
+    ) -> JobsStoreResult<JobSnapshot> {
+        let mut guard = self.lock.lock();
+        let connection = self.write_connection(&mut guard)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let job = self.create_job_on_connection(&transaction, request, Some(id), None, false)?;
+        Self::write_model_verification_next(&transaction, &job.id, &next)?;
         transaction.commit()?;
         Ok(job)
     }
@@ -2642,7 +2781,7 @@ impl JobsStore {
             "update jobs
                 set status = ?4, stage = ?4, progress = 0, message = ?5,
                     portable_model_binding_json = coalesce(?1, portable_model_binding_json),
-                    updated_at = ?2
+                    model_verification_next = null, updated_at = ?2
               where id = ?3 and status = 'pending_verification'",
             params![encoded, utc_now(), job_id, next.as_str(), message],
         )?;
@@ -2699,7 +2838,8 @@ impl JobsStore {
         let connection = self.write_connection(&mut guard)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let affected = transaction.execute(
-            "update jobs set portable_model_binding_json = ?1, updated_at = ?2
+            "update jobs set portable_model_binding_json = ?1, model_verification_next = null,
+                    updated_at = ?2
               where id = ?3 and status = 'pending_workflow'
                 and portable_model_binding_json is null",
             params![encoded, utc_now(), job_id],
@@ -6891,7 +7031,8 @@ impl JobsStore {
               claim_required_capability, claim_real_training, claim_model_key_1,
               claim_model_key_2, claim_model_key_3, claim_model_key_4, claim_requires_nvfp4,
               progress, stage, message, attempts, source_job_id, duplicate_of_job_id,
-              created_at, updated_at, model_provenance_json, memory_warning_json
+              created_at, updated_at, model_provenance_json, memory_warning_json,
+              model_verification_next
             ) values (
               ?1, ?2, ?12,
               case when ?13 != 0
@@ -6899,7 +7040,8 @@ impl JobsStore {
                    else 0 end,
               ?3, ?4, ?5, '{}', ?6,
               ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?27,
-              0, ?12, ?7, ?8, ?9, ?10, ?11, ?11, ?26, ?28
+              0, ?12, ?7, ?8, ?9, ?10, ?11, ?11, ?26, ?28,
+              case when ?12 = 'pending_verification' then 'queued' end
             )
             ",
             params![

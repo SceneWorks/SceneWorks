@@ -10359,3 +10359,160 @@ async fn krea_control_job_stored_with_a_retired_optimizer_retries_and_duplicates
         "adamw"
     );
 }
+
+/// A completed LoRA run with a saved recovery checkpoint, ready to continue: its id, its
+/// worker-owned payload, and the checkpoint file.
+async fn completed_run_with_checkpoint(
+    app: &axum::Router,
+    settings: &Settings,
+) -> (String, Value, std::path::PathBuf) {
+    let (_, project) = crate::tests::support::create_project_with_request(
+        app.clone(),
+        &"Verifying continuation",
+        request,
+    )
+    .await;
+    let project_id = project["id"].as_str().unwrap();
+    let (id, directory, adapter) =
+        submit_real_training_job(app.clone(), project_id, &settings.data_dir).await;
+    let payload = private_training_payload(&settings.data_dir, &id);
+    let steps = payload["plan"]["config"]["steps"].as_u64().unwrap();
+    let claim = claim_training_job(app, &id).await;
+    std::fs::create_dir_all(&directory).unwrap();
+    write_test_safetensors(&adapter);
+    let (status, completed) = request(app.clone(), "POST", &format!("/api/v1/jobs/{id}/progress"), with_attempt_claim(json!({
+        "status":"completed", "stage":"completed", "progress":1, "message":"Training completed.", "workerId":TEST_TRAINING_WORKER_ID,
+        "result":{"outputPath":adapter.display().to_string()}
+    }), &claim)).await;
+    assert_eq!(status, StatusCode::OK, "{completed}");
+    let stem = adapter.file_stem().unwrap().to_str().unwrap();
+    let checkpoint = directory.join(format!("{stem}-step{steps:06}.resume.safetensors"));
+    let header = serde_json::to_vec(&json!({
+        "__metadata__":{"format":"candle-gen-resume-v1","step":steps.to_string(),"update_idx":steps.to_string(),
+            "training_config":format!("steps={steps};accum=1;scheduler=Cosine"),"request_fingerprint":"dataset-identity"},
+        "factor.test":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}
+    })).unwrap();
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend(header);
+    bytes.extend(1.25f32.to_le_bytes());
+    std::fs::write(&checkpoint, &bytes).unwrap();
+    (id, payload, checkpoint)
+}
+
+/// SW-7527: a run still verifying its model files will train into its output directory, so it
+/// holds that directory exactly as a queued run does: neither a continuation of the source run nor
+/// a retry of it may start while it verifies.
+#[tokio::test]
+async fn a_run_verifying_its_model_files_holds_its_training_output() {
+    let _env = isolate_hf_cache();
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let (app, state) = create_app_with_state(settings.clone()).unwrap();
+    let (id, payload, _) = completed_run_with_checkpoint(&app, &settings).await;
+    let source = state.jobs_store.get_job(&id).unwrap();
+    state
+        .jobs_store
+        .create_job(crate::CreateJob {
+            job_type: crate::JobType::LoraTrain,
+            project_id: source.project_id.clone(),
+            project_name: source.project_name.clone(),
+            payload: payload.as_object().unwrap().clone(),
+            requested_gpu: "auto".to_owned(),
+            source_job_id: Some(id.clone()),
+            duplicate_of_job_id: None,
+            attempts: 2,
+            initial_status: Some(crate::JobStatus::PendingVerification),
+            memory_warning: None,
+        })
+        .unwrap();
+    let (status, continued) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/training/jobs/{id}/continue"),
+        json!({"additionalSteps":1000}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{continued}");
+    assert!(
+        continued
+            .to_string()
+            .contains("Another run is using the source training output"),
+        "{continued}"
+    );
+    let (status, retried) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/jobs/{id}/retry"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{retried}");
+    assert!(
+        retried
+            .to_string()
+            .contains("Another run of this training job is still queued or running"),
+        "{retried}"
+    );
+}
+
+/// SW-7527: a continuation copies the source checkpoint into its own output directory before the
+/// job exists. When its model files then fail to verify in the background, the job fails and the
+/// copy is removed, as it is when admission fails inside the request.
+#[tokio::test]
+async fn a_continuation_that_fails_verification_removes_its_copied_checkpoint() {
+    let _env = isolate_hf_cache();
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let (app, state) = create_app_with_state(settings.clone()).unwrap();
+    let (id, _, checkpoint) = completed_run_with_checkpoint(&app, &settings).await;
+    let (open_verification, gate) = tokio::sync::watch::channel(false);
+    *state.test_hooks.model_verification_gate.lock() = Some(gate);
+    *state.test_hooks.model_verification_inline_wait.lock() = Some(std::time::Duration::ZERO);
+    let (status, continued) = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/training/jobs/{id}/continue"),
+        json!({"additionalSteps":1000}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{continued}");
+    assert_eq!(continued["status"], "pending_verification", "{continued}");
+    let continued_id = continued["id"].as_str().unwrap();
+    let output = std::path::PathBuf::from(
+        private_training_payload(&settings.data_dir, continued_id)["plan"]["output"]["outputDir"]
+            .as_str()
+            .unwrap(),
+    );
+    assert!(output.join(checkpoint.file_name().unwrap()).is_file());
+
+    // Change every installed base-model file, so the background verification finds other bytes.
+    let entry = crate::models::embedded_builtin_catalog_entry(|entry| {
+        entry.get("id").and_then(Value::as_str) == Some("z_image_turbo")
+    })
+    .unwrap()
+    .unwrap();
+    fn rewrite(dir: &std::path::Path) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                rewrite(&path);
+            } else {
+                std::fs::write(&path, b"other bytes than the publisher pinned").unwrap();
+            }
+        }
+    }
+    for download in entry["downloads"].as_array().unwrap() {
+        if let Some(cache) = download["repo"]
+            .as_str()
+            .and_then(|repo| huggingface_repo_cache_path(&settings.data_dir, repo))
+        {
+            rewrite(&cache.join("snapshots"));
+        }
+    }
+    open_verification.send(true).unwrap();
+    crate::tests::model_verification::wait_for_background_verifications(&state, 1).await;
+    let failed = state.jobs_store.get_job(continued_id).unwrap();
+    assert_eq!(failed.status, crate::JobStatus::Failed, "{failed:?}");
+    assert!(!output.exists(), "the copied checkpoint was kept");
+    assert!(checkpoint.is_file(), "the source checkpoint stays");
+}

@@ -134,13 +134,15 @@ where
             capture.await
         }
     };
+    let inline_wait = state.settings.model_verification_inline_wait;
+    #[cfg(test)]
+    let inline_wait = state
+        .test_hooks
+        .model_verification_inline_wait
+        .lock()
+        .unwrap_or(inline_wait);
     let mut pending = start(capture);
-    match tokio::time::timeout(
-        state.settings.model_verification_inline_wait,
-        &mut pending.capture,
-    )
-    .await
-    {
+    match tokio::time::timeout(inline_wait, &mut pending.capture).await {
         Ok(joined) => Ok(AdmittedBinding::Ready(joined_capture(joined)?)),
         Err(_) => Ok(AdmittedBinding::Pending(pending)),
     }
@@ -212,8 +214,22 @@ impl PendingVerification {
                 Completion::Promote { job_id, .. } => Some(job_id.clone()),
                 Completion::WorkflowParent { .. } => None,
             };
-            let outcome = self.wait(&state, publish_progress.as_deref()).await;
+            let outcome = self
+                .wait(&state, publish_progress.as_deref())
+                .await
+                .map_err(crate::portable_admission::background_verification_error);
             complete(&state, completion, outcome).await;
+            #[cfg(test)]
+            {
+                state
+                    .test_hooks
+                    .model_verification_completed
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                state
+                    .test_hooks
+                    .model_verification_completed_notify
+                    .notify_waiters();
+            }
         });
     }
 
@@ -315,8 +331,8 @@ async fn promote_or_fail(
     then: Option<OnBound>,
     outcome: Result<Option<Value>, ApiError>,
 ) {
-    let verified = outcome.is_ok();
-    let transition = store_call(state.clone(), {
+    let mut verified = outcome.is_ok();
+    let mut transition = store_call(state.clone(), {
         let job_id = job_id.to_owned();
         move |store, _timeout| match outcome {
             Ok(binding) => store.promote_pending_verification_job(&job_id, binding.as_ref(), next),
@@ -324,6 +340,27 @@ async fn promote_or_fail(
         }
     })
     .await;
+    if let Err(error) = &transition {
+        // The outcome could not be recorded (the store refused the binding, or the write failed).
+        // Fail the job with that error rather than leave it `pending_verification`, where it would
+        // never be claimable and every restart would repeat the same verification.
+        tracing::error!(
+            event = "model_verification_promotion_failed",
+            job = %job_id,
+            error = %error.detail,
+            "could not record the outcome of a background model-file verification"
+        );
+        verified = false;
+        let detail = format!(
+            "Could not record the verified model files: {}",
+            error.detail
+        );
+        transition = store_call(state.clone(), {
+            let job_id = job_id.to_owned();
+            move |store, _timeout| store.fail_pending_verification_job(&job_id, &detail)
+        })
+        .await;
+    }
     match transition {
         Ok(transition) if transition.changed => {
             tracing::info!(
@@ -343,6 +380,9 @@ async fn promote_or_fail(
                 if let Some(then) = then {
                     then(state.clone(), transition.job);
                 }
+            } else {
+                crate::training::discard_unverified_continuation_output(state, &transition.job)
+                    .await;
             }
         }
         // The job left `pending_verification` first (canceled): it keeps its status. The
@@ -353,13 +393,13 @@ async fn promote_or_fail(
             status = %transition.job.status.as_str(),
             "job left pending_verification before its verification finished"
         ),
-        // The job stays `pending_verification` (never claimable); startup recovery verifies it
-        // again on the next API restart.
+        // Neither the outcome nor the failure could be written: the job stays
+        // `pending_verification` (never claimable) and the next API start verifies it again.
         Err(error) => tracing::error!(
-            event = "model_verification_promotion_failed",
+            event = "model_verification_failure_write_failed",
             job = %job_id,
             error = %error.detail,
-            "could not record the outcome of a background model-file verification"
+            "could not fail a job whose model-file verification outcome was not recorded"
         ),
     }
 }
@@ -369,10 +409,12 @@ async fn promote_or_fail(
 pub(crate) fn spawn_recovery(state: AppState) {
     tokio::spawn(async move {
         let pending = store_call(state.clone(), |store, _timeout| {
-            Ok((
-                store.pending_verification_jobs()?,
-                store.unbound_pending_workflow_jobs()?,
-            ))
+            let jobs = store
+                .pending_verification_jobs()?
+                .into_iter()
+                .map(|job| Ok((store.model_verification_next(&job.id)?, job)))
+                .collect::<Result<Vec<_>, JobsStoreError>>()?;
+            Ok((jobs, store.unbound_pending_workflow_jobs()?))
         })
         .await;
         let (jobs, parents) = match pending {
@@ -386,28 +428,61 @@ pub(crate) fn spawn_recovery(state: AppState) {
                 return;
             }
         };
-        for job in jobs {
+        for (next, job) in jobs {
             tracing::info!(
                 event = "model_verification_resumed",
                 job = %job.id,
                 "restarting the model-file verification interrupted by an API restart"
             );
-            resume(state.clone(), job, Completion::queue);
+            let completion = recovered_completion(&job, next);
+            resume(state.clone(), job, completion);
         }
         for parent in parents {
             if crate::generation::is_vector_prompt_workflow_parent(&parent) {
-                resume(state.clone(), parent, |parent_id| {
-                    Completion::WorkflowParent { parent_id }
-                });
+                let completion = Completion::WorkflowParent {
+                    parent_id: parent.id.clone(),
+                };
+                let capture =
+                    crate::generation::recovered_vector_parent_capture(state.clone(), parent);
+                start(capture).finish(state.clone(), completion);
             }
         }
     });
 }
 
-/// Verify `job` again from its persisted request: a frozen replay re-verifies the binding written
-/// with it, any other job captures its binding afresh, exactly as the request did.
-fn resume(state: AppState, job: JobSnapshot, completion: impl FnOnce(String) -> Completion) {
-    let job_id = job.id.clone();
+/// What the request that created `job` would have done once its files verified: queue it, or
+/// (an Ideogram auto-caption job) move it to `pending_caption` and start its caption watcher.
+/// `next` is the status recorded when the job was created; a job created before it was recorded
+/// queues.
+fn recovered_completion(job: &JobSnapshot, next: Option<JobStatus>) -> Completion {
+    let next = next.unwrap_or(JobStatus::Queued);
+    let caption = (next == JobStatus::PendingCaption)
+        .then(|| crate::ideogram::caption_request_for_ideogram(&job.payload))
+        .flatten();
+    match caption {
+        Some(caption) => Completion::Promote {
+            job_id: job.id.clone(),
+            next,
+            then: Some(Box::new(move |state, job: JobSnapshot| {
+                crate::ideogram::spawn_ideogram_caption_watcher(state, job.id, caption);
+            })),
+        },
+        // A recorded `pending_caption` whose payload no longer asks for a caption queues, exactly
+        // as an interrupted caption watcher does.
+        None if next == JobStatus::PendingCaption => Completion::queue(job.id.clone()),
+        None => Completion::Promote {
+            job_id: job.id.clone(),
+            next,
+            then: None,
+        },
+    }
+}
+
+/// Verify `job` (not a vector workflow parent) again from its persisted request, the way the
+/// request that created it did: a replay re-verifies the binding it carries, a replayed vector
+/// raster child derives its binding from its parent's, and any other job captures its binding
+/// afresh (a fresh-selection duplicate then checks its authored choices changed).
+fn resume(state: AppState, job: JobSnapshot, completion: Completion) {
     let capture = {
         let state = state.clone();
         async move {
@@ -416,8 +491,17 @@ fn resume(state: AppState, job: JobSnapshot, completion: impl FnOnce(String) -> 
                 move |store, _timeout| store.portable_model_binding(&job_id)
             })
             .await?;
-            match frozen {
-                Some(frozen) => {
+            if let Some(frozen) = frozen {
+                if crate::generation::is_replayed_vector_raster_child(&job) {
+                    crate::generation::verify_replayed_vector_raster_child(
+                        &state,
+                        &job.job_type,
+                        &job.payload,
+                        &job.requested_gpu,
+                        &frozen,
+                    )
+                    .await?;
+                } else {
                     crate::jobs::verify_frozen_replay(
                         &state,
                         &job.job_type,
@@ -426,13 +510,32 @@ fn resume(state: AppState, job: JobSnapshot, completion: impl FnOnce(String) -> 
                         &frozen,
                     )
                     .await?;
-                    Ok(Some(frozen))
                 }
-                None => {
-                    capture_binding_value(state, job.job_type, job.payload, job.requested_gpu).await
-                }
+                return Ok(Some(frozen));
             }
+            if let Some(derived) = crate::generation::replayed_vector_raster_child_capture(
+                &state,
+                &job.job_type,
+                &job.payload,
+                &job.requested_gpu,
+            )
+            .await?
+            {
+                return derived.await;
+            }
+            let candidate =
+                capture_binding_value(state.clone(), job.job_type, job.payload, job.requested_gpu)
+                    .await?;
+            if let Some(source_job_id) = job.duplicate_of_job_id {
+                crate::jobs::check_rebind_changed_choices(
+                    &state,
+                    source_job_id,
+                    candidate.as_ref(),
+                )
+                .await?;
+            }
+            Ok(candidate)
         }
     };
-    start(capture).finish(state, completion(job_id));
+    start(capture).finish(state, completion);
 }
