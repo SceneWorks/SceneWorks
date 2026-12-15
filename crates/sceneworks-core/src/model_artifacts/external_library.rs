@@ -1915,7 +1915,8 @@ fn absolute_lexical(path: &Path) -> Result<PathBuf, ExternalLibraryError> {
 /// Prefix of the volume identity of a library on a network share (SMB, AFP or NFS).
 const NETWORK_SHARE_VOLUME_PREFIX: &str = "network-share:";
 
-/// The durable identity of a network share, from the source its mount names: `//[user@]host/share`
+/// The durable identity of a network share, `network-share:<smb|nfs>:<host>/<share>`, from the source
+/// its mount names: `//[user@]host/share`
 /// (SMB and AFP on macOS, CIFS on Linux, UNC on Windows) or `host:/export` (NFS). `None` for
 /// anything else, including a local `/dev/...` device.
 ///
@@ -1927,7 +1928,7 @@ const NETWORK_SHARE_VOLUME_PREFIX: &str = "network-share:";
 /// name is case-insensitive and is lower-cased; an NFS export path is kept as given.
 fn network_share_volume_id(source: &str) -> Option<String> {
     let source = source.trim();
-    let (host, share) = if let Some(rest) = source.strip_prefix("//") {
+    let (protocol, host, share) = if let Some(rest) = source.strip_prefix("//") {
         let (authority, share) = rest.split_once('/')?;
         let host = authority
             .rsplit_once('@')
@@ -1943,23 +1944,33 @@ fn network_share_volume_id(source: &str) -> Option<String> {
             }
             _ => host,
         };
-        // An SMB/AFP source must name a share; the server alone is not one.
-        let share = share.trim_matches('/').to_ascii_lowercase();
-        if share.is_empty() {
+        // An SMB/AFP source must name a share; the server alone is not one. The share name is
+        // case-insensitive; a folder path below it (a Linux bind-mount root) is kept as given.
+        let share = share.trim_matches('/');
+        let (name, folder) = share.split_once('/').unwrap_or((share, ""));
+        if name.is_empty() {
             return None;
         }
-        (host, share)
+        let name = name.to_ascii_lowercase();
+        let share = if folder.is_empty() {
+            name
+        } else {
+            format!("{name}/{folder}")
+        };
+        ("smb", host, share)
     } else {
         if source.starts_with('/') {
             return None;
         }
         // An NFS export may be the server's root (`tower:/`), an NFSv4 pseudo-root included.
         let (host, export) = source.split_once(":/")?;
-        (host, format!("/{}", export.trim_end_matches('/')))
+        ("nfs", host, format!("/{}", export.trim_end_matches('/')))
     };
     let host = normalize_share_host(host)?;
+    // The protocol is part of the identity: an SMB share and an NFS export with the same name on
+    // one server can be unrelated folders.
     Some(format!(
-        "{NETWORK_SHARE_VOLUME_PREFIX}{host}/{}",
+        "{NETWORK_SHARE_VOLUME_PREFIX}{protocol}:{host}/{}",
         share.trim_start_matches('/')
     ))
 }

@@ -68,7 +68,7 @@ fn macos_volume_uuid_parser_is_exact_and_fail_closed() {
 /// commonly mounted agrees, and nothing that is not a share gets a network identity.
 #[test]
 fn network_share_volume_id_names_server_and_share() {
-    let tower = Some("network-share:tower/models".to_owned());
+    let tower = Some("network-share:smb:tower/models".to_owned());
     for source in [
         "//GUEST@Tower._smb._tcp.local/Models",
         "//GUEST:@Tower._smb._tcp.local/Models",
@@ -78,27 +78,37 @@ fn network_share_volume_id_names_server_and_share() {
     ] {
         assert_eq!(network_share_volume_id(source), tower, "{source}");
     }
+    // The share name is case-insensitive; a folder below it keeps its case.
     assert_eq!(
-        network_share_volume_id("//tower/Models/huggingface"),
-        Some("network-share:tower/models/huggingface".to_owned())
+        network_share_volume_id("//tower/Models/HuggingFace"),
+        Some("network-share:smb:tower/models/HuggingFace".to_owned())
+    );
+    assert_ne!(
+        network_share_volume_id("//tower/Models/library-A"),
+        network_share_volume_id("//tower/Models/library-a")
+    );
+    // An SMB share and an NFS export of the same name can be unrelated folders.
+    assert_ne!(
+        network_share_volume_id("//tower/models"),
+        network_share_volume_id("tower:/models")
     );
     assert_eq!(
         network_share_volume_id("//192.168.4.20/Models"),
-        Some("network-share:192.168.4.20/models".to_owned())
+        Some("network-share:smb:192.168.4.20/models".to_owned())
     );
     assert_eq!(
         network_share_volume_id("//[fe80::1]:445/Models"),
-        Some("network-share:[fe80::1]/models".to_owned())
+        Some("network-share:smb:[fe80::1]/models".to_owned())
     );
     // An NFS export path is case-sensitive and kept as given.
     assert_eq!(
         network_share_volume_id("Tower.local:/mnt/user/Models/"),
-        Some("network-share:tower/mnt/user/Models".to_owned())
+        Some("network-share:nfs:tower/mnt/user/Models".to_owned())
     );
     // An NFS server's root export (an NFSv4 pseudo-root included) is a share of its own.
     assert_eq!(
         network_share_volume_id("tower:/"),
-        Some("network-share:tower/".to_owned())
+        Some("network-share:nfs:tower/".to_owned())
     );
     assert_ne!(
         network_share_volume_id("tower:/"),
@@ -138,7 +148,7 @@ fn network_share_volume_id_names_server_and_share() {
 fn replacement_plan_identity_survives_a_javascript_number_round_trip() {
     let plan = LibraryReplacementPlan {
         library_identity: ExternalLibraryPhysicalIdentity {
-            volume_id: "network-share:tower/models".to_owned(),
+            volume_id: "network-share:smb:tower/models".to_owned(),
             directory_id: 17_093_312_004_528_912_345,
         },
         retained_repositories: vec!["owner/model".to_owned()],
@@ -327,7 +337,7 @@ fn a_pre_network_identity_binding_still_matches_its_native_identity() {
     let canonical = std::fs::canonicalize(temp.path()).unwrap();
     let native = native_physical_identity(&canonical).unwrap();
     let observed = ExternalLibraryPhysicalIdentity {
-        volume_id: "network-share:tower/models".to_owned(),
+        volume_id: "network-share:smb:tower/models".to_owned(),
         directory_id: network_share_directory_id(&canonical),
     };
     let binding = |physical_identity| ExternalLibraryBinding {
