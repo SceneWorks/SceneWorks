@@ -1200,12 +1200,70 @@ impl std::fmt::Display for LibraryRelocationError {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LibraryReplacementPlan {
     /// The physical directory the plan was computed on. Part of what the operator approves: the
-    /// same lists on a different volume are a different replacement.
+    /// same lists on a different volume are a different replacement. The client echoes it back, so
+    /// it travels in the form a JavaScript client can round-trip (see [`plan_identity_wire`]).
+    #[serde(with = "plan_identity_wire")]
     pub library_identity: ExternalLibraryPhysicalIdentity,
     /// Recorded models the chosen library fully carries; they stay installed.
     pub retained_repositories: Vec<String>,
     /// Recorded models the chosen library does not carry; they become not-installed.
     pub demoted_repositories: Vec<String>,
+}
+
+/// The replacement plan's identity as the web client sees it. A directory id is a full `u64` (an
+/// NTFS file index, an SMB server file id, a network-share path hash) and routinely exceeds 2^53, so
+/// a JSON number would come back from `JSON.parse`/`JSON.stringify` rounded, and the server would
+/// read the approval as a different plan every time. It is written as a decimal string and read as
+/// either a string or a number. The stored binding keeps its numeric form.
+mod plan_identity_wire {
+    use super::ExternalLibraryPhysicalIdentity;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct WireOut<'a> {
+        volume_id: &'a str,
+        directory_id: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct WireIn {
+        volume_id: String,
+        directory_id: WireDirectoryId,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum WireDirectoryId {
+        Number(u64),
+        Text(String),
+    }
+
+    pub(super) fn serialize<S: Serializer>(
+        identity: &ExternalLibraryPhysicalIdentity,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        WireOut {
+            volume_id: &identity.volume_id,
+            directory_id: identity.directory_id.to_string(),
+        }
+        .serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<ExternalLibraryPhysicalIdentity, D::Error> {
+        let wire = WireIn::deserialize(deserializer)?;
+        let directory_id = match wire.directory_id {
+            WireDirectoryId::Number(value) => value,
+            WireDirectoryId::Text(text) => text.parse().map_err(serde::de::Error::custom)?,
+        };
+        Ok(ExternalLibraryPhysicalIdentity {
+            volume_id: wire.volume_id,
+            directory_id,
+        })
+    }
 }
 
 struct CheckedReplacement {
@@ -1241,9 +1299,11 @@ pub fn resolve_fresh_cache_home(
     if !canonical.is_dir() {
         return Err(LibraryRelocationRejection::NotADirectory);
     }
+    // A folder named `hub` that itself holds `hub` is a cache home that happens to be named `hub`.
     let is_hub = picked
         .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("hub"));
+        .is_some_and(|name| name.eq_ignore_ascii_case("hub"))
+        && !picked.join("hub").is_dir();
     if is_hub {
         return match picked.parent() {
             Some(home) => Ok(RelocationTarget {
@@ -1861,6 +1921,17 @@ fn network_share_volume_id(source: &str) -> Option<String> {
         let host = authority
             .rsplit_once('@')
             .map_or(authority, |(_, host)| host);
+        // An explicit port (`host:445`) names the same share. A bracketed IPv6 host keeps its colons.
+        let host = match host.rsplit_once(':') {
+            Some((name, port))
+                if !port.is_empty()
+                    && port.bytes().all(|byte| byte.is_ascii_digit())
+                    && (!name.contains(':') || (name.starts_with('[') && name.ends_with(']'))) =>
+            {
+                name
+            }
+            _ => host,
+        };
         (host, share.trim_matches('/').to_ascii_lowercase())
     } else {
         if source.starts_with('/') {
@@ -1918,12 +1989,16 @@ fn directory_id_for(volume_id: &str, path: &Path, native_id: u64) -> u64 {
     }
 }
 
-/// The source of the network mount that holds `path`, from Linux's `/proc/self/mountinfo`: the
-/// mount with the longest mount point containing `path`, when its filesystem is CIFS/SMB or NFS.
+/// The source of the network mount that holds `path`, from Linux's `/proc/self/mountinfo`, when
+/// that mount's filesystem is CIFS/SMB or NFS.
+///
+/// mountinfo lists mounts in the order they were made, and a mount hides everything mounted earlier
+/// under its mount point, so the mount that holds `path` is the LAST line whose mount point contains
+/// it, not the deepest one.
 #[cfg(any(all(unix, not(target_os = "macos")), test))]
 fn linux_network_mount_source(mountinfo: &str, path: &Path) -> Option<String> {
     const NETWORK_FILESYSTEMS: [&str; 4] = ["cifs", "smb3", "nfs", "nfs4"];
-    let mut best: Option<(usize, String, String)> = None;
+    let mut holder: Option<(String, String)> = None;
     for line in mountinfo.lines() {
         let Some((mount_fields, filesystem_fields)) = line.split_once(" - ") else {
             continue;
@@ -1936,21 +2011,13 @@ fn linux_network_mount_source(mountinfo: &str, path: &Path) -> Option<String> {
         else {
             continue;
         };
-        let mount_point = Path::new(&mount_point);
-        if !path.starts_with(mount_point) {
-            continue;
-        }
-        let depth = mount_point.components().count();
-        // A later mount on the same point hides an earlier one, so ties go to the later line.
-        if best
-            .as_ref()
-            .is_none_or(|(best_depth, _, _)| depth >= *best_depth)
-        {
-            best = Some((depth, filesystem.to_owned(), unescape_mountinfo(source)));
+        if path.starts_with(Path::new(&mount_point)) {
+            holder = Some((filesystem.to_owned(), unescape_mountinfo(source)));
         }
     }
-    best.filter(|(_, filesystem, _)| NETWORK_FILESYSTEMS.contains(&filesystem.as_str()))
-        .map(|(_, _, source)| source)
+    holder
+        .filter(|(filesystem, _)| NETWORK_FILESYSTEMS.contains(&filesystem.as_str()))
+        .map(|(_, source)| source)
 }
 
 /// mountinfo writes space, tab, newline and backslash as three-digit octal escapes.

@@ -74,6 +74,7 @@ fn network_share_volume_id_names_server_and_share() {
         "//GUEST:@Tower._smb._tcp.local/Models",
         "//michael@tower.local/models",
         "//TOWER/Models/",
+        "//guest@tower:445/Models",
     ] {
         assert_eq!(network_share_volume_id(source), tower, "{source}");
     }
@@ -84,6 +85,10 @@ fn network_share_volume_id_names_server_and_share() {
     assert_eq!(
         network_share_volume_id("//192.168.4.20/Models"),
         Some("network-share:192.168.4.20/models".to_owned())
+    );
+    assert_eq!(
+        network_share_volume_id("//[fe80::1]:445/Models"),
+        Some("network-share:[fe80::1]/models".to_owned())
     );
     // An NFS export path is case-sensitive and kept as given.
     assert_eq!(
@@ -116,6 +121,64 @@ fn network_share_volume_id_names_server_and_share() {
             "{not_a_share:?}"
         );
     }
+}
+
+/// The client echoes the replacement plan back through `JSON.parse`/`JSON.stringify`, which keep
+/// 53 bits. A directory id above that must survive the round trip, and a numeric id from an older
+/// client must still be read.
+#[test]
+fn replacement_plan_identity_survives_a_javascript_number_round_trip() {
+    let plan = LibraryReplacementPlan {
+        library_identity: ExternalLibraryPhysicalIdentity {
+            volume_id: "network-share:tower/models".to_owned(),
+            directory_id: 17_093_312_004_528_912_345,
+        },
+        retained_repositories: vec!["owner/model".to_owned()],
+        demoted_repositories: Vec::new(),
+    };
+    let wire = serde_json::to_value(&plan).unwrap();
+    assert_eq!(
+        wire["libraryIdentity"]["directoryId"],
+        serde_json::json!("17093312004528912345")
+    );
+    assert_eq!(
+        serde_json::from_value::<LibraryReplacementPlan>(wire).unwrap(),
+        plan
+    );
+    let numeric = serde_json::json!({
+        "libraryIdentity": { "volumeId": "windows-volume:2", "directoryId": 7 },
+        "retainedRepositories": [],
+        "demotedRepositories": [],
+    });
+    assert_eq!(
+        serde_json::from_value::<LibraryReplacementPlan>(numeric)
+            .unwrap()
+            .library_identity
+            .directory_id,
+        7
+    );
+    let unknown = serde_json::json!({
+        "libraryIdentity": { "volumeId": "v", "directoryId": "7", "extra": 1 },
+        "retainedRepositories": [],
+        "demotedRepositories": [],
+    });
+    assert!(serde_json::from_value::<LibraryReplacementPlan>(unknown).is_err());
+}
+
+#[test]
+fn a_fresh_cache_home_named_hub_that_holds_hub_is_the_home() {
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("hub");
+    std::fs::create_dir_all(home.join("hub")).unwrap();
+    let target = resolve_fresh_cache_home(&home).unwrap();
+    assert_eq!(target.hf_home, home);
+    assert_eq!(target.library_root, home.join("hub"));
+    // A plain `hub` pick still means its parent.
+    let plain = temp.path().join("cache").join("hub");
+    std::fs::create_dir_all(&plain).unwrap();
+    let target = resolve_fresh_cache_home(&plain).unwrap();
+    assert_eq!(target.hf_home, temp.path().join("cache"));
+    assert_eq!(target.library_root, plain);
 }
 
 #[test]
@@ -161,6 +224,16 @@ fn linux_mountinfo_finds_the_network_mount_holding_the_path() {
     let remounted = format!("{mountinfo}44 22 0:53 / /mnt/nas rw - ext4 /dev/sdc1 rw\n");
     assert_eq!(
         linux_network_mount_source(&remounted, Path::new("/mnt/nas/hub")),
+        None
+    );
+    // A later mount on a PARENT hides a deeper share mounted earlier.
+    let shadowed = "\
+22 1 8:1 / / rw - ext4 /dev/sda1 rw
+40 22 0:50 / /mnt/nas/sub rw - nfs4 tower:/export rw
+41 22 8:17 / /mnt/nas rw - ext4 /dev/sdb1 rw
+";
+    assert_eq!(
+        linux_network_mount_source(shadowed, Path::new("/mnt/nas/sub/hub")),
         None
     );
 }

@@ -309,12 +309,14 @@ fn storage_override_input_for(
 
 /// The `HF_HOME` for a folder picked as the model cache. The app reads models from `<HF_HOME>/hub`,
 /// so picking the `hub` folder itself means its parent; storing it as given would read `hub/hub`.
-/// Settings → Model library already maps a `hub` pick this way (`resolve_fresh_cache_home`).
+/// A folder named `hub` that itself holds `hub` is a cache home and is kept. Settings → Model
+/// library maps a pick the same way (`resolve_fresh_cache_home`).
 fn hf_home_from_picked_folder(picked: &str) -> String {
     let path = Path::new(picked);
     let is_hub = path
         .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("hub"));
+        .is_some_and(|name| name.eq_ignore_ascii_case("hub"))
+        && !path.join("hub").is_dir();
     match path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -2231,6 +2233,12 @@ mod tests {
         );
         // A bare `hub` has no parent to name, so it is kept rather than emptied.
         assert_eq!(hf_home_from_picked_folder("hub"), "hub");
+        // A cache home that happens to be named `hub` holds its own `hub`, so it is kept.
+        let temp = tempfile::tempdir().unwrap();
+        let home_named_hub = temp.path().join("hub");
+        std::fs::create_dir_all(home_named_hub.join("hub")).unwrap();
+        let home_named_hub = home_named_hub.to_string_lossy().into_owned();
+        assert_eq!(hf_home_from_picked_folder(&home_named_hub), home_named_hub);
     }
 
     /// sc-19709: relocating the model library writes the SAME `hf_home` override the first-run
