@@ -54,9 +54,16 @@ impl Drop for FileLabels {
     }
 }
 
-/// `relative` as a `/`-separated path within the model. Only its plain names are kept, so an
-/// absolute path never shows a host directory; with none, the file's own name.
+/// `relative` as a `/`-separated path within the model. A path that is not relative (a root or
+/// drive prefix) shows only its file name, so no host directory reaches the line; with no name at
+/// all, the file's own name.
 fn display_label(real: &Path, relative: &Path) -> String {
+    let rooted = relative.components().any(|part| {
+        matches!(
+            part,
+            std::path::Component::RootDir | std::path::Component::Prefix(_)
+        )
+    });
     let parts = relative
         .components()
         .filter_map(|part| match part {
@@ -64,6 +71,11 @@ fn display_label(real: &Path, relative: &Path) -> String {
             _ => None,
         })
         .collect::<Vec<_>>();
+    if rooted {
+        if let Some(name) = parts.last() {
+            return name.to_string();
+        }
+    }
     if parts.is_empty() {
         real.file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -327,12 +339,13 @@ mod tests {
             Some("1b".repeat(32)),
             "the name outlived its verification"
         );
-        // Only the plain names of the given path are shown: a root (or drive prefix) never puts a
-        // host directory's leading slash in the line, and no name falls back to the file's own.
-        let absolute = PathBuf::from("/models/transformer/model.safetensors");
+        // A path that is not relative shows only its file name, so no host directory reaches the
+        // line; no name at all falls back to the file's own.
+        let absolute = PathBuf::from("/Users/someone/models/transformer/model.safetensors");
+        assert_eq!(display_label(&blob, &absolute), "model.safetensors");
         assert_eq!(
-            display_label(&blob, &absolute),
-            "models/transformer/model.safetensors"
+            display_label(&blob, Path::new("transformer/model.safetensors")),
+            "transformer/model.safetensors"
         );
         assert_eq!(display_label(&blob, Path::new("")), "1b".repeat(32));
     }
