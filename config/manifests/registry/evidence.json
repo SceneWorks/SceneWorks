@@ -19034,6 +19034,7 @@
         "w4a8": 34.4
       },
       "vramMeasuredPixels": 1048576,
+      "resolutionPeakGbPerMegapixel": 1.0,
       "sequentialPeakGb": {
         "q4": 21.9,
         "q8": 29.4,
@@ -21382,6 +21383,7 @@
         "bf16": 46.4
       },
       "vramMeasuredPixels": 1048576,
+      "resolutionPeakGbPerMegapixel": 1.0,
       "measured": false,
       "memoryStrategyContract": {
         "abi": 1,

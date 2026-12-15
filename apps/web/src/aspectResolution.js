@@ -122,8 +122,8 @@ function declaredLimit(model, key) {
 //              SenseNova on 32, Krea on 16 — with no per-backend table to drift.
 //   minSide / maxSide — a declared `minDimension`/`maxDimension`, else the extent of the presets.
 //              Engine side caps are not in the catalog and are often tighter than the 4096 API bound
-//              (Krea 2, Z-Image and SenseNova engines all stop at 2048 a side; SenseNova clamps a
-//              longer side and renders the wrong shape), so an undeclared model never goes past the
+//              (Z-Image and SenseNova engines stop at 2048 a side; SenseNova clamps a longer side
+//              and renders the wrong shape), so an undeclared model never goes past the
 //              longest — or below the shortest — side it publishes.
 //   minArea / maxArea — the smallest / largest preset area (the megapixel band). A declared
 //              `limits.maxPixels` replaces the preset ceiling — MiniMax-H3-Image's presets stop at

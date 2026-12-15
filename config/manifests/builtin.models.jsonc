@@ -5678,7 +5678,7 @@
       },
       "defaults": {
         // Turbo: TDM-distilled few-step (8), CFG-free (guidanceScale inert — the engine never forwards a
-        // guidance value or negative prompt), fixed mu 1.15. Up to 2048² (the descriptor max_size).
+        // guidance value or negative prompt), fixed mu 1.15. Up to 4096² (the descriptor max_size).
         "resolution": "1024x1024",
         "steps": 8,
         "guidanceScale": 0,
@@ -5699,16 +5699,24 @@
         // ≤1536² VISIBILITY floor — the extra single-pass VAE-decode spike at 2048² is what the
         // client gate covers, not this floor (raising it would wrongly hide the model on 48 GB Macs
         // that run ≤1536² fine).
-        "resolutions": ["1024x1024", "896x896", "768x768", "768x1024", "1024x768", "1280x720", "720x1280", "1216x832", "832x1216", "1152x896", "896x1152", "1536x1536", "2048x1152", "1152x2048", "2048x1408", "1408x2048", "2048x2048"],
+        // Raised to 16 MP (4096²): the 4096-scale buckets below (9 MP 3072², 16:9 4096×2304 / 2304×4096,
+        // ~3:2 4096×2816 / 2816×4096, square 4096²) sit exactly at the PINNED engine RES_MAX and render
+        // sharp there. Offered for experimentation, deliberately with NO quality gate: past the 2048²
+        // training size a composition can repeat a subject, which is the user's call (Turbo's Low-res start
+        // keeps the 2048² composition). The only filter is the per-host memory gate every bucket above
+        // 1536² already has, priced from the lane's MEASURED `resolutionPeakGbPerMegapixel` (evidence).
+        "resolutions": ["1024x1024", "896x896", "768x768", "768x1024", "1024x768", "1280x720", "720x1280", "1216x832", "832x1216", "1152x896", "896x1152", "1536x1536", "2048x1152", "1152x2048", "2048x1408", "1408x2048", "2048x2048", "3072x3072", "4096x2304", "2304x4096", "4096x2816", "2816x4096", "4096x4096"],
         // The per-side request envelope, declared so Image Studio's ratio + megapixel picker can draw
-        // every shape at the model's 4 MP (2048²) ceiling — 21:9 at 3120x1344, 16:9 at 2720x1536 —
-        // instead of stopping at the 2048 edge of the presets. These are exactly the PINNED engine's
-        // RES_MIN / RES_MAX on BOTH backends (candle-gen-krea `lib.rs`, mlx-gen-krea `model.rs`); the
-        // area stays bounded by the largest preset (the picker's ceiling, and the memory gate above
-        // it). Equal to the API's blanket 256..4096, so enqueue admission is unchanged; no grid is
-        // declared, so the image API keeps not enforcing one (the engine's own ÷16 check does).
+        // every shape up to the model's 16 MP (4096²) ceiling — wide shapes are bounded by the 4096 side
+        // (21:9 at 4096x1760) — instead of stopping at the edges of the presets. These are exactly the
+        // PINNED engine's RES_MIN / RES_MAX on BOTH backends (candle-gen-krea `lib.rs`, mlx-gen-krea
+        // `model.rs`). `maxPixels` declares the 16 MP area the image API refuses above; the picker's
+        // ceiling is the largest preset the host's memory gate still offers. Equal to the API's blanket
+        // 256..4096, so enqueue admission is unchanged; no grid is declared, so the image API keeps not
+        // enforcing one (the engine's own ÷16 check does).
         "minDimension": 256,
         "maxDimension": 4096,
+        "maxPixels": 16777216,
         "count": [1, 2, 4],
         // Krea Turbo routes the per-generation sampler/scheduler knobs through the unified framework
         // (run_flow_sampler / resolve_flow_schedule), exactly like z_image_turbo — so it advertises the
@@ -5741,6 +5749,14 @@
       // resident, 26.6 GB staged (Sequential + DeferredMaterialization: TE, then the resident W4A8
       // DiT). The engine publishes no calibration identity for the tier, so these rows are its
       // whole admission evidence; it never block-streams.
+      // Resolution slope (registry evidence `resolutionPeakGbPerMegapixel`, read only by the API's
+      // memory guidance for the >1536² buckets, never by the fit gate): MEASURED 2026-12-15 on an RTX
+      // PRO 6000 (sm_120) through the desktop app's job metrics (8 steps, flash attention, tiled decode):
+      // q8 peaks 21.16 GB @1024², 29.95 @2048², 36.87 @4096² → 1.0 GB/MP end to end; q4 30.90 and bf16
+      // 51.46 @4096². Priced from each tier's 1024² row above, every measured 4096² peak (plus the 2 GB
+      // allocator slack) stays under its served threshold by 8.5–12 GB.
+      // Low-res start runs higher: q8 peaked 48.48 GB @4096² (k 4, scale 0.5), 0.4 GB under its 50.9 GB
+      // threshold; the fit gate, not this guidance, decides admission.
       "candle": {
 
       },
@@ -5771,7 +5787,7 @@
           "secondaryHint": "Optional — a second image combined with Image 1 in a fixed order (Image 1, then Image 2). In your instruction, refer to each subject by position (\"the person in image 1 / image 2\") or by description (\"the woman in the green jacket\") — either works."
         },
         "label": "Krea 2 Turbo",
-        "description": "Krea 2 Turbo — Krea AI's from-scratch foundation image model, distilled to a fast few-step (~8), CFG-free variant: a 28-block single-stream rectified-flow DiT with a Qwen3-VL-4B text encoder, native MLX (Apple Silicon). Strong photorealism up to 2048². Pre-quantized Q8 (~20.5 GB download, default). Krea 2 Community License (non-commercial). Needs a 48 GB-class Mac. Candle (Windows/Linux) adds an INT8-ConvRot tier (online-rotation int8 DiT), an sm_89-exclusive visibility feature: A/B @1024²/8-step — bf16 ~8.8 s (reference, coherent) · Q4-packed ~9.8 s (PSNR 22.7 dB vs bf16, coherent) · INT8-ConvRot (coherent, PSNR 34.4 dB vs bf16 — visibly closer to full precision than Q4). Requires an RTX 40xx / RTX PRO Blackwell (sm_89+) GPU; hidden on Mac and pre-Ada cards. Candle also offers a W4A8 tier (int4 weights, int8 activations; PSNR 31.3 dB vs bf16, 16.5 GB transformer) on RTX 30xx and newer (sm_80+); it has no pose control.",
+        "description": "Krea 2 Turbo — Krea AI's from-scratch foundation image model, distilled to a fast few-step (~8), CFG-free variant: a 28-block single-stream rectified-flow DiT with a Qwen3-VL-4B text encoder, native MLX (Apple Silicon). Strong photorealism up to 16 MP (4096²). Pre-quantized Q8 (~20.5 GB download, default). Krea 2 Community License (non-commercial). Needs a 48 GB-class Mac. Candle (Windows/Linux) adds an INT8-ConvRot tier (online-rotation int8 DiT), an sm_89-exclusive visibility feature: A/B @1024²/8-step — bf16 ~8.8 s (reference, coherent) · Q4-packed ~9.8 s (PSNR 22.7 dB vs bf16, coherent) · INT8-ConvRot (coherent, PSNR 34.4 dB vs bf16 — visibly closer to full precision than Q4). Requires an RTX 40xx / RTX PRO Blackwell (sm_89+) GPU; hidden on Mac and pre-Ada cards. Candle also offers a W4A8 tier (int4 weights, int8 activations; PSNR 31.3 dB vs bf16, 16.5 GB transformer) on RTX 30xx and newer (sm_80+); it has no pose control.",
         "recommendedFor": ["text_to_image"],
         // Krea pose-ControlNet (sc-8464 candle inference lane + sc-10165 B4 registered overlays). Krea's
         // from-scratch control branch is POSE-only (no canny/depth), so expose only "pose" — mirrors the
@@ -5989,16 +6005,24 @@
         // ≤1536² VISIBILITY floor — the extra single-pass VAE-decode spike at 2048² is what the
         // client gate covers, not this floor (raising it would wrongly hide the model on 48 GB Macs
         // that run ≤1536² fine).
-        "resolutions": ["1024x1024", "768x1024", "1024x768", "1280x720", "720x1280", "1216x832", "832x1216", "1152x896", "896x1152", "1536x1536", "2048x1152", "1152x2048", "2048x1408", "1408x2048", "2048x2048"],
+        // Raised to 16 MP (4096²): the 4096-scale buckets below (9 MP 3072², 16:9 4096×2304 / 2304×4096,
+        // ~3:2 4096×2816 / 2816×4096, square 4096²) sit exactly at the PINNED engine RES_MAX and render
+        // sharp there. Offered for experimentation, deliberately with NO quality gate: past the 2048²
+        // training size a composition can repeat a subject, which is the user's call (Turbo's Low-res start
+        // keeps the 2048² composition). The only filter is the per-host memory gate every bucket above
+        // 1536² already has, priced from the lane's MEASURED `resolutionPeakGbPerMegapixel` (evidence).
+        "resolutions": ["1024x1024", "768x1024", "1024x768", "1280x720", "720x1280", "1216x832", "832x1216", "1152x896", "896x1152", "1536x1536", "2048x1152", "1152x2048", "2048x1408", "1408x2048", "2048x2048", "3072x3072", "4096x2304", "2304x4096", "4096x2816", "2816x4096", "4096x4096"],
         // The per-side request envelope, declared so Image Studio's ratio + megapixel picker can draw
-        // every shape at the model's 4 MP (2048²) ceiling — 21:9 at 3120x1344, 16:9 at 2720x1536 —
-        // instead of stopping at the 2048 edge of the presets. These are exactly the PINNED engine's
-        // RES_MIN / RES_MAX on BOTH backends (candle-gen-krea `lib.rs`, mlx-gen-krea `model.rs`); the
-        // area stays bounded by the largest preset (the picker's ceiling, and the memory gate above
-        // it). Equal to the API's blanket 256..4096, so enqueue admission is unchanged; no grid is
-        // declared, so the image API keeps not enforcing one (the engine's own ÷16 check does).
+        // every shape up to the model's 16 MP (4096²) ceiling — wide shapes are bounded by the 4096 side
+        // (21:9 at 4096x1760) — instead of stopping at the edges of the presets. These are exactly the
+        // PINNED engine's RES_MIN / RES_MAX on BOTH backends (candle-gen-krea `lib.rs`, mlx-gen-krea
+        // `model.rs`). `maxPixels` declares the 16 MP area the image API refuses above; the picker's
+        // ceiling is the largest preset the host's memory gate still offers. Equal to the API's blanket
+        // 256..4096, so enqueue admission is unchanged; no grid is declared, so the image API keeps not
+        // enforcing one (the engine's own ÷16 check does).
         "minDimension": 256,
         "maxDimension": 4096,
+        "maxPixels": 16777216,
         "count": [1, 2, 4],
         // Raw routes the per-generation sampler/scheduler knobs through the unified framework, exactly
         // like Turbo — the `krea_2_raw` descriptor advertises curated_sampler_names()/
@@ -6033,6 +6057,9 @@
       // co-reside). q4/bf16 ESTIMATED from the measured q8 using Turbo's inter-tier gaps (q8−q4 ≈ 4.6,
       // bf16−q8 ≈ 13). No `int8-convrot` tier (that checkpoint is Turbo-only, sc-9300). minMemoryGb 32
       // gates visibility (the default q8 tier needs 33.4, so a 32 GB card falls to q4 via the per-tier pick).
+      // Resolution slope: 1.0 GB/MP, Turbo's measured slope (same DiT, TE and VAE); the one Raw point,
+      // q8 with true CFG @4096², peaked 38.55 GB against a served 49.1 GB threshold (2026-12-15, RTX PRO
+      // 6000, desktop app job metrics).
       "candle": {
 
       },

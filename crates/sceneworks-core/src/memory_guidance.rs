@@ -54,7 +54,8 @@ pub const MEMORY_HEADROOM_FRACTION: f64 = 0.9;
 pub const RESOLUTION_BASELINE_PIXELS: u64 = 1536 * 1536;
 
 /// Transient (GB) one single-pass generation needs per megapixel ABOVE the baseline, anchored on the
-/// measured ~14 GiB 1024² decode + attention transient (≈13 GB/MP).
+/// measured ~14 GiB 1024² decode + attention transient (≈13 GB/MP). The default slope only: a
+/// model whose lane evidence carries a measured `resolutionPeakGbPerMegapixel` uses that instead.
 pub const HIGHRES_TRANSIENT_GB_PER_MP: f64 = 13.0;
 
 /// Quant tiers in fidelity order, HIGHEST first. The suggestion walks this order.
@@ -463,12 +464,26 @@ impl<'a> Entry<'a> {
     fn resolution_floor_gb(&self, lane: Lane, tier: Option<&str>) -> Option<f64> {
         if let Some((peak, pixels)) = tier.and_then(|tier| self.tier_peak_evidence(lane, tier)) {
             let geometry_delta_mp = (RESOLUTION_BASELINE_PIXELS as f64 - pixels) / 1_000_000.0;
-            let normalized = peak + HIGHRES_TRANSIENT_GB_PER_MP * geometry_delta_mp;
+            let normalized = peak + self.resolution_gb_per_mp(lane) * geometry_delta_mp;
             if normalized.is_finite() && normalized > 0.0 {
                 return Some(normalized);
             }
         }
         self.blanket_floor_gb(lane, None)
+    }
+
+    /// GB the lane's overall peak grows per output megapixel: the model's own MEASURED
+    /// `<lane>.resolutionPeakGbPerMegapixel` when its evidence carries one, else the shared
+    /// [`HIGHRES_TRANSIENT_GB_PER_MP`]. The shared slope is the single-pass 1024² decode +
+    /// attention transient; an engine with flash attention and a tiled VAE decode grows far
+    /// slower (Krea 2 on Candle: under 1 GB/MP), and the shared slope then hides sizes the host
+    /// runs comfortably.
+    fn resolution_gb_per_mp(&self, lane: Lane) -> f64 {
+        positive(
+            self.block(lane)
+                .and_then(|block| block.get("resolutionPeakGbPerMegapixel")),
+        )
+        .unwrap_or(HIGHRES_TRANSIENT_GB_PER_MP)
     }
 
     /// Minimum host GB per declared resolution bucket above the baseline, from `floor`.
@@ -477,6 +492,7 @@ impl<'a> Entry<'a> {
         let Some(floor) = floor else {
             return thresholds;
         };
+        let gb_per_mp = self.resolution_gb_per_mp(lane);
         for bucket in self
             .model
             .get("limits")
@@ -493,7 +509,7 @@ impl<'a> Entry<'a> {
                 continue;
             }
             let extra_mp = (pixels - RESOLUTION_BASELINE_PIXELS as f64) / 1_000_000.0;
-            let required = floor + HIGHRES_TRANSIENT_GB_PER_MP * extra_mp;
+            let required = floor + gb_per_mp * extra_mp;
             // Candle's `minMemoryGb` is already a dedicated-VRAM host requirement; the MLX
             // shared-pool budget leaves `1 - MEMORY_HEADROOM_FRACTION` for the OS.
             let host = match lane {

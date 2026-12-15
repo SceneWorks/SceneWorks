@@ -17,6 +17,7 @@ const BACKEND_FIELDS: &[&str] = &[
     "memoryStrategyStructuralExemptions",
     "minMemoryGb",
     "minMemoryGbByTier",
+    "resolutionPeakGbPerMegapixel",
     "sequentialPeakGb",
     "supportsSequentialOffload",
     "turboFit",
@@ -235,9 +236,9 @@ fn validate_backend(id: &str, backend: &str, fields: &Value, model: &Value) -> R
             "minMemoryGb" | "vramMeasuredPixels" => value.as_u64().is_some(),
             "measured" | "supportsSequentialOffload" => value.is_boolean(),
             "calibrations" => value.is_array(),
-            "imageActivationGbPerMegapixel" | "measuredSiblingActiveDiskFraction" => {
-                value.as_f64().is_some()
-            }
+            "imageActivationGbPerMegapixel"
+            | "measuredSiblingActiveDiskFraction"
+            | "resolutionPeakGbPerMegapixel" => value.as_f64().is_some(),
             _ => value.is_object(),
         };
         if !valid {

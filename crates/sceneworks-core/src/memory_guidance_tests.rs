@@ -316,6 +316,50 @@ fn resolution_thresholds_cover_only_declared_buckets_above_the_baseline() {
         .is_none());
 }
 
+/// A lane's own measured `resolutionPeakGbPerMegapixel` replaces the shared 13 GB/MP slope in BOTH
+/// places it appears — lifting a tier peak to the baseline and pricing each bucket above it — and
+/// only on that lane.
+#[test]
+fn a_measured_lane_slope_replaces_the_shared_resolution_transient() {
+    let model = json!({
+        "mlx": {"minMemoryGb": 48},
+        "candle": {
+            "minMemoryGb": 32,
+            "vramGbByTier": {"q8": 35.0},
+            "vramMeasuredPixels": 1_048_576,
+            "resolutionPeakGbPerMegapixel": 0.5,
+        },
+        "downloads": [hf("q8", json!({"peakMemoryBytes": 22.0 * GIB, "measuredPixels": 1_048_576}))],
+        "limits": {"resolutions": ["1024x1024", "2048x2048", "4096x4096"]},
+    });
+    let served = guidance(&model);
+    let lift = (1536.0 * 1536.0 - 1024.0 * 1024.0) / 1_000_000.0;
+    let extra = |side: f64| (side * side - 1536.0 * 1536.0) / 1_000_000.0;
+    assert_eq!(
+        tier(&served, "candle", "q8")["resolutionMinHostGb"],
+        json!({
+            "2048x2048": 35.0 + 0.5 * lift + 0.5 * extra(2048.0),
+            "4096x4096": 35.0 + 0.5 * lift + 0.5 * extra(4096.0),
+        })
+    );
+    assert_eq!(
+        served["candle"]["resolutionMinHostGb"],
+        json!({"2048x2048": 32.0 + 0.5 * extra(2048.0), "4096x4096": 32.0 + 0.5 * extra(4096.0)})
+    );
+    // The MLX lane declares no slope of its own and keeps the shared default.
+    assert_eq!(
+        tier(&served, "mlx", "q8")["resolutionMinHostGb"]["4096x4096"],
+        json!((22.0 + 13.0 * lift + 13.0 * extra(4096.0)) / MEMORY_HEADROOM_FRACTION)
+    );
+    // A non-positive slope is not evidence: the shared default stands.
+    let mut zero = model.clone();
+    zero["candle"]["resolutionPeakGbPerMegapixel"] = json!(0.0);
+    assert_eq!(
+        guidance(&zero)["candle"]["resolutionMinHostGb"]["4096x4096"],
+        json!(32.0 + 13.0 * extra(4096.0))
+    );
+}
+
 #[test]
 fn the_packaged_sdxl_endpoint_prices_its_own_coordinate_only() {
     let pair =

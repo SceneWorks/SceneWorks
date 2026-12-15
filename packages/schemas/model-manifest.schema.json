@@ -1583,6 +1583,13 @@
                 ],
                 "description": "Per-tier form of minMemoryGb for a model whose installable tiers have genuinely different floors (sc-24112). SAME semantics as the scalar: an ALREADY-PADDED floor, never a raw peak, so no consumer adds headroom on top of it — which is exactly what distinguishes it from vramGbByTier's measured/estimated peak ladder. A tier with no row falls back to the scalar minMemoryGb, so the scalar must stay the conservative value for any tier key not listed (including nvfp4). The value may be DERIVED (parameter counts x dtype width plus a stated transient model); the entry's own comment must say which, because this key carries no evidence class of its own. Advisory on MLX: the Model Manager quotes it and the tier suggestion vetoes a tier whose row exceeds the host; the MLX fit gate does not read it (it admits from the provider's own memory contract). The one MLX runtime reader is the check of the describers that come in tiers, which have no provider memory contract: it refuses a tier whose row exceeds total unified memory before the first image."
               },
+              "resolutionPeakGbPerMegapixel": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "x-sceneworks-contract": "advisory",
+                "x-sceneworks-readers": [{ "path": "crates/sceneworks-core/src/memory_guidance.rs", "anchor": "resolutionPeakGbPerMegapixel" }],
+                "description": "MEASURED growth of this lane's overall generation peak, in GB per output megapixel, between the tier peaks' measurement geometry and a high-resolution render of the same model on the same lane. Read ONLY by the API's memory guidance (crates/sceneworks-core/src/memory_guidance.rs) to predict which declared resolution buckets above 1536² a host can hold (resolutionMinHostGb), in place of the shared 13 GB/MP single-pass default that over-states engines with flash attention and a tiled VAE decode. Never read by a worker fit gate (contrast imageActivationGbPerMegapixel, which the Candle fit gate charges), so it cannot change admission. Take the largest slope across the measured tiers; the entry's evidence must say where it was measured."
+              },
               "measuredSiblingActiveDiskFraction": {
                 "type": "number",
                 "exclusiveMinimum": 0,
@@ -1921,6 +1928,13 @@
                 "type": "object",
                 "description": "Candle/CUDA SEQUENTIAL-residency peak or conservative high-water VRAM (GB) at the vramMeasuredPixels geometry, keyed by quant tier — the largest single working set when the provider loads→uses→drops each component in phase order (text encoders dropped before the DiT). The sibling measured flag says whether it is calibrated evidence. Always ≤ the resident vramGbByTier. Present only for sequential-capable providers (the candle FLUX lane, epic 10765 sc-10769). The fit-gate consults it as the SECOND-stage check (sc-10856): when the resident peak forces sequential offload but this peak still exceeds free VRAM, reject before load instead of running into a reactive OOM. Absent this number the gate keeps its best-effort behavior (run sequentially, reactive-OOM backstop).",
                 "additionalProperties": { "type": "number" }
+              },
+              "resolutionPeakGbPerMegapixel": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "x-sceneworks-contract": "advisory",
+                "x-sceneworks-readers": [{ "path": "crates/sceneworks-core/src/memory_guidance.rs", "anchor": "resolutionPeakGbPerMegapixel" }],
+                "description": "MEASURED growth of this lane's overall generation peak, in GB per output megapixel, between the tier peaks' measurement geometry and a high-resolution render of the same model on the same lane. Read ONLY by the API's memory guidance (crates/sceneworks-core/src/memory_guidance.rs) to predict which declared resolution buckets above 1536² a host can hold (resolutionMinHostGb), in place of the shared 13 GB/MP single-pass default that over-states engines with flash attention and a tiled VAE decode. Never read by a worker fit gate (contrast imageActivationGbPerMegapixel, which the Candle fit gate charges), so it cannot change admission. Take the largest slope across the measured tiers; the entry's evidence must say where it was measured."
               },
               "imageActivationGbPerMegapixel": {
                 "type": "number",
@@ -2749,6 +2763,11 @@
                             "required": [
                               "measuredSiblingActiveDiskFraction"
                             ]
+                          },
+                          {
+                            "required": [
+                              "resolutionPeakGbPerMegapixel"
+                            ]
                           }
                         ]
                       }
@@ -2838,6 +2857,11 @@
                           {
                             "required": [
                               "measuredSiblingActiveDiskFraction"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "resolutionPeakGbPerMegapixel"
                             ]
                           }
                         ]
