@@ -1933,12 +1933,12 @@ fn network_share_volume_id(source: &str) -> Option<String> {
         let host = authority
             .rsplit_once('@')
             .map_or(authority, |(_, host)| host);
-        // An explicit port (`host:445`) names the same share. A bracketed IPv6 host keeps its colons.
+        // The default SMB port (`host:445`, or NetBIOS `host:139`) names the same share as no port;
+        // any other port is another endpoint and stays in the identity. A bracketed IPv6 host
+        // keeps its colons.
         let host = match host.rsplit_once(':') {
-            Some((name, port))
-                if !port.is_empty()
-                    && port.bytes().all(|byte| byte.is_ascii_digit())
-                    && (!name.contains(':') || (name.starts_with('[') && name.ends_with(']'))) =>
+            Some((name, "445" | "139"))
+                if !name.contains(':') || (name.starts_with('[') && name.ends_with(']')) =>
             {
                 name
             }

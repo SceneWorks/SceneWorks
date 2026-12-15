@@ -87,6 +87,15 @@ fn network_share_volume_id_names_server_and_share() {
         network_share_volume_id("//tower/Models/library-A"),
         network_share_volume_id("//tower/Models/library-a")
     );
+    // A non-default SMB port is another endpoint.
+    assert_eq!(
+        network_share_volume_id("//tower:1445/Models"),
+        Some("network-share:smb:tower:1445/models".to_owned())
+    );
+    assert_ne!(
+        network_share_volume_id("//tower:1445/Models"),
+        network_share_volume_id("//tower:2445/Models")
+    );
     // An SMB share and an NFS export of the same name can be unrelated folders.
     assert_ne!(
         network_share_volume_id("//tower/models"),
