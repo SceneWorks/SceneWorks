@@ -95,6 +95,15 @@ fn network_share_volume_id_names_server_and_share() {
         network_share_volume_id("Tower.local:/mnt/user/Models/"),
         Some("network-share:tower/mnt/user/Models".to_owned())
     );
+    // An NFS server's root export (an NFSv4 pseudo-root included) is a share of its own.
+    assert_eq!(
+        network_share_volume_id("tower:/"),
+        Some("network-share:tower/".to_owned())
+    );
+    assert_ne!(
+        network_share_volume_id("tower:/"),
+        network_share_volume_id("tower:/models")
+    );
     assert_ne!(
         network_share_volume_id("//tower/Models"),
         network_share_volume_id("//tower/Backups")
@@ -111,7 +120,6 @@ fn network_share_volume_id_names_server_and_share() {
         "//tower",
         "//tower/",
         "///Models",
-        "tower:/",
         ":/export",
         "",
     ] {
@@ -163,6 +171,36 @@ fn replacement_plan_identity_survives_a_javascript_number_round_trip() {
         "demotedRepositories": [],
     });
     assert!(serde_json::from_value::<LibraryReplacementPlan>(unknown).is_err());
+}
+
+/// The app reads the literal `<HF_HOME>/hub`, so a pick is its parent's hub only when that path
+/// names it. `HUB` is the same folder as `hub` on a case-insensitive filesystem and a different one
+/// on a case-sensitive filesystem; the answer must follow the filesystem, not the spelling.
+#[test]
+fn a_hub_pick_maps_to_its_parent_only_when_parent_hub_names_it() {
+    let temp = TempDir::new().unwrap();
+    let cache = temp.path().join("cache");
+    let upper = cache.join("HUB");
+    std::fs::create_dir_all(&upper).unwrap();
+    let case_insensitive = cache.join("hub").is_dir();
+    assert_eq!(hub_folder_parent(&upper).is_some(), case_insensitive);
+    assert_eq!(
+        cache_home_for_picked_folder(&upper),
+        if case_insensitive {
+            cache.clone()
+        } else {
+            upper.clone()
+        }
+    );
+    // A folder that does not exist yet is matched by its exact name only.
+    let missing = temp.path().join("models");
+    assert_eq!(hub_folder_parent(&missing.join("HUB")), None);
+    assert_eq!(
+        hub_folder_parent(&missing.join("hub")),
+        Some(missing.clone())
+    );
+    assert_eq!(hub_folder_parent(&missing.join("hubble")), None);
+    assert_eq!(hub_folder_parent(Path::new("hub")), None);
 }
 
 #[test]

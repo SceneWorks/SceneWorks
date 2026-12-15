@@ -309,21 +309,13 @@ fn storage_override_input_for(
 
 /// The `HF_HOME` for a folder picked as the model cache. The app reads models from `<HF_HOME>/hub`,
 /// so picking the `hub` folder itself means its parent; storing it as given would read `hub/hub`.
-/// A folder named `hub` that itself holds `hub` is a cache home and is kept. Settings → Model
-/// library maps a pick the same way (`resolve_fresh_cache_home`).
+/// The decision is core's, shared with Settings → Model library so both pick the same library.
 fn hf_home_from_picked_folder(picked: &str) -> String {
-    let path = Path::new(picked);
-    let is_hub = path
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("hub"))
-        && !path.join("hub").is_dir();
-    match path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        Some(parent) if is_hub => parent.to_string_lossy().into_owned(),
-        _ => picked.to_owned(),
-    }
+    sceneworks_core::model_artifacts::external_library::cache_home_for_picked_folder(Path::new(
+        picked,
+    ))
+    .to_string_lossy()
+    .into_owned()
 }
 
 fn storage_override_input(name: &str, value: &str) -> Result<Option<String>, String> {
@@ -2220,7 +2212,7 @@ mod tests {
             "/Volumes/Models/huggingface"
         );
         assert_eq!(
-            hf_home_from_picked_folder("/Volumes/Models/huggingface/HUB/"),
+            hf_home_from_picked_folder("/Volumes/Models/huggingface/hub/"),
             "/Volumes/Models/huggingface"
         );
         assert_eq!(

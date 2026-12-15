@@ -1284,11 +1284,39 @@ pub struct RelocationTarget {
     pub hf_home: PathBuf,
 }
 
+/// The cache home whose `hub` is `picked`, when `picked` is a hub folder: the app reads models from
+/// the literal `<HF_HOME>/hub`, so `picked` is that folder only when `<parent>/hub` names it — the
+/// exact name `hub`, or another casing that resolves to the same directory on a case-insensitive
+/// filesystem. On a case-sensitive one, `HUB` is a different folder from `hub` and is not a hub.
+pub fn hub_folder_parent(picked: &Path) -> Option<PathBuf> {
+    let parent = picked
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())?;
+    let name = picked.file_name()?;
+    if !name.eq_ignore_ascii_case("hub") {
+        return None;
+    }
+    let addressed =
+        name == "hub" || same_file::is_same_file(parent.join("hub"), picked).unwrap_or(false);
+    addressed.then(|| parent.to_path_buf())
+}
+
+/// The `HF_HOME` for a folder the operator picked as a new model cache: the folder itself, unless it
+/// is the `hub` of its parent (see [`hub_folder_parent`]). A folder that holds its own `hub` is a
+/// cache home whatever it is named. Shared by the desktop first-run storage step and Settings, so
+/// the two can never choose different libraries for the same pick.
+pub fn cache_home_for_picked_folder(picked: &Path) -> PathBuf {
+    if picked.join("hub").is_dir() {
+        return picked.to_path_buf();
+    }
+    hub_folder_parent(picked).unwrap_or_else(|| picked.to_path_buf())
+}
+
 /// Map a folder the operator picked to the pair of paths a FRESH cache home needs — the shape used
 /// when this installation has no install evidence (see
 /// [`ExternalLibraryBindingStore::has_install_evidence`]). No repository layout is required: the
 /// picked folder is the cache home (its `hub` child is the library root, created by the caller
-/// when it adopts), unless the folder is itself named `hub`, in which case its parent is the home.
+/// when it adopts), unless it is its parent's `hub` (see [`cache_home_for_picked_folder`]).
 /// Everything else about the home/hub pairing matches [`resolve_relocation_target`].
 pub fn resolve_fresh_cache_home(
     picked: &Path,
@@ -1299,23 +1327,10 @@ pub fn resolve_fresh_cache_home(
     if !canonical.is_dir() {
         return Err(LibraryRelocationRejection::NotADirectory);
     }
-    // A folder named `hub` that itself holds `hub` is a cache home that happens to be named `hub`.
-    let is_hub = picked
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("hub"))
-        && !picked.join("hub").is_dir();
-    if is_hub {
-        return match picked.parent() {
-            Some(home) => Ok(RelocationTarget {
-                hf_home: home.to_path_buf(),
-                library_root: picked,
-            }),
-            None => Err(LibraryRelocationRejection::HubDirectoryExpected),
-        };
-    }
+    let hf_home = cache_home_for_picked_folder(&picked);
     Ok(RelocationTarget {
-        library_root: picked.join("hub"),
-        hf_home: picked,
+        library_root: hf_home.join("hub"),
+        hf_home,
     })
 }
 
@@ -1348,16 +1363,12 @@ pub fn resolve_relocation_target(
     if !has_repository_layout(&canonical) {
         return Err(LibraryRelocationRejection::NotAModelLibrary);
     }
-    let is_hub = picked
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("hub"));
-    let parent = picked.parent().map(Path::to_path_buf);
-    match (is_hub, parent) {
-        (true, Some(home)) => Ok(RelocationTarget {
-            library_root: picked,
+    match hub_folder_parent(&picked) {
+        Some(home) => Ok(RelocationTarget {
+            library_root: home.join("hub"),
             hf_home: home,
         }),
-        _ => Err(LibraryRelocationRejection::HubDirectoryExpected),
+        None => Err(LibraryRelocationRejection::HubDirectoryExpected),
     }
 }
 
@@ -1932,18 +1943,21 @@ fn network_share_volume_id(source: &str) -> Option<String> {
             }
             _ => host,
         };
-        (host, share.trim_matches('/').to_ascii_lowercase())
+        // An SMB/AFP source must name a share; the server alone is not one.
+        let share = share.trim_matches('/').to_ascii_lowercase();
+        if share.is_empty() {
+            return None;
+        }
+        (host, share)
     } else {
         if source.starts_with('/') {
             return None;
         }
+        // An NFS export may be the server's root (`tower:/`), an NFSv4 pseudo-root included.
         let (host, export) = source.split_once(":/")?;
         (host, format!("/{}", export.trim_end_matches('/')))
     };
     let host = normalize_share_host(host)?;
-    if share.trim_matches('/').is_empty() {
-        return None;
-    }
     Some(format!(
         "{NETWORK_SHARE_VOLUME_PREFIX}{host}/{}",
         share.trim_start_matches('/')
