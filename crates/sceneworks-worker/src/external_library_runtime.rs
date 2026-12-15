@@ -7536,8 +7536,10 @@ mod tests {
             std::fs::write(path.join(".last-used"), b"").unwrap();
             std::fs::write(path.join(PORTABLE_BUNDLE_LAYOUT_MARKER), b"").unwrap();
         }
-        let sparse = std::fs::File::create(current.join("bundle/weights")).unwrap();
-        sparse.set_len(PORTABLE_CACHE_MAX_BYTES + 1).unwrap();
+        crate::test_fixture_disk::create_sparse_weights(
+            &current.join("bundle/weights"),
+            PORTABLE_CACHE_MAX_BYTES + 1,
+        );
         std::fs::write(old.join("bundle/old"), b"old").unwrap();
         prune_portable_snapshots(Some(&current), &settings).unwrap();
         assert!(current.join("bundle/weights").exists());
