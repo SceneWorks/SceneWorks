@@ -81,7 +81,7 @@ try {
   const clientArgs = ['--live', '--pair'];
   const result = await launch(process.execPath,[join(scratch,client),...clientArgs], {
     ...childEnv, SW_SMOKE_APP_ROOT:app, SW_SMOKE_APP_SHA:git(['rev-parse','HEAD']),
-    SW_SMOKE_INFERENCE_SHA:'33f89f9c1478b01d9139ab16a3a3a07a03debc0a',
+    SW_SMOKE_INFERENCE_SHA:'fee979c19705ba4b0ec807185a32396f862ab62e',
     SW_SMOKE_STATE:state, SW_SMOKE_API_LOG:join(state,'api.log'), SW_SMOKE_MODEL_STORAGE:hub,
     SW_SMOKE_BACKEND:'mlx', SW_SMOKE_WORKER_ID:workerId, SW_SMOKE_GPU_ID:'mlx',
     SW_SMOKE_API_PID:String(server.child.pid), SW_SMOKE_LICENSE_ACK:'1',

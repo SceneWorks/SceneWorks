@@ -254,10 +254,14 @@ async function execute() {
   async function completed(jobId, owner, seconds) {
     const started = Date.now();
     let last;
+    let queuedAt = Date.now();
     while (Date.now() - started < 1000 * seconds) {
       const job = await must('GET', jobs(jobId));
       assert(!job.workerId || job.workerId === owner, 'A foreign worker claimed the isolated job');
-      const event = { id: jobId, status: job.status, stage: job.stage, workerId: job.workerId, backend: job.backend };
+      const verifying = job.status === 'pending_verification';
+      if (verifying) queuedAt = Date.now();
+      const event = { id: jobId, status: job.status, stage: job.stage, workerId: job.workerId, backend: job.backend,
+        ...(verifying ? { message: job.message, progress: job.progress } : {}) };
       const signature = JSON.stringify(event);
       if (signature !== last) { last = signature; receipt.events.push(event); await save(); }
       assert(!['failed', 'canceled'].includes(job.status), job.error ?? 'Owned job failed or canceled');
@@ -265,7 +269,7 @@ async function execute() {
         assert.equal(job.workerId, owner);
         return job;
       }
-      if (!job.workerId && Date.now() - started > 300_000) throw new Error('Owned job remained unclaimed');
+      if (!job.workerId && Date.now() - queuedAt > 300_000) throw new Error('Owned job remained unclaimed');
       await new Promise(resolve => setTimeout(resolve, 1500));
     }
     throw new Error('Owned job exceeded its wait budget');
@@ -426,20 +430,18 @@ function assertAccepted({ status, value }) {
   assert(status >= 200 && status < 300, `Owned API request failed (HTTP ${status}): ${value?.detail ?? 'no detail'}`);
 }
 
-// The API checks model files for at most five minutes per request, then asks for a retry. Files it
-// finished stay recorded, so each retry only hashes the rest.
+// SW-7527: model-file verification no longer runs inside the request. A slow first check must be
+// accepted as a pending_verification job, never refused with the old five-minute 409.
 async function submitJob(send, save, receipt) {
-  for (let attempt = 1; ; attempt++) {
-    const result = await send();
-    const timedOut = result.status === 409 && result.value?.detail?.startsWith('Model-file verification timed out');
-    if (timedOut && attempt < 4) {
-      receipt.events.push({ label: 'model-file verification timed out; retrying', attempt });
-      await save();
-      continue;
-    }
-    assertAccepted(result);
-    return result.value;
-  }
+  const started = Date.now();
+  const result = await send();
+  const timedOut = result.status === 409 && result.value?.detail?.startsWith('Model-file verification timed out');
+  receipt.events.push({ label: 'job request answered', statusCode: result.status, jobStatus: result.value?.status,
+    seconds: Math.round((Date.now() - started) / 100) / 10 });
+  await save();
+  assert(!timedOut, 'The API still refused the first Generate with the model-file verification timeout');
+  assertAccepted(result);
+  return result.value;
 }
 
 // Built-in fetch stops after 300 seconds without response headers, whatever its signal allows.

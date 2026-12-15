@@ -1167,7 +1167,7 @@ jobs:
     permissions:
       contents: read
     env:
-      APP_SOURCE: 7efab7196788c0e9b42e60ef32dd663b22a31e4f
+      APP_SOURCE: aaa66fac0eaaa689c3aadf9337401ef155298d26
       EDIT_PROOF_HUB: /Volumes/Models/huggingface/hub
       SW_SMOKE_EDIT_ONLY: '1'
     steps:
@@ -1177,7 +1177,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 7efab7196788c0e9b42e60ef32dd663b22a31e4f
+          ref: aaa66fac0eaaa689c3aadf9337401ef155298d26
           path: app-proof
           persist-credentials: false
       - name: Verify the assigned Mac, local weight cache and exact app checkout
