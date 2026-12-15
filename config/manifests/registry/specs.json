@@ -71027,7 +71027,6 @@
           "provider": "krea_2_raw"
         },
         "minMemoryGb": 32,
-        "resolutionPeakGbPerMegapixel": 1.0,
         "vramGbByTier": {
           "bf16": 46.4,
           "q4": 28.8,
@@ -74282,7 +74281,6 @@
           }
         },
         "minMemoryGb": 32,
-        "resolutionPeakGbPerMegapixel": 1.0,
         "sequentialPeakGb": {
           "bf16": 39.4,
           "int8-convrot": 28.6,

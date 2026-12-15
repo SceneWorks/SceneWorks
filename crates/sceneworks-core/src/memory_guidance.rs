@@ -54,8 +54,8 @@ pub const MEMORY_HEADROOM_FRACTION: f64 = 0.9;
 pub const RESOLUTION_BASELINE_PIXELS: u64 = 1536 * 1536;
 
 /// Transient (GB) one single-pass generation needs per megapixel ABOVE the baseline, anchored on the
-/// measured ~14 GiB 1024² decode + attention transient (≈13 GB/MP). The default slope only: a
-/// model whose lane evidence carries a measured `resolutionPeakGbPerMegapixel` uses that instead.
+/// measured ~14 GiB 1024² decode + attention transient (≈13 GB/MP). Used only where a lane has no
+/// measured resident growth (`resident_large`) to price a bucket from its anchors.
 pub const HIGHRES_TRANSIENT_GB_PER_MP: f64 = 13.0;
 
 /// Quant tiers in fidelity order, HIGHEST first. The suggestion walks this order.
@@ -74,6 +74,13 @@ impl Lane {
         match self {
             Lane::Mlx => "mlx",
             Lane::Candle => "candle",
+        }
+    }
+
+    fn anchor_backend(self) -> crate::memory_anchor::AnchorBackend {
+        match self {
+            Lane::Mlx => crate::memory_anchor::AnchorBackend::Mlx,
+            Lane::Candle => crate::memory_anchor::AnchorBackend::Candle,
         }
     }
 }
@@ -464,7 +471,7 @@ impl<'a> Entry<'a> {
     fn resolution_floor_gb(&self, lane: Lane, tier: Option<&str>) -> Option<f64> {
         if let Some((peak, pixels)) = tier.and_then(|tier| self.tier_peak_evidence(lane, tier)) {
             let geometry_delta_mp = (RESOLUTION_BASELINE_PIXELS as f64 - pixels) / 1_000_000.0;
-            let normalized = peak + self.resolution_gb_per_mp(lane) * geometry_delta_mp;
+            let normalized = peak + HIGHRES_TRANSIENT_GB_PER_MP * geometry_delta_mp;
             if normalized.is_finite() && normalized > 0.0 {
                 return Some(normalized);
             }
@@ -472,44 +479,110 @@ impl<'a> Entry<'a> {
         self.blanket_floor_gb(lane, None)
     }
 
-    /// GB the lane's overall peak grows per output megapixel: the model's own MEASURED
-    /// `<lane>.resolutionPeakGbPerMegapixel` when its evidence carries one, else the shared
-    /// [`HIGHRES_TRANSIENT_GB_PER_MP`]. The shared slope is the single-pass 1024² decode +
-    /// attention transient; an engine with flash attention and a tiled VAE decode grows far
-    /// slower (Krea 2 on Candle: under 1 GB/MP), and the shared slope then hides sizes the host
-    /// runs comfortably.
-    fn resolution_gb_per_mp(&self, lane: Lane) -> f64 {
-        positive(
-            self.block(lane)
-                .and_then(|block| block.get("resolutionPeakGbPerMegapixel")),
-        )
-        .unwrap_or(HIGHRES_TRANSIENT_GB_PER_MP)
+    /// Minimum host GB per declared resolution bucket above the baseline, for `tier` (or, `None`,
+    /// the lane), or `None` for a tier with no basis to predict from.
+    ///
+    /// The model's measured memory anchors are the estimator wherever they apply (AGENTS.md: every
+    /// request geometry is derived from the measured anchors with the established estimator): a
+    /// lane whose model carries a two-size resident pair (`resident_large`) prices each bucket as
+    /// the tier's resident anchor grown by that measured slope ([`ResidentGrowth::price`]) — the
+    /// law the worker's admission prices the same resident request with. That law is bounded by
+    /// the larger measured size: past it the store cannot show attention has stopped growing
+    /// quadratically, so such a bucket gets NO threshold, which the web reads as "no basis to
+    /// predict" and offers (the worker's fit gate, which holds the engine's score cap, decides).
+    /// A lane or tier without anchors keeps the shared single-pass law (`HIGHRES_TRANSIENT_GB_PER_MP`
+    /// over the 1536² baseline) exactly as before.
+    ///
+    /// [`ResidentGrowth::price`]: crate::memory_anchor::ResidentGrowth::price
+    fn resolution_thresholds(&self, lane: Lane, tier: Option<&str>) -> Option<Map<String, Value>> {
+        if let Some(thresholds) = self.anchor_resolution_thresholds(lane, tier) {
+            return Some(thresholds);
+        }
+        if let Some(tier) = tier {
+            self.tier_peak_evidence(lane, tier)?;
+        }
+        Some(self.law_resolution_thresholds(lane, self.resolution_floor_gb(lane, tier)))
     }
 
-    /// Minimum host GB per declared resolution bucket above the baseline, from `floor`.
-    fn resolution_thresholds(&self, lane: Lane, floor: Option<f64>) -> Map<String, Value> {
-        let mut thresholds = Map::new();
-        let Some(floor) = floor else {
-            return thresholds;
-        };
-        let gb_per_mp = self.resolution_gb_per_mp(lane);
-        for bucket in self
-            .model
+    /// The declared resolution buckets above the 1536² baseline, with their sides.
+    fn high_resolution_buckets(&self) -> Vec<(&'a str, u32, u32)> {
+        self.model
             .get("limits")
             .and_then(|limits| limits.get("resolutions"))
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-        {
-            let Some(pixels) = bucket_pixels(bucket) else {
-                continue;
-            };
-            if pixels <= RESOLUTION_BASELINE_PIXELS as f64 {
-                continue;
+            .filter_map(|bucket| {
+                let (width, height) = bucket_sides(bucket)?;
+                (u64::from(width) * u64::from(height) > RESOLUTION_BASELINE_PIXELS)
+                    .then_some((bucket, width, height))
+            })
+            .collect()
+    }
+
+    /// Anchor-derived thresholds (see [`Self::resolution_thresholds`]), or `None` when the model
+    /// declares no bucket above the baseline, the lane has no measured resident growth for it, or
+    /// no resident anchor prices `tier`. The
+    /// lane row (`tier` `None`) takes, per bucket, the lightest anchored tier.
+    fn anchor_resolution_thresholds(
+        &self,
+        lane: Lane,
+        tier: Option<&str>,
+    ) -> Option<Map<String, Value>> {
+        let buckets = self.high_resolution_buckets();
+        if buckets.is_empty() {
+            return None;
+        }
+        let model_id = self.model.get("id").and_then(Value::as_str)?;
+        let store = crate::memory_anchor::packaged_memory_anchors()?;
+        let backend = lane.anchor_backend();
+        let growth = store.resident_growth(model_id, backend)?;
+        let tiers = match tier {
+            Some(tier) => vec![tier.to_owned()],
+            None => self.tier_keys(),
+        };
+        let bases: Vec<_> = tiers
+            .iter()
+            .filter_map(|tier| {
+                store
+                    .anchors_for_model_quant(&crate::memory_anchor::ModelQuantKey::image(
+                        model_id, backend, tier,
+                    ))
+                    .resident
+            })
+            .filter(|anchor| anchor.overlay.is_none() && anchor.reference_count == 0)
+            .collect();
+        if bases.is_empty() {
+            return None;
+        }
+        let mut thresholds = Map::new();
+        for (bucket, width, height) in buckets {
+            let host = bases
+                .iter()
+                .filter_map(|base| growth.price(base, width, height, 1, None, false))
+                .filter_map(|phases| {
+                    host_gb_for_peak_gb(phases.peak_bytes() as f64 / BYTES_PER_GIB, lane)
+                })
+                .reduce(f64::min);
+            if let Some(host) = host {
+                thresholds.insert(bucket.to_owned(), json!(host));
             }
+        }
+        Some(thresholds)
+    }
+
+    /// The shared single-pass law: `floor` at the 1536² baseline plus
+    /// [`HIGHRES_TRANSIENT_GB_PER_MP`] per megapixel above it.
+    fn law_resolution_thresholds(&self, lane: Lane, floor: Option<f64>) -> Map<String, Value> {
+        let mut thresholds = Map::new();
+        let Some(floor) = floor else {
+            return thresholds;
+        };
+        for (bucket, width, height) in self.high_resolution_buckets() {
+            let pixels = f64::from(width) * f64::from(height);
             let extra_mp = (pixels - RESOLUTION_BASELINE_PIXELS as f64) / 1_000_000.0;
-            let required = floor + gb_per_mp * extra_mp;
+            let required = floor + HIGHRES_TRANSIENT_GB_PER_MP * extra_mp;
             // Candle's `minMemoryGb` is already a dedicated-VRAM host requirement; the MLX
             // shared-pool budget leaves `1 - MEMORY_HEADROOM_FRACTION` for the OS.
             let host = match lane {
@@ -648,12 +721,8 @@ impl<'a> Entry<'a> {
                     .and_then(|(_, gb)| *gb)
                     .and_then(|peak| host_gb_for_peak_gb(peak, lane))),
             );
-            if self.tier_peak_evidence(lane, &tier).is_some() {
-                let floor = self.resolution_floor_gb(lane, Some(&tier));
-                row.insert(
-                    "resolutionMinHostGb".to_owned(),
-                    Value::Object(self.resolution_thresholds(lane, floor)),
-                );
+            if let Some(thresholds) = self.resolution_thresholds(lane, Some(&tier)) {
+                row.insert("resolutionMinHostGb".to_owned(), Value::Object(thresholds));
             }
             tiers.insert(tier, Value::Object(row));
         }
@@ -688,7 +757,7 @@ impl<'a> Entry<'a> {
         object.insert("uncalibrated".to_owned(), json!(self.uncalibrated(lane)));
         object.insert(
             "resolutionMinHostGb".to_owned(),
-            Value::Object(self.resolution_thresholds(lane, self.resolution_floor_gb(lane, None))),
+            Value::Object(self.resolution_thresholds(lane, None).unwrap_or_default()),
         );
         if lane == Lane::Candle {
             if let Some(endpoint) = endpoint {
@@ -716,11 +785,17 @@ fn host_gb_for_peak_gb(peak_gb: f64, lane: Lane) -> Option<f64> {
 }
 
 /// Pixel count of a `"WxH"` bucket (`None` when malformed).
-fn bucket_pixels(bucket: &str) -> Option<f64> {
+/// A "WxH" bucket's positive integral sides (the old client's `Number` parse, then integral).
+fn bucket_sides(bucket: &str) -> Option<(u32, u32)> {
     let mut parts = bucket.split('x');
-    let width = parse_js_number(parts.next()?)?;
-    let height = parse_js_number(parts.next()?)?;
-    (width > 0.0 && height > 0.0).then_some(width * height)
+    let side = |raw: &str| {
+        let value = parse_js_number(raw)?;
+        (value > 0.0 && value.fract() == 0.0 && value <= f64::from(u32::MAX))
+            .then_some(value as u32)
+    };
+    let width = side(parts.next()?)?;
+    let height = side(parts.next()?)?;
+    Some((width, height))
 }
 
 fn parse_js_number(raw: &str) -> Option<f64> {

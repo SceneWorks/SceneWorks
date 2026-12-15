@@ -120,7 +120,7 @@ fn report_dropped_builtin_memory_keys(dropped: &[DroppedBuiltinMemoryKeys]) -> O
 
 /// Backend memory-evidence keys v2 forbids on a manifest row (APPREG-4: memory data lives in the
 /// evidence store). Mirrors the `schemaVersion: 2` rule in `model-manifest.schema.json`.
-const V2_FORBIDDEN_BACKEND_MEMORY_KEYS: [&str; 17] = [
+const V2_FORBIDDEN_BACKEND_MEMORY_KEYS: [&str; 16] = [
     "minMemoryGb",
     "minMemoryGbByTier",
     "memoryStrategyContract",
@@ -137,7 +137,6 @@ const V2_FORBIDDEN_BACKEND_MEMORY_KEYS: [&str; 17] = [
     "control",
     "memoryDeclarationWithhold",
     "measuredSiblingActiveDiskFraction",
-    "resolutionPeakGbPerMegapixel",
 ];
 const V2_FORBIDDEN_FOOTPRINT_KEYS: [&str; 3] =
     ["residentMemoryBytes", "peakMemoryBytes", "measuredPixels"];

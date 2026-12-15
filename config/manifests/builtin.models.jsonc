@@ -5703,8 +5703,10 @@
         // ~3:2 4096×2816 / 2816×4096, square 4096²) sit exactly at the PINNED engine RES_MAX and render
         // sharp there. Offered for experimentation, deliberately with NO quality gate: past the 2048²
         // training size a composition can repeat a subject, which is the user's call (Turbo's Low-res start
-        // keeps the 2048² composition). The only filter is the per-host memory gate every bucket above
-        // 1536² already has, priced from the lane's MEASURED `resolutionPeakGbPerMegapixel` (evidence).
+        // keeps the 2048² composition). The only filter is the API's per-host memory guidance: on Candle
+        // the memory-anchor estimator prices each bucket up to the 2048² `resident_large` render and leaves
+        // the larger ones unpriced, so they are offered and the worker's fit gate decides; MLX has no
+        // resident pair and keeps the shared single-pass law.
         "resolutions": ["1024x1024", "896x896", "768x768", "768x1024", "1024x768", "1280x720", "720x1280", "1216x832", "832x1216", "1152x896", "896x1152", "1536x1536", "2048x1152", "1152x2048", "2048x1408", "1408x2048", "2048x2048", "3072x3072", "4096x2304", "2304x4096", "4096x2816", "2816x4096", "4096x4096"],
         // The per-side request envelope, declared so Image Studio's ratio + megapixel picker can draw
         // every shape up to the model's 16 MP (4096²) ceiling — wide shapes are bounded by the 4096 side
@@ -5749,14 +5751,9 @@
       // resident, 26.6 GB staged (Sequential + DeferredMaterialization: TE, then the resident W4A8
       // DiT). The engine publishes no calibration identity for the tier, so these rows are its
       // whole admission evidence; it never block-streams.
-      // Resolution slope (registry evidence `resolutionPeakGbPerMegapixel`, read only by the API's
-      // memory guidance for the >1536² buckets, never by the fit gate): MEASURED 2026-12-15 on an RTX
-      // PRO 6000 (sm_120) through the desktop app's job metrics (8 steps, flash attention, tiled decode):
-      // q8 peaks 21.16 GB @1024², 29.95 @2048², 36.87 @4096² → 1.0 GB/MP end to end; q4 30.90 and bf16
-      // 51.46 @4096². Priced from each tier's 1024² row above, every measured 4096² peak (plus the 2 GB
-      // allocator slack) stays under its served threshold by 8.5–12 GB.
-      // Low-res start runs higher: q8 peaked 48.48 GB @4096² (k 4, scale 0.5), 0.4 GB under its 50.9 GB
-      // threshold; the fit gate, not this guidance, decides admission.
+      // 16 MP spot check (2026-12-15, RTX PRO 6000 sm_120, desktop app job metrics, 8 steps, informational
+      // only — not admission evidence): q8 peaked 21.16 GB @1024², 29.95 @2048², 36.87 @4096²; q4 30.90 and
+      // bf16 51.46 @4096²; q8 with Low-res start (k 4, scale 0.5) 48.48 @4096².
       "candle": {
 
       },
@@ -6009,8 +6006,10 @@
         // ~3:2 4096×2816 / 2816×4096, square 4096²) sit exactly at the PINNED engine RES_MAX and render
         // sharp there. Offered for experimentation, deliberately with NO quality gate: past the 2048²
         // training size a composition can repeat a subject, which is the user's call (Turbo's Low-res start
-        // keeps the 2048² composition). The only filter is the per-host memory gate every bucket above
-        // 1536² already has, priced from the lane's MEASURED `resolutionPeakGbPerMegapixel` (evidence).
+        // keeps the 2048² composition). The only filter is the API's per-host memory guidance: on Candle
+        // the memory-anchor estimator prices each bucket up to the 2048² `resident_large` render and leaves
+        // the larger ones unpriced, so they are offered and the worker's fit gate decides; MLX has no
+        // resident pair and keeps the shared single-pass law.
         "resolutions": ["1024x1024", "768x1024", "1024x768", "1280x720", "720x1280", "1216x832", "832x1216", "1152x896", "896x1152", "1536x1536", "2048x1152", "1152x2048", "2048x1408", "1408x2048", "2048x2048", "3072x3072", "4096x2304", "2304x4096", "4096x2816", "2816x4096", "4096x4096"],
         // The per-side request envelope, declared so Image Studio's ratio + megapixel picker can draw
         // every shape up to the model's 16 MP (4096²) ceiling — wide shapes are bounded by the 4096 side
@@ -6057,9 +6056,8 @@
       // co-reside). q4/bf16 ESTIMATED from the measured q8 using Turbo's inter-tier gaps (q8−q4 ≈ 4.6,
       // bf16−q8 ≈ 13). No `int8-convrot` tier (that checkpoint is Turbo-only, sc-9300). minMemoryGb 32
       // gates visibility (the default q8 tier needs 33.4, so a 32 GB card falls to q4 via the per-tier pick).
-      // Resolution slope: 1.0 GB/MP, Turbo's measured slope (same DiT, TE and VAE); the one Raw point,
-      // q8 with true CFG @4096², peaked 38.55 GB against a served 49.1 GB threshold (2026-12-15, RTX PRO
-      // 6000, desktop app job metrics).
+      // 16 MP spot check (2026-12-15, RTX PRO 6000, desktop app job metrics, informational only): q8 with
+      // true CFG peaked 38.55 GB @4096².
       "candle": {
 
       },
