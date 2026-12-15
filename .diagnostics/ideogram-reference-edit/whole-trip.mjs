@@ -17,7 +17,7 @@ const baseRevision = '3293483fef40536b15b2edbb9696ecb870432493';
 const sourceCursor = '8712a47eef70d9d49ccee34edce695191c2eee06';
 const defaultRoot = '/Users/michael/.codex/worktrees/sw-f403-app/SceneWorks';
 const authorText = 'A teal circle resting on a pale yellow background in soft daylight.';
-const authorEdit = 'Keep the teal circle and layout from reference 1. Use the warm orange accent from reference 2.';
+const authorEdit = 'Change the circle in reference 1 to the orange color of the circle in reference 2.';
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const exactSha = /^[a-f0-9]{40}$/;
 
