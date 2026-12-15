@@ -3325,6 +3325,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         include_str!("../../../docs/calibration/sw-f398/wan-2-2-q8-mlx-optimized-evidence.json"),
     ),
     (
+        "docs/calibration/sw-f398/wan-2-2-t2v-14b-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-t2v-14b-bf16-candle-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/wan-2-2-t2v-14b-bf16-mlx-exceeded-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-f398/wan-2-2-t2v-14b-bf16-mlx-exceeded-evidence.json"
