@@ -40,6 +40,7 @@ mod media;
 mod minimax_h3_image_jobs;
 mod model_cache;
 mod model_library;
+mod model_verification;
 mod moss_image;
 #[cfg(all(
     feature = "worker-test-support",

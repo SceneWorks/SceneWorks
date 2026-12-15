@@ -1227,7 +1227,9 @@ struct InPlaceSourceFile {
 }
 
 /// The generic progress label for in-place source verification; never a provider name.
-const IN_PLACE_VERIFICATION_COMPONENT: &str = "model files";
+#[cfg(test)]
+const IN_PLACE_VERIFICATION_COMPONENT: &str =
+    sceneworks_core::verification_progress::MODEL_FILES_COMPONENT;
 
 #[cfg(test)]
 thread_local! {
@@ -1287,21 +1289,7 @@ fn verified_source_cache(settings: &Settings) -> VerifiedSourceCache {
     VerifiedSourceCache::for_data_dir(&settings.data_dir)
 }
 
-/// Run `body` with a load-progress context that reports `Verifying model files — read / total`
-/// over `files` (real path, size), so a long first verification is never silent.
-fn with_verification_progress<T>(
-    files: &[(PathBuf, u64)],
-    body: impl FnOnce(&gen_core::LoadActivityContext) -> T,
-) -> T {
-    let progress = gen_core::LoadActivityContext::capture().with_components(
-        files
-            .iter()
-            .map(|(path, _)| (path.clone(), IN_PLACE_VERIFICATION_COMPONENT.to_owned())),
-    );
-    progress.register_files(files.iter().cloned());
-    let _installed = progress.install();
-    body(&progress)
-}
+use sceneworks_core::verification_progress::with_verification_progress;
 
 fn verification_canceled(cancellation: Option<&PortableOverlayWaitCancellation>) -> bool {
     cancellation.is_some_and(PortableOverlayWaitCancellation::is_cancelled)
@@ -1329,13 +1317,11 @@ fn verify_source_once(
     };
     match cache.verify(real, &expected.sha256, &check)? {
         SourceVerification::Reused => {
-            let done = progress.file(
-                gen_core::LoadActivityPhase::Verifying,
+            sceneworks_core::verification_progress::note_verified_without_reading(
+                progress,
                 real,
-                Some(expected.size_bytes),
+                expected.size_bytes,
             );
-            done.update(expected.size_bytes);
-            done.finish();
         }
         SourceVerification::Hashed => {
             #[cfg(test)]

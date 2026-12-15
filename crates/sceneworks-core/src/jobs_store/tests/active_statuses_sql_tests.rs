@@ -41,7 +41,7 @@ fn status_groups_partition_known_wire_values_and_sql_lists() {
     );
     assert_eq!(
         super::pending_statuses_sql(),
-        "'queued', 'pending_caption', 'pending_workflow'"
+        "'queued', 'pending_caption', 'pending_workflow', 'pending_verification'"
     );
     assert_eq!(
         super::status_sql_list(&["future's status"]),

@@ -350,19 +350,15 @@ pub(crate) async fn create_job(
         &payload.requested_gpu,
     )
     .await?;
-    let portable_binding = crate::portable_admission::capture_portable_model_binding(
+    let admitted = crate::model_verification::admit_portable_binding(
         &state,
         &payload.job_type,
         &payload.payload,
         &payload.requested_gpu,
     )
-    .await?
-    .map(|binding| {
-        serde_json::to_value(binding).map_err(|error| {
-            ApiError::internal(format!("Serialize portable model binding: {error}"))
-        })
-    })
-    .transpose()?;
+    .await?;
+    let initial_status = admitted.initial_status(None);
+    let portable_binding = admitted.binding().cloned();
     let job = store_call(state.clone(), move |store, _timeout| {
         let _scope_guard = scope_guard;
         store.create_job_with_portable_binding_once(
@@ -375,7 +371,7 @@ pub(crate) async fn create_job(
                 source_job_id: None,
                 duplicate_of_job_id: None,
                 attempts: 1,
-                initial_status: None,
+                initial_status,
                 memory_warning,
             },
             model_provenance.as_ref(),
@@ -386,6 +382,7 @@ pub(crate) async fn create_job(
         )
     })
     .await?;
+    admitted.continue_for(&state, &job);
     publish(&state, "job.updated", &public_job_snapshot(job.clone()));
     request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
@@ -1208,19 +1205,23 @@ pub(crate) async fn retry_job(
     payload.payload_changes = canonical_payload;
     crate::scope_transfers::ensure_replay_lora_ownership(&state, &job_id, &payload.payload_changes)
         .await?;
+    let initial_status = portable_binding.initial_status();
+    let binding_now = portable_binding.binding.clone();
     let job = store_call(state.clone(), move |store, _timeout| {
         let _scope_guard = scope_guard;
-        store.retry_job_with_portable_binding(
+        store.retry_job_with_admission(
             &job_id,
             RetryJob {
                 payload_changes: payload.payload_changes,
             },
             model_provenance.as_ref(),
             download_binding.as_ref(),
-            portable_binding.as_ref(),
+            binding_now.as_ref(),
+            initial_status,
         )
     })
     .await?;
+    portable_binding.admitted.continue_for(&state, &job);
     publish(&state, "job.updated", &public_job_snapshot(job.clone()));
     request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
@@ -1349,15 +1350,12 @@ async fn apply_training_retry_resume(
     if let Some(output_dir) = output_dir.as_deref() {
         let active = store_call(state.clone(), move |store, _timeout| {
             let mut active = Vec::new();
-            for status in [
-                JobStatus::Queued,
-                JobStatus::Preparing,
-                JobStatus::Downloading,
-                JobStatus::LoadingModel,
-                JobStatus::Running,
-                JobStatus::Saving,
-            ] {
-                active.extend(store.list_jobs(None, Some(status.as_str()), 500)?);
+            // Every unfinished status, including a run still verifying its model files (SW-7527).
+            for status in JobStatus::pending_statuses()
+                .into_iter()
+                .chain(JobStatus::active_statuses())
+            {
+                active.extend(store.list_jobs(None, Some(status), 500)?);
             }
             Ok(active)
         })
@@ -1377,6 +1375,11 @@ async fn apply_training_retry_resume(
                 "Another run of this training job is still queued or running; wait for it to finish or cancel it first.",
             ));
         }
+    }
+    // A continuation whose model files failed to verify lost the checkpoint copy it resumes from;
+    // put it back before the resume check below reads it (SW-7527).
+    if effective_resume {
+        crate::training::restore_continuation_checkpoint(state, &job, &plan).await?;
     }
     let Some(resume) = resume else {
         return Ok(());
@@ -1519,6 +1522,8 @@ pub(crate) async fn duplicate_job(
     };
     crate::scope_transfers::ensure_replay_lora_ownership(&state, &job_id, &payload.payload_changes)
         .await?;
+    let initial_status = portable_binding.initial_status();
+    let binding_now = portable_binding.binding.clone();
     let job = store_call(state.clone(), move |store, _timeout| {
         let _scope_guard = scope_guard;
         // Both halves: main's preallocated id for a freshened FLUX.3 training duplicate, and the
@@ -1533,12 +1538,14 @@ pub(crate) async fn duplicate_job(
             model_provenance.as_ref(),
             download_binding.as_ref(),
             DuplicatePortableBinding {
-                binding: portable_binding.as_ref(),
+                binding: binding_now.as_ref(),
                 allow_rebind: fresh_portable_selection,
+                initial_status,
             },
         )
     })
     .await?;
+    portable_binding.admitted.continue_for(&state, &job);
     publish(&state, "job.updated", &public_job_snapshot(job.clone()));
     request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))
@@ -1774,18 +1781,19 @@ async fn validate_and_canonicalize_merged_generation_payload(
         JsonObject,
         Option<Value>,
         Option<Value>,
-        Option<Value>,
+        ReplayBinding,
         bool,
     ),
     ApiError,
 > {
     let job_id = job_id.to_owned();
-    let (job, download_binding, mut frozen_portable_binding) =
+    let (job, download_binding, mut frozen_portable_binding, unverified) =
         store_call(state.clone(), move |store, _timeout| {
             Ok((
                 store.get_job(&job_id)?,
                 store.download_binding(&job_id)?,
                 store.portable_model_binding(&job_id)?,
+                store.model_verification_unfinished(&job_id)?,
             ))
         })
         .await?;
@@ -2418,10 +2426,14 @@ async fn validate_and_canonicalize_merged_generation_payload(
         && frozen_portable_binding.is_some()
         && crate::portable_admission::portable_authored_options(&merged)
             != crate::portable_admission::portable_authored_options(&persisted_source_options);
+    // A job canceled or failed while its model files were still being verified (SW-7527) froze no
+    // bytes: unlike a historical job, its replay is admitted afresh, exactly as a new submission.
     let historical_new_selection = !retry
+        && !unverified
         && frozen_portable_binding.is_none()
         && merged.get("model") != persisted.get("model");
     let historical_same_selection = frozen_portable_binding.is_none()
+        && !unverified
         && !historical_new_selection
         && !sceneworks_core::model_artifacts::portable_binding::model_free_job(&job_type, &merged)
         && crate::portable_admission::portable_authored_options(&merged)
@@ -2491,70 +2503,153 @@ async fn validate_and_canonicalize_merged_generation_payload(
         None
     };
     let provenance = canonical_model_provenance(state, selected_entry, &merged).await?;
-    let candidate = if let Some(frozen) = frozen_portable_binding
-        .as_ref()
-        .filter(|_| !fresh_portable_selection)
+    let historical = historical_same_selection || historical_new_selection;
+    // A model-backed capture always yields a binding, so an unbound non-historical replay of a
+    // model-backed job can never pass the check below: refuse it before reading any file.
+    if frozen_portable_binding.is_none()
+        && !historical
+        && !unverified
+        && !sceneworks_core::model_artifacts::portable_binding::model_free_job(&job_type, &merged)
     {
-        let frozen: sceneworks_core::model_artifacts::portable_binding::PortableJobBinding =
-            serde_json::from_value(frozen.clone()).map_err(|error| {
-                ApiError::bad_request(format!("Invalid saved source binding: {error}"))
-            })?;
-        Some(
-            crate::portable_admission::validate_frozen_replay_binding(
-                state,
-                &job_type,
-                &merged,
-                &requested_gpu,
-                &frozen,
-            )
-            .await?,
-        )
-    } else {
-        crate::portable_admission::capture_portable_model_binding(
-            state,
-            &job_type,
-            &merged,
-            &requested_gpu,
-        )
-        .await?
-    };
-    let candidate = candidate
-        .map(|binding| {
-            serde_json::to_value(binding).map_err(|error| {
-                ApiError::internal(format!("Serialize portable model binding: {error}"))
-            })
-        })
-        .transpose()?;
-    match (&frozen_portable_binding, &candidate) {
-        (Some(_), Some(_)) if fresh_portable_selection => {}
-        (Some(expected), Some(actual))
-            if portable_replay_matches_frozen(
-                expected,
-                actual,
-                true,
-            )? => {}
-        (Some(_), _) => return Err(ApiError::bad_request(
-            "The model source changed since this job was admitted. Restore the original source bytes before replaying.",
-        )),
-        (None, Some(_)) if historical_same_selection || historical_new_selection => {}
-        (None, Some(_)) => return Err(ApiError::bad_request(
-            "This historical job has no portable source binding. Upgrade its manifest before retrying.",
-        )),
-        (None, None) => {}
+        return Err(no_historical_portable_binding());
     }
-    let portable_binding =
-        if fresh_portable_selection || historical_same_selection || historical_new_selection {
-            candidate
-        } else {
-            frozen_portable_binding
-        };
+    // A frozen replay re-verifies and keeps its admitted binding; every other replay captures one.
+    // Either may outlast the request (SW-7527): the replay is then created `pending_verification`,
+    // carrying the frozen binding it replays (or none), and promoted when verification finishes.
+    let frozen_replay = frozen_portable_binding
+        .clone()
+        .filter(|_| !fresh_portable_selection);
+    let capture = {
+        let state = state.clone();
+        let job_type = job_type.clone();
+        let payload = merged.clone();
+        let requested_gpu = requested_gpu.clone();
+        let frozen_replay = frozen_replay.clone();
+        let had_frozen = frozen_portable_binding.is_some();
+        let source_job_id = job.id.clone();
+        async move {
+            if let Some(frozen) = frozen_replay {
+                verify_frozen_replay(&state, &job_type, &payload, &requested_gpu, &frozen).await?;
+                return Ok(Some(frozen));
+            }
+            let candidate = crate::model_verification::capture_binding_value(
+                state.clone(),
+                job_type,
+                payload,
+                requested_gpu,
+            )
+            .await?;
+            if had_frozen {
+                // Only a fresh duplicate selection reaches a capture with a frozen binding. The
+                // store refuses a rebind whose authored choices did not change; a rebind that
+                // finishes in the background is checked here against the same stored binding.
+                check_rebind_changed_choices(&state, source_job_id, candidate.as_ref()).await?;
+            } else if candidate.is_some() && !historical && !unverified {
+                return Err(no_historical_portable_binding());
+            }
+            Ok(candidate)
+        }
+    };
+    let admitted = crate::model_verification::admit(state, capture).await?;
+    let binding_now = match &admitted {
+        crate::model_verification::AdmittedBinding::Ready(binding) => binding.clone(),
+        crate::model_verification::AdmittedBinding::Pending(_) => frozen_replay,
+    };
     Ok((
         merged,
         provenance,
         download_binding,
-        portable_binding,
+        ReplayBinding {
+            binding: binding_now,
+            admitted,
+        },
         fresh_portable_selection,
     ))
+}
+
+/// The portable binding a retry or duplicate creates its job with, and whether its model-file
+/// verification is still running (SW-7527).
+pub(crate) struct ReplayBinding {
+    /// Written with the new job: the verified binding, or while verification runs, the frozen
+    /// binding a replay keeps (none for a fresh capture).
+    binding: Option<Value>,
+    admitted: crate::model_verification::AdmittedBinding,
+}
+
+impl ReplayBinding {
+    fn initial_status(&self) -> Option<JobStatus> {
+        self.admitted.initial_status(None)
+    }
+}
+
+/// A fresh duplicate selection of `source_job_id` rebinds its sources: refuse it when the source
+/// is bound and the new capture found no binding, or kept the same authored choices. Shared by the
+/// duplicate request and the restart of a duplicate whose verification an API restart interrupted.
+pub(crate) async fn check_rebind_changed_choices(
+    state: &AppState,
+    source_job_id: String,
+    candidate: Option<&Value>,
+) -> Result<(), ApiError> {
+    let previous = store_call(state.clone(), move |store, _timeout| {
+        store.portable_model_binding(&source_job_id)
+    })
+    .await?;
+    let Some(previous) = previous else {
+        return Ok(());
+    };
+    match candidate {
+        None => Err(source_changed_since_admission()),
+        Some(candidate) if previous.get("authoredOptions") == candidate.get("authoredOptions") => {
+            Err(ApiError::bad_request(
+                "Portable source rebind requires changed authored choices",
+            ))
+        }
+        Some(_) => Ok(()),
+    }
+}
+
+fn source_changed_since_admission() -> ApiError {
+    ApiError::bad_request(
+        "The model source changed since this job was admitted. Restore the original source bytes before replaying.",
+    )
+}
+
+fn no_historical_portable_binding() -> ApiError {
+    ApiError::bad_request(
+        "This historical job has no portable source binding. Upgrade its manifest before retrying.",
+    )
+}
+
+/// Re-verify the bytes of a frozen replay binding against the current sources and confirm every
+/// route still available is one the original admission froze. Shared by retry/duplicate and the
+/// restart of a replay whose verification an API restart interrupted.
+pub(crate) async fn verify_frozen_replay(
+    state: &AppState,
+    job_type: &JobType,
+    payload: &JsonObject,
+    requested_gpu: &str,
+    frozen: &Value,
+) -> Result<(), ApiError> {
+    let typed: sceneworks_core::model_artifacts::portable_binding::PortableJobBinding =
+        serde_json::from_value(frozen.clone()).map_err(|error| {
+            ApiError::bad_request(format!("Invalid saved source binding: {error}"))
+        })?;
+    let actual = crate::portable_admission::validate_frozen_replay_binding(
+        state,
+        job_type,
+        payload,
+        requested_gpu,
+        &typed,
+    )
+    .await?;
+    let actual = serde_json::to_value(actual).map_err(|error| {
+        ApiError::internal(format!("Serialize portable model binding: {error}"))
+    })?;
+    if portable_replay_matches_frozen(frozen, &actual, true)? {
+        Ok(())
+    } else {
+        Err(source_changed_since_admission())
+    }
 }
 
 pub(crate) fn validate_ltx_clip_replay(

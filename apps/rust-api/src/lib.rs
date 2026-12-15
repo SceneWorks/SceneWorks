@@ -254,6 +254,7 @@ mod checkpoint_library;
 // attachment + typed external-library availability preflight, all data-driven.
 mod model_library;
 mod model_sources;
+mod model_verification;
 mod portable_admission;
 // Read + control surface for the app-owned resolved-model hot cache (sc-19711): status for the
 // Settings storage card, and the per-model keep/remove operations the Model Manager drives.
@@ -1602,6 +1603,7 @@ fn create_app_with_state_mode(
     let cors = cors_layer(&state.settings);
     let returned_state = state.clone();
     generation::spawn_vector_prompt_workflow_recovery(state.clone());
+    model_verification::spawn_recovery(state.clone());
 
     // MCP server (epic 10231, sc-10233): the rmcp streamable-HTTP service is
     // nested at `/mcp` INSIDE this router, so the `access_control` layer below

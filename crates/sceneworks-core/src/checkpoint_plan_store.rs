@@ -1380,19 +1380,21 @@ pub(crate) fn hash_stationary_source(
     stamp: &dyn Fn() -> std::io::Result<SourceStampV1>,
     check: &dyn Fn() -> std::io::Result<()>,
 ) -> std::io::Result<(String, SourceStampV1)> {
-    hash_stationary_source_inner(path, before, stamp, check, true)
+    hash_stationary_source_inner(path, before, stamp, check, &|_| {}, true)
 }
 
 /// [`hash_stationary_source`] for [`crate::verified_source_cache::VerifiedSourceCache`], dropping
 /// change time from the before/after comparison per D7 so a concurrent chmod or hard link does not
-/// force a second read.
+/// force a second read. `hashed_bytes` sees the running byte count of the current read pass, so a
+/// concurrent check waiting on this hash can report its progress.
 pub(crate) fn hash_stationary_source_without_change_time(
     path: &Path,
     before: SourceStampV1,
     stamp: &dyn Fn() -> std::io::Result<SourceStampV1>,
     check: &dyn Fn() -> std::io::Result<()>,
+    hashed_bytes: &dyn Fn(u64),
 ) -> std::io::Result<(String, SourceStampV1)> {
-    hash_stationary_source_inner(path, before, stamp, check, false)
+    hash_stationary_source_inner(path, before, stamp, check, hashed_bytes, false)
 }
 
 fn hash_stationary_source_inner(
@@ -1400,11 +1402,12 @@ fn hash_stationary_source_inner(
     mut before: SourceStampV1,
     stamp: &dyn Fn() -> std::io::Result<SourceStampV1>,
     check: &dyn Fn() -> std::io::Result<()>,
+    hashed_bytes: &dyn Fn(u64),
     require_change_time: bool,
 ) -> std::io::Result<(String, SourceStampV1)> {
     for attempt in 1.. {
         let target = fs::canonicalize(path)?;
-        let digest = hash_source_once(path, &before, check)?;
+        let digest = hash_source_once(path, &before, check, hashed_bytes)?;
         let after = stamp()?;
         let same = if require_change_time {
             before.identifies_same_entry(&after)
@@ -1436,6 +1439,7 @@ fn hash_source_once(
     path: &Path,
     before: &SourceStampV1,
     check: &dyn Fn() -> std::io::Result<()>,
+    observe_bytes: &dyn Fn(u64),
 ) -> std::io::Result<String> {
     let mut file = fs::File::open(path)?;
     let progress = gen_core::LoadActivityContext::capture().file(
@@ -1463,6 +1467,7 @@ fn hash_source_once(
                     if !bytes.is_empty() {
                         let next = hashed_bytes + bytes.len() as u64;
                         progress.add_bytes(bytes.len() as u64);
+                        observe_bytes(next);
                         if hashed_bytes == 0 || next % (256 * 1024 * 1024) < bytes.len() as u64 {
                             tracing::info!(event = "source_file_hash_progress", path = %path.display(),
                             acquisition = "ColdContentRead", state = "Reading", hashed_bytes = next,

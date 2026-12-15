@@ -53,6 +53,7 @@ mod generator_affinity_tests;
 mod llm_affinity_tests;
 mod minimax_h3_import_routing_tests;
 mod mlx_routing_tests;
+mod pending_verification_tests;
 mod pending_workflow_tests;
 mod termination_failure_error_tests;
 mod typed_registry_job_contract_tests;

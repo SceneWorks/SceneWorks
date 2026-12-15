@@ -1934,16 +1934,15 @@ pub(crate) async fn run_catalog_analysis(
         &mut payload,
     )
     .await?;
-    let portable_binding = crate::portable_admission::capture_portable_model_binding(
+    let admitted = crate::model_verification::admit_portable_binding(
         &state,
         &JobType::CatalogAnalysis,
         &payload,
         &requested_gpu,
     )
-    .await?
-    .map(serde_json::to_value)
-    .transpose()
-    .map_err(|error| ApiError::internal(format!("portable model binding serialize: {error}")))?;
+    .await?;
+    let initial_status = admitted.initial_status(None);
+    let portable_binding = admitted.binding().cloned();
     let job = crate::store_call(state.clone(), move |store, _timeout| {
         store.create_job_with_portable_binding(
             CreateJob {
@@ -1955,7 +1954,7 @@ pub(crate) async fn run_catalog_analysis(
                 source_job_id: None,
                 duplicate_of_job_id: None,
                 attempts: 1,
-                initial_status: None,
+                initial_status,
                 memory_warning: None,
             },
             None,
@@ -1964,6 +1963,7 @@ pub(crate) async fn run_catalog_analysis(
         )
     })
     .await?;
+    admitted.continue_for(&state, &job);
     crate::publish(&state, "job.updated", &job);
     crate::request_queue_publish(&state);
     Ok((StatusCode::CREATED, Json(public_job_snapshot(job))))

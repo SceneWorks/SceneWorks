@@ -20,6 +20,11 @@
 //! - Records are written to a fallback store under the worker's data directory when the primary
 //!   store cannot be written, logged once; only if both stores fail does a check fall back to
 //!   re-hashing on the next run (never refusing correct bytes).
+//!
+//! Concurrent checks of the same file (same record key) in one process share one read (SW-7527):
+//! the first check hashes it and every other check waits for that digest, reporting the shared
+//! read's progress, instead of reading the file again. A request abandoned mid-hash and its retry,
+//! or two submissions that bind the same weights, therefore read each file once.
 use crate::checkpoint_plan_store::{
     hash_stationary_source_without_change_time, SourceFileIdentity, SourceStampV1, StoreClockV1,
 };
@@ -97,6 +102,194 @@ pub mod read_counts {
             .or_default() += 1;
     }
 }
+
+/// Per-path counts of checks that waited on another check's in-flight hash of that file instead of
+/// reading it, so a test can order a concurrent check after the first one has started.
+#[cfg(any(test, feature = "test-support"))]
+pub mod shared_hash_waits {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    static COUNTS: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
+
+    /// How many checks of `path` (a real file path) have waited on a shared in-flight hash.
+    pub fn of(path: &Path) -> usize {
+        COUNTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(path)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub(super) fn note(path: &Path) {
+        *COUNTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(path.to_path_buf())
+            .or_default() += 1;
+    }
+}
+
+/// Hold every hash of a file at the start of its read until the guard drops, so a test can start
+/// a second check while the first is still reading, whatever layer starts the checks.
+#[cfg(any(test, feature = "test-support"))]
+pub mod held_reads {
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Condvar, Mutex};
+
+    static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    static RELEASED: Condvar = Condvar::new();
+
+    /// Reads of `path` (a real file path) wait at their start until the returned guard drops.
+    pub fn hold(path: &Path) -> HeldRead {
+        HELD.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(path.to_path_buf());
+        HeldRead(path.to_path_buf())
+    }
+
+    pub struct HeldRead(PathBuf);
+
+    impl Drop for HeldRead {
+        fn drop(&mut self) {
+            HELD.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&self.0);
+            RELEASED.notify_all();
+        }
+    }
+
+    pub(super) fn wait_while_held(path: &Path) {
+        let mut held = HELD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while held.contains(path) {
+            held = RELEASED
+                .wait(held)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+}
+
+/// The in-flight hashes of this process, keyed by the record key of the file being read.
+mod single_flight {
+    use crate::checkpoint_plan_store::SourceStampV1;
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Condvar, Mutex, OnceLock};
+
+    /// `None` while the read runs; then the digest and the stamp that held throughout it, or
+    /// `None` when the read failed (the waiters then check the file themselves).
+    type Outcome = Option<Option<(String, SourceStampV1)>>;
+
+    pub(super) struct Flight {
+        hashed_bytes: AtomicU64,
+        outcome: Mutex<Outcome>,
+        done: Condvar,
+    }
+
+    impl Flight {
+        pub(super) fn hashed_bytes(&self) -> u64 {
+            self.hashed_bytes.load(Ordering::Relaxed)
+        }
+
+        /// The shared read's outcome once it has finished, waiting at most `timeout` for it.
+        pub(super) fn wait(&self, timeout: std::time::Duration) -> Outcome {
+            let outcome = self
+                .outcome
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (outcome, _) = self
+                .done
+                .wait_timeout_while(outcome, timeout, |outcome| outcome.is_none())
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            outcome.clone()
+        }
+    }
+
+    static FLIGHTS: OnceLock<Mutex<HashMap<String, Arc<Flight>>>> = OnceLock::new();
+
+    fn flights() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Flight>>> {
+        FLIGHTS
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) enum Role {
+        /// This check reads the file and publishes the outcome.
+        Lead(Lead),
+        /// Another check is reading the file; wait for its outcome.
+        Follow(Arc<Flight>),
+    }
+
+    pub(super) fn join_or_lead(key: String) -> Role {
+        let mut flights = flights();
+        if let Some(flight) = flights.get(&key) {
+            return Role::Follow(flight.clone());
+        }
+        let flight = Arc::new(Flight {
+            hashed_bytes: AtomicU64::new(0),
+            outcome: Mutex::new(None),
+            done: Condvar::new(),
+        });
+        flights.insert(key.clone(), flight.clone());
+        Role::Lead(Lead { key, flight })
+    }
+
+    /// The reading check's handle. Dropping it without [`Lead::finish`] (an error or a panic)
+    /// publishes a failed read, so no waiter is left waiting.
+    pub(super) struct Lead {
+        key: String,
+        flight: Arc<Flight>,
+    }
+
+    impl Lead {
+        pub(super) fn observe(&self, hashed_bytes: u64) {
+            self.flight
+                .hashed_bytes
+                .store(hashed_bytes, Ordering::Relaxed);
+        }
+
+        pub(super) fn finish(self, outcome: Option<(String, SourceStampV1)>) {
+            self.publish(outcome);
+        }
+
+        fn publish(&self, outcome: Option<(String, SourceStampV1)>) {
+            {
+                let mut published = self
+                    .flight
+                    .outcome
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if published.is_none() {
+                    *published = Some(outcome);
+                }
+            }
+            self.flight.done.notify_all();
+            let mut flights = flights();
+            if flights
+                .get(&self.key)
+                .is_some_and(|flight| Arc::ptr_eq(flight, &self.flight))
+            {
+                flights.remove(&self.key);
+            }
+        }
+    }
+
+    impl Drop for Lead {
+        fn drop(&mut self) {
+            self.publish(None);
+        }
+    }
+}
+
+/// How often a check waiting on another check's in-flight hash polls its own cancellation and
+/// reports the shared read's progress.
+const SHARED_HASH_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The clock every stamp this store takes is dated by. Tests may skew it on their own thread, so a
 /// stamp can be made racy (or settled) by construction instead of by racing the wall clock.
@@ -345,13 +538,75 @@ impl VerifiedSourceCache {
         real_path: &Path,
         before: SourceStampV1,
         check: &dyn Fn() -> io::Result<()>,
+        hashed_bytes: &dyn Fn(u64),
     ) -> io::Result<(String, SourceStampV1)> {
         check()?;
         note_read(real_path);
+        #[cfg(any(test, feature = "test-support"))]
+        held_reads::wait_while_held(real_path);
         let stamp = || stamp_of(real_path);
-        let (digest, held) =
-            hash_stationary_source_without_change_time(real_path, before, &stamp, check)?;
+        let (digest, held) = hash_stationary_source_without_change_time(
+            real_path,
+            before,
+            &stamp,
+            check,
+            hashed_bytes,
+        )?;
         Ok((format!("sha256:{digest}"), held))
+    }
+
+    /// The record key of `real_path` under `stamp`: its stable identity when the filesystem has
+    /// one, otherwise its real path.
+    fn record_file_name(real_path: &Path, stamp: &SourceStampV1) -> String {
+        match stamp.file_identity() {
+            Some(identity) => Self::identity_record_file_name(identity),
+            None => Self::path_record_file_name(real_path),
+        }
+    }
+
+    /// Hash `real_path` as it stood at `before`, or wait for another check in this process that is
+    /// already hashing the same file and take its digest. `Ok(None)` means the shared read failed
+    /// or read a different version of the file: the caller checks the file again from the start.
+    /// A waiting check polls its own `check` and reports the shared read's progress.
+    fn hash_or_join(
+        real_path: &Path,
+        before: &SourceStampV1,
+        check: &dyn Fn() -> io::Result<()>,
+    ) -> io::Result<Option<(String, SourceStampV1, SourceVerification)>> {
+        match single_flight::join_or_lead(Self::record_file_name(real_path, before)) {
+            single_flight::Role::Lead(lead) => {
+                let hashed = Self::hash(real_path, before.clone(), check, &|bytes| {
+                    lead.observe(bytes)
+                });
+                lead.finish(hashed.as_ref().ok().cloned());
+                let (digest, held) = hashed?;
+                Ok(Some((digest, held, SourceVerification::Hashed)))
+            }
+            single_flight::Role::Follow(flight) => {
+                #[cfg(any(test, feature = "test-support"))]
+                shared_hash_waits::note(real_path);
+                let progress = gen_core::LoadActivityContext::capture().file(
+                    gen_core::LoadActivityPhase::Verifying,
+                    real_path,
+                    Some(before.size_bytes),
+                );
+                let outcome = loop {
+                    if let Some(outcome) = flight.wait(SHARED_HASH_POLL) {
+                        break outcome;
+                    }
+                    check()?;
+                    progress.advance_to(flight.hashed_bytes());
+                };
+                Ok(match outcome {
+                    Some((digest, held)) if held.matches_without_change_time(before) => {
+                        progress.advance_to(before.size_bytes);
+                        progress.finish();
+                        Some((digest, held, SourceVerification::Reused))
+                    }
+                    _ => None,
+                })
+            }
+        }
     }
 
     /// Record `sha256` for `real_path` under `stamp`, the stamp taken BEFORE the hash, so the
@@ -367,12 +622,8 @@ impl VerifiedSourceCache {
             sha256: sha256.to_owned(),
             stamp: stamp.clone(),
         };
-        let file_name = match stamp.file_identity() {
-            Some(identity) => Self::identity_record_file_name(identity),
-            None => Self::path_record_file_name(real_path),
-        };
         self.write_store_file(
-            &file_name,
+            &Self::record_file_name(real_path, stamp),
             serde_json::to_vec(&record).map_err(io::Error::other),
         )
     }
@@ -391,42 +642,59 @@ impl VerifiedSourceCache {
     /// (`sha256:<hex>`). A digest mismatch is an `InvalidData` error — answered from the record
     /// without reading the file when a trusted record for the unchanged file names other bytes; a
     /// file that changed while it was hashed is an error too. `check` is polled between reads.
+    ///
+    /// A concurrent check of the same file shares one read: it returns
+    /// [`SourceVerification::Reused`] with the digest the reading check produced.
     pub fn verify(
         &self,
         real_path: &Path,
         expected_sha256: &str,
         check: &dyn Fn() -> io::Result<()>,
     ) -> io::Result<SourceVerification> {
-        let before = stamp_of(real_path)?;
-        match self.recorded_sha256(real_path, &before) {
-            Some(recorded) if recorded == expected_sha256 => return Ok(SourceVerification::Reused),
-            Some(_) => return Err(Self::mismatch(real_path)),
-            None => {}
+        loop {
+            let before = stamp_of(real_path)?;
+            match self.recorded_sha256(real_path, &before) {
+                Some(recorded) if recorded == expected_sha256 => {
+                    return Ok(SourceVerification::Reused)
+                }
+                Some(_) => return Err(Self::mismatch(real_path)),
+                None => {}
+            }
+            let Some((digest, held, verification)) = Self::hash_or_join(real_path, &before, check)?
+            else {
+                continue;
+            };
+            if digest != expected_sha256 {
+                self.remove_records_for(real_path, Some(&held));
+                return Err(Self::mismatch(real_path));
+            }
+            self.record(real_path, expected_sha256, &held);
+            return Ok(verification);
         }
-        let (digest, held) = Self::hash(real_path, before, check)?;
-        if digest != expected_sha256 {
-            self.remove_records_for(real_path, Some(&held));
-            return Err(Self::mismatch(real_path));
-        }
-        self.record(real_path, expected_sha256, &held);
-        Ok(SourceVerification::Hashed)
     }
 
     /// The SHA-256 (`sha256:<hex>`) of `real_path` (already canonical) when no ledger names it in
     /// advance: the recorded digest while the file's stamp is unchanged, otherwise a fresh hash
     /// that is then recorded. A file that changed while it was hashed is an error.
+    ///
+    /// A concurrent check of the same file shares one read, as for [`Self::verify`].
     pub fn sha256(
         &self,
         real_path: &Path,
         check: &dyn Fn() -> io::Result<()>,
     ) -> io::Result<(String, SourceVerification)> {
-        let before = stamp_of(real_path)?;
-        if let Some(sha256) = self.recorded_sha256(real_path, &before) {
-            return Ok((sha256, SourceVerification::Reused));
+        loop {
+            let before = stamp_of(real_path)?;
+            if let Some(sha256) = self.recorded_sha256(real_path, &before) {
+                return Ok((sha256, SourceVerification::Reused));
+            }
+            let Some((digest, held, verification)) = Self::hash_or_join(real_path, &before, check)?
+            else {
+                continue;
+            };
+            self.record(real_path, &digest, &held);
+            return Ok((digest, verification));
         }
-        let (digest, held) = Self::hash(real_path, before, check)?;
-        self.record(real_path, &digest, &held);
-        Ok((digest, SourceVerification::Hashed))
     }
 
     /// The digest recorded for `real_path` (already canonical) while its stamp is unchanged, so a
@@ -823,6 +1091,55 @@ mod tests {
         );
         // A different expected digest never reuses another ledger's verdict.
         assert!(cache.verify(&path, &sha(b"other"), &ok).is_err());
+    }
+
+    /// SW-7527: a check of a file another check is already hashing (a retried request while the
+    /// abandoned one still reads, or two requests at once) waits for that read and takes its
+    /// digest: the file is read once. The first check holds its read open, through its `check`
+    /// poll, until the second has joined it, so the second cannot find a finished record instead.
+    #[test]
+    fn concurrent_checks_of_one_file_share_one_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = VerifiedSourceCache::new(temp.path().join("verified"));
+        let path = temp.path().join("shared-blob");
+        std::fs::write(&path, b"shared weights").unwrap();
+        settle(&path);
+        let path = std::fs::canonicalize(&path).unwrap();
+        let reads_before = read_counts::of(&path);
+        let (leading, lead_started) = std::sync::mpsc::channel();
+        let first = std::thread::spawn({
+            let cache = cache.clone();
+            let path = path.clone();
+            move || {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                let check = || {
+                    let _ = leading.send(());
+                    while shared_hash_waits::of(&path) == 0 {
+                        if std::time::Instant::now() > deadline {
+                            return Err(io::Error::other("no second check joined the read"));
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Ok(())
+                };
+                cache.verify(&path, &sha(b"shared weights"), &check)
+            }
+        });
+        lead_started
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the first check starts its read");
+        let second = cache.sha256(&path, &|| Ok(())).unwrap();
+        assert_eq!(
+            first.join().unwrap().unwrap(),
+            SourceVerification::Hashed,
+            "the first check reads the file"
+        );
+        assert_eq!(
+            second,
+            (sha(b"shared weights"), SourceVerification::Reused),
+            "the second check takes the first one's digest"
+        );
+        assert_eq!(read_counts::of(&path) - reads_before, 1, "one read in all");
     }
 
     /// Two workers verifying one blob: the first to finish hard-links it into its snapshot while

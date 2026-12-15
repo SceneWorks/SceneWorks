@@ -398,6 +398,12 @@ string_enum! {
         // prerequisite asset. Unlike pending_caption, restart recovery resumes the coordinator and
         // never degrades this row directly to queued.
         PendingWorkflow => "pending_workflow",
+        // Accepted but not worker-claimable while the API still verifies the installed model files
+        // it will bind (SW-7527). A first submission on a data dir with no verification records
+        // hashes every weight file, which can outlast any request timeout for a large model, so the
+        // job is created here and an API-owned task promotes it to `queued` with its binding (or
+        // fails it with the verification error). Restart recovery restarts the verification.
+        PendingVerification => "pending_verification",
         Preparing => "preparing",
         Downloading => "downloading",
         LoadingModel => "loading_model",
@@ -432,11 +438,12 @@ impl JobStatus {
     }
 
     /// States that can be canceled immediately without worker acknowledgement.
-    pub const fn pending_statuses() -> [&'static str; 3] {
+    pub const fn pending_statuses() -> [&'static str; 4] {
         [
             Self::Queued.as_str(),
             Self::PendingCaption.as_str(),
             Self::PendingWorkflow.as_str(),
+            Self::PendingVerification.as_str(),
         ]
     }
 }
@@ -448,6 +455,8 @@ string_enum! {
         // API-side async payload rewrite (Ideogram 4 auto-caption) before it becomes queued.
         PendingCaption => "pending_caption",
         PendingWorkflow => "pending_workflow",
+        // Stage twin of JobStatus::PendingVerification (SW-7527).
+        PendingVerification => "pending_verification",
         Preparing => "preparing",
         Downloading => "downloading",
         Importing => "importing",

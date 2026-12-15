@@ -484,6 +484,7 @@ test("job polling: claim bound before a worker attaches, execution bound after, 
   const unclaimed = jobProgressDecision({ ...base, job: { status: "queued", stage: "queued", message: "no eligible worker" }, nowMs: 5 * 60_000 + 1 });
   assert.equal(unclaimed.state, "stop"); assert.match(unclaimed.reason, /^unclaimed: job stayed queued\/queued \(no eligible worker\) for more than 5 min/);
   assert.equal(jobProgressDecision({ ...base, job: { status: "pending_workflow", stage: "pending_workflow" }, nowMs: 6 * 60_000 }).state, "stop");
+  assert.equal(jobProgressDecision({ ...base, job: { status: "pending_verification", stage: "pending_verification" }, nowMs: 4 * 60_000 }).state, "waiting_claim", "a job verifying its model files is not claimed yet");
   assert.equal(jobProgressDecision({ ...base, job: { status: "queued", workerId: "w" }, nowMs: 6 * 60_000, claimedAtMs: 5.5 * 60_000 }).state, "running", "a worker id is a claim");
   const running = jobProgressDecision({ ...base, job: { status: "running", stage: "generating" }, nowMs: 30 * 60_000, claimedAtMs: 10 * 60_000 });
   assert.equal(running.state, "running");

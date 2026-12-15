@@ -23,6 +23,7 @@ export const PRE_DENOISE_STAGES = new Set([
   "queued",
   "pending_caption",
   "pending_workflow",
+  "pending_verification",
   "preparing",
   "downloading",
   "importing",

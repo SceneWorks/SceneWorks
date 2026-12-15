@@ -853,7 +853,7 @@ export function exitCodeFor(report) {
 // A job is claimed once a worker id is attached or it leaves the queued/pending states. Two
 // bounds per route: claimMinutes from submission until the claim, timeoutMinutes from the claim
 // until completion. Either stops the run early with a specific reason instead of a long ceiling.
-const UNCLAIMED = new Set(["queued", "pending_caption", "pending_workflow"]);
+const UNCLAIMED = new Set(["queued", "pending_caption", "pending_workflow", "pending_verification"]);
 const TERMINAL_JOB_STATUSES = new Set(["completed", "failed", "canceled", "interrupted"]);
 export const jobClaimed = (job) => Boolean(job?.workerId) || (job?.status !== undefined && !UNCLAIMED.has(job.status));
 export function jobProgressDecision({ job, postedMs, claimedAtMs = null, nowMs, claimMinutes, timeoutMinutes }) {
