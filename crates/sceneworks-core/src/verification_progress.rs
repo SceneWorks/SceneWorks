@@ -2,26 +2,91 @@
 //! files) and the API (while it verifies the files a new job binds, SW-7527): one load-progress
 //! context per verification, one component name, and one message format.
 use gen_core::{LoadActivity, LoadActivityContext, LoadActivityObserver, LoadActivityPhase};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 /// The component every verified model file is reported under, so progress reads
 /// `Verifying model files — read / total`.
 pub const MODEL_FILES_COMPONENT: &str = "model files";
 
+/// The name each file being verified is shown under, by real path, while its verification runs.
+/// Progress observes the real path the hash reads, which in a Hugging Face cache is a
+/// content-addressed `blobs/<sha>` file, so the name a user knows is registered beside it. A count
+/// keeps a name while any verification of that file is still running.
+static FILE_LABELS: LazyLock<Mutex<HashMap<PathBuf, (String, usize)>>> =
+    LazyLock::new(Mutex::default);
+
+/// The registered names of one verification's files, removed when it ends (also on unwinding).
+struct FileLabels(Vec<PathBuf>);
+
+impl FileLabels {
+    fn register(files: &[(PathBuf, u64, PathBuf)]) -> Self {
+        let mut labels = FILE_LABELS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut keys = Vec::with_capacity(files.len());
+        for (real, _, label) in files {
+            let key = label_key(real);
+            let label = label
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            labels.entry(key.clone()).or_insert((label, 0)).1 += 1;
+            keys.push(key);
+        }
+        Self(keys)
+    }
+}
+
+impl Drop for FileLabels {
+    fn drop(&mut self) {
+        let mut labels = FILE_LABELS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for key in &self.0 {
+            if let Some((_, count)) = labels.get_mut(key) {
+                *count -= 1;
+                if *count == 0 {
+                    labels.remove(key);
+                }
+            }
+        }
+    }
+}
+
+/// Load progress reports every file by its absolute path.
+fn label_key(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The name a user knows `file` by: the name registered for it by the verification reading it
+/// (its path within the model), otherwise its own file name.
+fn file_label(file: &Path) -> Option<String> {
+    let registered = FILE_LABELS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&label_key(file))
+        .map(|(label, _)| label.clone());
+    registered.or_else(|| file.file_name()?.to_str().map(str::to_owned))
+}
+
 /// Run `body` with a load-progress context that reports `Verifying model files — read / total`
-/// over `files` (real path, size), so a long first verification is never silent. The files join
-/// the totals of the context installed on this thread, so several batches verified under one
-/// context add up.
+/// over `files` (real path, size, and the path a user knows it by, relative to its model root),
+/// so a long first verification is never silent. The files join the totals of the context
+/// installed on this thread, so several batches verified under one context add up.
 pub fn with_verification_progress<T>(
-    files: &[(PathBuf, u64)],
+    files: &[(PathBuf, u64, PathBuf)],
     body: impl FnOnce(&LoadActivityContext) -> T,
 ) -> T {
     let progress = LoadActivityContext::capture().with_components(
         files
             .iter()
-            .map(|(path, _)| (path.clone(), MODEL_FILES_COMPONENT.to_owned())),
+            .map(|(path, _, _)| (path.clone(), MODEL_FILES_COMPONENT.to_owned())),
     );
-    progress.register_files(files.iter().cloned());
+    progress.register_files(files.iter().map(|(path, size, _)| (path.clone(), *size)));
+    let _labels = FileLabels::register(files);
     let _installed = progress.install();
     body(&progress)
 }
@@ -53,7 +118,7 @@ pub fn load_activity_message(activity: Option<&LoadActivity>) -> String {
     };
     let mut component = activity.component.replace(['_', '-'], " ");
     if activity.component_total_bytes.is_none() {
-        if let Some(file) = activity.file.file_name().and_then(|name| name.to_str()) {
+        if let Some(file) = file_label(&activity.file) {
             if file != activity.component {
                 component.push_str(&format!(" ({file})"));
             }
@@ -126,7 +191,7 @@ impl VerificationProgress {
         };
         let mut message = load_activity_message(Some(activity));
         if activity.component_total_bytes.is_some() {
-            if let Some(file) = activity.file.file_name().and_then(|name| name.to_str()) {
+            if let Some(file) = file_label(&activity.file) {
                 message.push_str(&format!(" ({file})"));
             }
         }
@@ -188,8 +253,8 @@ mod tests {
         let second = PathBuf::from("/models/a/model-2.safetensors");
         with_verification_progress(
             &[
-                (first.clone(), 3_000_000_000),
-                (second.clone(), 1_000_000_000),
+                (first.clone(), 3_000_000_000, "model-1.safetensors".into()),
+                (second.clone(), 1_000_000_000, "model-2.safetensors".into()),
             ],
             |progress| {
                 note_verified_without_reading(progress, &first, 3_000_000_000);
@@ -206,6 +271,47 @@ mod tests {
         assert!((last.fraction - 0.875).abs() < 1e-9, "{last:?}");
     }
 
+    /// A Hugging Face snapshot file is a link to a content-addressed blob, and verification reads
+    /// the blob: progress names the file by its path in the snapshot, never by the blob's digest,
+    /// and the name is released when the verification ends (SW-7528).
+    #[test]
+    fn a_blob_is_named_by_its_path_in_the_model() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = VerificationProgressSink::new({
+            let seen = seen.clone();
+            move |progress| seen.lock().unwrap().push(progress)
+        });
+        let _installed = sink.install();
+        let blob = PathBuf::from(format!(
+            "/hf/models--owner--model/blobs/{}",
+            "1b".repeat(32)
+        ));
+        with_verification_progress(
+            &[(
+                blob.clone(),
+                2_000_000_000,
+                PathBuf::from("transformer")
+                    .join("diffusion_pytorch_model-00001-of-00004.safetensors"),
+            )],
+            |progress| {
+                progress
+                    .file(LoadActivityPhase::Verifying, &blob, Some(2_000_000_000))
+                    .update(1_000_000_000);
+            },
+        );
+        let last = seen.lock().unwrap().last().cloned().expect("progress");
+        assert_eq!(
+            last.message,
+            "Verifying model files — 1.0 / 2.0 GB \
+             (transformer/diffusion_pytorch_model-00001-of-00004.safetensors)"
+        );
+        assert_eq!(
+            file_label(&blob),
+            Some("1b".repeat(32)),
+            "the name outlived its verification"
+        );
+    }
+
     /// A second batch of files joins the totals after the first finished, and a file verified
     /// outside any batch reports its own bytes: neither moves the reported fraction back.
     #[test]
@@ -219,10 +325,10 @@ mod tests {
         let transformer = PathBuf::from("/models/a/transformer.safetensors");
         let encoder = PathBuf::from("/models/a/text_encoder.safetensors");
         let loose = PathBuf::from("/models/b/vae.safetensors");
-        with_verification_progress(&[(transformer.clone(), 1_000)], |progress| {
+        with_verification_progress(&[(transformer.clone(), 1_000, "t".into())], |progress| {
             note_verified_without_reading(progress, &transformer, 1_000);
         });
-        with_verification_progress(&[(encoder.clone(), 3_000)], |progress| {
+        with_verification_progress(&[(encoder.clone(), 3_000, "e".into())], |progress| {
             let reading = progress.file(LoadActivityPhase::Verifying, &encoder, Some(3_000));
             reading.update(1_500);
         });
