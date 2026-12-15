@@ -2567,6 +2567,16 @@ fn portable_cache_route_digest(
 /// Target at most eight route bundles and 256 GiB of reusable copies. The active entry always
 /// remains even when its frozen closure alone exceeds the target; a later route can evict it.
 fn prune_portable_snapshots(current: Option<&Path>, settings: &Settings) -> WorkerResult<()> {
+    prune_portable_snapshots_within(current, settings, PORTABLE_CACHE_MAX_BYTES)
+}
+
+/// [`prune_portable_snapshots`] against an explicit byte target, so a test can exceed the target
+/// with a small file instead of a 256 GiB one (which NTFS allocates for real).
+fn prune_portable_snapshots_within(
+    current: Option<&Path>,
+    settings: &Settings,
+    max_bytes: u64,
+) -> WorkerResult<()> {
     let root = settings.data_dir.join("models/portable-attempts");
     let _prune_lock =
         FileLock::open_exclusive(&root.join(".prune.lock")).map_err(WorkerError::Io)?;
@@ -2607,10 +2617,7 @@ fn prune_portable_snapshots(current: Option<&Path>, settings: &Settings) -> Work
         count += 1;
     }
     for (current_layout, _, path) in entries {
-        if current_layout
-            && count <= PORTABLE_CACHE_MAX_ENTRIES
-            && total <= PORTABLE_CACHE_MAX_BYTES
-        {
+        if current_layout && count <= PORTABLE_CACHE_MAX_ENTRIES && total <= max_bytes {
             break;
         }
         let Ok(lease) = FileLock::try_open_exclusive(&path.join(".lease")) else {
@@ -7536,10 +7543,15 @@ mod tests {
             std::fs::write(path.join(".last-used"), b"").unwrap();
             std::fs::write(path.join(PORTABLE_BUNDLE_LAYOUT_MARKER), b"").unwrap();
         }
-        let sparse = std::fs::File::create(current.join("bundle/weights")).unwrap();
-        sparse.set_len(PORTABLE_CACHE_MAX_BYTES + 1).unwrap();
+        // The active route alone is over a 1 KiB target, so every other route must go.
+        const TARGET: u64 = 1024;
+        std::fs::write(
+            current.join("bundle/weights"),
+            vec![0_u8; TARGET as usize + 1],
+        )
+        .unwrap();
         std::fs::write(old.join("bundle/old"), b"old").unwrap();
-        prune_portable_snapshots(Some(&current), &settings).unwrap();
+        prune_portable_snapshots_within(Some(&current), &settings, TARGET).unwrap();
         assert!(current.join("bundle/weights").exists());
         assert!(!old.join("bundle/old").exists());
     }
