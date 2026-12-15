@@ -28,11 +28,9 @@ impl FileLabels {
         let mut keys = Vec::with_capacity(files.len());
         for (real, _, label) in files {
             let key = label_key(real);
-            let label = label
-                .components()
-                .map(|part| part.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
+            let label = display_label(real, label);
+            // First name wins: two revisions sharing one blob share its bytes, so either name is
+            // true until the last verification of that blob ends.
             labels.entry(key.clone()).or_insert((label, 0)).1 += 1;
             keys.push(key);
         }
@@ -53,6 +51,25 @@ impl Drop for FileLabels {
                 }
             }
         }
+    }
+}
+
+/// `relative` as a `/`-separated path within the model. Only its plain names are kept, so an
+/// absolute path never shows a host directory; with none, the file's own name.
+fn display_label(real: &Path, relative: &Path) -> String {
+    let parts = relative
+        .components()
+        .filter_map(|part| match part {
+            std::path::Component::Normal(name) => Some(name.to_string_lossy()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if parts.is_empty() {
+        real.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        parts.join("/")
     }
 }
 
@@ -310,6 +327,14 @@ mod tests {
             Some("1b".repeat(32)),
             "the name outlived its verification"
         );
+        // Only the plain names of the given path are shown: a root (or drive prefix) never puts a
+        // host directory's leading slash in the line, and no name falls back to the file's own.
+        let absolute = PathBuf::from("/models/transformer/model.safetensors");
+        assert_eq!(
+            display_label(&blob, &absolute),
+            "models/transformer/model.safetensors"
+        );
+        assert_eq!(display_label(&blob, Path::new("")), "1b".repeat(32));
     }
 
     /// A second batch of files joins the totals after the first finished, and a file verified
