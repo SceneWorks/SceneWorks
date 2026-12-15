@@ -3267,9 +3267,23 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "docs/calibration/sw-f398/wan-2-2-i2v-14b-q4-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-i2v-14b-q4-candle-evidence.json"),
+    ),
+    (
         "docs/calibration/sw-f398/wan-2-2-i2v-14b-q4-mlx-exceeded-evidence.json",
         include_str!(
             "../../../docs/calibration/sw-f398/wan-2-2-i2v-14b-q4-mlx-exceeded-evidence.json"
+        ),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-i2v-14b-q8-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-i2v-14b-q8-candle-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-i2v-14b-q8-candle-resident-evidence.json",
+        include_str!(
+            "../../../docs/calibration/sw-f398/wan-2-2-i2v-14b-q8-candle-resident-evidence.json"
         ),
     ),
     (
@@ -3309,6 +3323,10 @@ const PACKAGED_MEMORY_ANCHOR_SOURCES: &[(&str, &str)] = &[
     (
         "docs/calibration/sw-f398/wan-2-2-q8-mlx-optimized-evidence.json",
         include_str!("../../../docs/calibration/sw-f398/wan-2-2-q8-mlx-optimized-evidence.json"),
+    ),
+    (
+        "docs/calibration/sw-f398/wan-2-2-t2v-14b-bf16-candle-evidence.json",
+        include_str!("../../../docs/calibration/sw-f398/wan-2-2-t2v-14b-bf16-candle-evidence.json"),
     ),
     (
         "docs/calibration/sw-f398/wan-2-2-t2v-14b-bf16-mlx-exceeded-evidence.json",

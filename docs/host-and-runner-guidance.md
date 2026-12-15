@@ -54,9 +54,11 @@ D:\actions-runner-4\   → cuda-windows-4
 | Model cache | Reported shared root: `E:\huggingface`, with the Hub cache commonly under `E:\huggingface\hub`. Workflows can use other explicit roots. |
 | Shells | PowerShell, `cmd.exe`, and Git Bash. Resolve the actual executable and use syntax appropriate to the selected shell. |
 
-Normal automatic Candle PR/push CI currently selects **physical GPU1**. Manual profiles can use different settings. Inspect the exact workflow, inputs, and task restrictions; do not assume GPU0 is available.
+**Physical GPU roles (`CUDA_DEVICE_ORDER=PCI_BUS_ID`):**
+- **Physical GPU 0** is the headless/non-display GPU and should be used for most CUDA work and exclusively for workloads that require isolated, contamination-free VRAM measurement (such as `memory-catalog-campaign.yml`).
+- **Physical GPU 1** is the Windows display GPU (carrying DWM and desktop applications). It is also available when GPU 0 is busy for workloads that do not require display-free isolation; normal automatic Candle PR/push CI currently selects physical GPU 1.
 
-With `CUDA_VISIBLE_DEVICES=1`, a process can see physical GPU1 as logical CUDA device 0. Preserve the intended physical-device mapping and any required `SCENEWORKS_GPU_ID` setting.
+With `CUDA_VISIBLE_DEVICES=0` (or `1`), a process sees that selected physical GPU as logical CUDA device `0`. Preserve the intended physical-device mapping and any required `SCENEWORKS_GPU_ID` / `--require-physical-index` setting.
 
 Four runner listeners provide four job slots. They do **not** provide four GPUs or four independent memory budgets.
 
