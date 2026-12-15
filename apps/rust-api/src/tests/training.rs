@@ -10495,30 +10495,114 @@ async fn a_continuation_that_fails_verification_removes_its_copied_checkpoint() 
 }
 
 /// Change every installed base-model file of the training fixture, so a background verification
-/// finds other bytes than the publisher pinned.
-fn corrupt_installed_base_model(settings: &Settings) {
+/// finds other bytes than the publisher pinned. Returns each file's original bytes, to repair it.
+fn corrupt_installed_base_model(settings: &Settings) -> Vec<(std::path::PathBuf, Vec<u8>)> {
     let entry = crate::models::embedded_builtin_catalog_entry(|entry| {
         entry.get("id").and_then(Value::as_str) == Some("z_image_turbo")
     })
     .unwrap()
     .unwrap();
-    fn rewrite(dir: &std::path::Path) {
+    fn rewrite(dir: &std::path::Path, originals: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
             if path.is_dir() {
-                rewrite(&path);
+                rewrite(&path, originals);
             } else {
+                originals.push((path.clone(), std::fs::read(&path).unwrap()));
                 std::fs::write(&path, b"other bytes than the publisher pinned").unwrap();
             }
         }
     }
+    let mut originals = Vec::new();
     for download in entry["downloads"].as_array().unwrap() {
         if let Some(cache) = download["repo"]
             .as_str()
             .and_then(|repo| huggingface_repo_cache_path(&settings.data_dir, repo))
         {
-            rewrite(&cache.join("snapshots"));
+            rewrite(&cache.join("snapshots"), &mut originals);
         }
+    }
+    assert!(!originals.is_empty(), "the base model is installed");
+    originals
+}
+
+/// SW-7527: a continuation whose model files failed to verify lost the checkpoint copy it made.
+/// Once the files are repaired, a retry, with an explicit `resume: true` or as it was submitted,
+/// forks that copy again from the source run and resumes from the source's completed step.
+#[tokio::test]
+async fn a_continuation_retried_after_failed_verification_resumes_from_the_completed_step() {
+    let _env = isolate_hf_cache();
+    let temporary = tempfile::tempdir().unwrap();
+    let settings = test_settings(&temporary);
+    let (app, state) = create_app_with_state(settings.clone()).unwrap();
+    let (id, source_payload, checkpoint) = completed_run_with_checkpoint(&app, &settings).await;
+    let completed_steps = source_payload["plan"]["config"]["steps"].as_u64().unwrap() as u32;
+    let source_bytes = std::fs::read(&checkpoint).unwrap();
+    let mut verifications = 0;
+    for retry_body in [json!({"resume": true}), json!({})] {
+        let (open_verification, gate) = tokio::sync::watch::channel(false);
+        *state.test_hooks.model_verification_gate.lock() = Some(gate);
+        *state.test_hooks.model_verification_inline_wait.lock() = Some(std::time::Duration::ZERO);
+        let (status, continued) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/training/jobs/{id}/continue"),
+            json!({"additionalSteps":1000}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{continued}");
+        assert_eq!(continued["status"], "pending_verification", "{continued}");
+        let continued_id = continued["id"].as_str().unwrap().to_owned();
+        let plan = private_training_payload(&settings.data_dir, &continued_id)["plan"].clone();
+        let output = std::path::PathBuf::from(plan["output"]["outputDir"].as_str().unwrap());
+        let stem = sceneworks_core::training_paths::training_resume_stem(
+            plan["output"]["fileName"].as_str().unwrap(),
+        )
+        .to_owned();
+        let originals = corrupt_installed_base_model(&settings);
+        open_verification.send(true).unwrap();
+        verifications += 1;
+        crate::tests::model_verification::wait_for_background_verifications(&state, verifications)
+            .await;
+        assert_eq!(
+            state.jobs_store.get_job(&continued_id).unwrap().status,
+            crate::JobStatus::Failed
+        );
+        assert!(
+            !output.exists(),
+            "the failed continuation's copy is removed"
+        );
+
+        // Several snapshot entries can share one blob: restore in reverse, so the first-read
+        // (original) bytes are written last.
+        for (path, bytes) in originals.into_iter().rev() {
+            std::fs::write(path, bytes).unwrap();
+        }
+        *state.test_hooks.model_verification_gate.lock() = None;
+        *state.test_hooks.model_verification_inline_wait.lock() = None;
+        let (status, retried) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{continued_id}/retry"),
+            retry_body.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{retry_body}: {retried}");
+        assert_eq!(retried["status"], "queued", "{retry_body}: {retried}");
+        assert_eq!(
+            sceneworks_core::training_paths::latest_training_resume_step(&output, &stem),
+            Some(completed_steps),
+            "{retry_body}: the retry resumes from the source run's completed step"
+        );
+        assert_eq!(std::fs::read(&checkpoint).unwrap(), source_bytes);
+        let (status, canceled) = request(
+            app.clone(),
+            "POST",
+            &format!("/api/v1/jobs/{}/cancel", retried["id"].as_str().unwrap()),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{canceled}");
     }
 }
 

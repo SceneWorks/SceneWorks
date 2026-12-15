@@ -1376,6 +1376,11 @@ async fn apply_training_retry_resume(
             ));
         }
     }
+    // A continuation whose model files failed to verify lost the checkpoint copy it resumes from;
+    // put it back before the resume check below reads it (SW-7527).
+    if effective_resume {
+        crate::training::restore_continuation_checkpoint(state, &job, &plan).await?;
+    }
     let Some(resume) = resume else {
         return Ok(());
     };

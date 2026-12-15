@@ -120,6 +120,97 @@ pub(crate) async fn discard_unverified_continuation_output(state: &AppState, job
     }
 }
 
+/// Re-create the checkpoint copy of a continuation being retried, when its output directory is
+/// gone: a continuation whose model files failed to verify in the background had the copy it made
+/// removed (SW-7527), and its retry must still resume from the source run's completed step. The
+/// copy is forked from the source run exactly as [`continue_training_job`] forked it; the source
+/// run is never changed. An existing directory is left as it is, so the retry of a continuation
+/// that trained resumes from its own checkpoints. Every job that is not a non-Iris LoRA
+/// continuation is left alone.
+pub(crate) async fn restore_continuation_checkpoint(
+    state: &AppState,
+    job: &JobSnapshot,
+    plan: &JsonObject,
+) -> Result<(), ApiError> {
+    let Some(link) = job
+        .payload
+        .get("continuation")
+        .filter(|_| job.job_type == JobType::LoraTrain)
+    else {
+        return Ok(());
+    };
+    if plan
+        .get("target")
+        .and_then(|target| target.get("kernel"))
+        .and_then(Value::as_str)
+        .is_some_and(sceneworks_core::training::iris::is_iris_training_kernel)
+    {
+        return Ok(());
+    }
+    let output = plan
+        .get("output")
+        .ok_or_else(|| ApiError::bad_request("Training plan has no output."))?;
+    let destination = sceneworks_core::training_paths::resolve_training_output_dir_under(
+        &state.settings.data_dir,
+        output
+            .get("outputDir")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        "Training outputDir",
+    )
+    .map_err(ApiError::bad_request)?;
+    if tokio::fs::try_exists(&destination)
+        .await
+        .map_err(|error| ApiError::internal(error.to_string()))?
+    {
+        return Ok(());
+    }
+    let file_name = output
+        .get("fileName")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::bad_request("Training plan has no output fileName."))?
+        .to_owned();
+    let step = |key: &str| {
+        link.get(key)
+            .and_then(Value::as_u64)
+            .and_then(|step| u32::try_from(step).ok())
+            .ok_or_else(|| ApiError::bad_request(format!("The continuation record has no {key}.")))
+    };
+    let (completed_steps, total_steps) = (step("initialStep")?, step("totalSteps")?);
+    let source_job_id = link
+        .get("sourceJobId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ApiError::bad_request("The continuation record has no source run."))?
+        .to_owned();
+    let source = store_call(state.clone(), move |store, _| store.get_job(&source_job_id)).await?;
+    let source_dir = sceneworks_core::training_paths::resolve_training_output_dir_under(
+        &state.settings.data_dir,
+        source
+            .payload
+            .get("plan")
+            .and_then(|plan| plan.pointer("/output/outputDir"))
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        "Source training outputDir",
+    )
+    .map_err(ApiError::bad_request)?;
+    let fork_destination = destination.clone();
+    tokio::task::spawn_blocking(move || {
+        sceneworks_core::training_continuation::fork_completed_training_checkpoint(
+            &source_dir,
+            &fork_destination,
+            &file_name,
+            completed_steps,
+            total_steps,
+        )
+    })
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()))?
+    .map_err(|error| ApiError::bad_request(error.to_string()))?;
+    write_training_config_snapshot(&destination, &Value::Object(plan.clone())).await;
+    Ok(())
+}
+
 /// A continuation is an independent job and adapter. All inputs come from the
 /// immutable completed plan; the caller can change only the additional step count.
 pub(crate) async fn continue_training_job(
