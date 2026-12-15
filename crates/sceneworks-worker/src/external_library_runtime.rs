@@ -1566,7 +1566,13 @@ fn verify_in_place_source_files(
     let cache = verified_source_cache(settings);
     let sized = files
         .iter()
-        .map(|file| (file.real.clone(), file.expected.size_bytes))
+        .map(|file| {
+            (
+                file.real.clone(),
+                file.expected.size_bytes,
+                file.expected.relative_path.clone(),
+            )
+        })
         .collect::<Vec<_>>();
     with_verification_progress(&sized, |progress| {
         for file in files {
@@ -3745,7 +3751,7 @@ fn verify_portable_binding(
         .filter_map(|file| {
             let real = std::fs::canonicalize(&file.path).ok()?;
             let size = std::fs::metadata(&real).ok()?.len();
-            Some((real, size))
+            Some((real, size, file.relative_path.clone()))
         })
         .collect::<Vec<_>>();
     with_verification_progress(&sized, |progress| {

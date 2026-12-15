@@ -4297,7 +4297,7 @@ fn capture_receipted_local_files(
     let cache = verified_source_cache(state);
     let sized = present
         .iter()
-        .map(|(_, path, metadata)| (path.clone(), metadata.len()))
+        .map(|(relative, path, metadata)| (path.clone(), metadata.len(), relative.into()))
         .collect::<Vec<_>>();
     with_verification_progress(&sized, |progress| {
         let mut files = Vec::with_capacity(present.len());
@@ -4663,7 +4663,13 @@ fn capture_local_source_files(
     // List every file before hashing any, so verification progress counts the whole source.
     let sized = listed
         .iter()
-        .map(|file| (file.canonical.clone(), file.size_bytes))
+        .map(|file| {
+            (
+                file.canonical.clone(),
+                file.size_bytes,
+                file.relative_path.clone(),
+            )
+        })
         .collect::<Vec<_>>();
     let mut selected = with_verification_progress(&sized, |progress| {
         listed

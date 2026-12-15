@@ -24,11 +24,28 @@ struct Fixture {
     _hf_cache: HfCacheEnvGuard,
     temp: tempfile::TempDir,
     weights: std::path::PathBuf,
+    file: String,
     pinned: Vec<u8>,
+}
+
+/// How the pinned model's file sits in its snapshot.
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    /// A regular file.
+    PlainFile,
+    /// A link into the repository's content-addressed `blobs/<sha>`, as the Hugging Face hub
+    /// stores every file.
+    #[cfg(unix)]
+    HubBlob,
 }
 
 impl Fixture {
     fn new(pinned: &[u8]) -> Self {
+        Self::with_layout(pinned, FILE, Layout::PlainFile)
+    }
+
+    /// `file` is the model file's path within its snapshot.
+    fn with_layout(pinned: &[u8], file: &str, layout: Layout) -> Self {
         let hf_cache = isolate_hf_cache();
         let temp = tempfile::tempdir().unwrap();
         let manifests = temp.path().join("config/manifests");
@@ -42,24 +59,37 @@ impl Fixture {
             manifests.join("user.models.jsonc"),
             json!({"schemaVersion":2,"models":[{"id":"custom_tts","name":"Custom TTS",
                 "type":"audio","family":"kokoro","adapter":"kokoro","downloads":[{
-                "provider":"huggingface","repo":REPO,"revision":revision(),"files":[FILE]}]},
+                "provider":"huggingface","repo":REPO,"revision":revision(),"files":[file]}]},
                 {"id":"local_tts","name":"Local TTS","type":"audio","family":"kokoro",
                 "adapter":"kokoro","catalogScope":"user","downloads":[],
                 "paths":{"model":local}}]})
             .to_string(),
         )
         .unwrap();
-        let snapshot = sceneworks_core::hf_home::huggingface_repo_cache_path(&data_dir, REPO)
-            .unwrap()
-            .join("snapshots")
-            .join(revision());
-        std::fs::create_dir_all(&snapshot).unwrap();
-        let weights = snapshot.join(FILE);
-        std::fs::write(&weights, WEIGHTS).unwrap();
+        let repo_cache =
+            sceneworks_core::hf_home::huggingface_repo_cache_path(&data_dir, REPO).unwrap();
+        let weights = repo_cache.join("snapshots").join(revision()).join(file);
+        std::fs::create_dir_all(weights.parent().unwrap()).unwrap();
+        let stored = match layout {
+            Layout::PlainFile => weights.clone(),
+            #[cfg(unix)]
+            Layout::HubBlob => {
+                let blob = repo_cache
+                    .join("blobs")
+                    .join(sceneworks_core::hashing::sha256_bytes(WEIGHTS));
+                std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+                // Relative, as the hub links it: up from the file's directory to the repo cache.
+                let up = "../".repeat(file.split('/').count() + 1);
+                let target = format!("{up}blobs/{}", blob.file_name().unwrap().to_str().unwrap());
+                std::os::unix::fs::symlink(target, &weights).unwrap();
+                blob
+            }
+        };
+        std::fs::write(&stored, WEIGHTS).unwrap();
         // Older than the verified-source stamp's racy window, so a recorded verdict stands.
         std::fs::OpenOptions::new()
             .write(true)
-            .open(&weights)
+            .open(&stored)
             .unwrap()
             .set_modified(std::time::SystemTime::now() - Duration::from_secs(10))
             .unwrap();
@@ -70,7 +100,7 @@ impl Fixture {
         std::fs::write(
             receipt_dir.join(".sceneworks-download-complete.json"),
             json!({"repo":REPO,"snapshotRevision":revision(),"variant":"default",
-                "resolvedFiles":[FILE]})
+                "resolvedFiles":[file]})
             .to_string(),
         )
         .unwrap();
@@ -78,6 +108,7 @@ impl Fixture {
             _hf_cache: hf_cache,
             temp,
             weights: std::fs::canonicalize(weights).unwrap(),
+            file: file.to_owned(),
             pinned: pinned.to_vec(),
         }
     }
@@ -100,7 +131,7 @@ impl Fixture {
             .model_size_estimate_disabled_override
             .lock() = Some(true);
         let pinned = vec![PortableArtifactFile {
-            relative_path: FILE.into(),
+            relative_path: self.file.clone().into(),
             size_bytes: self.pinned.len() as u64,
             sha256: sha(&self.pinned),
         }];
@@ -285,6 +316,59 @@ async fn a_slow_verification_creates_the_job_and_queues_it_when_verified() {
         "the same binding a request would bind"
     );
     assert_eq!(claim(&app).await["job"]["id"], json!(job_id));
+}
+
+/// SW-7528: the hub stores every snapshot file as a link into `blobs/<sha>`, and verification reads
+/// the blob; the progress line still names the file by its path in the snapshot, never the digest.
+#[cfg(unix)]
+#[tokio::test]
+async fn verification_progress_names_a_hub_blob_by_its_snapshot_path() {
+    const NESTED: &str = "transformer/diffusion_pytorch_model-00001-of-00004.safetensors";
+    let fixture = Fixture::with_layout(WEIGHTS, NESTED, Layout::HubBlob);
+    let digest = sceneworks_core::hashing::sha256_bytes(WEIGHTS);
+    assert_eq!(
+        fixture.weights.file_name().unwrap().to_str(),
+        Some(digest.as_str()),
+        "verification reads the blob"
+    );
+    let (app, state, open_metadata) = fixture.app(Duration::ZERO);
+    let mut events = state.events.subscribe();
+    let job = create_audio_job(&app).await;
+    assert_eq!(job["status"], "pending_verification", "{job}");
+    let job_id = job["id"].as_str().unwrap().to_owned();
+    open_metadata.send(true).unwrap();
+    wait_for_job(&state, &job_id, |job| {
+        job.status == crate::JobStatus::Queued
+    })
+    .await;
+    let mut messages = Vec::new();
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(1), events.next()).await {
+        let data: Value = serde_json::from_str(&event.data).unwrap();
+        if event.event == "job.updated"
+            && data["id"] == job_id
+            && data["status"] == "pending_verification"
+            && data["progress"]
+                .as_f64()
+                .is_some_and(|progress| progress > 0.0)
+        {
+            messages.push(data["message"].as_str().unwrap_or_default().to_owned());
+        }
+    }
+    assert_eq!(
+        messages.last().map(String::as_str),
+        Some(
+            format!(
+                "Verifying model files — {len}.0 / {len}.0 bytes ({NESTED})",
+                len = WEIGHTS.len()
+            )
+            .as_str()
+        ),
+        "{messages:?}"
+    );
+    assert!(
+        messages.iter().all(|message| !message.contains(&digest)),
+        "{messages:?}"
+    );
 }
 
 /// A background verification that finds other bytes fails the job with the verification's own
