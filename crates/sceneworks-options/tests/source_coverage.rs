@@ -1416,6 +1416,8 @@ fn portable_owner_module(file: &str) -> bool {
         "crates/sceneworks-options/src/h3_veda.rs"
             // SW-6060: the shared H3 composition rule reads the continuation guide knobs.
             | "crates/sceneworks-options/src/h3_composition.rs"
+            // SW-7531: validate authored linked-take settings and timeline compatibility before binding.
+            | "crates/sceneworks-options/src/h3_continuity.rs"
             | "crates/sceneworks-options/src/image_limits.rs"
             | "crates/sceneworks-options/src/image_request.rs"
             | "crates/sceneworks-options/src/image_request/flux3.rs"
