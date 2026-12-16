@@ -2778,3 +2778,259 @@ async fn sw7063_m11_audio_stems_and_depth_companion_staged_commit_and_redelivery
     );
     assert_eq!(project_db_asset_count(&state, &project_id), 4);
 }
+
+#[tokio::test]
+async fn linked_h3_terminal_refuses_corruption_and_recovers_missing_carry_as_failure() {
+    let (_temp, app, state) = setup_app();
+    let (project, root) = create_test_project(app.clone(), "Linked H3 terminal").await;
+    let job = state
+        .jobs_store
+        .create_job(CreateJob {
+            job_type: JobType::VideoGenerate,
+            project_id: Some(project.clone()),
+            project_name: None,
+            payload: json!({
+                "projectId": project,
+                "model": "minimax_h3",
+                "mode": "text_to_video",
+                "prompt": "moving camera",
+                "width": 768,
+                "height": 512,
+                "fps": 24,
+                "duration": 5.1667,
+                "advanced": {"h3Continuity": {"captureTailFrames":22}}
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            requested_gpu: "auto".into(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+            memory_warning: None,
+        })
+        .unwrap();
+    bind_inserted_test_job(&state, &job.id, test_route());
+    let caps = [
+        "gpu",
+        if cfg!(target_os = "macos") {
+            "mlx"
+        } else {
+            "candle"
+        },
+    ];
+    let worker = "worker-h3-terminal";
+    let claim = register_and_claim(&app, &state, worker, &caps, &job.id).await;
+    let media_rel = "assets/videos/gs_h3_terminal/take.mp4";
+    let carry_rel = sceneworks_core::project_store::h3_continuity_file_rel("linked-take").unwrap();
+    let (staged_media_rel, media_hash) = stage_file(
+        &root,
+        &job.id,
+        &claim.attempt_id,
+        worker,
+        media_rel,
+        b"fixture video",
+    );
+    // This fixture isolates transport and filesystem handling. Native carry serialization and
+    // shape validation use their own packed-state fixture in sceneworks-core.
+    let mut carry = b"fixture packed H3 carry bytes".to_vec();
+    let digest = sceneworks_core::hashing::sha256_bytes(&carry);
+    carry.extend(sceneworks_core::hashing::sha256_digest_from_hex(&digest).unwrap());
+    let (staged_carry_rel, _) = stage_file(
+        &root,
+        &job.id,
+        &claim.attempt_id,
+        worker,
+        &carry_rel,
+        &carry,
+    );
+    let staged_carry_path = root.join(&staged_carry_rel);
+    let terminal = json!({
+        "status": "completed", "stage": "completed", "progress": 1.0,
+        "message": "Saved linked take", "workerId": worker,
+        ATTEMPT_ID_KEY: claim.attempt_id, ATTEMPT_TOKEN_KEY: claim.attempt_token,
+        FINALIZATION_KEY_KEY: "fin-h3-terminal", "executionClaimCapability": claim.capability,
+        "executionReceipt": unavailable_receipt_for(vec![(0, vec!["linked-take".into()], vec![media_hash])]),
+        "result": {
+            "generationSetId":"gs_h3_terminal",
+            "expectedCount":1,
+            "assetWrites":[{
+                "assetId":"linked-take", "model":"minimax_h3", "type":"video",
+                "encodedFrameCount":124, "hasAudio":true, "mediaPath":media_rel,
+                STAGED_MEDIA_PATH_KEY: staged_media_rel,
+                STAGED_COMPANIONS_KEY: [{"stagedPath":staged_carry_rel, "targetPath":carry_rel}],
+                "h3ContinuitySettings":{"captureTailFrames":22},
+                "h3Continuity":{
+                    "version":1, "digest":digest, "sceneOriginAssetId":"linked-take",
+                    "tailFrames":22, "windowFrames":124, "hasAudio":true
+                }
+            }]
+        }
+    });
+    let endpoint = format!("/api/v1/jobs/{}/progress", job.id);
+    std::fs::write(&staged_carry_path, &carry[..carry.len() - 1]).unwrap();
+    let (status, error) = request(app.clone(), "POST", &endpoint, terminal.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["code"], "invalid_h3_carry_output");
+    let (stored, pending) = state
+        .jobs_store
+        .get_job_with_side_effects_pending(&job.id)
+        .unwrap();
+    assert_eq!(stored.status, JobStatus::Preparing);
+    assert!(!pending);
+    assert!(!root.join(media_rel).exists());
+
+    std::fs::write(&staged_carry_path, &carry).unwrap();
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+    *state.test_hooks.progress_after_accept_once.lock() = Some(barrier.clone());
+    let timeout = std::time::Duration::from_secs(30);
+    let submitting = tokio::spawn({
+        let app = app.clone();
+        async move { request(app, "POST", &endpoint, terminal).await }
+    });
+    tokio::time::timeout(timeout, barrier.wait()).await.unwrap();
+    let stored = state.jobs_store.get_job(&job.id).unwrap();
+    assert_eq!(stored.status, JobStatus::Completed);
+    assert!(stored.result["assetWrites"][0]
+        .get(STAGED_COMPANIONS_KEY)
+        .is_some());
+    let (status, public) = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/jobs/{}", job.id),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{public}");
+    assert_eq!(public["stage"], "saving", "{public}");
+    let public_fact = &public["result"]["assetWrites"][0];
+    assert!(public_fact.get(STAGED_COMPANIONS_KEY).is_none());
+    assert!(public_fact.get(STAGED_MEDIA_PATH_KEY).is_none());
+
+    // Reproduce an interrupted promotion with the video already moved and no carry left.
+    let media = root.join(media_rel);
+    std::fs::create_dir_all(media.parent().unwrap()).unwrap();
+    std::fs::rename(root.join(staged_media_rel), &media).unwrap();
+    std::fs::remove_file(staged_carry_path).unwrap();
+    *state.test_hooks.progress_side_effects_fail_once.lock() = true;
+    barrier.wait().await;
+    let (status, _) = tokio::time::timeout(timeout, submitting)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    crate::jobs::recover_pending_terminal_progress_side_effects_once(&state)
+        .await
+        .unwrap();
+    let (failed, pending) = state
+        .jobs_store
+        .get_job_with_side_effects_pending(&job.id)
+        .unwrap();
+    assert_eq!(failed.status, JobStatus::Failed);
+    assert!(failed.error.unwrap().contains("ordinary Extend"));
+    assert!(!pending);
+    assert!(!state.jobs_store.completion_event_pending(&job.id).unwrap());
+    assert!(
+        !media.exists(),
+        "the partially promoted video must be reclaimed"
+    );
+    assert!(!root.join(carry_rel).exists());
+    assert!(!state
+        .jobs_store
+        .is_attempt_staging_live(&job.id, &claim.attempt_id)
+        .unwrap());
+}
+
+#[tokio::test]
+async fn linked_h3_replay_refuses_same_id_parent_replacement() {
+    use sceneworks_core::options::h3_continuity::{H3ContinuitySource, H3_CONTINUITY_SOURCE_KEY};
+
+    let (_temp, app, state) = setup_app();
+    let (project, root) = create_test_project(app.clone(), "Linked H3 immutable parent").await;
+    let file = root.join(sceneworks_core::project_store::h3_continuity_file_rel("parent").unwrap());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let persist_parent = |bytes: &[u8]| {
+        let digest = sceneworks_core::hashing::sha256_bytes(bytes);
+        let mut carry = bytes.to_vec();
+        carry.extend(sceneworks_core::hashing::sha256_digest_from_hex(&digest).unwrap());
+        std::fs::write(&file, carry).unwrap();
+        state
+            .project_store
+            .persist_generated_asset(
+                &project,
+                "parent-job",
+                "source-set",
+                &json!({
+                    "assetId":"parent", "type":"video", "model":"minimax_h3",
+                    "mediaPath":"assets/videos/source-set/source.mp4", "width":768, "height":512,
+                    "h3Continuity":{
+                        "version":1, "digest":digest, "sceneOriginAssetId":"parent",
+                        "tailFrames":22, "windowFrames":124, "hasAudio":true
+                    }
+                }),
+            )
+            .unwrap();
+        digest
+    };
+    let original = persist_parent(b"original");
+    let mut payload = json!({
+        "projectId":project, "model":"minimax_h3", "mode":"extend_clip",
+        "sourceClipAssetId":"parent", "prompt":"keep moving", "width":768, "height":512,
+        "duration":5.1667, "fps":24,
+        "advanced":{"h3Continuity":{"overlapFrames":22,"captureTailFrames":22}},
+        H3_CONTINUITY_SOURCE_KEY: {"digest":"caller cannot choose this"}
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    crate::generation::bind_h3_continuity_source(&state, Some(&project), &mut payload, None)
+        .await
+        .unwrap();
+    let binding: H3ContinuitySource =
+        serde_json::from_value(payload[H3_CONTINUITY_SOURCE_KEY].clone()).unwrap();
+    assert!(binding.matches_parent(&project, "parent", &original));
+
+    let job = state
+        .jobs_store
+        .create_job(CreateJob {
+            job_type: JobType::VideoExtend,
+            project_id: Some(project.clone()),
+            project_name: None,
+            payload: payload.clone(),
+            requested_gpu: "auto".into(),
+            source_job_id: None,
+            duplicate_of_job_id: None,
+            attempts: 1,
+            initial_status: None,
+            memory_warning: None,
+        })
+        .unwrap();
+    let replacement = persist_parent(b"replaced");
+    assert_ne!(
+        original, replacement,
+        "the replacement preserves byte length only"
+    );
+    let mut replay = payload.clone();
+    let error = crate::generation::bind_h3_continuity_source(
+        &state,
+        Some(&project),
+        &mut replay,
+        Some(&payload),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.detail.contains("parent changed"));
+    let (status, error) = request(
+        app,
+        "POST",
+        &format!("/api/v1/jobs/{}/exact-replay", job.id),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error["detail"].as_str().unwrap().contains("parent changed"),
+        "{error}"
+    );
+}
