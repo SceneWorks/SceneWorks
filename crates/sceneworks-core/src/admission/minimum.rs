@@ -1147,14 +1147,21 @@ impl MinimumProvider for VideoMinimumProvider {
             });
         };
         let tier = extract_video_tier(ctx.payload, &model_id);
-        let (width, height) = extract_video_dimensions(ctx.job_type, ctx.payload, &model_id);
-        let frames = extract_video_frames(ctx.job_type, ctx.payload, &model_id);
+        let carry_authored = sceneworks_options::h3_continuity::h3_continuity_authored(ctx.payload);
+        let (width, height, frames) = if carry_authored {
+            // Match the canvas and the full native window before the overlap is removed.
+            let request = crate::video_request::VideoRequest::from_payload(ctx.payload);
+            (request.width, request.height, request.frame_count())
+        } else {
+            let (width, height) = extract_video_dimensions(ctx.job_type, ctx.payload, &model_id);
+            let frames = extract_video_frames(ctx.job_type, ctx.payload, &model_id);
+            (width, height, frames)
+        };
         let mode = extract_video_mode(ctx.job_type, ctx.payload, &model_id);
         let (transformer_variant, decoder) = extract_ltx25_axes(ctx.payload, &model_id);
         let (overlay_bytes, unpriced_overlay) = extract_image_overlay_bytes(ctx.payload);
         let exact_replay_pinned = has_exact_replay_memory_pin(ctx.payload);
-        let carry_budget = if sceneworks_options::h3_continuity::h3_continuity_authored(ctx.payload)
-        {
+        let carry_budget = if carry_authored {
             use sceneworks_options::h3_continuity::{
                 h3_continuity_options, H3ContinuitySource, H3_CONTINUITY_SOURCE_KEY,
             };
