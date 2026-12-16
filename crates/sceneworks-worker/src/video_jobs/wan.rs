@@ -2641,6 +2641,7 @@ pub(super) fn run_prepared_video_generation(
         plan,
         on_progress,
         None,
+        0,
     )
 }
 
@@ -2652,12 +2653,29 @@ fn run_prepared_video_generation_with_receipts(
     plan: Option<(&gen_core::VideoRenderPlan, &LoadSpec)>,
     on_progress: &mut dyn FnMut(Progress),
     receipts: Option<&gen_core::CheckpointReceiptScope>,
+    continuity_bytes: u64,
 ) -> WorkerResult<DecodedVideo> {
+    // The admitted peak includes carry for rung selection and reporting. On this inference pin
+    // the H3 providers add that exact allowance inside prepare_memory_execution.
+    let provider_context = match context {
+        Some(context) if continuity_bytes != 0 => {
+            let mut provider = context.clone();
+            provider.predicted_peak_bytes = provider
+                .predicted_peak_bytes
+                .checked_sub(continuity_bytes)
+                .ok_or_else(|| {
+                    WorkerError::Engine("H3 continuity exceeds the admitted peak".to_owned())
+                })?;
+            Some(provider)
+        }
+        _ => None,
+    };
+    let execution_context = provider_context.as_ref().or(context);
     let mut generate = || match plan {
         Some((plan, spec)) => crate::memory_strategy::generate_video_with_scope_execution_report(
             generator,
             request,
-            context,
+            execution_context,
             plan,
             spec,
             on_progress,
@@ -2665,7 +2683,7 @@ fn run_prepared_video_generation_with_receipts(
         None => crate::memory_strategy::generate_with_scope_execution_report(
             generator,
             request,
-            context,
+            execution_context,
             on_progress,
         ),
     };
@@ -3744,8 +3762,21 @@ pub(super) async fn generate_video_using(
                         },
                         evaluations: input.steps,
                     });
+                let carry_allowance = super::h3_continuity::run_memory_allowance(
+                    &request,
+                    crate::video_admission::LANE,
+                )
+                .map_err(|error| {
+                    crate::classify_engine_error("H3 continuity memory planning failed", error)
+                })?;
+                let continuity_bytes =
+                    carry_allowance.map_or(0, |carry| match crate::video_admission::LANE {
+                        sceneworks_core::video_request::VideoLane::Mlx => carry.combined_bytes(),
+                        sceneworks_core::video_request::VideoLane::Candle => carry.device_bytes,
+                    });
                 let mut admission_inputs = crate::video_admission::VideoAdmissionInputs {
                     planned,
+                    continuity_bytes,
                     native_quant_request,
                     model_id: &admission_model_id,
                     model_family: &admission_model_family,
@@ -3866,13 +3897,13 @@ pub(super) async fn generate_video_using(
                                 WorkerError::InvalidPayload(error.to_string())
                             })
                         })?;
-                    let carry_bytes = super::h3_continuity::additional_cuda_host_bytes(&request)
-                        .map_err(|error| {
-                            crate::classify_engine_error(
-                                "H3 continuity host planning failed",
-                                error,
-                            )
-                        })?;
+                    let carry_bytes = super::h3_continuity::additional_cuda_host_bytes(
+                        &request,
+                        carry_allowance.map_or(0, |carry| carry.host_bytes),
+                    )
+                    .map_err(|error| {
+                        crate::classify_engine_error("H3 continuity host planning failed", error)
+                    })?;
                     crate::video_admission::admit_h3_host_bytes(
                         host_bytes.saturating_add(carry_bytes),
                         host_probe_runtime
@@ -3972,6 +4003,7 @@ pub(super) async fn generate_video_using(
                             .map(|reservation| (&reservation.plan, &admission_spec)),
                         &mut on_progress,
                         receipt_scope,
+                        continuity_bytes,
                     )
                 };
                 let mut result = match &plural_fit {

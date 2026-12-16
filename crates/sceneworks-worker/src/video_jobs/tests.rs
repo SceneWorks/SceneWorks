@@ -49,6 +49,7 @@ fn admit_video_fixture(
                     .unwrap(),
             }),
             native_quant_request: None,
+            continuity_bytes: 0,
             model_id: model,
             model_family: model,
             route: input.engine_id,

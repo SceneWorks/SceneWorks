@@ -134,6 +134,15 @@ impl PreparedH3Take {
                 &attachment,
                 state_bytes,
             )?;
+            // The pinned H3 video providers always produce stereo and require matching
+            // source geometry even when no audio rows are held.
+            overlap
+                .validate_source(
+                    attachment.tail_frames as u32,
+                    attachment.window_frames as u32,
+                    attachment.has_audio,
+                )
+                .map_err(WorkerError::InvalidPayload)?;
             let available = crate::admission::budget::probe_host_ram_pre_guard_snapshot()
                 .await
                 .ok()
@@ -479,34 +488,45 @@ fn state_rows_bytes(metadata: &H3CarryMetadata) -> gen_core::Result<u64> {
     Ok(metadata.value_counts()?.into_iter().sum::<usize>() as u64 * size_of::<f32>() as u64)
 }
 
+pub(super) fn run_memory_allowance(
+    request: &gen_core::GenerationRequest,
+    lane: sceneworks_core::video_request::VideoLane,
+) -> gen_core::Result<Option<gen_core_h3::h3_continuity::H3CarryMemoryAllowance>> {
+    use gen_core_h3::h3_plan::{H3BudgetDomainKey, H3EnvelopeSpec, H3RenderPlan};
+    use sceneworks_core::video_request::VideoLane;
+
+    if request
+        .extensions
+        .h3
+        .as_ref()
+        .is_none_or(|h3| h3.continuity.is_none())
+    {
+        return Ok(None);
+    }
+    let domain = match lane {
+        VideoLane::Mlx => H3BudgetDomainKey::UnifiedMemory,
+        VideoLane::Candle => H3BudgetDomainKey::DeviceVram,
+    };
+    let plan =
+        H3RenderPlan::from_video_generation_request(request, domain, H3EnvelopeSpec::m5_24gib())?;
+    Ok(plan.continuity_memory_allowance())
+}
+
 /// The live CUDA host probe already sees source tensors read before provider admission. Add
 /// only the remaining native carry workspace to the ordinary host estimate.
 #[cfg(all(not(target_os = "macos"), feature = "backend-candle"))]
 pub(super) fn additional_cuda_host_bytes(
     request: &gen_core::GenerationRequest,
+    carry_host_bytes: u64,
 ) -> gen_core::Result<u64> {
-    let Some(continuity) = request
+    let resident = request
         .extensions
         .h3
         .as_ref()
         .and_then(|h3| h3.continuity.as_ref())
-    else {
-        return Ok(0);
-    };
-    use gen_core_h3::h3_plan::{H3BudgetDomainKey, H3EnvelopeSpec, H3RenderPlan};
-    let plan = H3RenderPlan::from_video_generation_request(
-        request,
-        H3BudgetDomainKey::DeviceVram,
-        H3EnvelopeSpec::m5_24gib(),
-    )?;
-    let allowance = plan
-        .continuity_memory_allowance()
-        .map_or(0, |carry| carry.host_bytes);
-    let resident = continuity
-        .input
-        .as_ref()
+        .and_then(|carry| carry.input.as_ref())
         .map_or(Ok(0), |source| state_rows_bytes(source.state.metadata()))?;
-    Ok(allowance.saturating_sub(resident))
+    Ok(carry_host_bytes.saturating_sub(resident))
 }
 
 #[cfg(test)]
