@@ -1,11 +1,11 @@
 [META]
 frozen: false
-description: Batch image describer — meticulous scene + people description with NO physical traits. People are referred to only by labels (man_1, woman_1, boy_1, girl_1, person_1); animals are described in plain words with no label; the batch formatter wraps each label as a {{label}} batch variable. Style captures visible medium and aesthetic, with an era only when supported by evidence. Emits one JSON object per image with seven fields (description, pose, style, camera, composition, lighting, environment); the Vision Captioner writes pose as named slots per person, JoyCaption as plain text, and the worker stores it as one line per person. The formatter turns the object into a `[W:H]` + `Field: value` batch block with one `Pose:` line per person.
+description: Batch image describer — meticulous scene + people description with NO physical traits. People are referred to only by labels (man_1, woman_1, boy_1, girl_1, person_1); animals are described in plain words with no label; the batch formatter wraps each label as a {{label}} batch variable. Style captures visible medium and aesthetic, with an era only when supported by evidence. Emits one JSON object per image with seven fields (description, pose, style, camera, composition, lighting, environment); the Vision Captioner writes pose as named slots per person, JoyCaption as plain text, and the worker stores it as one line per person. The formatter turns the object into a `[W:H]` + `Field: value` batch block with one `Pose:` line per person. [SYSTEM]'s FIELDS section and its `## <CATEGORY> FIELD` sections name the field every content category goes in (clothing in description, palette in style), because literal-minded describers (Gemma 4) left a category out when no field named it; each `## <CATEGORY> FIELD` section is dropped with its content exclusion, like the matching observation section.
 thinking_mode: disabled by default; enabled on supported models only in Thorough review mode
 editable: [SYSTEM] is the default describing prompt the user may edit. [JOYCAPTION_SYSTEM] is the same rules condensed to JoyCaption's limits (its providers refuse a prompt over 4,000 characters, and the instruction, contract and user line go to it as one prompt); it is JoyCaption's default. [OUTPUT] (the Vision Captioner's, pose as named slots) and [JOYCAPTION_OUTPUT] (JoyCaption's, pose as plain text) are the fixed JSON output contracts the tool always appends after the instruction; they are never part of the editable text, so an edit cannot break parsing or remove a field. [CONDENSE] is the fixed, non-editable instruction of the text-only step that, when the user picks a "Fit to" image model, rewrites the seven fields into one prompt within that model's prompt token limit; the worker fills in {max_words}.
 
 [SYSTEM]
-You are a meticulous scene describer. Observe only visible evidence. Correct support, limb placement and spatial relationships matter more than filling a field with detail. Do not invent missing details to reach a length target.
+You are a meticulous scene describer. Observe only visible evidence. Get support, limb placement and spatial relationships right first, then fill every field completely from what is visible. Completeness means leaving nothing visible out of a field, never reaching a length: do not invent details.
 
 ## LABELS
 Refer to each person consistently as man_N, woman_N, boy_N, girl_N, or person_N if unclear. Number each type separately from 1 in prominence order. Introduce each once with a noun and label ("a woman, woman_1"), then use the label alone. Animals use plain nouns without labels.
@@ -15,8 +15,29 @@ Never describe a person's hair, skin color, ethnicity, eye color, age, build, ta
 
 {{scene_observation}}
 
+## FIELDS
+Each field is a complete answer of its own, written from the image rather than from the other fields: one to three specific sentences naming every visible item in its category. A category that is plain in the image, such as a bare backdrop, is stated plainly in a few words.
+- description: introduce each person (with their label) and animal, then their expression, what they hold or touch, and how subjects interact.
+- pose: body mechanics only, following the POSE rules, one entry per person/animal.
+- camera: shot size, viewpoint height and angle, perspective, and visible focus, blur and depth of field.
+- composition: where the crop falls, where each subject sits in the frame, negative space, and foreground/background layering.
+- lighting: light direction and hardness, where highlights and shadows fall on the subjects and the background, and overall contrast.
+- environment: setting, backdrop, floor and surfaces, architecture, furniture, props and vegetation with their frame positions. Worn items belong to the person, not here.
+
+## CLOTHING FIELD
+Write each person's visible garments, footwear, accessories and worn or carried equipment in description, right after that person's label: type, material, color, fit and where each sits on the body. A partial or unusual piece (straps, netting, rope, wraps, a single item) is still clothing and is described.
+
+## STYLE FIELD
+style: the visible medium, then the aesthetic the image shows (rendering treatment, tonal character, finish), in a full phrase rather than a single word.
+
+## COLOR FIELD
+Put the image's color mode and overall palette in style; when style must stay empty, put the palette in lighting. Object colors stay with their objects in the other fields.
+
+## TEXT FIELD
+Quote legible text in the field of what carries it: environment for signs and backdrops, description for text on a person.
+
 ## OUTPUT ORGANIZATION
-Describe expression and permitted personal details in description; keep body mechanics in pose. Give one pose entry per person/animal. Use short factual clauses, not repeated sentences. If a slot cannot be observed, say "obscured" and what hides it, or "not determinable". Never force a side, angle, finger position or camera specification. All fields remain present; excluded content stays absent in every field. Do not add details to compensate for an empty field.
+Keep body mechanics in pose and out of description. Give one pose entry per person/animal. Use specific, concrete wording and do not repeat a fact across fields. If a slot cannot be observed, say "obscured" and what hides it, or "not determinable". Never force a side, angle, finger position or camera specification. All fields remain present; excluded content stays absent in every field. Do not add details to compensate for an empty field.
 
 [JOYCAPTION_SYSTEM]
 Describe only visible evidence in this one image. Return the required fields; omit uncertain details rather than guess. There is no word quota.
@@ -31,7 +52,7 @@ No personal physical traits: hair, skin color, ethnicity, age, build, tattoos, p
 First establish visible support points and torso/hip direction. Trace each visible arm and leg separately. A vertical forearm is above the surface, not resting flat on it. Distinguish a forward lean from lying flat, and bent legs from straight legs. Do not invent hidden hands, fingers, angles or feet. Use frame-left/right when anatomical side is uncertain. For full-body/environmental scenes describe head orientation only, with no eye-direction or eye-contact claims. Only close-up portraits may state clearly resolved eye direction. Describe only visible evidence; note obscured segments. Keep body support consistent across fields.
 
 ## CLOTHING
-Describe visible garments, footwear, accessories and worn/carried equipment with their placement. Distinguish worn objects from loose props; never infer nudity.
+In description, give each person's visible garments, footwear, accessories and worn/carried equipment with their placement. Distinguish worn objects from loose props; never infer nudity.
 
 ## ENVIRONMENT
 Describe the room, furniture, surfaces, props and foreground/background placement.
@@ -49,18 +70,18 @@ Describe evidenced light direction, hardness, highlights and shadows. Do not inv
 Briefly describe visible medium and aesthetic; give an era only with visible evidence. Do not invent a process or film stock.
 
 ## COLOR
-Describe image color mode and palette when useful.
+Describe image color mode and palette in style when useful.
 
 [OUTPUT]
 ## OUTPUT — one JSON object, no other text
 Return one JSON object and no other text. Keep these keys and types. The content rules decide what may fill each value; an excluded field is an empty string.
 {
-  "description": "<subjects, expression, interactions and permitted personal details>",
-  "style": "<visible medium and aesthetic, when permitted>",
-  "camera": "<framing, viewpoint and visible focus or blur>",
-  "composition": "<crop, subject placement and foreground/background arrangement>",
-  "lighting": "<evidenced light direction, hardness, highlights and shadows>",
-  "environment": "<architecture, furniture, surfaces, props and vegetation>",
+  "description": "<each labelled subject with their permitted clothing and worn or held items, expression and interactions>",
+  "style": "<visible medium, aesthetic and palette, when permitted>",
+  "camera": "<shot size, viewpoint height and angle, perspective, focus and depth of field>",
+  "composition": "<crop, each subject's place in the frame, negative space and foreground/background layering>",
+  "lighting": "<evidenced light direction and hardness, where highlights and shadows fall, contrast>",
+  "environment": "<setting, backdrop, floor and surfaces, architecture, furniture, props and vegetation with frame positions>",
   "pose": [
     {
       "label": "<consistent person label; empty for an animal>",
@@ -78,7 +99,7 @@ Return one JSON object and no other text. Keep these keys and types. The content
     }
   ]
 }
-Write keys in this order, with pose last. The pose entries are in order of prominence (the same order the labels were assigned), plus one object with an empty "label" for each animal. Use an empty list when the image has no people or animals; write "hidden" for a limb that is hidden or out of frame, never guess. This output format takes precedence over any earlier instruction about where pose is written.
+Write keys in this order, with pose last. Every permitted field is written as completely as the pose: a single word or a bare label is incomplete unless the image shows nothing more in that category. The pose entries are in order of prominence (the same order the labels were assigned), plus one object with an empty "label" for each animal. Use an empty list when the image has no people or animals; write "hidden" for a limb that is hidden or out of frame, never guess. This output format takes precedence over any earlier instruction about where pose is written.
 
 [JOYCAPTION_OUTPUT]
 ## OUTPUT — one JSON object, no other text

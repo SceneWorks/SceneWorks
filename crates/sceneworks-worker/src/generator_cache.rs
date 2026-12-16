@@ -2348,6 +2348,49 @@ pub(crate) async fn global_generator_resident() -> Option<Vec<String>> {
 mod tests {
     use super::*;
 
+    /// Bound for a test waiting on an event a cache worker thread WILL produce (a seed or probe ack,
+    /// a residency report, a blocker release). Only a hang ever reaches it, so it is generous: 1-2 s
+    /// bounds timed out on starved self-hosted CI runners.
+    const WORKER_EVENT_TIMEOUT: Duration = Duration::from_secs(30);
+
+    /// A residency observer for an isolated cache worker that forwards every report to the test's own
+    /// channel (and, when `record_global`, to the process-wide residency). Tests synchronise on THIS
+    /// worker's reports instead of polling the process-wide value, which parallel tests that drive the
+    /// production generator worker may also reset to 0 (`CacheThread::evict` always reports 0).
+    fn forwarding_residency_observer(
+        measure: fn(&CachedGenerator) -> u64,
+        record_global: bool,
+    ) -> (
+        cache_thread::ResidencyObserver<CachedGenerator>,
+        mpsc::Receiver<u64>,
+    ) {
+        let (report_tx, report_rx) = mpsc::channel();
+        let observer = cache_thread::ResidencyObserver::new(measure, move |bytes| {
+            if record_global {
+                crate::admission::budget::record_cached_generator_residency_bytes(bytes);
+            }
+            let _ = report_tx.send(bytes);
+        });
+        (observer, report_rx)
+    }
+
+    /// Block until the worker reports 0 resident bytes AFTER having reported a resident model: the
+    /// idle-timeout (or explicit) eviction event. A stale pre-load 0 (`discard_entry` on an empty
+    /// slot) is skipped because it precedes the resident report.
+    fn wait_for_reported_eviction(reports: &mpsc::Receiver<u64>) {
+        let mut saw_resident = false;
+        loop {
+            let bytes = reports
+                .recv_timeout(WORKER_EVENT_TIMEOUT)
+                .expect("cache worker reports idle eviction");
+            if bytes != 0 {
+                saw_resident = true;
+            } else if saw_resident {
+                return;
+            }
+        }
+    }
+
     #[test]
     fn provider_attribution_is_the_conservative_same_load_snapshot_delta() {
         assert_eq!(provider_resident_delta(7, 27), 20);
@@ -5341,12 +5384,12 @@ mod tests {
         tx.send(Box::new(move |_cache: &mut GeneratorCache| {
             block_started_tx.send(()).expect("blocker started");
             block_release_rx
-                .recv_timeout(Duration::from_secs(2))
+                .recv_timeout(WORKER_EVENT_TIMEOUT)
                 .expect("release cache blocker");
         }))
         .expect("queue cache blocker");
         block_started_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(WORKER_EVENT_TIMEOUT)
             .expect("cache worker is blocked");
 
         let gates = Arc::new(AtomicUsize::new(0));
@@ -5439,12 +5482,12 @@ mod tests {
         tx.send(Box::new(move |_cache: &mut GeneratorCache| {
             block_started_tx.send(()).expect("blocker started");
             block_release_rx
-                .recv_timeout(Duration::from_secs(2))
+                .recv_timeout(WORKER_EVENT_TIMEOUT)
                 .expect("release cache blocker");
         }))
         .expect("queue cache blocker");
         block_started_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(WORKER_EVENT_TIMEOUT)
             .expect("cache worker is blocked");
 
         let gates = Arc::new(AtomicUsize::new(0));
@@ -5540,7 +5583,7 @@ mod tests {
                 move |_generator| {
                     warm_started_tx.send(()).expect("warm started");
                     warm_release_rx
-                        .recv_timeout(Duration::from_secs(2))
+                        .recv_timeout(WORKER_EVENT_TIMEOUT)
                         .expect("release warm run");
                     Ok(())
                 },
@@ -5548,7 +5591,7 @@ mod tests {
             .await
         });
         warm_started_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(WORKER_EVENT_TIMEOUT)
             .expect("warm request owns the cache transaction");
 
         let gate_called = Arc::new(AtomicBool::new(false));
@@ -5595,9 +5638,17 @@ mod tests {
 
     #[test]
     fn cache_worker_evicts_resident_generator_after_idle_timeout() {
+        // A test-local residency observer (any non-zero measure marks "resident"; nothing touches the
+        // process-wide residency) is the eviction event to wait on.
+        let (observer, reports) = forwarding_residency_observer(|_| 1, false);
         let (tx, rx) = mpsc::channel::<GeneratorJob>();
         let worker = thread::spawn(move || {
-            run_generator_cache_worker(rx, Some(Duration::from_millis(20)));
+            run_generator_cache_worker_with_residency(
+                rx,
+                Some(Duration::from_millis(20)),
+                Some(observer),
+                Default::default(),
+            );
         });
         let (seed_tx, seed_rx) = mpsc::channel();
         tx.send(Box::new(move |cache: &mut GeneratorCache| {
@@ -5606,34 +5657,22 @@ mod tests {
         }))
         .expect("seed cache entry");
         seed_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(WORKER_EVENT_TIMEOUT)
             .expect("cache seed ack");
 
-        // Poll for eviction instead of asserting after a single fixed sleep. The worker only evicts
-        // when its `recv_timeout(idle)` actually TIMES OUT; under CI load the worker thread can be
-        // starved past a fixed wait, then wake to find the check job already queued and return it as
-        // `Ok` — resetting the idle window without ever evicting (the old flake). Each poll sleeps
-        // longer than the 20ms idle window so the worker gets a fresh timeout between checks, and the
-        // generous iteration budget tolerates a slow runner. Still verifies the same thing: idle
-        // timeout evicts the resident generator.
-        let mut evicted = false;
-        for _ in 0..100 {
-            thread::sleep(Duration::from_millis(50));
-            let (reply_tx, reply_rx) = mpsc::channel();
-            tx.send(Box::new(move |cache: &mut GeneratorCache| {
-                reply_tx.send(cache.is_empty()).expect("send cache state");
-            }))
-            .expect("check cache state");
-            if reply_rx
-                .recv_timeout(Duration::from_secs(1))
-                .expect("cache state reply")
-            {
-                evicted = true;
-                break;
-            }
-        }
+        // Wait for the worker's own eviction report without sending anything on `tx`: a job queued
+        // before the idle `recv_timeout` fires is returned as `Ok` and resets the idle window, so
+        // probing early (or polling) can only delay the eviction this test is waiting for.
+        wait_for_reported_eviction(&reports);
+        let (reply_tx, reply_rx) = mpsc::channel();
+        tx.send(Box::new(move |cache: &mut GeneratorCache| {
+            reply_tx.send(cache.is_empty()).expect("send cache state");
+        }))
+        .expect("check cache state");
         assert!(
-            evicted,
+            reply_rx
+                .recv_timeout(WORKER_EVENT_TIMEOUT)
+                .expect("cache state reply"),
             "expected idle timeout to evict the resident generator"
         );
         drop(tx);
@@ -5653,7 +5692,7 @@ mod tests {
         }))
         .expect("seed cache entry");
         seed_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(WORKER_EVENT_TIMEOUT)
             .expect("cache seed ack");
 
         thread::sleep(Duration::from_millis(80));
@@ -5666,7 +5705,7 @@ mod tests {
 
         assert!(
             reply_rx
-                .recv_timeout(Duration::from_secs(1))
+                .recv_timeout(WORKER_EVENT_TIMEOUT)
                 .expect("cache state reply"),
             "expected disabled idle timeout to keep the resident generator"
         );
@@ -5718,7 +5757,7 @@ mod tests {
         }))
         .expect("seed cache entry");
         seed_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(WORKER_EVENT_TIMEOUT)
             .expect("cache seed ack");
         assert_eq!(
             cached_generator_resident_bytes_on(&tx).await.unwrap(),
@@ -5970,7 +6009,7 @@ mod tests {
         }))
         .expect("seed cache entry");
         seed_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(WORKER_EVENT_TIMEOUT)
             .expect("cache seed ack");
         assert_eq!(
             cached_generator_retained_bytes_on(&tx).await.unwrap(),
@@ -6000,7 +6039,7 @@ mod tests {
         }))
         .expect("seed retaining entry");
         seed_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(WORKER_EVENT_TIMEOUT)
             .expect("cache seed ack");
         assert_eq!(
             cached_generator_retained_bytes_on(&tx).await.unwrap(),
@@ -6026,7 +6065,7 @@ mod tests {
         }))
         .expect("seed cache entry");
         seed_rx
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(WORKER_EVENT_TIMEOUT)
             .expect("cache seed ack");
 
         // First evict frees the resident slot and reports it evicted something.
@@ -6045,7 +6084,7 @@ mod tests {
         .expect("check cache state");
         assert!(
             reply_rx
-                .recv_timeout(Duration::from_secs(1))
+                .recv_timeout(WORKER_EVENT_TIMEOUT)
                 .expect("cache state reply"),
             "the resident generator must be gone after an evict"
         );
@@ -6431,15 +6470,17 @@ mod tests {
         worker.join().expect("cache worker exits");
 
         // 5. Idle timeout eviction resets residency to 0.
+        // The observer still records the process-wide residency (what the assertions read) and also
+        // forwards this worker's reports, so the test waits on THIS worker's eviction event rather than
+        // the process-wide value, which a parallel test's production-worker evict can reset to 0.
+        let (idle_observer, idle_reports) =
+            forwarding_residency_observer(CachedGenerator::observed_residency_bytes, true);
         let (idle_tx, idle_rx) = mpsc::channel::<GeneratorJob>();
         let idle_worker = thread::spawn(move || {
             run_generator_cache_worker_with_residency(
                 idle_rx,
                 Some(Duration::from_millis(25)),
-                Some(cache_thread::ResidencyObserver::new(
-                    CachedGenerator::observed_residency_bytes,
-                    record_cached_generator_residency_bytes,
-                )),
+                Some(idle_observer),
                 Default::default(),
             );
         });
@@ -6465,28 +6506,24 @@ mod tests {
         .await
         .expect("idle load succeeds");
         assert_eq!(cached_generator_residency_bytes(), 10 * BYTES_PER_GIB_U64);
-        // Wait for the idle-eviction observer to clear residency WITHOUT sending on `idle_tx`
-        // (sending early on a contended runner can wake `recv_timeout` before idle timeout fires).
-        let idle_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-        while cached_generator_residency_bytes() != 0 && tokio::time::Instant::now() < idle_deadline
-        {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        // Wait for the idle worker's own eviction report WITHOUT sending on `idle_tx` (a job queued
+        // before the idle `recv_timeout` fires resets the idle window). Polling the process-wide value
+        // flaked: a parallel test's evict on the production generator worker reported 0 early, the
+        // probe below then ran BEFORE the idle eviction, saw the model and acked `false`.
+        wait_for_reported_eviction(&idle_reports);
         assert_eq!(
             cached_generator_residency_bytes(),
             0,
-            "idle timeout eviction must reset residency to 0 within bounded wait"
+            "idle timeout eviction must reset residency to 0"
         );
-        // Synchronize with worker thread so idle eviction has definitely completed.
+        // The worker reported the eviction, so the probe must find the slot empty.
         let (ack_tx, ack_rx) = mpsc::channel();
         idle_tx
             .send(Box::new(move |cache: &mut GeneratorCache| {
                 let _ = ack_tx.send(cache.is_empty());
             }))
             .expect("probe idle cache");
-        assert!(ack_rx
-            .recv_timeout(Duration::from_secs(1))
-            .expect("idle ack"));
+        assert!(ack_rx.recv_timeout(WORKER_EVENT_TIMEOUT).expect("idle ack"));
         assert_eq!(reclaimable_pool_gb(gpu), 0.0);
         drop(idle_tx);
         idle_worker.join().expect("idle worker exits");
