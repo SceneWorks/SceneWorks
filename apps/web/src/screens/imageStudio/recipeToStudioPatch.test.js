@@ -44,6 +44,18 @@ describe("recipeToStudioPatch", () => {
     expect(flags.skipReferenceTuningReset).toBe(false);
     expect(flags.skipAdvancedDefaultsReset).toBeUndefined();
   });
+  it("seeds an edit's reference list with its source when the recipe recorded an empty list", () => {
+    // The shape every one-image MiniMax-H3-Image edit records: the source beside an empty list.
+    const recorded = { normalizedSettings: { sourceAssetId: "recorded-source", referenceAssetIds: [] }, mode: "edit_image" };
+    const fromViewer = recipeToStudioPatch({ ...launch({}, recorded), assetId: "edited-output", sourceAssetId: "lineage-source" }, context).values;
+    expect(fromViewer).toMatchObject({ referenceAssetIds: ["lineage-source"], sourceAssetId: "lineage-source" });
+    const fromRecipe = recipeToStudioPatch({ ...launch({}, recorded), assetId: "edited-output" }, context).values;
+    expect(fromRecipe.referenceAssetIds).toEqual(["recorded-source"]);
+    // A recorded multi-reference list is still authoritative, and no source means no reference.
+    const multi = { normalizedSettings: { sourceAssetId: "recorded-source", referenceAssetIds: ["a", "b"] }, mode: "edit_image" };
+    expect(recipeToStudioPatch({ ...launch({}, multi), sourceAssetId: "lineage-source" }, context).values.referenceAssetIds).toEqual(["a", "b"]);
+    expect(recipeToStudioPatch({ ...launch({}, { mode: "edit_image", normalizedSettings: { referenceAssetIds: [] } }), assetId: "edited-output" }, context).values.referenceAssetIds).toEqual([]);
+  });
   it("keeps engine and factor application order in the patch", () => {
     const { values } = recipeToStudioPatch(launch({ upscale: { enabled: true, factor: 4, engine: "real_esrgan", softness: 0.5 } }), context);
     expect(Object.keys(values).filter((key) => key.startsWith("upscale")))
