@@ -113,7 +113,9 @@ export function useVideoSubmission({
     // when a general sets aspect, the snapped resolution. The client is authoritative for the
     // composed prompt, so presetPromptResolvedClientSide tells the server to skip its fold.
     // (Video has no `count` field, so the stack's variations don't apply here.)
-    const stackResolution = stackActive && composedStack.resolution ? parseResolution(composedStack.resolution) : null;
+    const stackResolution = stackActive && composedStack.resolution && !(h3Continuing && h3Continuity)
+      ? parseResolution(composedStack.resolution)
+      : null;
     return {
       mode,
       // sc-13136: when a Style Catalog entry is active the composer has already wrapped the

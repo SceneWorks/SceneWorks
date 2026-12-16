@@ -1,3 +1,5 @@
+import { tierQuantize } from "./quantTier.js";
+
 // MiniMax-H3 request composition (SW-6060) — the Video Studio's copy of the shared rule
 // `sceneworks_options::h3_composition`, which the API's portable validator, both scheduler claim
 // predicates, the MCP tool and the worker run. Both read the same fixture table
@@ -210,6 +212,9 @@ export function resolveMinimaxH3Continuity(payload, frames, advanced = payload?.
   if (!present(payload.sourceClipAssetId)) {
     return fail("Linked continuation needs a source clip. Choose a saved linked take or use ordinary Extend.");
   }
+  if (advanced.timelineAction === "extend") {
+    return fail("Generate the linked take in Video Studio. Automatic Timeline Extend needs a trimmed clip.");
+  }
   if (!fits(resolved.overlap)) {
     return fail("Choose an overlap of 5, 22, 39, … frames shorter than the render.");
   }
@@ -233,7 +238,6 @@ export function resolveMinimaxH3Continuity(payload, frames, advanced = payload?.
 export function minimaxH3InitialLinkedSettings(state) {
   return {
     overlapFrames: Math.min(MINIMAX_H3_DEFAULT_OVERLAP, state.tailFrames),
-    ...(state.hasAudio === false ? { audioHoldFrames: 0 } : {}),
   };
 }
 
@@ -242,7 +246,20 @@ export function minimaxH3SavedContinuity(asset) {
   return state?.version === 1 && Number.isInteger(state.tailFrames) && state.tailFrames >= 5 ? state : null;
 }
 
-export function minimaxH3LinkedSourceError({ source, model, width, height, settings }) {
+export function minimaxH3LinkedTier(source) {
+  const tier = source?.recipe?.rawAdapterSettings?.minimaxH3Tier ??
+    source?.generationSet?.recipe?.rawAdapterSettings?.minimaxH3Tier;
+  return typeof tier === "string" && tierQuantize(tier) != null ? tier : null;
+}
+
+export function minimaxH3LinkedResolution(source) {
+  const { width, height } = source?.file ?? {};
+  return Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0
+    ? `${width}x${height}`
+    : null;
+}
+
+export function minimaxH3LinkedSourceError({ source, model, settings }) {
   const state = minimaxH3SavedContinuity(source);
   if (!state) {
     return "The source clip has no available saved continuity. Choose a linked take or use ordinary Extend.";
@@ -250,16 +267,18 @@ export function minimaxH3LinkedSourceError({ source, model, width, height, setti
   if (minimaxH3ContinuationModel(source) !== model) {
     return "Choose the same MiniMax-H3 model as the source clip, or use ordinary Extend.";
   }
-  if (source.file?.width > 0 && source.file?.height > 0 &&
-      (source.file.width !== width || source.file.height !== height)) {
-    return `Linked continuation needs the source resolution (${source.file.width}x${source.file.height}). Match the resolution or use ordinary Extend.`;
+  if (!minimaxH3LinkedResolution(source)) {
+    return "The linked take has no recorded resolution. Choose another linked take or use ordinary Extend.";
   }
-  const { overlap, audioHold } = minimaxH3ContinuitySummary(settings, state.windowFrames);
+  if (!minimaxH3LinkedTier(source)) {
+    return "The linked take has no recorded model tier. Re-render it with continuity enabled or use ordinary Extend.";
+  }
+  if (state.hasAudio !== true) {
+    return "The linked take has no saved native audio. Choose another linked take or use ordinary Extend.";
+  }
+  const { overlap } = minimaxH3ContinuitySummary(settings, state.windowFrames);
   if (overlap > state.tailFrames || overlap >= state.windowFrames) {
     return `The source saved ${state.tailFrames} motion frames. Reduce the overlap or choose another linked take.`;
-  }
-  if (state.hasAudio === false && audioHold > 0) {
-    return "The source has no saved audio. Set audio hold to zero.";
   }
   return null;
 }

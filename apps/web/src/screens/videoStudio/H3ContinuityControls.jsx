@@ -1,4 +1,5 @@
 import React from "react";
+import { tierLabel } from "../../quantTier.js";
 import {
   MINIMAX_H3_DEFAULT_OVERLAP,
   MINIMAX_H3_FPS,
@@ -16,7 +17,7 @@ function FrameOptions({ values, format = h3FrameDuration }) {
   return values.map((frames) => <option key={frames} value={frames}>{format(frames)}</option>);
 }
 
-export function H3ContinuityControls({ kind, settings, setSettings, frames, source, sceneOrigin, ready, onStartNewScene }) {
+export function H3ContinuityControls({ kind, settings, setSettings, frames, source, sceneOrigin, linkedTier, ready, onStartNewScene }) {
   const linked = kind === "linked";
   const saved = minimaxH3SavedContinuity(source);
   const hasAudio = saved?.hasAudio === true;
@@ -37,7 +38,7 @@ export function H3ContinuityControls({ kind, settings, setSettings, frames, sour
       <label className="checkline">
         <input
           checked={Boolean(settings)}
-          disabled={linked && !saved && !settings}
+          disabled={linked && !hasAudio && !settings}
           onChange={(event) => setSettings(event.target.checked
             ? linked ? minimaxH3InitialLinkedSettings(saved) : {}
             : null)}
@@ -48,10 +49,14 @@ export function H3ContinuityControls({ kind, settings, setSettings, frames, sour
       {linked && !saved && !settings && source ? (
         <p className="field-hint">This clip has no saved continuity. Use ordinary Extend or render a clip with continuity enabled.</p>
       ) : null}
+      {linked && saved && !hasAudio && !settings ? (
+        <p className="field-hint">This clip has no saved native audio. Use ordinary Extend.</p>
+      ) : null}
       {linked && settings && saved ? (
         <>
           <p className="field-hint">
             Source take: {source.displayName ?? source.name ?? "Selected clip"} · Scene origin: {sceneName}
+            {linkedTier ? ` · Model tier: ${tierLabel(linkedTier)}` : ""}
           </p>
           <label>
             Motion overlap

@@ -141,7 +141,7 @@ export function VideoSourcePanel({
                 characters={characters}
                 emptyLabel="No source clip selected"
                 importAsset={importAsset}
-                label={h3Continuation ? "Clip to continue" : "Source clip"}
+                label={h3Continuity?.kind === "linked" || h3Continuation ? "Clip to continue" : "Source clip"}
                 onChange={setSourceClipAssetId}
                 projectId={activeProject?.id}
                 value={sourceClipAssetId}

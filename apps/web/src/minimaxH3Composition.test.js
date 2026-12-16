@@ -9,6 +9,7 @@ import {
   minimaxH3ContinuationModel,
   minimaxH3FramesForDuration,
   minimaxH3GuideKeptFrames,
+  minimaxH3LinkedResolution,
   minimaxH3LinkedSourceError,
   resolveMinimaxH3Continuity,
   MINIMAX_H3_GUIDE_LENGTHS,
@@ -137,15 +138,18 @@ describe("MiniMax-H3 linked takes", () => {
       id: "take",
       type: "video",
       file: { width: 1344, height: 768 },
-      recipe: { model: "minimax_h3" },
-      h3Continuity: { version: 1, tailFrames: 22, windowFrames: 192, hasAudio: false },
+      recipe: { model: "minimax_h3", rawAdapterSettings: { minimaxH3Tier: "q8" } },
+      h3Continuity: { version: 1, tailFrames: 22, windowFrames: 192, hasAudio: true },
     };
-    const request = { source, model: "minimax_h3", width: 1344, height: 768, settings: { audioHoldFrames: 0 } };
+    const request = { source, model: "minimax_h3", settings: { audioHoldFrames: 0 } };
     expect(minimaxH3LinkedSourceError(request)).toBeNull();
     expect(minimaxH3LinkedSourceError({ ...request, model: "minimax_h3_ref" })).toContain("same MiniMax-H3 model");
-    expect(minimaxH3LinkedSourceError({ ...request, width: 1280 })).toContain("source resolution");
+    expect(minimaxH3LinkedResolution({ file: { width: 640, height: 384 } })).toBe("640x384");
+    expect(minimaxH3LinkedSourceError({ ...request, source: { ...source, file: {} } })).toContain("no recorded resolution");
+    expect(minimaxH3LinkedSourceError({ ...request, source: { ...source, recipe: { model: "minimax_h3" } } })).toContain("no recorded model tier");
     expect(minimaxH3LinkedSourceError({ ...request, settings: { overlapFrames: 39 } })).toContain("Reduce the overlap");
-    expect(minimaxH3LinkedSourceError({ ...request, settings: {} })).toContain("no saved audio");
+    const silent = { ...source, h3Continuity: { ...source.h3Continuity, hasAudio: false } };
+    expect(minimaxH3LinkedSourceError({ ...request, source: silent })).toContain("no saved native audio");
     expect(minimaxH3LinkedSourceError({ ...request, source: null })).toContain("ordinary Extend");
   });
 });

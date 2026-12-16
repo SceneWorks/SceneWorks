@@ -37,7 +37,7 @@ import { WorkPanel } from "../components/WorkPanel.jsx";
 
 import { findStyleById, styleTextForId } from "../data/styleCatalog.js";
 import { composeStyledPrompt } from "../styleComposer.js";
-import { quantizeTier, sourcePrecisionLabel, tierLabel } from "../quantTier.js";
+import { sourcePrecisionLabel, tierLabel } from "../quantTier.js";
 
 import { finiteNumberOrUndefined, composePreset } from "../presetUtils.js";
 import { useGenerationStudio } from "../components/generationStudio.jsx";
@@ -86,10 +86,12 @@ import {
   minimaxH3FramesForDuration,
   minimaxH3GuideAspectError,
   minimaxH3InitialLinkedSettings,
+  minimaxH3LinkedResolution,
   minimaxH3LinkedSourceError,
+  minimaxH3LinkedTier,
   minimaxH3SavedContinuity,
 } from "../minimaxH3Composition.js";
-import { parseResolution, pickClosestResolution } from "../resolutionMatch.js";
+import { pickClosestResolution } from "../resolutionMatch.js";
 
 import { restoreVedaSettings, vedaControlError } from "../vedaControls.js";
 import { lossyAttentionDefaults, resolveLossyAttention } from "../lossyAttention.js";
@@ -660,6 +662,22 @@ export function VideoStudio() {
   setSelectedLoraIds
   });
 
+  const h3Catalog = isMinimaxH3CatalogModel(model);
+  const h3Continuing = h3Catalog && mode === "extend_clip";
+  const h3ContinuityKind = mode === "extend_clip" ? "linked" : "capture";
+  const activeH3Continuity = h3Continuity?.kind === h3ContinuityKind ? h3Continuity.settings : null;
+  const linkedH3 = h3ContinuityKind === "linked" && activeH3Continuity != null;
+  const continuedClip = h3Continuing || linkedH3
+    ? videoAssets.find((item) => item.id === sourceClipAssetId)
+    : null;
+  const savedContinuity = minimaxH3SavedContinuity(continuedClip);
+  // The parent supplies the linked render's tier and canvas. Keep the user's ordinary
+  // output choices separately so disabling continuity restores them.
+  const linkedModel = linkedH3 ? minimaxH3ContinuationModel(continuedClip) : null;
+  const linkedTier = linkedH3 ? minimaxH3LinkedTier(continuedClip) : null;
+  const linkedResolution = linkedH3 ? minimaxH3LinkedResolution(continuedClip) : null;
+  const renderResolution = linkedResolution ?? resolution;
+
   const {
     activeBackend,
     tierPickerItems,
@@ -677,7 +695,8 @@ export function VideoStudio() {
   selectedModel,
   model,
   preferencesHydrated,
-  recipeTierRequest,
+  recipeTierRequest: linkedH3 ? null : recipeTierRequest,
+  linkedTier: model === linkedModel ? linkedTier : null,
   videoModels,
   macVideoModels,
   mode,
@@ -694,6 +713,7 @@ export function VideoStudio() {
     lastI2vAssetIdRef
   } = useVideoReferences({
     hasRestoredSource,
+  preserveLinkedSource: linkedH3,
   selectedAssetId,
   selectedAsset,
   setSourceAssetOrigin,
@@ -992,15 +1012,9 @@ export function VideoStudio() {
   // SW-6060: on the MiniMax-H3 reference entry the native references also ride on a clip
   // continuation, and Reference to Video takes optional first/last keyframes beside them (or no
   // reference at all — a text render on the reference checkpoint).
-  const h3Catalog = isMinimaxH3CatalogModel(model);
   const h3ReferenceEntry = model === MINIMAX_H3_REFERENCE_MODEL;
   const takesReferences = mode === "reference_to_video" || (h3ReferenceEntry && mode === "extend_clip");
   const h3Keyframes = h3ReferenceEntry && mode === "reference_to_video";
-  const h3Continuing = h3Catalog && mode === "extend_clip";
-  const h3ContinuityKind = mode === "extend_clip" ? "linked" : "capture";
-  const activeH3Continuity = h3Continuity?.kind === h3ContinuityKind
-    ? h3Continuity.settings
-    : null;
   const outgoingH3Continuity = h3Catalog ? activeH3Continuity : null;
   const h3UnavailableMessage = recipeModelNotice && activeH3Continuity
     ? `Install or choose ${recipeModelNotice} to restore this linked recipe, or turn off continuity.`
@@ -1063,11 +1077,9 @@ export function VideoStudio() {
   // enabled for a request they would refuse.
   // The source clip's recorded size, judged against the canvas by the same aspect rule the API and
   // the worker apply (the engine cover-crops the guide, so a mismatch would reframe at the seam).
-  const continuedClip = h3Continuing ? videoAssets.find((item) => item.id === sourceClipAssetId) : null;
-  const savedContinuity = minimaxH3SavedContinuity(continuedClip);
   const h3RenderFrames = minimaxH3FramesForDuration(duration);
   const [canvasWidth, canvasHeight] = String(resolution ?? "").split("x").map(Number);
-  const h3AspectMessage = continuedClip && !outgoingH3Continuity
+  const h3AspectMessage = continuedClip && !linkedH3
     ? minimaxH3GuideAspectError(model, continuedClip.file?.width, continuedClip.file?.height, canvasWidth, canvasHeight)
     : null;
   const h3CompositionMessage = h3Catalog
@@ -1131,15 +1143,12 @@ export function VideoStudio() {
     setH3Continuity(linked && state
       ? { kind: "linked", settings: minimaxH3InitialLinkedSettings(state) }
       : null);
-    // Render at the supported geometry closest to the clip's own, so the guide is not cropped.
-    const target = videoModels.find((item) => item.id === continuationModel);
-    if (linked && state && !sourcePrecisionLabel(target)) {
-      const sourceRecipe = asset.recipe ?? asset.generationSet?.recipe;
-      const sourceTier = quantizeTier(sourceRecipe?.rawAdapterSettings?.mlxQuantize);
-      if (sourceTier) {
-        setRecipeTierRequest({ modelId: continuationModel, modelName: target?.name, tier: sourceTier });
-      }
+    if (linked && state) {
+      setH3ContinuationNotice("");
+      return;
     }
+    // Ordinary Extend can match the aspect using the nearest catalog resolution.
+    const target = videoModels.find((item) => item.id === continuationModel);
     const match = pickClosestResolution(asset.file?.width, asset.file?.height, target?.limits?.resolutions);
     if (match) {
       setResolution(match);
@@ -1202,7 +1211,7 @@ export function VideoStudio() {
   // Image-conditioned models (e.g. Stable Video Diffusion) take no text prompt;
   // they animate the source image, so don't gate submission on prompt text.
   const promptless = Boolean(selectedModel?.promptless);
-  const [width, height] = resolution.split("x").map((value) => Number(value));
+  const [width, height] = renderResolution.split("x").map(Number);
   const durationOptions = selectedModel?.limits?.durations ?? [4, 6, 8, 10];
   const resolutionOptions = useMemo(
     () =>
@@ -1229,19 +1238,13 @@ export function VideoStudio() {
     [selectedPreset, generalStack, prompt, negativePrompt, resolutionOptions],
   );
   const stackActive = generalStack.length > 0;
-  const stackedCanvas = stackActive && composedStack.resolution
-    ? parseResolution(composedStack.resolution)
-    : null;
-  const h3LinkedSourceMessage = h3UnavailableMessage ?? (h3Continuing && outgoingH3Continuity
-    ? (!continuedClip && assetCatalogComplete === false
-        ? "Loading the linked source clip."
-        : minimaxH3LinkedSourceError({
-            source: continuedClip,
-            model,
-            width: stackedCanvas?.width ?? width,
-            height: stackedCanvas?.height ?? height,
-            settings: outgoingH3Continuity,
-          }))
+  const linkedModelMissing = linkedModel && !macVideoModels.some((entry) => entry.id === linkedModel);
+  const h3LinkedSourceMessage = h3UnavailableMessage ?? (linkedH3
+    ? !continuedClip && assetCatalogComplete === false
+      ? "Loading the linked source clip."
+      : linkedModelMissing
+        ? `Install ${linkedModel === MINIMAX_H3_REFERENCE_MODEL ? "MiniMax-H3 Reference" : "MiniMax-H3"} to continue this take, or turn off linked continuation to use ordinary Extend.`
+        : minimaxH3LinkedSourceError({ source: continuedClip, model, settings: activeH3Continuity })
     : null);
 
   // Style Catalog axis (sc-13136): mirror the Image Studio's Style picker into the Video Studio.
@@ -1401,7 +1404,7 @@ export function VideoStudio() {
   selectedLoras,
   effectiveLoraWeight,
   veda,
-  resolution,
+  resolution: renderResolution,
   durationHint,
   selectedTrack,
   replacementModeLabels,
@@ -1507,13 +1510,13 @@ export function VideoStudio() {
   const renderLabel = mode === "replace_person" ? "Replace person" : "Render clip";
 
   // One-line value summaries on the settings tabs, so the closed panels still say what will run.
-  const quantSummary =
-    sourcePrecisionLabel(selectedModel) ??
+  const ordinaryQuantSummary = sourcePrecisionLabel(selectedModel) ??
     (showTierPicker ? tierLabel(quantTier) : null);
+  const quantSummary = linkedH3 ? (linkedTier ? tierLabel(linkedTier) : null) : ordinaryQuantSummary;
   const resolutionSummary =
     Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
       ? `${Math.min(width, height)}p`
-      : resolution;
+      : renderResolution;
   const modelTabSummary = [
     selectedModel?.ui?.label ?? selectedModel?.name,
     resolutionSummary,
@@ -1667,7 +1670,7 @@ export function VideoStudio() {
             h3EndFrame={h3Continuing}
             showReferenceImages={takesReferences}
             h3Continuity={
-              h3Catalog || h3UnavailableMessage
+              h3Catalog || linkedH3 || h3UnavailableMessage
                 ? {
                     kind: h3ContinuityKind,
                     settings: activeH3Continuity,
@@ -1677,6 +1680,7 @@ export function VideoStudio() {
                     },
                     frames: h3RenderFrames,
                     source: continuedClip,
+                    linkedTier,
                     sceneOrigin: assets.find((asset) => asset.id === savedContinuity?.sceneOriginAssetId),
                     ready: !h3LinkedSourceMessage && !h3CompositionMessage,
                     onStartNewScene: h3Continuing ? () => {
@@ -1750,8 +1754,9 @@ export function VideoStudio() {
                     createModelDownloadJob={createModelDownloadJob}
                     recipeModelNotice={recipeModelNotice}
                     setResolution={setResolution}
-                    resolution={resolution}
-                    resolutionOptions={resolutionOptions}
+                    resolution={renderResolution}
+                    resolutionOptions={linkedResolution ? [linkedResolution] : resolutionOptions}
+                    resolutionLocked={linkedH3}
                     setDuration={setDuration}
                     setAutoDuration={setAutoDuration}
                     duration={duration}
@@ -1760,7 +1765,7 @@ export function VideoStudio() {
                     fps={fps}
                     setFps={setFps}
                     fpsOptions={fpsOptions}
-                    showTierPicker={showTierPicker}
+                    showTierPicker={showTierPicker && !linkedH3}
                     quantTier={quantTier}
                     handleExecutionTierChange={handleExecutionTierChange}
                     tierPickerItems={tierPickerItems}
@@ -1961,7 +1966,7 @@ export function VideoStudio() {
         </WorkPanel>
 
         <VideoResultsArea
-          summary={`${ltx25AutoDurationEnabled ? "auto length" : formatSeconds(duration)} · ${resolution.replace("x", " × ")} · ${fps} fps`}
+          summary={`${ltx25AutoDurationEnabled ? "auto length" : formatSeconds(duration)} · ${renderResolution.replace("x", " × ")} · ${fps} fps`}
           batch={(
             <VideoReviewPanel
               onContinueClip={continueH3Clip}

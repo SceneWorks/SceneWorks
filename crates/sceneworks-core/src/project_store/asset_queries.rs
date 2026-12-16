@@ -166,7 +166,8 @@ const SUMMARY_RAW_ADAPTER_SETTINGS_KEYS: [&str; 6] = [
 /// Drop the replay-only bulk from a listed envelope, in place.
 ///
 /// Removed: top-level and `recipe.modelProvenance`, `recipe.loras`, every
-/// `recipe.rawAdapterSettings` key outside [`SUMMARY_RAW_ADAPTER_SETTINGS_KEYS`],
+/// `recipe.rawAdapterSettings` key outside [`SUMMARY_RAW_ADAPTER_SETTINGS_KEYS`] (linked
+/// takes also keep their effective tier for continuing from a catalog entry),
 /// and the embedded generation set's `recipe` / `prompt` / `negativePrompt`
 /// (the set's identity — id, jobId, mode, model, count, createdAt — stays).
 /// Everything else is kept, notably `recipe.prompt` (catalog search),
@@ -185,11 +186,17 @@ pub fn summarize_listed_asset(asset: &mut Value) {
             generation_set.remove(key);
         }
     }
+    let linked_take = object
+        .get(super::H3_CONTINUITY_ATTACHMENT_KEY)
+        .is_some_and(Value::is_object);
     if let Some(recipe) = object.get_mut("recipe").and_then(Value::as_object_mut) {
         recipe.remove("loras");
         recipe.remove("modelProvenance");
         if let Some(Value::Object(mut raw)) = recipe.remove("rawAdapterSettings") {
-            raw.retain(|key, _| SUMMARY_RAW_ADAPTER_SETTINGS_KEYS.contains(&key.as_str()));
+            raw.retain(|key, _| {
+                SUMMARY_RAW_ADAPTER_SETTINGS_KEYS.contains(&key.as_str())
+                    || (linked_take && key == "minimaxH3Tier")
+            });
             if !raw.is_empty() {
                 recipe.insert("rawAdapterSettings".to_owned(), Value::Object(raw));
             }
