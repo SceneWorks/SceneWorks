@@ -5,7 +5,7 @@
       "repo": "ACE-Step/acestep-v15-xl-sft-diffusers",
       "revision": "4bf7b60a63b27144f539f980927eeb89f5f912b0",
       "resolvedSha": "4bf7b60a63b27144f539f980927eeb89f5f912b0",
-      "servedRepo": "ACE-Music/acestep-v15-xl-sft-diffusers",
+      "servedRepo": "ACE-Step/acestep-v15-xl-sft-diffusers",
       "gated": false,
       "files": [
         ".gitattributes",
@@ -41,7 +41,7 @@
       "repo": "ACE-Step/acestep-v15-xl-turbo-diffusers",
       "revision": "200ba991ae448051e14b0183157e35c2d27c9fb0",
       "resolvedSha": "200ba991ae448051e14b0183157e35c2d27c9fb0",
-      "servedRepo": "ACE-Music/acestep-v15-xl-turbo-diffusers",
+      "servedRepo": "ACE-Step/acestep-v15-xl-turbo-diffusers",
       "gated": false,
       "files": [
         ".gitattributes",
@@ -7928,28 +7928,6 @@
         "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
         "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
         "transformer/diffusion_pytorch_model.safetensors.index.json",
-        "vae/config.json",
-        "vae/diffusion_pytorch_model.safetensors"
-      ]
-    },
-    {
-      "key": "kandinskylab/Kandinsky-ImageSR-2.0@124c46dec91d01085e2f13cb791bb8ca04ff5722",
-      "repo": "kandinskylab/Kandinsky-ImageSR-2.0",
-      "revision": "124c46dec91d01085e2f13cb791bb8ca04ff5722",
-      "resolvedSha": "124c46dec91d01085e2f13cb791bb8ca04ff5722",
-      "servedRepo": "kandinskylab/Kandinsky-ImageSR-2.0",
-      "gated": false,
-      "files": [
-        ".gitattributes",
-        "README.md",
-        "SOURCE.json",
-        "assets/Kandinsky_SR_2.0_LOGO_V2_small_second_line_black.png",
-        "assets/Kandinsky_SR_2.0_LOGO_V2_small_second_line_white.png",
-        "assets/promo.mp4",
-        "assets/promo_poster.png",
-        "model_index.json",
-        "transformer/config.json",
-        "transformer/diffusion_pytorch_model.safetensors",
         "vae/config.json",
         "vae/diffusion_pytorch_model.safetensors"
       ]
