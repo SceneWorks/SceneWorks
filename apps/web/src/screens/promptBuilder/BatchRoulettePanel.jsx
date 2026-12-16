@@ -50,10 +50,21 @@ export function useBatchRoulette({ build, catalog, randomSource, formatOf }) {
   // on, so a Generate still waiting on its unsaved-list question or its save delivers nothing: it
   // must not start a batch or open a studio for work the user threw away.
   const attemptRef = useRef(0);
+  // Why the last pending Generate was dropped: "discard" (a confirmed discard or the builder
+  // closing, which says nothing) or "list" (the list changed under it, which says so).
+  const droppedRef = useRef(null);
   const cancel = useCallback(() => {
     attemptRef.current += 1;
+    droppedRef.current = "discard";
   }, []);
   useEffect(() => cancel, [cancel]);
+  // SW-7509: every change to the list drops a Generate still saving it. The save holds the list as
+  // it was when Generate was pressed, so delivering it would run a prompt since removed or replaced.
+  const setList = (next) => {
+    attemptRef.current += 1;
+    droppedRef.current = "list";
+    setEntries(next);
+  };
   return {
     entries,
     status,
@@ -87,11 +98,15 @@ export function useBatchRoulette({ build, catalog, randomSource, formatOf }) {
             variables: [],
             lastValues: {},
           });
-          // Discarded while saving: the batch never runs, so it is deleted again rather than left
-          // in the prompt-batch list as one the user never generated (best effort).
+          // Discarded, or the list changed, while saving: the batch never runs, so it is deleted
+          // again rather than left in the prompt-batch list as one the user never generated (best
+          // effort).
           if (attempt !== attemptRef.current) {
             if (saved?.id && typeof deletePromptBatch === "function") {
               deletePromptBatch(saved.id, saved.scope ?? "global").catch(() => {});
+            }
+            if (droppedRef.current === "list") {
+              setStatus("The list changed while Generate was saving it, so nothing ran. Generate again to run this list.");
             }
             return;
           }
@@ -111,20 +126,20 @@ export function useBatchRoulette({ build, catalog, randomSource, formatOf }) {
     cancel,
     roll(count) {
       const rolled = rollBatch(build, catalog, count, randomSource(), formatOf);
-      setEntries(rolled);
+      setList(rolled);
       setStatus(`Rolled ${rolled.length} ${rolled.length === 1 ? "prompt" : "prompts"}.`);
     },
     reroll(id, number) {
-      setEntries(rerollBatchEntry(entries, id, build, catalog, randomSource(), formatOf));
+      setList(rerollBatchEntry(entries, id, build, catalog, randomSource(), formatOf));
       setStatus(`Rerolled prompt ${number}.`);
     },
     remove(id, number) {
       const left = removeBatchEntry(entries, id);
-      setEntries(left);
+      setList(left);
       setStatus(`Removed prompt ${number}. ${left.length} ${left.length === 1 ? "prompt" : "prompts"} left.`);
     },
     clear() {
-      setEntries([]);
+      setList([]);
       setStatus("Cleared the batch list.");
     },
   };

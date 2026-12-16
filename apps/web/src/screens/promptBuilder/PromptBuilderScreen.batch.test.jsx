@@ -200,6 +200,51 @@ describe("Batch Roulette in the Prompt Builder (SW-7478)", () => {
     expect(listed()).toHaveLength(4);
   });
 
+  // SW-7509: the save holds the list as it was when Generate was pressed, so a list change before
+  // it resolves drops that Generate: the removed or replaced prompt is never submitted.
+  it.each([
+    ["removing an entry", () => byLabel("Remove prompt 2"), (before, after) => !after.includes(before[1])],
+    ["rerolling an entry", () => byLabel("Reroll prompt 2"), (before, after) => !after.includes(before[1])],
+    ["clearing the list", () => buttonByText("Clear list"), (before, after) => after.length === 0],
+  ])("SW-7509: %s while Generate is saving never submits the old prompt", async (_, control, changed) => {
+    let resolveSave;
+    createPromptBatch.mockImplementationOnce((payload) => new Promise((resolve) => {
+      resolveSave = () => resolve({ id: "batch-1", ...payload });
+    }));
+    const deletePromptBatch = vi.fn(() => Promise.resolve());
+    await renderBuilder({ seed: 13, app: { deletePromptBatch } });
+    await pinnedCharacter();
+    await click(buttonByText("Roll batch"));
+    const before = listed();
+    await click(generateButton());
+    expect(createPromptBatch).toHaveBeenCalledTimes(1);
+    expect(createPromptBatch.mock.calls[0][0].prompts).toEqual(before);
+    expect(generateButton().disabled).toBe(true);
+
+    await click(control(before));
+    const after = listed();
+    expect(changed(before, after)).toBe(true);
+    await act(async () => resolveSave());
+
+    // Nothing ran and the builder stays open on the changed list; the stale batch is deleted again.
+    expect(onReturn).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(deletePromptBatch).toHaveBeenCalledWith("batch-1", "global");
+    expect(listed()).toEqual(after);
+    expect(builder().querySelector(".prompt-builder-batch-status").textContent)
+      .toBe("The list changed while Generate was saving it, so nothing ran. Generate again to run this list.");
+    if (!after.length) return;
+
+    // Generate again runs the list as it is now.
+    await click(generateButton());
+    expect(createPromptBatch).toHaveBeenCalledTimes(2);
+    expect(createPromptBatch.mock.calls[1][0].prompts).toEqual(after);
+    const submitted = onReturn.mock.calls[0][0].prompts.map((item) => item.prompt);
+    expect(submitted).toEqual(after);
+    expect(submitted).not.toContain(before[1]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("an unreturned batch list counts as work for Exit, and Clear list ends it", async () => {
     await renderBuilder({ seed: 10 });
     await click(buttonByText("Batch Roulette"));
